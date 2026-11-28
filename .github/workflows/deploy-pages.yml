@@ -40,6 +40,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The sitemap's lastmod dates come from each page's last commit (scripts/lib/sitemap.mjs), which needs
+          # the history. blob:none fetches commits and trees only, which is all `git log -- <file>` reads.
+          fetch-depth: 0
+          filter: blob:none
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

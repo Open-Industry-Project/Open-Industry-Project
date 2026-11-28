@@ -1,0 +1,25 @@
+# Open Industry Project
+
+> Open Industry Project is a free, open-source (MIT) industrial automation simulator that runs in the browser and as a desktop app. You build a production line from conveyors, sensors and machines, write a PLC program in a subset of IEC 61131-3 (Structured Text and Ladder Diagram, not certified), and watch the line run in 3D. It can also connect to real PLCs, SCADA and HMI systems for virtual commissioning.
+
+## Site
+
+- [Open Industry Project](https://www.openindustryproject.org/): the landing page
+- [Editor](https://www.openindustryproject.org/app/): the simulator, in the browser
+- [PLC language reference](https://www.openindustryproject.org/plc/): what the PLC engine accepts in Structured Text and Ladder
+- [Guides](https://www.openindustryproject.org/guides/): step-by-step guides
+
+## Guides
+
+- [Connect a PLC over Modbus TCP](https://www.openindustryproject.org/guides/modbus/)
+- [Connect a SCADA over OPC UA](https://www.openindustryproject.org/guides/opcua/)
+- [Publish the line to an MQTT broker](https://www.openindustryproject.org/guides/mqtt/)
+- [Connect a PLC That Serves](https://www.openindustryproject.org/guides/plc-server/)
+- [Connect an S7-1200 or S7-1500](https://www.openindustryproject.org/guides/s7/)
+- [Connect a MELSEC PLC over SLMP](https://www.openindustryproject.org/guides/slmp/)
+- [Connect a TwinCAT PLC over ADS](https://www.openindustryproject.org/guides/ads/)
+- [PLC Connection Reference](https://www.openindustryproject.org/guides/reference/)
+- [Make a part from your own model](https://www.openindustryproject.org/guides/part-model/)
+- [Make a piece of a part move on a PLC command](https://www.openindustryproject.org/guides/part-motion/)
+- [Send a part's state back to the PLC](https://www.openindustryproject.org/guides/part-feedback/)
+- [Stop product with a moving part](https://www.openindustryproject.org/guides/part-product/)

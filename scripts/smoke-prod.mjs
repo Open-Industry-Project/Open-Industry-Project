@@ -242,6 +242,9 @@ async function main() {
   if ((h['cache-control'] ?? '').includes('no-store')) ok('/app/ cache-control', h['cache-control'])
   else bad('/app/ cache-control', `expected no-store, got "${h['cache-control'] ?? '(absent)'}" - a cacheable shell risks losing COOP/COEP on revalidation (see public/_headers)`)
 
+  if ((h['strict-transport-security'] ?? '').includes('max-age=31536000')) ok('/app/ strict-transport-security', h['strict-transport-security'])
+  else bad('/app/ strict-transport-security', `expected max-age=31536000, got "${h['strict-transport-security'] ?? '(absent)'}" - check the /* block in public/_headers`)
+
   // ── wasm must arrive compressed (the edge does this; nothing in the build does)
   const wasmUrls = wasmProbes()
   if (wasmUrls.length === 0) {
