@@ -1,7 +1,7 @@
 /// <reference types="vitest/config" />
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { extname, join } from 'node:path'
+import { extname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -10,7 +10,8 @@ import { computeAssetVersions } from './scripts/lib/asset-versions.mjs'
 import { bundledLicenses } from './scripts/lib/bundled-licenses.mjs'
 import { monacoDompurify } from './scripts/lib/monaco-dompurify.mjs'
 import { llmsFullText } from './scripts/lib/llms-full.mjs'
-import { sitemapXml } from './scripts/lib/sitemap.mjs'
+import { gitFirstDate, gitLastmod, sitemapXml } from './scripts/lib/sitemap.mjs'
+import { stampStructuredDates } from './scripts/lib/structured-dates.mjs'
 
 const entry = (p: string): string => fileURLToPath(new URL(p, import.meta.url))
 
@@ -27,6 +28,25 @@ function sitemapPlugin(): Plugin {
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemapXml(inputs, { root }) })
+    },
+  }
+}
+
+/** stamps datePublished and dateModified from git into each page's JSON-LD (scripts/lib/structured-dates.mjs) */
+function structuredDatesPlugin(): Plugin {
+  let root = ''
+  return {
+    name: 'oip-structured-dates',
+    apply: 'build',
+    configResolved(c) {
+      root = c.root
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html, ctx) {
+        const rel = relative(root, ctx.filename).split('\\').join('/')
+        return stampStructuredDates(html, { published: gitFirstDate(rel, root), modified: gitLastmod(rel, root) })
+      },
     },
   }
 }
@@ -242,6 +262,7 @@ export default defineConfig({
     renderFullReload,
     sitemapPlugin(),
     llmsFullPlugin(),
+    structuredDatesPlugin(),
     assetVersions,
     coiHeadersOn304,
     devProdAssets,

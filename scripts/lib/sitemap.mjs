@@ -19,10 +19,20 @@ export function pageUrl(htmlPath) {
  * commit's date, so it gives no dates at all.
  */
 export function gitLastmod(file, cwd) {
+  return gitDate(['log', '-1', '--format=%cs', '--', file], cwd, false)
+}
+
+/** The date of the commit that added the file: undefined for a new uncommitted file, a shallow clone or no git. */
+export function gitFirstDate(file, cwd) {
+  return gitDate(['log', '--diff-filter=A', '--format=%cs', '--', file], cwd, true)
+}
+
+function gitDate(args, cwd, last) {
   try {
     const shallow = execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
     if (shallow !== 'false') return undefined
-    const out = execFileSync('git', ['log', '-1', '--format=%cs', '--', file], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    const lines = execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n')
+    const out = last ? lines[lines.length - 1] : lines[0]
     return /^\d{4}-\d{2}-\d{2}$/.test(out) ? out : undefined
   } catch {
     return undefined

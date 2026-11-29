@@ -118,7 +118,7 @@
     />
     <meta name="twitter:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261017" />
 
-    <link rel="preload" href="/sim-loop-poster.jpg" as="image" fetchpriority="high" />
+    <link rel="preload" as="image" href="/landing/hero-1280.webp" imagesrcset="/landing/hero-800.webp 800w, /landing/hero-1280.webp 1280w, /landing/hero-1920.webp 1920w" imagesizes="(max-width: 1200px) 100vw, 1200px" fetchpriority="high" />
     <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin />
 
@@ -349,7 +349,7 @@
   <body>
     <header class="nav">
       <div class="wrap nav-inner">
-        <a class="nav-logo" href="/" aria-label="Open Industry Project home"><img src="/oip-logo.svg" width="850" height="297" alt="Open Industry Project" /></a>
+        <a class="nav-logo" href="/" aria-label="Open Industry Project home"><img src="/oip-logo.svg" width="850" height="297" decoding="async" alt="Open Industry Project" /></a>
         <nav class="nav-links" aria-label="Site">
           <a href="/plc-simulator/">PLC simulator</a>
           <a href="/virtual-commissioning/">Virtual commissioning</a>
@@ -400,11 +400,37 @@
 
         <figure class="figure">
           <a class="figure-frame" href="/app/?scene=demo" aria-label="Run this demo line live in the editor">
-            <video width="1920" height="1200" autoplay muted loop playsinline preload="metadata" poster="/sim-loop-poster.jpg" aria-hidden="true">
-              <source src="/sim-loop.av1.mp4" type='video/mp4; codecs="av01.0.05M.08"' />
-              <source src="/sim-loop.webm" type="video/webm" />
-              <source src="/sim-loop.mp4" type="video/mp4" />
-            </video>
+            <img id="hero-still" src="/landing/hero-1280.webp" srcset="/landing/hero-800.webp 800w, /landing/hero-1280.webp 1280w, /landing/hero-1920.webp 1920w" sizes="(max-width: 1200px) 100vw, 1200px" width="1920" height="1200" fetchpriority="high" decoding="async" alt="" aria-hidden="true" />
+            <!-- The still is the first paint and the largest one. The loop (2.5 MB or more) is attached only on a wide
+                 screen, after the page has loaded and the browser is idle, so it never competes with the still on a phone. -->
+            <script>
+              (function () {
+                var still = document.getElementById('hero-still');
+                if (!matchMedia('(min-width: 768px)').matches) return;
+                function attach() {
+                  var video = document.createElement('video');
+                  video.width = 1920;
+                  video.height = 1200;
+                  video.muted = true;
+                  video.loop = true;
+                  video.autoplay = true;
+                  video.playsInline = true;
+                  video.setAttribute('aria-hidden', 'true');
+                  video.poster = still.currentSrc || still.src;
+                  [['/sim-loop.av1.mp4', 'video/mp4; codecs="av01.0.05M.08"'], ['/sim-loop.webm', 'video/webm'], ['/sim-loop.mp4', 'video/mp4']].forEach(function (s) {
+                    var el = document.createElement('source');
+                    el.src = s[0];
+                    el.type = s[1];
+                    video.appendChild(el);
+                  });
+                  // swap once it can play: the poster is the still, so the change is invisible
+                  video.addEventListener('canplay', function () { if (still.parentNode) still.replaceWith(video); }, { once: true });
+                  video.load();
+                }
+                function later() { (window.requestIdleCallback || function (f) { setTimeout(f, 200); })(attach, { timeout: 2000 }); }
+                if (document.readyState === 'complete') later(); else addEventListener('load', later, { once: true });
+              })();
+            </script>
             <span class="live-label" aria-hidden="true">
               <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 12a1 1 0 0 0 1.555.832l6-4a1 1 0 0 0 0-1.664l-6-4A1 1 0 0 0 4 4z" /></svg>
               Run it live
@@ -433,7 +459,7 @@
           <div class="program">
             <div class="shot">
               <div class="ladder-scroll">
-              <img id="ladder-still" src="/landing/ladder.webp" width="1800" height="1124" loading="lazy"
+              <img id="ladder-still" src="/landing/ladder.webp" width="1800" height="1124" loading="lazy" decoding="async"
                    alt="Rungs of the demo's Palletizer program while the line runs: a selector, counters, comparisons, an on-delay timer and a seal-in branch, with live values beside each operand." />
               </div>
               <p class="caption">
@@ -523,7 +549,7 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
           <div class="rows">
             <div class="row a">
               <div class="shot">
-                <img src="/landing/build.webp" width="1800" height="1125" loading="lazy"
+                <img src="/landing/build.webp" width="1800" height="1125" loading="lazy" decoding="async"
                      alt="The editor with the demo stopped: the Infeed roller conveyor selected with its move gizmo, its speed, size and guard settings in the Inspector, and the parts catalog below." />
               </div>
               <div>
@@ -537,7 +563,7 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
 
             <div class="row b">
               <div class="shot">
-                <img src="/landing/walk.webp" width="1695" height="1292" loading="lazy"
+                <img src="/landing/walk.webp" width="1695" height="1292" loading="lazy" decoding="async"
                      alt="Walk mode at the operator station: the Start, Stop and E-stop buttons on the conveyor frame, the crosshair on Start with an E Use prompt, a carton passing behind." />
               </div>
               <div>
@@ -551,7 +577,7 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
 
             <div class="row a">
               <div class="shot">
-                <img src="/landing/behavior.webp" width="1796" height="1186" loading="lazy"
+                <img src="/landing/behavior.webp" width="1796" height="1186" loading="lazy" decoding="async"
                      alt="The behavior script of the built-in Stack Light part open in the editor, with ctx.set typed inside step() and a completion list of SDK methods: setEmissive, setGrip, setJoint, setSurfaceSpeed." />
               </div>
               <div>
@@ -672,7 +698,7 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
     <footer class="site">
       <div class="wrap">
         <div class="foot">
-          <img src="/oip-logo.svg" width="850" height="297" loading="lazy" alt="Open Industry Project" />
+          <img src="/oip-logo.svg" width="850" height="297" loading="lazy" decoding="async" alt="Open Industry Project" />
           <nav aria-label="Footer">
             <a href="/app/">Editor</a>
             <a class="tour-link" href="/app/?tour=1">Tutorial</a>

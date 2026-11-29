@@ -46,7 +46,13 @@ Every content page has one JSON-LD block with an `@graph`:
 | `/about/` | AboutPage, BreadcrumbList, Organization |
 | `/faq/`, `/privacy/` | WebPage, BreadcrumbList |
 
-[structuredData.test.ts](../src/site/structuredData.test.ts) parses each block, requires a node whose `url` is the
+Every article-type node (TechArticle, AboutPage, WebPage, CollectionPage) names the Organization by `@id` as `author` and
+`publisher`, and carries an `image`. `datePublished` (the commit that added the file) and `dateModified` (the last
+commit that touched it) are not in the source: `structuredDatesPlugin` in [vite.config.ts](../vite.config.ts) stamps
+them at build from git ([structured-dates.mjs](../scripts/lib/structured-dates.mjs), tested by
+[structuredDates.test.ts](../src/core/structuredDates.test.ts)). Like the sitemap it leaves them out on a shallow clone.
+
+[structuredData.test.ts](../src/site/structuredData.test.ts) parses each block, requires author and publisher on article-type nodes, requires a node whose `url` is the
 page's canonical, requires a breadcrumb that ends on it, and bans `AggregateRating`, `Review`, `FAQPage`, `HowTo` and
 `Question`. The FAQ page has no FAQPage markup on purpose: it brings no rich result, and the test keeps it out.
 

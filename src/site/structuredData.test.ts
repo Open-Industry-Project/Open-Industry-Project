@@ -23,6 +23,7 @@ const pages = [
     .filter((d) => d.isDirectory())
     .map((d) => `guides/${d.name}/index.html`),
 ]
+const ARTICLE = new Set(['TechArticle', 'AboutPage', 'WebPage', 'CollectionPage', 'LearningResource'])
 const BANNED = new Set(['AggregateRating', 'Review', 'FAQPage', 'HowTo', 'Question'])
 
 function blocks(html: string): Array<Record<string, unknown>> {
@@ -70,6 +71,16 @@ describe('structured data', () => {
           const items = crumbs!.itemListElement as Array<{ item: string }>
           expect(items[0]!.item).toBe('https://www.openindustryproject.org/')
           expect(items.at(-1)!.item).toBe(canonical)
+        }
+      })
+
+      it('credits the organization on every article-type node, with an image', () => {
+        const graph = found[0]!['@graph'] as Array<Record<string, unknown>>
+        const org = { '@id': 'https://www.openindustryproject.org/#org' }
+        for (const n of graph.filter((g) => ARTICLE.has(String(g['@type'])))) {
+          expect(n.author).toEqual(org)
+          expect(n.publisher).toEqual(org)
+          expect(String(n.image)).toMatch(/^https:\/\/www\.openindustryproject\.org\/.+\.(jpg|png|webp)$/)
         }
       })
 

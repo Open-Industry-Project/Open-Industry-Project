@@ -163,6 +163,7 @@ export function renderPlcPage(m) {
         image: `${site}/og-image.jpg`,
         inLanguage: 'en',
         isPartOf: { '@id': `${site}/#website` },
+        author: { '@id': `${site}/#org` },
         publisher: { '@id': `${site}/#org` },
       },
       {
@@ -327,7 +328,7 @@ ${ldJson}
 
     <header class="nav">
       <div class="wrap nav-inner">
-        <a class="nav-logo" href="/" aria-label="Open Industry Project home"><img src="/oip-logo.svg" alt="Open Industry Project" /></a>
+        <a class="nav-logo" href="/" aria-label="Open Industry Project home"><img src="/oip-logo.svg" width="850" height="297" decoding="async" alt="Open Industry Project" /></a>
         <nav class="nav-links" aria-label="Site">
           <a href="/plc/" aria-current="page">PLC reference</a>
           <a href="/guides/">Guides</a>
@@ -574,7 +575,7 @@ ${ldJson}
       <div class="wrap">
         <div class="foot-grid">
           <div>
-            <img class="mark" src="/oip-logo.svg" alt="Open Industry Project" />
+            <img class="mark" src="/oip-logo.svg" width="850" height="297" loading="lazy" decoding="async" alt="Open Industry Project" />
             <p class="blurb">A free industrial simulator that runs in your browser or as a desktop app. Open source, under the MIT License.</p>
           </div>
           <div>
