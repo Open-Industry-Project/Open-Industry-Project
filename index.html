@@ -53,6 +53,7 @@
     />
     <meta name="twitter:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261017" />
 
+    <link rel="preload" as="image" href="/landing/hero-1280.webp" imagesrcset="/landing/hero-800.webp 800w, /landing/hero-1280.webp 1280w, /landing/hero-1920.webp 1920w" imagesizes="(max-width: 1200px) 100vw, 1200px" fetchpriority="high" />
     <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin />
 
@@ -332,11 +333,41 @@
 
         <figure class="figure">
           <a class="figure-frame" href="/app/?scene=demo" aria-label="Run this demo line live in the editor">
-            <video autoplay muted loop playsinline preload="metadata" poster="/sim-loop-poster.jpg" aria-hidden="true">
-              <source src="/sim-loop.av1.mp4" type='video/mp4; codecs="av01.0.05M.08"' />
-              <source src="/sim-loop.webm" type="video/webm" />
-              <source src="/sim-loop.mp4" type="video/mp4" />
-            </video>
+            <img id="hero-still" src="/landing/hero-1280.webp" srcset="/landing/hero-800.webp 800w, /landing/hero-1280.webp 1280w, /landing/hero-1920.webp 1920w" sizes="(max-width: 1200px) 100vw, 1200px" width="1920" height="1200" fetchpriority="high" decoding="async" alt="" aria-hidden="true" />
+            <!-- The still is the first paint. The loop replaces it once the page is idle: 800 px on phones, none with Save-Data. -->
+            <script>
+              (function () {
+                var still = document.getElementById('hero-still');
+                var wide = matchMedia('(min-width: 768px)').matches;
+                var net = navigator.connection;
+                if (!wide && net && (net.saveData || /2g/.test(net.effectiveType))) return;
+                function attach() {
+                  var video = document.createElement('video');
+                  video.width = 1920;
+                  video.height = 1200;
+                  video.muted = true;
+                  video.loop = true;
+                  video.autoplay = true;
+                  video.playsInline = true;
+                  video.setAttribute('aria-hidden', 'true');
+                  video.poster = still.currentSrc || still.src;
+                  (wide
+                    ? [['/sim-loop.av1.mp4', 'video/mp4; codecs="av01.0.05M.08"'], ['/sim-loop.webm', 'video/webm'], ['/sim-loop.mp4', 'video/mp4']]
+                    : [['/sim-loop-800.mp4', 'video/mp4']]
+                  ).forEach(function (s) {
+                    var el = document.createElement('source');
+                    el.src = s[0];
+                    el.type = s[1];
+                    video.appendChild(el);
+                  });
+                  // swap once it can play: the poster is the still, so the change is invisible
+                  video.addEventListener('canplay', function () { if (still.parentNode) still.replaceWith(video); }, { once: true });
+                  video.load();
+                }
+                function later() { (window.requestIdleCallback || function (f) { setTimeout(f, 200); })(attach, { timeout: 2000 }); }
+                if (document.readyState === 'complete') later(); else addEventListener('load', later, { once: true });
+              })();
+            </script>
             <span class="live-label" aria-hidden="true">
               <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 12a1 1 0 0 0 1.555.832l6-4a1 1 0 0 0 0-1.664l-6-4A1 1 0 0 0 4 4z" /></svg>
               Run it live

@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ffmpegPath from 'ffmpeg-static'
+import sharp from 'sharp'
 import { chromium } from 'playwright'
 import { withGpuArgs } from '../e2e/_gpuArgs.mjs'
 
@@ -378,6 +379,14 @@ async function main() {
   run(['-y', '-sseof', `-${WINDOW + TAIL - 3}`, '-i', raw, '-frames:v', '1',
     '-vf', `scale=${OUT_W}:${OUT_H}:flags=lanczos`, '-q:v', '4',
     join(OUT, 'sim-loop-poster.jpg')], 'poster')
+  // Phones get a small loop (index.html picks it under 768 px wide).
+  run(['-y', '-sseof', `-${WINDOW + TAIL}`, '-t', String(WINDOW), '-i', raw, '-vf', 'scale=800:500:flags=lanczos,fps=24,setsar=1',
+    '-c:v', 'libx264', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-crf', '30', '-preset', 'slow', '-movflags', '+faststart', '-an',
+    join(OUT, 'sim-loop-800.mp4')], 'phone mp4')
+  // The hero's first paint: the poster as webp in the widths index.html's srcset names.
+  for (const w of [800, 1280, 1920]) {
+    await sharp(join(OUT, 'sim-loop-poster.jpg')).resize(w).webp({ quality: 78 }).toFile(join(OUT, 'landing', `hero-${w}.webp`))
+  }
 
   rmSync(vidDir, { recursive: true, force: true })
 
@@ -387,7 +396,7 @@ async function main() {
   const fd = spawnSync(ffmpegPath, ['-hide_banner', '-i', join(OUT, 'sim-loop.mp4'), '-vf', 'freezedetect=n=0.003:d=0.12', '-f', 'null', '-'], { encoding: 'utf8' })
   const freezes = [...(fd.stderr || '').matchAll(/freeze_start: ([\d.]+)/g)].map((m) => Number(m[1]).toFixed(2))
   if (freezes.length) console.log(`WARNING: the clip holds a frame at ${freezes.join(', ')}s - a capture stall; re-run for a clean take`)
-  console.log('wrote public/sim-loop.av1.mp4, public/sim-loop.webm, public/sim-loop.mp4, public/sim-loop-poster.jpg')
+  console.log('wrote public/sim-loop.av1.mp4, public/sim-loop.webm, public/sim-loop.mp4, public/sim-loop-800.mp4, public/sim-loop-poster.jpg, public/landing/hero-*.webp')
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })
