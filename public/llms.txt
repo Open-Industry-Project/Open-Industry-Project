@@ -4,6 +4,7 @@
 
 ## Site
 
+- [Full text of every page](https://www.openindustryproject.org/llms-full.txt): all the pages below in one plain-text file
 - [Free PLC & Factory Simulator in Your Browser](https://www.openindustryproject.org/): the landing page
 - [Editor](https://www.openindustryproject.org/app/): the simulator, in the browser
 - [PLC language reference](https://www.openindustryproject.org/plc/): what the PLC engine accepts in Structured Text and Ladder
@@ -15,6 +16,9 @@
 - [Free PLC Simulator Online: 3D, No Install](https://www.openindustryproject.org/plc-simulator/)
 - [Structured Text Simulator: IEC 61131-3 in the Browser](https://www.openindustryproject.org/structured-text-simulator/)
 - [Ladder Logic Simulator Online (Free)](https://www.openindustryproject.org/ladder-logic-simulator/)
+- [How to Learn PLC Programming at Home Without Hardware](https://www.openindustryproject.org/learn/plc-programming-at-home/)
+- [Free PLC Software for Students and Schools](https://www.openindustryproject.org/learn/free-plc-software-for-students/)
+- [PLC Simulator FAQ: Honest Answers](https://www.openindustryproject.org/faq/): questions from beginners, students, teachers, engineers and hobbyists, including what it does not do
 - [Factory I/O Alternative: Free and Open Source](https://www.openindustryproject.org/compare/factory-io-alternative/)
 
 ## Virtual commissioning

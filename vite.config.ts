@@ -9,6 +9,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 import { computeAssetVersions } from './scripts/lib/asset-versions.mjs'
 import { bundledLicenses } from './scripts/lib/bundled-licenses.mjs'
 import { monacoDompurify } from './scripts/lib/monaco-dompurify.mjs'
+import { llmsFullText } from './scripts/lib/llms-full.mjs'
 import { sitemapXml } from './scripts/lib/sitemap.mjs'
 
 const entry = (p: string): string => fileURLToPath(new URL(p, import.meta.url))
@@ -26,6 +27,23 @@ function sitemapPlugin(): Plugin {
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemapXml(inputs, { root }) })
+    },
+  }
+}
+
+/** writes dist/llms-full.txt: the text of every content page in one file for a language model (scripts/lib/llms-full.mjs) */
+function llmsFullPlugin(): Plugin {
+  let root = ''
+  let inputs: Record<string, string> = {}
+  return {
+    name: 'oip-llms-full',
+    apply: 'build',
+    configResolved(c) {
+      root = c.root
+      inputs = (c.build.rollupOptions?.input ?? {}) as Record<string, string>
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'llms-full.txt', source: llmsFullText(inputs, { root }) })
     },
   }
 }
@@ -223,6 +241,7 @@ export default defineConfig({
     react(),
     renderFullReload,
     sitemapPlugin(),
+    llmsFullPlugin(),
     assetVersions,
     coiHeadersOn304,
     devProdAssets,
@@ -388,6 +407,9 @@ export default defineConfig({
         ladderLogicSimulator: entry('./ladder-logic-simulator/index.html'),
         compareFactoryIo: entry('./compare/factory-io-alternative/index.html'),
         virtualCommissioning: entry('./virtual-commissioning/index.html'),
+        faq: entry('./faq/index.html'),
+        learnAtHome: entry('./learn/plc-programming-at-home/index.html'),
+        learnStudents: entry('./learn/free-plc-software-for-students/index.html'),
         privacy: entry('./privacy/index.html'),
       },
     },

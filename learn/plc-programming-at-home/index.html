@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#17191b" />
+
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <title>How to Learn PLC Programming at Home Without Hardware | Open Industry Project</title>
+    <meta name="description" content="Learn PLC programming at home with no hardware: a free browser simulator with a built-in PLC, Ladder and Structured Text, and a 3D conveyor line to test your program on." />
+    <link rel="canonical" href="https://www.openindustryproject.org/learn/plc-programming-at-home/" />
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "TechArticle",
+          "@id": "https://www.openindustryproject.org/learn/plc-programming-at-home/#article",
+          "headline": "How to learn PLC programming at home without hardware",
+          "description": "Learn PLC programming at home with no hardware: a free browser simulator with a built-in PLC, Ladder and Structured Text, and a 3D conveyor line to test your program on.",
+          "url": "https://www.openindustryproject.org/learn/plc-programming-at-home/",
+          "mainEntityOfPage": "https://www.openindustryproject.org/learn/plc-programming-at-home/",
+          "image": "https://www.openindustryproject.org/og-image.jpg",
+          "isPartOf": {
+            "@id": "https://www.openindustryproject.org/#website"
+          },
+          "publisher": {
+            "@id": "https://www.openindustryproject.org/#org"
+          },
+          "inLanguage": "en"
+        },
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://www.openindustryproject.org/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "Learn PLC programming at home",
+              "item": "https://www.openindustryproject.org/learn/plc-programming-at-home/"
+            }
+          ]
+        }
+      ]
+    }
+    </script>
+
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Open Industry Project" />
+    <meta property="og:title" content="How to Learn PLC Programming at Home Without Hardware | Open Industry Project" />
+    <meta property="og:description" content="Learn PLC programming at home with no hardware: a free browser simulator with a built-in PLC, Ladder and Structured Text, and a 3D conveyor line to test your program on." />
+    <meta property="og:url" content="https://www.openindustryproject.org/learn/plc-programming-at-home/" />
+    <meta property="og:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261017" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="How to Learn PLC Programming at Home Without Hardware | Open Industry Project" />
+    <meta name="twitter:description" content="Learn PLC programming at home with no hardware: a free browser simulator with a built-in PLC, Ladder and Structured Text, and a 3D conveyor line to test your program on." />
+
+    <!-- A hand-written page: every fact below is read from this repository (README, docs/, public/st-capabilities.json and the guides). Change those and this goes stale. -->
+
+    <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin />
+
+    <link rel="stylesheet" href="/src/site/site.css" />
+    <script type="module" src="/src/site/copyCode.js"></script>
+  </head>
+
+  <body class="doc">
+
+    <header class="nav">
+      <div class="wrap nav-inner">
+        <a class="nav-logo" href="/" aria-label="Open Industry Project home"><img src="/oip-logo.svg" alt="Open Industry Project" /></a>
+        <nav class="nav-links" aria-label="Site">
+          <a href="/plc/">PLC reference</a>
+          <a href="/guides/">Guides</a>
+          <a href="https://github.com/Open-Industry-Project/Open-Industry-Project" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+        <a class="btn btn-sm" href="/app/">Open the editor</a>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <h1>How to Learn PLC Programming at Home Without Hardware</h1>
+        <p class="lede">
+          You can learn PLC programming at home with no hardware. Open Industry Project is a free simulator in your browser with its own built-in PLC, which runs Ladder Diagram and Structured Text, and a 3D line of conveyors and sensors to control. There is nothing to install, no account to make, and no limit on how often you practise.
+        </p>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+        </p>
+      </section>
+    </main>
+    <section class="section">
+      <div class="wrap">
+        <h2>Do I need to buy a PLC to learn?</h2>
+        <p>
+          No. The skill you build first is logic: how a controller reads inputs, decides, and writes outputs, again and
+          again. That needs a program and something to control, not a cabinet. The simulator has its own PLC, so there
+          is no hardware to buy and no vendor software to install.
+        </p>
+        <p>
+          The thing the program controls is a 3D line. Cartons are rigid bodies, so they jam and back up when the
+          program gets it wrong. If a belt never stops, the cause is in your program, and you change it and run again.
+          Nothing is at risk and nothing needs wiring.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>What do I need at home?</h2>
+        <p>
+          A computer with a current browser. The editor opens at <a href="/app/?scene=demo">openindustryproject.org/app</a>
+          with a demo palletizing line already running. It is free, with no account and no licence key, and the source
+          is under the MIT License.
+        </p>
+        <p>
+          The desktop app for Windows and Linux is optional. It adds one thing a browser tab cannot do, which is open a
+          network port to talk to an outside PLC. There is no macOS desktop build, and the browser version works on a
+          Mac. You do not need either for the first months of practice.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>In what order should I learn?</h2>
+        <p>A suggested order, each step small enough to finish in one sitting:</p>
+        <ol class="steps">
+          <li>Open the <a href="/app/?scene=demo">demo line</a>, press Play, and open the PLC panel. Read the program that drives the palletizer, and select a part to see which tags it uses.</li>
+          <li>Learn the scan cycle: read the inputs, run the program from top to bottom, write the outputs, repeat. The demo scans every 10 ms.</li>
+          <li>Write a seal-in: a motor that keeps running after Start and stops on Stop.</li>
+          <li>Add a timer, then a counter. Use a photo eye to count boxes on a belt.</li>
+          <li>Write the same logic in both languages, so you can read Ladder and Structured Text.</li>
+          <li>Break the line on purpose, and fix it.</li>
+        </ol>
+        <p>
+          Run the <a href="/app/?tour=1">guided tutorial</a> first if you would like to place a conveyor and a sensor
+          yourself before writing code.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>What does a first program look like?</h2>
+        <p>
+          A motor with a start and a stop button is the usual first rung. This is the same logic in both languages.
+          Paste either into the PLC panel and wire the tags to a belt and two push buttons.
+        </p>
+        <h3>Structured Text</h3>
+<pre class="code" translate="no" data-copy><code>VAR_INPUT Start : BOOL; Stop : BOOL; END_VAR
+VAR_OUTPUT Motor : BOOL; END_VAR
+Motor := (Start OR Motor) AND NOT Stop;</code></pre>
+        <h3>Ladder Diagram, text form</h3>
+<pre class="code" translate="no" data-copy><code>VAR_INPUT Start : BOOL; Stop : BOOL; END_VAR
+VAR_OUTPUT Motor : BOOL; END_VAR
+LADDER
+  [|Start|, |Motor|] |/Stop| (Motor);
+END_LADDER</code></pre>
+        <p>
+          The second step is a timer. This program holds a signal for two seconds after a box blocks the photo eye.
+        </p>
+<pre class="code" translate="no" data-copy><code>VAR_INPUT Eye : BOOL; END_VAR
+VAR_OUTPUT Hold : BOOL; END_VAR
+VAR Dwell : TON; END_VAR
+Dwell(IN := Eye, PT := T#2s);
+Hold := Dwell.Q;</code></pre>
+        <p>
+          More programs, with counters and edge detection, are on the
+          <a href="/structured-text-simulator/">Structured Text simulator</a> and
+          <a href="/ladder-logic-simulator/">ladder logic simulator</a> pages.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How do I practise without a teacher?</h2>
+        <ul class="dash">
+          <li>Use the PLC panel while the line runs. It shows live values, and in the ladder view it shows where power flows on the current scan, so you can see why a rung does not do what you meant.</li>
+          <li>Keep the <a href="/plc/">PLC language reference</a> open. It lists what the engine accepts and refuses, so an error tells you what to change.</li>
+          <li>Write a project test. A test is a small JSON file that runs the scene headless for a number of simulated seconds, presses inputs at set times and checks tags or outcomes, such as how many boxes reached a zone. Tests can also break things on purpose: a sensor stuck clear, or a motor that stops answering.</li>
+          <li>Build your own line from the catalog: belt and roller conveyors, curves, diverters, photo eyes, push buttons and stack lights. Parts snap end to end.</li>
+        </ul>
+        <p>
+          Guided exercises with automatic checking are not on the site yet. The tutorial, the worked programs and your
+          own tests are what exists today.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>When do I need real hardware?</h2>
+        <p>
+          When you want to learn a particular brand's software, real wiring, or anything safety related. A simulator
+          teaches the logic, and a job will want the brand's editor too. The project does not include any vendor's
+          instruction set, and it is not affiliated with those vendors.
+        </p>
+        <p>
+          If you have a controller, or a free soft PLC such as OpenPLC, the desktop app can connect it to the simulated
+          line over Modbus TCP and other protocols, so your program drives a 3D plant. The
+          <a href="/guides/">connection guides</a> go through it step by step, and
+          <a href="/virtual-commissioning/">virtual commissioning</a> explains why engineers do this.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>What will it not teach me?</h2>
+        <ul class="dash">
+          <li>A vendor's instruction set or editor. The engine runs a subset of IEC 61131-3, and it is not certified.</li>
+          <li>Function Block Diagram, Sequential Function Chart and Instruction List. They are not read.</li>
+          <li>Safety. A program here is not a safety function, and the simulator is not safety-rated.</li>
+          <li>Site commissioning. It is a model of a line, and it does not replace testing on real equipment.</li>
+        </ul>
+        <p>
+          It is also an early release, and a project can change in an update, so keep a copy of anything you care
+          about. Programs leave as <code>.st</code> files or PLCopen XML, so your work is not locked in.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Where should I go next?</h2>
+        <ul class="dash">
+          <li>Pick a language: <a href="/ladder-logic-simulator/">ladder logic</a> or <a href="/structured-text-simulator/">Structured Text</a>.</li>
+          <li>Teaching or studying in a school: <a href="/learn/free-plc-software-for-students/">free PLC software for students</a>.</li>
+          <li>Still comparing tools: the <a href="/plc-simulator/">free PLC simulator</a> page and the <a href="/faq/">questions and answers</a>.</li>
+        </ul>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+          <a class="btn" href="/app/?tour=1">Build a first line with the guided tutorial</a>
+        </p>
+      </div>
+    </section>
+
+
+    <footer class="site">
+      <div class="wrap">
+        <div class="foot-grid">
+          <div>
+            <img class="mark" src="/oip-logo.svg" alt="Open Industry Project" />
+            <p class="blurb">A free industrial simulator, in your browser or as a desktop app.</p>
+          </div>
+          <div>
+            <h4>Get it</h4>
+            <ul>
+              <li><a href="https://downloads.openindustryproject.org/desktop/Open-Industry-Project-Setup.exe">Download for Windows</a></li>
+              <li><a href="https://downloads.openindustryproject.org/desktop/open-industry-project_amd64.deb">Download for Linux (.deb)</a></li>
+              <li><a href="/app/">Launch the simulator in the browser</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Explore</h4>
+            <ul>
+              <li><a href="/plc-simulator/">Free PLC simulator</a></li>
+              <li><a href="/learn/plc-programming-at-home/">Learn PLC programming at home</a></li>
+              <li><a href="/learn/free-plc-software-for-students/">Free PLC software for students</a></li>
+              <li><a href="/faq/">Questions and answers</a></li>
+              <li><a href="/virtual-commissioning/">Virtual commissioning</a></li>
+              <li><a href="/guides/">All guides</a></li>
+              <li><a href="/plc/">PLC language reference</a></li>
+              <li><a href="/app/?scene=demo">See a PLC-driven line run</a></li>
+              <li><a href="/about/">About the project</a></li>
+              <li><a href="/">Back to the front page</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="foot-bottom">
+          <span>&copy; Automation Standard LLC and contributors</span>
+        </div>
+        <p class="tm-notice">Product names are trademarks of their owners, named only to identify them. This project is not affiliated with or endorsed by them.</p>
+      </div>
+    </footer>
+  </body>
+</html>

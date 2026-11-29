@@ -65,3 +65,4 @@ Operational records rather than design docs: useful when touching the area, not 
 - [three.js coupling ledger](three-coupling.md) - every three.js internals patch, and the upgrade checklist
 - [WebGPU instancing](webgpu-instancing.md) - the resize and duplicate hitch, its cause in three, and our mitigations
 - [Hosting](cdn-runbook.md) - the Cloudflare Pages setup and its measurements
+- [Search and AI discovery](seo.md) - the sitemap, llms.txt and llms-full.txt, JSON-LD, and how to add a public page

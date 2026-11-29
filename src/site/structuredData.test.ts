@@ -16,6 +16,9 @@ const pages = [
   'ladder-logic-simulator/index.html',
   'compare/factory-io-alternative/index.html',
   'virtual-commissioning/index.html',
+  'faq/index.html',
+  'learn/plc-programming-at-home/index.html',
+  'learn/free-plc-software-for-students/index.html',
   ...readdirSync(join(root, 'guides'), { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => `guides/${d.name}/index.html`),
@@ -42,8 +45,8 @@ function types(node: unknown, into: string[] = []): string[] {
 }
 
 describe('structured data', () => {
-  it('covers the landing, the PLC page, privacy, the topic pages and every guide', () => {
-    expect(pages.length).toBeGreaterThanOrEqual(22)
+  it('covers the landing, the PLC page, privacy, the topic pages, the FAQ, the learn pages and every guide', () => {
+    expect(pages.length).toBeGreaterThanOrEqual(25)
   })
 
   for (const page of pages) {

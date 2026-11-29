@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#17191b" />
+
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <title>PLC Simulator FAQ: Honest Answers | Open Industry Project</title>
+    <meta name="description" content="Answers to the questions people ask about a free PLC simulator in the browser: learning at home, ladder and Structured Text, school use, virtual commissioning, HMI testing, and what it does not do." />
+    <link rel="canonical" href="https://www.openindustryproject.org/faq/" />
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebPage",
+          "@id": "https://www.openindustryproject.org/faq/#page",
+          "headline": "PLC simulator FAQ: honest answers for learners and engineers",
+          "description": "Answers to the questions people ask about a free PLC simulator in the browser: learning at home, ladder and Structured Text, school use, virtual commissioning, HMI testing, and what it does not do.",
+          "url": "https://www.openindustryproject.org/faq/",
+          "mainEntityOfPage": "https://www.openindustryproject.org/faq/",
+          "image": "https://www.openindustryproject.org/og-image.jpg",
+          "isPartOf": {
+            "@id": "https://www.openindustryproject.org/#website"
+          },
+          "publisher": {
+            "@id": "https://www.openindustryproject.org/#org"
+          },
+          "inLanguage": "en"
+        },
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://www.openindustryproject.org/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "FAQ",
+              "item": "https://www.openindustryproject.org/faq/"
+            }
+          ]
+        }
+      ]
+    }
+    </script>
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Open Industry Project" />
+    <meta property="og:title" content="PLC Simulator FAQ: Honest Answers | Open Industry Project" />
+    <meta property="og:description" content="Answers to the questions people ask about a free PLC simulator in the browser: learning at home, ladder and Structured Text, school use, virtual commissioning, HMI testing, and what it does not do." />
+    <meta property="og:url" content="https://www.openindustryproject.org/faq/" />
+    <meta property="og:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261017" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="PLC Simulator FAQ: Honest Answers | Open Industry Project" />
+    <meta name="twitter:description" content="Answers to the questions people ask about a free PLC simulator in the browser: learning at home, ladder and Structured Text, school use, virtual commissioning, HMI testing, and what it does not do." />
+
+    <!-- A hand-written page: every answer below is read from this repository (README, docs/, the guides and the language pages). Change those and this goes stale. No FAQPage markup, on purpose (docs/seo.md). -->
+
+    <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin />
+
+    <link rel="stylesheet" href="/src/site/site.css" />
+    <script type="module" src="/src/site/copyCode.js"></script>
+  </head>
+
+  <body class="doc">
+
+    <header class="nav">
+      <div class="wrap nav-inner">
+        <a class="nav-logo" href="/" aria-label="Open Industry Project home"><img src="/oip-logo.svg" alt="Open Industry Project" /></a>
+        <nav class="nav-links" aria-label="Site">
+          <a href="/plc/">PLC reference</a>
+          <a href="/guides/">Guides</a>
+          <a href="https://github.com/Open-Industry-Project/Open-Industry-Project" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+        <a class="btn btn-sm" href="/app/">Open the editor</a>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <h1>PLC Simulator FAQ: Honest Answers for Learners and Engineers</h1>
+        <p class="lede">
+          Open Industry Project is a free PLC simulator that runs in your browser. These are the questions people ask about it, answered plainly, including what it does not do. It is not certified, not safety-rated and has no vendor instruction sets.
+        </p>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+        </p>
+      </section>
+    </main>
+    <section class="section">
+      <div class="wrap">
+        <h2>Which question is yours?</h2>
+        <ul class="dash">
+          <li><a href="#beginner">Beginner questions</a></li>
+          <li><a href="#student">Student questions</a></li>
+          <li><a href="#career-changer">Career changer questions</a></li>
+          <li><a href="#controls-engineer">Controls engineer questions</a></li>
+          <li><a href="#teacher">Teacher questions</a></li>
+          <li><a href="#hmi-scada">HMI and SCADA developer questions</a></li>
+          <li><a href="#hobbyist">Hobbyist questions</a></li>
+          <li><a href="#project">About the project</a></li>
+        </ul>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2 id="beginner">Beginner questions</h2>
+        <h3>What is a PLC?</h3>
+        <p>
+          A PLC is a rugged industrial computer that controls machines. On every scan it reads its inputs, runs the program from top to bottom, and writes its outputs, many times a second. Sensors and buttons connect to it, and so do motors and lamps. In the simulator the PLC is built in, so you can watch the whole loop on a conveyor with a photo eye. Start with the <a href="/plc-simulator/">free PLC simulator</a>.
+        </p>
+        <h3>Can I learn PLC programming without buying a PLC?</h3>
+        <p>
+          Yes. The program logic is the same skill, and the simulator has its own PLC, so nothing needs wiring or buying. You write a program, press Play and watch a 3D line obey it. What you will not learn is a brand's software or real wiring. The page on <a href="/learn/plc-programming-at-home/">learning PLC programming at home</a> gives a suggested order.
+        </p>
+        <h3>Is there a free PLC simulator for beginners?</h3>
+        <p>
+          Yes, this one is free, with no account or licence key. Whether it is the best for you depends on the controller you aim for. It teaches IEC 61131-3 Ladder Diagram and Structured Text, and it has no vendor's instruction set. If a course or employer uses one brand's software, practise in that tool as well. See the <a href="/plc-simulator/">free PLC simulator</a> page.
+        </p>
+        <h3>Should I learn ladder logic or Structured Text first?</h3>
+        <p>
+          Pick the one that matches how you think. Ladder draws logic as rungs, which suits people from electrical work. Structured Text reads like a small programming language, which suits people who already code. Both run the same engine here, so you can write one idea in both. Try the <a href="/ladder-logic-simulator/">ladder logic simulator</a> or the <a href="/structured-text-simulator/">Structured Text simulator</a>.
+        </p>
+        <h3>What is a scan cycle?</h3>
+        <p>
+          A scan cycle is one pass of the PLC's loop: read the inputs, run the program, write the outputs. Then it starts again. The scan time is part of a project, and the demo line scans every 10 ms. Because outputs change only at the end of a scan, the order of your logic matters. The <a href="/plc/">PLC language reference</a> lists the rules the engine follows.
+        </p>
+        <h3>How does a seal-in circuit work?</h3>
+        <p>
+          A seal-in keeps an output on after a momentary button is released. The output's own contact sits in parallel with the Start contact, so once the output is on it holds itself, and a normally closed Stop contact in series breaks the hold. In Structured Text it is one line: <code>Motor := (Start OR Motor) AND NOT Stop;</code>. See the <a href="/ladder-logic-simulator/">ladder logic simulator</a> for both forms.
+        </p>
+        <h3>What is the difference between TON and TOF timers?</h3>
+        <p>
+          TON is an on-delay timer and TOF is an off-delay timer. A TON output turns on after its input has stayed true for the preset time. A TOF output turns on at once and stays on for the preset time after its input goes false. Both are in the engine, along with TP, counters and edge blocks. Examples are on the <a href="/structured-text-simulator/">Structured Text simulator</a> page.
+        </p>
+        <h3>What does a photo eye do?</h3>
+        <p>
+          A photo eye, or photoelectric sensor, detects an object by a light beam that the object blocks or reflects. On a conveyor it tells the program that a box has arrived, so the program can stop a belt, count a box or divert it. The catalog has photo eyes, color and laser sensors and light curtains. Place one in the <a href="/app/?scene=demo">demo line</a> and read its tag.
+        </p>
+        <h3>Can I run a PLC simulator online without downloading anything?</h3>
+        <p>
+          Yes. The editor runs in a current browser tab, with nothing to install and no account. Open it, press Play and the built-in PLC starts running the demo program. A desktop app for Windows and Linux exists, but it is needed only to connect an outside PLC, because a browser tab cannot open a network port. Start at the <a href="/app/?scene=demo">demo line</a>.
+        </p>
+        <h3>How long does it take to learn PLC programming?</h3>
+        <p>
+          We cannot give a figure, because nobody has measured it for this tool and people start from different places. A first seal-in rung and a timer are quick to try. Real fluency comes from many small lines of your own. The page on <a href="/learn/plc-programming-at-home/">learning PLC programming at home</a> suggests an order, and every step can be repeated as often as you like.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2 id="student">Student questions</h2>
+        <h3>What PLC projects can students build?</h3>
+        <p>
+          Typical projects are a start and stop motor, a box counter with a full-pallet flag, a jam detector, a diverter that sorts boxes, and a palletizing cell like the demo. Each is a small 3D line plus a program. A thesis can go further: add your own parts, connect an outside controller, and write tests. See <a href="/learn/free-plc-software-for-students/">free PLC software for students</a>.
+        </p>
+        <h3>Are there ladder logic examples with solutions?</h3>
+        <p>
+          Some. The <a href="/ladder-logic-simulator/">ladder logic simulator</a> and <a href="/structured-text-simulator/">Structured Text simulator</a> pages hold worked programs that compile in the engine, such as a seal-in, a jam timer, a counter and a divert. The site does not yet have a set of exercises with a solution key. Today the examples are for reading, pasting and changing, and they are not graded.
+        </p>
+        <h3>Can I write a traffic light program?</h3>
+        <p>
+          Yes, though there is no ready exercise for it. A traffic light is a sequence of timed outputs, which you can write in Structured Text with TON timers and a CASE statement, or in ladder. The catalog has stack lights you can wire to the outputs, so you see the result on the 3D line. The <a href="/structured-text-simulator/">Structured Text simulator</a> page shows the building blocks.
+        </p>
+        <h3>How do I program a conveyor sorting line?</h3>
+        <p>
+          Place conveyors, a photo eye and a diverter, give each a tag, then write the logic that decides when to divert. The Structured Text page has a small program that uses a rising edge and a CASE to divert every other box. Cartons are rigid bodies, so a wrong program jams the line. Open the <a href="/app/?scene=demo">demo line</a> to see a larger one.
+        </p>
+        <h3>Is there a PDF of lab exercises?</h3>
+        <p>
+          No. The site has no PDF workbook and no video course. What exists is the simulator, a guided tutorial that builds a first line, worked programs on the language pages, and the <a href="/plc/">PLC language reference</a>. If you write exercises for a class, a project can be saved with its program and tests.
+        </p>
+        <h3>Can I simulate a thesis project line?</h3>
+        <p>
+          Yes. You can build the line from catalog parts, add custom parts from your own model (.glb, STEP or USD) or through the part SDK, program it, and write tests that check outcomes such as how many boxes reach a zone. Say plainly in the thesis that it is a model, not a certified plant. See the <a href="/virtual-commissioning/">virtual commissioning</a> page.
+        </p>
+        <h3>Is Structured Text like C or Pascal?</h3>
+        <p>
+          It is closer to Pascal. It has IF, CASE, FOR and WHILE, typed variables, and := for assignment, so C programmers adapt fast. The big difference is the scan model: the program body runs again on every scan, and timers and edge blocks keep state between scans. The <a href="/plc/">PLC language reference</a> lists the types and blocks the engine accepts.
+        </p>
+        <h3>Is this a free Factory I/O alternative?</h3>
+        <p>
+          It covers a similar idea, a 3D line you control from a PLC program, and it is free and open source under the MIT licence. It is not a copy, and it has fewer ready-made scenes and no vendor drivers. The <a href="/compare/factory-io-alternative/">Factory I/O comparison</a> sets out the differences as facts, so you can choose for your own needs.
+        </p>
+        <h3>Does it run on a Chromebook?</h3>
+        <p>
+          We do not know. The editor needs a current browser with WebAssembly, and it runs 3D physics, so a low-power device may be slow. We have not measured Chromebooks and will not promise it. Open the <a href="/app/?scene=demo">demo line</a> on the machine you plan to use and press Play. If it runs smoothly there, it will run your own line.
+        </p>
+        <h3>Can I import PLCopen XML?</h3>
+        <p>
+          Yes. Programs go in and out as <code>.st</code> files or PLCopen XML, ladder included, so work is not locked in. The engine reads IEC 61131-3 only and refuses what it does not accept, naming the problem. It is a subset and it is not certified. The <a href="/plc/">PLC language reference</a> lists what is accepted and where it differs from the standard.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2 id="career-changer">Career changer questions</h2>
+        <h3>Can I get a controls job by practising on a simulator?</h3>
+        <p>
+          No simulator can promise that. Practice here builds understanding of scans, logic, timers and tag mapping, and you can show projects you built. It gives no certificate, and many employers want experience on their own platform. Use it as a free place to learn the basics before you spend money on training.
+        </p>
+        <h3>Should I learn Allen-Bradley or Siemens?</h3>
+        <p>
+          This site cannot decide that for you. It teaches IEC 61131-3 ideas that every brand shares: scan cycle, contacts and coils, timers, counters and tags. The instruction sets and editors of each brand differ, and OIP has none of them. Look at job adverts in your region, then add that brand's own tool to your practice.
+        </p>
+        <h3>Can I practise Studio 5000 or TIA Portal here?</h3>
+        <p>
+          No. The project does not use or copy any vendor's software, instruction set or file format, and it is not affiliated with those vendors. You write standard Ladder Diagram and Structured Text in the built-in editor. The ideas carry over, but the screens and instruction names will differ. See the <a href="/plc/">PLC language reference</a> for what the engine accepts.
+        </p>
+        <h3>Does it help with PLC interview preparation?</h3>
+        <p>
+          Partly. You can practise the logic that interviews often ask for: seal-ins, timers, counters, edge detection and simple sequences, and you can explain a program you ran on a 3D line. It will not cover brand-specific questions, wiring or safety standards. Use the <a href="/ladder-logic-simulator/">ladder logic simulator</a> for the first and a vendor's own material for the second.
+        </p>
+        <h3>Can I practise troubleshooting a conveyor jam?</h3>
+        <p>
+          Yes, in a model. Cartons are rigid bodies, so a wrong program really jams the line, and you can read live values in the PLC panel to find why. Tests can also break things on purpose: a sensor stuck clear, a motor that stops answering, a dropped I/O network. It is a rehearsal and not a real fault.
+        </p>
+        <h3>Can I design an E-stop circuit with it?</h3>
+        <p>
+          You can program how a control program reacts to an E-stop input and watch the line stop, and the catalog has push buttons and light curtains. It is not safety-rated, and a program here is not a safety function. Real E-stop circuits need certified safety hardware and a qualified engineer. Treat the simulator as a way to practise the logic only.
+        </p>
+        <h3>Does it give a certificate or certification?</h3>
+        <p>
+          No. There is no course certificate, no exam and no accreditation, and the project makes no claim that the PLC engine is certified or compliant. It is a free simulator. If you need a credential, look for an accredited course and use this tool to practise between lessons.
+        </p>
+        <h3>Is there a free course with labs?</h3>
+        <p>
+          Not a full course. There is a guided tutorial that builds a first line, pages on <a href="/learn/plc-programming-at-home/">learning PLC programming at home</a>, the language pages, a reference, and guides for connecting real equipment. Guided exercises with automatic checking are not on the site yet. You can follow the pages in order and write your own project tests as labs.
+        </p>
+        <h3>How do I learn I/O and tag mapping?</h3>
+        <p>
+          Give each part a tag name in the Inspector, then read and write that tag from your program. A plain name such as <code>Motor</code> stays inside the simulator. A tag written as an I/O address such as <code>%QX0.0</code> is what travels to an outside PLC. The <a href="/plc-simulator/">free PLC simulator</a> page shows a first program, and the <a href="/guides/">connection guides</a> show the wiring side.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2 id="controls-engineer">Controls engineer questions</h2>
+        <h3>Can I do virtual commissioning without enterprise tools?</h3>
+        <p>
+          Yes, for the first rounds. You model a line, connect your own controller over a standard protocol, and find wiring, mapping and logic mistakes before the site visit. It is free, open source and runs in a browser or desktop app. It is a model, so it does not replace site commissioning. Read the <a href="/virtual-commissioning/">virtual commissioning</a> page.
+        </p>
+        <h3>Can I connect a real PLC to a 3D simulation?</h3>
+        <p>
+          Yes, from the desktop app. It can talk to a PLC over Modbus TCP, EtherNet/IP, S7 PUT/GET, SLMP or ADS, or serve the plant to a PLC that polls it. A browser tab cannot open a network port, so the desktop app is required. Each protocol has a step-by-step page in the <a href="/guides/">connection guides</a>.
+        </p>
+        <h3>Can I use it for factory acceptance testing?</h3>
+        <p>
+          No. It is not a validated FAT tool, and it is not certified. It helps you find mistakes earlier, such as swapped tags, wrong sensor logic or an unhandled jam, so fewer reach the test. Acceptance testing still belongs on real equipment. The <a href="/virtual-commissioning/">virtual commissioning</a> page lists what to know before relying on it.
+        </p>
+        <h3>Does it work with soft PLCs?</h3>
+        <p>
+          It does with OpenPLC: the project's own checks run OpenPLC as the controller beside the simulator over Modbus TCP. Other soft PLCs that speak Modbus TCP, OPC UA or the protocols above can connect, but we have not tested each product. Guide pages show the settings, including the OpenPLC Editor's remote device page.
+        </p>
+        <h3>Does it connect to a Siemens S7?</h3>
+        <p>
+          It has an S7 PUT/GET client for S7-1200 and S7-1500 controllers with PUT/GET access turned on. Whether it also reaches a vendor's own simulation software is not something we claim. The project does not use vendor software for development or testing. See the S7 page in the <a href="/guides/">connection guides</a> for the settings.
+        </p>
+        <h3>Can I run regression tests on my control logic?</h3>
+        <p>
+          Yes. A project test is a small JSON file that runs the scene headless for a number of simulated seconds, presses inputs at set times, and checks tags or physical outcomes. It runs from the command line with a real exit code, so a script or a pre-commit hook can run it. See the <a href="/virtual-commissioning/">virtual commissioning</a> page.
+        </p>
+        <h3>Can I import CAD models?</h3>
+        <p>
+          Yes. A model in .glb, STEP or USD format can become a custom part, and the part SDK adds joints and behavior such as a gate that moves on a PLC command. The guides show how to make a part from a CAD or Blender model.
+        </p>
+        <h3>How large a line can it run?</h3>
+        <p>
+          We do not publish a limit. The physics engine is Jolt compiled to WebAssembly and multi-threaded, and the program scans on a worker of its own, but the speed depends on your computer. The project has a benchmark for a large reference line. Try your own line and watch the frame rate before you plan a big model.
+        </p>
+        <h3>Can it run headless in CI?</h3>
+        <p>
+          Yes. Several command-line tools run without a browser, with real exit codes: a program check, a project validator, a wiring check and a project test runner. A pipeline can call them on every commit. They are documented in the repository's CLI guide. The <a href="/virtual-commissioning/">virtual commissioning</a> page shows how a check becomes a repeatable test.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2 id="teacher">Teacher questions</h2>
+        <h3>Is there a free PLC lab for an online class?</h3>
+        <p>
+          Yes. The editor needs no account, no licence key and no install, so a class can open the same link and start. It includes its own PLC, so students need no hardware. The page on <a href="/learn/free-plc-software-for-students/">free PLC software for students</a> describes what a course can build with it, and what it cannot yet do.
+        </p>
+        <h3>Can students work on the same scene?</h3>
+        <p>
+          Yes. A room can be shared for live editing, so several people edit one scene together, and a view-only link lets someone watch without changing anything. This suits pair work and a teacher looking at a student's line. Rooms run through a collaboration server, so they need a network connection.
+        </p>
+        <h3>Can I set graded assignments that check automatically?</h3>
+        <p>
+          Not today. Graded, auto-checked tasks are not part of the site. You can write a project test, a JSON file that runs the line and checks tags or outcomes, and run it from the command line on student projects. That takes some scripting and it is not a grading portal.
+        </p>
+        <h3>Will it run on locked-down school computers?</h3>
+        <p>
+          It might. In a browser it needs no install and no account, which helps with locked-down machines. It does need a current browser with WebAssembly, and a school network that allows the site. We have not tested managed devices. Before a class, open the <a href="/app/?scene=demo">demo line</a> on one student machine and press Play.
+        </p>
+        <h3>Does it match an IEC 61131-3 curriculum?</h3>
+        <p>
+          Partly. It teaches Ladder Diagram and Structured Text, two of the IEC 61131-3 languages, as a working subset. It does not read Function Block Diagram, Sequential Function Chart or Instruction List. It is not certified. Compare the <a href="/plc/">PLC language reference</a> with your syllabus to see what is covered.
+        </p>
+        <h3>Can students export their work?</h3>
+        <p>
+          Yes. A program leaves as an <code>.st</code> file or PLCopen XML, ladder included, and a project can be saved as one document. The desktop app can also save a project as a folder on disk, with the program as plain text files, so a course can keep starter files in a git repository.
+        </p>
+        <h3>Does it work offline?</h3>
+        <p>
+          Partly. Once the editor has loaded, the simulator keeps running without a network connection, and the desktop app for Windows and Linux runs as an installed program. Live rooms and anything that needs the collaboration server need a connection. Reload behavior depends on the browser, so test it on one machine first.
+        </p>
+        <h3>What does it cost per student?</h3>
+        <p>
+          Nothing. The editor is free, with no account and no licence key, and the source is MIT-licensed on GitHub. A class does not need seats, a server or a license manager. The desktop app is also free. Read <a href="/learn/free-plc-software-for-students/">free PLC software for students</a> for the details a school will ask about.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2 id="hmi-scada">HMI and SCADA developer questions</h2>
+        <h3>Can I test an HMI without a PLC?</h3>
+        <p>
+          Yes. Build a line, write a small program in the built-in PLC, and let the HMI read the line's values from the simulator. The desktop app includes an OPC UA server for this, and an MQTT publisher works in the desktop app or the browser. You get live, changing values without a real controller. See the <a href="/guides/">connection guides</a>.
+        </p>
+        <h3>Does it provide an OPC UA server with realistic data?</h3>
+        <p>
+          Yes, in the desktop app. A SCADA or HMI client can browse and read the running simulation, such as sensor states, motor commands and counters. The values come from the 3D line, so they change as boxes move. The OPC UA guide gives the address and steps.
+        </p>
+        <h3>Can I use it with Ignition?</h3>
+        <p>
+          Any OPC UA client can connect to the simulator's server, and Ignition is one. We do not claim that Ignition or any other commercial product was tested. The project's rules allow only a connection check against a runtime a tester is licensed to run. Try it, and tell us on Discord what you find.
+        </p>
+        <h3>Can it act as a Modbus slave?</h3>
+        <p>
+          Yes. The desktop app can serve the plant as a Modbus TCP server, the way a remote I/O rack does, and your PLC or HMI acts as the master that polls it. It answers discrete inputs, coils and registers. The unit ID is ignored. Port and mapping are in the Modbus page of the <a href="/guides/">connection guides</a>.
+        </p>
+        <h3>Can I get plant data on MQTT?</h3>
+        <p>
+          Yes. The MQTT publisher sends the program's variables to a broker, so a dashboard or any MQTT client can follow them, and it can write them back. It works in the desktop app and in the browser. The guide shows the topics and settings. It is a good way to feed a dashboard that has no PLC behind it.
+        </p>
+        <h3>Can I test alarms with it?</h3>
+        <p>
+          Partly. The simulator has no alarm server. You can make a program raise a fault tag, and a test can break things, such as a motor that stops answering or a stuck sensor, so the HMI sees the tags change. Alarm logic, limits and acknowledgement are then yours to build in the HMI.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2 id="hobbyist">Hobbyist questions</h2>
+        <h3>Can I use OpenPLC on a Raspberry Pi with a 3D conveyor?</h3>
+        <p>
+          Yes in principle, and OpenPLC is the soft PLC the project's own checks run over Modbus TCP. Point the OpenPLC Editor's remote device at the desktop app's Modbus server. We have not tested a Raspberry Pi specifically, so check the network path first. The Modbus page of the <a href="/guides/">connection guides</a> lists the settings.
+        </p>
+        <h3>Can I build my own parts?</h3>
+        <p>
+          Yes. Custom parts are portable JavaScript written against the public part SDK, or built from your own model in .glb, STEP or USD form. A part can have joints that move on a PLC command and report its position back. The guides cover each step, and the repository holds the author's tour of the SDK.
+        </p>
+        <h3>Is it open source?</h3>
+        <p>
+          Yes. The project is under the MIT License, which lets you use, copy, modify and share it. The code is on GitHub, third-party assets are credited in the licenses page, and contributions are welcome. There is no account and no licence key. The project is early, so formats can change in an update.
+        </p>
+        <h3>Does it run on a Mac?</h3>
+        <p>
+          In the browser, yes: the editor runs in a current browser on any system. The desktop app has no macOS build, only Windows (a signed installer) and Linux (.deb and AppImage). Connecting an outside PLC needs the desktop app, so that part is not available on a Mac. Start at the <a href="/app/?scene=demo">demo line</a>.
+        </p>
+        <h3>Can I connect an Arduino?</h3>
+        <p>
+          Only if it can speak one of the protocols above. The simulator serves Modbus TCP, so a board that acts as a Modbus master over Ethernet or a bridge could poll it. We have not tested an Arduino, and there is no ready recipe. Treat it as a project of your own, and share what you find on Discord.
+        </p>
+        <h3>Can I simulate a robot arm?</h3>
+        <p>
+          Partly. The catalog includes robots, and the demo palletizing line uses one with an AGV. A custom arm needs a part built with the part SDK, with joints that follow PLC commands. It is not a general robot simulator. Open the <a href="/app/?scene=demo">demo line</a> to see what exists.
+        </p>
+        <h3>Can I use it for home automation?</h3>
+        <p>
+          No. It simulates industrial lines and the PLC programs that run them, not a house. It has no smart-home protocols and no tools for lights or heating. If you want to practise logic for a home project, the timers and sensors apply, but the tool is built around conveyors and factory equipment.
+        </p>
+        <h3>Can I share my builds?</h3>
+        <p>
+          Yes. A view-only link lets anyone watch a scene without changing it, and a shared room lets people edit it live. A project can also be saved as a file or, in the desktop app, as a folder, and a program exports as <code>.st</code> or PLCopen XML. Share the file or the link.
+        </p>
+        <h3>Does it support FBD, SFC or Instruction List?</h3>
+        <p>
+          No. It runs Structured Text and Ladder Diagram, a subset of IEC 61131-3. Function Block Diagram, Sequential Function Chart and Instruction List are not read. Programs that use them cannot be imported. The <a href="/plc/">PLC language reference</a> states exactly what is accepted and refused, and where the engine knowingly differs from the standard.
+        </p>
+        <h3>Can I connect a Mitsubishi PLC?</h3>
+        <p>
+          Yes, a MELSEC PLC over SLMP. The desktop app acts as the SLMP client, reads and writes the PLC's devices, and maps them to the simulated line. The SLMP page in the <a href="/guides/">connection guides</a> gives the steps. Mitsubishi is named only to identify the product, and the project is not affiliated with it.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2 id="project">About the project</h2>
+        <h3>Is this the same as the Godot Open Industry Project?</h3>
+        <p>
+          It is the same project, rebuilt. Open Industry Project began as a Godot desktop simulator and is now a browser and desktop app on a TypeScript core. The old Godot repository is archived as <a href="https://github.com/Open-Industry-Project/Open-Industry-Project-Godot" target="_blank" rel="noopener noreferrer">Open-Industry-Project-Godot</a>. Other repositories with a similar name are not official. See <a href="/about/">About</a>.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Where should I go next?</h2>
+        <ul class="dash">
+          <li><a href="/plc-simulator/">Free PLC simulator</a>, <a href="/ladder-logic-simulator/">ladder logic</a> and <a href="/structured-text-simulator/">Structured Text</a>.</li>
+          <li><a href="/learn/plc-programming-at-home/">Learn PLC programming at home</a> and <a href="/learn/free-plc-software-for-students/">free PLC software for students</a>.</li>
+          <li><a href="/virtual-commissioning/">Virtual commissioning</a> and the <a href="/guides/">connection guides</a>.</li>
+          <li><a href="/plc/">PLC language reference</a> for what the engine accepts.</li>
+        </ul>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+        </p>
+      </div>
+    </section>
+
+
+    <footer class="site">
+      <div class="wrap">
+        <div class="foot-grid">
+          <div>
+            <img class="mark" src="/oip-logo.svg" alt="Open Industry Project" />
+            <p class="blurb">A free industrial simulator, in your browser or as a desktop app.</p>
+          </div>
+          <div>
+            <h4>Get it</h4>
+            <ul>
+              <li><a href="https://downloads.openindustryproject.org/desktop/Open-Industry-Project-Setup.exe">Download for Windows</a></li>
+              <li><a href="https://downloads.openindustryproject.org/desktop/open-industry-project_amd64.deb">Download for Linux (.deb)</a></li>
+              <li><a href="/app/">Launch the simulator in the browser</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Explore</h4>
+            <ul>
+              <li><a href="/plc-simulator/">Free PLC simulator</a></li>
+              <li><a href="/learn/plc-programming-at-home/">Learn PLC programming at home</a></li>
+              <li><a href="/learn/free-plc-software-for-students/">Free PLC software for students</a></li>
+              <li><a href="/faq/">Questions and answers</a></li>
+              <li><a href="/virtual-commissioning/">Virtual commissioning</a></li>
+              <li><a href="/guides/">All guides</a></li>
+              <li><a href="/plc/">PLC language reference</a></li>
+              <li><a href="/app/?scene=demo">See a PLC-driven line run</a></li>
+              <li><a href="/about/">About the project</a></li>
+              <li><a href="/">Back to the front page</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="foot-bottom">
+          <span>&copy; Automation Standard LLC and contributors</span>
+        </div>
+        <p class="tm-notice">Product names are trademarks of their owners, named only to identify them. This project is not affiliated with or endorsed by them.</p>
+      </div>
+    </footer>
+  </body>
+</html>
