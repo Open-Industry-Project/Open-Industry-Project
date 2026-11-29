@@ -149,6 +149,34 @@ export function renderPlcPage(m) {
   const description =
     'What the Open Industry Project PLC engine accepts in IEC 61131-3 Structured Text and Ladder Diagram, generated from the engine, and the outside tools that check it.'
 
+  const site = 'https://www.openindustryproject.org'
+  const structuredData = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'TechArticle',
+        '@id': `${m.language.page}#article`,
+        headline: 'PLC language reference',
+        description,
+        url: m.language.page,
+        mainEntityOfPage: m.language.page,
+        image: `${site}/og-image.jpg`,
+        inLanguage: 'en',
+        isPartOf: { '@id': `${site}/#website` },
+        author: { '@id': `${site}/#org` },
+        publisher: { '@id': `${site}/#org` },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: `${site}/` },
+          { '@type': 'ListItem', position: 2, name: 'PLC language reference', item: m.language.page },
+        ],
+      },
+    ],
+  }
+  const ldJson = JSON.stringify(structuredData, null, 2).replace(/^/gm, '    ')
+
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -164,6 +192,10 @@ export function renderPlcPage(m) {
     <meta name="description" content="${esc(description)}" />
     <meta name="keywords" content="IEC 61131-3, Structured Text, Ladder Diagram, PLC portability, MATIEC, PLCopen, conformance" />
     <link rel="canonical" href="${esc(m.language.page)}" />
+
+    <script type="application/ld+json">
+${ldJson}
+    </script>
 
     <meta property="og:type" content="article" />
     <meta property="og:site_name" content="Open Industry Project" />
