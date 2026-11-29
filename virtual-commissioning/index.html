@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#17191b" />
+
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <title>Open-Source Virtual Commissioning Software | Open Industry Project</title>
+    <meta name="description" content="Free, open-source virtual commissioning: test PLC code against a simulated 3D line before it reaches the floor. Connect real PLCs, SCADA and HMIs over Modbus TCP, OPC UA, S7, SLMP, ADS and MQTT." />
+    <link rel="canonical" href="https://www.openindustryproject.org/virtual-commissioning/" />
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "TechArticle",
+          "@id": "https://www.openindustryproject.org/virtual-commissioning/#article",
+          "headline": "Open-source virtual commissioning software",
+          "description": "Free, open-source virtual commissioning: test PLC code against a simulated 3D line before it reaches the floor. Connect real PLCs, SCADA and HMIs over Modbus TCP, OPC UA, S7, SLMP, ADS and MQTT.",
+          "url": "https://www.openindustryproject.org/virtual-commissioning/",
+          "mainEntityOfPage": "https://www.openindustryproject.org/virtual-commissioning/",
+          "image": "https://www.openindustryproject.org/og-image.jpg",
+          "isPartOf": {
+            "@id": "https://www.openindustryproject.org/#website"
+          },
+          "publisher": {
+            "@id": "https://www.openindustryproject.org/#org"
+          },
+          "inLanguage": "en"
+        },
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://www.openindustryproject.org/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "Virtual commissioning",
+              "item": "https://www.openindustryproject.org/virtual-commissioning/"
+            }
+          ]
+        }
+      ]
+    }
+    </script>
+
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Open Industry Project" />
+    <meta property="og:title" content="Open-Source Virtual Commissioning Software | Open Industry Project" />
+    <meta property="og:description" content="Free, open-source virtual commissioning: test PLC code against a simulated 3D line before it reaches the floor. Connect real PLCs, SCADA and HMIs over Modbus TCP, OPC UA, S7, SLMP, ADS and MQTT." />
+    <meta property="og:url" content="https://www.openindustryproject.org/virtual-commissioning/" />
+    <meta property="og:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261017" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Open-Source Virtual Commissioning Software | Open Industry Project" />
+    <meta name="twitter:description" content="Free, open-source virtual commissioning: test PLC code against a simulated 3D line before it reaches the floor. Connect real PLCs, SCADA and HMIs over Modbus TCP, OPC UA, S7, SLMP, ADS and MQTT." />
+
+    <!-- A hand-written page: every fact below is read from this repository (README, docs/, the guides, the connection reference). Change those and this goes stale. -->
+
+    <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin />
+
+    <link rel="stylesheet" href="/src/site/site.css" />
+    <script type="module" src="/src/site/copyCode.js"></script>
+  </head>
+
+  <body class="doc">
+
+    <header class="nav">
+      <div class="wrap nav-inner">
+        <a class="nav-logo" href="/" aria-label="Open Industry Project home"><img src="/oip-logo.svg" alt="Open Industry Project" /></a>
+        <nav class="nav-links" aria-label="Site">
+          <a href="/plc/">PLC reference</a>
+          <a href="/guides/">Guides</a>
+          <a href="https://github.com/Open-Industry-Project/Open-Industry-Project" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+        <a class="btn btn-sm" href="/app/">Open the editor</a>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <h1>Open-Source Virtual Commissioning Software</h1>
+        <p class="lede">
+          Virtual commissioning means testing a control program against a simulated machine before it runs on real equipment. Open Industry Project is a free, MIT-licensed simulator that serves a 3D line’s sensors and motors to your PLC, SCADA or HMI over standard protocols, so you can find wiring and logic faults at your desk.
+        </p>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+        </p>
+      </section>
+    </main>
+
+    <section class="section">
+      <div class="wrap">
+        <h2>What is virtual commissioning?</h2>
+        <p>
+          Commissioning is where a control program meets the machine for the first time, and every mistake costs
+          time on site. Virtual commissioning moves part of that work earlier. The machine is a model, the controller is
+          the real one (or a soft PLC running the same program), and the two talk over the same I/O the plant would use.
+        </p>
+        <p>
+          What you can find this way: an address that does not match, a sensor read with the wrong polarity, a sequence
+          that deadlocks when a box arrives early, an interlock that never trips. What you cannot find is anything the
+          model does not hold. A simulated line is not the plant, so it complements commissioning on site and does not
+          replace it.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How does Open Industry Project do it?</h2>
+        <p>
+          You build the line from catalog parts: conveyors, diverters, photo eyes, robots, AGVs, stack lights and more.
+          In the Inspector each part's <span class="ui">Comms</span> fields take a tag. A tag that is an I/O address,
+          like <code>%IX0.0</code> for a sensor or <code>%QX0.0</code> for a motor, is what travels to an external
+          controller. <code>%I</code> is always something the scene tells the PLC, and <code>%Q</code> is always
+          something the PLC tells the scene. <span class="ui">Simulation &gt; Assign I/O Addresses</span> gives every named
+          tag an address in one undo step, and the I/O list exports to CSV to set the PLC up from.
+        </p>
+        <figure class="shot">
+          <img src="/landing/build.webp" width="1800" height="1125" loading="lazy" decoding="async"
+            alt="The editor with the demo stopped: the Infeed roller conveyor selected with its move gizmo, its speed, size and guard settings in the Inspector, and the parts catalog below." />
+          <figcaption>Parts, Inspector and 3D view. The same scene is what your PLC sees as I/O.</figcaption>
+        </figure>
+        <p>
+          When you press Play with an external connection, the scene is handed to the PLC and the program in the
+          simulator's own PLC panel does not run. The simulation speed is held at real time, so a PLC with real timers
+          sees a line that moves at real speed.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Which PLCs, SCADA and HMIs can connect?</h2>
+        <p>
+          Connections are set in <span class="ui">Simulation &gt; Controller Properties</span> and need the desktop app,
+          because a browser tab cannot open a network port.
+        </p>
+        <div class="scroll-x">
+          <table class="map">
+            <thead><tr><th>Connection</th><th>Who serves</th><th>Carries</th><th>Guide</th></tr></thead>
+            <tbody>
+              <tr><td class="m">Modbus TCP</td><td>The simulator; your PLC's master polls it</td><td>Points, by I/O address</td><td><a href="/guides/modbus/">Modbus guide</a></td></tr>
+              <tr><td class="m">Modbus TCP, OPC UA</td><td>The PLC; the simulator connects to it</td><td>Registers by address, or variables by name</td><td><a href="/guides/plc-server/">PLC that serves</a></td></tr>
+              <tr><td class="m">EtherNet/IP</td><td>A Logix or Micro800 controller</td><td>Controller tags, by name</td><td><a href="/guides/reference/">Reference</a></td></tr>
+              <tr><td class="m">S7 PUT/GET</td><td>An S7-1200 or S7-1500, port 102</td><td>I, Q, M and data blocks, by address</td><td><a href="/guides/s7/">S7 guide</a></td></tr>
+              <tr><td class="m">SLMP</td><td>A MELSEC CPU (Q, L, iQ-R, iQ-F), port 5000</td><td>X, Y, M and D devices, by address</td><td><a href="/guides/slmp/">SLMP guide</a></td></tr>
+              <tr><td class="m">ADS</td><td>A TwinCAT runtime, through the TwinCAT router on this PC</td><td>Variables, by name</td><td><a href="/guides/ads/">ADS guide</a></td></tr>
+              <tr><td class="m">OPC UA server</td><td>The simulator, for a SCADA or HMI</td><td>The running program's variables</td><td><a href="/guides/opcua/">OPC UA guide</a></td></tr>
+              <tr><td class="m">MQTT</td><td>A broker; the simulator publishes</td><td>One topic per variable</td><td><a href="/guides/mqtt/">MQTT guide</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The OPC UA server and the MQTT publisher run beside any of the others, so a SCADA can watch a line that a real
+          PLC is driving. The MQTT publisher also works from a browser tab. Every server the simulator opens listens on
+          this computer only until you tick <span class="ui">Reachable from the network</span>.
+          The <a href="/guides/reference/">connection reference</a> lists defaults, address rules and timings.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How was each connection tested?</h2>
+        <p>
+          Four of the guides are tested by following them in the desktop app: Modbus against OpenPLC, OPC UA against an
+          OPC UA client built with node-opcua, MQTT against a Mosquitto broker, and S7 against a stand-in S7 CPU in this
+          repository. The PLC-server, SLMP and ADS guides are not tested that way, so treat them as written from the
+          protocols and report what you find. In the repository, <code>npm run openplc-loop</code> runs a real OpenPLC
+          Runtime that polls the headless simulator over Modbus TCP and must stop a box where the in-process program does.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Can I test without hardware?</h2>
+        <p>
+          Yes, in two ways. The built-in PLC runs <a href="/structured-text-simulator/">Structured Text</a> and
+          <a href="/ladder-logic-simulator/">Ladder Diagram</a>, so you can develop the logic first. And a soft PLC such
+          as OpenPLC can stand in for the controller over Modbus TCP, as the Modbus guide shows.
+        </p>
+        <p>
+          The built-in engine's behavior is checked against open-source compilers on every change to it, and the
+          <a href="/plc/">PLC language reference</a> lists where it differs from the standard. It is a subset and is not
+          certified.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How do I turn a commissioning check into a repeatable test?</h2>
+        <p>
+          A project test is a JSON file in the project folder. It runs the scene headless for a number of simulated
+          seconds, sets inputs at given times, and checks tags or the physical outcome with probes, for example how many
+          boxes reached a zone or whether a red box ever went down the wrong lane.
+        </p>
+<pre class="code" translate="no" data-copy><code>{
+  "name": "start latches",
+  "duration": 30,
+  "inputs": [
+    { "at": 0,   "tag": "StartPB", "value": true },
+    { "at": 0.5, "tag": "StartPB", "value": false }
+  ],
+  "checks": [
+    { "at": 5, "tag": "Conv1_Running", "equals": true },
+    { "always": true, "tag": "JamAlarm", "equals": false }
+  ]
+}</code></pre>
+        <p>
+          <code>npm run test-project -- &lt;folder&gt;</code> runs these with real exit codes, so a factory repository can
+          run them on every pull request. Tests can also inject faults partway through a run: a motor that stops receiving
+          its run command, a sensor stuck clear, or an I/O network that drops for a second while a status tag tells the
+          program. Nobody can rehearse that half on site without breaking real equipment.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>What should I know before relying on it?</h2>
+        <ul class="dash">
+          <li>It is an early release, and breaking changes can land in any update.</li>
+          <li>Connect only equipment you own, such as a bench controller or a soft PLC. The protocol clients are built for that.</li>
+          <li>Product names such as Siemens S7, MELSEC, TwinCAT, OpenPLC and Logix identify what the connection talks to. The project is not affiliated with or endorsed by their owners.</li>
+          <li>The line and its physics are a model. The tests you write say what "working" means for yours.</li>
+        </ul>
+        <p>
+          New to PLCs rather than commissioning? Start with the <a href="/plc-simulator/">free PLC simulator</a>. Choosing
+          between tools? See the <a href="/compare/factory-io-alternative/">Factory I/O comparison</a>.
+        </p>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+          <a class="btn" href="/guides/">Read the connection guides</a>
+        </p>
+      </div>
+    </section>
+
+    <footer class="site">
+      <div class="wrap">
+        <div class="foot-grid">
+          <div>
+            <img class="mark" src="/oip-logo.svg" alt="Open Industry Project" />
+            <p class="blurb">A free industrial simulator, in your browser or as a desktop app.</p>
+          </div>
+          <div>
+            <h4>Get it</h4>
+            <ul>
+              <li><a href="https://downloads.openindustryproject.org/desktop/Open-Industry-Project-Setup.exe">Download for Windows</a></li>
+              <li><a href="https://downloads.openindustryproject.org/desktop/open-industry-project_amd64.deb">Download for Linux (.deb)</a></li>
+              <li><a href="/app/">Launch the simulator in the browser</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Explore</h4>
+            <ul>
+              <li><a href="/plc-simulator/">Free PLC simulator</a></li>
+              <li><a href="/virtual-commissioning/">Virtual commissioning</a></li>
+              <li><a href="/guides/">All guides</a></li>
+              <li><a href="/plc/">PLC language reference</a></li>
+              <li><a href="/app/?scene=demo">See a PLC-driven line run</a></li>
+              <li><a href="/about/">About the project</a></li>
+              <li><a href="/">Back to the front page</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="foot-bottom">
+          <span>&copy; Automation Standard LLC and contributors</span>
+        </div>
+        <p class="tm-notice">Siemens, S7, MELSEC, TwinCAT, Logix, Micro800, OpenPLC and the other product names here are trademarks of their owners, named only to identify what a connection talks to. This project is not affiliated with or endorsed by them.</p>
+      </div>
+    </footer>
+  </body>
+</html>

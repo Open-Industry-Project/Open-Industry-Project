@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#17191b" />
+
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <title>Free PLC Simulator Online: 3D, No Install | Open Industry Project</title>
+    <meta name="description" content="A free PLC simulator in your browser: a built-in PLC runs Structured Text and Ladder Diagram on a 3D line of conveyors, sensors and robots. No install, no account, MIT open source." />
+    <link rel="canonical" href="https://www.openindustryproject.org/plc-simulator/" />
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "TechArticle",
+          "@id": "https://www.openindustryproject.org/plc-simulator/#article",
+          "headline": "Free PLC simulator online: 3D, no install",
+          "description": "A free PLC simulator in your browser: a built-in PLC runs Structured Text and Ladder Diagram on a 3D line of conveyors, sensors and robots. No install, no account, MIT open source.",
+          "url": "https://www.openindustryproject.org/plc-simulator/",
+          "mainEntityOfPage": "https://www.openindustryproject.org/plc-simulator/",
+          "image": "https://www.openindustryproject.org/og-image.jpg",
+          "isPartOf": {
+            "@id": "https://www.openindustryproject.org/#website"
+          },
+          "publisher": {
+            "@id": "https://www.openindustryproject.org/#org"
+          },
+          "inLanguage": "en"
+        },
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://www.openindustryproject.org/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "Free PLC simulator",
+              "item": "https://www.openindustryproject.org/plc-simulator/"
+            }
+          ]
+        }
+      ]
+    }
+    </script>
+
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Open Industry Project" />
+    <meta property="og:title" content="Free PLC Simulator Online: 3D, No Install | Open Industry Project" />
+    <meta property="og:description" content="A free PLC simulator in your browser: a built-in PLC runs Structured Text and Ladder Diagram on a 3D line of conveyors, sensors and robots. No install, no account, MIT open source." />
+    <meta property="og:url" content="https://www.openindustryproject.org/plc-simulator/" />
+    <meta property="og:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261017" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Free PLC Simulator Online: 3D, No Install | Open Industry Project" />
+    <meta name="twitter:description" content="A free PLC simulator in your browser: a built-in PLC runs Structured Text and Ladder Diagram on a 3D line of conveyors, sensors and robots. No install, no account, MIT open source." />
+
+    <!-- A hand-written page: every fact below is read from this repository (README, docs/, public/st-capabilities.json and the guides). Change those and this goes stale. -->
+
+    <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin />
+
+    <link rel="stylesheet" href="/src/site/site.css" />
+    <script type="module" src="/src/site/copyCode.js"></script>
+  </head>
+
+  <body class="doc">
+
+    <header class="nav">
+      <div class="wrap nav-inner">
+        <a class="nav-logo" href="/" aria-label="Open Industry Project home"><img src="/oip-logo.svg" alt="Open Industry Project" /></a>
+        <nav class="nav-links" aria-label="Site">
+          <a href="/plc/">PLC reference</a>
+          <a href="/guides/">Guides</a>
+          <a href="https://github.com/Open-Industry-Project/Open-Industry-Project" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+        <a class="btn btn-sm" href="/app/">Open the editor</a>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <h1>Free PLC Simulator Online: 3D, No Install</h1>
+        <p class="lede">
+          Open Industry Project is a free PLC simulator that runs in your browser, with nothing to install and no account. It has its own built-in PLC that runs IEC 61131-3 Structured Text and Ladder Diagram (a subset, not certified), and you test your program on a 3D line of conveyors, sensors and robots.
+        </p>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+        </p>
+      </section>
+    </main>
+
+    <section class="section">
+      <div class="wrap">
+        <h2>What can I do with a PLC simulator in a browser?</h2>
+        <p>
+          You build a production line from catalog parts, write the control program in the PLC panel, press Play and
+          watch the line run in 3D. If a box jams or a belt never stops, the cause is in your program, and you change it
+          and run again. Nothing is at risk and nothing needs wiring.
+        </p>
+        <ul class="dash">
+          <li>Place belt and roller conveyors, curves, diverters, photo eyes, color and laser sensors, light curtains, push buttons, stack lights, robots, AGVs and more. They snap end to end.</li>
+          <li>Give each part a tag name in the Inspector, then read and write that tag from your program.</li>
+          <li>Run the program on a scan cycle, with live values beside every operand in the ladder view.</li>
+          <li>Walk the line in first person, or in VR, and share a room for live editing with other people.</li>
+        </ul>
+        <figure class="shot">
+          <img src="/landing/build.webp" width="1800" height="1125" loading="lazy" decoding="async"
+            alt="The editor with the demo stopped: the Infeed roller conveyor selected with its move gizmo, its speed, size and guard settings in the Inspector, and the parts catalog below." />
+          <figcaption>The editor: parts catalog, 3D view and Inspector.</figcaption>
+        </figure>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+          <a class="btn" href="/app/?tour=1">Build a first line with the guided tutorial</a>
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Do I need PLC hardware or PLC software?</h2>
+        <p>
+          No. The simulator includes its own PLC, so there is nothing to buy and no vendor software to install. The
+          program runs on the same scan cycle as a controller: read the inputs, run the program top to bottom, write
+          the outputs, repeat. The scan time is part of the project, and the demo line scans every 10 ms.
+        </p>
+        <p>
+          Physics runs the world the program controls. Cartons are rigid bodies, so they jam and back up when the
+          program gets it wrong. The engine is Jolt, compiled to WebAssembly and multi-threaded, and the program scans on
+          a worker of its own beside it.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Which PLC languages can I practice?</h2>
+        <p>
+          Two of the IEC 61131-3 languages: Structured Text and Ladder Diagram. It is a working subset, and it is not
+          certified. The engine refuses what it does not accept by name, and the <a href="/plc/">PLC language reference</a>
+          lists what is accepted, what is refused and where it differs from the standard.
+        </p>
+        <ul class="dash">
+          <li><a href="/structured-text-simulator/">Structured Text simulator</a>: types, timers, counters, CASE and loops, with programs you can paste.</li>
+          <li><a href="/ladder-logic-simulator/">Ladder logic simulator</a>: contacts, coils, branches, timers and counters, with power flow shown live.</li>
+        </ul>
+        <p>
+          Function Block Diagram, Sequential Function Chart and Instruction List are not read. Programs leave as
+          <code>.st</code> files or PLCopen XML, so work you do here is not locked in.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>What does a first program look like?</h2>
+        <p>
+          A motor with a start and a stop button is the usual first rung. This is the same logic in both languages. Paste
+          either into the PLC panel and wire the tags to a belt and two push buttons.
+        </p>
+        <h3>Structured Text</h3>
+<pre class="code" translate="no" data-copy><code>VAR_INPUT Start : BOOL; Stop : BOOL; END_VAR
+VAR_OUTPUT Motor : BOOL; END_VAR
+Motor := (Start OR Motor) AND NOT Stop;</code></pre>
+        <h3>Ladder Diagram, text form</h3>
+<pre class="code" translate="no" data-copy><code>VAR_INPUT Start : BOOL; Stop : BOOL; END_VAR
+VAR_OUTPUT Motor : BOOL; END_VAR
+LADDER
+  [|Start|, |Motor|] |/Stop| (Motor);
+END_LADDER</code></pre>
+        <p>
+          A tag that is a plain name, like <code>Motor</code>, is seen only by the program running inside the simulator.
+          That is all a learning project needs. Tags that are I/O addresses such as <code>%QX0.0</code> are what
+          travel to an external PLC, which is the next step on the
+          <a href="/virtual-commissioning/">virtual commissioning</a> page.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How do I know my program works?</h2>
+        <p>
+          Watch the line, and watch the variables: the PLC panel shows live values while it runs. When the line grows,
+          write a project test. A test is a small JSON file that runs the scene headless for a number of simulated
+          seconds, presses inputs at set times and checks tags or physical outcomes, such as how many boxes reached a
+          zone. The same file runs in the command line with <code>npm run test-project</code>.
+        </p>
+        <p>
+          Tests can also break things on purpose: a motor that stops answering, a sensor stuck clear, a dropped I/O
+          network. Rehearsing those on a real line would risk equipment.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Can I use it in a class or with a team?</h2>
+        <p>
+          The editor needs no account and no licence key, so a class can open the same link and start. A room can be
+          shared for live editing, and a view-only link lets someone watch without changing anything. The simulator
+          also keeps running without a network connection once it has loaded.
+        </p>
+        <p>
+          Projects can be saved as folders on disk in the desktop app, so a course can keep its starter files in a git
+          repository, and a project's tests travel with it.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How do I get started in a few minutes?</h2>
+        <ol class="steps">
+          <li>Open the <a href="/app/?scene=demo">demo line</a> and press Play. Watch the palletizer fill a pallet.</li>
+          <li>Open the PLC panel and read the program that drives it. Select a part to see which tags it uses.</li>
+          <li>Run the <a href="/app/?tour=1">guided tutorial</a> to place a conveyor and a sensor yourself.</li>
+          <li>Paste one of the programs above, and wire a push button and a belt to its tags.</li>
+        </ol>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>What are the limits?</h2>
+        <ul class="dash">
+          <li>It is an early release, and breaking changes can land in any update. Keep a copy of a project you care about.</li>
+          <li>It is not a certified runtime and makes no claim of compliance. Where it knowingly differs from the standard, the reference says so.</li>
+          <li>A browser tab cannot open a network port, so connecting your own PLC needs the desktop app. See <a href="/guides/">the guides</a>.</li>
+          <li>The editor is free. There is no account and no licence key, and the source is MIT-licensed.</li>
+        </ul>
+        <p>
+          Looking at other tools? <a href="/compare/factory-io-alternative/">A free, open-source Factory I/O alternative</a>
+          compares them by facts.
+        </p>
+      </div>
+    </section>
+
+    <footer class="site">
+      <div class="wrap">
+        <div class="foot-grid">
+          <div>
+            <img class="mark" src="/oip-logo.svg" alt="Open Industry Project" />
+            <p class="blurb">A free industrial simulator, in your browser or as a desktop app.</p>
+          </div>
+          <div>
+            <h4>Get it</h4>
+            <ul>
+              <li><a href="https://downloads.openindustryproject.org/desktop/Open-Industry-Project-Setup.exe">Download for Windows</a></li>
+              <li><a href="https://downloads.openindustryproject.org/desktop/open-industry-project_amd64.deb">Download for Linux (.deb)</a></li>
+              <li><a href="/app/">Launch the simulator in the browser</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Explore</h4>
+            <ul>
+              <li><a href="/plc-simulator/">Free PLC simulator</a></li>
+              <li><a href="/virtual-commissioning/">Virtual commissioning</a></li>
+              <li><a href="/guides/">All guides</a></li>
+              <li><a href="/plc/">PLC language reference</a></li>
+              <li><a href="/app/?scene=demo">See a PLC-driven line run</a></li>
+              <li><a href="/about/">About the project</a></li>
+              <li><a href="/">Back to the front page</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="foot-bottom">
+          <span>&copy; Automation Standard LLC and contributors</span>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

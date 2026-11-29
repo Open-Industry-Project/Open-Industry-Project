@@ -4,22 +4,34 @@
 
 ## Site
 
-- [Open Industry Project](https://www.openindustryproject.org/): the landing page
+- [Free PLC & Factory Simulator in Your Browser](https://www.openindustryproject.org/): the landing page
 - [Editor](https://www.openindustryproject.org/app/): the simulator, in the browser
 - [PLC language reference](https://www.openindustryproject.org/plc/): what the PLC engine accepts in Structured Text and Ladder
 - [Guides](https://www.openindustryproject.org/guides/): step-by-step guides
+- [About the Open-Source Industrial Simulator](https://www.openindustryproject.org/about/): who builds it, the MIT licence, what it is and is not
 
-## Guides
+## Learn
 
-- [Connect a PLC over Modbus TCP](https://www.openindustryproject.org/guides/modbus/)
-- [Connect a SCADA over OPC UA](https://www.openindustryproject.org/guides/opcua/)
-- [Publish the line to an MQTT broker](https://www.openindustryproject.org/guides/mqtt/)
-- [Connect a PLC That Serves](https://www.openindustryproject.org/guides/plc-server/)
-- [Connect an S7-1200 or S7-1500](https://www.openindustryproject.org/guides/s7/)
-- [Connect a MELSEC PLC over SLMP](https://www.openindustryproject.org/guides/slmp/)
-- [Connect a TwinCAT PLC over ADS](https://www.openindustryproject.org/guides/ads/)
-- [PLC Connection Reference](https://www.openindustryproject.org/guides/reference/)
-- [Make a part from your own model](https://www.openindustryproject.org/guides/part-model/)
-- [Make a piece of a part move on a PLC command](https://www.openindustryproject.org/guides/part-motion/)
-- [Send a part's state back to the PLC](https://www.openindustryproject.org/guides/part-feedback/)
-- [Stop product with a moving part](https://www.openindustryproject.org/guides/part-product/)
+- [Free PLC Simulator Online: 3D, No Install](https://www.openindustryproject.org/plc-simulator/)
+- [Structured Text Simulator: IEC 61131-3 in the Browser](https://www.openindustryproject.org/structured-text-simulator/)
+- [Ladder Logic Simulator Online (Free)](https://www.openindustryproject.org/ladder-logic-simulator/)
+- [Factory I/O Alternative: Free and Open Source](https://www.openindustryproject.org/compare/factory-io-alternative/)
+
+## Virtual commissioning
+
+- [Open-Source Virtual Commissioning Software](https://www.openindustryproject.org/virtual-commissioning/)
+- [Modbus TCP plant simulator for PLC and HMI testing](https://www.openindustryproject.org/guides/modbus/)
+- [OPC UA plant simulator: connect a PLC or SCADA](https://www.openindustryproject.org/guides/opcua/)
+- [MQTT plant simulator: publish PLC variables to a broker](https://www.openindustryproject.org/guides/mqtt/)
+- [Simulated plant I/O for a PLC that serves Modbus or OPC UA](https://www.openindustryproject.org/guides/plc-server/)
+- [S7-1200 and S7-1500 plant simulator over PUT/GET](https://www.openindustryproject.org/guides/s7/)
+- [MELSEC PLC plant simulator over SLMP](https://www.openindustryproject.org/guides/slmp/)
+- [TwinCAT PLC plant simulator over ADS](https://www.openindustryproject.org/guides/ads/)
+- [PLC connection reference: Modbus TCP, OPC UA, S7, SLMP, ADS](https://www.openindustryproject.org/guides/reference/)
+
+## Making parts
+
+- [Make a custom simulator part from a CAD or Blender model](https://www.openindustryproject.org/guides/part-model/)
+- [Animate a part with a PLC command: joints driven by one BOOL](https://www.openindustryproject.org/guides/part-motion/)
+- [Send a part's position back to the PLC like a cylinder switch](https://www.openindustryproject.org/guides/part-feedback/)
+- [Stop product on a conveyor with a moving part and a photo eye](https://www.openindustryproject.org/guides/part-product/)

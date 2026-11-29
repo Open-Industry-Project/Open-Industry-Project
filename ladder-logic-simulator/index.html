@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#17191b" />
+
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <title>Ladder Logic Simulator Online (Free) | Open Industry Project</title>
+    <meta name="description" content="Practice ladder logic in your browser: draw rungs with contacts, coils, timers and counters, and watch power flow live as a 3D line runs. Free, no install, MIT open source." />
+    <link rel="canonical" href="https://www.openindustryproject.org/ladder-logic-simulator/" />
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "TechArticle",
+          "@id": "https://www.openindustryproject.org/ladder-logic-simulator/#article",
+          "headline": "Ladder logic simulator online (free)",
+          "description": "Practice ladder logic in your browser: draw rungs with contacts, coils, timers and counters, and watch power flow live as a 3D line runs. Free, no install, MIT open source.",
+          "url": "https://www.openindustryproject.org/ladder-logic-simulator/",
+          "mainEntityOfPage": "https://www.openindustryproject.org/ladder-logic-simulator/",
+          "image": "https://www.openindustryproject.org/og-image.jpg",
+          "isPartOf": {
+            "@id": "https://www.openindustryproject.org/#website"
+          },
+          "publisher": {
+            "@id": "https://www.openindustryproject.org/#org"
+          },
+          "inLanguage": "en"
+        },
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://www.openindustryproject.org/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "Ladder logic simulator",
+              "item": "https://www.openindustryproject.org/ladder-logic-simulator/"
+            }
+          ]
+        }
+      ]
+    }
+    </script>
+
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Open Industry Project" />
+    <meta property="og:title" content="Ladder Logic Simulator Online (Free) | Open Industry Project" />
+    <meta property="og:description" content="Practice ladder logic in your browser: draw rungs with contacts, coils, timers and counters, and watch power flow live as a 3D line runs. Free, no install, MIT open source." />
+    <meta property="og:url" content="https://www.openindustryproject.org/ladder-logic-simulator/" />
+    <meta property="og:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261017" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Ladder Logic Simulator Online (Free) | Open Industry Project" />
+    <meta name="twitter:description" content="Practice ladder logic in your browser: draw rungs with contacts, coils, timers and counters, and watch power flow live as a 3D line runs. Free, no install, MIT open source." />
+
+    <!-- A hand-written page: every fact below is read from this repository (README, docs/, public/st-capabilities.json and the guides). Change those and this goes stale. -->
+
+    <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin />
+
+    <link rel="stylesheet" href="/src/site/site.css" />
+    <script type="module" src="/src/site/copyCode.js"></script>
+  </head>
+
+  <body class="doc">
+
+    <header class="nav">
+      <div class="wrap nav-inner">
+        <a class="nav-logo" href="/" aria-label="Open Industry Project home"><img src="/oip-logo.svg" alt="Open Industry Project" /></a>
+        <nav class="nav-links" aria-label="Site">
+          <a href="/plc/">PLC reference</a>
+          <a href="/guides/">Guides</a>
+          <a href="https://github.com/Open-Industry-Project/Open-Industry-Project" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+        <a class="btn btn-sm" href="/app/">Open the editor</a>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <h1>Ladder Logic Simulator Online (Free)</h1>
+        <p class="lede">
+          Open Industry Project is a free ladder logic simulator that runs in your browser. You build rungs from contacts, coils, timers and counters, connect them to a 3D conveyor line, and watch power flow through each rung as the line runs. It runs a working subset of IEC 61131-3 Ladder Diagram and is not certified.
+        </p>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+        </p>
+      </section>
+    </main>
+
+    <section class="section">
+      <div class="wrap">
+        <h2>What can I build with it?</h2>
+        <p>
+          Ladder Diagram is the graphical IEC 61131-3 language that draws logic as rungs between two power rails. The
+          simulator draws these elements:
+        </p>
+        <ul class="dash">
+          <li>Normally open and normally closed contacts, and rising and falling edge contacts.</li>
+          <li>Coils, negated coils, set and reset coils, and edge coils.</li>
+          <li>Branches, which are parallel paths, including an empty path that acts as a wire.</li>
+          <li>Boxes for timers and counters, and for functions such as ADD and comparisons such as EQ.</li>
+          <li>Rung labels, jumps down the rungs, RETURN, and a comment above each rung.</li>
+        </ul>
+        <p>
+          In the editor the view shows green where power flows on the current scan, with the live value beside each
+          operand. That is the fastest way to see why a rung does not do what you meant.
+        </p>
+        <figure class="shot">
+          <img src="/landing/ladder.webp" width="1800" height="1124" loading="lazy" decoding="async"
+            alt="Rungs of the demo's Palletizer program while the line runs: a selector, counters, comparisons, an on-delay timer and a seal-in branch, with live values beside each operand." />
+          <figcaption>The demo line’s program with the line running. Green is power flow on this scan, and the numbers are live values.</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>What does a ladder program look like as text?</h2>
+        <p>
+          The PLC panel can show the same rungs as text. IEC gives ladder no text form, so this one is the project's own:
+          <code>|x|</code> is a normally open contact, <code>|/x|</code> a closed one, <code>(x)</code> a coil, and
+          <code>[a, b]</code> a branch. A box is written as a call, and its bare pin is the one that sits on the rung.
+        </p>
+        <h3>Seal-in: a motor that keeps running after Start</h3>
+<pre class="code" translate="no" data-copy><code>VAR_INPUT Start : BOOL; Stop : BOOL; END_VAR
+VAR_OUTPUT Motor : BOOL; END_VAR
+LADDER
+  [|Start|, |Motor|] |/Stop| (Motor);
+END_LADDER</code></pre>
+        <h3>A timer and a latch: flag a jam if the eye stays blocked for three seconds</h3>
+<pre class="code" translate="no" data-copy><code>VAR_INPUT Eye : BOOL; Clear : BOOL; END_VAR
+VAR_OUTPUT Jam : BOOL; END_VAR
+VAR Late : TON; END_VAR
+LADDER
+  |Eye| Late(IN, PT := T#3s) (S Jam);
+  |Clear| (R Jam);
+END_LADDER</code></pre>
+        <p>
+          Read the second program from the left. If <code>Eye</code> is true, the timer <code>Late</code> runs. When its
+          output turns on, the set coil latches <code>Jam</code>. Nothing turns <code>Jam</code> off except the reset
+          coil on the second rung, driven by <code>Clear</code>.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How does the simulator run a rung?</h2>
+        <p>
+          Ladder is a second front end on the Structured Text engine, not a second runtime. Each rung is turned into the
+          Structured Text that means the same thing, so ladder and text programs share one checker and one scan
+          engine. The rules are the ones the standard gives, and where it leaves a choice open the engine states its own:
+        </p>
+        <ul class="dash">
+          <li>A network runs left to right, and an element sees what the elements before it wrote.</li>
+          <li>An edge contact passes power for one evaluation after its variable changed. A variable that is already true on the first scan counts as an edge.</li>
+          <li>A block behind its enable input is not called while the rung is off, so its outputs hold.</li>
+          <li>Branch order is open in the standard. This engine runs the paths that hold a contact or a block first, then the paths that are only coils, each group top to bottom.</li>
+        </ul>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Which exercises should I try first?</h2>
+        <ol class="steps">
+          <li><b>Start and stop.</b> Wire two push buttons and a belt to the seal-in rung, and check that Stop wins over Start.</li>
+          <li><b>Hold at the eye.</b> Put a photo eye on a belt. Use a timer so the eye must stay blocked for two seconds before the belt stops.</li>
+          <li><b>Count and reset.</b> Count boxes with a counter box, light a stack light at ten, and clear it with a push button.</li>
+          <li><b>Jam alarm.</b> Use the timer and the set coil above, and show <code>Jam</code> on a stack light.</li>
+        </ol>
+        <p>
+          The <a href="/app/?scene=demo">demo line</a> is a bigger example to read: its Palletizer program uses a selector,
+          counters, comparisons, a timer and a seal-in branch.
+        </p>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+          <a class="btn" href="/app/?tour=1">Start the guided tutorial</a>
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>When should I use ladder, and when text?</h2>
+        <p>
+          Ladder suits discrete logic that a technician reads at a glance: interlocks, start and stop circuits, and
+          sequences of conditions. Text suits math, loops, arrays and anything you want to diff in a repository. Both run
+          on one engine, so nothing is lost by choosing one. The organizer makes a program in one language or the other:
+          a "Structured Text program" or a "Ladder program".
+        </p>
+        <p>
+          The engine can still read a program that mixes the two, because older saved programs have that form, but
+          PLCopen XML has no form for the mix. Keep each program all ladder or all text to export it as drawn.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Can I take a ladder program to another tool?</h2>
+        <p>
+          A ladder program exports as PLCopen XML with an LD body, and a PLCopen project with ladder comes in rung for
+          rung. What has no rung form, such as a bridge, is named and left out, never half read. In a plain
+          <code>.st</code> file a ladder POU is written as the Structured Text it runs as. Some valid ladder is flagged as an
+          export warning, such as an edge coil, because a target's importer may not accept it.
+        </p>
+        <p>
+          Function Block Diagram, Sequential Function Chart and Instruction List are not read. The exact list is in the
+          <a href="/plc/">PLC language reference</a>, section 3.
+        </p>
+        <p>
+          Next: <a href="/structured-text-simulator/">Structured Text</a> uses the same engine, the
+          <a href="/plc-simulator/">free PLC simulator</a> page shows the whole workflow, and
+          <a href="/virtual-commissioning/">virtual commissioning</a> connects a real controller.
+        </p>
+      </div>
+    </section>
+
+    <footer class="site">
+      <div class="wrap">
+        <div class="foot-grid">
+          <div>
+            <img class="mark" src="/oip-logo.svg" alt="Open Industry Project" />
+            <p class="blurb">A free industrial simulator, in your browser or as a desktop app.</p>
+          </div>
+          <div>
+            <h4>Get it</h4>
+            <ul>
+              <li><a href="https://downloads.openindustryproject.org/desktop/Open-Industry-Project-Setup.exe">Download for Windows</a></li>
+              <li><a href="https://downloads.openindustryproject.org/desktop/open-industry-project_amd64.deb">Download for Linux (.deb)</a></li>
+              <li><a href="/app/">Launch the simulator in the browser</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Explore</h4>
+            <ul>
+              <li><a href="/plc-simulator/">Free PLC simulator</a></li>
+              <li><a href="/virtual-commissioning/">Virtual commissioning</a></li>
+              <li><a href="/guides/">All guides</a></li>
+              <li><a href="/plc/">PLC language reference</a></li>
+              <li><a href="/app/?scene=demo">See a PLC-driven line run</a></li>
+              <li><a href="/about/">About the project</a></li>
+              <li><a href="/">Back to the front page</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="foot-bottom">
+          <span>&copy; Automation Standard LLC and contributors</span>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

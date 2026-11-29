@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#17191b" />
+
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <title>Structured Text Simulator: IEC 61131-3 in the Browser | Open Industry Project</title>
+    <meta name="description" content="Write IEC 61131-3 Structured Text in the browser and run it on a 3D line. Timers, counters, CASE and function blocks, checked against open-source compilers. Free, MIT open source." />
+    <link rel="canonical" href="https://www.openindustryproject.org/structured-text-simulator/" />
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "TechArticle",
+          "@id": "https://www.openindustryproject.org/structured-text-simulator/#article",
+          "headline": "Structured Text simulator: IEC 61131-3 in the browser",
+          "description": "Write IEC 61131-3 Structured Text in the browser and run it on a 3D line. Timers, counters, CASE and function blocks, checked against open-source compilers. Free, MIT open source.",
+          "url": "https://www.openindustryproject.org/structured-text-simulator/",
+          "mainEntityOfPage": "https://www.openindustryproject.org/structured-text-simulator/",
+          "image": "https://www.openindustryproject.org/og-image.jpg",
+          "isPartOf": {
+            "@id": "https://www.openindustryproject.org/#website"
+          },
+          "publisher": {
+            "@id": "https://www.openindustryproject.org/#org"
+          },
+          "inLanguage": "en"
+        },
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://www.openindustryproject.org/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "Structured Text simulator",
+              "item": "https://www.openindustryproject.org/structured-text-simulator/"
+            }
+          ]
+        }
+      ]
+    }
+    </script>
+
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Open Industry Project" />
+    <meta property="og:title" content="Structured Text Simulator: IEC 61131-3 in the Browser | Open Industry Project" />
+    <meta property="og:description" content="Write IEC 61131-3 Structured Text in the browser and run it on a 3D line. Timers, counters, CASE and function blocks, checked against open-source compilers. Free, MIT open source." />
+    <meta property="og:url" content="https://www.openindustryproject.org/structured-text-simulator/" />
+    <meta property="og:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261017" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Structured Text Simulator: IEC 61131-3 in the Browser | Open Industry Project" />
+    <meta name="twitter:description" content="Write IEC 61131-3 Structured Text in the browser and run it on a 3D line. Timers, counters, CASE and function blocks, checked against open-source compilers. Free, MIT open source." />
+
+    <!-- A hand-written page: every fact below is read from this repository (README, docs/, public/st-capabilities.json and the guides). Change those and this goes stale. -->
+
+    <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin />
+
+    <link rel="stylesheet" href="/src/site/site.css" />
+    <script type="module" src="/src/site/copyCode.js"></script>
+  </head>
+
+  <body class="doc">
+
+    <header class="nav">
+      <div class="wrap nav-inner">
+        <a class="nav-logo" href="/" aria-label="Open Industry Project home"><img src="/oip-logo.svg" alt="Open Industry Project" /></a>
+        <nav class="nav-links" aria-label="Site">
+          <a href="/plc/">PLC reference</a>
+          <a href="/guides/">Guides</a>
+          <a href="https://github.com/Open-Industry-Project/Open-Industry-Project" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+        <a class="btn btn-sm" href="/app/">Open the editor</a>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <h1>Structured Text Simulator: IEC 61131-3 in the Browser</h1>
+        <p class="lede">
+          Open Industry Project runs IEC 61131-3 Structured Text in your browser and connects it to a 3D production line. You write the program in the PLC panel, press Play, and the code reads simulated sensors and drives simulated motors. It is a subset of the language, not certified, and refuses what it cannot run.
+        </p>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+        </p>
+      </section>
+    </main>
+
+    <section class="section">
+      <div class="wrap">
+        <h2>What is Structured Text?</h2>
+        <p>
+          Structured Text (ST) is the text language of IEC 61131-3, the standard for programming PLCs. It reads like
+          Pascal: assignments, <code>IF</code>, <code>CASE</code>, <code>FOR</code> and <code>WHILE</code>, and calls to
+          standard function blocks such as timers and counters. A program runs once per scan, and variables keep their
+          values between scans.
+        </p>
+<pre class="code" translate="no" data-copy><code>VAR_INPUT Start : BOOL; Stop : BOOL; END_VAR
+VAR_OUTPUT Motor : BOOL; END_VAR
+Motor := (Start OR Motor) AND NOT Stop;</code></pre>
+        <p>
+          This is a start and stop circuit in one line. <code>Motor</code> stays on once <code>Start</code> was true, until
+          <code>Stop</code> is true.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>What does the simulator accept?</h2>
+        <p>
+          The engine reads a subset of the standard, on purpose. The <a href="/plc/">PLC language reference</a> is
+          generated by compiling its own examples, so it cannot drift from the engine.
+        </p>
+        <ul class="dash">
+          <li><b>Types:</b> BOOL, the signed, unsigned and bit-string integer families (SINT to LINT, USINT to ULINT, BYTE to LWORD), REAL and LREAL, TIME, DATE, TOD, DT, STRING and WSTRING. REAL is single precision, LREAL is 64-bit.</li>
+          <li><b>Control flow:</b> IF with ELSIF and ELSE, CASE, FOR, WHILE, REPEAT, EXIT and CONTINUE.</li>
+          <li><b>Standard blocks:</b> TON, TOF, TP, R_TRIG, F_TRIG, SR, RS, and the counters CTU, CTD and CTUD in INT, DINT, LINT, UDINT and ULINT forms.</li>
+          <li><b>Your own code:</b> FUNCTION, FUNCTION_BLOCK, structures, arrays, and from the third edition, METHOD, EXTENDS, INTERFACE and REF_TO.</li>
+        </ul>
+        <p>
+          Not read: Function Block Diagram, Sequential Function Chart, Instruction List, event tasks and the 64-bit time
+          and date types. Vendor extensions are not translated either. IEC text is read as written.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Which programs can I paste in and try?</h2>
+        <p>
+          Each of these compiles in the engine. Declare the variables, wire the tags to parts in the Inspector, and run.
+        </p>
+        <h3>A timer: hold a box for two seconds</h3>
+<pre class="code" translate="no" data-copy><code>VAR_INPUT Eye : BOOL; END_VAR
+VAR_OUTPUT Hold : BOOL; END_VAR
+VAR Dwell : TON; END_VAR
+Dwell(IN := Eye, PT := T#2s);
+Hold := Dwell.Q;</code></pre>
+        <h3>A counter: count ten boxes, then flag a full pallet</h3>
+<pre class="code" translate="no" data-copy><code>VAR_INPUT Eye : BOOL; Reset : BOOL; END_VAR
+VAR_OUTPUT Full : BOOL; Count : INT; END_VAR
+VAR Boxes : CTU; END_VAR
+Boxes(CU := Eye, R := Reset, PV := 10);
+Full := Boxes.Q;
+Count := Boxes.CV;</code></pre>
+        <h3>A rising edge and a CASE: divert every other box</h3>
+<pre class="code" translate="no" data-copy><code>VAR_INPUT Eye : BOOL; END_VAR
+VAR_OUTPUT Divert : BOOL; END_VAR
+VAR Step : INT := 0; Seen : R_TRIG; END_VAR
+Seen(CLK := Eye);
+IF Seen.Q THEN
+  Step := Step + 1;
+END_IF;
+CASE Step OF
+  0: Divert := FALSE;
+  1: Divert := TRUE;
+  ELSE Divert := FALSE; Step := 0;
+END_CASE;</code></pre>
+        <p>
+          The <code>R_TRIG</code> block turns a sensor that stays true while a box passes into one event, so the counter
+          step happens once per box.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How is the engine checked?</h2>
+        <p>
+          The engine's behavior is meant to match a real IEC runtime within the subset, and that is tested rather than
+          asserted. A corpus of 289 cases in 28 groups holds programs and the values they must produce, scan for scan.
+          On every push that touches the engine, open-source tools read the same programs:
+        </p>
+        <ul class="dash">
+          <li>MATIEC (second edition) and STruC++ (third edition) compile what the app exports, and the results are compared.</li>
+          <li>The PLCopen TC6 schema validates the XML the app writes.</li>
+          <li>Real projects from the Beremiz examples and the standard's own annex F examples are imported.</li>
+          <li>OpenPLC's editor reads the exports.</li>
+        </ul>
+        <p>
+          Where the engine knowingly differs from the standard, that difference is listed. There is no compliance
+          statement and no PLCopen certification.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Can I move programs in and out?</h2>
+        <p>
+          Yes. A program exports as an IEC <code>.st</code> file or as PLCopen XML, and imports the same two. A file from
+          another tool comes in with a note for anything the subset cannot hold, and is never silently changed. The scan
+          time is taken from the file's task interval when there is one. In the repository,
+          <code>npm run check-st -- file.st</code> compiles a file without opening the app and exits non-zero on a
+          failure, so it fits a pre-commit hook.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>What happens when a program has a mistake?</h2>
+        <p>
+          The checker reads the program before it runs and reports problems in the editor. Something the
+          engine does not accept is refused by name, with the nearest thing that is accepted. A fault while the program
+          runs, such as an integer division by zero, stops the scan and says so, instead of continuing with a wrong value.
+        </p>
+        <p>
+          Two rules belong to this simulator and not to the standard. The first PLC scan follows the parts' first step, so
+          a normally closed input reads TRUE on scan 1. And a controller running one program instance also answers to its
+          variables by bare name, which is why a tag called <code>Eye</code> works without a prefix.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How does it run fast enough for a whole line?</h2>
+        <p>
+          Every program runs on a typed engine: a controller's memory is one typed block, so a DINT slot cannot hold a
+          fraction and a REAL slot is single precision by construction. The body of each program, function and block is
+          compiled to a WebAssembly module, which a browser runs at close to full speed from the first call. A plain
+          interpreter written over the syntax tree remains as the reference and the fallback, and the two are compared
+          in tests.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How do I run Structured Text against a real PLC or HMI?</h2>
+        <p>
+          The built-in PLC is for learning and quick checks. To test a controller's own program, the desktop app serves
+          the line's I/O to your PLC over Modbus TCP or connects to it by address or name over OPC UA, EtherNet/IP,
+          S7 PUT/GET, SLMP or ADS. That is <a href="/virtual-commissioning/">virtual commissioning</a>, and each protocol has
+          a <a href="/guides/">step-by-step guide</a>.
+        </p>
+        <p>
+          New to PLCs? Start with the <a href="/plc-simulator/">free PLC simulator</a> page. Prefer rungs to text? See
+          the <a href="/ladder-logic-simulator/">ladder logic simulator</a>, which runs on this same engine.
+        </p>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+          
+        </p>
+      </div>
+    </section>
+
+    <footer class="site">
+      <div class="wrap">
+        <div class="foot-grid">
+          <div>
+            <img class="mark" src="/oip-logo.svg" alt="Open Industry Project" />
+            <p class="blurb">A free industrial simulator, in your browser or as a desktop app.</p>
+          </div>
+          <div>
+            <h4>Get it</h4>
+            <ul>
+              <li><a href="https://downloads.openindustryproject.org/desktop/Open-Industry-Project-Setup.exe">Download for Windows</a></li>
+              <li><a href="https://downloads.openindustryproject.org/desktop/open-industry-project_amd64.deb">Download for Linux (.deb)</a></li>
+              <li><a href="/app/">Launch the simulator in the browser</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Explore</h4>
+            <ul>
+              <li><a href="/plc-simulator/">Free PLC simulator</a></li>
+              <li><a href="/virtual-commissioning/">Virtual commissioning</a></li>
+              <li><a href="/guides/">All guides</a></li>
+              <li><a href="/plc/">PLC language reference</a></li>
+              <li><a href="/app/?scene=demo">See a PLC-driven line run</a></li>
+              <li><a href="/about/">About the project</a></li>
+              <li><a href="/">Back to the front page</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="foot-bottom">
+          <span>&copy; Automation Standard LLC and contributors</span>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

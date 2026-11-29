@@ -364,7 +364,7 @@ export default defineConfig({
       // multi-page: the marketing landing at /, the editor SPA at /app/, the generated
       // PLC language page at /plc/ (written by `npm run capabilities -- --write`, which is
       // also what keeps it in sync with the engine; see scripts/capabilities.mjs), and the
-      // hand-written guides under /guides/, and the part libraries' privacy page at /privacy/.
+      // hand-written guides under /guides/, the topic pages (/about/, /plc-simulator/ and the rest), and the part libraries' privacy page at /privacy/.
       input: {
         main: entry('./index.html'),
         app: entry('./app/index.html'),
@@ -382,6 +382,12 @@ export default defineConfig({
         guidePartFeedback: entry('./guides/part-feedback/index.html'),
         guidePartProduct: entry('./guides/part-product/index.html'),
         guides: entry('./guides/index.html'),
+        about: entry('./about/index.html'),
+        plcSimulator: entry('./plc-simulator/index.html'),
+        structuredTextSimulator: entry('./structured-text-simulator/index.html'),
+        ladderLogicSimulator: entry('./ladder-logic-simulator/index.html'),
+        compareFactoryIo: entry('./compare/factory-io-alternative/index.html'),
+        virtualCommissioning: entry('./virtual-commissioning/index.html'),
         privacy: entry('./privacy/index.html'),
       },
     },

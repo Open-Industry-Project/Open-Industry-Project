@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#17191b" />
+
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <title>About the Open-Source Industrial Simulator | Open Industry Project</title>
+    <meta name="description" content="Open Industry Project is a free, MIT-licensed industrial simulator for PLC learning and virtual commissioning, built by autStand (Automation Standard LLC). What it is, what it is not, and where it came from." />
+    <link rel="canonical" href="https://www.openindustryproject.org/about/" />
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "AboutPage",
+          "@id": "https://www.openindustryproject.org/about/#page",
+          "headline": "About Open Industry Project",
+          "description": "Open Industry Project is a free, MIT-licensed industrial simulator for PLC learning and virtual commissioning, built by autStand (Automation Standard LLC). What it is, what it is not, and where it came from.",
+          "url": "https://www.openindustryproject.org/about/",
+          "mainEntityOfPage": "https://www.openindustryproject.org/about/",
+          "image": "https://www.openindustryproject.org/og-image.jpg",
+          "isPartOf": {
+            "@id": "https://www.openindustryproject.org/#website"
+          },
+          "publisher": {
+            "@id": "https://www.openindustryproject.org/#org"
+          },
+          "inLanguage": "en",
+          "about": {
+            "@id": "https://www.openindustryproject.org/#org"
+          }
+        },
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://www.openindustryproject.org/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "About",
+              "item": "https://www.openindustryproject.org/about/"
+            }
+          ]
+        },
+        {
+          "@type": "Organization",
+          "@id": "https://www.openindustryproject.org/#org",
+          "name": "Open Industry Project",
+          "alternateName": "OIP",
+          "url": "https://www.openindustryproject.org/",
+          "logo": "https://www.openindustryproject.org/apple-touch-icon.png",
+          "sameAs": [
+            "https://github.com/Open-Industry-Project/Open-Industry-Project",
+            "https://github.com/Open-Industry-Project/Open-Industry-Project-Godot",
+            "https://discord.gg/ACRPr6sBpH"
+          ],
+          "parentOrganization": {
+            "@type": "Organization",
+            "name": "Automation Standard LLC",
+            "url": "https://autstand.com"
+          }
+        }
+      ]
+    }
+    </script>
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Open Industry Project" />
+    <meta property="og:title" content="About the Open-Source Industrial Simulator | Open Industry Project" />
+    <meta property="og:description" content="Open Industry Project is a free, MIT-licensed industrial simulator for PLC learning and virtual commissioning, built by autStand (Automation Standard LLC). What it is, what it is not, and where it came from." />
+    <meta property="og:url" content="https://www.openindustryproject.org/about/" />
+    <meta property="og:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261017" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="About the Open-Source Industrial Simulator | Open Industry Project" />
+    <meta name="twitter:description" content="Open Industry Project is a free, MIT-licensed industrial simulator for PLC learning and virtual commissioning, built by autStand (Automation Standard LLC). What it is, what it is not, and where it came from." />
+
+    <!-- A hand-written page: every fact below is read from this repository (README, docs/, the guides, the connection reference). Change those and this goes stale. -->
+
+    <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin />
+
+    <link rel="stylesheet" href="/src/site/site.css" />
+    <script type="module" src="/src/site/copyCode.js"></script>
+  </head>
+
+  <body class="doc">
+
+    <header class="nav">
+      <div class="wrap nav-inner">
+        <a class="nav-logo" href="/" aria-label="Open Industry Project home"><img src="/oip-logo.svg" alt="Open Industry Project" /></a>
+        <nav class="nav-links" aria-label="Site">
+          <a href="/plc/">PLC reference</a>
+          <a href="/guides/">Guides</a>
+          <a href="https://github.com/Open-Industry-Project/Open-Industry-Project" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+        <a class="btn btn-sm" href="/app/">Open the editor</a>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <h1>About Open Industry Project</h1>
+        <p class="lede">
+          Open Industry Project (OIP) is a free, open-source industrial simulator. You build a production line in 3D, program it in Structured Text or Ladder Diagram, and run it in your browser or in a desktop app. It is built by autStand (Automation Standard LLC) and released under the MIT License.
+        </p>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+        </p>
+      </section>
+    </main>
+
+    <section class="section">
+      <div class="wrap">
+        <h2>What is Open Industry Project?</h2>
+        <p>
+          It is a simulator for conveyors, sensors, robots and the PLC programs that run them. The goal, as the project's
+          readme puts it, is an open platform for people to test their ideas or educate themselves using standard
+          industrial equipment and PLC languages. It includes its own PLC, so no hardware or PLC software is needed to
+          get started.
+        </p>
+        <p>
+          The editor runs at <a href="/app/?scene=demo">openindustryproject.org/app</a> and opens a demo palletizing line.
+          A desktop app for Windows and Linux adds what a browser tab cannot do, which is open a network port to talk to
+          an external PLC.
+        </p>
+        <ul class="dash">
+          <li>Parts: conveyors, sensors, diverters, robots, AGVs and more, with snapping between parts, and custom parts through the public Part SDK or from your own model.</li>
+          <li>Programs: Structured Text and Ladder Diagram, a subset of IEC 61131-3. See the <a href="/plc/">language reference</a>.</li>
+          <li>Connections: Modbus TCP, OPC UA, EtherNet/IP, S7 PUT/GET, SLMP, ADS and MQTT. See the <a href="/guides/">guides</a>.</li>
+          <li>Tests: JSON project tests that run a line headless.</li>
+          <li>Sharing: live collaboration, view-only links, first-person walk and VR.</li>
+          <li>Agents: the open editor's tools over MCP in the desktop app, so an AI agent can edit a line through the same undoable paths a person uses.</li>
+        </ul>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>What is it not?</h2>
+        <ul class="dash">
+          <li><b>Not a certified PLC runtime.</b> The engine runs a subset of IEC 61131-3 and is not certified. There is no compliance statement and no PLCopen certification. The reference lists where it knowingly differs from the standard.</li>
+          <li><b>Not a replacement for testing on real equipment.</b> It is a model of a line. It helps you find mistakes earlier, and it does not remove site commissioning.</li>
+          <li><b>Not finished.</b> It is in early development, and projects, scenes, the Part SDK and the PLC engine can change in an update. Keep a copy of a project you care about.</li>
+          <li><b>Not a vendor tool.</b> It uses public standards and open protocols. It is not affiliated with or endorsed by the owners of the PLC products it can connect to.</li>
+        </ul>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Who builds it?</h2>
+        <p>
+          It is built by <a href="https://autstand.com" target="_blank" rel="noopener noreferrer">autStand</a>
+          (Automation Standard LLC), who build lines like these for plants and warehouses, with contributors. The page
+          footer reads "Automation Standard LLC and contributors" for that reason. Contributions are welcome on
+          <a href="https://github.com/Open-Industry-Project/Open-Industry-Project" target="_blank" rel="noopener noreferrer">GitHub</a>.
+          The readme asks for help with equipment and device models, testing with PLCs and hardware, documentation and
+          tutorials, and PLC instruction coverage.
+        </p>
+        <p>
+          Questions and ideas go to the <a href="https://discord.gg/ACRPr6sBpH" target="_blank" rel="noopener noreferrer">Discord server</a>.
+          Bugs go to the issue tracker on GitHub.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Where did it come from?</h2>
+        <p>
+          Open Industry Project began as a Godot desktop simulator. It is now a browser and desktop app built on a
+          TypeScript core. The original Godot project is kept as an archived repository,
+          <a href="https://github.com/Open-Industry-Project/Open-Industry-Project-Godot" target="_blank" rel="noopener noreferrer">Open-Industry-Project-Godot</a>,
+          and the current work lives in
+          <a href="https://github.com/Open-Industry-Project/Open-Industry-Project" target="_blank" rel="noopener noreferrer">Open-Industry-Project</a>.
+          If a search shows a project with a similar name, those two repositories under the Open-Industry-Project
+          organization are the official ones.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>What licence is it under?</h2>
+        <p>
+          The project is under the MIT License, which lets you use, copy, modify and share it. Free
+          means no account and no licence key. Third-party assets and libraries are credited in
+          <a href="/THIRD_PARTY_NOTICES.md">Licenses &amp; credits</a>, and product names are trademarks of their owners,
+          named only to identify them.
+        </p>
+        <p>
+          The project's rules for vendor material are strict on purpose. It is built from public standards (IEC 61131-3
+          and PLCopen) described in its own words. It uses no commercial vendor software for development or testing, and
+          its checks run against open-source tools such as MATIEC, STruC++ and OpenPLC.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How is it developed and checked?</h2>
+        <p>
+          The code is TypeScript, split into layers with enforced import boundaries: a headless core shared by the browser
+          and the desktop shell, a physics layer, a renderer, the editor and the PLC engine. The checks that run on a
+          change include unit tests, a type check, a lint, a production build and browser end-to-end gates. Changes to the
+          PLC engine are also checked against open-source compilers.
+        </p>
+        <p>
+          The documentation is in the repository's docs folder, and the connection guides and language reference on this
+          site are written from the code, with tests that catch a default or a rule that drifts from the page. Several
+          command-line tools check a part, a program or a whole project without a browser, with real exit codes.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>How do I report a problem or suggest a change?</h2>
+        <p>
+          Open an issue on the project's GitHub page, or ask on Discord. If an update breaks something of yours, say so:
+          the readme asks for exactly that, because the project is early and its formats change. To change the code
+          yourself, CONTRIBUTING.md in the repository lists the checks to run before opening a pull request and the
+          conventions the code follows.
+        </p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap">
+        <h2>Where should I start?</h2>
+        <ul class="dash">
+          <li>Learning PLCs: the <a href="/plc-simulator/">free PLC simulator</a>, then <a href="/structured-text-simulator/">Structured Text</a> or <a href="/ladder-logic-simulator/">ladder logic</a>.</li>
+          <li>Testing a controller: <a href="/virtual-commissioning/">virtual commissioning</a> and the <a href="/guides/">guides</a>.</li>
+          <li>Comparing tools: <a href="/compare/factory-io-alternative/">the Factory I/O comparison</a>.</li>
+        </ul>
+        <p>
+          <a class="btn btn-primary" href="/app/?scene=demo">Open the simulator</a>
+          
+        </p>
+      </div>
+    </section>
+
+    <footer class="site">
+      <div class="wrap">
+        <div class="foot-grid">
+          <div>
+            <img class="mark" src="/oip-logo.svg" alt="Open Industry Project" />
+            <p class="blurb">A free industrial simulator, in your browser or as a desktop app.</p>
+          </div>
+          <div>
+            <h4>Get it</h4>
+            <ul>
+              <li><a href="https://downloads.openindustryproject.org/desktop/Open-Industry-Project-Setup.exe">Download for Windows</a></li>
+              <li><a href="https://downloads.openindustryproject.org/desktop/open-industry-project_amd64.deb">Download for Linux (.deb)</a></li>
+              <li><a href="/app/">Launch the simulator in the browser</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Explore</h4>
+            <ul>
+              <li><a href="/plc-simulator/">Free PLC simulator</a></li>
+              <li><a href="/virtual-commissioning/">Virtual commissioning</a></li>
+              <li><a href="/guides/">All guides</a></li>
+              <li><a href="/plc/">PLC language reference</a></li>
+              <li><a href="/app/?scene=demo">See a PLC-driven line run</a></li>
+              <li><a href="/about/">About the project</a></li>
+              <li><a href="/">Back to the front page</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="foot-bottom">
+          <span>&copy; Automation Standard LLC and contributors</span>
+        </div>
+        <p class="tm-notice">Product names are trademarks of their owners, named only to identify them. This project is not affiliated with or endorsed by them.</p>
+      </div>
+    </footer>
+  </body>
+</html>
