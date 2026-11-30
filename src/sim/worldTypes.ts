@@ -285,6 +285,9 @@ export interface BehaviorRecord {
   /** an `ifClear` spawn whose place was taken when it was asked for: made on the first step there is room
    *  (CargoFlow.fulfillSpawns) */
   heldSpawn?: SpawnRequest
+  /** the cargo this part has made (ctx.spawnedTotal): an `ifClear` request whose place is taken is held or dropped,
+   *  so the requests a behavior counted are not the items made */
+  spawned?: number
   /** the cargo body ids the part asked about on its last call (ctx.cargo): their poses go in its next input */
   cargoAsk?: number[]
   /** a reactive part's last inputs, and whether it is waiting for one to change (sim/partSleep.ts) */

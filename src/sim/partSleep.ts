@@ -31,10 +31,11 @@ export interface SleepState {
   joints: Record<string, number> | undefined
   grips: Record<string, boolean> | undefined
   gripWidths: Record<string, number> | undefined
+  spawned: number | undefined
 }
 
 export function newSleepState(): SleepState {
-  return { idle: false, usesSpeeds: true, tags: undefined, driven: undefined, speeds: undefined, position: undefined, forward: undefined, beams: undefined, zones: undefined, zoneAges: undefined, joints: undefined, grips: undefined, gripWidths: undefined }
+  return { idle: false, usesSpeeds: true, tags: undefined, driven: undefined, speeds: undefined, position: undefined, forward: undefined, beams: undefined, zones: undefined, zoneAges: undefined, joints: undefined, grips: undefined, gripWidths: undefined, spawned: undefined }
 }
 
 function isEmpty(o: object): boolean {
@@ -79,6 +80,7 @@ function inputsSame(s: SleepState, inp: BehaviorInput): boolean {
   if (inp.tags !== s.tags || inp.driven !== s.driven) return false
   if (s.usesSpeeds && inp.conveyorSpeeds !== s.speeds) return false
   if (inp.position !== s.position || inp.forward !== s.forward) return false
+  if ((inp.spawned ?? 0) !== (s.spawned ?? 0)) return false
   return sameBeams(inp.beams, s.beams) && sameValues(inp.zones, s.zones) && sameValues(inp.zoneAges, s.zoneAges) && sameValues(inp.joints, s.joints) && sameValues(inp.grips, s.grips) && sameValues(inp.gripWidths, s.gripWidths)
 }
 
@@ -88,6 +90,7 @@ function rememberInputs(s: SleepState, inp: BehaviorInput): void {
   s.speeds = inp.conveyorSpeeds
   s.position = inp.position
   s.forward = inp.forward
+  s.spawned = inp.spawned
   s.beams = inp.beams // replaced when a beam reads something new and never written in place, so holding it is safe
   s.zones = inp.zones
   s.zoneAges = inp.zoneAges
@@ -126,6 +129,7 @@ export function stillWaiting(
   if (tags !== s.tags || driven !== s.driven || (s.usesSpeeds && speeds !== s.speeds)) return false
   if (b.pos !== s.position || b.fwd !== s.forward) return false
   if ((b.feedbackRev ?? 0) !== b.calmRev) return false
+  if ((b.spawned ?? 0) !== (s.spawned ?? 0)) return false // it has made cargo since its last call (ctx.spawnedTotal)
   if (b.heldSpawn !== undefined) return false // a held ifClear spawn is tried on each call until it is made
   if (b.cargoAsk !== undefined) return false // it asked where a cargo body is (ctx.cargo): the answer moves every step
   let sense = b.sense

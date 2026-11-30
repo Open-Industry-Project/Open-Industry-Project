@@ -1077,6 +1077,12 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
         pulseEvery?: number;
     }): void;
     /**
+     * How much cargo this part has spawned since the run began: what the host made, not what was asked for. A
+     * `spawn({ ifClear: true })` whose place is taken makes nothing that step (the host holds one such request and drops
+     * the rest), so a feed that counts its own requests over-reports a blocked line. Count with this instead.
+     */
+    spawnedTotal(): number;
+    /**
      * Is the conveyor part with this `id` currently running (commanding a non-zero surface speed)? The
      * cross-part interlock primitive: a spawner passes its `partRef` param to pause the line while the feeding
      * conveyor is stopped, without a PLC program - the built-in box/pallet spawner's "pause when conveyor

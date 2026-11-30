@@ -90,6 +90,8 @@ interface Instance {
   inUsed: { used: boolean }
   /** the poses of the cargo bodies this part asked about last tick (ctx.cargo), ref-swapped each tick */
   inCargo: { v: Record<string, CargoPose> }
+  /** holder for the cargo the host has made for this part, read by ctx.spawnedTotal */
+  inSpawned: { n: number }
   /** holder for the scene's live conveyor speeds (partId → commanded speed), so ctx.conveyorRunning(id) - the
    *  spawner interlock - reads whether a referenced conveyor is running. Reference-swapped each tick (not copied). */
   inConveyorSpeeds: { v: Record<string, number> }
@@ -307,6 +309,8 @@ export interface BehaviorInput {
   conveyorSpeeds?: Record<string, number>
   /** the poses of the cargo bodies the part asked about last tick (ctx.cargo), by body id; absent when it asked none */
   cargo?: Record<string, CargoPose>
+  /** the cargo the host has made for this part so far (ctx.spawnedTotal); an `ifClear` request still held made none */
+  spawned?: number
 }
 
 /**
@@ -474,6 +478,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     }
     const inUsed = { used: false }
     const inCargo: { v: Record<string, CargoPose> } = { v: NO_CARGO }
+    const inSpawned = { n: 0 }
     const inConveyorSpeeds: { v: Record<string, number> } = { v: EMPTY_SPEEDS } // ref-swapped each tick from input
     // Persistent last-commanded pose, separate from `out` (which carries only this tick's commands). Declared
     // joints/grippers seed to their rest state (0 / open) so reading a declared name never returns undefined -
@@ -795,6 +800,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
         return !readBoolTag(tagsBox.cur[key]) && readBoolTag(tagsBox.prev[key])
       },
       used: () => inUsed.used,
+      spawnedTotal: (): number => inSpawned.n,
       again: () => {
         again.v = true
       },
@@ -866,7 +872,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     // gave (a joint, a lamp), so an author's "start pose" would silently never happen; a throw would also leave the
     // half-built instance registered. At the first step it sees the real pose, params and tags, and its commands
     // stay in that tick's output unless step() overrides them.
-    instances.set(handle, { def, ctx, out, tags: tagsBox, measuredJoints, measuredGrips, heldWidths, sensed, inUsed, inCargo, inConveyorSpeeds, servos, again, readSpeeds, needsInit: typeof def.init === 'function' })
+    instances.set(handle, { def, ctx, out, tags: tagsBox, measuredJoints, measuredGrips, heldWidths, sensed, inUsed, inCargo, inSpawned, inConveyorSpeeds, servos, again, readSpeeds, needsInit: typeof def.init === 'function' })
     return handle
   } catch (e) {
     fail(e instanceof Error ? e.message : String(e))
@@ -1024,6 +1030,7 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
     inst.heldWidths.v = input.gripWidths
     inst.inUsed.used = input.used === true
     inst.inCargo.v = input.cargo ?? NO_CARGO
+    inst.inSpawned.n = input.spawned ?? 0
     inst.inConveyorSpeeds.v = input.conveyorSpeeds ?? EMPTY_SPEEDS // ref-swap (host rebuilds the map once per tick)
     inst.out.sv[0] = inst.out.sv[1] = inst.out.sv[2] = 0
     inst.out.tags = {}

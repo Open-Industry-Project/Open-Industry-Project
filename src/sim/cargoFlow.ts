@@ -603,7 +603,8 @@ export class CargoFlow {
   // `ifClear`: the cargo is made only where it would not land in other cargo. A feed over a belt that has stopped, or
   // runs slower than the feed, otherwise stacks box into box and the solver throws them apart. A request whose place
   // is taken is held (b.heldSpawn) and made on the first step there is room. While one is held, later `ifClear`
-  // requests from the same part are dropped, so a long blockage releases one box and not the backlog.
+  // requests from the same part are dropped, so a long blockage releases one box and not the backlog. Every body
+  // made counts in b.spawned (ctx.spawnedTotal).
   fulfillSpawns(b: BehaviorRecord, asked: readonly SpawnRequest[]): void {
     const fx = b.fwd[0]
     const fz = b.fwd[2] // part yaw from forward = [cosθ, 0, -sinθ]
@@ -641,6 +642,7 @@ export class CargoFlow {
       }
       // the facts it starts with, over the attributes a product starts with (and checked against their types)
       const born = this.boxes.length > before ? this.boxes[this.boxes.length - 1] : undefined
+      if (born) b.spawned = (b.spawned ?? 0) + 1
       if (born && s.marks) this.markPiece(born, s.marks, b)
     }
   }

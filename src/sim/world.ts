@@ -647,6 +647,7 @@ export class SimWorld implements SimCore<BoxFrame> {
       inp.used = used
       inp.conveyorSpeeds = conveyorSpeeds
       inp.cargo = this.cargoPoses(b.cargoAsk)
+      inp.spawned = b.spawned ?? 0
       // A reactive part with nothing new to answer is not called, and its outputs stand (partSleep.ts)
       const sl = (b.sleep ??= newSleepState())
       // (one holding an ifClear spawn is called each step, since its spawn is tried after the call)
