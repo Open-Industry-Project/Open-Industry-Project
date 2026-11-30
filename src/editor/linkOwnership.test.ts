@@ -98,3 +98,26 @@ describe('linkFieldOwnership names the owners the editor shows', () => {
     expect(o.rotation).toBeNull()
   })
 })
+
+describe('linkFieldOwnership and a `plus` offset ref', () => {
+  // a lone `plus` ref shifts the authored offset, so the authored value still moves the link and stays editable; a
+  // replacing ref owns the axis, and a `plus` after it leaves that owner in place
+  const geo = (refs: NonNullable<RigLink['offsetParams']>): Rig => ({
+    kind: 'rig',
+    links: [{ name: 'head', shape: { kind: 'box', size: [0.1, 0.1, 0.1] }, offset: [0.5, 0, 0], offsetParams: refs }],
+    joints: [],
+  })
+  const params: RigParams = { gap: 0.2, length: 2 }
+
+  it('leaves an axis with only a `plus` ref editable, and the authored offset still moves it', () => {
+    const g = geo([{ axis: 0, param: 'gap', plus: true }])
+    expect(linkFieldOwnership(g, 'head', params)!.offset[0]).toBeNull()
+    const bumped = withLink(g, 'head', (l) => ({ ...l, offset: [0.637, 0, 0] }))
+    expect(moved(pose(g, 'head', params).pos, pose(bumped, 'head', params).pos)).toBe(true)
+  })
+
+  it('keeps the replacing ref as the owner when a `plus` ref follows it', () => {
+    const own = linkFieldOwnership(geo([{ axis: 0, param: 'length', scale: 0.5 }, { axis: 0, param: 'gap', plus: true }]), 'head', params)!
+    expect(own.offset[0]).not.toBeNull()
+  })
+})

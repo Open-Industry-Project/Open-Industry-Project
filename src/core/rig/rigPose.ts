@@ -1409,8 +1409,9 @@ export function linkFieldOwnership(geo: RigGeometry, linkName: string, params: R
   const link = geo.links.find((l) => l.name === linkName)
   if (!link) return null
   const offset: LinkFieldOwnership['offset'] = [null, null, null]
-  // the last resolving ref for an axis owns it, since resolvedOffset applies them in order
-  for (const sp of link.offsetParams ?? []) offset[sp.axis] = refOwner(sp, params, false) ?? offset[sp.axis]
+  // the last resolving ref for an axis owns it, since resolvedOffset applies them in order. A `plus` ref adds to the
+  // value before it, so it leaves the owner as it was: the authored offset still moves the link when nothing set it.
+  for (const sp of link.offsetParams ?? []) if (!sp.plus) offset[sp.axis] = refOwner(sp, params, false) ?? offset[sp.axis]
   let rotation: LinkFieldOwner | null = link.aim ? { by: 'aim', target: link.aim.target } : null
   if (!rotation && !link.quat) for (const sp of link.rotationParams ?? []) rotation = refOwner(sp, params, false) ?? rotation
   let boxSize: LinkFieldOwnership['boxSize'] = null
