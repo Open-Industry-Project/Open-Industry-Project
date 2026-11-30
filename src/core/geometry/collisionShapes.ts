@@ -227,6 +227,7 @@ export function conveyorDeckSubs(part: PartInstance): ConveyorSubShape[] {
     case 'straight':
     case 'spur':
     case 'turntable':
+    case 'route':
       // their decks are built from their own geometry, part by part, and never merge
       return []
   }

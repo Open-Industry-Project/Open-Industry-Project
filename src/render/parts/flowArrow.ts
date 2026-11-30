@@ -6,7 +6,7 @@ import type { BeltPath } from '../../core/conveyor/beltPath'
 import { conveyorSpeedOf } from '../../core/conveyor/conveyorDirection'
 import { registryRevision } from '../../core/parts/partRegistry'
 import { flexStations } from '../../core/conveyor/flexPath'
-import { bedOf } from '../../core/conveyor/conveyorBeds'
+import { bedOf, routeCentreline, type RouteConveyorView } from '../../core/conveyor/conveyorBeds'
 import { DEG, flexPathOf, resolveInclineRad } from '../../core/parts/partGeometry'
 
 /**
@@ -161,6 +161,27 @@ function straightArrowPoints(fullLength: number, inclineRad = 0): Vector3[] {
   return [at(-half), at(half)]
 }
 
+/** A route's centreline from a fifth of the way along to four fifths (a short route keeps its middle), lifted. */
+function routeArrowPoints(v: RouteConveyorView): Vector3[] {
+  const pts = routeCentreline(v)
+  const cum = [0]
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1]! + Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]))
+  const total = cum[cum.length - 1]!
+  const s0 = total * 0.2
+  const s1 = total * 0.8
+  const at = (s: number): Vector3 => {
+    let i = 1
+    while (i < pts.length - 1 && cum[i]! < s) i++
+    const span = cum[i]! - cum[i - 1]! || 1
+    const t = Math.max(0, Math.min(1, (s - cum[i - 1]!) / span))
+    return new Vector3(pts[i - 1]![0] + (pts[i]![0] - pts[i - 1]![0]) * t, ARROW_LIFT, pts[i - 1]![1] + (pts[i]![1] - pts[i - 1]![1]) * t)
+  }
+  const out = [at(s0)]
+  for (let i = 0; i < pts.length; i++) if (cum[i]! > s0 && cum[i]! < s1) out.push(new Vector3(pts[i]![0], ARROW_LIFT, pts[i]![1]))
+  out.push(at(s1))
+  return out
+}
+
 /**
  * Shaft points for a conveyor part, by its bed kind (core/conveyor/conveyorBeds.ts). Null for a part that doesn't convey.
  * The switch covers every kind, so a new kind fails to compile here until it has an arrow.
@@ -199,6 +220,9 @@ function customArrowPoints(part: PartInstance): Vector3[] | null {
     // along local +X across the plate
     case 'turntable':
       return straightArrowPoints(bed.view.radius * 2)
+    // route: along its centreline, straights and turns
+    case 'route':
+      return routeArrowPoints(bed.view)
   }
 }
 
@@ -286,5 +310,7 @@ function flowArrowSignatureUncached(part: PartInstance): string {
       return `Cc|${bed.view.innerRadius}|${bed.view.width}|${bed.view.sweepDeg}|${speed}`
     case 'turntable':
       return `Ct|${bed.view.radius}|${speed}`
+    case 'route':
+      return `Cr|${bed.view.pieces.map((pc) => (pc.arc ? `a${pc.r},${pc.dir * pc.th}` : `s${pc.len}`)).join(';')}|${speed}`
   }
 }

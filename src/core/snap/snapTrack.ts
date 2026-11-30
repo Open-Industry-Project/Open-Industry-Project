@@ -1,11 +1,13 @@
 // Track snapping for findSnap (snapFeatures.ts): chain transfers, blade stops and custom track parts seated on a
-// roller conveyor's tracks.
+// roller conveyor's tracks, and a track part without lanes seated across a route
+// conveyor's chain.
 
 import { FRAME_WALL_THICKNESS, SNAP_HEIGHT_COST_WEIGHT, SNAP_VISIBLE_THRESHOLD } from '../types'
 import type { PartInstance } from '../types'
 import { clamp } from '../math'
 import type { SnapTrack } from '../parts/partApi'
-import { isWorldPhaseRollerBed, rectangleBedOf, resolveInclineRad, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
+import { bedView, isWorldPhaseRollerBed, rectangleBedOf, resolveInclineRad, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
+import { routeNearest } from '../conveyor/routePath'
 import { rollerBedPitch, rollerStations } from '../conveyor/rollerGrid'
 import type { RollerGrid } from '../conveyor/rollerGrid'
 import { clampToParamSpec, EPS, nearerYaw, numParamOf, paramRange } from './snapShared'
@@ -166,6 +168,38 @@ export function snapTrack(
   const w = toWorldXZ(target, anchorX, 0)
   const move = Math.hypot(w.x - px, w.z - pz)
   if (move > SNAP_VISIBLE_THRESHOLD) return null
+  return {
+    pose: { position: [w.x, ty, w.z], rotationY: yaw },
+    targetId: target.id,
+    cost: move + SNAP_HEIGHT_COST_WEIGHT * dy,
+    junction: { x: w.x, y: ty, z: w.z },
+    ...(paramOverrides ? { paramOverrides } : {}),
+  }
+}
+
+/**
+ * A track part seated across a route conveyor (bed 'route'): centred on the chain at the centreline point nearest the
+ * drop, turned to the route's heading there (the nearer of the two ways round), at the chain top plus `targetLocalY`.
+ * `fitWidthParam` takes the route's width times `fitWidthScale`. A route has no roller gaps, so a lane bank
+ * (`track.lanes`) is not seated here.
+ */
+export function snapTrackOnRoute(moving: PartInstance, proposed: SnapPose, target: PartInstance, track: SnapTrack): SnapCandidate | null {
+  if (track.lanes) return null
+  const route = bedView(target, 'route')
+  if (!route) return null
+  const ty = target.position[1] + (track.targetLocalY ?? 0)
+  const dy = Math.abs(proposed.position[1] - ty)
+  if (dy > TRACK_HEIGHT_TOLERANCE) return null
+  const [px, , pz] = proposed.position
+  const a = toLocalXZ(target, px, pz)
+  const n = routeNearest(route.pieces, a.x, a.z)
+  if (n === null || n.dist > TRACK_ENGAGE_DISTANCE) return null
+  const w = toWorldXZ(target, n.x, n.z)
+  const move = Math.hypot(w.x - px, w.z - pz)
+  if (move > SNAP_VISIBLE_THRESHOLD) return null
+  const heading = target.rotationY + n.h
+  const yaw = nearerYaw(proposed.rotationY, heading, heading + Math.PI)
+  const paramOverrides = track.fitWidthParam ? { [track.fitWidthParam]: clampToParamSpec(moving, track.fitWidthParam, route.width * (track.fitWidthScale ?? 1)) } : undefined
   return {
     pose: { position: [w.x, ty, w.z], rotationY: yaw },
     targetId: target.id,

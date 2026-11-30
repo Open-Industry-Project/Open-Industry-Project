@@ -22,7 +22,7 @@ A part's `snap` block is a set of declarations in a closed vocabulary. The engin
 |---|---|---|---|
 | `mounts[i]`, accepts `'face'` | mount | every part's footprint faces | `snapFaceMount` |
 | `mounts[i]`, any other kind | mount | a conveyor's guard pair, `surfaces` of that kind | `seatOnRail` |
-| `track` | track | a roller bed's rendered roller grid | `snapTrack` |
+| `track` | track | a roller bed's rendered roller grid and a route bed's centreline | `snapTrack`, `snapTrackOnRoute` |
 | `tile` | rect (peer) | the target's `tile`, same group | `snapTile` via `flushOnEdges` |
 | `flush` | footprint | every part's footprint faces | `snapFaceFlush` via `flushOnEdges` |
 | `chain` | line (peer) | the target's `chain`, same group | `snapChain` |

@@ -684,14 +684,20 @@ export class SimWorld implements SimCore<BoxFrame> {
         driveDeckEntries(b, parsed, sv) // C-convey (deckDrive.ts): every conveying deck, in place, arc over linear
         if (b.copyDecks) {
           // a copy whose belt starts wakes the cargo asleep on it, as a zone of an accumulating bed does
+          let pace = 0 // a route bed's chain speed: the first copy that runs
           for (const cd of b.copyDecks) {
             const speeds = parsed.copySpeeds?.[cd.link]
             for (let i = 0; i < cd.bodies.length; i++) {
-              const on = (speeds?.[i] ?? 0) !== 0
+              const s = speeds?.[i] ?? 0
+              const on = s !== 0
               if (on && !cd.was[i]) startedDecks.push(cd.bodies[i]!)
               cd.was[i] = on
+              if (pace === 0) pace = s
             }
           }
+          // a route bed's copies are one chain: it reports that speed, so a feed interlocked on it
+          // (ctx.conveyorRunning) holds while it stops
+          if (b.routeBed && b.partId) bus.setConveyorSpeed(b.partId, pace)
         }
         // stopped→running edge for this deck (linear speed = sv·forward, or arc omega): flag a cargo wake below.
         if (b.conveyorEntries || b.entry) {
@@ -1291,6 +1297,7 @@ export class SimWorld implements SimCore<BoxFrame> {
         this.sensors.collectBeams(resolved, geo, scale, params)
         this.sensors.collectZones(resolved, geo, scale)
         const decks = this.attachRigConveyors(rec, resolved, geo, scale, bodies, inclineRad, pkg.behavior)
+        if (pkg.conveyor?.bed === 'route' && rec.copyDecks) rec.routeBed = true
         const cells: { name: string; body: Jolt.Body; he: Vec3 }[] = []
         for (const link of geo.links) {
           if (!link.loadCell) continue

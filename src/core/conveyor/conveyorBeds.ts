@@ -1,6 +1,6 @@
 // Conveyor beds: the shape of a conveyor's conveying surface, as the host reads it.
 //
-// A conveyor part declares its bed kind (`conveyor.bed`: straight, spur, path, arc or turntable). Each kind has a
+// A conveyor part declares its bed kind (`conveyor.bed`: straight, spur, path, arc, turntable or route). Each kind has a
 // view here that reads the bed's live dimensions from the part's params and handles, and an entry in BED_FAMILIES
 // that answers the questions every kind must answer: its ends, footprint, surface and carry, and how it takes part
 // in side merges and guard junctions. BED_FAMILIES is typed over every kind, so a new kind does not compile until
@@ -15,13 +15,14 @@
 import { ARC_END_EXT, BELT_MIN_RUN_LENGTH, FRAME_WALL_THICKNESS, SPUR_SIDE_GAP, type BeltSegmentSpec, type ParamValue, type PartInstance } from '../types'
 import { beltEndPose, beltHorizontalExtent, beltPathFromParams, beltStartPose, beltXToS, buildBeltPath, sampleBeltPath } from './beltPath'
 import type { ConveyingSurface, SurfaceVelocity } from './conveyorSurface'
+import { isRouteRows, routeBox, routeEndPose, routeLength, routeNearest, routePieces, routePolyline, type RoutePiece } from './routePath'
 import { forwardXZ } from '../math'
 import type { ConveyorDecl } from '../parts/partPackage'
 import { memoByParams, memoByPkg } from '../parts/partMemo'
 import { getPackage } from '../parts/partRegistry'
 import { resolvePartParams, resolvedParam } from '../parts/partScript'
 import { resolvedBoxSize, resolvedCylinder } from '../rig/rigPose'
-import { rotateXZ, toWorldXZ } from '../transforms'
+import { rotateXZ, toLocalXZ, toWorldXZ } from '../transforms'
 
 const DEG = Math.PI / 180
 
@@ -516,6 +517,55 @@ export function resolveInclineRad(part: PartInstance): number {
   return rigInclineRad(pkg.geometry, { [key]: resolvedParam(pkg.params, part.params as unknown as Record<string, unknown>, key) })
 }
 
+/**
+ * A level route of straights and turns from the part origin (conveyor.bed 'route', routePath.ts): the pieces its
+ * `routeParam` rows lay out, its conveying width (`widthParam`), and the cross-section the rig's bounds give (`side`,
+ * half the width across frame and guides; `endPad`, how far the frame stands past each end, which is the bounds'
+ * length less the default route's; `top`), which the footprint follows round the route. Like the other beds'
+ * boxes, the footprint stops 0.4 m under the conveying surface rather than reaching down the legs.
+ */
+export interface RouteConveyorView {
+  pieces: RoutePiece[]
+  width: number
+  length: number
+  side: number
+  endPad: number
+  top: number
+}
+
+const routeConveyorView = memoByParams(function routeConveyorViewUncached(part: PartInstance): RouteConveyorView | null {
+  if (part.type !== 'part') return null
+  const pkg = getPackage(part.packageId)
+  const decl = pkg?.conveyor
+  if (decl?.bed !== 'route' || !decl.routeParam || !decl.widthParam) return null
+  const param = paramReader(pkg, part)
+  let rows = param(decl.routeParam)
+  // an emptied table lays out the param's default, as the part draws it
+  if (!isRouteRows(rows) || rows.length === 0) rows = pkg?.params[decl.routeParam]?.default
+  if (!isRouteRows(rows)) return null
+  const pieces = routePieces(rows)
+  if (pieces.length === 0) return null
+  const wv = param(decl.widthParam)
+  const width = typeof wv === 'number' && wv > 0 ? wv : 0.1
+  const bounds = pkg && pkg.geometry.kind !== 'cargo' ? pkg.geometry.bounds : undefined
+  const side = Math.max(width / 2, (bounds?.width ?? 0) / 2)
+  const dflt = pkg?.params[decl.routeParam]?.default
+  const dfltLength = isRouteRows(dflt) ? routeLength(routePieces(dflt)) : 0
+  return {
+    pieces,
+    width,
+    length: routeLength(pieces),
+    side,
+    endPad: bounds ? Math.min(side, Math.max(0, (bounds.length - dfltLength) / 2)) : 0,
+    top: bounds?.top ?? 0.05,
+  }
+})
+
+/** the route's plan centreline, part-local, a point every 4 degrees round its turns (the flow arrow's shaft) */
+export function routeCentreline(v: RouteConveyorView): [number, number][] {
+  return routePolyline(v.pieces)
+}
+
 // --- the bed families ---------------------------------------------------------
 
 export type BedKind = NonNullable<ConveyorDecl['bed']>
@@ -528,6 +578,7 @@ export interface BedViews {
   path: BeltLikeView
   arc: CurvedConveyorView
   turntable: RotatingDeckView
+  route: RouteConveyorView
 }
 
 /** local XZ half-extents and height range of a bed's footprint box; `cx` is its centre's local X when not 0 */
@@ -537,6 +588,8 @@ export interface BedFootprint {
   y0: number
   y1: number
   cx?: number
+  /** its centre's local Z when not 0 */
+  cz?: number
 }
 
 /** A bed's end faces as a side-merging mover sees them: the bed width, the face X at (end sign, z), and whether
@@ -846,12 +899,55 @@ const turntableBed: BedFamily<RotatingDeckView> = {
   endJoinsOnly: false,
 }
 
+/** A level route of straights and turns from the origin: its ends follow the path, and it joins end to end only. */
+const routeBed: BedFamily<RouteConveyorView> = {
+  view: (part) => routeConveyorView(part),
+  localEnds(v) {
+    // the chain's two ends: the origin facing back along -X, and the route's end facing along its last heading
+    const end = routeEndPose(v.pieces)
+    return [
+      { end: 'front', x: end.x, z: end.z, outX: Math.cos(end.h), outZ: -Math.sin(end.h), faceWidth: v.width },
+      { end: 'back', x: 0, z: 0, outX: -1, outZ: 0, faceWidth: v.width },
+    ]
+  },
+  surfaceAt(v, part, lx, lz) {
+    const n = routeNearest(v.pieces, lx, lz)
+    if (n === null || n.dist > v.width / 2 + 1e-6) return null
+    return { y: part.position[1], normal: [0, 1, 0] }
+  },
+  surfaceVelocity(v, part, speed, x, z) {
+    // along the route's heading at the nearest centreline point
+    const l = toLocalXZ(part, x, z)
+    const n = routeNearest(v.pieces, l.x, l.z)
+    const w = rotateXZ(Math.cos(n?.h ?? 0), -Math.sin(n?.h ?? 0), part.rotationY)
+    return { vx: w.x * speed, vz: w.z * speed }
+  },
+  reach(v) {
+    let r = 0
+    for (const [x, z] of routePolyline(v.pieces)) r = Math.max(r, Math.hypot(x, z))
+    return r + v.side
+  },
+  footprint(v) {
+    // the plan box of the route widened by the cross-section, so selection and drop-rest follow its shape
+    const b = routeBox(v.pieces, v.side, v.endPad)
+    return { hx: (b.x1 - b.x0) / 2, hz: (b.z1 - b.z0) / 2, cx: (b.x0 + b.x1) / 2, cz: (b.z0 + b.z1) / 2, y0: -0.4, y1: v.top }
+  },
+  resizeOnDeck: false,
+  // guide rails that follow the route are not straight guards: they never open, and nothing merges onto its side
+  mergeFaces: () => null,
+  guardHost: () => null,
+  sideMerge: () => null,
+  flanks: () => null,
+  endJoinsOnly: true,
+}
+
 const BED_FAMILIES: { [K in BedKind]: BedFamily<BedViews[K]> } = {
   straight: straightBed,
   spur: spurBed,
   path: pathBed,
   arc: arcBed,
   turntable: turntableBed,
+  route: routeBed,
 }
 
 /** A conveyor's bed: its kind, its view, and its family's answers bound to that view. */

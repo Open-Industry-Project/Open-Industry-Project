@@ -987,6 +987,9 @@ export type CargoMarkValue = number | boolean | string
  *   - `'path'`: a tail-origin bent belt, its segments edited by a `path` handle. The belt conveyor.
  *   - `'arc'`: a curve, swept by an `arc` handle. The curved conveyors.
  *   - `'turntable'`: a deck turning on a revolute joint whose link is a cylinder (its rim is where neighbours butt).
+ *   - `'route'`: a level plan path from the origin heading +X, rows of [straight m, turn deg, radius m] in the
+ *     `numberList` param `routeParam` (positive turns left), `widthParam` wide. Its ends follow the path, and it
+ *     joins end to end only. The bottle conveyor.
  *   Omit `bed` for a part that conveys but is not a conveyor to its neighbours (a powered deck inside a machine).
  * - `surface`: what cargo rides on, which sets its grip: `'belt'` when cargo rests on a surface that moves with it (a
  *   belt, slats, a mat-top chain), `'roller'` when it rides over rollers or wheels that turn under it (also the
@@ -1005,16 +1008,19 @@ export type CargoMarkValue = number | boolean | string
  *   along the centreline. Half the roller pitch keeps every tube inside the bed and makes the spacing across a joint
  *   one pitch: a straight roller bed butted to the curve takes its pitch grid from that axle, one pitch on from it.
  *   Absent or 0: the end axle is on the end face itself, where the straight bed leaves the joint line to it.
+ * - `routeParam` / `widthParam`: a `'route'` bed's path table and its conveying width (see `bed`).
  *
  * The handles are only the viewport's drag affordances; they don't decide what a part is.
  */
 export interface ConveyorDecl {
-  bed?: 'straight' | 'spur' | 'path' | 'arc' | 'turntable'
+  bed?: 'straight' | 'spur' | 'path' | 'arc' | 'turntable' | 'route'
   surface: 'belt' | 'roller'
   speedParam?: string
   reverseParam?: string
   frictionParam?: string
   endRollerInset?: number
+  routeParam?: string
+  widthParam?: string
 }
 
 export interface PartPackage {

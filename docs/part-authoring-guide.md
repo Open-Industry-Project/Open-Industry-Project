@@ -405,7 +405,10 @@ side-merge snapping), declare it in the manifest:
   - `'spur'`: a straight bed whose length handle names splay angles;
   - `'path'`: a bent belt edited by a `path` handle;
   - `'arc'`: a curve swept by an `arc` handle;
-  - `'turntable'`: a revolute joint turning a cylinder deck.
+  - `'turntable'`: a revolute joint turning a cylinder deck;
+  - `'route'`: a level path of straights and turns from the origin, its `[straight m, turn deg, radius m]` rows in
+    the `numberList` param that `routeParam` names and its width in `widthParam`. Its snap ends follow the path
+    round its turns, its footprint follows the shape, and it joins end to end only.
 
   To give the deck `"bed": "straight"`, add `length` and `width` params with
   `handle: { kind: 'face', axis: 'x' }` and `{ kind: 'face', axis: 'z' }`, and size the deck from them with
@@ -869,7 +872,9 @@ The manifest's `snap` declares how the part connects to others:
   - `face: 'in' | 'out'`: local +Z faces toward the host (a sensor's beam, the default) or away (a diverter's
     body, a wall-mounted button).
 - **`track`** seats the part on a roller conveyor's bed, anchored to the roller grid (a blade stop rising
-  between rollers). `fitWidthParam` fits its width to the host bed (times `fitWidthScale`), `targetLocalY`
+  between rollers), or, without `lanes`, across a `route` conveyor's chain at the nearest point, turned to its path
+  (a bottle filler).
+  `fitWidthParam` fits its width to the host bed (times `fitWidthScale`), `targetLocalY`
   seats it above (or, negative, recessed into) the bed surface, and `lanes: { countParam, pitchParam? }`
   anchors N parallel lanes, each in a roller gap (the chain transfer).
 - **`surfaces`** is the host half: a non-conveyor part advertises a mountable rail

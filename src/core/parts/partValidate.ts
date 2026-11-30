@@ -726,7 +726,7 @@ function validateAssets(assets: unknown, problems: PackageProblem[]): Set<string
   return ids
 }
 
-const CONVEYOR_BEDS: readonly string[] = ['straight', 'spur', 'path', 'arc', 'turntable']
+const CONVEYOR_BEDS: readonly string[] = ['straight', 'spur', 'path', 'arc', 'turntable', 'route']
 
 /** A conveyor declaration's rules ({@link ConveyorDecl}): each bed has the declaration that gives its geometry. */
 function validateConveyor(p: Record<string, unknown> | undefined, problems: PackageProblem[]): void {
@@ -750,6 +750,8 @@ function validateConveyor(p: Record<string, unknown> | undefined, problems: Pack
   named('speedParam', (c as { speedParam?: unknown }).speedParam, 'number')
   named('reverseParam', (c as { reverseParam?: unknown }).reverseParam, 'boolean')
   named('frictionParam', (c as { frictionParam?: unknown }).frictionParam, 'number')
+  named('routeParam', (c as { routeParam?: unknown }).routeParam, 'numberList')
+  named('widthParam', (c as { widthParam?: unknown }).widthParam, 'number')
   const inset = (c as { endRollerInset?: unknown }).endRollerInset
   if (inset !== undefined && !(typeof inset === 'number' && Number.isFinite(inset) && inset >= 0 && inset <= 1)) {
     problems.push({ field: 'conveyor.endRollerInset', message: 'conveyor.endRollerInset must be a number of metres from 0 to 1 (how far in from each end an arc roller bed\'s end axles stand)' })
@@ -786,6 +788,12 @@ function validateConveyor(p: Record<string, unknown> | undefined, problems: Pack
       need(conveys, "an 'arc' bed conveys: give the geometry a conveying surface")
       need(!!handleOf((h) => h.kind === 'arc'), "an 'arc' bed is swept by an `arc` handle on its sweep param")
       return
+    case 'route': {
+      const r = c as { routeParam?: unknown; widthParam?: unknown }
+      need(conveys, "a 'route' bed conveys: give the geometry a conveying surface")
+      need(r.routeParam !== undefined && r.widthParam !== undefined, "a 'route' bed names its path table and its width: conveyor.routeParam (a `numberList` of [straight m, turn deg, radius m] rows) and conveyor.widthParam (a `number`)")
+      return
+    }
     case 'turntable': {
       const joint = Array.isArray(geo.joints) ? (geo.joints as { type?: unknown; link?: unknown }[]).find((j) => j?.type === 'revolute') : undefined
       const deck = joint ? links.find((l) => l?.name === joint.link) : undefined

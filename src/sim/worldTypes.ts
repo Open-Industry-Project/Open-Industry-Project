@@ -222,6 +222,9 @@ export interface BehaviorRecord {
    *  ctx.setSurfaceSpeed(speed, link, i), never by the part-wide surface commands. `was` is each copy's last
    *  running state, for the stopped->running wake. */
   copyDecks?: { link: string; entries: Extract<ConveyorEntry, { kind: 'linear' }>[]; bodies: Jolt.Body[]; was: boolean[] }[]
+  /** a route bed (conveyor.bed 'route'): its copy decks are one chain at one speed, so the part reports that speed
+   *  (ctx.conveyorRunning / conveyorSpeed) */
+  routeBed?: boolean
   pos: [number, number, number]
   fwd: [number, number, number]
   /** the deck body this script drives - held so a keyed part can be torn down on reload; absent for a joint-only rig */
@@ -311,6 +314,7 @@ export function behaviorRecord(handle: number, pos: [number, number, number], fw
     wasDeckConveying: undefined,
     deckBodies: undefined,
     copyDecks: undefined,
+    routeBed: undefined,
     pos,
     fwd,
     body: init.body,

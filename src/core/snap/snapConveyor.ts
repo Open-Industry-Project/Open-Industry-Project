@@ -244,10 +244,11 @@ function snapCurved(
 
 /**
  * How far a world point sits inside the target's footprint box: its distance to the nearest edge (0 outside). Always
- * 0 on a curved target, whose box is the arc's bounds: most of it is the empty inside of the bend, not bed.
+ * 0 on a curved target, whose box is the arc's bounds: most of it is the empty inside of the bend, not bed. A route's
+ * box is the same where it turns.
  */
 function depthInTargetBox(target: PartInstance, px: number, pz: number): number {
-  if (isCurvedPart(target)) return 0
+  if (isCurvedPart(target) || bedView(target, 'route') !== null) return 0
   const fp = partFootprint(target)
   const fcx = fp.cx ?? 0
   const fcz = fp.cz ?? 0
