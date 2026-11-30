@@ -537,6 +537,10 @@ export class CargoFlow {
         if (box) this.markPiece(box, { [op.key]: op.value }, b)
         continue
       }
+      if (op.op === 'cut') {
+        this.cargo.cuts.cut(b, op, this.clock.step, this.rigs, this.boxes, this.cargo.wrapBodies(), this.cargo.shapeRefs)
+        continue
+      }
       const z = zones?.find((zz) => zz.name === op.zone)
       if (!z) continue
       const bodies = this.cargo.wrapBodies() // fresh per op: a join or split re-bodies the pieces

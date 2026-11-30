@@ -946,6 +946,19 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
    */
   become(zone: string, part: string): void
   /**
+   * Cut material away from carvable cargo (a part declaring `cargo.carve`) with a tool on this part's rig: a mill's
+   * cutter, a drill, a router bit. Call it on every tick the tool is cutting. `link` is the rig link the tool is on,
+   * `tip` the tool's tip in that link's frame (default its origin), `radius` the tool's radius in metres.
+   *
+   * After this tick the host takes the tip where the link was last posed and, on every carvable body whose box the
+   * tool's circle overlaps, lowers the drawn material to the tip's height inside that circle. A tip at or below the
+   * body's bottom cuts through it, so holes and outlines appear. Between two ticks of the same call (the same link
+   * and the same place in call order) the tool sweeps the path from the last tip to this one, so a fast move leaves
+   * no gaps. Once no cut has reached the item for half a second and nothing holds it, its collider becomes the
+   * material that is left, as a few boxes. The cuts stay on the item for the rest of the run, wherever it goes.
+   */
+  cut(spec: { link: string; tip?: [number, number, number]; radius: number }): void
+  /**
    * True for the single tick after the user "used" this part (a pilot-mode interact / click) - the
    * interaction primitive (push buttons, switches). Requires `definePart({ interactive: true })` so the editor
    * offers the Use prompt + routes the click here. Edge-shaped: handle the press once (toggle a latch, pulse a

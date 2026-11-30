@@ -566,6 +566,7 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
       this.backdropGroup,
       this.boxes.group,
       this.boxes.dressing.group,
+      this.boxes.carve.group,
       this.gizmo.root,
       this.handles.root,
       this.rigGizmoOverlay.root,

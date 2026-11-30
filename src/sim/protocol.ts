@@ -4,7 +4,7 @@ import type { CargoShapeRef, FrameBeamHit, FrameDressing } from '../core/frame'
 import type { FlowFact } from '../core/flow/flowFacts'
 import type { SubPose } from '../core/rig/rigPose'
 import type { PartDiagnosticsEvent } from '../core/parts/partDiagnostics'
-import type { FrameRecordField, RecordPatch } from './frameWire'
+import type { CutsPatch, FrameRecordField, RecordPatch } from './frameWire'
 import type { PlcFrameSent } from './plcHost'
 import type { WiredBindings } from '../plc/link/plcLink'
 import type { PlcRun } from './plcGroup'
@@ -201,6 +201,9 @@ export type WorkerToMain =
       shapes?: readonly (string | null)[]
       shapesKept?: true
       shapeRefsNew?: Record<string, CargoShapeRef>
+      // ctx.cut's logs, as far as they grew (frameWire.ts); neither = nothing is cut
+      cutsPatch?: CutsPatch
+      cutsKept?: true
       marks?: Record<string, Record<string, number | boolean | string>>
       // published while paused: a held edit (a gizmo drag teleporting a body, a live scene edit) changed the
       // world and the view has to catch up, or a Step advanced it by one step. Neither says anything about how

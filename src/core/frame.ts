@@ -13,6 +13,7 @@ import type { ParamValue } from './parts/partApi'
 import { resolvePartParams } from './parts/partScript'
 import { cargoPieces, cargoPiecesBounds, cargoShapeKey } from './cargoBody'
 import type { CargoPiece } from './cargoBody'
+import type { FrameCut } from './carve'
 import type { RigParams, SubPose } from './rig/rigPose'
 
 export const CARGO_KIND_BOX = 0
@@ -579,6 +580,9 @@ export interface BoxFrame {
   /** what each key in `shapes` is: the product and params it was made from, so the view draws a part's own visual and
    *  the editor makes a selected spawned body that part. Every key this run has used, not only this frame's. */
   shapeRefs?: Readonly<Record<string, CargoShapeRef>>
+  /** the cuts on carvable cargo (ctx.cut, core/carve.ts), one log per cut body. Absent when nothing is cut. Each log's
+   *  `segs` only grows, and the sim client keeps one array per log across frames, so read it by its length. */
+  cuts?: readonly Readonly<FrameCut>[]
 }
 
 /** A cargo body's own shape, as the view draws it: the part it is and the params it was made with. */

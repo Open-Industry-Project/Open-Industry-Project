@@ -1133,6 +1133,15 @@ export interface CargoDecl {
   loadBase?: boolean
   separateContacts?: boolean
   nestDepth?: number
+  /**
+   * The part is stock a machine cuts (ctx.cut): while the scene runs it is drawn as a block of its collider's box,
+   * and wherever a tool's tip passes, material leaves that block. Its own mesh links are not drawn: the block takes
+   * the material of its first colliding link that declares a `color` or `colorParam` (with that link's `metalness` and
+   * `roughness`), and is bare aluminium when none does. `cell` is the size of the drawn grid (m, default 0.0015, at
+   * least 0.0005). Once its cuts have rested for half a second and nothing holds it, the collider becomes the
+   * material that is left, as a few boxes. The cuts stay on the item for the rest of the run.
+   */
+  carve?: { cell?: number }
 }
 
 /**

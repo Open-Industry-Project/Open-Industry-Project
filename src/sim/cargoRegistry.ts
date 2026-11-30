@@ -17,6 +17,8 @@ import { registryRevision } from '../core/parts/partRegistry'
 import { anyAssembly, assemblyMarkNames, cargoLayer, seatedCollides } from './assemblyBodies'
 import type { BodyHolds } from './bodyHolds'
 import { composeUnitRows, wrapBodies } from './cargoLoads'
+import { CargoCuts } from './cargoCarve'
+import { CarvedColliders } from './carvedColliders'
 import { LAYER_MOVING } from './layers'
 import { bodyKey } from './worldTypes'
 import type { JoltModule, LiveBox, PartGroup, StepClock, UnitLoad } from './worldTypes'
@@ -43,6 +45,10 @@ export class CargoRegistry {
    * removeBox drops it with the anchor. Run state, like the cargo it is on.
    */
   readonly dressings = new Map<number, Map<string, FrameDressing>>()
+  /** the cuts on carvable cargo (ctx.cut, cargoCarve.ts), by body; removeBox drops a body's with it. Run state. */
+  readonly cuts = new CargoCuts()
+  /** the colliders of carved bodies, rebuilt from their cuts once those settle (reshapeCarved). Run state. */
+  private readonly carved: CarvedColliders
   /** forked build's batched pos/quat reader for the frame walk + beam casts (null = stock build) */
   private bodySnapshot: Jolt.BodySnapshot | null = null
   private snapIds: Uint32Array | null = null
@@ -102,6 +108,7 @@ export class CargoRegistry {
     private readonly partGroups: ReadonlyMap<string, PartGroup>,
   ) {
     this.boxes = boxes
+    this.carved = new CarvedColliders(J, hz)
   }
 
   /** how many cargo bodies this world has created (measurements' spawnedTotal) */
@@ -195,6 +202,47 @@ export class CargoRegistry {
     return shape
   }
 
+  /** the collider of cargo body `box`: the one its cuts left (carvedColliders.ts), else its kind's or its part's */
+  private pieceShape(box: LiveBox): Jolt.Shape {
+    return this.carved.shapeOf(box.id) ?? this.cargoShape(box.kind, box.hx, box.hy, box.hz, box.shapeKey)
+  }
+
+  /**
+   * Give each carved body whose cuts have settled the collider of what is left of it, on a body nothing holds (a hold
+   * is a constraint on the body's centre of mass, which a new collider moves). The body keeps its pose, velocity and
+   * mass: the new shape's origin is the old one's, so a body resting in a vise or on a conveyor stays where it is.
+   * A piece in a load rebuilds the load's compound the same way.
+   */
+  private reshapeCarved(): void {
+    const due = this.carved.dueAt(this.cuts, this.clock.step)
+    for (let d = 0; d < due.length; d++) {
+      const log = due[d]!
+      const box = this.boxes.find((b) => b.id === log.body)
+      const ref = box?.shapeKey ? this.shapeRefs.get(box.shapeKey) : undefined
+      if (!box || !ref) continue
+      const unit = box.unit
+      if (unit ? unit.members.some((m) => this.holds.holders.has(m.id)) : this.holds.holders.has(box.id)) continue
+      const old = this.carved.build(ref, log)
+      if (old === false) continue
+      if (unit) {
+        const anchor = unit.members[0]!
+        const own: { p: Vec3; q: Quat } = { p: [0, 0, 0], q: [0, 0, 0, 1] }
+        const shape = this.loadShape(anchor, unit.members, unit.members.map((m) => (m === anchor ? own : (m.local ?? own))))
+        if (shape) this.swapShape(unit.body, shape, unit.members.reduce((s, m) => s + m.mass, 0))
+      } else this.swapShape(box.body, this.pieceShape(box), box.mass)
+      old?.Release()
+    }
+  }
+
+  /** put `shape` on `body` where its old one was, keeping the body's mass (Jolt scales the shape's inertia to it) */
+  private swapShape(body: Jolt.Body, shape: Jolt.Shape, mass: number): void {
+    const J = this.J
+    const dynamic = body.GetMotionType() !== J.EMotionType_Static
+    this.bodyInterface.SetShape(body.GetID(), shape, dynamic, J.EActivation_Activate)
+    if (dynamic) body.GetMotionProperties().ScaleToMass(mass)
+    this.boxesRev++
+  }
+
   /** `spent`: the body goes because its product became one body, so its part is not built again this run */
   removeBox(index: number, spent = false): void {
     const box = this.boxes[index]
@@ -208,6 +256,8 @@ export class CargoRegistry {
     this.boxesRev++
     this.boxes.splice(index, 1)
     this.dressings.delete(box.id) // a dressing goes with the pallet it was on
+    this.cuts.forget(box.id)
+    this.carved.forget(box.id)
     this.holds.forget(box.id)
     // keep the owning part group's boxIds accurate when a cargo body is culled/despawned
     if (box.partId) {
@@ -258,7 +308,7 @@ export class CargoRegistry {
       locals.push({ p: lp, q: lq })
       const pos = new J.Vec3(lp[0], lp[1], lp[2])
       const rot = new J.Quat(lq[0], lq[1], lq[2], lq[3])
-      settings.AddShapeShape(pos, rot, this.cargoShape(piece.kind, piece.hx, piece.hy, piece.hz, piece.shapeKey), 0)
+      settings.AddShapeShape(pos, rot, this.pieceShape(piece), 0)
       J.destroy(pos)
       J.destroy(rot)
       mass += piece.mass
@@ -282,7 +332,7 @@ export class CargoRegistry {
       for (let k = 0; k < pieces.length; k++) {
         const piece = pieces[k]!
         const b = bodies[rows[k]!]!
-        const own = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(piece.kind, piece.hx, piece.hy, piece.hz, piece.shapeKey), b.pos[0], b.pos[1], b.pos[2], b.quat, piece.mass, piece.friction, (piece.caps & CARGO_CAP_HEAVY) !== 0, (piece.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+        const own = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.pieceShape(piece), b.pos[0], b.pos[1], b.pos[2], b.quat, piece.mass, piece.friction, (piece.caps & CARGO_CAP_HEAVY) !== 0, (piece.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
         if (own) {
           piece.body = own
           piece.key = bodyKey(own)
@@ -411,6 +461,31 @@ export class CargoRegistry {
   }
 
   /**
+   * The collider of a load of `members` anchored by `base`, each at its place in the base's frame (`locals`): a
+   * compound of the pieces that collide (assemblyBodies.ts seatedCollides), or the base's own shape when it alone
+   * does. Null when Jolt cannot build it.
+   */
+  private loadShape(base: LiveBox, members: readonly LiveBox[], locals: readonly { p: Vec3; q: Quat }[]): Jolt.Shape | null {
+    const J = this.J
+    const solid = members.map((m) => seatedCollides(m, base, members))
+    if (solid.filter(Boolean).length === 1) return this.pieceShape(base)
+    const settings = new J.StaticCompoundShapeSettings()
+    for (let k = 0; k < members.length; k++) {
+      if (!solid[k]) continue
+      const l = locals[k]!
+      const pos = new J.Vec3(l.p[0], l.p[1], l.p[2])
+      const rot = new J.Quat(l.q[0], l.q[1], l.q[2], l.q[3])
+      settings.AddShapeShape(pos, rot, this.pieceShape(members[k]!), 0)
+      J.destroy(pos)
+      J.destroy(rot)
+    }
+    const result = settings.Create()
+    const shape = result.HasError() ? null : result.Get()
+    J.destroy(settings)
+    return shape
+  }
+
+  /**
    * Rebuild the body of an assembly base as the base and exactly the pieces of `keep`, each at its given place in the
    * base's frame. A piece of the base's load that `keep` leaves out gets its own body back where it sits; a piece of
    * `keep` that had its own body gives it up. The body is built here, not by joinRows and splitUnit, for three
@@ -434,31 +509,9 @@ export class CargoRegistry {
     let shape: Jolt.Shape | null = null
     let mass = 0
     if (members.length > 1) {
-      const solid = members.map((m) => seatedCollides(m, base, members))
       for (const m of members) mass += m.mass
-      if (solid.filter(Boolean).length === 1) {
-        // the base alone collides: its own shape is the load's
-        shape = this.cargoShape(base.kind, base.hx, base.hy, base.hz, base.shapeKey)
-      } else {
-        const settings = new J.StaticCompoundShapeSettings()
-        for (let k = 0; k < members.length; k++) {
-          if (!solid[k]) continue
-          const m = members[k]!
-          const l = locals[k]!
-          const pos = new J.Vec3(l.p[0], l.p[1], l.p[2])
-          const rot = new J.Quat(l.q[0], l.q[1], l.q[2], l.q[3])
-          settings.AddShapeShape(pos, rot, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), 0)
-          J.destroy(pos)
-          J.destroy(rot)
-        }
-        const result = settings.Create()
-        if (result.HasError()) {
-          J.destroy(settings)
-          return false
-        }
-        shape = result.Get()
-        J.destroy(settings)
-      }
+      shape = this.loadShape(base, members, locals)
+      if (!shape) return false
       shape.AddRef() // kept across the old bodies' removal, released once the new body has it
     }
     // the base's body as it is now, not as the step's snapshot has it: a gripper may have moved it this step
@@ -492,7 +545,7 @@ export class CargoRegistry {
     // they did a tote (bodyFactory makeCargoBody), so an assembled load keeps its contacts apart.
     const body = shape
       ? makeCargoBody(J, this.bodyInterface, this.axisY, shape, at[0], at[1], at[2], turn, mass, base.friction, true, true)
-      : makeCargoBody(J, this.bodyInterface, this.axisY, this.cargoShape(base.kind, base.hx, base.hy, base.hz, base.shapeKey), at[0], at[1], at[2], turn, base.mass, base.friction, (base.caps & CARGO_CAP_HEAVY) !== 0, (base.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+      : makeCargoBody(J, this.bodyInterface, this.axisY, this.pieceShape(base), at[0], at[1], at[2], turn, base.mass, base.friction, (base.caps & CARGO_CAP_HEAVY) !== 0, (base.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
     shape?.Release()
     // Jolt's body table cannot be full here when a piece came on (two bodies left for one). Taking pieces off needs
     // more bodies than it frees, so on a full table a piece that gets none is put back loose below, as splitUnit does.
@@ -529,7 +582,7 @@ export class CargoRegistry {
       delete m.seatOn
       this.holds.forget(m.id)
       const d = qApply(turn, l.p)
-      const mine = makeCargoBody(J, this.bodyInterface, this.axisY, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), at[0] + d[0], at[1] + d[1], at[2] + d[2], qMul(turn, l.q), m.mass, m.friction, (m.caps & CARGO_CAP_HEAVY) !== 0, (m.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+      const mine = makeCargoBody(J, this.bodyInterface, this.axisY, this.pieceShape(m), at[0] + d[0], at[1] + d[1], at[2] + d[2], qMul(turn, l.q), m.mass, m.friction, (m.caps & CARGO_CAP_HEAVY) !== 0, (m.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
       if (!mine) continue
       m.body = mine
       m.key = bodyKey(mine)
@@ -571,7 +624,7 @@ export class CargoRegistry {
       delete m.seatOn
       if (Object.keys(left).length) m.marks = { ...(m.marks ?? {}), ...left }
       if (!pose) continue
-      const own = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), pose.pos[0], pose.pos[1], pose.pos[2], pose.quat, m.mass, m.friction, (m.caps & CARGO_CAP_HEAVY) !== 0, (m.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+      const own = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.pieceShape(m), pose.pos[0], pose.pos[1], pose.pos[2], pose.quat, m.mass, m.friction, (m.caps & CARGO_CAP_HEAVY) !== 0, (m.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
       if (!own) continue
       m.body = own
       m.key = bodyKey(own)
@@ -626,6 +679,7 @@ export class CargoRegistry {
 
   /** SimWorld.step brackets the step with these, so placeBody knows which side of one a write is on */
   beginStep(): void {
+    this.reshapeCarved()
     this.stepping = true
     // a part made an assembly, or no longer one, while the run goes on: every body's layer is read again
     if (this.layerRev !== registryRevision()) {
@@ -792,6 +846,7 @@ export class CargoRegistry {
       for (const shape of shapes.values()) shape.Release()
       shapes.clear()
     }
+    this.carved.clear()
     if (this.bodySnapshot) {
       this.J.destroy(this.bodySnapshot)
       this.bodySnapshot = null

@@ -142,7 +142,13 @@ export type CargoOp =
   | { op: 'dress'; zone: string; id: string; material: string; opacity?: number; upTo?: number; web?: { link: string; offset: [number, number, number]; height: number } }
   | { op: 'join'; zone: string }
   | { op: 'become'; zone: string; part: string }
+  /** ctx.cut: `site` is the call's place among this tick's cut calls, which pairs it with the last tick's same call */
+  | { op: 'cut'; link: string; tip: [number, number, number]; radius: number; site: number }
 const MAX_SPAWNS_PER_TICK = 8 // a buggy behavior can't flood the world in one tick
+/** ctx.cut calls a part may make in one tick; later ones are dropped */
+const MAX_CUTS_PER_TICK = 16
+/** the largest tool radius ctx.cut takes (m) */
+const MAX_CUT_RADIUS = 0.5
 // Values a part hands to ctx are read once into locals and validated there. Checking a field and then reading it
 // again lets a getter (or a Proxy, or the part's own `.every`) pass the check and hand back NaN or an object on the
 // second read, straight into Jolt or the frame (docs/part-sandbox.md).
@@ -711,6 +717,18 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       join: (zone: string) => { if (typeof zone === 'string' && zone) out.cargo.push({ op: 'join', zone }) },
       become: (zone: string, part: string) => {
         if (typeof zone === 'string' && zone && typeof part === 'string' && part) out.cargo.push({ op: 'become', zone, part })
+      },
+      cut: (spec: { link?: unknown; tip?: unknown; radius?: unknown }) => {
+        if (!spec) return
+        const link = spec.link
+        const radius = finiteOrUndef(spec.radius)
+        if (typeof link !== 'string' || !link || radius === undefined || radius <= 0) return
+        const tip = spec.tip === undefined ? [0, 0, 0] as [number, number, number] : readVec3(spec.tip)
+        if (!tip) return
+        let site = 0
+        for (const op of out.cargo) if (op.op === 'cut') site++
+        if (site >= MAX_CUTS_PER_TICK) return
+        out.cargo.push({ op: 'cut', link, tip, radius: Math.min(radius, MAX_CUT_RADIUS), site })
       },
       readTag: (name: string) => {
         const v = tagsBox.cur[tagKey(name)]

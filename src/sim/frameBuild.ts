@@ -1,5 +1,6 @@
 // The BoxFrame the worker posts: every live cargo row (pose, size, colour, owner) plus what each part's behavior
 // produced this step - joints, lamps, tags, beam hits, speeds, displays, marks, dressings. Reads SimWorld's state only.
+import type { FrameCut } from '../core/carve'
 import type { BoxFrame, CargoShapeRef, FrameBeamHit, FrameDressing } from '../core/frame'
 import type { CargoMarkValue } from '../core/parts/partPackage'
 import type { SubPose } from '../core/rig/rigPose'
@@ -16,6 +17,7 @@ export function buildFrame(
   liveSpeeds: ReadonlyMap<string, number>,
   simTime: number,
   shapeRefs: ReadonlyMap<string, CargoShapeRef> = new Map(),
+  cuts?: readonly FrameCut[],
 ): BoxFrame {
   const count = boxes.length
   const ids = new Uint32Array(count)
@@ -121,5 +123,5 @@ export function buildFrame(
       if (v !== undefined) (conveyorSpeeds ??= {})[b.partId] = v
     }
   }
-  return { count, ids, positions, quats, halfExtents, colors, kinds, caps, partIds, simTime, ...(joints ? { joints } : {}), ...(subPoses ? { subPoses } : {}), ...(copySpeeds ? { copySpeeds } : {}), ...(lamps ? { lamps } : {}), ...(values ? { values } : {}), ...(displays ? { displays } : {}), ...(tags ? { tags } : {}), ...(basePoses ? { basePoses } : {}), ...(conveyorSpeeds ? { conveyorSpeeds } : {}), ...(beamHits ? { beamHits } : {}), ...(dressings ? { dressings } : {}), ...(marks ? { marks } : {}), ...(shapes ? { shapes } : {}), ...(refs ? { shapeRefs: refs } : {}) }
+  return { count, ids, positions, quats, halfExtents, colors, kinds, caps, partIds, simTime, ...(joints ? { joints } : {}), ...(subPoses ? { subPoses } : {}), ...(copySpeeds ? { copySpeeds } : {}), ...(lamps ? { lamps } : {}), ...(values ? { values } : {}), ...(displays ? { displays } : {}), ...(tags ? { tags } : {}), ...(basePoses ? { basePoses } : {}), ...(conveyorSpeeds ? { conveyorSpeeds } : {}), ...(beamHits ? { beamHits } : {}), ...(dressings ? { dressings } : {}), ...(marks ? { marks } : {}), ...(shapes ? { shapes } : {}), ...(refs ? { shapeRefs: refs } : {}), ...(cuts ? { cuts } : {}) }
 }

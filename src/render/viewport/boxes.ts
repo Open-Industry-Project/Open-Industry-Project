@@ -27,6 +27,7 @@ import type { PartCargoMesh } from '../parts/partCargoMesh'
 import { visualStructureEpoch } from '../parts/structureRev'
 import { batchHasSelection, ensureSelChannel, markBatchSelection, selChannel, writeTierSpan } from './selTierChannel'
 import { CargoDressing } from './cargoDressing'
+import { CargoCarve } from './cargoCarve'
 
 // The part-bodied cargo batch builder (parts/partCargoMesh.ts) and the geometry merge it uses load on the first body
 // of a cargo part with its own shape: a scene with none, the demo's first frame included, never loads them
@@ -96,6 +97,9 @@ export class SimBoxes {
   /** dressings on loads (film, labels, straps), placed off the same frame rows as the cargo they ride. Its group is
    *  mounted in the scene beside this one (see CargoDressing for why), so the view adds and defers `dressing.group` */
   readonly dressing = new CargoDressing()
+  /** carvable cargo (cargo.carve) drawn as the stock a tool cuts (ctx.cut). Mounted beside this group like the
+   *  dressings, since its meshes carry no aSel channel; a carvable shape's own batches are hidden. */
+  readonly carve = new CargoCarve()
   private readonly box: CargoBatch
   /** one batch per pallet footprint in use, in the order they first appeared (the default size first) */
   private readonly pallets: CargoBatch[] = []
@@ -243,7 +247,9 @@ export class SimBoxes {
       shape = { built, batches: built.pieces.map((p) => this.newBatch('part', p.geometry, p.material, size, p.tinted, ref)), packageId: ref.packageId, stalePackage: false }
       this.partShapes.set(key, shape)
     }
-    // nothing drawn yet: a box of its size until the model lands and the shape rebuilds
+    // nothing drawn yet: a box of its size until the model lands and the shape rebuilds. A carvable part draws as its
+    // stock (CargoCarve) and has no mesh of its own, so it gets no stand-in box over the stock.
+    if (shape.batches.length === 0 && CargoCarve.carvable(ref)) return []
     return shape.batches.length > 0 ? shape.batches : null
   }
 
@@ -460,8 +466,11 @@ export class SimBoxes {
       // recomputes from current instances, once per applied frame, not once per pick (the
       // pilot crosshair picks every rendered frame)
       b.mesh.boundingSphere = null
+      // a carvable part draws as its stock (CargoCarve); its batches stay filled so a click still picks the body
+      b.mesh.visible = !(b.ref && CargoCarve.carvable(b.ref))
     }
     this.dressing.apply(frame)
+    this.carve.apply(frame)
   }
 
   /**
@@ -648,6 +657,7 @@ export class SimBoxes {
       markBatchSelection(b.mesh, false)
     }
     this.dressing.clear()
+    this.carve.clear()
   }
 
   dispose(): void {
@@ -665,5 +675,6 @@ export class SimBoxes {
     }
     this.partShapes.clear()
     this.dressing.dispose()
+    this.carve.dispose()
   }
 }
