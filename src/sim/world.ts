@@ -649,7 +649,8 @@ export class SimWorld implements SimCore<BoxFrame> {
       inp.cargo = this.cargoPoses(b.cargoAsk)
       // A reactive part with nothing new to answer is not called, and its outputs stand (partSleep.ts)
       const sl = (b.sleep ??= newSleepState())
-      if (waits(sl, inp, this.wakeAllParts)) {
+      // (one holding an ifClear spawn is called each step, since its spawn is tried after the call)
+      if (b.heldSpawn === undefined && waits(sl, inp, this.wakeAllParts)) {
         // (its inputs are what it was last handed, so the read-back is as it was then)
         b.calmRev = b.feedbackRev ?? 0
         this.countWaiting(b, dt)
@@ -750,9 +751,10 @@ export class SimWorld implements SimCore<BoxFrame> {
         } else if (b.travel !== undefined) b.travel.on = false
         bus.setPartTags(b, written)
         // C-spawn: fulfill cargo-spawn requests at the part's pose + (rotated) local offset
-        if (parsed.spawns && parsed.spawns.length > 0) {
+        // (a held `ifClear` spawn is tried again every step until there is room for it)
+        if (b.heldSpawn || (parsed.spawns && parsed.spawns.length > 0)) {
           const before = this.boxes.length
-          this.flow.fulfillSpawns(b, parsed.spawns)
+          this.flow.fulfillSpawns(b, parsed.spawns ?? [])
           if (this.flowFacts && b.partId) this.flowFacts.spawned(before, b.partId) // a fact about the box can name where it came from
         }
         // C-despawn: remove cargo in the requested zones (a sink)

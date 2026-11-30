@@ -126,6 +126,7 @@ export function stillWaiting(
   if (tags !== s.tags || driven !== s.driven || (s.usesSpeeds && speeds !== s.speeds)) return false
   if (b.pos !== s.position || b.fwd !== s.forward) return false
   if ((b.feedbackRev ?? 0) !== b.calmRev) return false
+  if (b.heldSpawn !== undefined) return false // a held ifClear spawn is tried on each call until it is made
   if (b.cargoAsk !== undefined) return false // it asked where a cargo body is (ctx.cargo): the answer moves every step
   let sense = b.sense
   if (sense === undefined || sense.rev !== senseRev) {

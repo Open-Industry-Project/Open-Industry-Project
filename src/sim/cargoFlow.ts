@@ -40,6 +40,10 @@ export interface SpawnRequest {
   yaw?: number
   /** facts the item starts with (ctx.spawn `marks`) */
   marks?: Record<string, CargoMarkValue>
+  /** made only where it would not land in other cargo; held while its place is taken (ctx.spawn `ifClear`) */
+  ifClear?: boolean
+  /** with ifClear: clear space (m) kept to cargo ahead or behind, along the part's forward axis only */
+  clearGap?: number
 }
 
 export class CargoFlow {
@@ -595,16 +599,30 @@ export class CargoFlow {
   // `part` makes that product (spawnProduct); without it, `kind:'pallet'` makes a pallet (its footprint from `size`,
   // snapped to a standard one; its own friction/kind), `kind:'tote'` a tote (its size snapped to a standard one); else
   // a box.
-  fulfillSpawns(b: BehaviorRecord, spawns: SpawnRequest[]): void {
+  //
+  // `ifClear`: the cargo is made only where it would not land in other cargo. A feed over a belt that has stopped, or
+  // runs slower than the feed, otherwise stacks box into box and the solver throws them apart. A request whose place
+  // is taken is held (b.heldSpawn) and made on the first step there is room. While one is held, later `ifClear`
+  // requests from the same part are dropped, so a long blockage releases one box and not the backlog.
+  fulfillSpawns(b: BehaviorRecord, asked: readonly SpawnRequest[]): void {
     const fx = b.fwd[0]
     const fz = b.fwd[2] // part yaw from forward = [cosθ, 0, -sinθ]
     const partYaw = Math.atan2(-fz, fx)
+    const spawns = b.heldSpawn ? [b.heldSpawn, ...asked.filter((s) => s.ifClear !== true)] : asked
+    b.heldSpawn = undefined
     for (const s of spawns) {
       const yaw = partYaw + (s.yaw ?? 0)
       const off = s.offset ?? [0, 0, 0]
       const wx = b.pos[0] + off[0] * fx - off[2] * fz
       const wy = b.pos[1] + off[1]
       const wz = b.pos[2] + off[0] * fz + off[2] * fx
+      if (s.ifClear === true) {
+        const sz = this.spawnSize(s)
+        if (b.heldSpawn || this.spawnBlocked(wx, wy, wz, sz[0] / 2, sz[1] / 2, sz[2] / 2, fx, fz, s.clearGap ?? 0)) {
+          b.heldSpawn ??= s
+          continue
+        }
+      }
       const before = this.boxes.length
       if (s.part !== undefined) {
         this.spawnProduct(b, s, wx, wy, wz, yaw)
@@ -625,6 +643,54 @@ export class CargoFlow {
       const born = this.boxes.length > before ? this.boxes[this.boxes.length - 1] : undefined
       if (born && s.marks) this.markPiece(born, s.marks, b)
     }
+  }
+
+  /** the full size a spawn request would be made at (what its `ifClear` test measures) */
+  private spawnSize(s: SpawnRequest): readonly [number, number, number] {
+    if (s.part !== undefined) {
+      const pkg = getPackage(s.part)
+      const view = pkg && isCargoPackage(pkg) ? cargoView({ id: '', type: 'part', packageId: pkg.id, position: [0, 0, 0], rotationY: 0, params: s.params ?? {} } as PartInstance) : null
+      if (view) return [view.halfExtents[0] * 2, view.halfExtents[1] * 2, view.halfExtents[2] * 2]
+    }
+    if (s.kind === 'pallet') return palletFootprint(s.size)
+    if (s.kind === 'tote') return toteSizeOf(s.size)
+    return s.size ?? [0.6, 0.4, 0.4]
+  }
+
+  /**
+   * Whether cargo already stands where a new item (half extents hx/hy/hz, its length along the part's forward) would
+   * be made, or where it would land: a spawner hangs over its belt and drops, so what counts is the column under the
+   * spawn point, not only the spawn point. Footprints are compared in the spawner's own frame, taking the other cargo
+   * as lying square to it (cargo riding the belt under a feed does), with a finger of clearance. `gap` (m) widens the
+   * test along the forward axis only, so cargo on a neighbouring lane cannot hold a spawn the way one queued ahead does.
+   */
+  private spawnBlocked(x: number, y: number, z: number, hx: number, hy: number, hz: number, fx: number, fz: number, gap: number): boolean {
+    const CLEAR = 0.02
+    const DROP = 3 // how far below the spawn point cargo still blocks it (m)
+    const snap = this.cargo.stepSnapshot()
+    for (let i = 0; i < this.boxes.length; i++) {
+      const box = this.boxes[i]
+      if (!box) continue
+      let ox: number, oy: number, oz: number
+      if (snap) {
+        const o = i * 7
+        ox = snap[o] as number
+        oy = snap[o + 1] as number
+        oz = snap[o + 2] as number
+      } else {
+        const p = box.body.GetPosition()
+        ox = p.GetX()
+        oy = p.GetY()
+        oz = p.GetZ()
+      }
+      if (oy - box.hy > y + hy || oy + box.hy < y - hy - DROP) continue
+      const dx = ox - x
+      const dz = oz - z
+      const along = dx * fx + dz * fz // forward = [cosθ, 0, -sinθ]; its right-hand normal = [-fz, 0, fx]
+      const across = -dx * fz + dz * fx
+      if (Math.abs(along) < hx + box.hx + CLEAR + gap && Math.abs(across) < hz + box.hz + CLEAR) return true
+    }
+    return false
   }
 
   /**

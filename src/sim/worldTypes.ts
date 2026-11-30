@@ -5,6 +5,7 @@ import type Jolt from 'jolt-physics'
 import type { FrameBeamHit } from '../core/frame'
 import type { CargoMarkValue, PartPackage } from '../core/parts/partPackage'
 import type { BehaviorInput } from './embeddedBehavior'
+import type { SpawnRequest } from './cargoFlow'
 import type { TravelCount } from './travelCount'
 import type { BeamBounds, BeamEmitter } from './cargoSensing'
 import type { ConveyorEntry } from '../core/geometry/collisionShapes'
@@ -281,6 +282,9 @@ export interface BehaviorRecord {
    *  tick (no per-tick object churn). The runtime copies every field into its own persistent state, so it's
    *  safe to reuse / share references (b.pos, the tag tables) here. */
   input?: BehaviorInput
+  /** an `ifClear` spawn whose place was taken when it was asked for: made on the first step there is room
+   *  (CargoFlow.fulfillSpawns) */
+  heldSpawn?: SpawnRequest
   /** the cargo body ids the part asked about on its last call (ctx.cargo): their poses go in its next input */
   cargoAsk?: number[]
   /** a reactive part's last inputs, and whether it is waiting for one to change (sim/partSleep.ts) */

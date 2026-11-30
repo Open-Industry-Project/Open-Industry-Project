@@ -853,6 +853,14 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
    * ({@link despawn}, or falling out of the world) or the run stops, so a line with no outlet piles up the way a
    * real one would. The one limit is the physics engine's body table, 10,240 bodies in total: past it a spawn is
    * skipped.
+   *
+   * `ifClear: true` makes it only where it would not land in other cargo: the footprint at the spawn point and the
+   * column under it, since a spawner drops onto its belt (footprints compared square to the part). A request whose
+   * place is taken is held by the host and made on the first step there is room. While one is held, later `ifClear`
+   * requests from the same part are dropped, so a long blockage releases one item, not the backlog. `clearGap` (m)
+   * widens that test along the part's forward axis only: the place counts as taken while cargo stands within this
+   * much of the new item's leading or trailing face, so a feed keeps a gap to the item ahead of it on the belt
+   * without an item on a neighbouring lane holding it. It means something only with `ifClear`.
    */
   spawn(opts?: {
     part?: string
@@ -866,6 +874,8 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
      *  seen from above). Left out, it lies as the part does. */
     yaw?: number
     marks?: Record<string, number | boolean | string>
+    ifClear?: boolean
+    clearGap?: number
   }): void
   /**
    * Count the cargo currently inside a detection/removal zone - the sink primitive (despawners, exits, counts).
