@@ -24,7 +24,11 @@ duplicate it.
   (core/parts/partPackage.ts) is the package-level test the sim, the frame, the scaffold and the product dropdown share.
 - **Collider** (core/cargoBody.ts `cargoPieces`): the rig's colliding links at rest pose, by the same rule machine rigs
   use (core/rig/rigLinkBody.ts `rigLinkEmitsBody`). A box link is a box; a cylinder link stays a cylinder (a machine rig's
-  cylinder collides as its bounding box). The sim builds one Jolt compound per shape key
+  cylinder collides as its bounding box). With `cargo.prism: true` each cylinder link is a many-sided convex hull
+  instead (sim/bodyFactory.ts `cargoCylinderShape`, flats within 0.2 mm of the circle, keyed `p<radius>,...` in place
+  of `c`): Jolt's CylinderShape lets upright cylinders pressed side by side sink 15-25 mm into one another and the
+  rails, so a bottle queue against a stop folds into a zig-zag (sim/cargoPrism.test.ts). It is opt-in so shipped
+  cylinder cargo (the drum) and its recorded runs stay as they were. The sim builds one Jolt compound per shape key
   (sim/bodyFactory.ts `buildPartCargoShape`, cached in the cargo registry) and shares it between bodies. A body keeps
   its `shapeKey`, so a unit join or split rebuilds it.
 - **Validation:** `validatePartPackage` checks the declaration (a rig, no joints, named params of the right type).

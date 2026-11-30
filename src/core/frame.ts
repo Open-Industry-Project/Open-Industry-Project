@@ -336,7 +336,7 @@ export function cargoView(part: PartInstance): CargoView | null {
 export function partCargoView(packageId: string, pkg: PartPackage, geo: RigGeometry, params: Record<string, ParamValue | undefined>): CargoView | null {
   const decl = pkg.cargo ?? {}
   const resolved = resolvePartParams(pkg.params, params as Record<string, ParamValue>) as Record<string, unknown>
-  const pieces = cargoPieces(geo, resolved as RigParams, resolved)
+  const pieces = cargoPieces(geo, resolved as RigParams, resolved, decl.prism === true)
   const bounds = cargoPiecesBounds(pieces)
   if (!bounds) return null
   const half: [number, number, number] = [(bounds.max[0] - bounds.min[0]) / 2, (bounds.max[1] - bounds.min[1]) / 2, (bounds.max[2] - bounds.min[2]) / 2]

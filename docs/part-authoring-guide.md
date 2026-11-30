@@ -566,7 +566,9 @@ More fields, each documented in [`manifest.d.ts`](../packages/part-sdk/manifest.
   instanced batch per material for every body of the same shape. The colour param (`colorParam`, default `color`)
   tints the links that use it per body; other links keep their own colour. The rig has no joints, and its colliding
   links' bounds are centred on the origin, as every cargo is. Mass comes from `massParam` (default `mass`, else
-  10 kg). A Spawner whose Product is the part spawns it as its shape.
+  10 kg). A Spawner whose Product is the part spawns it as its shape. Upright cylinders that queue side by side
+  (bottles in a guided lane) want `cargo.prism: true`: their cylinders collide as fine prisms, which hold their place
+  under a side push where a round cylinder sinks into its neighbours.
 - **What cargo is to the machines around it:** `cargo` also takes `forkPockets` (forks are checked against a block
   pallet's channels at its footprint), `heavy` (it bears loads: a firmer solver, and never counted as dropped),
   `loadBase` (a wrap starts from it and it anchors a unit load), `separateContacts` (a hollow body standing on a foot)

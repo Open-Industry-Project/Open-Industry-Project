@@ -69,7 +69,7 @@ function validateCargoDecl(p: Record<string, unknown> | undefined, problems: Pac
   const c = p?.cargo
   if (c === undefined) return
   if (!c || typeof c !== 'object' || Array.isArray(c)) {
-    problems.push({ field: 'cargo', message: 'cargo must be an object: { friction?, massParam?, colorParam?, forkPockets?, heavy?, loadBase?, separateContacts?, nestDepth? }' })
+    problems.push({ field: 'cargo', message: 'cargo must be an object: { friction?, massParam?, colorParam?, prism?, forkPockets?, heavy?, loadBase?, separateContacts?, nestDepth? }' })
     return
   }
   const geo = p?.geometry as { kind?: unknown; joints?: unknown } | undefined
@@ -79,7 +79,7 @@ function validateCargoDecl(p: Record<string, unknown> | undefined, problems: Pac
   if (d.friction !== undefined && !(typeof d.friction === 'number' && Number.isFinite(d.friction) && d.friction >= 0)) {
     problems.push({ field: 'cargo.friction', message: 'cargo.friction must be a number >= 0' })
   }
-  for (const flag of ['forkPockets', 'heavy', 'loadBase', 'separateContacts'] as const) {
+  for (const flag of ['prism', 'forkPockets', 'heavy', 'loadBase', 'separateContacts'] as const) {
     if (d[flag] !== undefined && typeof d[flag] !== 'boolean') problems.push({ field: `cargo.${flag}`, message: `cargo.${flag} must be true or false` })
   }
   if (d.nestDepth !== undefined && !(typeof d.nestDepth === 'number' && Number.isFinite(d.nestDepth) && d.nestDepth > 0)) {

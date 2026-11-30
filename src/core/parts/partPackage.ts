@@ -1110,6 +1110,10 @@ export interface PartSdkStamp {
  * - `friction`: the body's friction (default 0.5, a box's).
  * - `massParam`: the `number` param that is its mass in kg (default `mass`; 10 kg when the part has no such param).
  * - `colorParam`: the colour param that tints it (default `color`).
+ * - `prism`: its cylinder links collide as many-sided prisms (convex hulls, flats within 0.2 mm of the circle) instead
+ *   of true round cylinders. For upright cylinders that queue side by side (bottles in a guided lane against a stop):
+ *   a round cylinder pressed from the side sinks into its neighbours and the rails, a prism holds its place. A drum on
+ *   its side still rolls on one. Off by default, so a part that declares none collides as it always did.
  *
  * What it is, to the machines around it (each is off unless declared). A built-in box, pallet or tote that declares
  * none has the ones its kind always had:
@@ -1128,6 +1132,7 @@ export interface CargoDecl {
   friction?: number
   massParam?: string
   colorParam?: string
+  prism?: boolean
   forkPockets?: boolean
   heavy?: boolean
   loadBase?: boolean

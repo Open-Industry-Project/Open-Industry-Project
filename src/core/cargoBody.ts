@@ -14,11 +14,13 @@ import type { RigGeometry } from './parts/partPackage'
 /** One sub-shape of a cargo body, part-local at rest pose. */
 export type CargoPiece =
   | { shape: 'box'; half: Vec3; pos: Vec3; quat: Quat }
-  /** round about its own local +Y (a rig cylinder's axis), `halfHeight` along it */
-  | { shape: 'cylinder'; radius: number; halfHeight: number; pos: Vec3; quat: Quat }
+  /** round about its own local +Y (a rig cylinder's axis), `halfHeight` along it; `prism` (the part's `cargo.prism`)
+   *  collides as a many-sided prism, not a true cylinder (sim/bodyFactory.ts buildPartCargoShape) */
+  | { shape: 'cylinder'; radius: number; halfHeight: number; pos: Vec3; quat: Quat; prism?: true }
 
-/** The colliding pieces of a cargo rig at `params` (raw instance params; `resolved` adds the schema defaults). */
-export function cargoPieces(geo: RigGeometry, params: RigParams, resolved: Record<string, unknown> = params): CargoPiece[] {
+/** The colliding pieces of a cargo rig at `params` (raw instance params; `resolved` adds the schema defaults). `prism`
+ *  marks its cylinders to collide as prisms (`cargo.prism`). */
+export function cargoPieces(geo: RigGeometry, params: RigParams, resolved: Record<string, unknown> = params, prism = false): CargoPiece[] {
   const byName = new Map(geo.links.map((l) => [l.name, l]))
   const out: CargoPiece[] = []
   for (const [name, lp] of rigWorldPoses(geo, {}, undefined, 1, params)) {
@@ -28,7 +30,7 @@ export function cargoPieces(geo: RigGeometry, params: RigParams, resolved: Recor
     const quat: Quat = [lp.quat[0], lp.quat[1], lp.quat[2], lp.quat[3]]
     if (link.shape.kind === 'cylinder') {
       const c = resolvedCylinder(link.shape, params)
-      out.push({ shape: 'cylinder', radius: c.radius, halfHeight: c.height / 2, pos, quat })
+      out.push({ shape: 'cylinder', radius: c.radius, halfHeight: c.height / 2, pos, quat, ...(prism ? { prism: true as const } : {}) })
     } else {
       out.push({ shape: 'box', half: linkHalfExtents(link, params), pos, quat })
     }
@@ -61,8 +63,9 @@ export function cargoCentreOffset(bounds: { min: Vec3; max: Vec3 }): number {
   return Math.hypot((bounds.min[0] + bounds.max[0]) / 2, (bounds.min[1] + bounds.max[1]) / 2, (bounds.min[2] + bounds.max[2]) / 2)
 }
 
-/** A stable key for a cargo body's shape: the same package at the same pieces shares one collider and one batch. */
+/** A stable key for a cargo body's shape: the same package at the same pieces shares one collider and one batch. A
+ *  prism cylinder keys `p<radius>,...`; a round one keeps the `c` it always had. */
 export function cargoShapeKey(packageId: string, pieces: readonly CargoPiece[]): string {
   const r = (n: number): number => Math.round(n * 1e5) / 1e5
-  return `${packageId}|${pieces.map((p) => (p.shape === 'box' ? `b${p.half.map(r)}` : `c${r(p.radius)},${r(p.halfHeight)}`) + `@${p.pos.map(r)}/${p.quat.map(r)}`).join(';')}`
+  return `${packageId}|${pieces.map((p) => (p.shape === 'box' ? `b${p.half.map(r)}` : `${p.prism ? 'p' : 'c'}${r(p.radius)},${r(p.halfHeight)}`) + `@${p.pos.map(r)}/${p.quat.map(r)}`).join(';')}`
 }

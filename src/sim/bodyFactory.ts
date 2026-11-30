@@ -88,8 +88,9 @@ export function buildPalletShape(J: JoltModule, length: number, width: number): 
 
 /**
  * A cargo part's own collider (docs/cargo-bodies.md): a static compound of its rig's pieces (core/cargoBody.ts), each
- * at its part-local pose. A cylinder piece is a Jolt cylinder, round about its local +Y, so a drum on its side rolls.
- * Built once per shape key and shared by every body of that shape, like the pallet's and the tote's.
+ * at its part-local pose. A cylinder piece is a Jolt cylinder, round about its local +Y, so a drum on its side rolls;
+ * one marked `prism` (the part's `cargo.prism`, a bottle) is a many-sided prism instead (cargoCylinderShape). Built
+ * once per shape key and shared by every body of that shape, like the pallet's and the tote's.
  */
 export function buildPartCargoShape(J: JoltModule, pieces: readonly CargoPiece[]): Jolt.Shape {
   const settings = new J.StaticCompoundShapeSettings()
@@ -99,7 +100,9 @@ export function buildPartCargoShape(J: JoltModule, pieces: readonly CargoPiece[]
     // the convex radius rounds the edges; it must stay under every half dimension of the piece
     const shape =
       p.shape === 'cylinder'
-        ? new J.CylinderShape(p.halfHeight, p.radius, Math.min(0.02, 0.4 * Math.min(p.radius, p.halfHeight)))
+        ? p.prism
+          ? cargoCylinderShape(J, p.halfHeight, p.radius, Math.min(0.02, 0.4 * Math.min(p.radius, p.halfHeight)))
+          : new J.CylinderShape(p.halfHeight, p.radius, Math.min(0.02, 0.4 * Math.min(p.radius, p.halfHeight)))
         : makeBoxShape(J, p.half[0], p.half[1], p.half[2])
     settings.AddShapeShape(pos, rot, shape, 0)
     J.destroy(pos)
@@ -109,6 +112,43 @@ export function buildPartCargoShape(J: JoltModule, pieces: readonly CargoPiece[]
   if (result.HasError()) throw new Error(`cargo part compound: ${result.GetError().c_str()}`)
   const shape = result.Get()
   J.destroy(settings) // the transient settings only - the shape is ref-counted and now held by the caller
+  return shape
+}
+
+/** how far a cargo cylinder's flats may sit inside its circle, m: the sides it takes (cargoCylinderSides) */
+const CARGO_CYLINDER_SAG = 0.0002
+/** a cargo cylinder of `radius`: enough sides that its flats sag at most CARGO_CYLINDER_SAG (29 on a 65 mm bottle, 85 on
+ *  a 200 l drum), 24 to 96 */
+export function cargoCylinderSides(radius: number): number {
+  return Math.max(24, Math.min(96, Math.ceil(Math.PI / Math.acos(Math.max(-1, 1 - CARGO_CYLINDER_SAG / Math.max(radius, 1e-6))))))
+}
+
+/**
+ * A cargo cylinder: a convex hull of a many-sided prism round local +Y (cargoCylinderSides), its edges rounded by
+ * `convexRadius` as Jolt's cylinder's are. Not Jolt's CylinderShape: upright cylinders pressed together side by side
+ * (bottles queued in a guided lane against a stop) let one another and the walls sink in without bound, 15-25 mm at a
+ * push of 0.04 N each, so a queue folds into a zig-zag through its guide rails and wedges there; hulls and boxes under
+ * the same push hold within the penetration slop (bottleQueue.test.ts). Flats this fine keep a drum on its side rolling.
+ */
+function cargoCylinderShape(J: JoltModule, halfHeight: number, radius: number, convexRadius: number): Jolt.Shape {
+  const hull = new J.ConvexHullShapeSettings()
+  const v = new J.Vec3(0, 0, 0)
+  const sides = cargoCylinderSides(radius)
+  for (let k = 0; k < sides; k++) {
+    const a = (k / sides) * Math.PI * 2
+    const x = radius * Math.cos(a)
+    const z = radius * Math.sin(a)
+    v.Set(x, -halfHeight, z)
+    hull.mPoints.push_back(v)
+    v.Set(x, halfHeight, z)
+    hull.mPoints.push_back(v)
+  }
+  J.destroy(v)
+  hull.mMaxConvexRadius = convexRadius
+  const result = hull.Create()
+  if (result.HasError()) throw new Error(`cargo cylinder hull: ${result.GetError().c_str()}`)
+  const shape = result.Get()
+  J.destroy(hull)
   return shape
 }
 
