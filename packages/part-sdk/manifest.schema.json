@@ -1821,6 +1821,10 @@
           "description": "scale applied to the adopted width before it is written to {@link fitWidthParam} (default 1) - a lane\nwhose length is a fixed fraction of the bed width (the chain transfer's lane length =\nwidth × 2/SNAP_NATIVE_Z_WIDTH).",
           "type": "number"
         },
+        "onBelt": {
+          "description": "also seat on a level belt conveyor (bed 'path', no tilt): on its centreline at the drop's distance along it, at\nthe belt surface. Off by default, so a blade stop or a filler keeps its present seats.",
+          "type": "boolean"
+        },
         "targetLocalY": {
           "description": "seat the part origin this far above the host bed surface, m (default 0 = on it). Negative recesses it into\nthe bed - what a pop-up transfer needs: its `conveys` deck is on a lift joint, and a flush seat would leave\ntwo powered surfaces coplanar, so cargo touches both and whichever is idle brakes it (a surface velocity of\nzero is a stopped belt, not neutral). Recessed, the host carries until the stroke lifts the load clear.",
           "type": "number"

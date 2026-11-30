@@ -1559,6 +1559,9 @@ export interface SnapTrack {
      *  whose length is a fixed fraction of the bed width (the chain transfer's lane length =
      *  width × 2/SNAP_NATIVE_Z_WIDTH). */
     fitWidthScale?: number;
+    /** also seat on a level belt conveyor (bed 'path', no tilt): on its centreline at the drop's distance along it, at
+     *  the belt surface. Off by default, so a blade stop or a filler keeps its present seats. */
+    onBelt?: boolean;
     /**
      * seat the part origin this far above the host bed surface, m (default 0 = on it). Negative recesses it into
      * the bed - what a pop-up transfer needs: its `conveys` deck is on a lift joint, and a flush seat would leave

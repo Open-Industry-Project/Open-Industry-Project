@@ -1,6 +1,6 @@
 // Track snapping for findSnap (snapFeatures.ts): chain transfers, blade stops and custom track parts seated on a
-// roller conveyor's tracks, and a track part without lanes seated across a route
-// conveyor's chain.
+// roller conveyor's tracks, a track part without lanes seated across a route conveyor's chain, and one that opts in
+// with `track.onBelt` seated along a level belt conveyor.
 
 import { FRAME_WALL_THICKNESS, SNAP_HEIGHT_COST_WEIGHT, SNAP_VISIBLE_THRESHOLD } from '../types'
 import type { PartInstance } from '../types'
@@ -200,6 +200,38 @@ export function snapTrackOnRoute(moving: PartInstance, proposed: SnapPose, targe
   const heading = target.rotationY + n.h
   const yaw = nearerYaw(proposed.rotationY, heading, heading + Math.PI)
   const paramOverrides = track.fitWidthParam ? { [track.fitWidthParam]: clampToParamSpec(moving, track.fitWidthParam, route.width * (track.fitWidthScale ?? 1)) } : undefined
+  return {
+    pose: { position: [w.x, ty, w.z], rotationY: yaw },
+    targetId: target.id,
+    cost: move + SNAP_HEIGHT_COST_WEIGHT * dy,
+    junction: { x: w.x, y: ty, z: w.z },
+    ...(paramOverrides ? { paramOverrides } : {}),
+  }
+}
+
+/**
+ * A track part opted in with `track.onBelt` seated on a level belt conveyor (bed 'path', every segment flat): on the
+ * belt's centreline at the drop's distance along it (clamped onto the belt, which runs +X from its tail origin), turned
+ * to the belt's heading (the nearer of the two ways round), at the belt surface plus `targetLocalY`. `fitWidthParam`
+ * takes the belt's width times `fitWidthScale`. A tilted belt and a lane bank are not seated here.
+ */
+export function snapTrackOnBelt(moving: PartInstance, proposed: SnapPose, target: PartInstance, track: SnapTrack): SnapCandidate | null {
+  if (!track.onBelt || track.lanes) return null
+  const belt = bedView(target, 'path')
+  if (!belt || belt.segments.some((s) => s.tiltDeg !== 0)) return null
+  const length = belt.segments.reduce((sum, s) => sum + s.length, 0)
+  const ty = target.position[1] + (track.targetLocalY ?? 0)
+  const dy = Math.abs(proposed.position[1] - ty)
+  if (dy > TRACK_HEIGHT_TOLERANCE) return null
+  const [px, , pz] = proposed.position
+  const a = toLocalXZ(target, px, pz)
+  const x = clamp(a.x, 0, length)
+  if (Math.hypot(a.x - x, a.z) > TRACK_ENGAGE_DISTANCE) return null
+  const w = toWorldXZ(target, x, 0)
+  const move = Math.hypot(w.x - px, w.z - pz)
+  if (move > SNAP_VISIBLE_THRESHOLD) return null
+  const yaw = nearerYaw(proposed.rotationY, target.rotationY, target.rotationY + Math.PI)
+  const paramOverrides = track.fitWidthParam ? { [track.fitWidthParam]: clampToParamSpec(moving, track.fitWidthParam, belt.width * (track.fitWidthScale ?? 1)) } : undefined
   return {
     pose: { position: [w.x, ty, w.z], rotationY: yaw },
     targetId: target.id,

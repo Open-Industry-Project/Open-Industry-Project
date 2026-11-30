@@ -873,7 +873,7 @@ The manifest's `snap` declares how the part connects to others:
     body, a wall-mounted button).
 - **`track`** seats the part on a roller conveyor's bed, anchored to the roller grid (a blade stop rising
   between rollers), or, without `lanes`, across a `route` conveyor's chain at the nearest point, turned to its path
-  (a bottle filler).
+  (a bottle filler), or, with `onBelt: true`, along a level belt conveyor's centreline at the belt surface.
   `fitWidthParam` fits its width to the host bed (times `fitWidthScale`), `targetLocalY`
   seats it above (or, negative, recessed into) the bed surface, and `lanes: { countParam, pitchParam? }`
   anchors N parallel lanes, each in a roller gap (the chain transfer).

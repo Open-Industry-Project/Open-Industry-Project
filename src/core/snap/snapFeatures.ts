@@ -9,7 +9,7 @@ import { FACE_KIND, plugsOf } from './snapConnectors'
 import type { Plug } from './snapConnectors'
 import { snapOf } from './snapShared'
 import { snapConveyor } from './snapConveyor'
-import { snapTrack, snapTrackOnRoute } from './snapTrack'
+import { snapTrack, snapTrackOnBelt, snapTrackOnRoute } from './snapTrack'
 import { railSocketsOf, seatOnRail } from './snapRails'
 import { snapFaceFlush, snapFaceMount } from './snapFace'
 import { snapChain, snapEdgeMount, snapEdgeMountInto, snapTile } from './snapEdges'
@@ -235,6 +235,8 @@ function solvePlug(
       offer(snapTrack(moving, proposed, target, plug.track, grid), 'track -> rollerBed')
       // ...or across a route's chain (a bottle filler on the bottle conveyor)
       offer(snapTrackOnRoute(moving, proposed, target, plug.track), 'track -> route')
+      // ...or along a level belt conveyor, for a track part that opts in with track.onBelt
+      offer(snapTrackOnBelt(moving, proposed, target, plug.track), 'track -> belt')
       return
     case 'rect': {
       // peer: tiles edge-to-edge onto a same-group tile part (floor markings, decks)
