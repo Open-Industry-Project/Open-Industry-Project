@@ -54,7 +54,7 @@ function load(z: number, palletParams: Record<string, boolean> = {}): PartInstan
 /** the load's top above the pallet's centre, which is the film's frame (pallet-local y) */
 const LOAD_TOP_LOCAL = PALLET_H / 2 + 2 * CASE_H
 
-function wrapperScene(wrapperParams: Record<string, unknown>, cargo: PartInstance[]) {
+function wrapperScene(wrapperParams: Record<string, unknown>, cargo: PartInstance[], extra: ReturnType<typeof buildPackage>[] = []) {
   const wrapper = loadExample('stretch-wrapper')
   const pallet = loadExample('pallet')
   const box = loadExample('box')
@@ -74,7 +74,7 @@ function wrapperScene(wrapperParams: Record<string, unknown>, cargo: PartInstanc
   )
   const res = validateScene({
     version: SCENE_VERSION,
-    packages: [deck, buildPackage(wrapper.manifest, wrapper.behavior), buildPackage(pallet.manifest, pallet.behavior), buildPackage(box.manifest, box.behavior), buildPackage(unitLoad.manifest, unitLoad.behavior)],
+    packages: [deck, buildPackage(wrapper.manifest, wrapper.behavior), buildPackage(pallet.manifest, pallet.behavior), buildPackage(box.manifest, box.behavior), buildPackage(unitLoad.manifest, unitLoad.behavior), ...extra],
     parts: [
       { id: 'deck', type: 'part', packageId: 'acme.deck', position: [0, DECK_Y, 0], rotationY: 0, params: {} },
       { id: 'wrap', type: 'part', packageId: wrapper.manifest.id, position: [0, DECK_Y, 0], rotationY: 0, params: { standHeight: DECK_Y, ...wrapperParams } },
@@ -381,4 +381,43 @@ describe('film web on a turntable', () => {
     }
     w.dispose()
   })
+})
+
+// A small stack on a big pallet (the cola plant: 2 x 2 six-packs a layer on a 1.22 x 1.02 pallet). The film hugs the packs,
+// not the pallet's whole deck, and ends at the top pack.
+const PACK = { x: 0.205, y: 0.2, z: 0.139 }
+const packPkg = buildPackage({ id: 'acme.pack', name: 'Pack', geometry: { kind: 'cargo', cargoKind: 'box', size: { length: PACK.x, width: PACK.z, height: PACK.y } } } as PackageManifest, 'definePart({ step() {} })')
+function packLoad(layers: number): PartInstance[] {
+  const parts: PartInstance[] = [{ id: 'pal', type: 'part', packageId: 'oip.pallet', position: [0, DECK_Y + PALLET_H / 2, 0], rotationY: 0, params: {} }]
+  let n = 0
+  for (let l = 0; l < layers; l++) {
+    for (const x of [-0.108, 0.108]) {
+      for (const z of [-0.075, 0.075]) parts.push({ id: `k${n++}`, type: 'part', packageId: 'acme.pack', position: [x, DECK_Y + PALLET_H + PACK.y * (l + 0.5), z], rotationY: 0, params: {} })
+    }
+  }
+  return parts
+}
+
+describe('stretch wrapper film on a small load', () => {
+  for (const layers of [2, 3]) {
+    it(`wraps a ${layers}-layer stack of packs on a big pallet within 3 cm of the packs, and it leaves wrapped`, () => {
+      const w = new SimWorld(Jolt, wrapperScene({ autoWrap: true }, packLoad(layers), [packPkg]))
+      for (let s = 0; s < 55 * 60; s++) w.step()
+      const film = palletWrap(w)
+      expect(film).toBeDefined()
+      const halfX = 0.108 + PACK.x / 2
+      const halfZ = 0.075 + PACK.z / 2
+      const top = PALLET_H / 2 + layers * PACK.y
+      for (const [got, want] of [[film!.max[0], halfX], [-film!.min[0], halfX], [film!.max[2], halfZ], [-film!.min[2], halfZ], [film!.max[1], top]] as const) {
+        expect(got).toBeGreaterThanOrEqual(want - 0.001)
+        expect(got - want).toBeLessThan(0.03)
+      }
+      // the pallet is 1.22 x 1.02: the film is nowhere near it
+      expect(film!.max[0] - film!.min[0]).toBeLessThan(0.5)
+      expect(productState(w).bodiesPerUnit).toEqual([1 + layers * 4])
+      for (let s = 0; s < 120; s++) w.step()
+      expect(palletWrap(w)!.max[1]).toBeCloseTo(top + 0.006, 2)
+      w.dispose()
+    }, 90000)
+  }
 })

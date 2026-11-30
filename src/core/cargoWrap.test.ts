@@ -19,9 +19,9 @@ describe('wrapLoad', () => {
     // pallet-local: its centre is y 0, so the film starts there and ends at the top case's top (+ standoff)
     expect(w.box.min[1]).toBeCloseTo(0)
     expect(w.box.max[1]).toBeCloseTo(0.135 + 0.8 - 0.0675 + 0.006, 5) // top case's top, pallet-local
-    // the cases sit inside the pallet's footprint, so the film is the pallet's plan plus the standoff
-    expect(w.box.min[0]).toBeCloseTo(-0.616)
-    expect(w.box.max[2]).toBeCloseTo(0.516)
+    // the film hugs the cases in plan (a pallet's bare deck is not wrapped), plus the standoff
+    expect(w.box.min[0]).toBeCloseTo(-0.606)
+    expect(w.box.max[2]).toBeCloseTo(0.506)
   })
 
   it('leaves out a case beside the pallet and a load on the rack level above', () => {
@@ -39,7 +39,9 @@ describe('wrapLoad', () => {
     const bodies = [pallet(5, 0.0675, 5, yaw), box(5, 0.335, 5.55)] // 0.55 along world z = pallet-local x
     const w = wrapLoad(0, bodies, true)!
     expect(w.members).toEqual([1])
-    expect(w.box.max[0]).toBeCloseTo(0.61 + 0.006, 5) // inside the long side
+    // pallet-local x is -world z: the case spans -0.8 .. -0.3 there, and the film follows it, not the pallet's long side
+    expect(w.box.min[0]).toBeCloseTo(-0.8 - 0.006, 5)
+    expect(w.box.max[0]).toBeCloseTo(-0.3 + 0.006, 5)
   })
 
   it('is null for a bare pallet', () => {
@@ -77,6 +79,8 @@ describe('fitLoad', () => {
     const fit = fitLoad(0, [1, 2], bodies, true)
     expect(fit.max[1]).toBeCloseTo(0.135 + 0.4 - 0.0675 + 0.006, 5) // the members' top, not the extra case's
     expect(fit.min[1]).toBeCloseTo(0)
+    expect(fit.min[0]).toBeCloseTo(-0.606)
+    expect(fit.max[2]).toBeCloseTo(0.506)
     // a bare anchor still gets a box: its own
     expect(fitLoad(0, [], bodies, true).max[1]).toBeCloseTo(0.0675 + 0.006, 5)
   })

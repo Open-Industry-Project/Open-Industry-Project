@@ -37,8 +37,9 @@ const FILM_STANDOFF = 0.006
  * anchor's footprint and its underside rests on the anchor's top or on a body already in the load, so a load on
  * the next rack level up, with daylight between, stays out.
  *
- * A pallet anchor's film starts at the pallet's mid-height, the way film is run down over the top deck boards;
- * any other anchor's starts at its underside.
+ * A pallet anchor's film starts at the pallet's mid-height, the way film is run down over the top deck boards, and
+ * hugs the cargo on it in plan (a small stack on a big pallet is wrapped tight, not the pallet's whole deck); any
+ * other anchor's starts at its underside and includes the anchor.
  */
 export function wrapLoad(anchor: number, bodies: readonly WrapBody[], anchorIsPallet: boolean): { members: number[]; box: FilmBox } | null {
   const a = bodies[anchor]
@@ -64,8 +65,8 @@ export function wrapLoad(anchor: number, bodies: readonly WrapBody[], anchorIsPa
     cands.push({ i, min: [c[0] - h[0], c[1] - h[1], c[2] - h[2]], max: [c[0] + h[0], c[1] + h[1], c[2] + h[2]] })
   }
   cands.sort((p, q) => p.min[1] - q.min[1] || p.i - q.i)
-  const min: Vec3 = [-a.half[0], anchorIsPallet ? 0 : -a.half[1], -a.half[2]]
-  const max: Vec3 = [a.half[0], a.half[1], a.half[2]]
+  const min: Vec3 = [anchorIsPallet ? Infinity : -a.half[0], anchorIsPallet ? 0 : -a.half[1], anchorIsPallet ? Infinity : -a.half[2]]
+  const max: Vec3 = [anchorIsPallet ? -Infinity : a.half[0], a.half[1], anchorIsPallet ? -Infinity : a.half[2]]
   let top = a.half[1]
   const members: number[] = []
   for (const c of cands) {
@@ -96,8 +97,8 @@ export function wrapLoad(anchor: number, bodies: readonly WrapBody[], anchorIsPa
 export function fitLoad(anchor: number, members: readonly number[], bodies: readonly WrapBody[], anchorIsPallet: boolean): FilmBox {
   const a = bodies[anchor]!
   const inv = qConjugate(a.quat)
-  const min: Vec3 = [-a.half[0], anchorIsPallet ? 0 : -a.half[1], -a.half[2]]
-  const max: Vec3 = [a.half[0], a.half[1], a.half[2]]
+  const min: Vec3 = [anchorIsPallet ? Infinity : -a.half[0], anchorIsPallet ? 0 : -a.half[1], anchorIsPallet ? Infinity : -a.half[2]]
+  const max: Vec3 = [anchorIsPallet ? -Infinity : a.half[0], a.half[1], anchorIsPallet ? -Infinity : a.half[2]]
   for (const i of members) {
     if (i === anchor) continue
     const b = bodies[i]
@@ -112,6 +113,13 @@ export function fitLoad(anchor: number, members: readonly number[], bodies: read
       min[k] = Math.min(min[k]!, c[k]! - h)
       max[k] = Math.max(max[k]!, c[k]! + h)
     }
+  }
+  if (!(min[0] <= max[0])) {
+    // a bare pallet: nothing to hug, so its own footprint
+    min[0] = -a.half[0]
+    max[0] = a.half[0]
+    min[2] = -a.half[2]
+    max[2] = a.half[2]
   }
   return {
     min: [min[0] - FILM_STANDOFF, min[1], min[2] - FILM_STANDOFF],
