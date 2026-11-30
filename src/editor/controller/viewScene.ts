@@ -5,7 +5,8 @@
 
 import { ancestorIds, subtreeIds } from '../../core/scene/hierarchy'
 import { getPackage } from '../../core/parts/partRegistry'
-import { definitionsUsedBy, rigJointsJson } from '../../core/parts/partPackage'
+import { definitionsUsedBy, isCargoPackage, rigJointsJson } from '../../core/parts/partPackage'
+import type { PartPackage } from '../../core/parts/partPackage'
 import { posableArraysJson } from '../../core/rig/rigPose'
 import { settleIdlePose, withJointRests } from '../../sim/idlePose'
 import { withFlexPose } from '../../core/parts/partGeometry'
@@ -173,7 +174,7 @@ export function isolatedRunScene(scene: SceneJSON, focusId: string): SceneJSON {
  *  hot-reloaded bundle / edited part goes. Without this, Run would execute a snapshot the render no longer
  *  shows. A pure read of focus + scene + registry. */
 export function forSim(w: WalkOverlays, store: EditorStore, scene: SceneJSON): SceneJSON {
-  const { focusedPartId: focusId, walkFlex } = store.getState()
+  const { focusedPartId: focusId, walkFlex, userPackages } = store.getState()
   const walked = withWalkFlex(w, scene, walkFlex)
   const base = focusId !== null ? isolatedRunScene(walked, focusId) : walked
   const pkgs = [...(base.packages ?? [])]
@@ -181,7 +182,30 @@ export function forSim(w: WalkOverlays, store: EditorStore, scene: SceneJSON): S
   // The worker only knows the packages it is handed: every one the parts use, whether or not the scene embeds it. A
   // part whose package is missing there still draws, but the sim builds it with no bodies and cargo falls through it.
   // That covers the products a spawner makes and a unit load's pieces, which no placed part may embed.
-  for (const pkg of definitionsUsedBy(base.parts, getPackage)) if (!have.has(pkg.id)) pkgs.push(pkg)
+  for (const pkg of definitionsUsedBy(base.parts, getPackage)) {
+    if (have.has(pkg.id)) continue
+    have.add(pkg.id)
+    pkgs.push(pkg)
+  }
+  // A behavior can spawn a product its code names (`ctx.spawn({ part: 'oip.bottle' })`) rather than one a product
+  // param names, so no placed part leads to it. The project's library is what such a spawn may make, as in the
+  // headless runner (projectTestRunner prepareScene), so every cargo part in it goes too.
+  for (const pkg of libraryCargo(userPackages ?? [])) {
+    if (have.has(pkg.id)) continue
+    have.add(pkg.id)
+    pkgs.push(pkg)
+  }
   if (pkgs.length === 0) return base
   return { ...base, packages: pkgs.map((p) => getPackage(p.id) ?? p) }
+}
+
+// per library array, so a push during a drag does not walk the library again (the store replaces it on a change)
+const libraryCargoMemo = new WeakMap<readonly PartPackage[], PartPackage[]>()
+function libraryCargo(library: readonly PartPackage[]): PartPackage[] {
+  let out = libraryCargoMemo.get(library)
+  if (!out) {
+    out = library.filter(isCargoPackage)
+    libraryCargoMemo.set(library, out)
+  }
+  return out
 }
