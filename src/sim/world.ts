@@ -95,6 +95,10 @@ type PartBuilder = (world: SimWorld, part: PartInstance, ctx: PartBuildContext) 
 const CULL_Y = -5
 /** how far past a starting deck's bounds its cargo wake reaches (wakeCargoOn): contact scale, not a search radius */
 const CARGO_WAKE_MARGIN = 0.05
+/** how far past a parked rig link's bounds the wake reaches when the link starts to move (RigDriver.restarted): the
+ *  sleeping cargo resting against it. A stop finger that pulls back sideways can leave a box asleep against
+ *  nothing on a running conveyor, and a sleeping body gets no contact callbacks to carry it on. */
+const RIG_WAKE_MARGIN = 0.01
 /** one 60 Hz frame: a step() slower than this is a visible hitch whatever the average says (overBudgetSteps) */
 const STEP_BUDGET_MS = 1000 / 60
 // Resting penetration the solver tolerates (Jolt default 0.02). Lowered so cargo
@@ -469,6 +473,11 @@ export class SimWorld implements SimCore<BoxFrame> {
     this.holds.drive()
     this.pilot.drive(this.dt)
     this.rigDriver.drive(this.perfParts)
+    const restarted = this.rigDriver.restarted
+    if (restarted.length) {
+      this.wakeCargoOnDecks(restarted, RIG_WAKE_MARGIN, true)
+      restarted.length = 0
+    }
     this.flow.snapAssemblies() // after the grippers: a piece one let go of this step is loose now
     const t3 = performance.now()
     for (const b of this.called) this.facets.syncPart(b) // only a called part drove an entry; the solver reads the table next
@@ -784,9 +793,9 @@ export class SimWorld implements SimCore<BoxFrame> {
     this.wakeCargoOnDecks(b.deckBodies ?? (b.body ? [b.body] : []))
   }
 
-  private wakeCargoOnDecks(decks: readonly Jolt.Body[]): void {
+  /** Wake the cargo within `m` of any of `decks`. `sleepingOnly` leaves an awake box's sleep timer alone. */
+  private wakeCargoOnDecks(decks: readonly Jolt.Body[], m = CARGO_WAKE_MARGIN, sleepingOnly = false): void {
     if (this.boxes.length === 0 || decks.length === 0) return
-    const m = CARGO_WAKE_MARGIN
     // each deck's bounds, grown so cargo resting on the top face, whose bounds only touch the deck's, is inside for
     // certain. Copied out, because GetWorldSpaceBounds is a reference into the body.
     const reach = new Float64Array(decks.length * 6)
@@ -804,6 +813,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     }
     for (const box of this.boxes) {
       const body = box.body
+      if (sleepingOnly && body.IsActive()) continue
       const b = body.GetWorldSpaceBounds()
       const lo = b.mMin
       const x0 = lo.GetX()

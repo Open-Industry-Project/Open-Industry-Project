@@ -25,6 +25,9 @@ export class RigDriver {
   // (FK shared with the renderer via core/rig/rigPose) so the links push cargo where the visual shows them.
   // Read anywhere (the frame's film web, bodyStats); added to only through add().
   readonly rigs: RigInstance[] = []
+  /** the link bodies of rigs that left their parked state in the last drive(): the caller wakes the sleeping cargo
+   *  touching them, then empties it */
+  readonly restarted: Jolt.Body[] = []
 
   /**
    * `dt` is the world's step (a kinematic move's dt); `boxes` + `cargo` are the live cargo a gripper searches;
@@ -101,6 +104,9 @@ export class RigDriver {
         if (perfParts) this.rigMsByPart.set(rk, (this.rigMsByPart.get(rk) ?? 0) + (performance.now() - tr))
         continue
       }
+      // a parked rig starts to move: its links were asleep, so the cargo resting against them may be too (SimWorld
+      // wakes it after this pass). Posable copies are left out: a carrier row's cargo is woken by its belt.
+      if (rig.settleSteps === 2 && !clean) for (const rb of rig.bodies) if (rb.instance === undefined) this.restarted.push(rb.body)
       rig.settleSteps = clean ? 1 : 0
       // what the part reads back is written below (its measured joints, what its grippers hold)
       rec.feedbackRev = (rec.feedbackRev ?? 0) + 1
