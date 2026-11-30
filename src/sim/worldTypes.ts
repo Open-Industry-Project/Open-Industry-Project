@@ -4,7 +4,7 @@
 import type Jolt from 'jolt-physics'
 import type { FrameBeamHit } from '../core/frame'
 import type { CargoMarkValue, PartPackage } from '../core/parts/partPackage'
-import type { BehaviorInput } from './embeddedBehavior'
+import type { BehaviorInput, CargoReads } from './embeddedBehavior'
 import type { TravelCount } from './travelCount'
 import type { BeamBounds, BeamEmitter } from './cargoSensing'
 import type { ConveyorEntry } from '../core/geometry/collisionShapes'
@@ -264,6 +264,9 @@ export interface BehaviorRecord {
   beamBounds?: BeamBounds
   /** the cargo body each beam hit this step, for the beams that hit one (ctx.markHit marks it); absent when none did */
   beamBoxes?: Record<string, LiveBox>
+  /** the host's answers to this step's ctx.gauge and ctx.spin calls, handed to the part on its next call
+   *  (CargoFlow.fulfillCargoOps); absent when none found anything */
+  cargoReads?: CargoReads
   /** latest free-form link pose overrides this step (rig setSubPose), captured in tickBehaviors */
   subPoses?: Record<string, SubPose>
   /** a posable conveying array's copy speeds this tick (ctx.setSurfaceSpeed(speed, link, i)), by link; {} when the

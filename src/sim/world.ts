@@ -629,6 +629,10 @@ export class SimWorld implements SimCore<BoxFrame> {
       inp.zoneMarks = zoneMarks
       inp.zoneMix = zoneMix
       inp.weights = b.partId ? this.loadCells.readingsOf(b.partId) : undefined // ctx.weight
+      // ctx.gauge / ctx.spin: the answers to the last call, handed over once (a part with a zone is always called
+      // on a step that has them, partSleep.ts inputsSame)
+      inp.cargoReads = b.cargoReads
+      b.cargoReads = undefined
       inp.joints = b.measuredJoints
       inp.grips = b.heldGrips
       inp.gripWidths = b.heldWidths

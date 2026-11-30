@@ -1470,6 +1470,13 @@ inside its footprint.
   the path between the two tips, so a fast move leaves no gaps. Once the cuts have rested for half a second and
   nothing holds the item, its collider becomes the material that is left (a few boxes). The cuts stay on the
   item wherever it goes for the rest of the run, and Stop gives fresh stock.
+- `gauge(zone, points, part?)` measures stock in a zone: for each plan point `[x, z]` in the body's own frame it
+  answers the material height in metres above the stock's bottom (null off the stock), from the same cuts the view
+  draws. It returns last tick's answer to the same call, so call it on every tick you measure, and read null on the
+  first tick and when the zone holds no stock.
+- `spin(zone, slot, angle)` turns the piece seated in `slot` of the assembly in the zone to `angle` radians about
+  the slot's vertical axis (a gear on its stud). It returns the angle the piece stood at after last tick's call, or
+  null when the slot is empty. The load's collider keeps the seated pose, which suits round pieces on their axis.
 - **Product attributes**: a param flagged `attribute: true` on a cargo part (or a unit load) is authored and saved
   like any param, starts the run as that mark, is type-checked when a machine marks it, and reads out live in
   the Inspector.

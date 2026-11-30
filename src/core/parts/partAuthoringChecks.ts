@@ -397,7 +397,7 @@ export interface UnknownSensingName {
 }
 
 const BEAM_CALLS = ['sense', 'markHit']
-const ZONE_CALLS = ['zoneAge', 'zone', 'cargoIn', 'despawn', 'marked', 'mark', 'dress', 'join', 'become']
+const ZONE_CALLS = ['zoneAge', 'zone', 'cargoIn', 'despawn', 'marked', 'mark', 'dress', 'join', 'become', 'gauge', 'spin']
 
 /**
  * Every `ctx.sense('<name>')` or `ctx.zone('<name>')` (and the other calls that take a beam or a zone) whose name is
