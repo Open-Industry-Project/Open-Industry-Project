@@ -62,7 +62,7 @@ function sameBeams(a: Record<string, FrameBeamHit> | undefined, b: Record<string
   for (const k in a) {
     const x = a[k]!
     const y = b[k]
-    if (!y || x.hit !== y.hit || x.distance !== y.distance || x.marks !== y.marks) return false
+    if (!y || x.hit !== y.hit || x.distance !== y.distance || x.marks !== y.marks || x.id !== y.id) return false
     if (x.color[0] !== y.color[0] || x.color[1] !== y.color[1] || x.color[2] !== y.color[2]) return false
     n++
   }
@@ -72,8 +72,8 @@ function sameBeams(a: Record<string, FrameBeamHit> | undefined, b: Record<string
 
 /** Is this step's input what the part was handed on its last call? */
 function inputsSame(s: SleepState, inp: BehaviorInput): boolean {
-  // a click, a load cell and a zone's marks are not compared
-  if (inp.used === true || inp.weights !== undefined) return false
+  // a click, a load cell, a zone's marks and the cargo bodies it asked about (ctx.cargo) are not compared
+  if (inp.used === true || inp.weights !== undefined || inp.cargo !== undefined) return false
   if (inp.zoneMarks !== undefined || inp.zoneMix !== undefined) return false
   // the tag tables are replaced when a value changes and never written in place (SimWorld.setBehaviorInputTags)
   if (inp.tags !== s.tags || inp.driven !== s.driven) return false
@@ -126,6 +126,7 @@ export function stillWaiting(
   if (tags !== s.tags || driven !== s.driven || (s.usesSpeeds && speeds !== s.speeds)) return false
   if (b.pos !== s.position || b.fwd !== s.forward) return false
   if ((b.feedbackRev ?? 0) !== b.calmRev) return false
+  if (b.cargoAsk !== undefined) return false // it asked where a cargo body is (ctx.cargo): the answer moves every step
   let sense = b.sense
   if (sense === undefined || sense.rev !== senseRev) {
     const id = b.partId

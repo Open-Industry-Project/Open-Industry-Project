@@ -281,6 +281,8 @@ export interface BehaviorRecord {
    *  tick (no per-tick object churn). The runtime copies every field into its own persistent state, so it's
    *  safe to reuse / share references (b.pos, the tag tables) here. */
   input?: BehaviorInput
+  /** the cargo body ids the part asked about on its last call (ctx.cargo): their poses go in its next input */
+  cargoAsk?: number[]
   /** a reactive part's last inputs, and whether it is waiting for one to change (sim/partSleep.ts) */
   sleep?: import('./partSleep').SleepState
   /** where this part's conveyor entries are in the native facet table (ConveyorFacets.syncPart) */

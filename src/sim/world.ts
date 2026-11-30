@@ -155,6 +155,9 @@ export class SimWorld implements SimCore<BoxFrame> {
    * the same objects, never a copy, so a read is as cheap as reading a field of the world.
    */
   private readonly boxes: readonly LiveBox[]
+  /** the live cargo bodies by id, built on a step's first ctx.cargo answer (cargoPoses) */
+  private readonly boxIndex = new Map<number, LiveBox>()
+  private boxIndexStep = -1
   private readonly units: ReadonlySet<UnitLoad>
   private readonly dressings: ReadonlyMap<number, ReadonlyMap<string, FrameDressing>>
   private readonly holders: ReadonlyMap<number, BodyHolder>
@@ -643,6 +646,7 @@ export class SimWorld implements SimCore<BoxFrame> {
       inp.gripWidths = b.heldWidths
       inp.used = used
       inp.conveyorSpeeds = conveyorSpeeds
+      inp.cargo = this.cargoPoses(b.cargoAsk)
       // A reactive part with nothing new to answer is not called, and its outputs stand (partSleep.ts)
       const sl = (b.sleep ??= newSleepState())
       if (waits(sl, inp, this.wakeAllParts)) {
@@ -730,6 +734,7 @@ export class SimWorld implements SimCore<BoxFrame> {
             }
           }
           if (b.copyDecks) b.copySpeeds = parsed.copySpeeds ?? {}
+          b.cargoAsk = parsed.cargoAsk
         }
         // a behavior's tag writes are captured for any part (deck or rig): the part→PLC half of the bus.
         const written = parsed.tags ?? {}
@@ -791,6 +796,27 @@ export class SimWorld implements SimCore<BoxFrame> {
    */
   private wakeCargoOn(b: BehaviorRecord): void {
     this.wakeCargoOnDecks(b.deckBodies ?? (b.body ? [b.body] : []))
+  }
+
+  /** The poses of the cargo bodies a part asked about on its last call (ctx.cargo), by body id; undefined when it
+   *  asked about none. A body that is gone is left out, so the part reads null for it. */
+  private cargoPoses(ask: readonly number[] | undefined): Record<string, behavior.CargoPose> | undefined {
+    if (!ask || ask.length === 0) return undefined
+    if (this.boxIndexStep !== this.clock.step) {
+      this.boxIndex.clear()
+      for (const x of this.boxes) this.boxIndex.set(x.id, x)
+      this.boxIndexStep = this.clock.step
+    }
+    const out: Record<string, behavior.CargoPose> = {}
+    for (const id of ask) {
+      const box = this.boxIndex.get(id)
+      if (!box) continue
+      const p = box.body.GetPosition()
+      const q = box.body.GetRotation()
+      const v = box.body.GetLinearVelocity()
+      out[id] = { p: [p.GetX(), p.GetY(), p.GetZ()], q: [q.GetX(), q.GetY(), q.GetZ(), q.GetW()], h: [box.hx, box.hy, box.hz], v: [v.GetX(), v.GetY(), v.GetZ()] }
+    }
+    return out
   }
 
   /** Wake the cargo within `m` of any of `decks`. `sleepingOnly` leaves an awake box's sleep timer alone. */

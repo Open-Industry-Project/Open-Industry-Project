@@ -66,6 +66,8 @@ interface Instance {
     deckSpeed: number | number[] | null
     copySpeeds: Record<string, number[]> | null
     travel: TravelAsk | null
+    /** the cargo body ids ctx.cargo asked about this tick, answered in the next tick's input */
+    cargoAsk: number[]
   }
   /** host tag tables held by reference (never copied): cur = this tick's, prev = last tick's (backs
    *  ctx.rising/falling), driven = the controller's output-ownership set. Safe to share because hosts
@@ -86,6 +88,8 @@ interface Instance {
   sensed: { beams: Record<string, BeamHit>; zones: Record<string, number>; zoneAges: Record<string, number>; zoneMarks: Record<string, Record<string, number>>; zoneMix: Record<string, ZoneMix>; weights: Record<string, number> }
   /** holder so step() can set the per-tick "used" flag that ctx.used() (a create-time closure) reads */
   inUsed: { used: boolean }
+  /** the poses of the cargo bodies this part asked about last tick (ctx.cargo), ref-swapped each tick */
+  inCargo: { v: Record<string, CargoPose> }
   /** holder for the scene's live conveyor speeds (partId → commanded speed), so ctx.conveyorRunning(id) - the
    *  spawner interlock - reads whether a referenced conveyor is running. Reference-swapped each tick (not copied). */
   inConveyorSpeeds: { v: Record<string, number> }
@@ -99,7 +103,7 @@ interface Instance {
 type TagVal = number | boolean
 
 /** A sensor beam's nearest-cargo result for this tick (C-sensing), handed in by the host. */
-type BeamHit = { hit: boolean; distance: number; color: [number, number, number]; marks?: Readonly<Record<string, CargoMark>> }
+type BeamHit = { hit: boolean; distance: number; color: [number, number, number]; marks?: Readonly<Record<string, CargoMark>>; id?: number }
 const CLEAR_BEAM: BeamHit = { hit: false, distance: 0, color: [0, 0, 0] }
 const EMPTY_SPEEDS: Record<string, number> = {} // shared empty conveyor-speed map (scene has no conveyors this tick)
 // Cap on a published display string. A display crosses the worker boundary every tick it changes, so an
@@ -112,6 +116,18 @@ const NO_BEAMS: Record<string, BeamHit> = Object.freeze({})
 const NO_COUNTS: Record<string, number> = Object.freeze({})
 const NO_MARKS: Record<string, Record<string, number>> = Object.freeze({})
 const NO_MIX: Record<string, ZoneMix> = Object.freeze({})
+const NO_CARGO: Record<string, CargoPose> = Object.freeze({})
+/** how many cargo bodies one part may ask about per tick (ctx.cargo) */
+const MAX_CARGO_ASKS = 32
+
+/** A cargo body's pose as the host hands it to a part that asked (ctx.cargo): centre, orientation (x, y, z, w), half
+ *  extents and linear velocity. */
+export interface CargoPose {
+  p: [number, number, number]
+  q: [number, number, number, number]
+  h: [number, number, number]
+  v: [number, number, number]
+}
 
 /**
  * The key a behavior's tag name is stored under. A direct address (`%qx100.0`, core/io/iecAddress.ts) is one
@@ -289,6 +305,8 @@ export interface BehaviorInput {
   /** the scene's live conveyor speeds (partId → commanded m/s or arc omega), for ctx.conveyorRunning(id) - the
    *  spawner "pause when conveyor stopped" interlock. Absent when the scene has no conveyors. */
   conveyorSpeeds?: Record<string, number>
+  /** the poses of the cargo bodies the part asked about last tick (ctx.cargo), by body id; absent when it asked none */
+  cargo?: Record<string, CargoPose>
 }
 
 /**
@@ -330,6 +348,8 @@ export interface BehaviorOutput {
   idle?: boolean
   /** the part read a conveyor's speed this step (ctx.conveyorRunning / conveyorSpeed) */
   readSpeeds?: boolean
+  /** the cargo body ids the part asked about this step (ctx.cargo), answered in the next step's input */
+  cargoAsk?: number[]
 }
 
 /** What ctx.countTravel hands the host: the speed, the tags' keys ('' for one the part did not name) and the pitch. */
@@ -434,6 +454,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       deckSpeed: null as number | number[] | null,
       copySpeeds: null as Record<string, number[]> | null,
       travel: null as TravelAsk | null,
+      cargoAsk: [] as number[],
     }
     // host tag tables by reference (cur = this tick, prev = last tick, driven = output ownership) - the
     // ctx closures below read through this box, so stepDirect retargets the references each tick (same
@@ -452,6 +473,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       return undefined
     }
     const inUsed = { used: false }
+    const inCargo: { v: Record<string, CargoPose> } = { v: NO_CARGO }
     const inConveyorSpeeds: { v: Record<string, number> } = { v: EMPTY_SPEEDS } // ref-swapped each tick from input
     // Persistent last-commanded pose, separate from `out` (which carries only this tick's commands). Declared
     // joints/grippers seed to their rest state (0 / open) so reading a declared name never returns undefined -
@@ -660,7 +682,20 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       // part's clear beam.
       sense: (beam: string): BeamHit => {
         const h = sensed.beams[beam] ?? CLEAR_BEAM
-        return { hit: h.hit, distance: h.distance, color: [h.color[0], h.color[1], h.color[2]], ...(h.marks ? { marks: Object.freeze({ ...h.marks }) } : {}) }
+        return { hit: h.hit, distance: h.distance, color: [h.color[0], h.color[1], h.color[2]], ...(h.marks ? { marks: Object.freeze({ ...h.marks }) } : {}), ...(h.id !== undefined ? { id: h.id } : {}) }
+      },
+      // a body's pose by id: asking is the request, answered from the next tick's input
+      cargo: (id: number) => {
+        if (!Number.isInteger(id) || id <= 0) return null
+        if (!out.cargoAsk.includes(id) && out.cargoAsk.length < MAX_CARGO_ASKS) out.cargoAsk.push(id)
+        const c = inCargo.v[id]
+        if (!c) return null
+        return {
+          position: { x: c.p[0], y: c.p[1], z: c.p[2] },
+          quaternion: [c.q[0], c.q[1], c.q[2], c.q[3]] as const,
+          size: [c.h[0] * 2, c.h[1] * 2, c.h[2] * 2] as const,
+          velocity: { x: c.v[0], y: c.v[1], z: c.v[2] },
+        }
       },
       zone: (zone: string, filter?: unknown): number => {
         const t = filtered(zone, filter)
@@ -828,7 +863,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     // gave (a joint, a lamp), so an author's "start pose" would silently never happen; a throw would also leave the
     // half-built instance registered. At the first step it sees the real pose, params and tags, and its commands
     // stay in that tick's output unless step() overrides them.
-    instances.set(handle, { def, ctx, out, tags: tagsBox, measuredJoints, measuredGrips, heldWidths, sensed, inUsed, inConveyorSpeeds, servos, again, readSpeeds, needsInit: typeof def.init === 'function' })
+    instances.set(handle, { def, ctx, out, tags: tagsBox, measuredJoints, measuredGrips, heldWidths, sensed, inUsed, inCargo, inConveyorSpeeds, servos, again, readSpeeds, needsInit: typeof def.init === 'function' })
     return handle
   } catch (e) {
     fail(e instanceof Error ? e.message : String(e))
@@ -985,6 +1020,7 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
     }
     inst.heldWidths.v = input.gripWidths
     inst.inUsed.used = input.used === true
+    inst.inCargo.v = input.cargo ?? NO_CARGO
     inst.inConveyorSpeeds.v = input.conveyorSpeeds ?? EMPTY_SPEEDS // ref-swap (host rebuilds the map once per tick)
     inst.out.sv[0] = inst.out.sv[1] = inst.out.sv[2] = 0
     inst.out.tags = {}
@@ -1004,6 +1040,7 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
     inst.out.deckSpeed = null
     inst.out.copySpeeds = null
     inst.out.travel = null
+    inst.out.cargoAsk = []
     inst.again.v = false
     inst.readSpeeds.v = false
     const t2 = timed ? now() : 0
@@ -1049,6 +1086,7 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
       // (both absent when false, like the fields above: the string boundary's output is then what it was)
       idle: inst.def.react !== undefined && !inst.again.v && inst.servos.size === 0 ? true : undefined,
       readSpeeds: inst.readSpeeds.v ? true : undefined,
+      cargoAsk: o.cargoAsk.length ? o.cargoAsk : undefined,
     }
   } catch (e) {
     fail(e instanceof Error ? e.message : String(e))

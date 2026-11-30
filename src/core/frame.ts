@@ -478,6 +478,8 @@ export interface FrameBeamHit {
   color: [number, number, number]
   /** the marks machines left on what it hit (ctx.mark), when there are any */
   marks?: Readonly<Record<string, CargoMarkValue>>
+  /** the hit cargo body's id (BoxFrame.ids), which ctx.cargo reads; absent when clear or when it hit the pilot */
+  id?: number
 }
 
 /** A dressing on one load (ctx.dress, core/cargoWrap): an open-ended box in the frame of the anchor body (the

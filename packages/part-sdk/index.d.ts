@@ -805,13 +805,29 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
      * fresh copy, so writing into the result changes nothing outside your part. `marks` is what machines upstream
      * left on the cargo it hit ({@link mark}), present when there is any: a scanner reads a label, a check reads
      * "wrapped". A beam also sees the walking pilot, as a real photo-eye sees a person, and a box the pilot carries.
+     * `id` names the cargo body it hit, present while it hits cargo (not the pilot): pass it to {@link cargo} to read
+     * where that body is.
      */
     sense(beam: string): {
         hit: boolean;
         distance: number;
         color: [number, number, number];
         marks?: Readonly<Record<string, number | boolean | string>>;
+        id?: number;
     };
+    /**
+     * Where a cargo body is, by id (`ctx.sense(beam).id`): its centre, orientation (quaternion x, y, z, w), full size
+     * along its own x/y/z and velocity (m/s), or null. Asking is the request: the host answers from the next tick (one
+     * physics step later) for as long as the part keeps asking, so call it every tick you need it. The first call, and a
+     * call for a body that is gone, return null. At most 32 bodies per part per tick. Read-only, deterministic. A
+     * reactive part that asks is called on every step while it asks.
+     */
+    cargo(id: number): {
+        position: Readonly<Vec3>;
+        quaternion: readonly [number, number, number, number];
+        size: readonly [number, number, number];
+        velocity: Readonly<Vec3>;
+    } | null;
     /**
      * Read a load cell: the weight resting on a `loadCell` link this tick, in kg (the vertical force through the
      * platform over g). The host measures it from the physics, not from what the cargo says it weighs: every body

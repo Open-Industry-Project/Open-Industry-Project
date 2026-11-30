@@ -220,8 +220,8 @@ export function castBeamRows(
   }
   if (hit) hit.box = best
   const marks = marksOf(best)
-  if (prev && prev.hit && prev.distance === bestT && prev.marks === (marks ?? undefined) && sameColor(prev.color, best.color)) return prev
-  return { hit: true, distance: bestT, color: best.color, ...(marks ? { marks } : {}) }
+  if (prev && prev.hit && prev.distance === bestT && prev.id === best.id && prev.marks === (marks ?? undefined) && sameColor(prev.color, best.color)) return prev
+  return { hit: true, distance: bestT, color: best.color, id: best.id, ...(marks ? { marks } : {}) }
 }
 
 /** every unheld (no gripper, pilot or pin - see holders) cargo box whose surface is within `radius` of a world point: the pickup volume for
