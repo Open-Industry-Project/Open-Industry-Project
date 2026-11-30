@@ -69,7 +69,7 @@ function validateCargoDecl(p: Record<string, unknown> | undefined, problems: Pac
   const c = p?.cargo
   if (c === undefined) return
   if (!c || typeof c !== 'object' || Array.isArray(c)) {
-    problems.push({ field: 'cargo', message: 'cargo must be an object: { friction?, massParam?, colorParam?, prism?, forkPockets?, heavy?, loadBase?, separateContacts?, nestDepth? }' })
+    problems.push({ field: 'cargo', message: 'cargo must be an object: { friction?, massParam?, colorParam?, prism?, lookParams?, forkPockets?, heavy?, loadBase?, separateContacts?, nestDepth? }' })
     return
   }
   const geo = p?.geometry as { kind?: unknown; joints?: unknown } | undefined
@@ -85,7 +85,19 @@ function validateCargoDecl(p: Record<string, unknown> | undefined, problems: Pac
   if (d.nestDepth !== undefined && !(typeof d.nestDepth === 'number' && Number.isFinite(d.nestDepth) && d.nestDepth > 0)) {
     problems.push({ field: 'cargo.nestDepth', message: 'cargo.nestDepth must be a number > 0 (m)' })
   }
-  const params = (p?.params ?? {}) as Record<string, { type?: unknown } | undefined>
+  const params = (p?.params ?? {}) as Record<string, { type?: unknown; attribute?: unknown } | undefined>
+  if (d.lookParams !== undefined) {
+    const look = d.lookParams
+    if (!Array.isArray(look)) problems.push({ field: 'cargo.lookParams', message: 'cargo.lookParams must be a list of param names' })
+    else {
+      for (const name of look) {
+        const spec = typeof name === 'string' ? params[name] : undefined
+        if (!spec || spec.attribute !== true || (spec.type !== 'boolean' && spec.type !== 'number')) {
+          problems.push({ field: 'cargo.lookParams', message: `cargo.lookParams: '${String(name)}' must name a \`boolean\` or \`number\` param of this part flagged \`attribute: true\`` })
+        }
+      }
+    }
+  }
   for (const [field, type, fallback] of [['massParam', 'number', 'mass'], ['colorParam', 'color', 'color']] as const) {
     const name = d[field]
     if (name !== undefined && (typeof name !== 'string' || name === '')) {

@@ -189,6 +189,19 @@ fixture's pieces onto parts the project already has (a kit tray for a product im
 off again by a machine, hold slots on a machine (a station's nest, a mover's plate), and colliders finer than each
 piece's bounding box.
 
+## A look that follows marks
+
+`cargo.lookParams` names product attributes a part-bodied cargo's look follows (a bottle's `fill`, `capped` and
+`labelled`). The look's values are part of the body's key (core/cargoBody.ts `cargoLook`, `cargoLookKey`:
+`<shape key>#look:fill=0.5,capped=true,...`), so a bottle authored full and one authored empty draw as themselves.
+When a mark lands on such a body (sim/cargoFlow.ts `markPiece`, every piece of its unit if it is in one), the registry
+moves it to the key of its new look (sim/cargoRegistry.ts `restyle`) and registers that key's ref with the params
+set to the marks. The new key shares the collider of the base key and the body is not rebuilt, so its physics do not
+change. The frame then names the new key for the row, and the view builds that look's batch as it does a spawned
+shape's. Numbers are rounded to 0.01. A part that declares no look keeps the key it always had.
+
+Tests: src/sim/cargoLook.test.ts (keys, validation, and a station's mark redraws the body over the same collider).
+
 ## Limits
 
 - **Rollers.** A roller conveyor's deck is one kinematic surface, not individual rollers, so a drum rides it as on a

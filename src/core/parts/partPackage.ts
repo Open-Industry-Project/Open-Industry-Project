@@ -1127,12 +1127,20 @@ export interface PartSdkStamp {
  *   into what it stands on. A tote's.
  * - `nestDepth`: a body of its shape set on it sits this far lower than its height (m), its foot inside the rim
  *   below. A stacking tote's foot.
+ *
+ * What it shows:
+ * - `lookParams`: product attributes (`boolean` or `number` params flagged `attribute`) that the body's look follows
+ *   while the sim runs. When a machine marks one (`ctx.mark`, `ctx.markHit`, a spawn's `marks`), the body is drawn at
+ *   its params with that param set to the mark: a bottle's liquid height follows its `fill` mark, and its cap shows
+ *   once it is marked `capped`. Numbers are rounded to 0.01, and each distinct look is its own instanced batch. Only
+ *   the drawing changes: the collider stays the one the body was made with.
  */
 export interface CargoDecl {
   friction?: number
   massParam?: string
   colorParam?: string
   prism?: boolean
+  lookParams?: string[]
   forkPockets?: boolean
   heavy?: boolean
   loadBase?: boolean

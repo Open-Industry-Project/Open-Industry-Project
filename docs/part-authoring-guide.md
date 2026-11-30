@@ -569,6 +569,12 @@ More fields, each documented in [`manifest.d.ts`](../packages/part-sdk/manifest.
   10 kg). A Spawner whose Product is the part spawns it as its shape. Upright cylinders that queue side by side
   (bottles in a guided lane) want `cargo.prism: true`: their cylinders collide as fine prisms, which hold their place
   under a side push where a round cylinder sinks into its neighbours.
+- **A look that follows the product's state:** `cargo.lookParams` names product attributes (`boolean` or `number`
+  params flagged `attribute: true`) the body is drawn at while the sim runs. When a machine marks one, the body is
+  redrawn with that param set to the mark: a bottle's liquid is sized by `fill`, and its cap and label sleeve are
+  links with `showParam: 'capped'` and `showParam: 'labelled'`. Numbers are rounded to 0.01 and each distinct look
+  is its own instanced batch, so mark a level in steps. Only the drawing changes: keep the links a look param moves
+  `collision: 'none'`, since the collider stays the one the body was made with.
 - **What cargo is to the machines around it:** `cargo` also takes `forkPockets` (forks are checked against a block
   pallet's channels at its footprint), `heavy` (it bears loads: a firmer solver, and never counted as dropped),
   `loadBase` (a wrap starts from it and it anchors a unit load), `separateContacts` (a hollow body standing on a foot)
@@ -1464,7 +1470,8 @@ inside its footprint.
   tray) is an assembly, below.
 - **Product attributes**: a param flagged `attribute: true` on a cargo part (or a unit load) is authored and saved
   like any param, starts the run as that mark, is type-checked when a machine marks it, and reads out live in
-  the Inspector.
+  the Inspector. A cargo part that lists it in `cargo.lookParams` is redrawn when it is marked (a filler's level, a
+  capper's cap).
 - **Assemblies**: a cargo part whose manifest declares `assembly: { slots }` is the base of a product. A loose piece
   of a slot's part that reaches the slot snaps exactly into it and rides with the base as one body, and the base's
   marks say which slots are filled. A slot with `hold: true` is a fixture's: what it holds can be lifted out again

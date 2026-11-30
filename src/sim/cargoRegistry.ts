@@ -12,13 +12,14 @@ import type { WrapBody } from '../core/cargoWrap'
 import { qApply, qConjugate, qMul } from '../core/rig/rigPose'
 import type { Quat, Vec3 } from '../core/rig/rigPose'
 import { buildPalletShape, buildPartCargoShape, buildToteShape, destroyBody, makeCargoBody } from './bodyFactory'
+import { cargoBaseKey, cargoLook, cargoLookKey } from '../core/cargoBody'
 import type { CargoPiece } from '../core/cargoBody'
-import { registryRevision } from '../core/parts/partRegistry'
+import { getPackage, registryRevision } from '../core/parts/partRegistry'
 import { anyAssembly, assemblyMarkNames, cargoLayer, seatedCollides } from './assemblyBodies'
 import type { BodyHolds } from './bodyHolds'
 import { composeUnitRows, wrapBodies } from './cargoLoads'
 import { LAYER_MOVING } from './layers'
-import { bodyKey } from './worldTypes'
+import { bodyKey, marksOf } from './worldTypes'
 import type { JoltModule, LiveBox, PartGroup, StepClock, UnitLoad } from './worldTypes'
 
 /** rowsNear's floor cell (m), and the sizes below which / above which the plain row scan runs instead */
@@ -129,7 +130,8 @@ export class CargoRegistry {
     caps: number = capsOfKind(kind),
   ): number {
     if (own && !this.shapeRefs.has(own.key)) {
-      if (own.pieces) this.partShapes.set(own.key, this.keep(buildPartCargoShape(this.J, own.pieces)))
+      const pieces = own.pieces
+      if (pieces) this.sharePartShape(own.key, () => buildPartCargoShape(this.J, pieces))
       this.shapeRefs.set(own.key, { packageId: own.product, params: own.params })
     }
     const body = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(kind, hx, hy, hz, own?.key), x, y, z, rotation, mass, friction, (caps & CARGO_CAP_HEAVY) !== 0, (caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
@@ -139,6 +141,41 @@ export class CargoRegistry {
     this.boxes.push({ id, body, key: bodyKey(body), hx, hy, hz, kind, partId, color, spawnTime: this.clock.step / this.hz, mass, friction, unit: null, local: null, marks: null, attrTypes: null, ownerId: null, product: own?.product ?? cargoKindProduct(kind), ...(own ? { shapeKey: own.key } : {}), caps })
     this.relayer(this.boxes[this.boxes.length - 1]!)
     return id
+  }
+
+  /** The collider for a part-bodied key, built once per shape: a key with a look (core/cargoBody.ts cargoLookKey)
+   *  shares the collider of the shape it draws over. */
+  private sharePartShape(key: string, build: () => Jolt.Shape): void {
+    if (this.partShapes.has(key)) return
+    const base = cargoBaseKey(key)
+    let shape = this.partShapes.get(base)
+    if (!shape) {
+      shape = this.keep(build())
+      this.partShapes.set(base, shape)
+    }
+    if (base !== key) this.partShapes.set(key, this.keep(shape))
+  }
+
+  /**
+   * Draw a part-bodied body at its marks for the look params its package declares (`cargo.lookParams`): the
+   * machine that filled a bottle or put its cap on is seen to have done it. The body moves to the key of its new look,
+   * with the same collider; nothing about its physics changes. A body whose package declares no look is left alone.
+   */
+  restyle(box: LiveBox): void {
+    const key = box.shapeKey
+    const ref = key !== undefined ? this.shapeRefs.get(key) : undefined
+    if (key === undefined || !ref) return
+    const lookParams = getPackage(ref.packageId)?.cargo?.lookParams
+    if (!lookParams || lookParams.length === 0) return
+    const look = cargoLook(lookParams, { ...ref.params, ...(marksOf(box) ?? {}) })
+    const next = cargoLookKey(key, look)
+    if (next === key) return
+    if (!this.shapeRefs.has(next)) {
+      this.shapeRefs.set(next, { packageId: ref.packageId, params: { ...ref.params, ...look } })
+      const shape = this.partShapes.get(key)
+      if (shape && !this.partShapes.has(next)) this.partShapes.set(next, this.keep(shape))
+    }
+    box.shapeKey = next
   }
 
   /** Put the body `box` is in on the object layer its load and its holder call for (assemblyBodies.ts cargoLayer):

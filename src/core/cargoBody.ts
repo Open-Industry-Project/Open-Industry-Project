@@ -69,3 +69,35 @@ export function cargoShapeKey(packageId: string, pieces: readonly CargoPiece[]):
   const r = (n: number): number => Math.round(n * 1e5) / 1e5
   return `${packageId}|${pieces.map((p) => (p.shape === 'box' ? `b${p.half.map(r)}` : `${p.prism ? 'p' : 'c'}${r(p.radius)},${r(p.halfHeight)}`) + `@${p.pos.map(r)}/${p.quat.map(r)}`).join(';')}`
 }
+
+/** what separates a shape key from the look it is drawn with ({@link cargoLookKey}) */
+const LOOK_SEP = '#look:'
+
+/**
+ * The values of a cargo part's look params (`cargo.lookParams`, partPackage.ts CargoDecl) as `source` holds them (a
+ * body's params with its marks on top): a boolean as it is, a number rounded to 0.01 so a fill level creeping up
+ * does not make a new batch every tick. A param `source` holds no boolean or number for is left out.
+ */
+export function cargoLook(lookParams: readonly string[] | undefined, source: Readonly<Record<string, unknown>>): Record<string, boolean | number> {
+  const out: Record<string, boolean | number> = {}
+  for (const k of lookParams ?? []) {
+    const v = source[k]
+    if (typeof v === 'boolean') out[k] = v
+    else if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.round(v * 100) / 100
+  }
+  return out
+}
+
+/** The key of a body drawn with `look` over the shape `shapeKey` names: the same collider, its own batch. A shape
+ *  key with no look is returned as it is, so a part that declares no look params keys exactly as before. */
+export function cargoLookKey(shapeKey: string, look: Readonly<Record<string, boolean | number>>): string {
+  const base = cargoBaseKey(shapeKey)
+  const entries = Object.entries(look)
+  return entries.length === 0 ? base : `${base}${LOOK_SEP}${entries.map(([k, v]) => `${k}=${String(v)}`).join(',')}`
+}
+
+/** The shape key without its look: what the collider is. */
+export function cargoBaseKey(key: string): string {
+  const at = key.indexOf(LOOK_SEP)
+  return at < 0 ? key : key.slice(0, at)
+}

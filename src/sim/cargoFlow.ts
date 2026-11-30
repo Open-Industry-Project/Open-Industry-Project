@@ -127,9 +127,12 @@ export class CargoFlow {
     }
   }
 
-  /** leave marks on a piece (cargoLoads markPiece); a mark refused for its declared kind is reported at this step */
+  /** leave marks on a piece (cargoLoads markPiece); a mark refused for its declared kind is reported at this step. A
+   *  piece whose look follows its marks (cargo.lookParams) is redrawn, and every piece of its unit with it, since a
+   *  mark made while joined is the unit's. */
   private markPiece(box: LiveBox, marks: Readonly<Record<string, CargoMarkValue>>, by?: BehaviorRecord): void {
     markPiece(box, marks, by, this.clock.step / this.hz)
+    for (const piece of box.unit ? box.unit.members : [box]) this.cargo.restyle(piece)
   }
 
   /** the package a behavior's part was placed from (its scene part's packageId; else the record's own key) */

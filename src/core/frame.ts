@@ -11,7 +11,7 @@ import type { CargoMarkValue, PartPackage, RigGeometry } from './parts/partPacka
 import { isCargoPackage, unitPiecesOf } from './parts/partPackage'
 import type { ParamValue } from './parts/partApi'
 import { resolvePartParams } from './parts/partScript'
-import { cargoPieces, cargoPiecesBounds, cargoShapeKey } from './cargoBody'
+import { cargoLook, cargoLookKey, cargoPieces, cargoPiecesBounds, cargoShapeKey } from './cargoBody'
 import type { CargoPiece } from './cargoBody'
 import type { RigParams, SubPose } from './rig/rigPose'
 
@@ -343,6 +343,9 @@ export function partCargoView(packageId: string, pkg: PartPackage, geo: RigGeome
   const mass = resolved[decl.massParam ?? 'mass']
   const color = resolved[decl.colorParam ?? 'color']
   const attrs = productAttributes(pkg, params)
+  // the look params (cargo.lookParams) key the body's batch too, so a bottle authored full and one authored empty draw
+  // as themselves, and the visual is built at the same rounded values the key holds
+  const look = cargoLook(decl.lookParams, resolved)
   return {
     kind: CARGO_KIND_PART,
     halfExtents: half,
@@ -350,7 +353,7 @@ export function partCargoView(packageId: string, pkg: PartPackage, geo: RigGeome
     mass: typeof mass === 'number' && mass > 0 ? mass : 10,
     attributes: attrs.values,
     attributeTypes: attrs.types,
-    body: { key: cargoShapeKey(packageId, pieces), pieces, friction: decl.friction ?? BOX_FRICTION, params: resolved as Record<string, ParamValue> },
+    body: { key: cargoLookKey(cargoShapeKey(packageId, pieces), look), pieces, friction: decl.friction ?? BOX_FRICTION, params: { ...(resolved as Record<string, ParamValue>), ...look } },
     ...cargoCapsOf(pkg),
   }
 }
