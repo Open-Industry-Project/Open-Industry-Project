@@ -151,7 +151,13 @@ function piecesFrom(visual: PartVisual, twin: PartVisual): PartCargoMesh {
     if (!merged) continue
     merged.computeBoundingBox()
     merged.computeBoundingSphere()
-    pieces.push({ geometry: merged, material: material.clone(), tinted })
+    const own = material.clone()
+    // A translucent piece (a bottle's clear PET) writes depth. The cargo batches are not in a render bundle, and
+    // WebGPU runs the bundles (belts, floor, machines) after the main pass's draws, so a depthWrite:false piece
+    // was painted over by whatever stood behind it: empty bottles vanished from most angles. With depth written,
+    // what is behind fails the depth test instead.
+    if (own.transparent) own.depthWrite = true
+    pieces.push({ geometry: merged, material: own, tinted })
   }
   return { pieces, visual, twin, rev: revOf(visual), twinRev: revOf(twin) }
 }
