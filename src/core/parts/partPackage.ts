@@ -391,10 +391,19 @@ export interface RigCamera {
   /** what it sees, from `near` to `far` metres (defaults 0.05 and 50) */
   near?: number
   far?: number
+  /** a depth camera (a stereo or time-of-flight one): each pixel is the distance along the view axis, in whole
+   *  millimetres, and 0 where nothing is within `far`. Off: a colour camera */
+  depth?: boolean
+  /** depth only: the spread of each measured distance, as a share of it (0 to 0.1; 0.002 is 2 mm at 1 m), the grain
+   *  a real depth sensor shows. 0 (the default) is exact */
+  noise?: number
   fovParam?: string
   widthParam?: string
   heightParam?: string
   fpsParam?: string
+  /** a boolean param that makes it a depth camera, over `depth` */
+  depthParam?: string
+  noiseParam?: string
 }
 
 /** One sub-part of a multi-body rig: a shape at a local transform under an optional parent link. */
@@ -521,8 +530,9 @@ export interface RigLink {
    *  picture. The host renders the scene from there, with the editor's overlays left out, and hands the frames to a
    *  program outside the app through the live link (docs/live-link.md, "Cameras"): a vision system in the loop. The
    *  picture is `width` x `height` pixels with a vertical field of view of `fovDeg`, taken at most `fps` times a
-   *  second, seeing from `near` to `far` metres. Each `*Param` names a `number` param that sets the value instead,
-   *  so the Inspector reaches it; the declared value is the fallback when the param is not a usable number. Nothing
+   *  second, seeing from `near` to `far` metres. With `depth` it is a depth camera: each pixel is the distance in
+   *  millimetres, with optional `noise`. Each `*Param` names a `number` param that sets the value instead (`depthParam`
+   *  a `boolean` one), so the Inspector reaches it; the declared value is the fallback when the param is not a usable number. Nothing
    *  is rendered while no client asks for frames. Render-only: the sim has no camera. */
   camera?: RigCamera
   /** A box detection and removal zone (`size` = [w, h, d]) centred on this link's origin. The host

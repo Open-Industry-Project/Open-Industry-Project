@@ -358,7 +358,7 @@
           ]
         },
         "camera": {
-          "description": "A camera looking from this link's origin along its local +Z (the beam convention), with local +Y up in the\npicture. The host renders the scene from there, with the editor's overlays left out, and hands the frames to a\nprogram outside the app through the live link (docs/live-link.md, \"Cameras\"): a vision system in the loop. The\npicture is `width` x `height` pixels with a vertical field of view of `fovDeg`, taken at most `fps` times a\nsecond, seeing from `near` to `far` metres. Each `*Param` names a `number` param that sets the value instead,\nso the Inspector reaches it; the declared value is the fallback when the param is not a usable number. Nothing\nis rendered while no client asks for frames. Render-only: the sim has no camera.",
+          "description": "A camera looking from this link's origin along its local +Z (the beam convention), with local +Y up in the\npicture. The host renders the scene from there, with the editor's overlays left out, and hands the frames to a\nprogram outside the app through the live link (docs/live-link.md, \"Cameras\"): a vision system in the loop. The\npicture is `width` x `height` pixels with a vertical field of view of `fovDeg`, taken at most `fps` times a\nsecond, seeing from `near` to `far` metres. With `depth` it is a depth camera: each pixel is the distance in\nmillimetres, with optional `noise`. Each `*Param` names a `number` param that sets the value instead (`depthParam`\na `boolean` one), so the Inspector reaches it; the declared value is the fallback when the param is not a usable number. Nothing\nis rendered while no client asks for frames. Render-only: the sim has no camera.",
           "$ref": "#/$defs/RigCamera"
         },
         "zone": {
@@ -1139,6 +1139,14 @@
         "far": {
           "type": "number"
         },
+        "depth": {
+          "description": "a depth camera (a stereo or time-of-flight one): each pixel is the distance along the view axis, in whole\nmillimetres, and 0 where nothing is within `far`. Off: a colour camera",
+          "type": "boolean"
+        },
+        "noise": {
+          "description": "depth only: the spread of each measured distance, as a share of it (0 to 0.1; 0.002 is 2 mm at 1 m), the grain\na real depth sensor shows. 0 (the default) is exact",
+          "type": "number"
+        },
         "fovParam": {
           "type": "string"
         },
@@ -1149,6 +1157,13 @@
           "type": "string"
         },
         "fpsParam": {
+          "type": "string"
+        },
+        "depthParam": {
+          "description": "a boolean param that makes it a depth camera, over `depth`",
+          "type": "string"
+        },
+        "noiseParam": {
           "type": "string"
         }
       },

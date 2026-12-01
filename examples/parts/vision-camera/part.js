@@ -1,7 +1,7 @@
 // Vision Camera — an overhead industrial camera on a floor stand, for a vision program outside the app. The `eye`
 // link carries a `camera` (RigLink.camera): the host renders the scene from there, without the editor's overlays,
 // and serves the pictures on the live link (docs/live-link.md, "Cameras"), where OpenCV or any other vision stack
-// reads them. What the program finds goes back to the PLC the usual way: MQTT, OPC UA or the live link's writes.
+// reads them. With `depth` on it is a depth camera: millimetres a pixel. What the program finds goes back to the PLC the usual way: MQTT, OPC UA or the live link's writes.
 //
 // The part draws a stand: a base plate, a mast `mountHeight` tall, an arm reaching `reach` over the line, and the
 // camera at its end looking straight down, tilted by `tiltDeg` toward the mast. Rotate the part to aim the arm.
@@ -38,6 +38,7 @@ definePart({
     resX: { type: 'number', default: 640, min: 16, max: 4096, step: 1, label: 'Width (px)', group: 'Camera', desc: 'The width of each picture, in pixels.' },
     resY: { type: 'number', default: 480, min: 16, max: 4096, step: 1, label: 'Height (px)', group: 'Camera', desc: 'The height of each picture, in pixels.' },
     fps: { type: 'number', default: 15, min: 0.1, max: 60, step: 0.1, label: 'Frame rate (fps)', group: 'Camera', desc: 'The most pictures a second a client of the live link is sent. Nothing is rendered while no client asks.' },
+    depth: { type: 'boolean', default: false, label: 'Depth camera', group: 'Camera', desc: 'Each pixel is the distance along the view, in millimetres (a 16-bit PNG), as a stereo or time-of-flight camera gives it, with 1 mm a metre of grain.' },
   },
   rig() {
     const up = (scale, add = 0) => ({ axis: 1, param: 'mountHeight', scale, add })
@@ -66,7 +67,7 @@ definePart({
           shape: { kind: 'frame' },
           offset: [0, r8(-BODY[1] / 2 - LENS_H), 0],
           rotation: [r8(90 * DEG), 0, 0],
-          camera: { fovDeg: 60, width: 640, height: 480, fps: 15, near: 0.05, far: 50, fovParam: 'fovDeg', widthParam: 'resX', heightParam: 'resY', fpsParam: 'fps' },
+          camera: { fovDeg: 60, width: 640, height: 480, fps: 15, near: 0.05, far: 50, fovParam: 'fovDeg', widthParam: 'resX', heightParam: 'resY', fpsParam: 'fps', depthParam: 'depth', noise: 0.001 },
         },
       ],
       joints: [{ name: 'tilt', link: 'gimbal', type: 'revolute', axis: [1, 0, 0], min: r8(-60 * DEG), max: r8(60 * DEG), rest: { param: 'tiltDeg', scale: r8(DEG) } }],

@@ -25,7 +25,7 @@ import { editDistance } from '../editDistance'
 import { rigLampNames } from './partPackage'
 import { RIG_FINISHES } from './partValidateRig'
 import { MAX_PITCH_INSTANCES, pitchArrayWanted } from '../rig/rigPose'
-import { CAMERA_PARAMS } from './partCamera'
+import { CAMERA_PARAM_TYPES } from './partCamera'
 import type { PartPackageGeometry, RigLink, SizeParamRef } from './partPackage'
 
 export interface AuthoringProblem {
@@ -274,9 +274,9 @@ export function checkGeometryRefs(geometry: PartPackageGeometry, params: ParamSc
     }
     if (l.beam?.rangeParam !== undefined) ref(`${at}.beam.rangeParam`, l.beam.rangeParam, 'number')
     if (l.beam?.showParam !== undefined) ref(`${at}.beam.showParam`, l.beam.showParam, 'boolean')
-    for (const key of Object.values(CAMERA_PARAMS)) {
-      const name = l.camera?.[key]
-      if (name !== undefined) ref(`${at}.camera.${key}`, name, 'number')
+    for (const [key, type] of Object.entries(CAMERA_PARAM_TYPES)) {
+      const name = l.camera?.[key as keyof typeof CAMERA_PARAM_TYPES]
+      if (name !== undefined) ref(`${at}.camera.${key}`, name, type)
     }
     if (l.squash) {
       const lamp = l.squash.lamp ?? l.name
