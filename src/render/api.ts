@@ -711,6 +711,6 @@ export interface IRenderView {
 
   getStats(): RenderStats
   /** the parts' camera links: list them, and take a picture from one (cameraFeeds.ts, docs/live-link.md "Cameras") */
-  readonly cameraFeeds: Pick<CameraFeeds, 'list' | 'capture' | 'prune'>
+  readonly cameraFeeds: Pick<CameraFeeds, 'list' | 'capture'>
   dispose(): void
 }

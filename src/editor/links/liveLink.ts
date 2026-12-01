@@ -204,9 +204,9 @@ export class LiveLinkSession {
   private camera(what: 'cameras' | 'frame', data: unknown): unknown {
     const cams = this.cameras
     if (what === 'cameras') return cams ? cams.list() : []
-    const d = data as { camera?: string; format?: CameraFormat; quality?: number }
-    if (!cams || typeof d.camera !== 'string') return Promise.resolve(null)
-    return cams.frame(d.camera, d.format === 'png' ? 'png' : 'jpeg', typeof d.quality === 'number' ? d.quality : 0.85).then((f) => f ?? { error: 'no such camera' })
+    const d = data as { camera: string; format: CameraFormat; quality: number }
+    if (!cams) return Promise.resolve(null)
+    return cams.frame(d.camera, d.format, d.quality).then((f) => f ?? { error: 'no such camera' })
   }
 
   /** Do what a client asked, or say why not. The shell has checked that it may, and the shape of what it sent. */

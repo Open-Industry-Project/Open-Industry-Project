@@ -1,6 +1,6 @@
 // Camera links of a rig (RigLink.camera, buildRig in rig.ts). Each link's group carries what its camera takes at the
-// part's params, as `userData[CAMERA_MARK]`, so the view's camera feeds (viewport/cameraFeeds.ts) find it without
-// knowing rigs. Refresh resolves the params again.
+// part's params, as `userData[CAMERA_MARK]`, so the view's camera feeds (viewport/cameraFeeds.ts) read it without
+// knowing rigs. The rig hands the groups up as Content.cameras; refresh resolves the params again.
 
 import type { Group } from 'three'
 import { resolveCamera, type CameraSpec } from '../../../core/parts/partCamera'
@@ -20,10 +20,9 @@ export function createRigCameras(geo: Extract<PartPackage['geometry'], { kind: '
   const out: CameraLink[] = []
   for (const link of geo.links) {
     const group = link.camera ? linkGroups.get(link.name) : undefined
-    if (!group || !link.camera) continue
-    out.push({ group, link: link.name, camera: link.camera })
-    group.userData[CAMERA_MARK] = { link: link.name, spec: resolveCamera(link.camera, {}) } satisfies CameraMark
+    if (group && link.camera) out.push({ group, link: link.name, camera: link.camera })
   }
+  refreshRigCameras(out, {})
   return out
 }
 

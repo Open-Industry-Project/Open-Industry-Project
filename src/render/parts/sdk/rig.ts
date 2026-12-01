@@ -1036,6 +1036,7 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
     // speed: a chain transfer's deck runs across its chains while raised, so frame.conveyorSpeeds reads 0 exactly then
     ...(procTick ? { applyValues: proc.applyValues } : {}),
     ...(probeTick ? { probeTick } : {}),
+    ...(cameraLinks.length > 0 ? { cameras: cameraLinks.map((c) => c.group) } : {}),
     ...(gizmo ? { gizmo: gizmo.api, applyIdlePose } : {}),
     dispose: () => {
       for (const m of allMaterials) m.dispose() // textures are module-cached/shared, like meshCache - not disposed

@@ -8,9 +8,6 @@ export type CameraFormat = 'jpeg' | 'png'
 
 /** A picture as the shell sends it. `time` is the simulated seconds it shows. */
 export interface LiveFrame {
-  camera: string
-  width: number
-  height: number
   /** the most pictures a second this camera is asked for */
   fps: number
   time: number
@@ -24,12 +21,15 @@ export interface LiveCameras {
   frame(id: string, format: CameraFormat, quality: number): Promise<LiveFrame | null>
 }
 
+/** the canvas pictures are encoded on, kept while their size holds */
+let canvas: OffscreenCanvas | null = null
+
 /** A frame as the image file a client is sent. */
-export async function encodeFrame(frame: CameraFrame, format: CameraFormat, quality: number): Promise<Uint8Array> {
-  const canvas = new OffscreenCanvas(frame.width, frame.height)
+async function encodeFrame({ camera: { width, height }, rgba }: CameraFrame, format: CameraFormat, quality: number): Promise<Uint8Array> {
+  if (canvas?.width !== width || canvas.height !== height) canvas = new OffscreenCanvas(width, height)
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('no 2D canvas to encode a camera frame')
-  ctx.putImageData(new ImageData(new Uint8ClampedArray(frame.rgba.buffer, frame.rgba.byteOffset, frame.rgba.length), frame.width, frame.height), 0, 0)
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.length), width, height), 0, 0)
   const blob = await canvas.convertToBlob(format === 'png' ? { type: 'image/png' } : { type: 'image/jpeg', quality })
   return new Uint8Array(await blob.arrayBuffer())
 }
@@ -40,10 +40,8 @@ export function liveCameras(feeds: { list(): CameraFeedInfo[]; capture(id: strin
     list: () => feeds.list(),
     async frame(id, format, quality) {
       const at = time()
-      const fps = feeds.list().find((c) => c.id === id)?.fps
-      const frame = fps === undefined ? null : await feeds.capture(id)
-      if (!frame || fps === undefined) return null
-      return { camera: id, width: frame.width, height: frame.height, fps, time: at, format, bytes: await encodeFrame(frame, format, quality) }
+      const frame = await feeds.capture(id)
+      return frame && { fps: frame.camera.fps, time: at, format, bytes: await encodeFrame(frame, format, quality) }
     },
   }
 }

@@ -3,7 +3,7 @@
 import type { Finish } from './partApi'
 import { RETIRED_SHAPE_KINDS } from './partUpgrade'
 import type { PackageProblem, Vec3Tuple, Vec4Tuple } from './partPackage'
-import { CAMERA_FAR, CAMERA_LIMITS, CAMERA_NEAR } from './partCamera'
+import { CAMERA_FAR_MAX, CAMERA_LIMITS, CAMERA_NEAR, CAMERA_PARAMS } from './partCamera'
 
 export function isFiniteNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v)
@@ -552,14 +552,14 @@ export function validateRig(g: { links?: unknown; joints?: unknown; posable?: un
 function validateCamera(camera: unknown, at: string, add: (field: string, message: string) => void): void {
   if (typeof camera !== 'object' || camera === null || Array.isArray(camera)) return add(at, 'camera must be an object: { fovDeg, width, height, fps }')
   const c = camera as Record<string, unknown>
-  for (const key of ['fovDeg', 'width', 'height', 'fps'] as const) {
+  for (const key of Object.keys(CAMERA_LIMITS) as (keyof typeof CAMERA_LIMITS)[]) {
     const [lo, hi] = CAMERA_LIMITS[key]
     const v = c[key]
     if (!isFiniteNum(v) || v < lo || v > hi) add(`${at}.${key}`, `camera.${key} must be a number from ${lo} to ${hi}`)
   }
   if (c.near !== undefined && (!isFiniteNum(c.near) || c.near <= 0)) add(`${at}.near`, 'camera.near must be > 0 (metres)')
-  if (c.far !== undefined && (!isFiniteNum(c.far) || c.far <= (isFiniteNum(c.near) ? c.near : CAMERA_NEAR) || c.far > CAMERA_FAR * 100)) add(`${at}.far`, 'camera.far must be further than camera.near, and at most 5000 m')
-  for (const key of ['fovParam', 'widthParam', 'heightParam', 'fpsParam'] as const) {
+  if (c.far !== undefined && (!isFiniteNum(c.far) || c.far <= (isFiniteNum(c.near) ? c.near : CAMERA_NEAR) || c.far > CAMERA_FAR_MAX)) add(`${at}.far`, `camera.far must be further than camera.near, and at most ${CAMERA_FAR_MAX} m`)
+  for (const key of Object.values(CAMERA_PARAMS)) {
     const v = c[key]
     if (v !== undefined && (typeof v !== 'string' || v === '')) add(`${at}.${key}`, `camera.${key} must be a non-empty param name`)
   }

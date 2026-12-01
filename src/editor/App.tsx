@@ -448,7 +448,7 @@ function nullView(): IRenderView {
     setPilotAvatars() {},
     showRotationFeedback() {},
     getStats: () => ({ drawCalls: 0, drawPath: null, triangles: 0, cpuMs: 0, cpuTotalMs: 0, frames: 0, gpuMs: null, gpuTotalMs: null, gpuFrames: 0, refreshMs: null, missedFrames: 0, backend: 'WebGL', matrixLiveParts: 0, textures: 0, geometries: 0 }),
-    cameraFeeds: { list: () => [], capture: () => Promise.resolve(null), prune() {} },
+    cameraFeeds: { list: () => [], capture: () => Promise.resolve(null) },
     dispose() {},
   }
 }

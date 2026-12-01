@@ -196,8 +196,11 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     // read on each draw: the renderer is made in the constructor, after the fields
     renderer: () => this.renderer,
     scene: () => this.scene,
-    partRoots: () => [...this.entries].map(([id, e]) => [id, e.visual.object] as [string, Object3D]),
-    overlayRoots: () => [this.flowArrowBank.group, sensorBeamGroup, this.gizmo.root, this.handles.root, this.rigGizmoOverlay.root, this.gripArea.root, this.gripArea.heldRoot, this.overlays.rulerGroup, this.walk.presenceGroup, this.env.grid],
+    cameras: () => {
+      this.refreshTickRegistries()
+      return this.registries.cameraRefs.map((r) => ({ partId: r.entry.part.id, group: r.group }))
+    },
+    hiddenRoots: () => viewRegistries.cameraHiddenRoots(this),
   })
   /** internal - for viewport modules */
   readonly entries = new Map<string, Entry>()

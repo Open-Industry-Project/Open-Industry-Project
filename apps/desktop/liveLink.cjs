@@ -311,6 +311,14 @@ class LiveLinkHost {
     })
   }
 
+  /** A picture from `camera` as a Buffer, `{ error }` when the editor has no such camera, or null when it did not answer. */
+  async askFrame(camera, opts) {
+    const f = await this.ask('frame', { camera, format: opts.format, quality: opts.quality })
+    if (f && typeof f.error === 'string') return { error: f.error }
+    if (!isFrame(f)) return null
+    return { ...f, bytes: Buffer.from(f.bytes.buffer, f.bytes.byteOffset, f.bytes.byteLength) }
+  }
+
   // --- what a client asks ---
 
   open(res, want, who = '') {
@@ -327,28 +335,27 @@ class LiveLinkHost {
 
   /** A camera feed: a picture of `camera` each `1 / fps` seconds while `res` is open (docs/live-link.md, "Cameras"). */
   feed(res, camera, opts, who = '') {
-    const feed = { res, who, ended: false, timer: null }
+    const feed = {
+      who,
+      timer: null,
+      end: () => {
+        clearTimeout(feed.timer)
+        if (this.feeds.delete(feed)) this.want()
+        if (!res.writableEnded) res.end()
+      },
+    }
     this.feeds.add(feed)
     this.want()
-    const end = () => {
-      if (feed.ended) return
-      feed.ended = true
-      clearTimeout(feed.timer)
-      if (this.feeds.delete(feed)) this.want()
-      if (!res.writableEnded) res.end()
-    }
-    feed.end = end
-    res.on('close', end)
+    res.on('close', feed.end)
     const next = async () => {
-      if (feed.ended) return
       const started = Date.now()
-      const f = await this.ask('frame', { camera, format: opts.format, quality: opts.quality })
-      if (feed.ended) return
-      if (!isFrame(f)) {
+      const f = await this.askFrame(camera, opts)
+      if (!this.feeds.has(feed)) return
+      if (!f || f.error) {
         res.write(`--${BOUNDARY}--\r\n`)
-        return end()
+        return feed.end()
       }
-      const bytes = Buffer.from(f.bytes.buffer, f.bytes.byteOffset, f.bytes.byteLength)
+      const bytes = f.bytes
       // a client that does not keep up is sent the newest picture, not every one
       if (res.writableLength < MAX_UNSENT * 16) {
         res.write(`--${BOUNDARY}\r\nContent-Type: image/${f.format}\r\nContent-Length: ${bytes.length}\r\nX-OIP-Time: ${f.time}\r\n\r\n`)
@@ -390,9 +397,11 @@ const CORS = {
   'Access-Control-Allow-Private-Network': 'true',
   'Access-Control-Max-Age': '600',
 }
+/** the headers every answer carries */
+const BASE = { ...CORS, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
 
 function send(res, status, body, headers = {}) {
-  res.writeHead(status, { ...CORS, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers })
+  res.writeHead(status, { ...BASE, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers })
   res.end(body === undefined ? undefined : JSON.stringify(body))
 }
 
@@ -517,17 +526,16 @@ function startLiveLink(host, { port = DEFAULT_PORT, token, accepts = (t) => same
       if (opts.error) return send(res, 400, { error: opts.error })
       if (cam[2] === 'feed') {
         if (host.feeds.size >= MAX_FEEDS) return send(res, 503, { error: `at most ${MAX_FEEDS} camera feeds are open at once` })
-        res.writeHead(200, { ...CORS, 'Content-Type': `multipart/x-mixed-replace; boundary=${BOUNDARY}`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+        res.writeHead(200, { ...BASE, 'Content-Type': `multipart/x-mixed-replace; boundary=${BOUNDARY}` })
         req.socket.setNoDelay(true)
         return host.feed(res, camera, opts, who)
       }
-      host.ask('frame', { camera, format: opts.format, quality: opts.quality }).then((f) => {
+      host.askFrame(camera, opts).then((f) => {
         if (res.destroyed) return
-        if (f && f.error) return send(res, 404, { error: f.error })
-        if (!isFrame(f)) return send(res, 503, { error: 'the editor did not answer' })
-        const bytes = Buffer.from(f.bytes.buffer, f.bytes.byteOffset, f.bytes.byteLength)
-        res.writeHead(200, { ...CORS, 'Content-Type': `image/${f.format}`, 'Content-Length': bytes.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-OIP-Time': String(f.time), 'Access-Control-Expose-Headers': 'X-OIP-Time' })
-        res.end(bytes)
+        if (!f) return send(res, 503, { error: 'the editor did not answer' })
+        if (f.error) return send(res, 404, { error: f.error })
+        res.writeHead(200, { ...BASE, 'Content-Type': `image/${f.format}`, 'Content-Length': f.bytes.length, 'X-OIP-Time': String(f.time), 'Access-Control-Expose-Headers': 'X-OIP-Time' })
+        res.end(f.bytes)
       })
       return
     }
@@ -574,7 +582,7 @@ function startLiveLink(host, { port = DEFAULT_PORT, token, accepts = (t) => same
       const n = host.window?.program?.variables ?? 0
       if (w.want === null && n > MAX_NAMES) return send(res, 400, { error: `the program has ${n} variables, so a stream of it names the ones it wants` })
       if (host.streams.size >= MAX_STREAMS) return send(res, 503, { error: `at most ${MAX_STREAMS} streams are open at once` })
-      res.writeHead(200, { ...CORS, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+      res.writeHead(200, { ...BASE, 'Content-Type': 'text/event-stream' })
       req.socket.setNoDelay(true)
       host.open(res, w.want, who)
     })

@@ -5,7 +5,7 @@
 // A camera looks along its link's local +Z with local +Y up, the beam convention. A three.js camera looks along its
 // own -Z, so the link's world pose is turned half a turn about Y.
 
-import { Matrix4, PerspectiveCamera, Quaternion, SRGBColorSpace, Vector3, WebGLRenderer, WebGLRenderTarget, type Object3D, type Scene } from 'three'
+import { PerspectiveCamera, Quaternion, SRGBColorSpace, Vector3, WebGLRenderer, WebGLRenderTarget, type Object3D, type Scene } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { cameraId, type CameraSpec } from '../../core/parts/partCamera'
 import { CAMERA_MARK, type CameraMark } from '../parts/sdk/rigCameras'
@@ -18,10 +18,9 @@ export interface CameraFeedInfo extends CameraSpec {
   link: string
 }
 
-/** One picture: RGBA, 8 bits a channel, rows top to bottom. */
+/** One picture: RGBA, 8 bits a channel, rows top to bottom, with the camera that took it. */
 export interface CameraFrame {
-  width: number
-  height: number
+  camera: CameraFeedInfo
   rgba: Uint8Array<ArrayBuffer>
 }
 
@@ -29,23 +28,22 @@ export interface CameraFrame {
 export interface CameraFeedHost {
   renderer(): WebGLRenderer | WebGPURenderer
   scene(): Scene
-  /** the part roots by part id */
-  partRoots(): Iterable<[string, Object3D]>
-  /** what a camera does not see: the editor's own drawings and the floor grid. Hidden for the draw, then put back */
-  overlayRoots(): readonly Object3D[]
+  /** the camera links' groups now, each carrying its CAMERA_MARK, with their part's id */
+  cameras(): Iterable<{ partId: string; group: Object3D }>
+  /** what a camera does not see: the editor's own drawings. Hidden for the draw, then put back */
+  hiddenRoots(): readonly Object3D[]
 }
 
 const HALF_TURN_Y = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI)
-const _pos = new Vector3()
-const _quat = new Quaternion()
 const _scale = new Vector3()
-const _m = new Matrix4()
 
 type Found = { info: CameraFeedInfo; group: Object3D }
+/** a camera's render target, and the buffer its pixels are read into */
+type Target = { rt: WebGLRenderTarget; raw: Uint8Array<ArrayBuffer> | null }
 
 export class CameraFeeds {
   readonly #camera = new PerspectiveCamera()
-  readonly #targets = new Map<string, WebGLRenderTarget>()
+  readonly #targets = new Map<string, Target>()
   /** frames being drawn, so two asks for one camera share one draw */
   readonly #pending = new Map<string, Promise<CameraFrame | null>>()
 
@@ -60,56 +58,58 @@ export class CameraFeeds {
   capture(id: string): Promise<CameraFrame | null> {
     const pending = this.#pending.get(id)
     if (pending) return pending
-    const found = this.#find().find((f) => f.info.id === id)
+    const all = this.#find()
+    // the targets of cameras gone from the scene are freed here, the one place that asks for pictures
+    for (const [old, t] of this.#targets) {
+      if (all.some((f) => f.info.id === old)) continue
+      t.rt.dispose()
+      this.#targets.delete(old)
+    }
+    const found = all.find((f) => f.info.id === id)
     if (!found) return Promise.resolve(null)
     const p = this.#draw(found).finally(() => this.#pending.delete(id))
     this.#pending.set(id, p)
     return p
   }
 
-  /** Free the render targets of cameras gone from the scene, or all of them. */
-  prune(all = false): void {
-    const live = all ? new Set<string>() : new Set(this.#find().map((f) => f.info.id))
-    for (const [id, rt] of this.#targets) {
-      if (live.has(id)) continue
-      rt.dispose()
-      this.#targets.delete(id)
-    }
-  }
-
   dispose(): void {
-    this.prune(true)
+    for (const t of this.#targets.values()) t.rt.dispose()
+    this.#targets.clear()
   }
 
   #find(): Found[] {
     const out: Found[] = []
-    for (const [partId, root] of this.host.partRoots()) {
-      root.traverse((o) => {
-        const mark = o.userData[CAMERA_MARK] as CameraMark | undefined
-        if (!mark) return
-        out.push({ info: { id: cameraId(partId, mark.link), partId, link: mark.link, ...mark.spec }, group: o })
-      })
+    for (const { partId, group } of this.host.cameras()) {
+      const mark = group.userData[CAMERA_MARK] as CameraMark | undefined
+      if (mark) out.push({ info: { id: cameraId(partId, mark.link), partId, link: mark.link, ...mark.spec }, group })
     }
     return out
+  }
+
+  #target(info: CameraFeedInfo): Target {
+    const { width, height } = info
+    let t = this.#targets.get(info.id)
+    if (!t || t.rt.width !== width || t.rt.height !== height) {
+      t?.rt.dispose()
+      const rt = new WebGLRenderTarget(width, height, { depthBuffer: true })
+      // encoded as the screen is, so the bytes read back are the colours a picture shows
+      rt.texture.colorSpace = SRGBColorSpace
+      t = { rt, raw: null }
+      this.#targets.set(info.id, t)
+    }
+    return t
   }
 
   async #draw({ info, group }: Found): Promise<CameraFrame> {
     const renderer = this.host.renderer()
     const scene = this.host.scene()
     const { width, height } = info
-    let rt = this.#targets.get(info.id)
-    if (!rt || rt.width !== width || rt.height !== height) {
-      rt?.dispose()
-      rt = new WebGLRenderTarget(width, height, { depthBuffer: true })
-      // encoded as the screen is, so the bytes read back are the colours a picture shows
-      rt.texture.colorSpace = SRGBColorSpace
-      this.#targets.set(info.id, rt)
-    }
+    const target = this.#target(info)
+    const { rt } = target
     const cam = this.#camera
     group.updateWorldMatrix(true, false)
-    _m.copy(group.matrixWorld).decompose(_pos, _quat, _scale)
-    cam.position.copy(_pos)
-    cam.quaternion.copy(_quat).multiply(HALF_TURN_Y)
+    group.matrixWorld.decompose(cam.position, cam.quaternion, _scale)
+    cam.quaternion.multiply(HALF_TURN_Y)
     cam.fov = info.fovDeg
     cam.aspect = width / height
     cam.near = info.near
@@ -117,7 +117,7 @@ export class CameraFeeds {
     cam.updateProjectionMatrix()
     cam.updateMatrixWorld(true)
 
-    const hidden = this.host.overlayRoots().filter((o) => o.visible)
+    const hidden = this.host.hiddenRoots().filter((o) => o.visible)
     for (const o of hidden) o.visible = false
     const before = renderer.getRenderTarget()
     try {
@@ -130,20 +130,19 @@ export class CameraFeeds {
     }
 
     const row = width * 4
+    const rgba = new Uint8Array(row * height)
     if (renderer instanceof WebGLRenderer) {
-      const raw = new Uint8Array(row * height)
+      const raw = (target.raw ??= new Uint8Array(row * height))
       await renderer.readRenderTargetPixelsAsync(rt, 0, 0, width, height, raw)
       // WebGL reads from the bottom row up
-      const rgba = new Uint8Array(raw.length)
       for (let y = 0; y < height; y++) rgba.set(raw.subarray((height - 1 - y) * row, (height - y) * row), y * row)
-      return { width, height, rgba }
+      return { camera: info, rgba }
     }
-    const raw = new Uint8Array((await renderer.readRenderTargetPixelsAsync(rt, 0, 0, width, height)).buffer)
+    const read = await renderer.readRenderTargetPixelsAsync(rt, 0, 0, width, height)
+    const raw = new Uint8Array(read.buffer, read.byteOffset, read.byteLength)
     // WebGPU pads each row to a multiple of 256 bytes
     const stride = raw.length / height
-    if (stride === row) return { width, height, rgba: raw.slice(0, row * height) as Uint8Array<ArrayBuffer> }
-    const rgba = new Uint8Array(row * height)
     for (let y = 0; y < height; y++) rgba.set(raw.subarray(y * stride, y * stride + row), y * row)
-    return { width, height, rgba }
+    return { camera: info, rgba }
   }
 }
