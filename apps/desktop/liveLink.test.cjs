@@ -649,6 +649,7 @@ test('the cameras, and one picture from one', () =>
     assert.deepEqual([...one.body], [...JPEG])
     assert.equal((await raw(link, `/v1/cameras/${id}/frame?format=png`, token())).headers['content-type'], 'image/png')
     assert.equal((await call(`/v1/cameras/${encodeURIComponent('p2/lens')}/frame`)).status, 404)
+    assert.equal((await call(`/v1/cameras/${encodeURIComponent('p2/lens')}/feed`)).status, 404, 'a feed of no such camera')
     for (const q of ['format=gif', 'quality=0', 'quality=2', 'fps=0', 'fps=61']) assert.equal((await call(`/v1/cameras/${id}/feed?${q}`)).status, 400, q)
     assert.equal((await call(`/v1/cameras/${id}/frame`, { method: 'POST' })).status, 405)
     assert.equal((await call(`/v1/cameras/${id}/frame`, { headers: { Authorization: 'Bearer wrong' } })).status, 401)

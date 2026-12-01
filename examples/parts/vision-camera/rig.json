@@ -234,7 +234,25 @@
       "length": 0.4,
       "width": 0.855,
       "centerZ": 0.2275,
-      "top": 2.15
+      "top": 2.15,
+      "params": [
+        {
+          "field": "width",
+          "param": "reach",
+          "add": 0.255
+        },
+        {
+          "field": "centerZ",
+          "param": "reach",
+          "scale": 0.5,
+          "add": -0.0725
+        },
+        {
+          "field": "top",
+          "param": "mountHeight",
+          "add": 0.15
+        }
+      ]
     }
   },
   "materials": []

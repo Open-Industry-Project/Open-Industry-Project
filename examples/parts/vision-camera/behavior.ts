@@ -19,7 +19,7 @@ definePart({
   params: {
     mountHeight: { type: 'number', default: HEIGHT, min: 0.5, max: 6, step: 0.05, label: 'Height (m)', desc: 'How high the lens is above the floor.' },
     reach: { type: 'number', default: REACH, min: 0.2, max: 2, step: 0.05, label: 'Reach (m)', desc: 'How far the arm holds the camera out from the mast. Rotate the part to aim the arm over the line.' },
-    tiltDeg: { type: 'number', default: 0, min: -60, max: 60, step: 1, label: 'Tilt (°)', desc: 'The camera looks straight down at 0. A positive tilt turns the view away from the mast.' },
+    tiltDeg: { type: 'number', default: 0, min: -60, max: 60, step: 1, label: 'Tilt (°)', desc: 'The camera looks straight down at 0. A positive tilt turns the view toward the mast.' },
     fovDeg: { type: 'number', default: 60, min: 5, max: 120, step: 1, label: 'Field of view (°)', group: 'Camera', desc: 'The vertical field of view.' },
     resX: { type: 'number', default: 640, min: 16, max: 4096, step: 1, label: 'Width (px)', group: 'Camera', desc: 'The width of each picture, in pixels.' },
     resY: { type: 'number', default: 480, min: 16, max: 4096, step: 1, label: 'Height (px)', group: 'Camera', desc: 'The height of each picture, in pixels.' },

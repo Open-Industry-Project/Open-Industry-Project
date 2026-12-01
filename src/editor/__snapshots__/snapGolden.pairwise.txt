@@ -307,7 +307,7 @@ oip.rack onto oip.stretch-wrapper: 80 376dea63db49a479
 oip.rack onto oip.turntable-conveyor: 16 202c4954678ddc8a
 oip.rack onto oip.turntable-conveyor~turned: 16 21f6a790b50b2084
 oip.rack onto oip.unit-load: 80 69ed7326be84a08c
-oip.rack onto oip.vision-camera: 92 ef2c0eb8fc3d90db
+oip.rack onto oip.vision-camera: 92 512a5ed25d6339d9
 oip.roller-conveyor onto oip.belt-conveyor: 24 a1f92b93fe752608
 oip.roller-conveyor onto oip.belt-conveyor~incline: 24 1c6effbf7e24d904
 oip.roller-conveyor onto oip.curved-roller-conveyor~sweep45: 4 af80ebac4da9e06c

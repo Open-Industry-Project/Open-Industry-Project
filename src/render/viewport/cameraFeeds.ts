@@ -61,7 +61,8 @@ export class CameraFeeds {
     const all = this.#find()
     // the targets of cameras gone from the scene are freed here, the one place that asks for pictures
     for (const [old, t] of this.#targets) {
-      if (all.some((f) => f.info.id === old)) continue
+      // a draw still reading its target keeps it until the read is done
+      if (all.some((f) => f.info.id === old) || this.#pending.has(old)) continue
       t.rt.dispose()
       this.#targets.delete(old)
     }

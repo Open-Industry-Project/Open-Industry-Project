@@ -149,7 +149,8 @@ Pictures for as long as the client keeps the request open, as `multipart/x-mixed
 each part with its own `Content-Type`, `Content-Length` and `X-OIP-Time`. They come at the camera's `fps`, or slower
 with `?fps=`, and never faster than 60 a second. `format` and `quality` are as for `frame`. A client that does not keep
 up misses pictures rather than holding older ones. At most 4 feeds are open at once. While one is open the simulation
-goes on when the app's window is covered or minimized, as it does for a stream.
+goes on when the app's window is covered or minimized, as it does for a stream. 404 when there is no such camera, and
+503 when the editor did not answer, before the first picture.
 
 The rate is wall-clock time. A picture shows the scene at its `X-OIP-Time`, so a program that needs a picture at known
 simulated times pauses the simulation (`POST /v1/control`) or asks for single frames.

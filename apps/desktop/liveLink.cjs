@@ -352,12 +352,15 @@ class LiveLinkHost {
       const f = await this.askFrame(camera, opts)
       if (!this.feeds.has(feed)) return
       if (!f || f.error) {
-        res.write(`--${BOUNDARY}--\r\n`)
+        // before the first picture the client still hears why, as a frame request does
+        if (!res.headersSent) send(res, f ? 404 : 503, { error: f ? f.error : 'the editor did not answer' })
+        else res.write(`--${BOUNDARY}--\r\n`)
         return feed.end()
       }
+      if (!res.headersSent) res.writeHead(200, { ...BASE, 'Content-Type': `multipart/x-mixed-replace; boundary=${BOUNDARY}` })
       const bytes = f.bytes
-      // a client that does not keep up is sent the newest picture, not every one
-      if (res.writableLength < MAX_UNSENT * 16) {
+      // a client that does not keep up is sent the newest picture, not every one: nothing is queued behind a picture it has not taken
+      if (res.writableLength === 0) {
         res.write(`--${BOUNDARY}\r\nContent-Type: image/${f.format}\r\nContent-Length: ${bytes.length}\r\nX-OIP-Time: ${f.time}\r\n\r\n`)
         res.write(bytes)
         res.write('\r\n')
@@ -526,7 +529,6 @@ function startLiveLink(host, { port = DEFAULT_PORT, token, accepts = (t) => same
       if (opts.error) return send(res, 400, { error: opts.error })
       if (cam[2] === 'feed') {
         if (host.feeds.size >= MAX_FEEDS) return send(res, 503, { error: `at most ${MAX_FEEDS} camera feeds are open at once` })
-        res.writeHead(200, { ...BASE, 'Content-Type': `multipart/x-mixed-replace; boundary=${BOUNDARY}` })
         req.socket.setNoDelay(true)
         return host.feed(res, camera, opts, who)
       }

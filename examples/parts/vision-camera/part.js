@@ -33,7 +33,7 @@ definePart({
   params: {
     mountHeight: { type: 'number', default: HEIGHT, min: 0.5, max: 6, step: 0.05, label: 'Height (m)', desc: 'How high the lens is above the floor.' },
     reach: { type: 'number', default: REACH, min: 0.2, max: 2, step: 0.05, label: 'Reach (m)', desc: 'How far the arm holds the camera out from the mast. Rotate the part to aim the arm over the line.' },
-    tiltDeg: { type: 'number', default: 0, min: -60, max: 60, step: 1, label: 'Tilt (°)', desc: 'The camera looks straight down at 0. A positive tilt turns the view away from the mast.' },
+    tiltDeg: { type: 'number', default: 0, min: -60, max: 60, step: 1, label: 'Tilt (°)', desc: 'The camera looks straight down at 0. A positive tilt turns the view toward the mast.' },
     fovDeg: { type: 'number', default: 60, min: 5, max: 120, step: 1, label: 'Field of view (°)', group: 'Camera', desc: 'The vertical field of view.' },
     resX: { type: 'number', default: 640, min: 16, max: 4096, step: 1, label: 'Width (px)', group: 'Camera', desc: 'The width of each picture, in pixels.' },
     resY: { type: 'number', default: 480, min: 16, max: 4096, step: 1, label: 'Height (px)', group: 'Camera', desc: 'The height of each picture, in pixels.' },
@@ -71,7 +71,18 @@ definePart({
       ],
       joints: [{ name: 'tilt', link: 'gimbal', type: 'revolute', axis: [1, 0, 0], min: r8(-60 * DEG), max: r8(60 * DEG), rest: { param: 'tiltDeg', scale: r8(DEG) } }],
       // the stand's origin is the mast, and the arm reaches out along +Z
-      bounds: { length: BASE[0], width: r8(BASE[2] / 2 + REACH + BODY[2] / 2), centerZ: r8((REACH + BODY[2] / 2 - BASE[2] / 2) / 2), top: r8(HEIGHT + ARM_Y + ARM / 2) },
+      // the box follows the height and the reach, as the links do
+      bounds: {
+        length: BASE[0],
+        width: r8(BASE[2] / 2 + REACH + BODY[2] / 2),
+        centerZ: r8((REACH + BODY[2] / 2 - BASE[2] / 2) / 2),
+        top: r8(HEIGHT + ARM_Y + ARM / 2),
+        params: [
+          { field: 'width', param: 'reach', add: r8(BASE[2] / 2 + BODY[2] / 2) },
+          { field: 'centerZ', param: 'reach', scale: 0.5, add: r8((BODY[2] / 2 - BASE[2] / 2) / 2) },
+          { field: 'top', param: 'mountHeight', add: r8(ARM_Y + ARM / 2) },
+        ],
+      },
     }
   },
   // the tilt is held where the param sets it: the host mirrors it at rest (the joint's `rest`), the run from here
