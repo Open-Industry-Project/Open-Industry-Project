@@ -384,6 +384,10 @@
           "description": "This link grips: its pickup volume, where cargo is taken when the behavior closes it (`ctx.setGrip` /\n`ctx.grips`). Any link can be commanded to grip; this block sizes what it takes ({@link RigGrip}). Omit it and\nthe link picks within the host's 0.2 m default reach. Package format 3 spelled these `grabZone`,\n`grabRadius` and `grabParams` on the link.",
           "$ref": "#/$defs/RigGrip"
         },
+        "magazine": {
+          "description": "This link is a magazine: its copies store cargo and let it out one at a time ({@link RigMagazine}).",
+          "$ref": "#/$defs/RigMagazine"
+        },
         "collision": {
           "description": "Is this link solid, and as what? Omitted = the shape's own default: a `box` / `cylinder` collides as itself,\nand a `mesh` (a model), `cone`, `frame`, `label` or `leg` does not.\n- `'none'`: render it but build no body. For cosmetic geometry that must not touch cargo: a roller\n  conveyor's rollers (the separate `conveys` deck is the real surface), a railing's decorative rails.\n- `{ box: [x, y, z] }` (a `mesh` or `frame` link): collide as a box of that full size, **centred on the link\n  origin** (not on the model's bounds). For an off-centre model, use a hidden `box` link at the right offset.\n  On a `frame` it is a solid that draws nothing of its own, so the meshes `geometry()` attaches to the link\n  (`MeshPart.link`) are its look. A `hidden` box link can't do that: hiding a link hides what is attached to it.\nA drawn submesh says the same thing with `collision: 'box' | 'hull'` (partApi `MeshPart`).",
           "anyOf": [
@@ -436,7 +440,7 @@
           "type": "boolean"
         },
         "array": {
-          "description": "array-links: repeat this link into N static instances, a count-driven sub-part array (a\nbelt's legs, a roller bed's rollers, a fence's posts, a rack's shelves). Three forms:\n - `distribute`: spread instances evenly along `axis`, centred on the link offset, across the span the\n   `spanParam` gives (count = ceil(span/maxSpacing)+1 - e.g. fence posts auto-spaced as the length grows).\n   `spanAdd` (metres) lengthens that span past the param (a railing whose posts stand just outside the deck\n   runs `2 × that offset` further, so each end post stands on the true corner).\n   Set `worldPhase` (axis 0 only) to lock copies to the world pitch grid instead (`maxSpacing` becomes the\n   exact pitch), so collinear beds (butted roller conveyors) share grid lines without the snap having to\n   pass anything between them. Falls back to the centred spread when the host has no placement to lock to.\n - `count` + `step`: place `params[count]` instances `step` apart (optionally `centered`) - e.g. rack\n   shelves stacked by a numShelves param. `stepParams` (same shape as sizeParams) makes a `step` axis track\n   an instance param (the chain transfer's lane spacing following `distance`), the static `step` the fallback.\n - `grid`: a 2-D X×Z lattice with param-driven span + pitch (the EOAT suction-cup bed).\n   Per axis: usable = max(params[sizeParam] − 2·params[marginParam], 0),\n   count = floor(usable/params[pitchParam]) + 1 (clamped 1..64), instances\n   spread edge-to-edge across ±usable/2 (actual spacing = usable/(count−1) ≈ pitch). Uniquely usable on a\n   `mesh` link (the cup GLB node cloned per cell).\n - `pitch`: as many instances as fit a span at a fixed pitch, count = round(span / pitch) (at least 1, at most\n   1024), laid `pitch` apart along `axis` and centred on the link offset. span = `params[spanParam] × spanScale +\n   spanAdd`, plus `params[param] × scale` for each of `spanTerms`: a loop of two straights and two half turns\n   is `spanParam: 'length', spanScale: 2, spanTerms: [{ param: 'radius', scale: 2π }]`. A span param whose range\n   reaches past 1024 copies is an authoring problem, and a part that hits the limit says so on the part.\n   The form for carriers on a loop: a sorter's slats at a 76 mm pitch, round a chain whose length follows the\n   section's length (`spanScale: 2` for the top and return runs, `spanAdd` for the turns).\nTo switch the whole array off with a param, give the link a {@link showParam}: false ⇒ zero instances, mesh\nand collision (format 3's `enabledParam` inside the array).\nEach instance is a copy of the shape (sizeParams applied uniformly). Render + sim build N meshes/bodies.\n\n`posable: true` lets the behavior move each instance on its own: `ctx.setSubPose(link, pose, i)` places\ninstance `i` where `ctx.setSubPose(link, pose)` would place the link, in its parent's frame, and\n`ctx.arrayCount(link)` says how many there are. Each instance gets a kinematic body (a static one otherwise),\nand a `geometry()` submesh attached to the link (`MeshPart.link`) is drawn once per instance and moves with it.\nAn instance not posed this tick stands at its rest place in the row, so the link's offset and the array form\nsay only how the row stands at rest. For a carrier's look, make the link a `frame` with a `collision` box and\nattach the look from `geometry()`. With `conveys`, each copy is also a deck of its own, run by\n`ctx.setSurfaceSpeed(speed, link, i)`; with `grip`, a gripper of its own, closed by `ctx.setGrip(link, on, i)`. Not with `worldPhase` (the count would depend on where the part stands)\nor on a `mesh` link.",
+          "description": "array-links: repeat this link into N static instances, a count-driven sub-part array (a\nbelt's legs, a roller bed's rollers, a fence's posts, a rack's shelves). Three forms:\n - `distribute`: spread instances evenly along `axis`, centred on the link offset, across the span the\n   `spanParam` gives (count = ceil(span/maxSpacing)+1 - e.g. fence posts auto-spaced as the length grows).\n   `spanAdd` (metres) lengthens that span past the param (a railing whose posts stand just outside the deck\n   runs `2 × that offset` further, so each end post stands on the true corner).\n   Set `worldPhase` (axis 0 only) to lock copies to the world pitch grid instead (`maxSpacing` becomes the\n   exact pitch), so collinear beds (butted roller conveyors) share grid lines without the snap having to\n   pass anything between them. Falls back to the centred spread when the host has no placement to lock to.\n - `count` + `step` (or `copies` + `step`, a fixed number): place `params[count]` instances `step` apart (optionally `centered`) - e.g. rack\n   shelves stacked by a numShelves param. `stepParams` (same shape as sizeParams) makes a `step` axis track\n   an instance param (the chain transfer's lane spacing following `distance`), the static `step` the fallback.\n - `grid`: a 2-D X×Z lattice with param-driven span + pitch (the EOAT suction-cup bed).\n   Per axis: usable = max(params[sizeParam] − 2·params[marginParam], 0),\n   count = floor(usable/params[pitchParam]) + 1 (clamped 1..64), instances\n   spread edge-to-edge across ±usable/2 (actual spacing = usable/(count−1) ≈ pitch). Uniquely usable on a\n   `mesh` link (the cup GLB node cloned per cell).\n - `pitch`: as many instances as fit a span at a fixed pitch, count = round(span / pitch) (at least 1, at most\n   1024), laid `pitch` apart along `axis` and centred on the link offset. span = `params[spanParam] × spanScale +\n   spanAdd`, plus `params[param] × scale` for each of `spanTerms`: a loop of two straights and two half turns\n   is `spanParam: 'length', spanScale: 2, spanTerms: [{ param: 'radius', scale: 2π }]`. A span param whose range\n   reaches past 1024 copies is an authoring problem, and a part that hits the limit says so on the part.\n   The form for carriers on a loop: a sorter's slats at a 76 mm pitch, round a chain whose length follows the\n   section's length (`spanScale: 2` for the top and return runs, `spanAdd` for the turns).\nTo switch the whole array off with a param, give the link a {@link showParam}: false ⇒ zero instances, mesh\nand collision (format 3's `enabledParam` inside the array).\nEach instance is a copy of the shape (sizeParams applied uniformly). Render + sim build N meshes/bodies.\n\n`posable: true` lets the behavior move each instance on its own: `ctx.setSubPose(link, pose, i)` places\ninstance `i` where `ctx.setSubPose(link, pose)` would place the link, in its parent's frame, and\n`ctx.arrayCount(link)` says how many there are. Each instance gets a kinematic body (a static one otherwise),\nand a `geometry()` submesh attached to the link (`MeshPart.link`) is drawn once per instance and moves with it.\nAn instance not posed this tick stands at its rest place in the row, so the link's offset and the array form\nsay only how the row stands at rest. For a carrier's look, make the link a `frame` with a `collision` box and\nattach the look from `geometry()`. With `conveys`, each copy is also a deck of its own, run by\n`ctx.setSurfaceSpeed(speed, link, i)`; with `grip`, a gripper of its own, closed by `ctx.setGrip(link, on, i)`. Not with `worldPhase` (the count would depend on where the part stands)\nor on a `mesh` link.",
           "type": "object",
           "properties": {
             "distribute": {
@@ -522,6 +526,10 @@
             },
             "count": {
               "type": "string"
+            },
+            "copies": {
+              "description": "the `count` form with a fixed number of instances, for a row no param sets: a magazine node's capacity as\nthe node Inspector sets it. Not with `count`.",
+              "type": "number"
             },
             "step": {
               "$ref": "#/$defs/Vec3Tuple"
@@ -1209,6 +1217,63 @@
       "additionalProperties": false,
       "required": [
         "part"
+      ]
+    },
+    "RigMagazine": {
+      "description": "A magazine ({@link RigLink.magazine}): a node of a part that stores real cargo and lets it out one item at a time.\nThe host runs it, so a part needs no code to have one, and it stands under any node of the rig: under a link a\njoint moves (a shaft on a lifting unit) the stored items move with that link.\n\nThe link is a posable gripper array (`array` with `posable: true`, and a `grip` zone): one copy per position, the\nfirst at the link's own place and the rest one `array.step` apart, which is the pitch of the stack. `array.count`\n(a param each placed copy sets) or `array.copies` (a fixed number) is the capacity. Each stored item is held by its own copy, so the item that comes out is the one that went in.\nThe items a run starts with are authored: cargo parts standing in the positions, parented to the part (the\nInspector's Fill places them).\n\nA dispense takes the item in the first position `travel` metres the way `out` says and lets it go there; the\nothers then move up one position. A behavior asks for one with `ctx.dispense(link)` and reads the state with\n`ctx.magazine(link)`.",
+      "type": "object",
+      "properties": {
+        "part": {
+          "description": "the cargo package it stores, when no `partParam` picks one",
+          "type": "string"
+        },
+        "partParam": {
+          "description": "a product param of the part (a `'string'` param with `product: true`) that picks what it stores on each placed\ncopy. Its value wins over `part`.",
+          "type": "string"
+        },
+        "startsFull": {
+          "description": "A run starts with the magazine full: every position that holds no authored item gets one of the stored\nproduct, made as the run starts and gone again when it stops. So the amount is the number of positions, and\nthe scene needs no stock placed in it. Without it a run starts with the authored stock only. A placed copy may\nstart with fewer: its param {@link magazineStockKey} is how many of the positions, from the first, start with\nan item (the Inspector's Stock section sets it: Fill, Empty, or a click on a position).",
+          "type": "boolean"
+        },
+        "out": {
+          "description": "which way the first item leaves, in the link's frame. Default `'down'` (-Y).",
+          "enum": [
+            "down",
+            "xPlus",
+            "xMinus",
+            "zPlus",
+            "zMinus"
+          ]
+        },
+        "travel": {
+          "description": "how far the item is taken before it is let go, m: past the gates for a drop, clear of the stack for a side",
+          "type": "number"
+        },
+        "travelParam": {
+          "description": "a param sets `travel` instead ({@link ParamRef})",
+          "$ref": "#/$defs/ParamRef"
+        },
+        "speed": {
+          "description": "how fast an item moves out, and the others move up behind it, m/s. Default 0.3",
+          "type": "number"
+        },
+        "speedParam": {
+          "description": "a param sets `speed` instead",
+          "$ref": "#/$defs/ParamRef"
+        },
+        "outlet": {
+          "description": "a `zone` link of the part: while an item of the stored product stands in it, the next one is held back. A zone\nis counted where it stands at rest and does not move with a link. Omit for a magazine that never waits.",
+          "type": "string"
+        },
+        "intake": {
+          "description": "a `zone` link of the part where a loose item of the stored product is taken in, at the back of the queue. For a\nstack it is the whole shaft: the item falls onto the stack and is gripped where it comes to rest.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "travel"
       ]
     },
     "GridAxisSpec": {
@@ -2044,7 +2109,7 @@
       ]
     },
     "HoldsDecl": {
-      "description": "The cargo a part stores: a magazine, a buffer, a rack position. The stored items are real cargo held on the part's\ngrippers, one per position (never despawned and remade), so what a run starts with is authored like any other\ncargo: parts of `part` placed at the positions, parented to the holder. The editor's Fill / Empty place and remove\nthem; the behavior grips what it finds there when the run starts.\n\n- `part`: the package id of the cargo part a position holds (`'oip.pallet'`).\n- `positions`: gripper link names, bottom first (the order they fill in). Each must be a rig link with a\n  `grip.zone`; the item stands at the zone's centre, at the part's rest pose. A copy of a posable gripper array is\n  named `link#i` (`'pos#0'`, `'pos#1'`, ...) and stands at its rest place in the row; a copy the array's count\n  leaves out is not a position.\n- `limitParam`: a `number` param capping how many positions are in use (a magazine's capacity). Absent = all.\n- `params`: params Fill gives each item it places, from the holder's own: `{ size: 'palletSize' }` places pallets\n  of the size the magazine is set to. Item param name -> holder param name.",
+      "description": "The cargo a part stores: a magazine, a buffer, a rack position. The stored items are real cargo held on the part's\ngrippers, one per position (never despawned and remade), so what a run starts with is authored like any other\ncargo: parts of `part` placed at the positions, parented to the holder. The editor's Fill / Empty place and remove\nthem; the behavior grips what it finds there when the run starts.\n\n- `part`: the package id of the cargo part a position holds (`'oip.pallet'`).\n- `positions`: gripper link names, bottom first (the order they fill in). Each must be a rig link with a\n  `grip.zone`; the item stands at the zone's centre, at the part's rest pose. A copy of a posable gripper array is\n  named `link#i` (`'pos#0'`, `'pos#1'`, ...) and stands at its rest place in the row; a copy the array's count\n  leaves out is not a position.\n- `limitParam`: a `number` param capping how many positions are in use (a magazine's capacity). Absent = all.\n- `params`: params Fill gives each item it places, from the holder's own: `{ size: 'palletSize' }` places pallets\n  of the size the magazine is set to. Item param name -> holder param name.\n- `partParam`: a product param of this part (a `'string'` param with `product: true`) that picks what it holds,\n  so one magazine can store any cargo part in the project. Its value wins over `part`, which stays the default\n  and should be the param's default. Fill gives each item the product's settings (the param's `settings`).\n- `fit`: number params the Inspector's Fit sets from the stored product's size, so a magazine's pitch and guides\n  follow the product: `{ param: 'pitch', axis: 1 }` sets `pitch` to the product's height. Each is the product's\n  extent along `axis` (0 = x, 1 = y, 2 = z, in the product's own frame) times `scale` (default 1) plus `add`\n  (default 0), kept inside the param's min and max.",
       "type": "object",
       "properties": {
         "part": {
@@ -2065,12 +2130,48 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "partParam": {
+          "type": "string"
+        },
+        "fit": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HoldsFit"
+          }
         }
       },
       "additionalProperties": false,
       "required": [
         "part",
         "positions"
+      ]
+    },
+    "HoldsFit": {
+      "description": "One param the Inspector's Fit sets from the stored product's size ({@link HoldsDecl.fit}).",
+      "type": "object",
+      "properties": {
+        "param": {
+          "type": "string"
+        },
+        "axis": {
+          "enum": [
+            0,
+            1,
+            2
+          ]
+        },
+        "scale": {
+          "type": "number"
+        },
+        "add": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "param",
+        "axis"
       ]
     },
     "CargoDecl": {

@@ -43,11 +43,33 @@ A part is one portable, deterministic package:
   - `commsParam` (optional, and usually left out): a boolean that switches its PLC link. Without one, each tag
     field that names a tag is connected and an empty one is not, which is how the built-in parts work.
   - `snap`: how it connects to other parts.
-  - `holds`: the cargo it stores, `{ part, positions, limitParam?, params? }`: a cargo package id and its
-    gripper links bottom first. `params` hands the items some of the holder's own params
+  - `holds`: the cargo it stores, `{ part, positions, limitParam?, params?, partParam?, fit? }`: a cargo package id
+    and its gripper links bottom first. `params` hands the items some of the holder's own params
     (`{ size: 'palletSize' }`). The Inspector's Fill / Empty place real parts at those positions, parented to
     the part, and the behavior grips what it finds there when the run starts
-    ([pallet-dispenser](../examples/parts/pallet-dispenser/)).
+    ([pallet-dispenser](../examples/parts/pallet-dispenser/)). `partParam` names a product param (`product: true`)
+    that picks what it stores instead, so one magazine holds any cargo part in the project, and Fill gives each item
+    the product's settings. `fit` lists number params the Inspector's **Fit to product** sets from the stored
+    product's size, `{ param, axis, scale?, add? }` (`{ param: 'pitch', axis: 1, add: 0.003 }` is the product's
+    height plus 3 mm), and the Inspector says when they no longer match the product. A **magazine** is a rig link with
+    `magazine`: a posable gripper array (`array` with `posable: true`, a `step`, and either `count`, a param each
+    placed copy sets, or `copies`, a fixed number; and a `grip.zone`) whose copies each hold one real item, one
+    `array.step` apart. The host runs it: the first item is taken `travel` metres the way `out` says (`'down'`,
+    `'xPlus'`, `'xMinus'`, `'zPlus'`, `'zMinus'`, in the link's own frame, so a turned link dispenses its own way)
+    and let go, and the rest move up. It stands under any link, so under one a joint moves the stored items move
+    with it. `startsFull: true` has a run start with an item in every position, made as the run starts and gone
+    when it stops, so the scene needs no stock: a placed copy's param `<link>.stock` (the Inspector's Stock
+    section sets it: Fill, Empty, or a click on a position) is how many it starts with instead. Without
+    `startsFull` a run starts with the cargo parts standing in the positions, parented to the part (Fill places
+    them). `ctx.dispense(link)` asks for one item (requests are counted) and `ctx.magazine(link)` gives `count`,
+    `capacity`, `empty`, `full`, `blocked`, `busy`, `dispensed`, `front` and `going`; it is null only for a link
+    that is not a magazine. `outlet` and `intake` name zone links: an item of the product in the outlet holds the
+    next one back, and one in the intake is taken in. A zone is counted where it stands at rest and does not move
+    with a link. The Stock section shows one magazine of a part: the first that starts full, else the first. In the
+    part editor a node's Magazine section adds one, sized to its product, sets it up, and tries it (Test
+    dispense); PLC control: Dispense tag writes the behavior
+    ([stack-magazine](../examples/parts/stack-magazine/); its tags are the shared
+    [`_shared/magazine.js`](../examples/parts/_shared/magazine.js)).
 
   A part that declares none of these is not a conveyor, is always connected, connects to nothing, and
   stores nothing.

@@ -631,7 +631,7 @@ export class SimWorld implements SimCore<BoxFrame> {
       inp.conveyorSpeeds = conveyorSpeeds
       // A reactive part with nothing new to answer is not called, and its outputs stand (partSleep.ts)
       const sl = (b.sleep ??= newSleepState())
-      if (waits(sl, inp, this.wakeAllParts)) {
+      if (waits(sl, inp, this.wakeAllParts || (b.partId !== undefined && bus.wasPoked(b.partId)))) {
         // (its inputs are what it was last handed, so the read-back is as it was then)
         b.calmRev = b.feedbackRev ?? 0
         this.countWaiting(b, dt)
@@ -853,6 +853,12 @@ export class SimWorld implements SimCore<BoxFrame> {
   /** C-interaction: register a pilot-mode "use" on a custom interactive part; ctx.used() reads true next tick. */
   usePart(partId: string): void {
     this.bus.use(partId)
+  }
+
+  /** Ask the magazine link `link` of a part for one item, as its behavior would (the node Inspector's Test). */
+  dispense(partId: string, link: string): void {
+    // a part that waits for its inputs is called for it: the request is not one of them
+    for (const b of this.bus.behaviors) if (b.partId === partId && behavior.requestDispense(b.handle, link)) this.bus.poke(partId)
   }
 
   // C-convey: build a static conveyor body for each `conveys` (box) link of a rig - a powered deck whose top

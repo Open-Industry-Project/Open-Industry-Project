@@ -29,7 +29,13 @@ export interface GripAreaView {
   /** without a box: the radius of the sphere about the node's origin */
   radius?: number
   /** the part the gripper is made for, shown where it is held: its package, and its centre and turn in the node's frame */
-  held?: { packageId: string; at: readonly [number, number, number]; quat: readonly [number, number, number, number] }
+  held?: {
+    packageId: string
+    at: readonly [number, number, number]
+    quat: readonly [number, number, number, number]
+    /** a magazine node: the part is drawn again at each of these, from `at`, in the node's frame: its other positions */
+    copies?: readonly (readonly [number, number, number])[]
+  }
 }
 
 const COLOR = 0x21c7a8
@@ -58,6 +64,10 @@ function same(a: GripAreaView | null, b: GripAreaView | null): boolean {
   if (a.held && b.held) {
     for (let k = 0; k < 3; k++) if (a.held.at[k] !== b.held.at[k]) return false
     for (let k = 0; k < 4; k++) if (a.held.quat[k] !== b.held.quat[k]) return false
+    const ac = a.held.copies ?? []
+    const bc = b.held.copies ?? []
+    if (ac.length !== bc.length) return false
+    for (let i = 0; i < ac.length; i++) for (let k = 0; k < 3; k++) if (ac[i]![k] !== bc[i]![k]) return false
   }
   if (!a.box || !b.box) return true
   for (let k = 0; k < 3; k++) if (a.box.half[k] !== b.box.half[k] || a.box.offset[k] !== b.box.offset[k]) return false
@@ -79,6 +89,8 @@ export class GripAreaOverlay {
   /** the held part's visual hangs here; in the scene for the view's lifetime, drawn with it */
   readonly heldRoot = new Group()
   private heldVisual: PartVisual | null = null
+  /** the same part drawn again, one per further position of a magazine node, each under a group at its place */
+  private heldCopies: { at: Group; visual: PartVisual }[] = []
   private heldPackage: string | null = null
   /** how far the held part's visual draws above its own centre (a cargo part's placement preview), taken out here */
   private heldLift = 0
@@ -124,7 +136,35 @@ export class GripAreaOverlay {
     this.box.visible = this.edges.visible = !!a?.box
     this.sphere.visible = !!a && !a.box
     this.syncHeld(a?.held?.packageId ?? null)
+    this.syncCopies(a?.held?.copies ?? [])
     return was || this.root.visible
+  }
+
+  /** draw the held part once more per further position, or take the extra ones down */
+  private syncCopies(copies: readonly (readonly [number, number, number])[]): void {
+    const want = this.heldVisual && this.heldPackage ? copies.length : 0
+    while (this.heldCopies.length > want) {
+      const c = this.heldCopies.pop()!
+      this.heldRoot.remove(c.at)
+      c.visual.dispose()
+    }
+    while (this.heldCopies.length < want) {
+      try {
+        const part = { id: `grip-area-held-${this.heldCopies.length + 1}`, type: 'part', packageId: this.heldPackage, position: [0, 0, 0], rotationY: 0, params: {} } as unknown as PartInstance
+        const visual = createPartVisual(part)
+        visual.object.traverse((o) => void (o.raycast = () => {}))
+        const at = new Group()
+        at.add(visual.object)
+        this.heldRoot.add(at)
+        this.heldCopies.push({ at, visual })
+      } catch {
+        break
+      }
+    }
+    for (let i = 0; i < this.heldCopies.length; i++) {
+      const p = copies[i]!
+      this.heldCopies[i]!.at.position.set(p[0], p[1], p[2])
+    }
   }
 
   /** build the held part's visual for `packageId`, or take it down for none; a part that cannot be drawn shows nothing */
@@ -147,6 +187,11 @@ export class GripAreaOverlay {
   }
 
   private dropHeld(): void {
+    for (const c of this.heldCopies) {
+      this.heldRoot.remove(c.at)
+      c.visual.dispose()
+    }
+    this.heldCopies = []
     if (!this.heldVisual) return
     this.heldRoot.remove(this.heldVisual.object)
     this.heldVisual.dispose()
@@ -158,6 +203,7 @@ export class GripAreaOverlay {
     if (this.heldPackage !== packageId) return false
     this.heldPackage = null
     this.syncHeld(this.target?.held?.packageId ?? null)
+    this.syncCopies(this.target?.held?.copies ?? [])
     return true
   }
 

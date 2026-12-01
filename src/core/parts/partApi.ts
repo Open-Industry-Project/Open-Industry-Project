@@ -9,7 +9,7 @@
 // docs/custom-part-capability-surface.md. Driven by src/sim/embeddedBehavior.ts.
 
 // types only: partPackage.ts imports this file, and the SDK lifts both (scripts/build-part-sdk.mjs)
-import type { PackageManifest, PartPackageGeometry, RigGeometry, RobotController, RobotDeclaration } from './partPackage'
+import type { MagazineState, PackageManifest, PartPackageGeometry, RigGeometry, RobotController, RobotDeclaration } from './partPackage'
 
 export interface Vec3 {
   x: number
@@ -968,6 +968,25 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
    * tag). Only fires while the sim runs (the behavior isn't ticking at idle). Deterministic given the inputs.
    */
   used(): boolean
+  /**
+   * Ask a magazine link (a rig link with `magazine`) for one item: its first item is taken out the way the link
+   * says and let go, and the rest move up. A request is counted, so two calls are two items, one after the other.
+   * It waits while the magazine's outlet zone is blocked and is dropped while the magazine is empty. The host runs
+   * the magazine: the stored items are real cargo held by the link's copies, and they move with the link.
+   * ```js
+   * if (ctx.rising(p.dispenseTag)) ctx.dispense('magazine')
+   * ```
+   */
+  dispense(link: string): void
+  /**
+   * A magazine link's state as of the end of the last tick, or null when `link` is not a magazine:
+   * `count`, `capacity`, `empty`, `full`, `blocked`, `busy`, `dispensed`, `front` (where the first item stands, in
+   * the frame of the link's parent) and `going` (how far the item on its way out has come, 0..1).
+   * ```js
+   * ctx.writeNumber(p.countTag, ctx.magazine('magazine')?.count ?? 0)
+   * ```
+   */
+  magazine(link: string): MagazineState | null
   /** in `react`: call me on the next tick too; ask on every call while the part is timing or moving something */
   again(): void
   /**

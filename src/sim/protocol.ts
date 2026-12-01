@@ -77,6 +77,7 @@ export type MainToWorker =
   | { type: 'setDrivenTags'; tags: string[] }
   // C-interaction: a pilot-mode "use" on a custom interactive part; the worker pulses ctx.used() next tick.
   | { type: 'usePart'; partId: string }
+  | { type: 'dispense'; partId: string; link: string }
   // Attach a compiled-on-arrival ST program to the running world: the worker compiles the source and
   // interleaves its fixed-period scans between physics steps (PlcHost). The main thread validated the
   // same source first (it throws StError at the caller), so a worker-side compile error is a backstop.

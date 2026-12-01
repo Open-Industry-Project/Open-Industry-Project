@@ -1239,7 +1239,7 @@ export function arrayInstanceDeltas(array: NonNullable<RigLink['array']>, params
     }
     return trimEnds(out)
   }
-  const n = Math.max(1, Math.min(MAX, Math.round(num(array.count ?? '', 1))))
+  const n = Math.max(1, Math.min(MAX, Math.round(array.count === undefined && typeof array.copies === 'number' ? array.copies : num(array.count ?? '', 1))))
   // C-paramgeo: a stepParams entry replaces one static `step` axis with `params[param] × scale + add`
   // (same resolution as a link's offsetParams - sign-free), so e.g. lane spacing follows a live param.
   const step = resolvedOffset(array.step ?? [0, 0, 0], array.stepParams, params)
@@ -1259,15 +1259,39 @@ export interface PosableArraySpec {
   name: string
   array: NonNullable<RigLink['array']>
   showParam?: string
+  /** a magazine link ({@link RigLink.magazine}): its declaration, and where its first copy stands at rest */
+  magazine?: NonNullable<RigLink['magazine']>
+  offset?: Vec3Tuple
+  offsetParams?: SizeParamRef[]
+  /** a magazine link: its rest rotation, which its copies keep */
+  quat?: Quat
+  /** a magazine link: the links above it, root first, each with what places it at rest. The magazine resolves them
+   *  with the placed copy's params, for the items it makes at the start (a joint is taken at its zero) */
+  ancestors?: { offset: Vec3Tuple; offsetParams?: SizeParamRef[]; quat?: Quat }[]
 }
 
 /** The rig's posable array links (`array.posable`), as the JSON a behavior is created with, or undefined when it has
  *  none. The behavior resolves each count with its own params, the ones the sim builds the instance bodies from. */
 export function posableArraysJson(geometry: { kind: string; links?: readonly RigLink[] }): string | undefined {
   if (geometry.kind !== 'rig' || !geometry.links) return undefined
+  const byName = new Map(geometry.links.map((l) => [l.name, l]))
+  const restOf = (l: RigLink): Pick<PosableArraySpec, 'quat' | 'ancestors'> => {
+    const ancestors: NonNullable<PosableArraySpec['ancestors']> = []
+    for (let up = l.parent !== undefined ? byName.get(l.parent) : undefined, guard = 0; up && guard < 64; up = up.parent !== undefined ? byName.get(up.parent) : undefined, guard++) {
+      const q = restQuatOf(up)
+      ancestors.unshift({ offset: up.offset, ...(up.offsetParams ? { offsetParams: up.offsetParams } : {}), ...(q !== IDENTITY_QUAT ? { quat: q } : {}) })
+    }
+    const own = restQuatOf(l)
+    return { ...(own !== IDENTITY_QUAT ? { quat: own } : {}), ...(ancestors.length > 0 ? { ancestors } : {}) }
+  }
   const specs: PosableArraySpec[] = geometry.links
     .filter((l) => l.array?.posable === true)
-    .map((l) => ({ name: l.name, array: l.array!, ...(l.showParam ? { showParam: l.showParam } : {}) }))
+    .map((l) => ({
+      name: l.name,
+      array: l.array!,
+      ...(l.showParam ? { showParam: l.showParam } : {}),
+      ...(l.magazine ? { magazine: l.magazine, offset: l.offset, ...(l.offsetParams ? { offsetParams: l.offsetParams } : {}), ...restOf(l) } : {}),
+    }))
   return specs.length ? JSON.stringify(specs) : undefined
 }
 

@@ -26,6 +26,7 @@ import { canonicalAddress } from '../core/io/iecAddress'
 import { instantiatePartScript, resolvePartParams } from '../core/parts/partScript'
 import { Rng } from '../core/rng'
 import { arrayInstanceDeltas, copyGripName, jointLimits, type PosableArraySpec, type RigParams, type SubPose } from '../core/rig/rigPose'
+import { buildMagazines, type Magazine, type MagazineIo } from './magazines'
 import type { RigJoint } from '../core/parts/partPackage'
 import { createRobot, robotDeclOf, type RobotDecl } from '../core/robot/robotController'
 import { robotToolParts } from '../core/robot/robotTools'
@@ -46,6 +47,8 @@ interface Instance {
   needsInit: boolean
   /** the part asked to be called on the next step (ctx.again) */
   again: { v: boolean }
+  /** the part's magazine links (RigLink.magazine), stepped after its own step, each with the calls it commands by */
+  magazines: { mag: Magazine; io: MagazineIo }[]
   /** the part read a conveyor's speed this step: one that did not is not called for a speed changing (partSleep.ts) */
   readSpeeds: { v: boolean }
   out: {
@@ -411,6 +414,25 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     // the held loads' reach this tick, read by the robot controller's grip joint (ref-swapped each step)
     const heldWidths: { v: Record<string, number> | undefined } = { v: undefined }
     const arrayCounts = buildArrayCounts(arraysJson, params)
+    // a product param keeps its product's settings as JSON in the param its `settings` names
+    const magazineMap = buildMagazines(arraysJson, params as RigParams, (productParam) => {
+      const spec = def.params?.[productParam] as { settings?: unknown } | undefined
+      const raw = typeof spec?.settings === 'string' ? params[spec.settings] : undefined
+      const given: Record<string, number | boolean | string> = {}
+      if (typeof raw !== 'string' || !raw) return given
+      try {
+        const o: unknown = JSON.parse(raw)
+        if (o && typeof o === 'object' && !Array.isArray(o)) {
+          for (const k of Object.keys(o)) {
+            const v = (o as Record<string, unknown>)[k]
+            if (typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) given[k] = v
+          }
+        }
+      } catch {
+        // settings that do not read: the product's own defaults
+      }
+      return given
+    })
     const servoHandles: Record<string, Servo> = {}
     for (const [name, ax] of servos) servoHandles[name] = servoHandle(ax)
     Object.freeze(servoHandles)
@@ -757,6 +779,10 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
         return !readBoolTag(tagsBox.cur[key]) && readBoolTag(tagsBox.prev[key])
       },
       used: () => inUsed.used,
+      dispense: (link: string) => {
+        if (typeof link === 'string') magazineMap.get(link)?.request()
+      },
+      magazine: (link: string) => (typeof link === 'string' ? (magazineMap.get(link)?.state() ?? null) : null),
       again: () => {
         again.v = true
       },
@@ -825,7 +851,27 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     // gave (a joint, a lamp), so an author's "start pose" would silently never happen; a throw would also leave the
     // half-built instance registered. At the first step it sees the real pose, params and tags, and its commands
     // stay in that tick's output unless step() overrides them.
-    instances.set(handle, { def, ctx, out, tags: tagsBox, measuredJoints, measuredGrips, heldWidths, sensed, inUsed, inConveyorSpeeds, servos, again, readSpeeds, needsInit: typeof def.init === 'function' })
+    // each magazine commands its copies through the calls a behavior has, so it holds cargo as any gripper does
+    const magazines: Instance['magazines'] = []
+    for (const mag of magazineMap.values()) {
+      const name = mag.name
+      magazines.push({
+        mag,
+        io: {
+          held: (i) => measuredGrips[copyGripName(name, i)] === true,
+          pose: (i, position, quat) => ctx.setSubPose(name, { position: [position[0], position[1], position[2]], quat: [quat[0], quat[1], quat[2], quat[3]] }, i),
+          grip: (i, on) => ctx.setGrip(name, on, i),
+          zone: (zone, product) => ctx.zone(zone, { part: product }),
+          // the host takes a few items a tick from one part: one it does not take is asked for again
+          make: (product, productParams, position) => {
+            const before = out.spawns.length
+            ctx.spawn({ part: product, params: productParams, offset: [position[0], position[1], position[2]] })
+            return out.spawns.length > before
+          },
+        },
+      })
+    }
+    instances.set(handle, { def, ctx, out, tags: tagsBox, measuredJoints, measuredGrips, heldWidths, sensed, inUsed, inConveyorSpeeds, servos, again, magazines, readSpeeds, needsInit: typeof def.init === 'function' })
     return handle
   } catch (e) {
     fail(e instanceof Error ? e.message : String(e))
@@ -835,6 +881,17 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
 
 /** The joint/gripper names a part declared (definePart({ joints, grippers })) - for buildPackage to
  *  cross-check them against the rig geometry, making the typed-bag's "typo = error" promise true at build. */
+/** Ask the magazine link `link` of an instance for one item, as its behavior's `ctx.dispense(link)` would. */
+export function requestDispense(handle: number, link: string): boolean {
+  let asked = false
+  for (const m of instances.get(handle)?.magazines ?? []) {
+    if (m.mag.name !== link) continue
+    m.mag.request()
+    asked = true
+  }
+  return asked
+}
+
 export function declarations(handle: number): { joints: string[]; grippers: string[]; lamps: string[]; servos: string[]; interactive: boolean; hasStep: boolean; hasBoth?: boolean; hasInit: boolean; useParam?: string; snap?: SnapSpec; unit?: UnitLoadDecl; robot?: RobotDecl } {
   const inst = instances.get(handle)
   if (!inst) {
@@ -1011,6 +1068,13 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
     }
     // dt is also passed positionally for behavior code stored before format 4, whose step(ctx, dt) read it there
     ;((inst.def.react ?? inst.def.step) as (c: typeof ctx, dt: number) => void)(ctx, dt)
+    // the magazines run after the tick's commands, so a request made this tick starts this tick. One with
+    // something moving or waiting keeps a reactive part called
+    for (const m of inst.magazines) {
+      m.mag.step(m.io, dt)
+      // and one whose state is not what the part last read is read again, so the tags written from it are current
+      if (!m.mag.settled || m.mag.takeChange()) inst.again.v = true
+    }
     // the servos run after the tick's commands, so a command takes effect this tick, and each poses its joint
     for (const [name, ax] of inst.servos) {
       stepAxis(ax, dt)

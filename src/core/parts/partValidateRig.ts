@@ -79,14 +79,14 @@ function validateGridAxis(axis: unknown, at: string, add: (field: string, messag
  *  `grid`. (Switching a link off with a param is the link's `showParam`, arrayed or not.) */
 function validateArray(array: unknown, at: string, add: (field: string, message: string) => void, link: Record<string, unknown> = {}): void {
   if (array === undefined) return
-  const a = array as { distribute?: { axis?: unknown; spanParam?: unknown; spanAdd?: unknown; maxSpacing?: unknown; worldPhase?: unknown }; pitch?: { axis?: unknown; spanParam?: unknown; spanScale?: unknown; spanAdd?: unknown; spanTerms?: unknown; pitch?: unknown }; posable?: unknown; count?: unknown; step?: unknown; stepParams?: unknown; enabledParam?: unknown; omitFirstParam?: unknown; omitLastParam?: unknown; grid?: { x?: unknown; z?: unknown; enabledParam?: unknown } }
+  const a = array as { distribute?: { axis?: unknown; spanParam?: unknown; spanAdd?: unknown; maxSpacing?: unknown; worldPhase?: unknown }; pitch?: { axis?: unknown; spanParam?: unknown; spanScale?: unknown; spanAdd?: unknown; spanTerms?: unknown; pitch?: unknown }; posable?: unknown; count?: unknown; copies?: unknown; step?: unknown; stepParams?: unknown; enabledParam?: unknown; omitFirstParam?: unknown; omitLastParam?: unknown; grid?: { x?: unknown; z?: unknown; enabledParam?: unknown } }
   if (a.enabledParam !== undefined) add(`${at}.enabledParam`, 'array.enabledParam was retired (package format 4): give the link `showParam` instead (it switches the whole link, arrayed or not)')
   for (const key of ['omitFirstParam', 'omitLastParam'] as const) {
     const v = (a as Record<string, unknown>)[key]
     if (v !== undefined && (typeof v !== 'string' || v === '')) add(`${at}.${key}`, `${key} must be a non-empty boolean-param name`)
   }
   const hasDistribute = a.distribute !== undefined
-  const hasCount = a.count !== undefined
+  const hasCount = a.count !== undefined || a.copies !== undefined
   const hasGrid = a.grid !== undefined
   const hasPitch = a.pitch !== undefined
   const forms = (hasDistribute ? 1 : 0) + (hasCount ? 1 : 0) + (hasGrid ? 1 : 0) + (hasPitch ? 1 : 0)
@@ -142,7 +142,10 @@ function validateArray(array: unknown, at: string, add: (field: string, message:
     if (d.worldPhase !== undefined && typeof d.worldPhase !== 'boolean') add(`${at}.distribute.worldPhase`, 'worldPhase must be a boolean')
     else if (d.worldPhase === true && d.axis !== 0) add(`${at}.distribute.worldPhase`, 'worldPhase requires axis 0 (the flow axis)')
   } else {
-    if (typeof a.count !== 'string' || a.count === '') add(`${at}.count`, 'count must be a non-empty param name')
+    if (a.copies !== undefined) {
+      if (a.count !== undefined) add(`${at}.copies`, 'an array takes count (a param) or copies (a fixed number), not both')
+      if (typeof a.copies !== 'number' || !Number.isInteger(a.copies) || a.copies < 1 || a.copies > 1024) add(`${at}.copies`, 'copies must be a whole number from 1 to 1024')
+    } else if (typeof a.count !== 'string' || a.count === '') add(`${at}.count`, 'count must be a non-empty param name')
     if (!isVec3(a.step)) add(`${at}.step`, 'step must be 3 finite numbers')
     validateSizeParams(a.stepParams, `${at}.stepParams`, add)
   }

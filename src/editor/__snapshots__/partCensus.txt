@@ -669,6 +669,22 @@ lamps [seg1,seg2,seg3,seg4,seg5,seg6,seg7,seg8] animates=false
   link dome {shape:cone}
   link shell {body:true,hidden:true,shape:box}
 
+## oip.stack-magazine (rig)
+class {}
+footprint {cx:-0.0500,hx:0.2620,hz:0.1720,y0:-0.8000,y1:1.3740}
+plugs []
+params reserved=[] tags=[dispenseTag:in:BOOL,countTag:out:INT,emptyTag:out:BOOL,fullTag:out:BOOL,blockedTag:out:BOOL,busyTag:out:BOOL,dispensedTag:out:DINT]
+lamps [] animates=false
+  link slot {gripZone:true,shape:frame}
+  link chute {hidden:true,shape:box,zone:true}
+  link outlet {hidden:true,shape:box,zone:true}
+  link pusher {shape:frame}
+  link plate {body:true,hidden:true,shape:box}
+  drawn[0] {material:frame}
+  drawn[1] {material:guide}
+  drawn[2] {material:dark}
+  drawn[3] {material:pusher,rides:pusher}
+
 ## oip.stairs (rig)
 class {}
 footprint {cx:1.9160,hx:1.9440,hz:0.6200,y0:0,y1:3.0490}

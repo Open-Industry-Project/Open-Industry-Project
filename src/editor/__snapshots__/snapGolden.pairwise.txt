@@ -1,5 +1,5 @@
 # golden.edge-mount-rail: 168 snapped probes
-# golden.two-mount-sensor: 9776 snapped probes
+# golden.two-mount-sensor: 9960 snapped probes
 # oip.belt-conveyor: 244 snapped probes
 # oip.belt-conveyor~incline: 244 snapped probes
 # oip.blade-stop: 368 snapped probes
@@ -20,8 +20,8 @@
 # oip.laser-sensor: 944 snapped probes
 # oip.platform: 180 snapped probes
 # oip.platform~tall: 184 snapped probes
-# oip.push-button: 9773 snapped probes
-# oip.rack: 3720 snapped probes
+# oip.push-button: 9957 snapped probes
+# oip.rack: 3812 snapped probes
 # oip.roller-conveyor: 180 snapped probes
 # oip.roller-conveyor~short-narrow: 444 snapped probes
 # oip.roller-conveyor~tilt12: 180 snapped probes
@@ -82,6 +82,7 @@ golden.two-mount-sensor onto oip.spur-conveyor: 184 512eee0310c72015
 golden.two-mount-sensor onto oip.spur-conveyor~splay: 184 c55ea5629dfb7fa9
 golden.two-mount-sensor onto oip.spur-roller-conveyor: 184 0bb34477ebec857d
 golden.two-mount-sensor onto oip.stack-light: 184 7c377754e3a415ae
+golden.two-mount-sensor onto oip.stack-magazine: 184 1875f06fce07a235
 golden.two-mount-sensor onto oip.stairs: 184 e8146899e078f973
 golden.two-mount-sensor onto oip.stairs~short: 184 516010eb171ac35f
 golden.two-mount-sensor onto oip.stretch-wrapper: 184 5a725d3cd5ae120c
@@ -246,6 +247,7 @@ oip.push-button onto oip.spur-conveyor: 184 7d2f7a715b95de0f
 oip.push-button onto oip.spur-conveyor~splay: 184 9d78078aa54570dc
 oip.push-button onto oip.spur-roller-conveyor: 184 5815338229877d13
 oip.push-button onto oip.stack-light: 184 395e7e621e6215be
+oip.push-button onto oip.stack-magazine: 184 2f1cae2feacb6747
 oip.push-button onto oip.stairs: 184 cee2e0c072c4505c
 oip.push-button onto oip.stairs~short: 184 39b0aa9992eb9c16
 oip.push-button onto oip.stretch-wrapper: 184 fa33523196675a4c
@@ -299,6 +301,7 @@ oip.rack onto oip.spur-conveyor: 16 666b3bc6d234aecd
 oip.rack onto oip.spur-conveyor~splay: 16 2c4d95fbd68f7b64
 oip.rack onto oip.spur-roller-conveyor: 16 b464ef23471de34e
 oip.rack onto oip.stack-light: 92 98c59d8f3431312f
+oip.rack onto oip.stack-magazine: 92 4b77d8f8dd509dbc
 oip.rack onto oip.stairs: 80 a5a53755025fd75c
 oip.rack onto oip.stairs~short: 80 05167434df0ceb13
 oip.rack onto oip.stretch-wrapper: 80 376dea63db49a479

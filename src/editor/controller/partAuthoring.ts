@@ -13,9 +13,9 @@ import { fitRigToModel } from '../../core/parts/modelFit'
 import { meshLinkBox, parseGlb, type Box3Like } from '../../core/glbBox'
 import { canDeleteRigNode, defaultShape, rigSubtree } from '../rigTree'
 import { mergeRigPiece as mergedGeometry, releaseKeptNodes, reparentRigLink as reparentedGeometry, setRigPivot as pivotedGeometry, splitRigNode as splitGeometry } from '../rigSplit'
-import { gripConfigKey, hasGripTag, isReplaceableBehavior, jointPlcBehavior, readJointPlcConfig, type JointPlcConfig, type JointPlcMode } from '../jointPlcControl'
+import { DEFAULT_MAGAZINE_CAPACITY, gripConfigKey, hasGripTag, isReplaceableBehavior, jointPlcBehavior, jointPlcKeys, magazineConfigKey, readJointPlcConfig, type JointPlcConfig, type JointPlcMode } from '../jointPlcControl'
 import type { AuthorableShapeKind } from '../rigTree'
-import type { PartAsset, PartMaterial, PartPackage, RigGeometry, RigGrip, RigJoint, RigLink, RigServo, RigShape } from '../../core/parts/partPackage'
+import type { PartAsset, PartMaterial, PartPackage, RigGeometry, RigGrip, RigJoint, RigLink, RigMagazine, RigServo, RigShape } from '../../core/parts/partPackage'
 import { buildPackage, manifestOfPackage } from '../../sim/buildPackage'
 import type { PackageManifest } from '../../sim/buildPackage'
 import { parsePartBytes, parsePartText } from '../parts/partFile'
@@ -26,7 +26,9 @@ import type { PartDiagnostic } from '../../sim/validatePart'
 import type { SdkPart } from '../../core/types'
 import type { EditorController } from '../controller'
 import type { EditorState } from '../store/store'
-import { linkCollisionBox, resolvedGrabReach, resolvedGrabZone, resolvedGripTakes, shapeHalfExtents, type RigParams } from '../../core/rig/rigPose'
+import { arrayInstanceDeltas, linkCollisionBox, resolvedGrabReach, resolvedGrabZone, resolvedGripTakes, shapeHalfExtents, type RigParams } from '../../core/rig/rigPose'
+import { resolvePartParams } from '../../core/parts/partScript'
+import { madeStock, productSize } from '../../core/heldStock'
 
 /** what part authoring reads and drives: the store (packages, selection, undo), the view (the rig gizmo's held pose),
  *  the read-only gate, and opening a definition as its own scene */
@@ -36,7 +38,7 @@ export function editRigLink(
   ec: AuthoringDeps,
   packageId: string,
   linkName: string,
-  patch: { offset?: [number, number, number]; rotation?: [number, number, number]; shape?: RigShape; grip?: RigGrip | null },
+  patch: { offset?: [number, number, number]; rotation?: [number, number, number]; shape?: RigShape; grip?: RigGrip | null; magazine?: RigMagazine; step?: [number, number, number]; copies?: number },
 ): void {
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return
@@ -53,11 +55,16 @@ export function editRigLink(
     // the node's grip area (RigLink.grip); null takes it away
     if (patch.grip === null) delete next.grip
     else if (patch.grip) next.grip = patch.grip
+    // a magazine node's settings (RigLink.magazine), and the pitch of its positions (its array's step)
+    if (patch.magazine) next.magazine = patch.magazine
+    if (patch.step && next.array) next.array = { ...next.array, step: patch.step }
+    if (patch.copies !== undefined && next.array && next.array.count === undefined) next.array = { ...next.array, copies: patch.copies }
     return next
   })
   const edited = { ...pkg, geometry: { ...pkg.geometry, links } }
-  // a grip area taken away goes out of a panel-written script with it
-  ec.store.commitPackage('Edit node', patch.grip === null ? withJointPlcScript(edited) : edited, { coalesceKey: `rig:${packageId}:${linkName}` })
+  // a grip area taken away goes out of a panel-written script with it, and a magazine's stored product is that
+  // script's default
+  ec.store.commitPackage('Edit node', patch.grip === null || patch.magazine ? withJointPlcScript(edited) : edited, { coalesceKey: `rig:${packageId}:${linkName}` })
 }
 
 export function setRigLinkHidden(ec: AuthoringDeps, packageId: string, linkName: string, hidden: boolean): void {
@@ -183,8 +190,11 @@ export function addRigNode(ec: AuthoringDeps, packageId: string, parentLinkName:
 
 /** The grip area of the selected rig node, as the view draws it (RenderView.setGripArea): the volume the sim takes
  *  cargo from (sim/rigDriver.ts), so a box by its resolved zone, else the sphere past the node's own half extent. */
-export function selectedGripArea(s: Pick<EditorState, 'selectedRigNode' | 'scene'>): Parameters<EditorController['view']['setGripArea']>[0] {
-  const sel = s.selectedRigNode
+export function selectedGripArea(s: Pick<EditorState, 'selectedRigNode' | 'scene' | 'selectedIds' | 'running'>): Parameters<EditorController['view']['setGripArea']>[0] {
+  // a node, or one selected part whose magazine makes its own stock: the stock it starts a run with is shown on it
+  const only = s.selectedRigNode ? undefined : s.selectedIds.length === 1 ? s.scene.parts.find((p) => p.id === s.selectedIds[0]) : undefined
+  const made = only ? madeStock(only) : null
+  const sel = s.selectedRigNode ?? (only && made ? { partId: only.id, linkName: made.link } : null)
   if (!sel) return null
   const part = s.scene.parts.find((p) => p.id === sel.partId)
   if (part?.type !== 'part') return null
@@ -196,6 +206,26 @@ export function selectedGripArea(s: Pick<EditorState, 'selectedRigNode' | 'scene
   const takes = resolvedGripTakes(link)
   const held = takes && hasPackage(takes.part) ? { held: { packageId: takes.part, at: takes.at, quat: takes.quat } } : {}
   const zone = resolvedGrabZone(link, params)
+  // a magazine node: the whole stack is drawn, from its first position to its last, with one item of the stored
+  // product in the first. A position's grip area is 0.6 of an item, so the box is that much larger
+  if (zone && link.magazine && link.array) {
+    const deltas = arrayInstanceDeltas(link.array, resolvePartParams(getPackage((part as SdkPart).packageId)?.params ?? {}, params) as RigParams, undefined, link.showParam)
+    const last = deltas[deltas.length - 1] ?? [0, 0, 0]
+    const item: [number, number, number] = [zone.half[0] / 0.6, zone.half[1] / 0.6, zone.half[2] / 0.6]
+    // A node: the product the node's Magazine section names, in every position. A placed copy: the product it is
+    // set to, in the positions it starts a run with. Not during a run, where the real items are there to see
+    const picked = made && link.magazine.partParam ? params[link.magazine.partParam] : undefined
+    const product = typeof picked === 'string' && picked ? picked : link.magazine.part
+    const shown = s.running ? 0 : made ? made.amount : deltas.length
+    return {
+      ...sel,
+      box: {
+        half: [item[0] + Math.abs(last[0]) / 2, item[1] + Math.abs(last[1]) / 2, item[2] + Math.abs(last[2]) / 2],
+        offset: [zone.offset[0] + last[0] / 2, zone.offset[1] + last[1] / 2, zone.offset[2] + last[2] / 2],
+      },
+      ...(shown > 0 && hasPackage(product) ? { held: { packageId: product, at: zone.offset, quat: [0, 0, 0, 1] as const, copies: deltas.slice(1, shown) } } : {}),
+    }
+  }
   if (zone) return { ...sel, box: zone, ...held }
   const he = shapeHalfExtents(link.shape, linkCollisionBox(link))
   return { ...sel, radius: Math.max(he[0], he[1], he[2]) + resolvedGrabReach(link, params), ...held }
@@ -203,15 +233,19 @@ export function selectedGripArea(s: Pick<EditorState, 'selectedRigNode' | 'scene
 
 /** selectedGripArea, worked out again only when the selection, the scene's parts or a package has changed: the
  *  controller asks on every store change, most of which are none of those */
-export function gripAreaSelector(): (s: Pick<EditorState, 'selectedRigNode' | 'scene'>) => ReturnType<typeof selectedGripArea> {
+export function gripAreaSelector(): (s: Pick<EditorState, 'selectedRigNode' | 'scene' | 'selectedIds' | 'running'>) => ReturnType<typeof selectedGripArea> {
   let sel: EditorState['selectedRigNode'] | undefined
+  let ids: unknown
+  let running: boolean | undefined
   let parts: unknown
   let rev = -1
   let last: ReturnType<typeof selectedGripArea> = null
   return (s) => {
-    if (!s.selectedRigNode) return null
-    if (s.selectedRigNode === sel && s.scene.parts === parts && registryRevision() === rev) return last
+    if (!s.selectedRigNode && s.selectedIds.length !== 1) return null
+    if (s.selectedRigNode === sel && s.selectedIds === ids && s.running === running && s.scene.parts === parts && registryRevision() === rev) return last
     sel = s.selectedRigNode
+    ids = s.selectedIds
+    running = s.running
     parts = s.scene.parts
     rev = registryRevision()
     return (last = selectedGripArea(s))
@@ -394,6 +428,107 @@ export function setGripPlcControl(ec: AuthoringDeps, packageId: string, linkName
   return true
 }
 
+/** the size of a new magazine's item (m) when its product's size is not known */
+const NEW_ITEM = 0.1
+
+/**
+ * `pkg` with the panel's control of one magazine node turned on (with `capacity` as the default of the capacity
+ * param) or off, and its behavior written to match. On, the node's capacity and stored product are params of the
+ * part, which the written script declares, so each placed copy sets them. Off, the script no longer declares them:
+ * the node has a fixed number of positions and stores its fixed product. Null when the result is not a valid part.
+ */
+function withMagazinePlc(pkg: PartPackage, linkName: string, capacity: number | null): PartPackage | null {
+  if (pkg.geometry.kind !== 'rig') return null
+  const config = { ...readJointPlcConfig(pkg.behavior) }
+  const at = magazineConfigKey(linkName)
+  const prev = config[at]
+  if (capacity === null) delete config[at]
+  // a magazine already driven keeps its key stem, so its placed copies' values stay bound
+  else config[at] = { mode: 'magazine', capacity, ...(prev?.key ? { key: prev.key } : {}) }
+  const stem = capacity === null ? null : jointPlcKeys(config)[at]
+  const links = pkg.geometry.links.map((l) => {
+    if (l.name !== linkName || !l.magazine || !l.array) return l
+    const magazine = { ...l.magazine }
+    if (stem) magazine.partParam = stem.product
+    else delete magazine.partParam
+    // driven: the capacity is a param each placed copy sets. Not driven: a fixed number, set on the node
+    const array = { ...l.array }
+    if (stem) {
+      array.count = stem.capacity
+      delete array.copies
+    } else {
+      delete array.count
+      array.copies = prev?.mode === 'magazine' ? prev.capacity : (l.array.copies ?? DEFAULT_MAGAZINE_CAPACITY)
+    }
+    return { ...l, array, magazine }
+  })
+  const next: PartPackage = { ...pkg, geometry: { ...pkg.geometry, links } }
+  const result = validatePart(manifestOfPackage(next), jointPlcBehavior(next.name, config, next.geometry.kind === 'rig' ? next.geometry.joints : [], links))
+  return result.ok && result.package ? result.package : null
+}
+
+/**
+ * Add a magazine under `parentLinkName`: a child node that stores cargo and lets it out one item at a time
+ * (RigLink.magazine), selected so it can be placed and set up next. It stores `part` (a cargo package of the
+ * project). A node of its own, so it is placed with the node's Offset and the move gizmo, and it moves with the node
+ * it stands under. A part whose script the panel may write gets Dispense tag control at once, so the magazine works
+ * with no code; a part with a script of its own keeps it, and its node Inspector shows the lines to add.
+ */
+export function addMagazine(ec: AuthoringDeps, packageId: string, parentLinkName: string, part: string): void {
+  const pkg = getPackage(packageId)
+  if (!pkg || pkg.geometry.kind !== 'rig') return
+  const links = pkg.geometry.links
+  let name = 'magazine'
+  for (let n = 2; links.some((l) => l.name === name); n++) name = `magazine-${n}`
+  // sized to the product it stores, as Fit to product would: a pitch of its height and a little, a grip area of
+  // 0.6 of it, and a way down just clear of the stack
+  const r3 = (m: number): number => Math.round(m * 1000) / 1000
+  const size = productSize(part) ?? [NEW_ITEM, NEW_ITEM, NEW_ITEM]
+  const pitch = r3(size[1] + 0.002)
+  const node: RigLink = {
+    name,
+    parent: parentLinkName,
+    shape: defaultShape('frame'),
+    offset: [0, 0, 0],
+    grip: { zone: { size: [r3(size[0] * 0.6), r3(size[1] * 0.6), r3(size[2] * 0.6)] } },
+    array: { copies: DEFAULT_MAGAZINE_CAPACITY, step: [0, pitch, 0], posable: true },
+    magazine: { part, startsFull: true, out: 'down', travel: r3(pitch + 0.006) },
+  }
+  const added: PartPackage = { ...pkg, geometry: { ...pkg.geometry, links: [...links, node] } }
+  const driven = isReplaceableBehavior(pkg.behavior) ? withMagazinePlc(added, name, DEFAULT_MAGAZINE_CAPACITY) : null
+  ec.store.commitPackage('Add magazine', driven ?? added)
+  const focused = ec.store.getState().focusedPartId
+  if (focused) ec.store.selectRigNode(focused, name)
+}
+
+/**
+ * Set the panel's PLC control for one magazine node: Dispense tag with `capacity` as the default capacity, or none
+ * (null), by writing the behavior script. A script the panel did not write is replaced only after `confirmReplace`.
+ */
+export function setMagazinePlcControl(ec: AuthoringDeps, packageId: string, linkName: string, capacity: number | null, confirmReplace?: () => boolean): boolean {
+  const pkg = getPackage(packageId)
+  if (!pkg || pkg.geometry.kind !== 'rig') return false
+  if (!isReplaceableBehavior(pkg.behavior) && !confirmReplace?.()) return false
+  const next = withMagazinePlc(pkg, linkName, capacity)
+  if (!next) return false
+  ec.store.commitPackage('PLC control', next, { coalesceKey: `plc:${packageId}:${magazineConfigKey(linkName)}` })
+  return true
+}
+
+/** Remove a magazine node: the node itself, and the panel's control of it. */
+export function removeMagazine(ec: AuthoringDeps, packageId: string, linkName: string): void {
+  const pkg = getPackage(packageId)
+  if (!pkg || pkg.geometry.kind !== 'rig') return
+  const off = readJointPlcConfig(pkg.behavior)?.[magazineConfigKey(linkName)] ? withMagazinePlc(pkg, linkName, null) : pkg
+  const base = off ?? pkg
+  if (base.geometry.kind !== 'rig') return
+  const links = base.geometry.links.filter((l) => l.name !== linkName && l.parent !== linkName)
+  ec.store.commitPackage('Remove magazine', { ...base, geometry: { ...base.geometry, links } })
+  const focused = ec.store.getState().focusedPartId
+  const parent = pkg.geometry.links.find((l) => l.name === linkName)?.parent
+  if (focused && parent) ec.store.selectRigNode(focused, parent)
+}
+
 /**
  * Set the panel's PLC control for one joint (Two positions with its stroke time, or Spin) or turn it off (null), by
  * writing the behavior script. A script the panel did not write is replaced only after `confirmReplace`.
@@ -432,6 +567,10 @@ export function rigEdits(ec: AuthoringDeps) {
     addGripArea: (packageId: string, parentLinkName: string): void => addGripArea(ec, packageId, parentLinkName),
     setGripPlcControl: (packageId: string, linkName: string, on: boolean, confirmReplace?: () => boolean): boolean =>
       setGripPlcControl(ec, packageId, linkName, on, confirmReplace),
+    addMagazine: (packageId: string, parentLinkName: string, part: string): void => addMagazine(ec, packageId, parentLinkName, part),
+    setMagazinePlcControl: (packageId: string, linkName: string, capacity: number | null, confirmReplace?: () => boolean): boolean =>
+      setMagazinePlcControl(ec, packageId, linkName, capacity, confirmReplace),
+    removeMagazine: (packageId: string, linkName: string): void => removeMagazine(ec, packageId, linkName),
   }
 }
 

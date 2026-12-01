@@ -344,6 +344,8 @@ async function handle(msg: MainToWorker): Promise<void> {
     } else if (msg.type === 'setDrivenTags') {
       // output ownership: which global tags the attached controller drives (ctx.tagDriven)
       world?.setBehaviorDrivenTags(msg.tags)
+    } else if (msg.type === 'dispense') {
+      world?.dispense(msg.partId, msg.link)
     } else if (msg.type === 'usePart') {
       world?.usePart(msg.partId) // C-interaction: pulse the part's ctx.used() next tick
     } else if (msg.type === 'runProgram') {

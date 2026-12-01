@@ -74,6 +74,74 @@ export interface RigLamp {
     param?: string;
 }
 
+/** The way an item leaves a magazine ({@link RigMagazine.out}), in the magazine link's own frame. */
+export type MagazineOut = 'down' | 'xPlus' | 'xMinus' | 'zPlus' | 'zMinus';
+
+/**
+ * A magazine ({@link RigLink.magazine}): a node of a part that stores real cargo and lets it out one item at a time.
+ * The host runs it, so a part needs no code to have one, and it stands under any node of the rig: under a link a
+ * joint moves (a shaft on a lifting unit) the stored items move with that link.
+ *
+ * The link is a posable gripper array (`array` with `posable: true`, and a `grip` zone): one copy per position, the
+ * first at the link's own place and the rest one `array.step` apart, which is the pitch of the stack. `array.count`
+ * (a param each placed copy sets) or `array.copies` (a fixed number) is the capacity. Each stored item is held by its own copy, so the item that comes out is the one that went in.
+ * The items a run starts with are authored: cargo parts standing in the positions, parented to the part (the
+ * Inspector's Fill places them).
+ *
+ * A dispense takes the item in the first position `travel` metres the way `out` says and lets it go there; the
+ * others then move up one position. A behavior asks for one with `ctx.dispense(link)` and reads the state with
+ * `ctx.magazine(link)`.
+ */
+export interface RigMagazine {
+    /** the cargo package it stores, when no `partParam` picks one */
+    part: string;
+    /** a product param of the part (a `'string'` param with `product: true`) that picks what it stores on each placed
+     *  copy. Its value wins over `part`. */
+    partParam?: string;
+    /** A run starts with the magazine full: every position that holds no authored item gets one of the stored
+     *  product, made as the run starts and gone again when it stops. So the amount is the number of positions, and
+     *  the scene needs no stock placed in it. Without it a run starts with the authored stock only. A placed copy may
+     *  start with fewer: its param {@link magazineStockKey} is how many of the positions, from the first, start with
+     *  an item (the Inspector's Stock section sets it: Fill, Empty, or a click on a position). */
+    startsFull?: boolean;
+    /** which way the first item leaves, in the link's frame. Default `'down'` (-Y). */
+    out?: MagazineOut;
+    /** how far the item is taken before it is let go, m: past the gates for a drop, clear of the stack for a side */
+    travel: number;
+    /** a param sets `travel` instead ({@link ParamRef}) */
+    travelParam?: ParamRef;
+    /** how fast an item moves out, and the others move up behind it, m/s. Default 0.3 */
+    speed?: number;
+    /** a param sets `speed` instead */
+    speedParam?: ParamRef;
+    /** a `zone` link of the part: while an item of the stored product stands in it, the next one is held back. A zone
+     *  is counted where it stands at rest and does not move with a link. Omit for a magazine that never waits. */
+    outlet?: string;
+    /** a `zone` link of the part where a loose item of the stored product is taken in, at the back of the queue. For a
+     *  stack it is the whole shaft: the item falls onto the stack and is gripped where it comes to rest. */
+    intake?: string;
+}
+
+/** What `ctx.magazine(link)` reports ({@link RigMagazine}). */
+export interface MagazineState {
+    /** items in the magazine */
+    count: number;
+    /** positions in use */
+    capacity: number;
+    empty: boolean;
+    full: boolean;
+    /** an item of the product stands in the outlet zone, so the next one waits */
+    blocked: boolean;
+    /** a request is waiting or an item is on its way out */
+    busy: boolean;
+    /** items let out since the run started */
+    dispensed: number;
+    /** where the first item stands, in the frame of the link's parent, or null when empty */
+    front: [number, number, number] | null;
+    /** how far the item on its way out has travelled, 0..1; 0 when none is */
+    going: number;
+}
+
 /**
  * A gripper link's pickup volume ({@link RigLink.grip}): a box `zone`, or a `radius` sphere. A gripper holds every
  * cargo body inside its volume, each with its own captured offset, so the group rides rigidly in formation - a
@@ -552,6 +620,8 @@ export interface RigLink {
      *  the link picks within the host's 0.2 m default reach. Package format 3 spelled these `grabZone`,
      *  `grabRadius` and `grabParams` on the link. */
     grip?: RigGrip;
+    /** This link is a magazine: its copies store cargo and let it out one at a time ({@link RigMagazine}). */
+    magazine?: RigMagazine;
     /** Is this link solid, and as what? Omitted = the shape's own default: a `box` / `cylinder` collides as itself,
      *  and a `mesh` (a model), `cone`, `frame`, `label` or `leg` does not.
      *  - `'none'`: render it but build no body. For cosmetic geometry that must not touch cargo: a roller
@@ -613,7 +683,7 @@ export interface RigLink {
      *     Set `worldPhase` (axis 0 only) to lock copies to the world pitch grid instead (`maxSpacing` becomes the
      *     exact pitch), so collinear beds (butted roller conveyors) share grid lines without the snap having to
      *     pass anything between them. Falls back to the centred spread when the host has no placement to lock to.
-     *   - `count` + `step`: place `params[count]` instances `step` apart (optionally `centered`) - e.g. rack
+     *   - `count` + `step` (or `copies` + `step`, a fixed number): place `params[count]` instances `step` apart (optionally `centered`) - e.g. rack
      *     shelves stacked by a numShelves param. `stepParams` (same shape as sizeParams) makes a `step` axis track
      *     an instance param (the chain transfer's lane spacing following `distance`), the static `step` the fallback.
      *   - `grid`: a 2-D X×Z lattice with param-driven span + pitch (the EOAT suction-cup bed).
@@ -662,6 +732,9 @@ export interface RigLink {
         };
         posable?: boolean;
         count?: string;
+        /** the `count` form with a fixed number of instances, for a row no param sets: a magazine node's capacity as
+         *  the node Inspector sets it. Not with `count`. */
+        copies?: number;
         step?: Vec3Tuple;
         stepParams?: SizeParamRef[];
         centered?: boolean;
@@ -1186,12 +1259,29 @@ export interface PartOrigin {
  * - `limitParam`: a `number` param capping how many positions are in use (a magazine's capacity). Absent = all.
  * - `params`: params Fill gives each item it places, from the holder's own: `{ size: 'palletSize' }` places pallets
  *   of the size the magazine is set to. Item param name -> holder param name.
+ * - `partParam`: a product param of this part (a `'string'` param with `product: true`) that picks what it holds,
+ *   so one magazine can store any cargo part in the project. Its value wins over `part`, which stays the default
+ *   and should be the param's default. Fill gives each item the product's settings (the param's `settings`).
+ * - `fit`: number params the Inspector's Fit sets from the stored product's size, so a magazine's pitch and guides
+ *   follow the product: `{ param: 'pitch', axis: 1 }` sets `pitch` to the product's height. Each is the product's
+ *   extent along `axis` (0 = x, 1 = y, 2 = z, in the product's own frame) times `scale` (default 1) plus `add`
+ *   (default 0), kept inside the param's min and max.
  */
 export interface HoldsDecl {
     part: string;
     positions: string[];
     limitParam?: string;
     params?: Record<string, string>;
+    partParam?: string;
+    fit?: HoldsFit[];
+}
+
+/** One param the Inspector's Fit sets from the stored product's size ({@link HoldsDecl.fit}). */
+export interface HoldsFit {
+    param: string;
+    axis: 0 | 1 | 2;
+    scale?: number;
+    add?: number;
 }
 
 export interface PackageProblem {

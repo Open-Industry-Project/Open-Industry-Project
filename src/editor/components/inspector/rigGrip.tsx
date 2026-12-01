@@ -37,6 +37,7 @@ const M = defineMessages('inspector.rigGrip', {
   gripPlcReplace: 'This part has its own behavior script. Grip tag writes a new one in its place. Undo brings yours back. Continue?',
   gripCodeHint: 'Without PLC control, the behavior closes it with these lines. Replace true with your condition:',
   removeGrip: 'Remove grip area',
+  gripMagazine: 'This is the grip area of one position of the magazine: how close an item must stand to be held there. The magazine closes and opens its positions itself. Fit to product, in the Magazine section, sizes it.',
   takes: 'Takes',
   takesTip: 'What the gripper takes when it closes. Anything in the area is taken as it lies. One part is taken alone and held at a set place, the way jaws center what they close on.',
   takesAny: 'Anything in the area',
@@ -272,7 +273,7 @@ export function GripAreaSection({
               view?.setGripAreaShown(on)
             }}
           />
-          {(gripPlc || canGripTag(link)) && (
+          {!link.magazine && (gripPlc || canGripTag(link)) && (
             <label className="field">
               <span className="field-label" title={t(M.gripPlcTip)}>
                 {t(M.plcControl)}
@@ -285,7 +286,11 @@ export function GripAreaSection({
               </span>
             </label>
           )}
-          {gripPlc ? (
+          {link.magazine ? (
+            <p className="inspector-hint" data-testid="grip-magazine-hint">
+              {t(M.gripMagazine)}
+            </p>
+          ) : gripPlc ? (
             <p className="inspector-hint" data-testid="grip-plc-hint">
               {t(M.gripPlcHint)}
             </p>
@@ -298,11 +303,13 @@ export function GripAreaSection({
               <pre className="rig-code" data-testid="grip-code">{`grippers: [${JSON.stringify(link.name)}],\nstep(ctx) {\n  ctx.setGrip(${JSON.stringify(link.name)}, true)\n},`}</pre>
             </>
           )}
-          <div className="rig-script-actions">
-            <button type="button" className="array-add" data-testid="remove-grip" disabled={!editable} onClick={() => setGrip(null)}>
-              {t(M.removeGrip)}
-            </button>
-          </div>
+          {!link.magazine && (
+            <div className="rig-script-actions">
+              <button type="button" className="array-add" data-testid="remove-grip" disabled={!editable} onClick={() => setGrip(null)}>
+                {t(M.removeGrip)}
+              </button>
+            </div>
+          )}
         </>
       ) : (
         <>

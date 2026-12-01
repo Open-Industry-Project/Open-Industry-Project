@@ -341,7 +341,7 @@ export interface IRenderView {
       linkName: string
       box?: { half: readonly [number, number, number]; offset: readonly [number, number, number] }
       radius?: number
-      held?: { packageId: string; at: readonly [number, number, number]; quat: readonly [number, number, number, number] }
+      held?: { packageId: string; at: readonly [number, number, number]; quat: readonly [number, number, number, number]; copies?: readonly (readonly [number, number, number])[] }
     } | null,
   ): void
   /** author mode: whether grip areas are drawn at all */
