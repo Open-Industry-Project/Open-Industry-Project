@@ -30,9 +30,18 @@ describe('a camera link', () => {
 
   it('takes a param over the declared value, clamped to the limits, and whole pixels', () => {
     const c = { ...cam, fovParam: 'fov', widthParam: 'w', fpsParam: 'rate' }
-    expect(resolveCamera(c, {})).toEqual({ fovDeg: 60, width: 640, height: 480, fps: 15, near: 0.05, far: 50 })
-    expect(resolveCamera(c, { fov: 30, w: 336.4, rate: 500 })).toEqual({ fovDeg: 30, width: 336, height: 480, fps: 60, near: 0.05, far: 50 })
+    expect(resolveCamera(c, {})).toEqual({ fovDeg: 60, width: 640, height: 480, fps: 15, near: 0.05, far: 50, depth: false, noise: 0 })
+    expect(resolveCamera(c, { fov: 30, w: 336.4, rate: 500 })).toEqual({ fovDeg: 30, width: 336, height: 480, fps: 60, near: 0.05, far: 50, depth: false, noise: 0 })
     expect(resolveCamera(c, { fov: 'wide', w: Number.NaN })).toMatchObject({ fovDeg: 60, width: 640 })
+  })
+
+  it('is a depth camera, with noise, declared or from a param', () => {
+    expect(fields({ ...cam, depth: true, noise: 0.002, depthParam: 'tof', noiseParam: 'grain' }, { tof: { type: 'boolean', default: true }, grain: { type: 'number', default: 0 } })).toEqual([])
+    expect(fields({ ...cam, depth: 'yes', noise: 0.5, depthParam: '' })).toEqual(['geometry.links[0].camera.depth', 'geometry.links[0].camera.noise', 'geometry.links[0].camera.depthParam'])
+    expect(resolveCamera({ ...cam, depth: true, noise: 0.002 }, {})).toMatchObject({ depth: true, noise: 0.002 })
+    const c = { ...cam, depthParam: 'tof', noiseParam: 'grain' }
+    expect(resolveCamera(c, { tof: true, grain: 1 })).toMatchObject({ depth: true, noise: 0.1 })
+    expect(resolveCamera({ ...c, depth: true }, { tof: false, grain: 'x' })).toMatchObject({ depth: false, noise: 0 })
   })
 
   it('is named by its part and its link', () => {

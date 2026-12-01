@@ -11,6 +11,7 @@ import { setLampBankNodeFactory } from '../parts/lampBank'
 import { setAnimClockSink } from '../parts/animClock'
 import { setGizmoRingNodeFactory } from './gizmo'
 import { setFilmNodeFactory } from './filmMaterial'
+import { setDepthNodeFactory } from './cameraDepth'
 import { setWebGPUOutputDrawer } from './cameraOutput'
 import { renderQuality, rendererPref } from '../quality'
 import { immersiveVRSupported } from './xrSupport'
@@ -132,6 +133,7 @@ export async function createWebGPURenderer(): Promise<WebGPURenderer> {
     { createFilmNodeMaterial },
     { createFloorNodeMaterial },
     { createWebGPUOutputDrawer },
+    { createDepthNodeMaterial },
     // the view asks for this one itself once the scene is up (view.ts); asked here so it is not a late round trip
     _floorLampMap,
   ] = await Promise.all([
@@ -151,6 +153,7 @@ export async function createWebGPURenderer(): Promise<WebGPURenderer> {
     import('./filmNodeMaterial'),
     import('../parts/floorNodeMaterial'),
     import('./cameraOutputNode'),
+    import('./cameraDepthNode'),
     import('../floorLampMap'),
   ])
   void _floorLampMap
@@ -219,6 +222,7 @@ export async function createWebGPURenderer(): Promise<WebGPURenderer> {
     setFilmNodeFactory(createFilmNodeMaterial)
     // a camera's picture through the renderer's output step (cameraOutput.ts)
     setWebGPUOutputDrawer(createWebGPUOutputDrawer())
+    setDepthNodeFactory(createDepthNodeMaterial)
   } catch (err) {
     // a factory registration threw after device init: release the GPU device before the caller
     // falls back to WebGL, or the initialised renderer would leak. Any factories already

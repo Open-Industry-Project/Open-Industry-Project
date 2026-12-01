@@ -134,8 +134,10 @@ over MQTT, OPC UA, or this link's `POST /v1/write`.
 ### `GET /v1/cameras`
 
 `{ "cameras": [{ "id": "<part id>/<link>", "partId": "...", "link": "eye", "fovDeg": 60, "width": 640, "height": 480,
-"fps": 15, "near": 0.05, "far": 50 }] }`: every camera of the parts in the scene, at their params now. The id stays the
-same across saves. It holds a `/`, so a URL carries it encoded (`p1%2Feye`).
+"fps": 15, "near": 0.05, "far": 50, "depth": false, "noise": 0, "fx": 415.7, "fy": 415.7, "cx": 319.5, "cy": 239.5 }] }`:
+every camera of the parts in the scene, at their params now. The id stays the same across saves. It holds a `/`, so a
+URL carries it encoded (`p1%2Feye`). `fx`, `fy`, `cx` and `cy` are the pinhole intrinsics in pixels, in OpenCV's
+convention (the centre of the top-left pixel is 0, 0), with no lens distortion.
 
 ### `GET /v1/cameras/<id>/frame`
 
@@ -151,6 +153,26 @@ with `?fps=`, and never faster than 60 a second. `format` and `quality` are as f
 up misses pictures rather than holding older ones. At most 4 feeds are open at once. While one is open the simulation
 goes on when the app's window is covered or minimized, as it does for a stream. 404 when there is no such camera, and
 503 when the editor did not answer, before the first picture.
+
+### Depth cameras
+
+A camera with `depth` on (the Vision Camera's "Depth camera" switch) is a depth camera, as a stereo or time-of-flight
+one is: `frame` and `feed` send a 16-bit greyscale PNG whatever `format` asks for, each pixel the distance along the
+view axis in whole millimetres (Z, not the length of the ray), and 0 where nothing is within `far` or past 65.535 m.
+`noise` spreads each distance by that share of it (0.001 is 1 mm at 1 m), drawn afresh each picture. That is the
+format depth SDKs hand a program (a Luxonis OAK's depth output, a RealSense depth frame), so code written against
+one reads these pictures as it reads the camera's. With the intrinsics from the list it turns a picture into points:
+
+```python
+depth = cv2.imdecode(np.frombuffer(png_bytes, np.uint8), cv2.IMREAD_UNCHANGED)  # uint16, mm
+v, u = np.nonzero(depth)
+z = depth[v, u] / 1000.0
+points = np.column_stack(((u - cam["cx"]) * z / cam["fx"], (v - cam["cy"]) * z / cam["fy"], z))  # metres, camera frame
+```
+
+In a feed each part's `Content-Type` is `image/png`, so a client splits the stream on its `Content-Length`, not on JPEG
+markers. A sensor's own quirks (flying pixels at edges, multipath, the dead band before its minimum range, its
+SDK's protocol) are left to the client: the picture is what an ideal sensor sees, plus `noise`.
 
 The rate is wall-clock time. A picture shows the scene at its `X-OIP-Time`, so a program that needs a picture at known
 simulated times pauses the simulation (`POST /v1/control`) or asks for single frames.
