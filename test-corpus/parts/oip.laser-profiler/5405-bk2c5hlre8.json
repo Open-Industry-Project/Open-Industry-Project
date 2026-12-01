@@ -1,0 +1,293 @@
+{
+  "format": 6,
+  "id": "oip.laser-profiler",
+  "name": "Laser Profiler",
+  "params": {
+    "mountHeight": {
+      "type": "number",
+      "default": 1.6,
+      "min": 0.5,
+      "max": 4,
+      "step": 0.05,
+      "label": "Height (m)",
+      "desc": "How high the sensor window is above the floor."
+    },
+    "reach": {
+      "type": "number",
+      "default": 0.6,
+      "min": 0.2,
+      "max": 2,
+      "step": 0.05,
+      "label": "Reach (m)",
+      "desc": "How far the arm holds the sensor out from the mast. Set the stand beside the line with the arm across it."
+    },
+    "fanDeg": {
+      "type": "number",
+      "default": 40,
+      "min": 5,
+      "max": 120,
+      "step": 1,
+      "label": "Fan angle (°)",
+      "group": "Profile",
+      "desc": "The angle the laser line spreads over. Its width on a surface is twice the distance times the tangent of half this angle."
+    },
+    "points": {
+      "type": "number",
+      "default": 640,
+      "min": 16,
+      "max": 4096,
+      "step": 1,
+      "label": "Points",
+      "group": "Profile",
+      "desc": "The points across the line in one profile."
+    },
+    "rate": {
+      "type": "number",
+      "default": 30,
+      "min": 0.1,
+      "max": 60,
+      "step": 0.1,
+      "label": "Rate (Hz)",
+      "group": "Profile",
+      "desc": "The most profiles a second a client of the live link is sent. Nothing is measured while no client asks."
+    },
+    "noise": {
+      "type": "number",
+      "default": 0.0005,
+      "min": 0,
+      "max": 0.01,
+      "step": 0.0001,
+      "label": "Noise",
+      "group": "Profile",
+      "desc": "The spread of each distance, as a share of it: 0.0005 is half a millimetre at 1 m."
+    }
+  },
+  "behavior": "// Laser Profiler — a laser line profiler (a Gocator or a Z-Trak, say) on a floor stand, for an inspection program\n// outside the app. The `laser` link carries a `profile` (RigLink.profile): the host measures the line where the laser\n// fan meets the scene, parts and cargo alike, and serves the profiles on the live link (docs/live-link.md,\n// \"Profiles\"), where the program stacks them into a height map as cargo passes under it. What it finds (a box's\n// height and width, a missing lid, a skewed case) goes back to the PLC the usual way: MQTT, OPC UA or the live link.\n//\n// The part draws a stand: a base plate, a mast `mountHeight` tall and an arm reaching `reach` over the line, with the\n// sensor at its end looking straight down. The laser fans along the arm, so with the stand beside a conveyor and the\n// arm across it the line spans the belt. Part-local metres: +Z is the arm, y 0 the floor.\n//\n// This is the part's source. `npm run build-parts` writes behavior.ts (this script as the app ships it, with\n// `manifest` / `rig()` left out) and rig.json (the manifest, with the rig compiled from rig()).\n\nconst HEIGHT = 1.6 // default height of the sensor's window above the floor\nconst REACH = 0.6 // default arm length, mast centre to sensor\n\ndefinePart({\n  params: {\n    mountHeight: { type: 'number', default: HEIGHT, min: 0.5, max: 4, step: 0.05, label: 'Height (m)', desc: 'How high the sensor window is above the floor.' },\n    reach: { type: 'number', default: REACH, min: 0.2, max: 2, step: 0.05, label: 'Reach (m)', desc: 'How far the arm holds the sensor out from the mast. Set the stand beside the line with the arm across it.' },\n    fanDeg: { type: 'number', default: 40, min: 5, max: 120, step: 1, label: 'Fan angle (°)', group: 'Profile', desc: 'The angle the laser line spreads over. Its width on a surface is twice the distance times the tangent of half this angle.' },\n    points: { type: 'number', default: 640, min: 16, max: 4096, step: 1, label: 'Points', group: 'Profile', desc: 'The points across the line in one profile.' },\n    rate: { type: 'number', default: 30, min: 0.1, max: 60, step: 0.1, label: 'Rate (Hz)', group: 'Profile', desc: 'The most profiles a second a client of the live link is sent. Nothing is measured while no client asks.' },\n    noise: { type: 'number', default: 0.0005, min: 0, max: 0.01, step: 0.0001, label: 'Noise', group: 'Profile', desc: 'The spread of each distance, as a share of it: 0.0005 is half a millimetre at 1 m.' },\n  },\n  step() {},\n})\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "base",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.4,
+            0.02,
+            0.4
+          ]
+        },
+        "offset": [
+          0,
+          0.01,
+          0
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "mast",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.06,
+            1.725,
+            0.06
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "mountHeight",
+              "scale": 1,
+              "add": 0.125
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.8625,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 0.5,
+            "add": 0.0625
+          }
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "arm",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.05,
+            0.05,
+            0.63
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "reach",
+              "add": 0.03
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1.725,
+          0.315
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 1,
+            "add": 0.125
+          },
+          {
+            "axis": 2,
+            "param": "reach",
+            "scale": 0.5,
+            "add": 0.015
+          }
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "head",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          1.6,
+          0.6
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 1,
+            "add": 0
+          },
+          {
+            "axis": 2,
+            "param": "reach"
+          }
+        ]
+      },
+      {
+        "name": "body",
+        "parent": "head",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.06,
+            0.1,
+            0.2
+          ]
+        },
+        "offset": [
+          0,
+          0.05,
+          0
+        ],
+        "color": [
+          0.05,
+          0.22,
+          0.45
+        ]
+      },
+      {
+        "name": "mount",
+        "parent": "head",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          -1.57079633,
+          0
+        ]
+      },
+      {
+        "name": "laser",
+        "parent": "mount",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          1.57079633,
+          0,
+          0
+        ],
+        "profile": {
+          "fanDeg": 40,
+          "points": 640,
+          "rate": 30,
+          "near": 0.05,
+          "far": 4,
+          "noise": 0.0005,
+          "fanParam": "fanDeg",
+          "pointsParam": "points",
+          "rateParam": "rate",
+          "noiseParam": "noise"
+        }
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 0.4,
+      "width": 0.9,
+      "centerZ": 0.25,
+      "top": 1.75,
+      "params": [
+        {
+          "field": "width",
+          "param": "reach",
+          "add": 0.3
+        },
+        {
+          "field": "centerZ",
+          "param": "reach",
+          "scale": 0.5,
+          "add": -0.05
+        },
+        {
+          "field": "top",
+          "param": "mountHeight",
+          "add": 0.15
+        }
+      ]
+    }
+  },
+  "category": "Devices",
+  "materials": [],
+  "sdk": {
+    "level": 28,
+    "of": "v2:4218:11u9kz3k64"
+  }
+}

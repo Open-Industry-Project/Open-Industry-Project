@@ -8,6 +8,7 @@
 import { Color, HalfFloatType, NoColorSpace, PerspectiveCamera, Quaternion, Vector3, WebGLRenderer, WebGLRenderTarget, type Material, type Mesh, type Object3D, type Scene } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { cameraId, type CameraSpec } from '../../core/parts/partCamera'
+import type { ProfileSpec } from '../../core/parts/partProfile'
 import { CAMERA_MARK, type CameraMark } from '../parts/sdk/rigCameras'
 import { depthMaterial, unpackDepth, type Rows } from './cameraDepth'
 import { drawOutput } from './cameraOutput'
@@ -18,6 +19,8 @@ export interface CameraFeedInfo extends CameraSpec {
   id: string
   partId: string
   link: string
+  /** a profiler's link (RigLink.profile): what its one-pixel-high depth picture is turned into */
+  profile?: ProfileSpec
 }
 
 /** One picture, rows top to bottom, with the camera that took it: RGBA at 8 bits a channel from a colour camera, the
@@ -65,10 +68,10 @@ export class CameraFeeds {
     return this.#find().map((f) => f.info)
   }
 
-  /** A picture from camera `id`, or null when the scene has no such camera. */
-  capture(id: string): Promise<CameraFrame | null> {
+  /** A picture from camera `id`, or null when the scene has no such camera, or `want` refuses it. */
+  capture(id: string, want?: (info: CameraFeedInfo) => boolean): Promise<CameraFrame | null> {
     const pending = this.#pending.get(id)
-    if (pending) return pending
+    if (pending) return want ? pending.then((f) => (f && want(f.camera) ? f : null)) : pending
     const all = this.#find()
     // the targets of cameras gone from the scene are freed here, the one place that asks for pictures
     for (const [old, t] of this.#targets) {
@@ -78,7 +81,7 @@ export class CameraFeeds {
       this.#targets.delete(old)
     }
     const found = all.find((f) => f.info.id === id)
-    if (!found) return Promise.resolve(null)
+    if (!found || (want && !want(found.info))) return Promise.resolve(null)
     const p = this.#draw(found).finally(() => this.#pending.delete(id))
     this.#pending.set(id, p)
     return p
@@ -93,7 +96,7 @@ export class CameraFeeds {
     const out: Found[] = []
     for (const { partId, group } of this.host.cameras()) {
       const mark = group.userData[CAMERA_MARK] as CameraMark | undefined
-      if (mark) out.push({ info: { id: cameraId(partId, mark.link), partId, link: mark.link, ...mark.spec }, group })
+      if (mark) out.push({ info: { id: cameraId(partId, mark.link), partId, link: mark.link, ...mark.spec, ...(mark.profile ? { profile: mark.profile } : {}) }, group })
     }
     return out
   }

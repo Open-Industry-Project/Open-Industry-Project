@@ -1,5 +1,5 @@
 # golden.edge-mount-rail: 168 snapped probes
-# golden.two-mount-sensor: 9960 snapped probes
+# golden.two-mount-sensor: 10144 snapped probes
 # oip.belt-conveyor: 244 snapped probes
 # oip.belt-conveyor~incline: 244 snapped probes
 # oip.blade-stop: 368 snapped probes
@@ -20,8 +20,8 @@
 # oip.laser-sensor: 944 snapped probes
 # oip.platform: 180 snapped probes
 # oip.platform~tall: 184 snapped probes
-# oip.push-button: 9957 snapped probes
-# oip.rack: 3812 snapped probes
+# oip.push-button: 10141 snapped probes
+# oip.rack: 3904 snapped probes
 # oip.roller-conveyor: 180 snapped probes
 # oip.roller-conveyor~short-narrow: 444 snapped probes
 # oip.roller-conveyor~tilt12: 180 snapped probes
@@ -63,6 +63,7 @@ golden.two-mount-sensor onto oip.floor-marking~small: 184 642812392bba823b
 golden.two-mount-sensor onto oip.gantry: 184 63594c58e2b8a810
 golden.two-mount-sensor onto oip.guard-rail: 184 94b1cc40062fe96e
 golden.two-mount-sensor onto oip.guard-rail~2m: 184 f48a7e34d9c31c90
+golden.two-mount-sensor onto oip.laser-profiler: 184 d1d1dfb3a8218bfe
 golden.two-mount-sensor onto oip.laser-sensor: 184 3bddad382f06ea1b
 golden.two-mount-sensor onto oip.light-curtain: 184 75e2898284056176
 golden.two-mount-sensor onto oip.pallet-dispenser: 184 a3ab04f44fdf729e
@@ -228,6 +229,7 @@ oip.push-button onto oip.floor-marking~small: 184 dcac877dc97002b7
 oip.push-button onto oip.gantry: 184 dbb5e3eb5629a1f9
 oip.push-button onto oip.guard-rail: 184 e63ad633e565fc74
 oip.push-button onto oip.guard-rail~2m: 184 65245f6fd995c8ad
+oip.push-button onto oip.laser-profiler: 184 5eaef86c8a00b130
 oip.push-button onto oip.laser-sensor: 184 149d3a347639d23e
 oip.push-button onto oip.light-curtain: 184 c84f0b3d0d1e2459
 oip.push-button onto oip.pallet-dispenser: 184 b01d583c69065ae9
@@ -282,6 +284,7 @@ oip.rack onto oip.floor-marking~small: 80 a5c93d81f708fb95
 oip.rack onto oip.gantry: 80 6e32a1b28e3776f1
 oip.rack onto oip.guard-rail: 92 2d2a007046ed92f4
 oip.rack onto oip.guard-rail~2m: 92 7eae65ab2a600b32
+oip.rack onto oip.laser-profiler: 92 c8db7c8617e81163
 oip.rack onto oip.laser-sensor: 92 8d348a9cd3cf7d30
 oip.rack onto oip.light-curtain: 92 075b6fa6feaaf721
 oip.rack onto oip.pallet-dispenser: 80 dcce343c5e7cf90d

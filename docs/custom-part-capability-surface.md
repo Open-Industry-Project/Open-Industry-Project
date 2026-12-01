@@ -69,6 +69,8 @@ ground-truth `position` / `velocity` / `colour` / `id`, and none should be added
   needs it. A camera link (`camera`) is the narrow piece the host does provide: it renders pictures for a vision
   program outside the app (the live link's cameras), and the program's result reaches the PLC as any outside
   input does. The behavior never reads the picture, so no ground truth leaks into the control logic.
+  A profile link (`profile`) is its line-scan sibling: a laser profiler's line of distances for an inspection
+  program, served the same way.
 
 ### Effect: writes, applied by the host in a fixed phase (never arbitrary mutation)
 

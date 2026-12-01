@@ -367,6 +367,20 @@ lamps [] animates=false
   link post {shape:box}
   link wall {body:true,hidden:true,shape:box}
 
+## oip.laser-profiler (rig)
+class {}
+footprint {cz:0.2500,hx:0.2000,hz:0.4500,y0:0,y1:1.7500}
+plugs []
+params reserved=[] tags=[]
+lamps [] animates=false
+  link base {body:true,shape:box}
+  link mast {body:true,shape:box}
+  link arm {body:true,shape:box}
+  link head {shape:frame}
+  link body {body:true,shape:box}
+  link mount {shape:frame}
+  link laser {profile:true,shape:frame}
+
 ## oip.laser-sensor (rig)
 class {}
 footprint {hx:0.0578,hz:0.0737,y0:0,y1:0.1600}

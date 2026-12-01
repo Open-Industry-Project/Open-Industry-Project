@@ -197,6 +197,51 @@ for chunk in feed.iter_content(64 * 1024):
     # find the parcels in img, then write what was found to the PLC (MQTT, OPC UA or POST /v1/write)
 ```
 
+## Profiles
+
+A part's profile link (`profile` in its rig; the Laser Profiler part has one) is a laser line profiler, as a Gocator
+or a Z-Trak is: a fan of distances across the line, for an inspection program that measures what passes under it
+(heights, widths, volume, a missing lid, a skewed case). The app works a profile out only while a client asks, from
+where the link stands, against everything a picture would show: the parts and the cargo, with the editor's own drawings
+left out. A surface the laser cannot reach from there (the far side of a box, the belt in its shadow) returns nothing,
+as on a real sensor.
+
+### `GET /v1/profiles`
+
+`{ "profiles": [{ "id": "<part id>/<link>", "partId": "...", "link": "laser", "fanDeg": 40, "points": 640, "rate": 30,
+"near": 0.05, "far": 4, "noise": 0.0005 }] }`: every profiler of the parts in the scene, at their params now. The id is
+carried as a camera's is.
+
+### `GET /v1/profiles/<id>/profile`
+
+One profile, taken now: `{ "time": 12.35, "x": [...], "z": [...] }`, `points` long each. A point is in the link's
+frame, in millimetres: `x` across the fan along the link's +X, `z` out along +Z, the way the laser looks. A point with
+no return is `null` in both. `time` is the simulated seconds it shows. 404 when there is no such profiler.
+
+### `GET /v1/profiles/<id>/feed`
+
+Profiles for as long as the client keeps the request open, one JSON object a line (`application/x-ndjson`), each as
+`profile` sends it. They come at the profiler's `rate`, or slower with `?fps=`, and never faster than 60 a second.
+Feeds of profiles and of cameras count together toward the 4 open at once, and keep the window awake the same way. A
+client that does not keep up misses profiles rather than holding older ones.
+
+A real profiler is triggered by the conveyor's encoder, so its rows are evenly spaced along the belt. Here a profile is
+taken when asked, at wall-clock times: a program that builds a height map places each row by its `time` and the belt
+speed, or pauses the simulation and steps it (`POST /v1/control`) between profiles for an exact spacing.
+
+```python
+import json, requests
+
+URL, TOKEN = "http://127.0.0.1:5190", "<the token from Settings > Live link>"
+auth = {"Authorization": f"Bearer {TOKEN}"}
+prof = requests.get(f"{URL}/v1/profiles", headers=auth).json()["profiles"][0]
+feed = requests.get(f"{URL}/v1/profiles/{requests.utils.quote(prof['id'], safe='')}/feed", headers=auth, stream=True)
+rows = []
+for line in feed.iter_lines():
+    p = json.loads(line)
+    rows.append((p["time"], p["x"], p["z"]))  # stack into a height map; the highest point is the smallest z
+```
+
 ## Changing things
 
 Each of four permissions is off until the person turns it on. A paired program has its own, which it asked for when it
