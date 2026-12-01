@@ -126,13 +126,13 @@ function ride(up: boolean, clockwise = false, forceJsListener = false): Ride {
   }
 }
 
-// Measured (3 turns, 3 m rise, 0.5 m/s, a 0.3 x 0.2 x 0.3 m carton): up 32.6 s against 31.25 s at exact belt speed,
-// leaving at 2.996 m; down 32.4 s, leaving at -0.001 m; no slip back; its seat over the ramp within 11.8 mm over the
-// whole ride (the eased ends tilt it) and never more than 8.1 mm off its last half second (no snag at a joint).
-// The forked native contact listener drives an arc facet's turn but not its climb (the linear slots beside a turn
-// are not read), so there the carton climbs by the turn's pull along the ramp, cos^2 of the slope short of belt
-// speed: 3.7% slow at this 11.7 degree centreline. The JS listener adds the climb and runs at belt speed (31.27 s).
-function expectRide(r: Ride, exitRise: number, slowest = 1.06): void {
+// Measured (3 turns, 3 m rise, 0.5 m/s, a 0.3 x 0.2 x 0.3 m carton) against 31.25 s at exact belt speed: up 31.27 s,
+// down 31.33 s, clockwise 31.35 s, and 31.27 s on the JS listener. No slip back, the seat over the ramp within the
+// bounds below over the whole ride (the eased ends tilt it), and no snag at a joint. The native listener adds an arc
+// facet's linear slots (the climb) to its turn from Jolt oip.15 (patch 0009). Before it the carton climbed by the
+// turn's pull along the ramp alone, cos^2 of the slope short of belt speed: 32.4 s, 3.7% slow at this 11.7 degree
+// centreline.
+function expectRide(r: Ride, exitRise: number, slowest = 1.02): void {
   expect(r.arrive).toBeGreaterThan(r.ideal * 0.99)
   expect(r.arrive).toBeLessThan(r.ideal * slowest)
   expect(r.exitRise).toBeCloseTo(exitRise, 2)
@@ -153,7 +153,7 @@ describe('a carton on the spiral conveyor', () => {
     expectRide(ride(true, true), 3)
   })
   it('climbs at belt speed on the JS contact listener, which adds the climb', { timeout: 240000 }, () => {
-    expectRide(ride(true, false, true), 3, 1.02)
+    expectRide(ride(true, false, true), 3)
   })
 })
 
