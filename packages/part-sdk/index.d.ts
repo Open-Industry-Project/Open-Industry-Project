@@ -307,6 +307,12 @@ export interface ParamSpec {
      * be in feet per minute for the next belt dropped. Omit it and an absent key takes {@link default}.
      */
     whenAbsent?: boolean;
+    /**
+     * For a `'number'` param that replaces another: the key the part stored the value under before. A scene saved then
+     * loads that value into this param (two params may name the same old key, so one setting can split in two), and
+     * then saves it under this param's own key. The old key is not kept.
+     */
+    formerly?: string;
 }
 /**
  * The step vocabulary of a `'numberList'` param declared a {@link ParamSpec.program}: what each step can be, and what
@@ -444,6 +450,18 @@ export type ParamHandle =
     link: string;
     axis: 'x' | 'z';
     frameY?: number;
+}
+/** the spiral conveyor's handles: on the rise param a `'helix'` bed names (`conveyor.helix.heightParam`), it gives
+ *  the bed four dots, each writing a param `conveyor.helix` names. A dot over the outlet drags the rise up and down
+ *  (the turns stay, so the pitch follows); a dot on the rim at the outlet's root drags round the column to any
+ *  angle, held on a quarter turn near one while part snap is on (the rise stays); a dot on the rim at the inlet's
+ *  root swings the inlet round the same way with the outlet held (the part turns, the turns change by the opposite
+ *  amount); two dots on the inner and outer
+ *  edge half a turn before the outlet drag the inner radius and the width; a dot over each lead's tip, for the leads the
+ *  bed names, drags that lead's length. Each value is clamped to its param's min/max, and a drag is one undo step. The conveyors butted
+ *  to a moved end move with it. On any other param, or a part without a 'helix' bed, it draws nothing. */
+ | {
+    kind: 'helix';
 }
 /** the flex-conveyor path: this `numberList` param holds [x, z] control points (part-local, the last one the
  *  discharge end) of a bed built as `sections` equal sections hinged end to end, running from the part origin

@@ -1,7 +1,7 @@
 import { FLOOR_SURFACE_Y } from './types'
 import type { PartInstance } from './types'
 import type { ParamValue } from './parts/partApi'
-import { partFootprint, surfaceBelowParam, toLocalXZ, toWorldXZ } from './parts/partGeometry'
+import { bedView, partFootprint, surfaceBelowParam, toLocalXZ, toWorldXZ } from './parts/partGeometry'
 import { getPackage } from './parts/partRegistry'
 import { platformDeck } from './structureConnections'
 import { memoizeByParticipants } from './memoParts'
@@ -21,6 +21,11 @@ import { memoizeByParticipants } from './memoParts'
  *
  * Supports are platform decks only (the `deck` snap surface). The warehouse floor is the fallback only for a part
  * whose own floor plane is a deck: a conveyor stacked on a machine or rack never grows feet through it.
+ *
+ * A spiral conveyor (a 'helix' bed) is a keep-out instead: its turns fill the cylinder round its column above its
+ * inlet, so a leg of a conveyor whose bed passes over it (the belt butted to its outlet) would stand down through
+ * the turns below. The stretch over that cylinder, widened by the bed's half width so the side legs count too, gets a
+ * row raising the feet to the bed, which drops those legs; the spiral carries that end.
  *
  * Straight beds only; curved beds keep single-plane legs (arc stations need a 2D profile, deferred).
  */
@@ -85,17 +90,55 @@ function clipSegment(ax: number, az: number, bx: number, bz: number, hl: number,
   return [t0, t1]
 }
 
+/** a spiral's keep-out: the cylinder of its turns, world centre and radius, above its inlet */
+interface KeepOut {
+  id: string
+  x: number
+  z: number
+  r: number
+  inlet: number
+}
+
+function keepOutOf(p: PartInstance): KeepOut | null {
+  const v = bedView(p, 'helix')
+  if (!v) return null
+  return { id: p.id, x: p.position[0], z: p.position[2], r: v.innerRadius + v.width + KEEP_OUT_MARGIN, inlet: p.position[1] }
+}
+
+/** past a spiral's outer edge: its rails and guards */
+const KEEP_OUT_MARGIN = 0.06
+
+/** the [t0, t1] of segment A->B (t in [0, 1]) inside the circle about (cx, cz) of radius r, or null */
+function clipCircle(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, r: number): [number, number] | null {
+  const dx = bx - ax
+  const dz = bz - az
+  const fx = ax - cx
+  const fz = az - cz
+  const a = dx * dx + dz * dz
+  const b = 2 * (fx * dx + fz * dz)
+  const c = fx * fx + fz * fz - r * r
+  const disc = b * b - 4 * a * c
+  if (a < 1e-12 || disc <= 0) return null
+  const q = Math.sqrt(disc)
+  const t0 = Math.max(0, (-b - q) / (2 * a))
+  const t1 = Math.min(1, (-b + q) / (2 * a))
+  return t1 > t0 ? [t0, t1] : null
+}
+
 function computeSceneLegRestsUncached(parts: readonly PartInstance[]): Map<string, LegRestRows> {
   const out = new Map<string, LegRestRows>()
   const decks: { part: PartInstance; hl: number; hw: number; top: number }[] = []
+  const keepOuts: KeepOut[] = []
   const legged: { part: PartInstance; stand: number }[] = []
   for (const p of parts) {
     const deck = platformDeck(p)
     if (deck) { decks.push({ part: p, hl: deck.hl, hw: deck.hw, top: deck.deckTop }); continue }
+    const keepOut = keepOutOf(p)
+    if (keepOut) { keepOuts.push(keepOut); continue }
     const stand = legStandHeight(p)
     if (stand !== null) legged.push({ part: p, stand })
   }
-  if (decks.length === 0 || legged.length === 0) return out
+  if ((decks.length === 0 && keepOuts.length === 0) || legged.length === 0) return out
 
   for (const { part, stand } of legged) {
     const ownFloor = part.position[1] - stand
@@ -119,6 +162,13 @@ function computeSceneLegRestsUncached(parts: readonly PartInstance[]): Map<strin
       if (!t) continue
       if (Math.abs(d.top - ownFloor) <= OWN_FLOOR_TOLERANCE) onDeck = true
       supports.push({ s0: x0 + t[0] * (x1 - x0), s1: x0 + t[1] * (x1 - x0), top: d.top })
+    }
+    // over a spiral's turns (a bed above its inlet): feet raised to the bed, so those legs drop. A bed at the inlet's
+    // height (the infeed) stands under the turns, on the floor, and keeps its legs
+    for (const k of keepOuts) {
+      if (!(part.position[1] > k.inlet + MIN_DECK_DROP)) continue
+      const t = clipCircle(aw.x, aw.z, bw.x, bw.z, k.x, k.z, k.r + fp.hz)
+      if (t) supports.push({ s0: x0 + t[0] * (x1 - x0), s1: x0 + t[1] * (x1 - x0), top: part.position[1] })
     }
     if (supports.length === 0) continue
     // piecewise sweep: the highest covering deck is used (first hit looking down); uncovered stretches
@@ -151,7 +201,7 @@ function computeSceneLegRestsUncached(parts: readonly PartInstance[]): Map<strin
 /** Memoized on the participating parts (legged parts + platforms) like every other scene resolver
  *  (docs/seam-resolvers.md): a sync that moves neither recomputes nothing. */
 export const computeSceneLegRests = memoizeByParticipants(
-  (p) => legStandHeight(p) !== null || platformDeck(p) !== null,
+  (p) => legStandHeight(p) !== null || platformDeck(p) !== null || bedView(p, 'helix') !== null,
   computeSceneLegRestsUncached,
 )
 

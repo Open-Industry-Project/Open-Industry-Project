@@ -33,7 +33,7 @@ export function driveDeckEntries(b: BehaviorRecord, parsed: BehaviorOutput, sv: 
   if (b.conveyorEntries) {
     const ces = b.conveyorEntries
     for (let i = 0; i < ces.length; i++) {
-      const m = ces[i] as { kind: 'linear' | 'arc'; vx?: number; vy?: number; vz?: number; cx?: number; cz?: number; omega?: number; tan?: { x: number; y: number } }
+      const m = ces[i] as { kind: 'linear' | 'arc'; vx?: number; vy?: number; vz?: number; cx?: number; cz?: number; omega?: number; tan?: { x: number; y: number }; perOmega?: { x: number; z: number } }
       const deck = b.deckBodies?.[i]
       if (!parsed.arc && parsed.deckSpeed !== undefined && deck) {
         // ctx.setSurfaceSpeed: along this deck's own local +X, read off its body now (a hinged section's
@@ -45,6 +45,13 @@ export function driveDeckEntries(b: BehaviorRecord, parsed: BehaviorOutput, sv: 
         m.vx = s * (1 - 2 * (qy * qy + qz * qz))
         m.vy = s * 2 * (qx * qy + qw * qz)
         m.vz = s * 2 * (qx * qz - qw * qy)
+      } else if (parsed.arc && m.perOmega) {
+        // a straight facet of a turning part (a spiral's lead): along its own line at the turn's centreline speed
+        const k = m.perOmega
+        m.kind = 'linear'
+        m.vx = parsed.arc.omega * k.x
+        m.vy = 0
+        m.vz = parsed.arc.omega * k.z
       } else if (parsed.arc) {
         m.kind = 'arc'
         m.cx = parsed.arc.cx

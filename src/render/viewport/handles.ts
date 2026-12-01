@@ -34,7 +34,8 @@ import {
 import type { CurvedGizmo } from '../../core/parts/partGeometry'
 import { guardHeightOf } from '../../core/guards/guardHeight'
 import type { BeltGuardOpeningSpec, BeltSegmentSpec, PartInstance } from '../../core/types'
-import type { BoxResizeHandle, CurveResizeHandle, FlexResizeHandle, GuardOpeningHandle, ResizeHandle, ScreenProjector } from '../api'
+import type { BoxResizeHandle, CurveResizeHandle, FlexResizeHandle, GuardOpeningHandle, HelixResizeHandle, ResizeHandle, ScreenProjector } from '../api'
+import { HELIX_RISE_LIFT, helixGizmoOf, helixHandleLocal, helixHandlePlaneY, helixInletAngleAt, helixLeadLine, helixRadialValue, helixTurnsAt } from '../../core/conveyor/helixHandles'
 import { worldPerPixel } from './editorCamera'
 import { rayLineParam } from './gizmo'
 
@@ -94,7 +95,8 @@ function makeDotTexture(): DataTexture {
 export const dotTexture = makeDotTexture()
 
 // only box + curve handles are fixed; belt handles are pooled in beltCubes
-const ALL_HANDLES: readonly (BoxResizeHandle | CurveResizeHandle | FlexResizeHandle)[] = [
+type FixedHandle = BoxResizeHandle | CurveResizeHandle | FlexResizeHandle | HelixResizeHandle
+const ALL_HANDLES: readonly FixedHandle[] = [
   { axis: 'x', sign: 1 },
   { axis: 'x', sign: -1 },
   { axis: 'y', sign: 1 },
@@ -107,12 +109,21 @@ const ALL_HANDLES: readonly (BoxResizeHandle | CurveResizeHandle | FlexResizeHan
   // a flex conveyor's infeed end and path control points, up to six (mutually exclusive with all of the above)
   { flexPoint: 'infeed' },
   ...Array.from({ length: 6 }, (_, i): FlexResizeHandle => ({ flexPoint: i })),
+  // a spiral conveyor's dots (mutually exclusive with all of the above)
+  { helix: 'rise' },
+  { helix: 'turns' },
+  { helix: 'innerRadius' },
+  { helix: 'width' },
+  { helix: 'inletLead' },
+  { helix: 'outletLead' },
+  { helix: 'inletAngle' },
 ]
 
 function sameHandle(a: ResizeHandle, b: ResizeHandle): boolean {
   if ('guard' in a || 'guard' in b)
     return 'guard' in a && 'guard' in b && a.guard === b.guard && a.opening === b.opening && a.edge === b.edge
   if ('curve' in a || 'curve' in b) return 'curve' in a && 'curve' in b && a.curve === b.curve
+  if ('helix' in a || 'helix' in b) return 'helix' in a && 'helix' in b && a.helix === b.helix
   if ('flexPoint' in a || 'flexPoint' in b) return 'flexPoint' in a && 'flexPoint' in b && a.flexPoint === b.flexPoint
   if ('belt' in a || 'belt' in b) return 'belt' in a && 'belt' in b && a.belt === b.belt
   return 'axis' in a && 'axis' in b && a.axis === b.axis && a.sign === b.sign
@@ -182,7 +193,7 @@ export class ResizeHandles {
   // dir: the world line a box dot drags along (null for the arc and flex dots, which read a plane).
   // endOn: that line points at the viewer and the dot is left out (updateScale).
   private readonly cubes: {
-    handle: BoxResizeHandle | CurveResizeHandle | FlexResizeHandle
+    handle: FixedHandle
     group: Group
     sprite: Sprite
     proxy: Mesh
@@ -220,6 +231,7 @@ export class ResizeHandles {
     | { kind: 'curve'; param: 'angle' | 'width'; offset: number }
     | { kind: 'opening'; guard: GuardWall }
     | { kind: 'flex'; dx: number; dz: number }
+    | { kind: 'helix'; param: 'turns' | 'innerRadius' | 'width' | 'inletAngle'; planeY: number; offset: number; turns: number; start: PartInstance; swing: number }
     | null = null
 
   constructor() {
@@ -528,6 +540,8 @@ export class ResizeHandles {
     const curved = gizmo !== null
     // a flex conveyor gets a dot on each path control point, and none of the box handles
     const flex = flexPathOf(part)
+    // a spiral gets its rise, turns and radius dots (core helixHandles.ts), and none of the box handles
+    const spiral = helixGizmoOf(part)
     // belts own their length via the tail/segment dots, so suppress the box X handles
     // and keep only the Z (width) faces; the belt dots come from setBeltHandles below.
     // belt-like = the built-in belt or an SDK part declaring a `path` handle (docs/part-gizmos.md).
@@ -554,6 +568,22 @@ export class ResizeHandles {
         group.position.set(w.x, part.position[1], w.z)
         continue
       }
+      if ('helix' in handle) {
+        group.visible = spiral !== null && spiral.keys[handle.helix] !== undefined
+        if (!spiral || !group.visible) continue
+        any = true
+        const l = helixHandleLocal(spiral.spec, handle.helix)
+        const w = toWorldXZ(part, l.x, l.z)
+        group.position.set(w.x, part.position[1] + l.y, w.z)
+        // the rise dot drags along the vertical: left out while that points at the viewer, like a face dot
+        if (handle.helix === 'rise') cube.dir = new Vector3(0, 1, 0)
+        if (handle.helix === 'inletLead' || handle.helix === 'outletLead') {
+          const line = helixLeadLine(spiral.spec, handle.helix)
+          const d = toWorldXZ(part, line.dx, line.dz)
+          cube.dir = new Vector3(d.x - part.position[0], 0, d.z - part.position[2]).normalize()
+        }
+        continue
+      }
       if ('curve' in handle) {
         // arc handles only on curved conveyors; sit on the deck plane (local y=0)
         group.visible = curved
@@ -564,7 +594,7 @@ export class ResizeHandles {
         group.position.set(w.x, part.position[1], w.z)
         continue
       }
-      const enabled = curved || flex
+      const enabled = curved || flex || spiral
         ? false
         : belt
           ? handle.axis === 'z' && !!resize.z
@@ -665,6 +695,41 @@ export class ResizeHandles {
       if (at && dot) this.drag = { kind: 'flex', dx: dot.x - at.x, dz: dot.z - at.z }
       return
     }
+    if ('helix' in handle) {
+      const spiral = helixGizmoOf(part)
+      if (!spiral) return
+      if (handle.helix === 'rise') {
+        // the vertical through the dot, from the outlet-height origin less the lift: the line reads the rise itself
+        const l = helixHandleLocal(spiral.spec, 'rise')
+        const w = toWorldXZ(part, l.x, l.z)
+        const origin = new Vector3(w.x, part.position[1] + HELIX_RISE_LIFT, w.z)
+        const dir = new Vector3(0, 1, 0)
+        const at = ray ? rayLineParam(origin, dir, ray) : null
+        this.drag = { kind: 'line', origin, dir, offset: at !== null ? spiral.spec.height - at : 0 }
+        return
+      }
+      if (handle.helix === 'inletLead' || handle.helix === 'outletLead') {
+        // the lead's own line, from the ramp's end out through the tip: the distance along it is the lead
+        const line = helixLeadLine(spiral.spec, handle.helix)
+        const w = toWorldXZ(part, line.x, line.z)
+        const d = toWorldXZ(part, line.dx, line.dz)
+        const origin = new Vector3(w.x, part.position[1] + line.y, w.z)
+        const dir = new Vector3(d.x - part.position[0], 0, d.z - part.position[2]).normalize()
+        const at = ray ? rayLineParam(origin, dir, ray) : null
+        const now = handle.helix === 'inletLead' ? spiral.spec.leadIn : spiral.spec.leadOut
+        this.drag = { kind: 'line', origin, dir, offset: at !== null ? now - at : 0 }
+        return
+      }
+      const param = handle.helix
+      const planeY = part.position[1] + (helixHandlePlaneY(spiral.spec, param) ?? 0)
+      this.drag = { kind: 'helix', param, planeY, offset: 0, turns: spiral.spec.turns, start: part, swing: 0 }
+      if (param !== 'turns' && param !== 'inletAngle') {
+        const at = ray ? this.helixDragValue(ray) : null
+        const now = param === 'innerRadius' ? spiral.spec.innerRadius : spiral.spec.width
+        if (at !== null) this.drag.offset = now - at
+      }
+      return
+    }
     if ('curve' in handle) {
       // arc handles read straight off the deck plane in dragExtent - no line to cache
       this.drag = { kind: 'curve', param: handle.curve, offset: 0 }
@@ -755,6 +820,12 @@ export class ResizeHandles {
       return at === null ? null : at + this.drag.offset
     }
     if (this.drag.kind === 'flex') return null
+    if (this.drag.kind === 'helix') {
+      const value = this.helixDragValue(ray)
+      if (value === null) return null
+      if (this.drag.param === 'turns') this.drag.turns = value
+      return value + this.drag.offset
+    }
     const value = this.curveDragValue(ray, this.drag.param)
     return value === null ? null : value + this.drag.offset
   }
@@ -785,6 +856,31 @@ export class ResizeHandles {
     const l = toLocalXZ(part, wx, wz)
     // convention-aware inverse (built-in +Z→+X sweep vs SDK +X→−Z), shared with the handle placement
     return curvedHandleValue(gizmo, param, l.x, l.z)
+  }
+
+  /** a spiral's turns or radius dot: the value read where the pointer ray meets the dot's horizontal plane */
+  private helixDragValue(ray: Ray): number | null {
+    const part = this.part
+    const drag = this.drag
+    if (!part || !drag || drag.kind !== 'helix') return null
+    const spiral = helixGizmoOf(part)
+    if (!spiral || Math.abs(ray.direction.y) < 1e-6) return null
+    const t = (drag.planeY - ray.origin.y) / ray.direction.y
+    if (t < 0) return null
+    const wx = ray.origin.x + ray.direction.x * t
+    const wz = ray.origin.z + ray.direction.z * t
+    if (drag.param === 'inletAngle') {
+      // read against the part as the drag found it, which the swing turns under the pointer; counted on past a turn
+      const start = helixGizmoOf(drag.start)
+      if (!start) return null
+      const l0 = toLocalXZ(drag.start, wx, wz)
+      let d = helixInletAngleAt(start.spec, l0.x, l0.z) - drag.swing
+      d -= 2 * Math.PI * Math.round(d / (2 * Math.PI))
+      drag.swing += d
+      return drag.swing
+    }
+    const l = toLocalXZ(part, wx, wz)
+    return drag.param === 'turns' ? helixTurnsAt(spiral.spec, l.x, l.z, drag.turns) : helixRadialValue(spiral.spec, drag.param, l.x, l.z)
   }
 
   endDrag(): void {

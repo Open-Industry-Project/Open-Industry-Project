@@ -14,6 +14,7 @@ import type { LinkFieldOwnership, RigParams } from '../../core/rig/rigPose'
 import { resolvePartParams } from '../../core/parts/partScript'
 import type { ParamValue } from '../../core/parts/partApi'
 import { rigInclineRad } from '../../core/parts/partGeometry'
+import { carryButtedConveyors, helixGizmoOf, helixInletSwing, helixSnapTurns } from '../../core/conveyor/helixHandles'
 import type { PartPackage, RigLink } from '../../core/parts/partPackage'
 import {
   bedView,
@@ -77,7 +78,7 @@ export type Drag =
   // parent group's inverse world matrix, captured at start, to map the world-space drag delta to local.
   | { kind: 'rigNode'; pointerId: number; packageId: string; linkName: string; handle: GizmoHandle; startOffset: [number, number, number]; parentInv: number[]; startQuat: [number, number, number, number]; parentQuat: [number, number, number, number]; startPkg: PartPackage; moved: boolean; lockMove: [boolean, boolean, boolean]; lockRotate: boolean }
   | { kind: 'rotate'; pointerId: number; start: SceneJSON; ids: string[]; cx: number; cy: number; cz: number; moved: boolean; dup?: DupContext }
-  | { kind: 'resize'; pointerId: number; start: SceneJSON; id: string; handle: ResizeHandle; moved: boolean }
+  | { kind: 'resize'; pointerId: number; start: SceneJSON; id: string; handle: ResizeHandle; moved: boolean; carried?: string[] }
   // Side-guard opening edit (Side Guards mode): drag an opening edge, or create one by
   // dragging a guard end inward. `start` is the pre-drag scene (undo target). `create`
   // synthesizes the opening at index `opening` (= original count) before resizing `edge`.
@@ -284,6 +285,8 @@ export function beginResizeDrag(ec: EditorController, e: PointerEvent, handle: R
     if (!flex || (handle.flexPoint === 'infeed' ? flex.points.length === 0 : !flex.points[handle.flexPoint])) return
   } else if ('curve' in handle) {
     if (!curvedGizmoOf(part)) return
+  } else if ('helix' in handle) {
+    if (!helixGizmoOf(part)) return
   } else if ('belt' in handle) {
     if (!isBeltLike(part)) return // built-in belt OR a belt-like SDK part (docs/part-gizmos.md)
   } else {
@@ -944,6 +947,37 @@ export function moveResize(ec: EditorController, drag: Drag & { kind: 'resize' }
   if (extent === null) return
   const part = drag.start.parts.find((p) => p.id === drag.id)
   if (!part) return
+  // a spiral: the dot writes its own param (clamped to the param's range; turns already in quarter steps), the axis
+  // holds, and the conveyors butted to an end it moved go with that end (core carryButtedConveyors)
+  if ('helix' in drag.handle) {
+    const spiral = helixGizmoOf(part)
+    if (!spiral) return
+    const key = spiral.keys[drag.handle.helix]
+    if (key === undefined) return
+    const range = partNumberRange(part, key)
+    if (drag.handle.helix === 'inletAngle') {
+      // the inlet swings round the column with the outlet held: the part turns and the ramp gives up as much turn
+      const r = helixInletSwing(spiral.spec, part.rotationY, extent, range?.min ?? 0.25, range?.max ?? 12, ec.store.getState().liveSnap)
+      if (r.yaw !== part.rotationY) drag.moved = true
+      const swung = { ...part, rotationY: r.yaw, params: { ...part.params, [key]: r.turns } } as unknown as PartInstance
+      const carriedBy = new Map(carryButtedConveyors(drag.start.parts, part, swung).map((p) => [p.id, p]))
+      drag.carried = [...carriedBy.keys()]
+      ec.store.setTransient({ ...drag.start, parts: drag.start.parts.map((p) => (p.id === drag.id ? swung : (carriedBy.get(p.id) ?? p))) })
+      return
+    }
+    // a turns drag holds on a quarter turn near one while part snap is on (N)
+    const read = drag.handle.helix === 'turns' && ec.store.getState().liveSnap ? helixSnapTurns(extent) : extent
+    const value = range ? clamp(read, range.min, range.max) : read
+    if ((part.params as unknown as Record<string, number>)[key] !== value) drag.moved = true
+    const next = { ...part, params: { ...part.params, [key]: value } } as unknown as PartInstance
+    const carried = new Map(carryButtedConveyors(drag.start.parts, part, next).map((p) => [p.id, p]))
+    drag.carried = [...carried.keys()]
+    ec.store.setTransient({
+      ...drag.start,
+      parts: drag.start.parts.map((p) => (p.id === drag.id ? next : (carried.get(p.id) ?? p))),
+    })
+    return
+  }
   // curved conveyors: the arc gizmo drags the sweep / width param about the fixed arc-center origin, so only
   // the param changes (position holds). The param keys come from the unified gizmo (built-in fixed names or an
   // SDK curved bed's `arc`-handle-named params); clamping is package-driven via partNumberRange, so it works

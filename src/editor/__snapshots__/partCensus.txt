@@ -610,6 +610,18 @@ lamps [vacuumLamp] animates=true
   drawn[5] {lamp:vacuumLamp,material:eoatLens,rides:eoat}
   drawn[6] {instances:25.0000,material:eoatCup,rides:eoat}
 
+## oip.spiral-conveyor (function)
+class {conveyor:true,tailOrigin:false}
+footprint {hx:1.1987,hz:1.1987,y0:-0.4000,y1:3.2000}
+plugs []
+params reserved=[speed] tags=[speedTag:in:REAL,speedFpmTag:in:REAL,runTag:in:BOOL,runningTag:out:BOOL,velocityTag:out:REAL,pulseTag:out:BOOL,encoderTag:out:REAL]
+lamps [] animates=false
+  drawn[0] {look:belt}
+  drawn[1] {look:mesh}
+  drawn[2] {look:frame}
+  drawn[3] {look:guard}
+  drawn[4] {look:leg}
+
 ## oip.spur-conveyor (function)
 class {conveyor:true,spur:true,straight:{length:2.0000,width:1.5240},tailOrigin:false}
 footprint {cx:0.2200,hx:1.2200,hz:0.7620,y0:-0.4000,y1:0.0500}

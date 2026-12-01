@@ -248,6 +248,7 @@ export function createConveyorContactListener(
       } else {
         wy += s * e.omega
         vx += s * e.omega * (c1z - e.cz)
+        vy += s * e.omega * (e.rise ?? 0)
         vz -= s * e.omega * (c1x - e.cx)
       }
     }
@@ -335,6 +336,8 @@ export function syncFacet(t: Float64Array, e: ConveyorEntry, slot: number): void
     t[o + 3] = e.vz
   } else {
     t[o] = 2
+    // the native listener reads only an arc facet's turn, not a spiral's climb (e.rise): there a carton climbs by
+    // the turn's pull along the ramp, cos^2 of the slope short of belt speed (spiralRide.test.ts)
     t[o + 4] = e.omega
     t[o + 5] = e.cx
     t[o + 6] = e.cz

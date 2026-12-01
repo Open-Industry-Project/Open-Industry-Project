@@ -122,7 +122,9 @@ divide by the slope on the way out, since an inclined rig's guard spans run alon
 - **Spur roller incline.** A spur is a horizontal junction element: its splayed end faces exist to merge or
   divert lanes in the plane. A junction that also changes elevation is an unlikely combination, and elevation
   changes belong on straight runs.
-- **Curved roller incline.** A tilted arc is a helical sweep, a separate and much harder geometry/physics job.
+- **Curved roller incline.** A tilted arc is a helical sweep. A conveyor that turns while it climbs is the `'helix'`
+  bed instead (the spiral conveyor, [part-authoring-guide.md](part-authoring-guide.md) `conveyor.helix`), a belt bed
+  wound round a vertical axis with its own collider and snap ends.
 
 ## Yaw-only gizmo for conveyors
 

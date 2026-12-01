@@ -918,6 +918,8 @@ export type CargoMarkValue = number | boolean | string;
  *   - `'path'`: a tail-origin bent belt, its segments edited by a `path` handle. The belt conveyor.
  *   - `'arc'`: a curve, swept by an `arc` handle. The curved conveyors.
  *   - `'turntable'`: a deck turning on a revolute joint whose link is a cylinder (its rim is where neighbours butt).
+ *   - `'helix'`: a ramp wound round a vertical axis through the origin, its params named by `helix`. Its ends sit
+ *     at different heights, and it joins end to end only. The spiral conveyor.
  *   Omit `bed` for a part that conveys but is not a conveyor to its neighbours (a powered deck inside a machine).
  * - `surface`: what cargo rides on, which sets its grip: `'belt'` when cargo rests on a surface that moves with it (a
  *   belt, slats, a mat-top chain), `'roller'` when it rides over rollers or wheels that turn under it (also the
@@ -936,16 +938,36 @@ export type CargoMarkValue = number | boolean | string;
  *   along the centreline. Half the roller pitch keeps every tube inside the bed and makes the spacing across a joint
  *   one pitch: a straight roller bed butted to the curve takes its pitch grid from that axle, one pitch on from it.
  *   Absent or 0: the end axle is on the end face itself, where the straight bed leaves the joint line to it.
+ * - `helix`: a `'helix'` bed's params: `innerRadiusParam` (the inner edge's radius from the axis), `widthParam`,
+ *   `turnsParam` and `heightParam` (the rise from the inlet surface to the outlet surface), all `number`s, and the
+ *   optional `inletLeadParam` / `outletLeadParam` (`number`s: the flat straight lead at that end, m) and `clockwiseParam` (a `boolean`: true
+ *   winds clockwise seen from above). The ramp starts at (innerRadius + width / 2, 0, 0) and flows toward -Z, so it
+ *   winds counter-clockwise unless told otherwise. Its slope eases in from flat over the first 45 degrees and out
+ *   over the last. The bed turns while it climbs, so cargo turns with it: the behavior drives it with
+ *   `setArcSurfaceVelocity` about the part origin, omega = speed / hypot(centre radius, height / (turns x 2 pi -
+ *   pi / 4)), negated when clockwise. The host adds the climb.
  *
  * The handles are only the viewport's drag affordances; they don't decide what a part is.
  */
 export interface ConveyorDecl {
-    bed?: 'straight' | 'spur' | 'path' | 'arc' | 'turntable';
+    bed?: 'straight' | 'spur' | 'path' | 'arc' | 'turntable' | 'helix';
     surface: 'belt' | 'roller';
     speedParam?: string;
     reverseParam?: string;
     frictionParam?: string;
     endRollerInset?: number;
+    helix?: HelixDecl;
+}
+
+/** The params a `'helix'` bed reads its shape from (see {@link ConveyorDecl}). */
+export interface HelixDecl {
+    innerRadiusParam: string;
+    widthParam: string;
+    turnsParam: string;
+    heightParam: string;
+    inletLeadParam?: string;
+    outletLeadParam?: string;
+    clockwiseParam?: string;
 }
 
 export interface PartPackage {

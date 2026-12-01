@@ -118,6 +118,13 @@ function validateDoorKeys(v: unknown): string[] {
   return [...seen]
 }
 
+/** a saved part's value for `spec`: its own key, else the key it was saved under before it was renamed (`formerly`) */
+function savedValue(spec: ParamSpec, saved: Record<string, unknown>): unknown {
+  const own = saved[spec.key]
+  if (own !== undefined || spec.kind !== 'number' || spec.formerly === undefined) return own
+  return saved[spec.formerly]
+}
+
 function validateParam(spec: ParamSpec, v: unknown): ParamValue {
   switch (spec.kind) {
     case 'number': {
@@ -379,7 +386,7 @@ export function normalizePart(part: PartInstance): PartInstance {
     specs = pkg ? packageParamSpecs(pkg) : []
   }
   const params: Record<string, ParamValue> = {}
-  for (const spec of specs) params[spec.key] = validateParam(spec, src[spec.key])
+  for (const spec of specs) params[spec.key] = validateParam(spec, savedValue(spec, src))
   // openDoors rides alongside the spec params (see validateScene)
   const openDoors = validateDoorKeys(src.openDoors)
   if (openDoors.length > 0) params.openDoors = openDoors
@@ -574,8 +581,8 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
     const params: Record<string, ParamValue> = {}
     const who = `${at}${name !== undefined ? ` (${name})` : ''}.params`
     for (const spec of specs) {
-      params[spec.key] = validateParam(spec, rawParams[spec.key])
-      const repair = paramRepair(spec, rawParams[spec.key], params[spec.key]!)
+      params[spec.key] = validateParam(spec, savedValue(spec, rawParams))
+      const repair = paramRepair(spec, savedValue(spec, rawParams), params[spec.key]!)
       if (repair) repairs.push(`${who}.${spec.key}: ${repair}`)
     }
     // a key no spec names is dropped: most often a typo (`lenght`), which would otherwise leave the part at

@@ -172,6 +172,9 @@ export interface NumberParamSpec {
   rest?: 'surfaceBelow'
   /** a bitmask edited as one checkbox per bit (the SDK's `bits`): the bit count, or the number param holding it */
   bits?: number | string
+  /** the key a part saved before this param existed stored its value under (the SDK's `formerly`): load takes that
+   *  value when the part has none of its own */
+  formerly?: string
 }
 
 export interface BooleanParamSpec {

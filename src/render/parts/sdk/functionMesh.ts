@@ -5,6 +5,7 @@ import type { RigParams } from '../../../core/rig/rigPose'
 import { evalPartGeometry, resolvePartParams } from '../../../core/geometry/geometryEval'
 import { bedView } from '../../../core/parts/partGeometry'
 import { beltXToS, beltXToSExt, buildBeltPath } from '../../../core/conveyor/beltPath'
+import { helixOmega } from '../../../core/conveyor/helixPath'
 import { withGuardGaps, type GuardOpenings } from '../../../core/guards/guardOpenings'
 import { guardHoleRows } from '../../../core/guards/guardHoles'
 import type { GuardHoles } from '../../../core/guards/guardHoles'
@@ -219,6 +220,9 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
   let arcHandle: { innerRadiusParam?: string; widthParam?: string } | null = null
   for (const spec of Object.values(pkg.params)) if (spec.handle?.kind === 'arc') { arcHandle = spec.handle; break }
   let arcRc = 0 // centreline radius (m), resolved from the live params on refresh
+  // a spiral (a 'helix' bed) drives the same arc field and reports omega too: its centreline runs at omega times
+  // this (the hand's sign and the climb included, core helixOmega), resolved on refresh
+  let helixRate = 0
   // Belt fabric u-direction. Every bed bakes u along travel - a straight one along +X, a curve as the
   // arc-length growing with the sweep angle (pinned by curvedConveyorRigParity) - and the arrows weave points
   // toward +u in the image, so the fabric is sampled unmirrored everywhere and the scroll just walks the
@@ -258,14 +262,18 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
         const bw = (pkg.geometry.kind !== 'cargo' ? pkg.geometry.bounds?.width : undefined) ?? 1
         arcRc = (typeof ir === 'number' && ir > 0 ? ir : 0.5) + (typeof w === 'number' && w > 0 ? w : bw) / 2
       }
+      const spiral = bedView(p, 'helix')
+      helixRate = spiral ? 1 / helixOmega(spiral, 1) : 0
       // the belt fabric's u is the loop arc length in metres (the geometry bakes it), so tile a constant 1 per
       // BELT_TEX_PERIOD metres - length-independent, no need to know the belt length here. The 'alternate'
       // beltTexture weave swaps the sampled image to the directional-arrows fabric (one arrow spans the
       // width, v-repeat 1) - see BeltSurface.setVariant; nothing else about the tiling/scroll changes.
-      if (belt) {
-        belt.setVariant(params.beltTexture === 'alternate' ? 'alternate' : 'standard')
+      const weave = (): void => {
+        if (!belt) return
+        belt.setVariant(params.beltTexture === 'alternate' || params.beltTexture === 'slats' ? params.beltTexture : 'standard')
         belt.uv.repeat.set(1 / BELT_TEX_PERIOD, 1)
       }
+      weave()
       lastParams = params
       const key = JSON.stringify(params)
       if (key === lastKey) return // re-run geometry() only when a param actually changes (never per frame)
@@ -430,11 +438,15 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
       // the draw list changed under us - same seam as sdkPart.rebuild: staging re-tags the new
       // meshes and syncBundleInvalidation's poll re-records the render bundles. Matrix/attribute
       // rewrites above don't set `structural`: a recorded bundle replays those.
+      // the first build makes the belt surface (beltMat) after the weave above ran with none: give it its weave now,
+      // or a part whose default weave is not the plain one shows the plain one until a param changes
+      weave()
       if (structural) bumpStructureVersion(root)
     },
     // the running frame's live effective speed (tag-commanded/-gated) overrides the param for scroll + spin
     applyConveyorSpeed(v: number): void {
-      liveSpeed = arcHandle ? v * Math.max(arcRc, 1e-3) : v // arc parts report omega - back to centreline m/s
+      // arc parts and spirals report omega - back to centreline m/s
+      liveSpeed = arcHandle ? v * Math.max(arcRc, 1e-3) : helixRate !== 0 ? v * helixRate : v
     },
     tick(dt: number, running: boolean): boolean {
       if (!running) liveSpeed = null // a stale live speed must not outlive the run

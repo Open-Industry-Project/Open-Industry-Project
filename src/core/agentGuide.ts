@@ -240,6 +240,8 @@ function sizedBy(params: ParamSchema): string {
       out.push(`\`${cell(key)}\` (rows of [${len === 0 ? 'run' : `col${len}=run`}, ${tilt === 1 ? 'tilt' : `col${tilt}=tilt`}])`)
     } else if (handle.kind === 'arc') {
       out.push(`\`${cell(key)}\` (arc)`)
+    } else if (handle.kind === 'helix') {
+      out.push(`\`${cell(key)}\` (spiral rise; conveyor.helix names its turns, radius and width)`)
     } else if (handle.kind === 'flexPath') {
       out.push(`\`${cell(key)}\` (path points, dragged) + \`${cell(handle.lengthParam)}\` (length, derived)`)
     } else if (handle.kind === 'face') {

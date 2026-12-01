@@ -714,7 +714,7 @@ function validateAssets(assets: unknown, problems: PackageProblem[]): Set<string
   return ids
 }
 
-const CONVEYOR_BEDS: readonly string[] = ['straight', 'spur', 'path', 'arc', 'turntable']
+const CONVEYOR_BEDS: readonly string[] = ['straight', 'spur', 'path', 'arc', 'turntable', 'helix']
 
 /** A conveyor declaration's rules ({@link ConveyorDecl}): each bed has the declaration that gives its geometry. */
 function validateConveyor(p: Record<string, unknown> | undefined, problems: PackageProblem[]): void {
@@ -758,6 +758,8 @@ function validateConveyor(p: Record<string, unknown> | undefined, problems: Pack
   const geo = (p?.geometry ?? {}) as { kind?: unknown; conveys?: unknown; links?: unknown; joints?: unknown }
   const links = Array.isArray(geo.links) ? (geo.links as { name?: unknown; conveys?: unknown; shape?: { kind?: unknown } }[]) : []
   const conveys = geo.kind === 'drawn' ? geo.conveys === true : geo.kind === 'rig' && links.some((l) => l?.conveys === true)
+  const helixHandle = handleOf((h) => h.kind === 'helix')
+  if (helixHandle && c.bed !== 'helix') need(false, `a 'helix' handle (on ${helixHandle[0]}) drags a spiral: it needs conveyor.bed 'helix'`)
   switch (c.bed) {
     case 'straight':
     case 'spur': {
@@ -774,6 +776,24 @@ function validateConveyor(p: Record<string, unknown> | undefined, problems: Pack
       need(conveys, "an 'arc' bed conveys: give the geometry a conveying surface")
       need(!!handleOf((h) => h.kind === 'arc'), "an 'arc' bed is swept by an `arc` handle on its sweep param")
       return
+    case 'helix': {
+      need(conveys, "a 'helix' bed conveys: give the geometry a conveying surface")
+      const h = (c as { helix?: unknown }).helix
+      if (typeof h !== 'object' || h === null) {
+        need(false, "a 'helix' bed names its shape params: conveyor.helix { innerRadiusParam, widthParam, turnsParam, heightParam, inletLeadParam?, outletLeadParam?, clockwiseParam? }")
+        return
+      }
+      const hd = h as Record<string, unknown>
+      for (const k of ['innerRadiusParam', 'widthParam', 'turnsParam', 'heightParam']) {
+        if (hd[k] === undefined) problems.push({ field: `conveyor.helix.${k}`, message: `a 'helix' bed needs conveyor.helix.${k}, naming a \`number\` param` })
+        else named(`helix.${k}`, hd[k], 'number')
+      }
+      if (helixHandle && helixHandle[0] !== hd.heightParam) need(false, `a 'helix' handle goes on the rise param conveyor.helix.heightParam names (${String(hd.heightParam)}), not on ${helixHandle[0]}`)
+      named('helix.inletLeadParam', hd.inletLeadParam, 'number')
+      named('helix.outletLeadParam', hd.outletLeadParam, 'number')
+      named('helix.clockwiseParam', hd.clockwiseParam, 'boolean')
+      return
+    }
     case 'turntable': {
       const joint = Array.isArray(geo.joints) ? (geo.joints as { type?: unknown; link?: unknown }[]).find((j) => j?.type === 'revolute') : undefined
       const deck = joint ? links.find((l) => l?.name === joint.link) : undefined
