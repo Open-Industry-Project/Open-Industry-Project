@@ -686,3 +686,44 @@ test('at most so many camera feeds, and turning the link off ends them', () =>
     for (const f of await Promise.all(open)) assert.ok(f.body.length > 0)
     assert.equal(host.feeds.size, 0)
   }))
+
+// --- profiles (docs/live-link.md, "Profiles") ---
+
+const PROFILER = { id: 'p1/laser', partId: 'p1', link: 'laser', fanDeg: 40, points: 4, rate: 20, near: 0.05, far: 2, noise: 0 }
+/** a page with one profiler, answering every profile at simulated time `t` */
+function profilePage(host, id) {
+  const p = page(host, id)
+  let t = 0
+  p.answer = (ask) => {
+    if (ask.what === 'profiles') return [PROFILER]
+    if (ask.what !== 'profile') return null
+    if (ask.data.profile !== PROFILER.id) return { error: 'no such profiler' }
+    t += 0.05
+    return { fps: PROFILER.rate, time: t, x: [-150, -50, 50, null], z: [900, 850.5, 900, null] }
+  }
+  return p
+}
+
+test('the profilers, one profile, and a feed of them as JSON lines', () =>
+  rig(async ({ host, call, link, token }) => {
+    assert.deepEqual((await call('/v1/profiles')).body, { profiles: [] }, 'no editor, no profilers')
+    const p = profilePage(host, 1)
+    assert.deepEqual((await call('/v1/profiles')).body, { profiles: [PROFILER] })
+    const id = encodeURIComponent(PROFILER.id)
+    assert.deepEqual((await call(`/v1/profiles/${id}/profile`)).body, { time: 0.05, x: [-150, -50, 50, null], z: [900, 850.5, 900, null] })
+    assert.equal((await call(`/v1/profiles/${encodeURIComponent('p2/laser')}/profile`)).status, 404)
+    assert.equal((await call(`/v1/profiles/${encodeURIComponent('p2/laser')}/feed`)).status, 404, 'a feed of no such profiler')
+    assert.equal((await call(`/v1/profiles/${id}/feed?fps=99`)).status, 400)
+    let res
+    let req
+    const done = raw(link, `/v1/profiles/${id}/feed`, token(), { onResponse: (r, q) => ((res = r), (req = q)) })
+    await settle(250)
+    assert.equal(res.headers['content-type'], 'application/x-ndjson')
+    assert.deepEqual([host.feeds.size, p.awake.at(-1)], [1, true])
+    req.destroy()
+    const lines = (await done).body.toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    assert.ok(lines.length >= 3 && lines.length <= 7, `${lines.length} profiles`)
+    assert.deepEqual(Object.keys(lines[0]), ['time', 'x', 'z'])
+    await settle()
+    assert.deepEqual([host.feeds.size, p.awake.at(-1)], [0, false])
+  }))

@@ -147,6 +147,10 @@ export function liveProgramOf(p: NonNullable<LiveSource['program']>, watch: Tabl
   return { kind: 'text', id: sha, source: sha, variables }
 }
 
+/** What a client may ask of the cameras and profilers. */
+type CameraAsk = 'cameras' | 'frame' | 'profiles' | 'profile'
+const CAMERA_ASKS: ReadonlySet<string> = new Set<CameraAsk>(['cameras', 'frame', 'profiles', 'profile'])
+
 export class LiveLinkSession {
   #want: { all: boolean; names: ReadonlySet<string> } | null = null
   #state = ''
@@ -175,7 +179,7 @@ export class LiveLinkSession {
         this.update()
       }),
       api.onAsk(({ n, what, data }) => {
-        const answer = what === 'variables' ? this.variables() : what === 'cameras' || what === 'frame' ? this.camera(what, data) : this.change(what, data)
+        const answer = what === 'variables' ? this.variables() : CAMERA_ASKS.has(what) ? this.camera(what as CameraAsk, data) : this.change(what, data)
         if (!(answer instanceof Promise)) return api.answer({ n, answer })
         answer.then(
           (a: unknown) => api.answer({ n, answer: a }),
@@ -200,12 +204,15 @@ export class LiveLinkSession {
     return out
   }
 
-  /** The cameras, or a picture from one (docs/live-link.md, "Cameras"). The shell has checked the shape of what it sent. */
-  private camera(what: 'cameras' | 'frame', data: unknown): unknown {
+  /** The cameras or profilers, or a picture or profile from one (docs/live-link.md, "Cameras" and "Profiles"). The shell
+   *  has checked the shape of what it sent. */
+  private camera(what: CameraAsk, data: unknown): unknown {
     const cams = this.cameras
     if (what === 'cameras') return cams ? cams.list() : []
-    const d = data as { camera: string; format: CameraFormat; quality: number }
+    if (what === 'profiles') return cams ? cams.profiles() : []
     if (!cams) return Promise.resolve(null)
+    if (what === 'profile') return cams.profile((data as { profile: string }).profile).then((p) => p ?? { error: 'no such profiler' })
+    const d = data as { camera: string; format: CameraFormat; quality: number }
     return cams.frame(d.camera, d.format, d.quality).then((f) => f ?? { error: 'no such camera' })
   }
 

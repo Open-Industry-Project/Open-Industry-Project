@@ -423,6 +423,24 @@ export interface RigCamera {
     noiseParam?: string;
 }
 
+/** A rig link's laser profiler ({@link RigLink.profile}). Lengths are metres, the fan is degrees. */
+export interface RigProfile {
+    /** the angle the laser line fans out over, degrees (1 to 120) */
+    fanDeg: number;
+    /** the points across the fan in one profile (16 to 4096), and the most profiles a second a client is sent (0.1 to 60) */
+    points: number;
+    rate: number;
+    /** the measuring range, from `near` to `far` metres (defaults 0.05 and 50) */
+    near?: number;
+    far?: number;
+    /** the spread of each measured distance, as a share of it (0 to 0.1, default 0) */
+    noise?: number;
+    fanParam?: string;
+    pointsParam?: string;
+    rateParam?: string;
+    noiseParam?: string;
+}
+
 /** One sub-part of a multi-body rig: a shape at a local transform under an optional parent link. */
 export interface RigLink {
     /** unique within the rig; referenced by joints and child links */
@@ -564,6 +582,13 @@ export interface RigLink {
      *  a `boolean` one), so the Inspector reaches it; the declared value is the fallback when the param is not a usable number. Nothing
      *  is rendered while no client asks for frames. Render-only: the sim has no camera. */
     camera?: RigCamera;
+    /** A laser line profiler (a Gocator or a Z-Trak, say) at this link's origin: a fan of `points` distances over
+     *  `fanDeg` in the link's local XZ plane, measured along its +Z, across its +X. Each profile is the line of
+     *  surface points where the laser meets everything in the scene, parts and cargo alike, and goes to a program
+     *  outside the app through the live link (docs/live-link.md, "Profiles"), which builds a height map from the
+     *  profiles as cargo passes. Each `*Param` names a `number` param that sets the value instead. A link has a camera
+     *  or a profiler, not both. Nothing is drawn while no client asks. Render-only: the sim has no profiler. */
+    profile?: RigProfile;
     /** A box detection and removal zone (`size` = [w, h, d]) centred on this link's origin. The host
      *  counts cargo inside it each tick (`ctx.zone(linkName)`) and removes that cargo when the behavior calls
      *  `ctx.despawn(linkName)`: an exit or sink that reports throughput and clears cargo from the line. `sizeParams`

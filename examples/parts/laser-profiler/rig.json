@@ -1,0 +1,227 @@
+{
+  "id": "oip.laser-profiler",
+  "name": "Laser Profiler",
+  "category": "Devices",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "base",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.4,
+            0.02,
+            0.4
+          ]
+        },
+        "offset": [
+          0,
+          0.01,
+          0
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "mast",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.06,
+            1.725,
+            0.06
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "mountHeight",
+              "scale": 1,
+              "add": 0.125
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.8625,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 0.5,
+            "add": 0.0625
+          }
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "arm",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.05,
+            0.05,
+            0.63
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "reach",
+              "add": 0.03
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1.725,
+          0.315
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 1,
+            "add": 0.125
+          },
+          {
+            "axis": 2,
+            "param": "reach",
+            "scale": 0.5,
+            "add": 0.015
+          }
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "head",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          1.6,
+          0.6
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 1,
+            "add": 0
+          },
+          {
+            "axis": 2,
+            "param": "reach"
+          }
+        ]
+      },
+      {
+        "name": "body",
+        "parent": "head",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.06,
+            0.1,
+            0.2
+          ]
+        },
+        "offset": [
+          0,
+          0.05,
+          0
+        ],
+        "color": [
+          0.05,
+          0.22,
+          0.45
+        ]
+      },
+      {
+        "name": "mount",
+        "parent": "head",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          -1.57079633,
+          0
+        ]
+      },
+      {
+        "name": "laser",
+        "parent": "mount",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          1.57079633,
+          0,
+          0
+        ],
+        "profile": {
+          "fanDeg": 40,
+          "points": 640,
+          "rate": 30,
+          "near": 0.05,
+          "far": 4,
+          "noise": 0.0005,
+          "fanParam": "fanDeg",
+          "pointsParam": "points",
+          "rateParam": "rate",
+          "noiseParam": "noise"
+        }
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 0.4,
+      "width": 0.9,
+      "centerZ": 0.25,
+      "top": 1.75,
+      "params": [
+        {
+          "field": "width",
+          "param": "reach",
+          "add": 0.3
+        },
+        {
+          "field": "centerZ",
+          "param": "reach",
+          "scale": 0.5,
+          "add": -0.05
+        },
+        {
+          "field": "top",
+          "param": "mountHeight",
+          "add": 0.15
+        }
+      ]
+    }
+  },
+  "materials": []
+}

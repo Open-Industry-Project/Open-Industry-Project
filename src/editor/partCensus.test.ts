@@ -89,6 +89,7 @@ function linkFacts(link: RigLink, resolved: Record<string, unknown>): Record<str
     sensesBeam: link.beam ? true : undefined,
     zone: link.zone ? true : undefined,
     camera: link.camera ? true : undefined,
+    profile: link.profile ? true : undefined,
   }
 }
 
@@ -152,7 +153,7 @@ describe('part census (what every shipped part means to the host)', () => {
   it('matches the golden table', async () => {
     const table = pkgs.flatMap((p) => [...census(p), '']).join('\n')
     // non-vacuity: the kinds of fact the vocabulary pass touches must all be present somewhere
-    for (const needle of ['guardSide:', 'frameSide:', 'guardWall:true', 'walkableDeck:true', 'conveys:true', 'onEdge:', 'floorAnchor:true', 'lamps:', 'gripZone:true', 'outline:true', 'scrolls:true', 'spins:true', 'collision:', 'toggledBy:', 'conveyor:true', 'straight:', 'guardPusher:true', 'platformDeck:', 'camera:true']) {
+    for (const needle of ['guardSide:', 'frameSide:', 'guardWall:true', 'walkableDeck:true', 'conveys:true', 'onEdge:', 'floorAnchor:true', 'lamps:', 'gripZone:true', 'outline:true', 'scrolls:true', 'spins:true', 'collision:', 'toggledBy:', 'conveyor:true', 'straight:', 'guardPusher:true', 'platformDeck:', 'camera:true', 'profile:true']) {
       expect(table, `the census never records ${needle}`).toContain(needle)
     }
     await expect(table).toMatchFileSnapshot('./__snapshots__/partCensus.txt')

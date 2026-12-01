@@ -4,6 +4,7 @@ import type { Finish } from './partApi'
 import { RETIRED_SHAPE_KINDS } from './partUpgrade'
 import type { PackageProblem, Vec3Tuple, Vec4Tuple } from './partPackage'
 import { CAMERA_FAR_MAX, CAMERA_LIMITS, CAMERA_NEAR, CAMERA_NOISE_MAX, CAMERA_PARAM_TYPES } from './partCamera'
+import { PROFILE_LIMITS, PROFILE_PARAMS } from './partProfile'
 
 export function isFiniteNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v)
@@ -368,6 +369,9 @@ export function validateRig(g: { links?: unknown; joints?: unknown; posable?: un
     }
     const camera = (l as { camera?: unknown }).camera
     if (camera !== undefined) validateCamera(camera, `${at}.camera`, add)
+    const profile = (l as { profile?: unknown }).profile
+    if (profile !== undefined) validateProfile(profile, `${at}.profile`, add)
+    if (profile !== undefined && camera !== undefined) add(`${at}.profile`, 'a link has a camera or a profile, not both')
     const zone = (l as { zone?: unknown }).zone as { size?: unknown; sizeParams?: unknown } | undefined
     if (zone !== undefined) {
       if (!isVec3(zone.size) || zone.size.some((n) => n <= 0)) add(`${at}.zone.size`, 'zone.size must be 3 positive numbers')
@@ -570,4 +574,9 @@ function validateSensor(o: Record<string, unknown>, what: string, limits: Record
     const v = o[key]
     if (v !== undefined && (typeof v !== 'string' || v === '')) add(`${at}.${key}`, `${what}.${key} must be a non-empty param name`)
   }
+}
+
+function validateProfile(profile: unknown, at: string, add: (field: string, message: string) => void): void {
+  if (typeof profile !== 'object' || profile === null || Array.isArray(profile)) return add(at, 'profile must be an object: { fanDeg, points, rate }')
+  validateSensor(profile as Record<string, unknown>, 'profile', PROFILE_LIMITS, Object.values(PROFILE_PARAMS), at, add)
 }
