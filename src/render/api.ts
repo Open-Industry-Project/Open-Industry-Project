@@ -159,10 +159,11 @@ export interface GizmoSnap {
  * - {@link BoxResizeHandle} - axis-aligned bounding-box face dot (straight conveyors).
  * - {@link CurveResizeHandle} - curved-conveyor arc angle / radial width.
  * - {@link BeltResizeHandle} - path-belt tail / per-segment length dot.
+ * - {@link HelixResizeHandle} - spiral-conveyor rise / turns / inner radius / width.
  * - {@link GuardOpeningHandle} - belt side-guard opening edge / guard-end dot (the
  *   side-guards gizmo mode), shown only while the Side Guards mode is active.
  */
-export type ResizeHandle = BoxResizeHandle | CurveResizeHandle | BeltResizeHandle | GuardOpeningHandle | FlexResizeHandle
+export type ResizeHandle = BoxResizeHandle | CurveResizeHandle | BeltResizeHandle | GuardOpeningHandle | FlexResizeHandle | HelixResizeHandle
 
 export interface BoxResizeHandle {
   axis: 'x' | 'y' | 'z'
@@ -172,6 +173,12 @@ export interface BoxResizeHandle {
 export interface CurveResizeHandle {
   /** 'angle' drags sweepDeg at the arc end; 'width' drags width at the arc midpoint */
   curve: 'angle' | 'width'
+}
+
+/** one of a spiral conveyor's dots (a `helix` handle, core/conveyor/helixHandles.ts): the rise over the outlet, the
+ *  turns on its outer edge, the inner radius and the width a quarter turn before it, and each lead's tip */
+export interface HelixResizeHandle {
+  helix: 'rise' | 'turns' | 'innerRadius' | 'width' | 'inletLead' | 'outletLead' | 'inletAngle'
 }
 
 /** one of a flex conveyor's path dots (core flexPathOf): control point `flexPoint`, or its infeed end, dragged across

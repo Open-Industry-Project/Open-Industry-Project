@@ -6,6 +6,8 @@ import type { PartInstance } from '../types'
 export interface SurfaceVelocity {
   vx: number
   vz: number
+  /** the climb a helix bed adds (m/s); absent on a level bed */
+  vy?: number
 }
 
 /**

@@ -26,6 +26,8 @@ import { resolveScene, simResolvedKey } from '../core/scene/sceneResolve'
 import type { ResolvedContext } from '../core/scene/sceneResolve'
 import { beltDeckSubsLocal, conveyorDeckSubs } from '../core/geometry/collisionShapes'
 import type { ConveyorEntry } from '../core/geometry/collisionShapes'
+import { helixGuardSubs } from '../core/geometry/helixColliders'
+import { guardHeightOf } from '../core/guards/guardHeight'
 import type { BeltSegmentSpec } from '../core/types'
 import type { PartPackage } from '../core/parts/partPackage'
 import { isCargoPackage, rigJointsJson, subPosedLinkNames } from '../core/parts/partPackage'
@@ -1194,6 +1196,17 @@ export class SimWorld implements SimCore<BoxFrame> {
         } else this.reportAttachFailure(part)
         // the arc's inner/outer guard walls (+ tangent stubs)
         this.addCustomCurvedGuards(part, guardRun)
+        return
+      }
+      if (bed?.kind === 'helix') {
+        // a spiral: the ramp's wedges and leads as one conveying compound driven like a curve (spawnCurvedConveyor
+        // reads conveyorDeckSubs), and its wound guards as a wall body of their own, friction 0 like every guard
+        if (this.spawnCurvedConveyor(part, pkg)) {
+          const rec = this.bus.last()
+          if (rec) rec.partId = part.id
+        } else this.reportAttachFailure(part)
+        const walls = helixGuardSubs(bed.view, guardHeightOf(part))
+        if (walls.length > 0) this.bodies.buildCompound(walls, part.position[0], part.position[1], part.position[2], part.rotationY, 0, false)
         return
       }
       if (bed?.kind === 'spur') {

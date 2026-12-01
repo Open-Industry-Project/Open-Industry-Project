@@ -7,6 +7,7 @@ import { conveyorSpeedOf } from '../../core/conveyor/conveyorDirection'
 import { registryRevision } from '../../core/parts/partRegistry'
 import { flexStations } from '../../core/conveyor/flexPath'
 import { bedOf } from '../../core/conveyor/conveyorBeds'
+import { helixCentreRadius, helixPoint, helixSweep } from '../../core/conveyor/helixPath'
 import { DEG, flexPathOf, resolveInclineRad } from '../../core/parts/partGeometry'
 
 /**
@@ -199,6 +200,21 @@ function customArrowPoints(part: PartInstance): Vector3[] | null {
     // along local +X across the plate
     case 'turntable':
       return straightArrowPoints(bed.view.radius * 2)
+    // spiral: along the centreline over the last three quarters of a turn before the outlet, climbing with it
+    case 'helix': {
+      const v = bed.view
+      const T = helixSweep(v)
+      const t1 = T - 0.1
+      const t0 = Math.max(0.1, T - 1.5 * Math.PI)
+      const rc = helixCentreRadius(v)
+      const n = Math.max(2, Math.ceil(((t1 - t0) / DEG) / 10))
+      const pts: Vector3[] = []
+      for (let i = 0; i <= n; i++) {
+        const p = helixPoint(v, t0 + ((t1 - t0) * i) / n, rc)
+        pts.push(new Vector3(p.x, p.y + ARROW_LIFT, p.z))
+      }
+      return pts
+    }
   }
 }
 
@@ -286,5 +302,7 @@ function flowArrowSignatureUncached(part: PartInstance): string {
       return `Cc|${bed.view.innerRadius}|${bed.view.width}|${bed.view.sweepDeg}|${speed}`
     case 'turntable':
       return `Ct|${bed.view.radius}|${speed}`
+    case 'helix':
+      return `Ch|${bed.view.innerRadius}|${bed.view.width}|${bed.view.turns}|${bed.view.height}|${bed.view.ccw}|${speed}`
   }
 }

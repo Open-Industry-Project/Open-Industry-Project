@@ -151,6 +151,8 @@ function census(pkg: PartPackage): string[] {
 describe('declared conveyors (package format 4)', () => {
   it("every shipped part declares exactly what format 3 inferred: its conveyor (handles, drawn bed, speed and reverse names) and its comms switch", () => {
     for (const pkg of pkgs) {
+      // a spiral's bed came after format 4, so no format 3 package is one and there is nothing to infer
+      if (pkg.conveyor?.bed === 'helix') continue
       // the part as a format 3 package: no declarations, so the upgrade infers them by format 3's rules
       const { conveyor, commsParam, ...rest } = pkg
       const inferred = upgradeStoredPackage({ ...rest, format: 3 }).pkg as PartPackage
@@ -160,7 +162,7 @@ describe('declared conveyors (package format 4)', () => {
       expect(inferred.conveyor, pkg.id).toEqual(conveyor ? declared : undefined)
       expect(inferred.commsParam, pkg.id).toEqual(commsParam)
     }
-    expect(pkgs.filter((p) => p.conveyor?.bed).map((p) => `${p.id}:${p.conveyor!.bed}:${p.conveyor!.surface}`)).toHaveLength(7)
+    expect(pkgs.filter((p) => p.conveyor?.bed).map((p) => `${p.id}:${p.conveyor!.bed}:${p.conveyor!.surface}`)).toHaveLength(8)
   })
 })
 

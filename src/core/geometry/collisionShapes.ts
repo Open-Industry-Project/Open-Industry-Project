@@ -2,6 +2,7 @@ import { rotateXZ } from '../transforms'
 import { conveyorSpeedParams } from '../conveyor/conveyorDirection'
 import { bedOf, bedView, DEG, partFootprint, rectangleBedOf, resolveInclineRad } from '../parts/partGeometry'
 import { beltColliders, buildBeltPath } from '../conveyor/beltPath'
+import { helixDeckSubs } from './helixColliders'
 import type { BeltSegmentSpec } from '../types'
 import { ARC_END_EXT, BELT_MIN_RUN_LENGTH, CONVEYOR_BODY_THICKNESS, GUARD_COLLISION_THICKNESS } from '../types'
 import type { PartInstance } from '../types'
@@ -48,8 +49,12 @@ export type ConveyorEntry =
   // an incline run rather than pushed flat. Absent ⇒ vx/vy/vz are used directly (a flat deck / static belt).
   // `friction` (optional) is the facet's own surface friction, for a body whose facets grip differently: the
   // contact listener combines it with the cargo's in place of the body's. Absent ⇒ the body's friction applies.
-  | { kind: 'linear'; vx: number; vy: number; vz: number; tan?: { x: number; y: number }; friction?: number }
-  | { kind: 'arc'; cx: number; cz: number; omega: number; friction?: number }
+  // `perOmega` (optional) is a straight facet's world velocity per rad/s of the part's commanded turn: a facet of a part
+  // driven by setArcSurfaceVelocity that carries in a line (a spiral's flat lead) stays linear at omega x perOmega.
+  | { kind: 'linear'; vx: number; vy: number; vz: number; tan?: { x: number; y: number }; perOmega?: { x: number; z: number }; friction?: number }
+  // `rise` (optional, arc only) is a helix facet's climb per radian of signed rotation: the surface also moves up
+  // at omega x rise, so cargo on the ramp climbs as it turns (a screw motion, tangent to the ramp at every radius).
+  | { kind: 'arc'; cx: number; cz: number; omega: number; rise?: number; friction?: number }
 
 /**
  * One sub-shape of a compound conveyor body: a CollisionShape that also carries a
@@ -224,6 +229,13 @@ export function conveyorDeckSubs(part: PartInstance): ConveyorSubShape[] {
       const v = bed.view
       return sdkCurvedDeckSubs(v.innerRadius, v.width, v.sweepDeg, speed, part.position[0], part.position[2], part.rotationY, Math.max(ARC_END_EXT, v.endExt))
     }
+    case 'helix': {
+      // the ramp's wedges and flat leads; its behavior re-drives the turn each tick (setArcSurfaceVelocity), and
+      // each facet's rise adds the climb. Its guards are a separate wall body (helixGuardSubs).
+      const key = conveyorSpeedParams(part).speed
+      const sp = key ? (part.params as unknown as Record<string, unknown>)[key] : undefined
+      return helixDeckSubs(bed.view, typeof sp === 'number' ? sp : 0, part.position[0], part.position[2], part.rotationY)
+    }
     case 'straight':
     case 'spur':
     case 'turntable':
@@ -295,6 +307,9 @@ function footprintHull(part: PartInstance): Vec3[] {
 export function collisionProxy(part: PartInstance): CollisionShape[] {
   const belt = bedView(part, 'path')
   if (belt) return beltDeckSubsLocal(belt.segments, belt.height, belt.width)
+  // a helix's footprint box is a solid drum to its top: a drop over it would land on the outlet's height
+  const helix = bedView(part, 'helix')
+  if (helix) return helixDeckSubs(helix, 0, 0, 0)
   return [{ hull: footprintHull(part), ...IDENTITY }]
 }
 

@@ -84,7 +84,7 @@ export function pressureCenterOn(): boolean {
 
 // Native ConveyorContactListener facet table (forked jolt-physics build). Layout per slot:
 // [kind (0 unused / 1 linear / 2 arc), vx, vy, vz, omega, cx, cz, nx, ny, nz, fx, fy, fz, friction, x2] - 16
-// float64s. The velocity and friction fields are mirrored from ConveyorEntry by ConveyorFacets.sync each step
+// float64s. An arc facet adds its vx/vy/vz to its turn: a spiral's climb, 0 on a level curve. The velocity and friction fields are mirrored from ConveyorEntry by ConveyorFacets.sync each step
 // (friction 0 = none: the body's applies);
 // the axes (surface normal, flow) are body-local and therefore static, so they are written once at
 // registration. A conveyor body advertises its block in its 32-bit user data: bit 31 tag, bits
@@ -248,6 +248,7 @@ export function createConveyorContactListener(
       } else {
         wy += s * e.omega
         vx += s * e.omega * (c1z - e.cz)
+        vy += s * e.omega * (e.rise ?? 0)
         vz -= s * e.omega * (c1x - e.cx)
       }
     }
@@ -335,6 +336,12 @@ export function syncFacet(t: Float64Array, e: ConveyorEntry, slot: number): void
     t[o + 3] = e.vz
   } else {
     t[o] = 2
+    // a spiral's climb, in the linear slots beside the turn (0 on a level curve). The native listener adds them to
+    // the turn (vendor/jolt-physics-src patch 0009); without it a carton climbs by the turn's pull along the ramp
+    // alone, cos^2 of the slope short of belt speed
+    t[o + 1] = 0
+    t[o + 2] = e.omega * (e.rise ?? 0)
+    t[o + 3] = 0
     t[o + 4] = e.omega
     t[o + 5] = e.cx
     t[o + 6] = e.cz

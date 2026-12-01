@@ -1,0 +1,42 @@
+From df68896cc1283b2368a4b1ccf92946913e33a6bb Mon Sep 17 00:00:00 2001
+From: nika fartenadze <nika.fartenadze@lci.ge>
+Date: Tue, 1 Dec 2026 23:05:04 +0400
+Subject: [PATCH] ConveyorContactListener: let an arc facet carry a linear
+ surface velocity beside its turn
+
+A spiral conveyor's ramp turns and climbs: its facets are arc facets whose surface also rises at omega times
+the ramp's rise per radian. JS writes that climb into the facet's vy slot. The arc branch read only the turn, so
+cargo climbed by the turn's pull along the slope alone, cos^2 of the slope short of belt speed. A level curve
+writes 0 into the three slots, so it is unchanged.
+---
+ JoltJS.h | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/JoltJS.h b/JoltJS.h
+index 4d17b56..af24ca3 100644
+--- a/JoltJS.h
++++ b/JoltJS.h
+@@ -892,6 +892,8 @@ public:
+ /// Contract with JS:
+ /// - The listener owns a fixed-capacity facet table (16 doubles per slot:
+ ///   [kind (0 unused / 1 linear / 2 arc), vx, vy, vz, omega, cx, cz, nx, ny, nz, fx, fy, fz, friction, x2]).
++///   An arc facet also adds its (vx, vy, vz) to the turn: a spiral's ramp climbs at omega x its rise per radian
++///   while it turns (a screw motion), which JS writes into vy. A level curve leaves all three 0.
+ ///   JS allocates slots itself and writes velocities through a Float64Array view over
+ ///   GetFacetTablePtr(); writes must happen outside PhysicsSystem::Update (the app writes
+ ///   between steps on its physics thread). The listener only reads.
+@@ -1232,8 +1234,9 @@ private:
+ 			else
+ 			{
+ 				wy += s * e[4];
+-				vx += s * e[4] * (c1z - e[6]);
+-				vz -= s * e[4] * (c1x - e[5]);
++				vx += s * (e[4] * (c1z - e[6]) + e[1]);
++				vy += s * e[2];
++				vz -= s * (e[4] * (c1x - e[5]) - e[3]);
+ 			}
+ 		};
+ 		add(e1, -1.0);
+-- 
+2.53.0.windows.3
+

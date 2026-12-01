@@ -6,6 +6,7 @@ import { isCargoPart } from '../../core/frame'
 import { curvedGizmoOf, flexPathOf, effectiveResize, isConveyorLike, partFootprint, toWorldXZ } from '../../core/parts/partGeometry'
 import type { PartInstance } from '../../core/types'
 import { junctionOpeningRows } from '../../core/junctionOpeningRows'
+import { helixGizmoOf } from '../../core/conveyor/helixHandles'
 import type { ResizeHandle } from '../../render/api'
 import { guardOpeningsTarget } from '../store/store'
 import type { EditorState } from '../store/store'
@@ -45,11 +46,13 @@ export function refreshHoverHighlight(ec: EditorController, s: EditorState, x: n
  * under a gizmo-first rule it could never be grabbed. The control points sit along the bed's own +X, where the
  * gizmo's X arrow lies, so from any distance where the arrow reaches them the arrow would take the press and move
  * the part instead of the point. The dots are small, so the gizmo's arrows and planes stay reachable around them.
+ * A spiral's dots (helix) take precedence for the same reason: its inlet-angle and inlet-lead dots stand at the
+ * inlet's height on its +X side, along the gizmo's X arrow.
  */
 export function pickFlexDot(ec: EditorController, s: EditorState, x: number, y: number): ResizeHandle | null {
   if (s.selectedIds.length !== 1) return null
   const handle = ec.view.pickResizeHandle(x, y)
-  return handle && 'flexPoint' in handle ? handle : null
+  return handle && ('flexPoint' in handle || 'helix' in handle) ? handle : null
 }
 
 export function gizmoVisible(ec: EditorController, s: EditorState): boolean {
@@ -194,7 +197,7 @@ export function pushResizeHandles(ec: EditorController, s: EditorState): void {
     resize !== null &&
     !IS_COARSE_POINTER && // touch can't grab the face-cube handles either - see gizmoVisible
     single.locked !== true && // locked parts show no handles
-    (resize.x === true || resize.y === true || resize.z === true || curvedGizmoOf(single) !== null || flexPathOf(single) !== null) &&
+    (resize.x === true || resize.y === true || resize.z === true || curvedGizmoOf(single) !== null || flexPathOf(single) !== null || helixGizmoOf(single) !== null) &&
     s.mode !== 'placing' &&
     s.tool !== 'ruler' &&
     s.tool !== 'list' &&

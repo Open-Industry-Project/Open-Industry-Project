@@ -623,8 +623,48 @@ export function getBeltFabricAltImage(): HTMLImageElement {
   return beltFabricAlt
 }
 
-/** belt-texture styles: 'standard' plain weave vs 'alternate' directional-arrows weave */
-export type BeltTextureVariant = 'standard' | 'alternate'
+let beltSlats: HTMLImageElement | null = null
+
+/** slats a belt-texture period holds: 62.5 mm a slat at BELT_TEX_PERIOD = 1 m, a spiral's plastic slat chain */
+const SLATS_PER_PERIOD = 16
+
+/**
+ * A slat chain (the 'slats' weave): grey plastic slats along u, each with a dark joint at its leading edge, a lit
+ * crown and darker side links along both edges in v. Drawn here rather than shipped as an asset: it is a few flat
+ * bands, so 512 x 64 pixels made once cost less than a fetched file and its versioning.
+ */
+export function getBeltSlatsImage(): HTMLImageElement {
+  if (beltSlats) return beltSlats
+  const W = 512
+  const H = 64
+  const px = W / SLATS_PER_PERIOD
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const g = canvas.getContext('2d')!
+  const data = g.createImageData(W, H)
+  for (let x = 0; x < W; x++) {
+    const k = x % px
+    // across one slat: the joint, a shadowed lip, the body brightening to its crown, a darker trailing edge
+    const along = k < 2 ? 38 : k < 4 ? 78 : k > px - 3 ? 92 : 104 + Math.round(18 * Math.sin(((k - 4) / (px - 7)) * Math.PI))
+    for (let y = 0; y < H; y++) {
+      const edge = y < 5 || y >= H - 5 ? 0.62 : y < 7 || y >= H - 7 ? 0.82 : 1
+      const v = Math.round(along * edge)
+      const i = (y * W + x) * 4
+      data.data[i] = v
+      data.data[i + 1] = v + 3
+      data.data[i + 2] = v + 7
+      data.data[i + 3] = 255
+    }
+  }
+  g.putImageData(data, 0, 0)
+  beltSlats = new Image()
+  beltSlats.src = canvas.toDataURL('image/png')
+  return beltSlats
+}
+
+/** belt-texture styles: 'standard' plain weave, 'alternate' directional-arrows weave, 'slats' a plastic slat chain */
+export type BeltTextureVariant = 'standard' | 'alternate' | 'slats'
 
 /**
  * One fabric Texture per weave variant, app-wide. Every belt in the scene samples these, and so do
@@ -640,7 +680,7 @@ const weaveTextures = new Map<BeltTextureVariant, Texture>()
 export function beltWeaveTexture(variant: BeltTextureVariant): Texture {
   const hit = weaveTextures.get(variant)
   if (hit) return hit
-  const img = variant === 'alternate' ? getBeltFabricAltImage() : getBeltFabricImage()
+  const img = variant === 'alternate' ? getBeltFabricAltImage() : variant === 'slats' ? getBeltSlatsImage() : getBeltFabricImage()
   const tex = new Texture(img)
   tex.wrapS = RepeatWrapping
   tex.wrapT = RepeatWrapping

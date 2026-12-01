@@ -167,9 +167,10 @@ function flankMate(proposed: SnapPose, target: PartInstance, e: LocalEnd, f: Fla
 }
 
 /** A curved conveyor - a built-in curved type or an SDK curved bed (a custom part with an `arc` handle), so an
- *  SDK curved conveyor routes through the curved free-end-stable snap the same way the built-in does. */
+ *  SDK curved conveyor routes through the curved free-end-stable snap the same way the built-in does. A spiral
+ *  (a 'helix' bed) is one too: spinning it would not swap its ends, so it turns its flow by its reverse flag. */
 function isCurvedPart(part: PartInstance): boolean {
-  return bedView(part, 'arc') !== null
+  return bedView(part, 'arc') !== null || bedView(part, 'helix') !== null
 }
 
 /**

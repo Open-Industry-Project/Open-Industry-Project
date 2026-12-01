@@ -110,6 +110,7 @@ export function schemaToParamSpecs(schema: ParamSchema): ParamSpec[] {
         // carry `rest` through so load-time validation (validateParam) treats a host-resolved fact
         // like standHeight as unbounded above its manual-slider max - else reload shrinks it and floats the legs.
         ...(s.rest ? { rest: s.rest } : {}),
+        ...(typeof s.formerly === 'string' && s.formerly !== '' ? { formerly: s.formerly } : {}),
         ...(typeof s.bits === 'number' || typeof s.bits === 'string' ? { bits: s.bits } : {}),
       }
     } else if (s.type === 'boolean') {

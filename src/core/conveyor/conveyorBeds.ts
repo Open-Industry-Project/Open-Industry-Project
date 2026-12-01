@@ -1,6 +1,6 @@
 // Conveyor beds: the shape of a conveyor's conveying surface, as the host reads it.
 //
-// A conveyor part declares its bed kind (`conveyor.bed`: straight, spur, path, arc or turntable). Each kind has a
+// A conveyor part declares its bed kind (`conveyor.bed`: straight, spur, path, arc, turntable or helix). Each kind has a
 // view here that reads the bed's live dimensions from the part's params and handles, and an entry in BED_FAMILIES
 // that answers the questions every kind must answer: its ends, footprint, surface and carry, and how it takes part
 // in side merges and guard junctions. BED_FAMILIES is typed over every kind, so a new kind does not compile until
@@ -21,7 +21,8 @@ import { memoByParams, memoByPkg } from '../parts/partMemo'
 import { getPackage } from '../parts/partRegistry'
 import { resolvePartParams, resolvedParam } from '../parts/partScript'
 import { resolvedBoxSize, resolvedCylinder } from '../rig/rigPose'
-import { rotateXZ, toWorldXZ } from '../transforms'
+import { rotateXZ, toLocalXZ, toWorldXZ } from '../transforms'
+import { helixAnglesAt, helixEnds, helixHeightAt, helixLeadAt, helixPlanTangent, helixSlopeAt, helixSurfaceVelocityLocal, type HelixSpec } from './helixPath'
 
 const DEG = Math.PI / 180
 
@@ -516,6 +517,34 @@ export function resolveInclineRad(part: PartInstance): number {
   return rigInclineRad(pkg.geometry, { [key]: resolvedParam(pkg.params, part.params as unknown as Record<string, unknown>, key) })
 }
 
+/**
+ * A ramp wound round a vertical axis through the part origin (conveyor.bed 'helix', helixPath.ts), read from the
+ * params its `conveyor.helix` names. Turns, width and radius are clamped to what the collider can build.
+ */
+export type HelixConveyorView = HelixSpec
+
+const helixConveyorView = memoByParams(function helixConveyorViewUncached(part: PartInstance): HelixConveyorView | null {
+  if (part.type !== 'part') return null
+  const pkg = getPackage(part.packageId)
+  const decl = pkg?.conveyor
+  const h = decl?.helix
+  if (decl?.bed !== 'helix' || !h) return null
+  const param = paramReader(pkg, part)
+  const num = (key: string | undefined, dflt: number): number => {
+    const v = key ? param(key) : undefined
+    return typeof v === 'number' && Number.isFinite(v) ? v : dflt
+  }
+  return {
+    innerRadius: Math.max(0.05, num(h.innerRadiusParam, 0.5)),
+    width: Math.max(0.1, num(h.widthParam, 0.6)),
+    turns: Math.min(Math.max(num(h.turnsParam, 1), 0.25), 12),
+    height: Math.max(0, num(h.heightParam, 1)),
+    ccw: h.clockwiseParam ? param(h.clockwiseParam) !== true : true,
+    leadIn: Math.max(0, num(h.inletLeadParam, 0)),
+    leadOut: Math.max(0, num(h.outletLeadParam, 0)),
+  }
+})
+
 // --- the bed families ---------------------------------------------------------
 
 export type BedKind = NonNullable<ConveyorDecl['bed']>
@@ -528,6 +557,7 @@ export interface BedViews {
   path: BeltLikeView
   arc: CurvedConveyorView
   turntable: RotatingDeckView
+  helix: HelixConveyorView
 }
 
 /** local XZ half-extents and height range of a bed's footprint box; `cx` is its centre's local X when not 0 */
@@ -846,12 +876,62 @@ const turntableBed: BedFamily<RotatingDeckView> = {
   endJoinsOnly: false,
 }
 
+/** A ramp wound round the part origin's vertical axis: its two ends sit at different heights, and it joins end to
+ *  end only. Over a plan point the turns stack, and the surface there is the top one. */
+const helixBed: BedFamily<HelixConveyorView> = {
+  view: (part) => helixConveyorView(part),
+  localEnds(v) {
+    const e = helixEnds(v)
+    return [
+      { end: 'front', x: e.front.x, z: e.front.z, outX: e.front.outX, outZ: e.front.outZ, faceWidth: v.width, ...(e.front.y !== 0 ? { y: e.front.y } : {}) },
+      { end: 'back', x: e.back.x, z: e.back.z, outX: e.back.outX, outZ: e.back.outZ, faceWidth: v.width },
+    ]
+  },
+  surfaceAt(v, part, lx, lz) {
+    const t = helixAnglesAt(v, lx, lz)[0]
+    if (t === undefined) {
+      const lead = helixLeadAt(v, lx, lz)
+      if (lead === null) return null
+      return { y: part.position[1] + (lead === 'front' ? v.height : 0), normal: [0, 1, 0] }
+    }
+    // the ramp rises dh/dt over r·dt along the flow: the normal leans back against the plan tangent by that slope
+    const g = helixSlopeAt(v, t) / Math.max(Math.hypot(lx, lz), 1e-6)
+    const d = helixPlanTangent(v, t)
+    const n = rotateXZ(-g * d.x, -g * d.z, part.rotationY)
+    const len = Math.hypot(n.x, 1, n.z)
+    return { y: part.position[1] + helixHeightAt(v, t), normal: [n.x / len, 1 / len, n.z / len] }
+  },
+  surfaceVelocity(v, part, speed, x, z) {
+    // the screw motion the behavior drives (setArcSurfaceVelocity about the origin) and the host's climb, at the top
+    // turn over the point; off the ramp, the inlet's angle
+    const l = toLocalXZ(part, x, z)
+    const t = helixAnglesAt(v, l.x, l.z)[0] ?? 0
+    const sv = helixSurfaceVelocityLocal(v, speed, l.x, l.z, t)
+    const w = rotateXZ(sv.x, sv.z, part.rotationY)
+    return { vx: w.x, vz: w.z, vy: sv.y }
+  },
+  reach: (v) => Math.hypot(v.innerRadius + v.width, Math.max(v.leadIn, v.leadOut)),
+  footprint(v) {
+    // a square about the axis out past the outer edge and the leads, from under the inlet up over the outlet's guard
+    const r = Math.hypot(v.innerRadius + v.width + FRAME_WALL_THICKNESS * 3, Math.max(v.leadIn, v.leadOut))
+    return { hx: r, hz: r, y0: -0.4, y1: v.height + 0.2 }
+  },
+  resizeOnDeck: false,
+  // its guards wind with the ramp: they never open, and nothing merges onto its side
+  mergeFaces: () => null,
+  guardHost: () => null,
+  sideMerge: () => null,
+  flanks: () => null,
+  endJoinsOnly: true,
+}
+
 const BED_FAMILIES: { [K in BedKind]: BedFamily<BedViews[K]> } = {
   straight: straightBed,
   spur: spurBed,
   path: pathBed,
   arc: arcBed,
   turntable: turntableBed,
+  helix: helixBed,
 }
 
 /** A conveyor's bed: its kind, its view, and its family's answers bound to that view. */

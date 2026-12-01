@@ -233,6 +233,7 @@ footprint is part-local):
 |---|---|---|
 | roller conveyor, turntable | centre of the conveying surface (bed top at y = 0) | +X |
 | belt conveyor | tail end of the surface (spans x = 0 … length) | +X |
+| spiral conveyor | on its axis, at the inlet surface's height | the inlet lead runs toward -Z at x = centre radius |
 | blade stop, chain transfer | on the conveying surface it mounts to | spans Z, across the host's +X flow |
 | box, pallet | centre of the load | none |
 
@@ -405,7 +406,8 @@ side-merge snapping), declare it in the manifest:
   - `'spur'`: a straight bed whose length handle names splay angles;
   - `'path'`: a bent belt edited by a `path` handle;
   - `'arc'`: a curve swept by an `arc` handle;
-  - `'turntable'`: a revolute joint turning a cylinder deck.
+  - `'turntable'`: a revolute joint turning a cylinder deck;
+  - `'helix'`: a spiral, a ramp wound round a vertical axis, shaped by the params `conveyor.helix` names (below).
 
   To give the deck `"bed": "straight"`, add `length` and `width` params with
   `handle: { kind: 'face', axis: 'x' }` and `{ kind: 'face', axis: 'z' }`, and size the deck from them with
@@ -419,6 +421,22 @@ side-merge snapping), declare it in the manifest:
   along the centreline. Use half your roller pitch. A straight roller bed butted to the curve then puts its first
   roller one pitch on from that axle, so the spacing carries across the joint and no roller stands past an end.
   Leave it out and the host takes your end axle to be on the end face.
+- `helix` gives a `'helix'` bed its shape: `{ innerRadiusParam, widthParam, turnsParam, heightParam, inletLeadParam?,
+  outletLeadParam?, clockwiseParam? }`, each naming a `number` param of yours (`clockwiseParam` a `boolean`). The axis is the part's
+  vertical through its origin. The ramp starts at (innerRadius + width / 2, 0, 0), flows toward -Z, winds `turns`
+  times counter-clockwise seen from above (clockwise when the boolean is true) and rises `heightParam` metres in all,
+  its slope easing in from flat over the first 45 degrees and out over the last. A flat straight lead (`inletLeadParam`, `outletLeadParam`) carries on from each end, and the snap ends sit at the lead tips: the inlet at the origin's height, the outlet
+  at the full rise, so a straight conveyor snaps level onto either. The host builds the collider from these params
+  (wedges cut every 7.5 degrees, with wound side guards `guardHeight` tall), so draw your ramp by the same rule;
+  [_shared/helix.js](../examples/parts/_shared/helix.js) restates it for part code. Drive it from your behavior
+  like a curve: `ctx.setArcSurfaceVelocity({ center: ctx.position, omega })` with omega = speed / hypot(centre
+  radius, rise rate), where the rise rate is height / (turns x 2 pi - pi / 4) metres per radian, negated when
+  clockwise. The bed turns cargo with it and the host adds the climb, so a positive speed carries up and a
+  negative one down. Each turn climbs height / turns; leave your tallest cargo that much less the 0.15 m deck.
+  Nothing side-merges onto a spiral, and a snap turns its flow round with `reverseParam`. A conveyor whose bed passes
+  over the spiral above its inlet (the one butted to its outlet) has its legs there dropped by the host (core
+  legRests.ts), so draw a support for your outlet from the column. The reference is
+  [spiral-conveyor](../examples/parts/spiral-conveyor/part.js).
 - `frictionParam` names the number param that is the surface's friction against a standard carton, the figure a
   belt datasheet quotes (a smooth PVC belt about 0.4, a rough-top about 0.9, a low-friction modular belt about
   0.2). Other cargo grips by its own friction against it. Without one the surface grips as its `surface` kind
@@ -498,7 +516,7 @@ Every field is data the host reads; no field changes what another means.
 |---|---|
 | `color` | flat tint, linear r,g,b (convert sRGB values first) |
 | `colorParam` | a `type: 'color'` param whose `#rrggbb` tints the link live: a primitive's albedo; on a `mesh` link with one lamp, that lamp's material (unlit base and lit colour, the push button's `Button color`); else the link's single `material` override |
-| `finish` | one of the host's textured materials, the set a drawn submesh also takes: `'frame'`, `'guard'`, `'leg'`, `'bolt'` (steel), `'gapfill'` (steel tinted white), `'roller'` (brushed roller metal, spun by the conveyor's speed), `'belt'` (scrolling fabric), `'tread'` (steel tread plate: stairs, access platforms), `'deck'` (solid concrete: an equipment platform), `'mesh'` (plain dark neutral). `tread` and `deck` tile per metre from the box's resolved size (in world space on a drawn submesh). A finish is only a look; it switches on no behavior |
+| `finish` | one of the host's textured materials, the set a drawn submesh also takes: `'frame'`, `'guard'`, `'leg'`, `'bolt'` (steel), `'gapfill'` (steel tinted white), `'roller'` (brushed roller metal, spun by the conveyor's speed), `'belt'` (scrolling fabric; a drawn bed's `beltTexture` param picks the weave: `'standard'`, `'alternate'` directional arrows, `'slats'` a plastic slat chain), `'tread'` (steel tread plate: stairs, access platforms), `'deck'` (solid concrete: an equipment platform), `'mesh'` (plain dark neutral). `tread` and `deck` tile per metre from the box's resolved size (in world space on a drawn submesh). A finish is only a look; it switches on no behavior |
 | `finishParam` | an `'enum'` param whose option values are finishes; the instance's choice is the link's finish, and `finish` shows when the param holds none (the platform's "Deck surface"). `check-part` flags an option that is not a finish |
 | `metalness`, `roughness` | render-only PBR (0..1) for a `color` / `colorParam` primitive |
 | `opacity` | idle translucency `(0, 1]` for a `color` / `colorParam` primitive, so it reads as a schematic cue (the spawner's drop cone, a light-curtain plane). Not a lamp's `opacity`, which is a lit lens |
@@ -1276,6 +1294,10 @@ what a newly placed part gets. Use it only when a new switch changes what existi
 `fpmUnits` has `whenAbsent: false`, so a belt saved before the switch existed stays in m/s instead of reading
 its `speedTag := 2.0` as two feet per minute; a newly dropped belt takes the scene's Speed, as any
 `imperialUnits` switch does. An ordinary new param needs only `default`.
+
+**`formerly`** (number params) renames a setting: a part saved before the param existed loads the value it stored
+under that key, and saves it under the new one. Two params may name the same old key, which splits one setting in
+two: the spiral conveyor's `inletLead` and `outletLead` both say `formerly: 'lead'`.
 
 **Tag params.** Every `'tag'` param declares `dir` and `stType`, or the part is refused.
 

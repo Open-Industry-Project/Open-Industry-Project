@@ -448,7 +448,7 @@ export function onPointerUp(pp: PointerPress, ec: EditorController, e: PointerEv
   // this per gesture orphans an inclined resize's legs, so don't add a kind check here.
   after = ec.reRestSurfaceParams(
     after,
-    drag.kind === 'resize' ? [drag.id] : drag.ids,
+    drag.kind === 'resize' ? [drag.id, ...(drag.carried ?? [])] : drag.ids,
   )
   const label = dup
     ? dup.origSelection.length > 1

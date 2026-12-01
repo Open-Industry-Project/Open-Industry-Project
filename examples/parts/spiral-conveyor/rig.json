@@ -1,0 +1,31 @@
+{
+  "id": "oip.spiral-conveyor",
+  "name": "Spiral Conveyor",
+  "category": "Equipment",
+  "conveyor": {
+    "bed": "helix",
+    "surface": "belt",
+    "speedParam": "speed",
+    "frictionParam": "friction",
+    "reverseParam": "reverse",
+    "helix": {
+      "innerRadiusParam": "innerRadius",
+      "widthParam": "width",
+      "turnsParam": "turns",
+      "heightParam": "rise",
+      "inletLeadParam": "inletLead",
+      "outletLeadParam": "outletLead",
+      "clockwiseParam": "clockwise"
+    }
+  },
+  "geometry": {
+    "kind": "drawn",
+    "bounds": {
+      "length": 2.3974152748324604,
+      "width": 2.3974152748324604,
+      "top": 3.2
+    },
+    "conveys": true
+  },
+  "materials": []
+}
