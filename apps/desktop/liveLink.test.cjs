@@ -8,7 +8,7 @@ const http = require('node:http')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { test } = require('node:test')
-const { LiveLinkHost, MAX_NAMES, MAX_STREAMS, newToken, startLiveLink, tokenHash } = require('./liveLink.cjs')
+const { LiveLinkHost, MAX_FEEDS, MAX_NAMES, MAX_STREAMS, newToken, startLiveLink, tokenHash } = require('./liveLink.cjs')
 const { liveLinkAtStartup, MAX_REFUSED, readLiveLinkSetting, writeLiveLinkSetting } = require('./liveLinkSetting.cjs')
 
 const PROGRAM = { kind: 'text', id: 'a'.repeat(64), source: 'a'.repeat(64), variables: 2 }
@@ -604,3 +604,84 @@ test('what may be changed is remembered, off too, and only what was allowed', ()
   assert.deepEqual(readLiveLinkSetting(file).allowed, NONE)
   rmSync(dir, { recursive: true, force: true })
 })
+
+// --- cameras (docs/live-link.md, "Cameras") ---
+
+const CAMERA = { id: 'p1/lens', partId: 'p1', link: 'lens', fovDeg: 60, width: 32, height: 16, fps: 20, near: 0.05, far: 50 }
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])
+/** a page with one camera, answering every frame with JPEG at simulated time `t` */
+function cameraPage(host, id) {
+  const p = page(host, id)
+  let t = 0
+  p.answer = (ask) => {
+    if (ask.what === 'cameras') return [CAMERA]
+    if (ask.what !== 'frame') return null
+    if (ask.data.camera !== CAMERA.id) return { error: 'no such camera' }
+    t += 0.05
+    return { camera: CAMERA.id, width: 32, height: 16, fps: CAMERA.fps, time: t, format: ask.data.format, bytes: JPEG }
+  }
+  return p
+}
+/** a GET whose body is kept as bytes */
+const raw = (link, path, token, { onResponse } = {}) =>
+  new Promise((resolve, reject) => {
+    const req = http.request(`${link.url}${path}`, { agent: false, headers: { Authorization: `Bearer ${token}` } }, (res) => {
+      const chunks = []
+      onResponse?.(res, req)
+      res.on('data', (c) => chunks.push(c))
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }))
+      res.on('error', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }))
+    })
+    req.on('error', reject)
+    req.end()
+  })
+
+test('the cameras, and one picture from one', () =>
+  rig(async ({ host, call, link, token }) => {
+    assert.deepEqual((await call('/v1/cameras')).body, { cameras: [] }, 'no editor, no cameras')
+    cameraPage(host, 1)
+    assert.deepEqual((await call('/v1/cameras')).body, { cameras: [CAMERA] })
+    const id = encodeURIComponent(CAMERA.id)
+    const one = await raw(link, `/v1/cameras/${id}/frame`, token())
+    assert.equal(one.status, 200)
+    assert.equal(one.headers['content-type'], 'image/jpeg')
+    assert.equal(one.headers['x-oip-time'], '0.05')
+    assert.deepEqual([...one.body], [...JPEG])
+    assert.equal((await raw(link, `/v1/cameras/${id}/frame?format=png`, token())).headers['content-type'], 'image/png')
+    assert.equal((await call(`/v1/cameras/${encodeURIComponent('p2/lens')}/frame`)).status, 404)
+    for (const q of ['format=gif', 'quality=0', 'quality=2', 'fps=0', 'fps=61']) assert.equal((await call(`/v1/cameras/${id}/feed?${q}`)).status, 400, q)
+    assert.equal((await call(`/v1/cameras/${id}/frame`, { method: 'POST' })).status, 405)
+    assert.equal((await call(`/v1/cameras/${id}/frame`, { headers: { Authorization: 'Bearer wrong' } })).status, 401)
+  }))
+
+test('a camera feed sends pictures at the rate asked, keeps the window awake, and ends with its client', () =>
+  rig(async ({ host, link, token }) => {
+    const p = cameraPage(host, 1)
+    const id = encodeURIComponent(CAMERA.id)
+    let res
+    let req
+    const done = raw(link, `/v1/cameras/${id}/feed?fps=50`, token(), { onResponse: (r, q) => ((res = r), (req = q)) })
+    await settle(250)
+    assert.match(res.headers['content-type'], /^multipart\/x-mixed-replace; boundary=oipframe$/)
+    assert.deepEqual([host.feeds.size, p.awake], [1, [true]])
+    req.destroy()
+    const got = (await done).body.toString('latin1')
+    // the camera's own rate caps what was asked: 20 a second over about a quarter of one
+    const parts = got.split('--oipframe\r\n').slice(1)
+    assert.ok(parts.length >= 3 && parts.length <= 7, `${parts.length} pictures`)
+    assert.match(parts[0], /^Content-Type: image\/jpeg\r\nContent-Length: 4\r\nX-OIP-Time: [\d.]+\r\n\r\n/)
+    await settle()
+    assert.deepEqual([host.feeds.size, p.awake], [0, [true, false]])
+  }))
+
+test('at most so many camera feeds, and turning the link off ends them', () =>
+  rig(async ({ host, link, call, token }) => {
+    cameraPage(host, 1)
+    const id = encodeURIComponent(CAMERA.id)
+    const open = Array.from({ length: MAX_FEEDS }, () => raw(link, `/v1/cameras/${id}/feed`, token()))
+    await settle(100)
+    assert.equal((await call(`/v1/cameras/${id}/feed`)).status, 503)
+    await link.close()
+    for (const f of await Promise.all(open)) assert.ok(f.body.length > 0)
+    assert.equal(host.feeds.size, 0)
+  }))

@@ -28,6 +28,11 @@ const ASK_TIMEOUT_MS = 5000
 /** a comment on an idle stream, so a client and anything between can tell it from a dead one */
 const KEEPALIVE_MS = 15000
 const STOPPED = { running: false, paused: false, speed: 1, time: 0, fault: null }
+/** camera feeds open at once, and the fastest one sends */
+const MAX_FEEDS = 4
+const MAX_FEED_FPS = 60
+/** the multipart boundary of a camera feed */
+const BOUNDARY = 'oipframe'
 
 const newToken = () => randomBytes(32).toString('base64url')
 const digest = (s) => createHash('sha256').update(s).digest()
@@ -150,6 +155,8 @@ class LiveLinkHost {
     this.preferred = null
     /** @type {Set<Stream>} */
     this.streams = new Set()
+    /** the camera feeds open now: each keeps the window awake as a stream does */
+    this.feeds = new Set()
     this.asks = new Map()
     this.nextAsk = 1
     /** the window kept awake, or null */
@@ -224,9 +231,9 @@ class LiveLinkHost {
   }
 
   /** Tell the window what its streams watch, and keep it awake while there are any. */
-  /** The clients with a stream open, each once: the hashes of their tokens. */
+  /** The clients with a stream or a camera feed open, each once: the hashes of their tokens. */
   connected() {
-    return [...new Set([...this.streams].map((s) => s.who))]
+    return [...new Set([...this.streams, ...this.feeds].map((s) => s.who))]
   }
 
   want() {
@@ -238,12 +245,13 @@ class LiveLinkHost {
     }
     const w = this.window
     const on = this.streams.size > 0
-    if (this.awake !== null && (!on || this.awake !== this.serving)) {
+    const awake = on || this.feeds.size > 0
+    if (this.awake !== null && (!awake || this.awake !== this.serving)) {
       this.windows.get(this.awake)?.keepAwake(false)
       this.awake = null
     }
     if (!w) return
-    if (on && this.awake === null) {
+    if (awake && this.awake === null) {
       w.keepAwake(true)
       this.awake = this.serving
     }
@@ -317,11 +325,48 @@ class LiveLinkHost {
     this.want()
   }
 
+  /** A camera feed: a picture of `camera` each `1 / fps` seconds while `res` is open (docs/live-link.md, "Cameras"). */
+  feed(res, camera, opts, who = '') {
+    const feed = { res, who, ended: false, timer: null }
+    this.feeds.add(feed)
+    this.want()
+    const end = () => {
+      if (feed.ended) return
+      feed.ended = true
+      clearTimeout(feed.timer)
+      if (this.feeds.delete(feed)) this.want()
+      if (!res.writableEnded) res.end()
+    }
+    feed.end = end
+    res.on('close', end)
+    const next = async () => {
+      if (feed.ended) return
+      const started = Date.now()
+      const f = await this.ask('frame', { camera, format: opts.format, quality: opts.quality })
+      if (feed.ended) return
+      if (!isFrame(f)) {
+        res.write(`--${BOUNDARY}--\r\n`)
+        return end()
+      }
+      const bytes = Buffer.from(f.bytes.buffer, f.bytes.byteOffset, f.bytes.byteLength)
+      // a client that does not keep up is sent the newest picture, not every one
+      if (res.writableLength < MAX_UNSENT * 16) {
+        res.write(`--${BOUNDARY}\r\nContent-Type: image/${f.format}\r\nContent-Length: ${bytes.length}\r\nX-OIP-Time: ${f.time}\r\n\r\n`)
+        res.write(bytes)
+        res.write('\r\n')
+      }
+      const fps = Math.min(opts.fps ?? f.fps, f.fps, MAX_FEED_FPS)
+      feed.timer = setTimeout(next, Math.max(0, 1000 / fps - (Date.now() - started)))
+    }
+    next()
+  }
+
   endAll(error) {
     for (const s of [...this.streams]) {
       this.streams.delete(s)
       s.end(error)
     }
+    for (const f of [...this.feeds]) f.end()
     this.want()
   }
 
@@ -332,6 +377,7 @@ class LiveLinkHost {
       this.streams.delete(s)
       s.end(error)
     }
+    for (const f of [...this.feeds]) if (f.who === who) f.end()
     this.want()
   }
 }
@@ -398,6 +444,21 @@ function badValues(b) {
   return null
 }
 
+/** A frame as the editor answers it (src/editor/links/liveCameras.ts LiveFrame). */
+const isFrame = (f) => !!f && f.bytes instanceof Uint8Array && (f.format === 'jpeg' || f.format === 'png') && Number.isFinite(f.fps) && f.fps > 0
+
+/** A camera request's options from its query: `format`, `quality` (0 to 1) and, for a feed, `fps`. Or why not. */
+function frameOptions(query) {
+  const q = new URLSearchParams(query)
+  const format = q.get('format') ?? 'jpeg'
+  if (format !== 'jpeg' && format !== 'png') return { error: 'format is jpeg or png' }
+  const quality = q.has('quality') ? Number(q.get('quality')) : 0.85
+  if (!(quality > 0 && quality <= 1)) return { error: 'quality is a number above 0, at most 1' }
+  const fps = q.has('fps') ? Number(q.get('fps')) : undefined
+  if (fps !== undefined && !(fps > 0 && fps <= MAX_FEED_FPS)) return { error: `fps is a number above 0, at most ${MAX_FEED_FPS}` }
+  return { format, quality, fps }
+}
+
 /**
  * Serve `host` on loopback. `token`: a function, so a new one counts at once. `ask(what)`: a change that is not
  * allowed asks the person, and the request waits for the answer; it resolves true when they allow it.
@@ -437,8 +498,41 @@ function startLiveLink(host, { port = DEFAULT_PORT, token, accepts = (t) => same
       host.ask('variables').then((variables) => (Array.isArray(variables) && host.window?.program?.id === program.id ? send(res, 200, { program: program.id, variables }) : send(res, 503, { error: 'the editor did not answer' })))
       return
     }
+    if (path === '/v1/cameras') {
+      if (!only('GET')) return
+      if (!host.window) return send(res, 200, { cameras: [] })
+      host.ask('cameras').then((cameras) => (res.destroyed ? undefined : Array.isArray(cameras) ? send(res, 200, { cameras }) : send(res, 503, { error: 'the editor did not answer' })))
+      return
+    }
+    const cam = /^\/v1\/cameras\/([^/]+)\/(frame|feed)$/.exec(path)
+    if (cam) {
+      if (!only('GET')) return
+      let camera
+      try {
+        camera = decodeURIComponent(cam[1])
+      } catch {
+        return send(res, 400, { error: 'the camera id is not one' })
+      }
+      const opts = frameOptions((req.url ?? '').split('?')[1] ?? '')
+      if (opts.error) return send(res, 400, { error: opts.error })
+      if (cam[2] === 'feed') {
+        if (host.feeds.size >= MAX_FEEDS) return send(res, 503, { error: `at most ${MAX_FEEDS} camera feeds are open at once` })
+        res.writeHead(200, { ...CORS, 'Content-Type': `multipart/x-mixed-replace; boundary=${BOUNDARY}`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+        req.socket.setNoDelay(true)
+        return host.feed(res, camera, opts, who)
+      }
+      host.ask('frame', { camera, format: opts.format, quality: opts.quality }).then((f) => {
+        if (res.destroyed) return
+        if (f && f.error) return send(res, 404, { error: f.error })
+        if (!isFrame(f)) return send(res, 503, { error: 'the editor did not answer' })
+        const bytes = Buffer.from(f.bytes.buffer, f.bytes.byteOffset, f.bytes.byteLength)
+        res.writeHead(200, { ...CORS, 'Content-Type': `image/${f.format}`, 'Content-Length': bytes.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-OIP-Time': String(f.time), 'Access-Control-Expose-Headers': 'X-OIP-Time' })
+        res.end(bytes)
+      })
+      return
+    }
     const change = Object.hasOwn(CHANGES, path) ? CHANGES[path] : null
-    if (path !== '/v1/stream' && !change) return send(res, 404, { error: `not found: /v1/hello, /v1/variables, /v1/stream and ${Object.keys(CHANGES).join(', ')} are` })
+    if (path !== '/v1/stream' && !change) return send(res, 404, { error: `not found: /v1/hello, /v1/variables, /v1/stream, /v1/cameras and ${Object.keys(CHANGES).join(', ')} are` })
     if (!only('POST')) return
     // (the body waits, unread, while the person is asked)
     if (change && !host.allowed(who)[change.needs] && !(await ask(change.needs, who))) return void (!res.destroyed && send(res, 403, { error: `${path} needs a permission it does not have: Settings > Live link has it` }))
@@ -538,4 +632,4 @@ function registerLiveLink(ipcMain, host) {
   ipcMain.on('livelink:answer', (event, m) => host.answer(event.sender.id, m?.n, m?.answer))
 }
 
-module.exports = { DEFAULT_PORT, LiveLinkHost, MAX_NAMES, MAX_STREAMS, newToken, registerLiveLink, startLiveLink, tokenHash }
+module.exports = { DEFAULT_PORT, LiveLinkHost, MAX_FEEDS, MAX_NAMES, MAX_STREAMS, newToken, registerLiveLink, startLiveLink, tokenHash }

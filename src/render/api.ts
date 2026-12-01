@@ -4,6 +4,7 @@ import type { PartInstance, SceneJSON } from '../core/types'
 import type { DisplayUnits } from '../core/units'
 import type { SubPose } from '../core/rig/rigPose'
 import type { SweepResizeHandle } from '../core/conveyor/sweepGizmo'
+import type { CameraFeeds } from './viewport/cameraFeeds'
 
 export interface RenderStats {
   drawCalls: number
@@ -709,5 +710,7 @@ export interface IRenderView {
   showRotationFeedback(angleRad: number | null): void
 
   getStats(): RenderStats
+  /** the parts' camera links: list them, and take a picture from one (cameraFeeds.ts, docs/live-link.md "Cameras") */
+  readonly cameraFeeds: Pick<CameraFeeds, 'list' | 'capture' | 'prune'>
   dispose(): void
 }

@@ -273,6 +273,10 @@ export function checkGeometryRefs(geometry: PartPackageGeometry, params: ParamSc
     }
     if (l.beam?.rangeParam !== undefined) ref(`${at}.beam.rangeParam`, l.beam.rangeParam, 'number')
     if (l.beam?.showParam !== undefined) ref(`${at}.beam.showParam`, l.beam.showParam, 'boolean')
+    for (const key of ['fovParam', 'widthParam', 'heightParam', 'fpsParam'] as const) {
+      const name = l.camera?.[key]
+      if (name !== undefined) ref(`${at}.camera.${key}`, name, 'number')
+    }
     if (l.squash) {
       const lamp = l.squash.lamp ?? l.name
       if (!lampNames.has(lamp)) {

@@ -123,6 +123,57 @@ A client that does not keep up is sent the newest value of each name, not every 
 While a stream is open the simulation goes on when the app's window is covered or minimized. Otherwise it stops then.
 With several windows open, the link is to the one the person used last, and a stream moves with it: a `hello` says so.
 
+## Cameras
+
+A part's camera link (`camera` in its rig, docs/part-authoring-guide.md; the Vision Camera part has one) takes pictures
+of the scene for a vision program on this computer: OpenCV, a trained detector, a commercial vision stack. The app draws
+a camera only while a client asks for its pictures, from where the link stands, without the editor's own drawings
+(gizmos, sensor beams, the grid, flow arrows). The program's result goes back to the PLC as any outside input does:
+over MQTT, OPC UA, or this link's `POST /v1/write`.
+
+### `GET /v1/cameras`
+
+`{ "cameras": [{ "id": "<part id>/<link>", "partId": "...", "link": "eye", "fovDeg": 60, "width": 640, "height": 480,
+"fps": 15, "near": 0.05, "far": 50 }] }`: every camera of the parts in the scene, at their params now. The id stays the
+same across saves. It holds a `/`, so a URL carries it encoded (`p1%2Feye`).
+
+### `GET /v1/cameras/<id>/frame`
+
+One picture, taken now: `image/jpeg`, or `image/png` with `?format=png` (lossless, for a test that compares pixels).
+`?quality=` sets the JPEG quality, above 0 and at most 1 (default 0.85). `X-OIP-Time` is the simulated seconds it
+shows. 404 when there is no such camera.
+
+### `GET /v1/cameras/<id>/feed`
+
+Pictures for as long as the client keeps the request open, as `multipart/x-mixed-replace` (MJPEG with JPEG frames),
+each part with its own `Content-Type`, `Content-Length` and `X-OIP-Time`. They come at the camera's `fps`, or slower
+with `?fps=`, and never faster than 60 a second. `format` and `quality` are as for `frame`. A client that does not keep
+up misses pictures rather than holding older ones. At most 4 feeds are open at once. While one is open the simulation
+goes on when the app's window is covered or minimized, as it does for a stream.
+
+The rate is wall-clock time. A picture shows the scene at its `X-OIP-Time`, so a program that needs a picture at known
+simulated times pauses the simulation (`POST /v1/control`) or asks for single frames.
+
+In Python, with OpenCV:
+
+```python
+import cv2, numpy as np, requests
+
+URL, TOKEN = "http://127.0.0.1:5190", "<the token from Settings > Live link>"
+auth = {"Authorization": f"Bearer {TOKEN}"}
+cam = requests.get(f"{URL}/v1/cameras", headers=auth).json()["cameras"][0]
+feed = requests.get(f"{URL}/v1/cameras/{requests.utils.quote(cam['id'], safe='')}/feed", headers=auth, stream=True)
+buf = b""
+for chunk in feed.iter_content(64 * 1024):
+    buf += chunk
+    start, end = buf.find(b"\xff\xd8"), buf.find(b"\xff\xd9")
+    if start < 0 or end < start:
+        continue
+    img = cv2.imdecode(np.frombuffer(buf[start:end + 2], np.uint8), cv2.IMREAD_COLOR)
+    buf = buf[end + 2:]
+    # find the parcels in img, then write what was found to the PLC (MQTT, OPC UA or POST /v1/write)
+```
+
 ## Changing things
 
 Each of four permissions is off until the person turns it on. A paired program has its own, which it asked for when it

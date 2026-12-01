@@ -1,0 +1,241 @@
+{
+  "id": "oip.vision-camera",
+  "name": "Vision Camera",
+  "category": "Devices",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "base",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.4,
+            0.02,
+            0.4
+          ]
+        },
+        "offset": [
+          0,
+          0.01,
+          0
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "mast",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.06,
+            2.125,
+            0.06
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "mountHeight",
+              "scale": 1,
+              "add": 0.125
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1.0625,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 0.5,
+            "add": 0.0625
+          }
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "arm",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.05,
+            0.05,
+            0.63
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "reach",
+              "add": 0.03
+            }
+          ]
+        },
+        "offset": [
+          0,
+          2.125,
+          0.315
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 1,
+            "add": 0.125
+          },
+          {
+            "axis": 2,
+            "param": "reach",
+            "scale": 0.5,
+            "add": 0.015
+          }
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "head",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          2,
+          0.6
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 1,
+            "add": 0
+          },
+          {
+            "axis": 2,
+            "param": "reach"
+          }
+        ]
+      },
+      {
+        "name": "gimbal",
+        "parent": "head",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.065,
+          0
+        ]
+      },
+      {
+        "name": "body",
+        "parent": "gimbal",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.07,
+            0.07,
+            0.11
+          ]
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "color": [
+          0.02,
+          0.02,
+          0.02
+        ]
+      },
+      {
+        "name": "lens",
+        "parent": "gimbal",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.022,
+          "height": 0.03
+        },
+        "offset": [
+          0,
+          -0.05,
+          0
+        ],
+        "color": [
+          0.02,
+          0.02,
+          0.02
+        ],
+        "collision": "none"
+      },
+      {
+        "name": "eye",
+        "parent": "gimbal",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          -0.065,
+          0
+        ],
+        "rotation": [
+          1.57079633,
+          0,
+          0
+        ],
+        "camera": {
+          "fovDeg": 60,
+          "width": 640,
+          "height": 480,
+          "fps": 15,
+          "near": 0.05,
+          "far": 50,
+          "fovParam": "fovDeg",
+          "widthParam": "resX",
+          "heightParam": "resY",
+          "fpsParam": "fps"
+        }
+      }
+    ],
+    "joints": [
+      {
+        "name": "tilt",
+        "link": "gimbal",
+        "type": "revolute",
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "min": -1.04719755,
+        "max": 1.04719755,
+        "rest": {
+          "param": "tiltDeg",
+          "scale": 0.01745329
+        }
+      }
+    ],
+    "bounds": {
+      "length": 0.4,
+      "width": 0.855,
+      "centerZ": 0.2275,
+      "top": 2.15
+    }
+  },
+  "materials": []
+}
