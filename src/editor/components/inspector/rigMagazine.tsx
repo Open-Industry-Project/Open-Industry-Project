@@ -50,7 +50,18 @@ const M = defineMessages('inspector.rigMagazine', {
   plcTip: 'How a PLC asks this magazine for an item without code. Dispense tag writes the behavior script for you; None leaves the script to you.',
   plcNone: 'None (behavior code)',
   plcTag: 'Dispense tag',
-  plcHint: 'On each placed copy, Stored product and Capacity set what it holds, the Stock section sets how many it starts a run with, and the Comms fields name the PLC variables: Dispense is a BOOL the program writes (each rising edge lets one item out), Count an INT and Empty a BOOL it reads.',
+  plcSteps: 'To connect it to a PLC: place the part in the scene, select it, and under Comms type the name of a PLC variable in each of these fields.',
+  plcField: 'Comms field',
+  plcType: 'Type',
+  plcMeaning: 'What it does',
+  plcDispense: 'Dispense',
+  plcDispenseDoes: 'The program writes it. Each change from FALSE to TRUE lets one item out.',
+  plcCount: 'Count',
+  plcCountDoes: 'The program reads it: how many items are left.',
+  plcEmpty: 'Empty',
+  plcEmptyDoes: 'The program reads it: TRUE when the magazine is out of items.',
+  plcExample: 'Example, with the fields set to MagDispense and MagEmpty. One item comes out each time Start goes TRUE, unless the magazine is empty:',
+  plcAlso: 'Stored product, Capacity and the starting amount (Stock) are also set on the placed part.',
   plcReplace: 'This part has its own behavior script. Dispense tag writes a new one in its place. Undo brings yours back. Continue?',
   codeHint: 'Without PLC control, the behavior asks for an item with these lines. Replace true with your condition:',
   remove: 'Remove magazine',
@@ -212,9 +223,39 @@ export function MagazineSection({
         </span>
       </label>
       {plc ? (
-        <p className="inspector-hint" data-testid="magazine-plc-hint">
-          {t(M.plcHint)}
-        </p>
+        <div data-testid="magazine-plc-hint">
+          <p className="inspector-hint">{t(M.plcSteps)}</p>
+          <table className="rig-tags">
+            <thead>
+              <tr>
+                <th>{t(M.plcField)}</th>
+                <th>{t(M.plcType)}</th>
+                <th>{t(M.plcMeaning)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>{t(M.plcDispense)}</td>
+                <td>{'BOOL' /* i18n-ok: IEC type name */}</td>
+                <td>{t(M.plcDispenseDoes)}</td>
+              </tr>
+              <tr>
+                <td>{t(M.plcCount)}</td>
+                <td>{'INT' /* i18n-ok: IEC type name */}</td>
+                <td>{t(M.plcCountDoes)}</td>
+              </tr>
+              <tr>
+                <td>{t(M.plcEmpty)}</td>
+                <td>{'BOOL' /* i18n-ok: IEC type name */}</td>
+                <td>{t(M.plcEmptyDoes)}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="inspector-hint">{t(M.plcExample)}</p>
+          {/* i18n-ok: Structured Text, as a program spells it */}
+          <pre className="rig-code" data-testid="magazine-plc-example">{'MagDispense := Start AND NOT MagEmpty;'}</pre>
+          <p className="inspector-hint">{t(M.plcAlso)}</p>
+        </div>
       ) : (
         <>
           <p className="inspector-hint" data-testid="magazine-code-hint">
