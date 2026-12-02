@@ -231,15 +231,17 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
   })
 
   // the cases a magazine must get right beside the plain one: each a part of its own, with no stock in the scene
-  const run = (id: string, links: unknown[], behaviorSrc: string, params: Record<string, unknown> = {}, extra: Partial<PartInstance> = {}): SimWorld => {
+  let lastScene: SceneJSON | null = null
+  const run = (id: string, links: unknown[], behaviorSrc: string, params: Record<string, unknown> = {}, extra: Partial<PartInstance> = {}, joints: unknown[] = [], others: PartInstance[] = []): SimWorld => {
     clearPackages()
-    const pkg = { id, name: id, geometry: { kind: 'rig', links, joints: [], bounds: { length: 1, width: 1, top: 2 } } } as unknown as PackageManifest
+    const pkg = { id, name: id, geometry: { kind: 'rig', links, joints, bounds: { length: 1, width: 1, top: 2 } } } as unknown as PackageManifest
     const box = loadExample('box')
     const packages = [buildPackage(pkg, behaviorSrc), buildPackage(box.manifest, box.behavior)]
     for (const p of packages) registerPackage(p)
-    const parts = [{ id: 'm', type: 'part', packageId: id, position: [0, MACHINE_Y, 0], rotationY: 0, params, ...extra }] as PartInstance[]
+    const parts = [{ id: 'm', type: 'part', packageId: id, position: [0, MACHINE_Y, 0], rotationY: 0, params, ...extra }, ...others] as PartInstance[]
     const res = validateScene({ version: SCENE_VERSION, packages, parts })
     if (!res.ok) throw new Error(res.errors.join('; '))
+    lastScene = res.scene
     world = new SimWorld(Jolt, res.scene)
     return world
   }
@@ -291,6 +293,46 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
     const w = run('acme.two', [node('a', { offset: [-0.5, P / 2, 0], array: eight }), node('b', { offset: [0.5, P / 2, 0], array: eight })], 'definePart({ step() {} })')
     runFor(w, 2)
     expect(heldAt(w)).toHaveLength(16)
+  })
+
+  it('that starts full under a link a joint has moved makes its items where its positions stand', () => {
+    const lift = { name: 'lift', shape: { kind: 'frame' }, offset: [0, 0, 0] }
+    const src = `definePart({ joints: ['lift'], step(ctx) { ctx.setJoint('lift', ${STROKE}) } })`
+    const w = run('acme.lowered', [lift, node('mag', { parent: 'lift' })], src, {}, {}, [{ name: 'lift', link: 'lift', type: 'prismatic', axis: [0, -1, 0], min: 0, max: STROKE }])
+    runFor(w, 1.5)
+    const at = heldAt(w)
+    expect(at).toHaveLength(3)
+    // the stroke is more than the grip area is tall: made at the joint's zero, the items would stand outside it
+    expect(at[0]!.y - MACHINE_Y).toBeCloseTo(P / 2 - STROKE, 2)
+  })
+
+  it('takes in a loose item from an intake zone that covers only the next free position', () => {
+    // a made box is 0.4 tall: a pitch of that and a little, so one dropped onto the stack lands in the next position
+    const H = 0.41
+    const mouth = { name: 'mouth', hidden: true, collision: 'none', shape: { kind: 'box', size: [0.3, H * 0.9, 0.3] }, offset: [0, H * 2.5, 0], zone: { size: [0.3, H * 0.9, 0.3] } }
+    const mag = node('mag', { offset: [0, H / 2, 0], array: { copies: 3, step: [0, H, 0], posable: true }, magazine: { part: 'oip.box', out: 'down', travel: H + 0.01, startsFull: true, intake: 'mouth' } })
+    const loose: PartInstance = { id: 'b', type: 'part', packageId: 'oip.box', position: [0, MACHINE_Y + H * 2.5 + 2.5, 0], rotationY: 0, params: {} }
+    const w = run('acme.mouth', [mag, mouth], 'definePart({ step() {} })', { 'mag.stock': 2 }, {}, [], [loose])
+    // the loose one is dropped from high enough to land on the stack after the start, when the two are held
+    runFor(w, 0.6)
+    expect(heldAt(w)).toHaveLength(2)
+    runFor(w, 2.4)
+    // the two it holds stand outside the zone, and the one that landed in it is taken in
+    expect(heldAt(w)).toHaveLength(3)
+  })
+
+  it('built again in the middle of a run (a param of its part was edited) makes no second stock', () => {
+    const src = "definePart({ params: { note: { type: 'number', default: 0 } }, step() {} })"
+    const w = run('acme.edited', [node('mag')], src)
+    runFor(w, 1.5)
+    w.dispense('m', 'mag')
+    runFor(w, 1.5)
+    expect(heldAt(w)).toHaveLength(2)
+    const scene = lastScene!
+    w.updateScene({ ...scene, parts: scene.parts.map((p) => (p.id === 'm' ? ({ ...p, params: { ...(p as SdkPart).params, note: 1 } } as PartInstance) : p)) })
+    runFor(w, 1.5)
+    // the two it held are taken again, and the position the dispensed one left stays free
+    expect(heldAt(w)).toHaveLength(2)
   })
 
   it('wakes a part that is called only when its inputs change: for a request from outside, and for its new count', () => {

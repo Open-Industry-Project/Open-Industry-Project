@@ -63,9 +63,13 @@ A part is one portable, deterministic package:
     `startsFull` a run starts with the cargo parts standing in the positions, parented to the part (Fill places
     them). `ctx.dispense(link)` asks for one item (requests are counted) and `ctx.magazine(link)` gives `count`,
     `capacity`, `empty`, `full`, `blocked`, `busy`, `dispensed`, `front` and `going`; it is null only for a link
-    that is not a magazine. `outlet` and `intake` name zone links: an item of the product in the outlet holds the
-    next one back, and one in the intake is taken in. A zone is counted where it stands at rest and does not move
-    with a link. The Stock section shows one magazine of a part: the first that starts full, else the first. In the
+    that is not a magazine. A magazine that starts full reports the amount it starts with from the first tick;
+    one that takes the cargo standing in it reports 0 for about half a second, until its grips have reported.
+    `outlet` and `intake` name zone links: an item of the product in the outlet holds the
+    next one back, and one standing loose in the intake is taken in (an item a gripper holds is not counted, so
+    the intake may cover the whole stack or only the place the next item comes to rest). A zone is counted where
+    it stands at rest and does not move with a link. A magazine that starts full makes its items where its
+    positions stand as the run starts, under whatever joints have moved them. The Stock section shows one magazine of a part: the first that starts full, else the first. In the
     part editor a node's Magazine section adds one, sized to its product, sets it up, and tries it (Test
     dispense); PLC control: Dispense tag writes the behavior
     ([stack-magazine](../examples/parts/stack-magazine/); its tags are the shared

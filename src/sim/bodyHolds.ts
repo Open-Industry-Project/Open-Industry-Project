@@ -49,6 +49,11 @@ export class BodyHolds {
     return this.holders.get(box.id)?.kind === 'pilot'
   }
 
+  /** a rig gripper holds this piece */
+  gripHeld(box: LiveBox): boolean {
+    return this.holders.get(box.id)?.kind === 'grip'
+  }
+
   /**
    * Make `holder` the only holder of `box` (see holders) and set the body up for it: a gripper or a pin takes it
    * kinematic, at rest, and sets its pose itself; the pilot keeps it dynamic with gravity off for drive()

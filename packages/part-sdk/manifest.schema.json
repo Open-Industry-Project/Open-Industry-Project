@@ -1266,7 +1266,7 @@
           "type": "string"
         },
         "intake": {
-          "description": "a `zone` link of the part where a loose item of the stored product is taken in, at the back of the queue. For a\nstack it is the whole shaft: the item falls onto the stack and is gripped where it comes to rest.",
+          "description": "a `zone` link of the part where a loose item of the stored product is taken in, at the back of the queue: it is\ngripped where it comes to rest. An item a gripper holds is not counted, so the zone may cover the whole shaft\nof a stack or only the place the next item lands.",
           "type": "string"
         }
       },

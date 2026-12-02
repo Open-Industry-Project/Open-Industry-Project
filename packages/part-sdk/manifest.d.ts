@@ -117,8 +117,9 @@ export interface RigMagazine {
     /** a `zone` link of the part: while an item of the stored product stands in it, the next one is held back. A zone
      *  is counted where it stands at rest and does not move with a link. Omit for a magazine that never waits. */
     outlet?: string;
-    /** a `zone` link of the part where a loose item of the stored product is taken in, at the back of the queue. For a
-     *  stack it is the whole shaft: the item falls onto the stack and is gripped where it comes to rest. */
+    /** a `zone` link of the part where a loose item of the stored product is taken in, at the back of the queue: it is
+     *  gripped where it comes to rest. An item a gripper holds is not counted, so the zone may cover the whole shaft
+     *  of a stack or only the place the next item lands. */
     intake?: string;
 }
 

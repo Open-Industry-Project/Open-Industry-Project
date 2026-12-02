@@ -17,10 +17,11 @@ import type { PilotCapsule } from './pilotCapsule'
 import { marksOf } from './worldTypes'
 import type { LiveBox, StepClock } from './worldTypes'
 
-function tally(into: Record<string, ZoneTally>, key: string, age: number): void {
+function tally(into: Record<string, ZoneTally>, key: string, age: number, held: boolean): void {
   const t = (into[key] ??= { n: 0, age: 0 })
   t.n++
   t.age += age
+  if (held) t.held = (t.held ?? 0) + 1
 }
 
 export class SensorRegistry {
@@ -218,8 +219,9 @@ export class SensorRegistry {
         const a = now - box.spawnTime
         age += a
         mix ??= { products: {}, kinds: {} }
-        tally(mix.products, box.product, a)
-        tally(mix.kinds, cargoKindName(box.kind), a)
+        const held = holds.gripHeld(box)
+        tally(mix.products, box.product, a, held)
+        tally(mix.kinds, cargoKindName(box.kind), a, held)
         const mk = box.marks || box.unit ? marksOf(box) : null
         if (mk) {
           for (const k in mk) {

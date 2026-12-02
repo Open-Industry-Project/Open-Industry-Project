@@ -37,7 +37,7 @@ export const SIM_HANG_FIRST_FRAME_MS = 30_000
 export const SIM_HANG_MS = 10_000
 
 /** how long a magazine request made while stopped waits for a run to start, ms */
-const DISPENSE_ON_START_MS = 10000
+const DISPENSE_ON_START_MS = 3000
 
 export class SimClient {
   onFrame: (frame: BoxFrame) => void = () => {}

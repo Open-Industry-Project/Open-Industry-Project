@@ -390,6 +390,8 @@ function seedFrom(paramsJson: string): number {
   return h >>> 0
 }
 
+const NO_MAGAZINES: Instance['magazines'] = []
+
 export function create(source: string, paramsJson = '{}', jointsJson?: string, arraysJson?: string): number {
   try {
     // The one eval chokepoint for part code lives in core/parts/partScript.ts, shared with the render/headless
@@ -862,6 +864,11 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
           pose: (i, position, quat) => ctx.setSubPose(name, { position: [position[0], position[1], position[2]], quat: [quat[0], quat[1], quat[2], quat[3]] }, i),
           grip: (i, on) => ctx.setGrip(name, on, i),
           zone: (zone, product) => ctx.zone(zone, { part: product }),
+          loose: (zone, product) => {
+            const t = sensed.zoneMix[zone]?.products[product]
+            return t ? t.n - (t.held ?? 0) : 0
+          },
+          joints: () => measuredJoints,
           // the host takes a few items a tick from one part: one it does not take is asked for again
           make: (product, productParams, position) => {
             const before = out.spawns.length
@@ -1070,8 +1077,10 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
     ;((inst.def.react ?? inst.def.step) as (c: typeof ctx, dt: number) => void)(ctx, dt)
     // the magazines run after the tick's commands, so a request made this tick starts this tick. One with
     // something moving or waiting keeps a reactive part called
-    for (const m of inst.magazines) {
-      m.mag.step(m.io, dt)
+    // Not in the stopped editor's preview (idlePose.ts), which has no world: with no grips reporting, every
+    // position would be put away out of sight, and a magazine link that is drawn would vanish
+    for (const m of input.position === undefined ? NO_MAGAZINES : inst.magazines) {
+      m.mag.step(m.io, dt, ctx.simTime)
       // and one whose state is not what the part last read is read again, so the tags written from it are current
       if (!m.mag.settled || m.mag.takeChange()) inst.again.v = true
     }

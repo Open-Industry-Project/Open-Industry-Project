@@ -1265,9 +1265,10 @@ export interface PosableArraySpec {
   offsetParams?: SizeParamRef[]
   /** a magazine link: its rest rotation, which its copies keep */
   quat?: Quat
-  /** a magazine link: the links above it, root first, each with what places it at rest. The magazine resolves them
-   *  with the placed copy's params, for the items it makes at the start (a joint is taken at its zero) */
-  ancestors?: { offset: Vec3Tuple; offsetParams?: SizeParamRef[]; quat?: Quat }[]
+  /** a magazine link under another link: the links above it, root first, and the joints that move them (with the
+   *  joint each follower follows). The magazine poses them with the placed copy's params and the joints as they
+   *  stand, to make its starting items where its positions are */
+  chain?: { links: RigLink[]; joints: RigJoint[] }
 }
 
 /** The rig's posable array links (`array.posable`), as the JSON a behavior is created with, or undefined when it has
@@ -1275,14 +1276,26 @@ export interface PosableArraySpec {
 export function posableArraysJson(geometry: { kind: string; links?: readonly RigLink[] }): string | undefined {
   if (geometry.kind !== 'rig' || !geometry.links) return undefined
   const byName = new Map(geometry.links.map((l) => [l.name, l]))
-  const restOf = (l: RigLink): Pick<PosableArraySpec, 'quat' | 'ancestors'> => {
-    const ancestors: NonNullable<PosableArraySpec['ancestors']> = []
+  const allJoints = (geometry as { joints?: readonly RigJoint[] }).joints ?? []
+  const restOf = (l: RigLink): Pick<PosableArraySpec, 'quat' | 'chain'> => {
+    const links: RigLink[] = []
     for (let up = l.parent !== undefined ? byName.get(l.parent) : undefined, guard = 0; up && guard < 64; up = up.parent !== undefined ? byName.get(up.parent) : undefined, guard++) {
-      const q = restQuatOf(up)
-      ancestors.unshift({ offset: up.offset, ...(up.offsetParams ? { offsetParams: up.offsetParams } : {}), ...(q !== IDENTITY_QUAT ? { quat: q } : {}) })
+      // what poses the link, without what it holds or stores
+      const pose: RigLink = { ...up }
+      delete pose.array
+      delete pose.grip
+      delete pose.magazine
+      links.unshift(pose)
+    }
+    const names = new Set(links.map((x) => x.name))
+    const joints = allJoints.filter((j) => names.has(j.link))
+    // a follower is posed from its leader's value, so the leader comes too (its own link need not be in the chain)
+    for (const j of [...joints]) {
+      const leader = j.mimic ? allJoints.find((x) => x.name === j.mimic!.joint) : undefined
+      if (leader && !joints.includes(leader)) joints.push(leader)
     }
     const own = restQuatOf(l)
-    return { ...(own !== IDENTITY_QUAT ? { quat: own } : {}), ...(ancestors.length > 0 ? { ancestors } : {}) }
+    return { ...(own !== IDENTITY_QUAT ? { quat: own } : {}), ...(links.length > 0 ? { chain: { links, joints } } : {}) }
   }
   const specs: PosableArraySpec[] = geometry.links
     .filter((l) => l.array?.posable === true)

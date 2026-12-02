@@ -13,7 +13,7 @@ import { fitRigToModel } from '../../core/parts/modelFit'
 import { meshLinkBox, parseGlb, type Box3Like } from '../../core/glbBox'
 import { canDeleteRigNode, defaultShape, rigSubtree } from '../rigTree'
 import { mergeRigPiece as mergedGeometry, releaseKeptNodes, reparentRigLink as reparentedGeometry, setRigPivot as pivotedGeometry, splitRigNode as splitGeometry } from '../rigSplit'
-import { DEFAULT_MAGAZINE_CAPACITY, gripConfigKey, hasGripTag, isReplaceableBehavior, jointPlcBehavior, jointPlcKeys, magazineConfigKey, readJointPlcConfig, type JointPlcConfig, type JointPlcMode } from '../jointPlcControl'
+import { DEFAULT_MAGAZINE_CAPACITY, gripConfigKey, hasGripTag, isReplaceableBehavior, jointPlcBehavior, jointPlcKeys, magazineConfigKey, magazineTagOf, readJointPlcConfig, type JointPlcConfig, type JointPlcMode } from '../jointPlcControl'
 import type { AuthorableShapeKind } from '../rigTree'
 import type { PartAsset, PartMaterial, PartPackage, RigGeometry, RigGrip, RigJoint, RigLink, RigMagazine, RigServo, RigShape } from '../../core/parts/partPackage'
 import { buildPackage, manifestOfPackage } from '../../sim/buildPackage'
@@ -93,10 +93,12 @@ export function renameRigNode(
   if (!next) return false // blank/unchanged/colliding name - nothing to commit (and no prompt)
   const newName = rawName.trim()
   const geometry = { ...pkg.geometry, links: next.links, joints: next.joints }
-  // a panel-written script that drives this node's grip area is written again under the new name, with nothing asked
+  // a panel-written script that drives this node's grip area or magazine is written again under the new name, with
+  // nothing asked
   const config = readJointPlcConfig(pkg.behavior)
-  if (config && hasGripTag(config, linkName)) {
-    const renamed = Object.fromEntries(Object.entries(config).map(([k, v]) => [k === gripConfigKey(linkName) ? gripConfigKey(newName) : k, v]))
+  if (config && (hasGripTag(config, linkName) || magazineTagOf(config, linkName))) {
+    const to: Record<string, string> = { [gripConfigKey(linkName)]: gripConfigKey(newName), [magazineConfigKey(linkName)]: magazineConfigKey(newName) }
+    const renamed = Object.fromEntries(Object.entries(config).map(([k, v]) => [to[k] ?? k, v]))
     ec.store.commitPackage('Rename node', withJointPlcScript({ ...pkg, geometry }, renamed))
   } else {
     // guarded behavior-source half: rewrite whole-literal link-name args only when the author opts in
@@ -209,12 +211,14 @@ export function selectedGripArea(s: Pick<EditorState, 'selectedRigNode' | 'scene
   // a magazine node: the whole stack is drawn, from its first position to its last, with one item of the stored
   // product in the first. A position's grip area is 0.6 of an item, so the box is that much larger
   if (zone && link.magazine && link.array) {
-    const deltas = arrayInstanceDeltas(link.array, resolvePartParams(getPackage((part as SdkPart).packageId)?.params ?? {}, params) as RigParams, undefined, link.showParam)
+    const resolved = resolvePartParams(getPackage((part as SdkPart).packageId)?.params ?? {}, params) as RigParams
+    const deltas = arrayInstanceDeltas(link.array, resolved, undefined, link.showParam)
     const last = deltas[deltas.length - 1] ?? [0, 0, 0]
     const item: [number, number, number] = [zone.half[0] / 0.6, zone.half[1] / 0.6, zone.half[2] / 0.6]
     // A node: the product the node's Magazine section names, in every position. A placed copy: the product it is
     // set to, in the positions it starts a run with. Not during a run, where the real items are there to see
-    const picked = made && link.magazine.partParam ? params[link.magazine.partParam] : undefined
+    // the copy's product as the run resolves it: the param's default when the copy sets none
+    const picked = made && link.magazine.partParam ? resolved[link.magazine.partParam] : undefined
     const product = typeof picked === 'string' && picked ? picked : link.magazine.part
     const shown = s.running ? 0 : made ? made.amount : deltas.length
     return {
@@ -522,8 +526,11 @@ export function removeMagazine(ec: AuthoringDeps, packageId: string, linkName: s
   const off = readJointPlcConfig(pkg.behavior)?.[magazineConfigKey(linkName)] ? withMagazinePlc(pkg, linkName, null) : pkg
   const base = off ?? pkg
   if (base.geometry.kind !== 'rig') return
-  const links = base.geometry.links.filter((l) => l.name !== linkName && l.parent !== linkName)
-  ec.store.commitPackage('Remove magazine', { ...base, geometry: { ...base.geometry, links } })
+  // the node and everything under it, with the joints that drive them, as Delete node does
+  const remove = rigSubtree(base.geometry, linkName)
+  const links = base.geometry.links.filter((l) => !remove.has(l.name))
+  const joints = base.geometry.joints.filter((j) => !remove.has(j.link))
+  ec.store.commitPackage('Remove magazine', withJointPlcScript({ ...base, geometry: { ...base.geometry, links, joints } }))
   const focused = ec.store.getState().focusedPartId
   const parent = pkg.geometry.links.find((l) => l.name === linkName)?.parent
   if (focused && parent) ec.store.selectRigNode(focused, parent)

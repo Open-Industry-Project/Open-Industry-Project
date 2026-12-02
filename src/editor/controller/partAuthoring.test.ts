@@ -3,9 +3,9 @@ import type { PartPackage, RigJoint } from '../../core/parts/partPackage'
 import { registerPackage, unregisterPackage } from '../../core/parts/partRegistry'
 import { buildPackage, manifestOfPackage } from '../../sim/buildPackage'
 import { validatePart } from '../../sim/validatePart'
-import { gripConfigKey, jointPlcBehavior, readJointPlcConfig } from '../jointPlcControl'
+import { gripConfigKey, jointPlcBehavior, magazineConfigKey, readJointPlcConfig } from '../jointPlcControl'
 import { getPackage } from '../../core/parts/partRegistry'
-import { addGripArea, addNewPart, deleteRigNode, editRigLink, renameRigNode, saveAsNewPart, selectedGripArea, setGripPlcControl, setRigJoint, type AuthoringDeps } from './partAuthoring'
+import { addGripArea, addMagazine, addNewPart, deleteRigNode, editRigLink, removeMagazine, renameRigNode, saveAsNewPart, selectedGripArea, setGripPlcControl, setMagazinePlcControl, setRigJoint, type AuthoringDeps } from './partAuthoring'
 import { setNextIdSuffix } from '../../core/scene/scene'
 import { clearPackages } from '../../core/parts/partRegistry'
 
@@ -190,6 +190,46 @@ describe('a grip area', () => {
     editRigLink(ec, ID, 'cup', { grip: null })
     expect(link('cup')?.grip).toBeUndefined()
     expect(readJointPlcConfig(getPackage(ID)!.behavior)).toBeNull()
+    expect(validatePart(manifestOfPackage(getPackage(ID)!), getPackage(ID)!.behavior).diagnostics).toEqual([])
+  })
+
+  it('a magazine keeps Dispense tag under a new name when its node is renamed', () => {
+    register()
+    const { ec } = deps()
+    addMagazine(ec, ID, 'hand', 'oip.box')
+    expect(setMagazinePlcControl(ec, ID, 'magazine', 4, () => true)).toBe(true)
+    const keys = Object.keys(getPackage(ID)!.params)
+    let asked = 0
+    expect(renameRigNode(ec, ID, 'magazine', 'stack', () => (asked++, true))).toBe(true)
+    expect(asked).toBe(0)
+    // the script asks the new name for an item, under the same param keys, so placed copies stay bound
+    expect(getPackage(ID)!.behavior).toContain('magazine(ctx, "stack",')
+    expect(readJointPlcConfig(getPackage(ID)!.behavior)?.[magazineConfigKey('stack')]).toMatchObject({ mode: 'magazine', capacity: 4 })
+    expect(Object.keys(getPackage(ID)!.params)).toEqual(keys)
+    expect(link('stack')?.array?.count).toBe(keys.find((k) => k.endsWith('Capacity')))
+    expect(validatePart(manifestOfPackage(getPackage(ID)!), getPackage(ID)!.behavior).diagnostics).toEqual([])
+  })
+
+  it('a removed magazine takes everything under it, and the joints that drive it, with it', () => {
+    register()
+    const { ec } = deps()
+    addMagazine(ec, ID, 'hand', 'oip.box')
+    const pkg = getPackage(ID)!
+    if (pkg.geometry.kind !== 'rig') throw new Error('not a rig')
+    const frame = { shape: { kind: 'frame' as const }, offset: [0, 0, 0] as [number, number, number] }
+    registerPackage({
+      ...pkg,
+      geometry: {
+        ...pkg.geometry,
+        links: [...pkg.geometry.links, { name: 'guide', parent: 'magazine', ...frame }, { name: 'stop', parent: 'guide', ...frame }],
+        joints: [{ name: 'stop', link: 'stop', type: 'prismatic', axis: [1, 0, 0], min: 0, max: 0.1 }],
+      },
+    })
+    removeMagazine(ec, ID, 'magazine')
+    const g = getPackage(ID)!.geometry
+    if (g.kind !== 'rig') throw new Error('not a rig')
+    expect(g.links.map((l) => l.name)).toEqual(['body', 'arm', 'hand'])
+    expect(g.joints).toEqual([])
     expect(validatePart(manifestOfPackage(getPackage(ID)!), getPackage(ID)!.behavior).diagnostics).toEqual([])
   })
 

@@ -24,8 +24,8 @@
 // every link above this one, with this placed copy's params and scale.
 
 import { magazineStockKey } from '../core/parts/partPackage'
-import type { MagazineOut, MagazineState, ParamRef, RigMagazine } from '../core/parts/partPackage'
-import { arrayInstanceDeltas, qApply, resolvedOffset } from '../core/rig/rigPose'
+import type { MagazineOut, MagazineState, ParamRef, RigGeometry, RigMagazine } from '../core/parts/partPackage'
+import { arrayInstanceDeltas, qApply, resolvedOffset, rigWorldPoses } from '../core/rig/rigPose'
 import type { PosableArraySpec, Quat, RigParams } from '../core/rig/rigPose'
 
 type V3 = [number, number, number]
@@ -42,6 +42,8 @@ const INTAKE_SETTLE = 0.3
 const INTAKE_GIVE_UP = 0.5
 
 const DEFAULT_SPEED = 0.3
+/** A magazine first stepped later than this into a run was built in the middle of it, s. */
+const LATE_START = 0.1
 
 const OUT_DIR: Record<MagazineOut, V3> = {
   down: [0, -1, 0],
@@ -61,6 +63,10 @@ export interface MagazineIo {
   grip(i: number, on: boolean): void
   /** how many items of `product` stand in the zone link `zone` */
   zone(zone: string, product: string): number
+  /** how many of those no gripper holds: the ones an intake may take */
+  loose(zone: string, product: string): number
+  /** the part's joints as they stand (the host's feedback from the tick before), by name */
+  joints(): Record<string, number>
   /** make one item of `product` with its centre at `position`, in the part's own frame. False when the host takes
    *  no more this tick: the magazine asks again on the next */
   make(product: string, params: Record<string, number | boolean | string>, position: V3): boolean
@@ -114,8 +120,10 @@ export class Magazine {
   /** how many positions, from the first, a magazine that starts full starts with an item in */
   private readonly startWith: number
   private readonly productParams: Record<string, number | boolean | string>
-  /** a place of the parent's frame, in the part's frame at rest */
-  private readonly toPart: (p: V3) => V3
+  /** a place of the parent's frame, in the part's frame with its joints at `joints` */
+  private readonly toPart: (p: V3, joints: Record<string, number>) => V3
+  /** set at the first step: false for a magazine built in the middle of a run, which makes nothing */
+  private makes = true
   private phase: 'idle' | 'out' | 'release' = 'idle'
   private wait = 0
   private pending = 0
@@ -124,6 +132,8 @@ export class Magazine {
   private takeFor = 0
   private intakeFor = 0
   private blocked = false
+  /** the intake gave up on the item standing in its zone */
+  private refused = false
   /** the state a behavior was last given the chance to read, as one string ({@link takeChange}) */
   private told = ''
 
@@ -152,16 +162,16 @@ export class Magazine {
     const dir = qApply(quat, OUT_DIR[spec.magazine.out ?? 'down'] ?? OUT_DIR.down)
     const first = this.places[0] ?? [0, 0, 0]
     this.outletAt = [first[0] + dir[0] * this.travel, first[1] + dir[1] * this.travel, first[2] + dir[2] * this.travel]
-    // the rest pose of the links above, root first, with this copy's params; then the part's scale
-    const above = (spec.ancestors ?? []).map((a) => ({ pos: resolvedOffset(a.offset, a.offsetParams, params), quat: a.quat ?? ([0, 0, 0, 1] as Quat) }))
+    // The links above are posed by the rig's own resolver, with this copy's params, its scale and the joints as
+    // they stand. One geometry object for the life of the magazine: the resolver keeps its tables by it
+    const chain: RigGeometry | null = spec.chain && spec.chain.links.length > 0 ? { kind: 'rig', links: spec.chain.links, joints: spec.chain.joints } : null
+    const parent = chain ? chain.links[chain.links.length - 1]!.name : ''
     const scale = typeof params.scale === 'number' && params.scale > 0 ? params.scale : 1
-    this.toPart = (p) => {
-      let v: V3 = [p[0], p[1], p[2]]
-      for (let i = above.length - 1; i >= 0; i--) {
-        const t = qApply(above[i]!.quat, v)
-        v = [above[i]!.pos[0] + t[0], above[i]!.pos[1] + t[1], above[i]!.pos[2] + t[2]]
-      }
-      return [v[0] * scale, v[1] * scale, v[2] * scale]
+    this.toPart = (p, joints) => {
+      const at = chain ? rigWorldPoses(chain, joints, undefined, scale, params).get(parent) : undefined
+      if (!at) return [p[0] * scale, p[1] * scale, p[2] * scale]
+      const t = qApply(at.quat, [p[0] * scale, p[1] * scale, p[2] * scale])
+      return [at.pos[0] + t[0], at.pos[1] + t[1], at.pos[2] + t[2]]
     }
   }
 
@@ -182,16 +192,19 @@ export class Magazine {
    * called only when its inputs change is called once more then, so the tags it writes from the state are current.
    */
   takeChange(): boolean {
-    const now = `${this.queue.length}|${this.started}|${this.blocked}|${this.pending > 0 || this.phase !== 'idle'}|${this.dispensed}`
+    const now = `${this.state().count}|${this.started}|${this.blocked}|${this.pending > 0 || this.phase !== 'idle'}|${this.dispensed}`
     if (now === this.told) return false
     this.told = now
     return true
   }
 
   state(): MagazineState {
-    const count = this.queue.length
+    // Before the start is over, a magazine that makes its stock says the amount it starts with, so a program's
+    // first scans do not read 0. One that takes what stands in it knows its count once its grips have reported
+    const starting = !this.started && this.decl.startsFull === true && this.makes
+    const count = starting ? this.startWith : this.queue.length
     const cap = this.places.length
-    const front = count > 0 ? this.at[this.queue[0]!]! : null
+    const front = this.queue.length > 0 ? this.at[this.queue[0]!]! : null
     let going = 0
     if (front && this.phase !== 'idle' && this.travel > 1e-9) {
       const p0 = this.places[0]!
@@ -200,7 +213,7 @@ export class Magazine {
     return {
       count,
       capacity: cap,
-      empty: this.started && count === 0,
+      empty: (this.started || starting) && count === 0,
       full: cap > 0 && count >= cap,
       blocked: this.blocked,
       busy: this.pending > 0 || this.phase !== 'idle',
@@ -210,7 +223,9 @@ export class Magazine {
     }
   }
 
-  step(io: MagazineIo, dt: number): void {
+  /** `simTime` is the run's clock: a magazine whose first step is not at the start of the run was built in the
+   *  middle of it (a param of its part was edited), and takes what stands in its positions without making more */
+  step(io: MagazineIo, dt: number, simTime = 0): void {
     const n = this.places.length
     const { queue, at, seen, places, quat } = this
     if (n === 0) return
@@ -218,16 +233,17 @@ export class Magazine {
 
     if (!this.started) {
       // every copy closes at its rest place, then the ones that hold an item join the queue in order
+      if (this.startFor === 0) this.makes = simTime <= LATE_START
       this.startFor += dt
       if (this.startPhase === 'report' && this.startFor >= START_SETTLE) {
-        if (this.decl.startsFull) for (let i = 0; i < this.startWith; i++) if (!io.held(i)) this.toMake.push(i)
+        if (this.decl.startsFull && this.makes) for (let i = 0; i < this.startWith; i++) if (!io.held(i)) this.toMake.push(i)
         this.startPhase = this.toMake.length > 0 ? 'make' : 'take'
         if (this.startPhase === 'make') this.startFor = 0
       }
       if (this.startPhase === 'make') {
-        // as many as the host takes this tick, each at its position's rest place, where its copy is closed on it.
+        // as many as the host takes this tick, each where its position stands now, where its copy is closed on it.
         // One the host does not take stays in the list for the next tick
-        while (this.toMake.length > 0 && io.make(this.product, this.productParams, this.toPart(places[this.toMake[0]!]!))) this.toMake.shift()
+        while (this.toMake.length > 0 && io.make(this.product, this.productParams, this.toPart(places[this.toMake[0]!]!, io.joints()))) this.toMake.shift()
         if (this.toMake.length === 0) {
           this.startPhase = 'take'
           this.startFor = 0
@@ -256,7 +272,11 @@ export class Magazine {
         queue.splice(j, 1)
         seen[i] = false
         at[i] = [PARK[0], PARK[1], PARK[2]]
-        if (j === 0 && this.phase === 'out') this.phase = 'idle'
+        // the front one, lifted away on its way out: its request stands, for the next item
+        if (j === 0 && this.phase === 'out') {
+          this.phase = 'idle'
+          this.pending++
+        }
       }
     }
 
@@ -265,7 +285,8 @@ export class Magazine {
 
     if (this.wait > 0) this.wait -= dt
     else if (this.phase === 'idle') {
-      if (this.pending > 0 && queue.length > 0 && !this.blocked) {
+      // the front item goes out from the front position: one still moving up to it gets there first
+      if (this.pending > 0 && queue.length > 0 && !this.blocked && same(at[queue[0]!]!, places[0]!)) {
         this.pending--
         this.phase = 'out'
       } else if (queue.length === 0) this.pending = 0 // nothing to let out: the requests are dropped
@@ -284,12 +305,15 @@ export class Magazine {
       this.phase = 'idle'
     }
 
-    // intake: an item of the product that has stood in the zone a moment, taken by a free copy, one at a time.
-    // The zone covers the whole magazine, so the items held in it are taken off its count. While the front one
-    // goes out it is in the zone for part of the way: the count says nothing then, and intake waits
+    // intake: an item of the product that has stood loose in the zone a moment, taken by a free copy, one at a
+    // time. Items a gripper holds do not count, the magazine's own among them, so the zone may cover the whole
+    // stack or only its mouth. While the front one goes out, intake waits
     if (this.decl.intake !== undefined) {
       const room = queue.length + (this.taking >= 0 ? 1 : 0) < n
-      const waiting = room && this.phase === 'idle' ? io.zone(this.decl.intake, this.product) - queue.length : 0
+      const loose = io.loose(this.decl.intake, this.product)
+      // one it could not grip stands where no position reaches it: it is left until the zone has been clear
+      if (loose === 0) this.refused = false
+      const waiting = room && this.phase === 'idle' && !this.refused ? loose : 0
       this.intakeFor = waiting > 0 && this.taking < 0 ? this.intakeFor + dt : 0
       if (this.taking < 0 && this.intakeFor >= INTAKE_SETTLE) {
         this.taking = -1
@@ -315,6 +339,7 @@ export class Magazine {
           at[this.taking] = [PARK[0], PARK[1], PARK[2]]
           this.taking = -1
           this.intakeFor = 0
+          this.refused = true
         }
       }
     }
