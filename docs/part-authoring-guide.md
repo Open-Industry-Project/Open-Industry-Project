@@ -63,7 +63,8 @@ A part is one portable, deterministic package:
     `startsFull` a run starts with the cargo parts standing in the positions, parented to the part (Fill places
     them). `ctx.dispense(link)` asks for one item (requests are counted) and `ctx.magazine(link)` gives `count`,
     `capacity`, `empty`, `full`, `blocked`, `busy`, `dispensed`, `front` and `going`; it is null only for a link
-    that is not a magazine. A magazine that starts full reports the amount it starts with from the first tick;
+    that is not a magazine. `moveTime` is how long the items left take to move one position after one has gone out;
+    without it they move at `speed`. A magazine that starts full reports the amount it starts with from the first tick;
     one that takes the cargo standing in it reports 0 for about half a second, until its grips have reported.
     `outlet` and `intake` name zone links: an item of the product in the outlet holds the
     next one back, and one standing loose in the intake is taken in (an item a gripper holds is not counted, so

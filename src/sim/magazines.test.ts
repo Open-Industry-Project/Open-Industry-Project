@@ -84,6 +84,27 @@ describe('a magazine', () => {
     expect(m.state()).toMatchObject({ count: 1, dispensed: 1, busy: false })
   })
 
+  it('with a move time moves the items left one position in that time, not at the dispense speed', () => {
+    const steps = (moveTime?: number): number => {
+      const m = magazine(moveTime === undefined ? {} : { moveTime })
+      const h = host([0, 1, 2])
+      run(m, h.io, 1)
+      m.request()
+      let moving = 0
+      run(m, h.io, 4, () => {
+        // the second item is on its way while it stands between the second position and the first
+        const p = h.at.get(1)!
+        if (p[1] > 1e-6 && p[1] < P - 1e-6) moving++
+      })
+      expect(m.state().count).toBe(2)
+      return moving
+    }
+    // one pitch of 0.1 m at 0.5 m/s is 0.2 s; with a move time of 1 s it takes that
+    expect(steps() * DT).toBeLessThan(0.3)
+    expect(steps(1) * DT).toBeGreaterThan(0.9)
+    expect(steps(1) * DT).toBeLessThan(1.1)
+  })
+
   it('leaves an item its intake cannot grip, and comes to rest', () => {
     const m = magazine({ intake: 'mouth' })
     const h = host([0], 1) // one loose item stands in the zone, where no position holds it

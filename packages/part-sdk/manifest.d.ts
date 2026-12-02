@@ -114,6 +114,9 @@ export interface RigMagazine {
     speed?: number;
     /** a param sets `speed` instead */
     speedParam?: ParamRef;
+    /** how long the items left take to move one position after one has gone out, s. Omit and they move at `speed`,
+     *  which over a small pitch is too quick to see */
+    moveTime?: number;
     /** a `zone` link of the part: while an item of the stored product stands in it, the next one is held back. A zone
      *  is counted where it stands at rest and does not move with a link. Omit for a magazine that never waits. */
     outlet?: string;

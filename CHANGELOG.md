@@ -13,7 +13,7 @@ The first public source release. The [README](README.md#features) lists what it 
   cargo, one item per position, and lets it out one at a time, down or out of one of its four sides. The app runs
   it, so a part needs no code to have one, and it stands under any node: under a node a joint moves (a shaft on a
   lifting unit) the stored items move with it. In the part editor, a node's **Magazine** section adds one and sets
-  its product, amount, pitch, dispense direction and travel, draws the stack in the view, and tries it (**Test
+  its product, amount, pitch, dispense direction, travel and move time, draws the stack in the view, and tries it (**Test
   dispense**); **PLC control: Dispense tag** wires it to a program. A magazine that **starts full** makes its items
   as a run starts, so the scene holds no stock, and the Stock section of a placed copy sets how many it starts with. A
   script of its own asks with `ctx.dispense(link)` and reads `ctx.magazine(link)`. A part's `holds` can name a

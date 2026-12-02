@@ -108,6 +108,8 @@ export class Magazine {
   private readonly quat: Quat
   private readonly outletAt: V3
   private readonly speed: number
+  /** how fast the items left move to their new positions, m/s: `speed`, or one pitch in the declared move time */
+  private readonly moveSpeed: number
   private readonly travel: number
   private readonly queue: number[] = [] // copy indices holding an item, front first
   private readonly at: V3[] = [] // per copy: where it stands now
@@ -159,6 +161,10 @@ export class Magazine {
     this.startWith = typeof stock === 'number' && Number.isFinite(stock) ? Math.max(0, Math.min(this.places.length, Math.round(stock))) : this.places.length
     this.travel = Math.max(0, refValue(spec.magazine.travelParam, params, spec.magazine.travel))
     this.speed = Math.max(0.01, refValue(spec.magazine.speedParam, params, spec.magazine.speed ?? DEFAULT_SPEED))
+    const a = this.places[0], b = this.places[1]
+    const pitch = a && b ? Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) : 0
+    const moveTime = spec.magazine.moveTime
+    this.moveSpeed = typeof moveTime === 'number' && moveTime > 0 && pitch > 0 ? pitch / moveTime : this.speed
     const dir = qApply(quat, OUT_DIR[spec.magazine.out ?? 'down'] ?? OUT_DIR.down)
     const first = this.places[0] ?? [0, 0, 0]
     this.outletAt = [first[0] + dir[0] * this.travel, first[1] + dir[1] * this.travel, first[2] + dir[2] * this.travel]
@@ -348,7 +354,7 @@ export class Magazine {
     for (let j = 0; j < queue.length; j++) {
       const i = queue[j]!
       if (j === 0 && this.phase !== 'idle') continue
-      at[i] = towards(at[i]!, places[j]!, v)
+      at[i] = towards(at[i]!, places[j]!, this.moveSpeed * dt)
     }
     for (let i = 0; i < n; i++) {
       const inQueue = queue.indexOf(i) >= 0

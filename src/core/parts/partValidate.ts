@@ -110,7 +110,7 @@ function validateMagazines(p: Partial<PartPackage> | null | undefined, problems:
   links.forEach((l, i) => {
     if (l.magazine === undefined) return
     const at = `geometry.links[${i}].magazine`
-    const m = l.magazine as { part?: unknown; partParam?: unknown; startsFull?: unknown; out?: unknown; travel?: unknown; travelParam?: unknown; speed?: unknown; speedParam?: unknown; outlet?: unknown; intake?: unknown } | null
+    const m = l.magazine as { part?: unknown; partParam?: unknown; startsFull?: unknown; out?: unknown; travel?: unknown; travelParam?: unknown; speed?: unknown; speedParam?: unknown; moveTime?: unknown; outlet?: unknown; intake?: unknown } | null
     if (!m || typeof m !== 'object') {
       problems.push({ field: at, message: 'magazine must be an object: { part, travel, out? }' })
       return
@@ -125,6 +125,7 @@ function validateMagazines(p: Partial<PartPackage> | null | undefined, problems:
     if (m.out !== undefined && !(MAGAZINE_OUTS as readonly unknown[]).includes(m.out)) problems.push({ field: `${at}.out`, message: `magazine.out must be one of ${MAGAZINE_OUTS.join(', ')}` })
     if (typeof m.travel !== 'number' || !Number.isFinite(m.travel) || m.travel < 0) problems.push({ field: `${at}.travel`, message: 'magazine.travel must be a distance in metres, 0 or more' })
     if (m.speed !== undefined && !(typeof m.speed === 'number' && Number.isFinite(m.speed) && m.speed > 0)) problems.push({ field: `${at}.speed`, message: 'magazine.speed must be a speed in m/s, above 0' })
+    if (m.moveTime !== undefined && !(typeof m.moveTime === 'number' && Number.isFinite(m.moveTime) && m.moveTime > 0 && m.moveTime <= 60)) problems.push({ field: `${at}.moveTime`, message: 'magazine.moveTime must be a time in seconds, above 0 and at most 60' })
     for (const k of ['travelParam', 'speedParam'] as const) {
       const ref = m[k] as { param?: unknown } | undefined
       if (ref === undefined) continue

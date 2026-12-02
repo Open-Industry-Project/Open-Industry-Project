@@ -42,7 +42,9 @@ const M = defineMessages('inspector.rigMagazine', {
   travel: 'Travel',
   travelTip: 'How far the item is taken before it is let go. Down: a little more than the pitch, so it is clear of the stack. A side: the length of the item on that side, so it is clear of the others.',
   speed: 'Speed',
-  speedTip: 'How fast an item moves out, and how fast the others move up behind it.',
+  speedTip: 'How fast an item moves out. The others move up behind it at the same speed, unless Move time is set.',
+  moveTime: 'Move time',
+  moveTimeTip: 'How long the items left take to move one position after one has gone out. 0 moves them at Speed, which over a small pitch is too quick to see.',
   fit: 'Fit to product',
   fitTip: 'Set the pitch, the travel and the grip area from the size of the stored product: {x} × {y} × {z} mm',
   fitNone: 'The stored product is not in this project, so its size is not known.',
@@ -196,6 +198,23 @@ export function MagazineSection({
       </label>
       <NumberField label={t(M.travel)} unit="m" tooltip={t(M.travelTip)} value={mag.travel} decimals={3} step={0.001} min={0} disabled={!editable || !!mag.travelParam} onCommit={(v) => set({ ...mag, travel: Math.max(0, v) })} />
       <NumberField label={t(M.speed)} unit="m/s" tooltip={t(M.speedTip)} value={mag.speed ?? 0.3} decimals={2} step={0.01} min={0.01} disabled={!editable || !!mag.speedParam} onCommit={(v) => set({ ...mag, speed: Math.max(0.01, v) })} />
+      <NumberField
+        label={t(M.moveTime)}
+        unit="s"
+        tooltip={t(M.moveTimeTip)}
+        value={mag.moveTime ?? 0}
+        decimals={2}
+        step={0.05}
+        min={0}
+        max={60}
+        disabled={!editable}
+        onCommit={(v) => {
+          const next = { ...mag }
+          if (v > 0) next.moveTime = Math.min(60, v)
+          else delete next.moveTime
+          set(next)
+        }}
+      />
       <div className="rig-script-actions">
         <button
           type="button"

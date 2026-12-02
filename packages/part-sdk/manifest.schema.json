@@ -1261,6 +1261,10 @@
           "description": "a param sets `speed` instead",
           "$ref": "#/$defs/ParamRef"
         },
+        "moveTime": {
+          "description": "how long the items left take to move one position after one has gone out, s. Omit and they move at `speed`,\nwhich over a small pitch is too quick to see",
+          "type": "number"
+        },
         "outlet": {
           "description": "a `zone` link of the part: while an item of the stored product stands in it, the next one is held back. A zone\nis counted where it stands at rest and does not move with a link. Omit for a magazine that never waits.",
           "type": "string"
