@@ -347,7 +347,13 @@ class LiveLinkHost {
     this.feeds.add(feed)
     this.want()
     res.on('close', feed.end)
+    let period = 0
     const next = async () => {
+      // a client still taking the last picture is not drawn one it would never get: look again a period later
+      if (res.headersSent && res.writableLength > 0) {
+        feed.timer = setTimeout(next, period)
+        return
+      }
       const started = Date.now()
       const f = await this.askFrame(camera, opts)
       if (!this.feeds.has(feed)) return
@@ -359,14 +365,11 @@ class LiveLinkHost {
       }
       if (!res.headersSent) res.writeHead(200, { ...BASE, 'Content-Type': `multipart/x-mixed-replace; boundary=${BOUNDARY}` })
       const bytes = f.bytes
-      // a client that does not keep up is sent the newest picture, not every one: nothing is queued behind a picture it has not taken
-      if (res.writableLength === 0) {
-        res.write(`--${BOUNDARY}\r\nContent-Type: image/${f.format}\r\nContent-Length: ${bytes.length}\r\nX-OIP-Time: ${f.time}\r\n\r\n`)
-        res.write(bytes)
-        res.write('\r\n')
-      }
-      const fps = Math.min(opts.fps ?? f.fps, f.fps, MAX_FEED_FPS)
-      feed.timer = setTimeout(next, Math.max(0, 1000 / fps - (Date.now() - started)))
+      res.write(`--${BOUNDARY}\r\nContent-Type: image/${f.format}\r\nContent-Length: ${bytes.length}\r\nX-OIP-Time: ${f.time}\r\n\r\n`)
+      res.write(bytes)
+      res.write('\r\n')
+      period = 1000 / Math.min(opts.fps ?? f.fps, f.fps, MAX_FEED_FPS)
+      feed.timer = setTimeout(next, Math.max(0, period - (Date.now() - started)))
     }
     next()
   }
