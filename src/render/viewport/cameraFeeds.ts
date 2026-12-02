@@ -5,10 +5,11 @@
 // A camera looks along its link's local +Z with local +Y up, the beam convention. A three.js camera looks along its
 // own -Z, so the link's world pose is turned half a turn about Y.
 
-import { PerspectiveCamera, Quaternion, SRGBColorSpace, Vector3, WebGLRenderer, WebGLRenderTarget, type Object3D, type Scene } from 'three'
+import { HalfFloatType, NoColorSpace, PerspectiveCamera, Quaternion, Vector3, WebGLRenderer, WebGLRenderTarget, type Object3D, type Scene } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { cameraId, type CameraSpec } from '../../core/parts/partCamera'
 import { CAMERA_MARK, type CameraMark } from '../parts/sdk/rigCameras'
+import { drawOutput } from './cameraOutput'
 
 /** A camera a client may ask for. */
 export interface CameraFeedInfo extends CameraSpec {
@@ -36,10 +37,17 @@ export interface CameraFeedHost {
 
 const HALF_TURN_Y = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI)
 const _scale = new Vector3()
+/** multisampling of a camera's draw, so edges are smooth as in the viewport */
+const SAMPLES = 4
 
 type Found = { info: CameraFeedInfo; group: Object3D }
-/** a camera's render target, and the buffer its pixels are read into */
-type Target = { rt: WebGLRenderTarget; raw: Uint8Array<ArrayBuffer> | null }
+/** a camera's render targets: the scene is drawn into `rt` (linear and high-range, antialiased), which reaches `out`
+ *  through the output step (cameraOutput.ts); `raw` is the buffer `out`'s pixels are read into */
+type Target = { rt: WebGLRenderTarget; out: WebGLRenderTarget; raw: Uint8Array<ArrayBuffer> | null }
+const disposeTarget = (t: Target): void => {
+  t.rt.dispose()
+  t.out.dispose()
+}
 
 export class CameraFeeds {
   readonly #camera = new PerspectiveCamera()
@@ -63,7 +71,7 @@ export class CameraFeeds {
     for (const [old, t] of this.#targets) {
       // a draw still reading its target keeps it until the read is done
       if (all.some((f) => f.info.id === old) || this.#pending.has(old)) continue
-      t.rt.dispose()
+      disposeTarget(t)
       this.#targets.delete(old)
     }
     const found = all.find((f) => f.info.id === id)
@@ -74,7 +82,7 @@ export class CameraFeeds {
   }
 
   dispose(): void {
-    for (const t of this.#targets.values()) t.rt.dispose()
+    for (const t of this.#targets.values()) disposeTarget(t)
     this.#targets.clear()
   }
 
@@ -91,11 +99,13 @@ export class CameraFeeds {
     const { width, height } = info
     let t = this.#targets.get(info.id)
     if (!t || t.rt.width !== width || t.rt.height !== height) {
-      t?.rt.dispose()
-      const rt = new WebGLRenderTarget(width, height, { depthBuffer: true })
-      // encoded as the screen is, so the bytes read back are the colours a picture shows
-      rt.texture.colorSpace = SRGBColorSpace
-      t = { rt, raw: null }
+      if (t) disposeTarget(t)
+      // light above 1 survives to the tone mapping, as in the viewport's own passes
+      const rt = new WebGLRenderTarget(width, height, { depthBuffer: true, type: HalfFloatType, samples: SAMPLES })
+      // the output step writes the picture's bytes, already encoded: no conversion on top
+      const out = new WebGLRenderTarget(width, height, { depthBuffer: false })
+      out.texture.colorSpace = NoColorSpace
+      t = { rt, out, raw: null }
       this.#targets.set(info.id, t)
     }
     return t
@@ -124,6 +134,7 @@ export class CameraFeeds {
     try {
       renderer.setRenderTarget(rt)
       renderer.render(scene, cam)
+      drawOutput(renderer, rt, target.out)
     } finally {
       // (the union of the two renderers types each one's getter by its own target class: this is the one it gave)
       renderer.setRenderTarget(before as WebGLRenderTarget | null)
@@ -134,12 +145,12 @@ export class CameraFeeds {
     const rgba = new Uint8Array(row * height)
     if (renderer instanceof WebGLRenderer) {
       const raw = (target.raw ??= new Uint8Array(row * height))
-      await renderer.readRenderTargetPixelsAsync(rt, 0, 0, width, height, raw)
+      await renderer.readRenderTargetPixelsAsync(target.out, 0, 0, width, height, raw)
       // WebGL reads from the bottom row up
       for (let y = 0; y < height; y++) rgba.set(raw.subarray((height - 1 - y) * row, (height - y) * row), y * row)
       return { camera: info, rgba }
     }
-    const read = await renderer.readRenderTargetPixelsAsync(rt, 0, 0, width, height)
+    const read = await renderer.readRenderTargetPixelsAsync(target.out, 0, 0, width, height)
     const raw = new Uint8Array(read.buffer, read.byteOffset, read.byteLength)
     // WebGPU pads each row to a multiple of 256 bytes
     const stride = raw.length / height
