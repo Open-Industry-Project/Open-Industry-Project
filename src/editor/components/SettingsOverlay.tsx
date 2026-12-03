@@ -76,7 +76,9 @@ const M = defineMessages('settings', {
   language: 'Language',
   languageAuto: 'Automatic ({language})',
   languageEnglish: 'English',
+  languagePortuguese: 'Português (Brasil)',
   languageAutoHint: 'Your browser translates the editor on this device. Tags, programs and part names stay as written.',
+  languagePortugueseHint: 'Interface em português do Brasil. Tags, programas e nomes das peças permanecem como foram escritos.',
   languageNoTranslator: 'This browser has no built-in translator, so the editor stays in English.',
   languageBrowserEnglish: "Your browser's language is English.",
   languageReloadNote: 'The language changes on the next load.',
@@ -277,7 +279,9 @@ function PreferencesSection({ store, state }: { store: EditorStore; state: Edito
   const [language, setLanguage] = useState<LanguagePref>(() => languagePref())
   const [bootLanguage] = useState<LanguagePref>(() => languagePref())
   const browserLang = browserLanguage()
-  const languageHint = !translatorSupported()
+  const languageHint = language === 'pt-BR'
+    ? t(M.languagePortugueseHint)
+    : !translatorSupported()
     ? t(M.languageNoTranslator)
     : browserLang === null
       ? t(M.languageBrowserEnglish)
@@ -329,6 +333,7 @@ function PreferencesSection({ store, state }: { store: EditorStore; state: Edito
           >
             <option value="auto">{t(M.languageAuto, { language: browserLang ? ownLanguageName(browserLang) : t(M.languageEnglish) })}</option>
             <option value="en">{t(M.languageEnglish)}</option>
+            <option value="pt-BR">{t(M.languagePortuguese)}</option>
           </select>
         </Row>
         {language !== bootLanguage && (

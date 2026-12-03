@@ -15,13 +15,14 @@
  *   (TranslateToast.tsx). "Keep English" and the Settings choice store `en`, which turns all of this off.
  */
 import { messageCatalog, onMessageDefined, setLocale, type MessageId } from '../core/i18n'
+import { PORTUGUESE_MESSAGES } from './ptBR'
 
 /** 'en' once the person chose English; absent means follow the browser. A per-browser preference. */
 export const LANGUAGE_KEY = 'oip-web/language'
 /** { lang, entries: { [id]: [english, translation] } } */
 export const TRANSLATIONS_KEY = 'oip-web/translations'
 
-export type LanguagePref = 'auto' | 'en'
+export type LanguagePref = 'auto' | 'en' | 'pt-BR'
 
 type Availability = 'unavailable' | 'downloadable' | 'downloading' | 'available'
 
@@ -175,7 +176,8 @@ function storage(): Storage | null {
 
 export function languagePref(): LanguagePref {
   try {
-    return storage()?.getItem(LANGUAGE_KEY) === 'en' ? 'en' : 'auto'
+    const pref = storage()?.getItem(LANGUAGE_KEY)
+    return pref === 'en' || pref === 'pt-BR' ? pref : 'auto'
   } catch {
     return 'auto'
   }
@@ -184,7 +186,7 @@ export function languagePref(): LanguagePref {
 /** Takes effect on the next load: a mounted tree keeps the strings it rendered (core/i18n setLocale). */
 export function setLanguagePref(pref: LanguagePref): void {
   try {
-    if (pref === 'en') storage()?.setItem(LANGUAGE_KEY, 'en')
+    if (pref !== 'auto') storage()?.setItem(LANGUAGE_KEY, pref)
     else storage()?.removeItem(LANGUAGE_KEY)
   } catch {
     /* storage disabled: this load keeps what it has */
@@ -338,15 +340,36 @@ export function dismissTranslateStatus(): void {
  * check with the browser's translator for what is missing. Called once from main.tsx.
  */
 export function initLanguage(): void {
-  if (languagePref() === 'en') return
-  const target = browserLanguage()
+  const preference = languagePref()
+  if (preference === 'en') return
+  const target = preference === 'pt-BR' ? 'pt-BR' : browserLanguage()
   if (!target) return
   lang = target
+  if (preference === 'pt-BR') {
+    for (const [id, source] of messageCatalog()) {
+      const translated = PORTUGUESE_MESSAGES[source]
+      if (translated) dict.set(id, translated)
+    }
+  }
   cache = parseCache(storage()?.getItem(TRANSLATIONS_KEY) ?? null, lang)
-  for (const [id, [, translation]] of Object.entries(cache)) dict.set(id, translation)
+  if (preference !== 'pt-BR') {
+    for (const [id, [, translation]] of Object.entries(cache)) dict.set(id, translation)
+  }
   setLocale(lang, dict)
   // screen readers and font fallback read it; the page stays `translate="no"`
   if (typeof document !== 'undefined') document.documentElement.lang = lang
+
+  if (preference === 'pt-BR') {
+    for (const [id, source] of messageCatalog()) {
+      const translated = PORTUGUESE_MESSAGES[source]
+      if (translated) dict.set(id, translated)
+    }
+    onMessageDefined((id, source) => {
+      const translated = PORTUGUESE_MESSAGES[source]
+      if (translated) dict.set(id, translated)
+    })
+    return
+  }
 
   const catalog = messageCatalog()
   let wanted = 0

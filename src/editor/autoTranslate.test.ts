@@ -125,6 +125,20 @@ describe('the bridge', () => {
     expect(sent).toEqual([])
   })
 
+  it('uses the explicit Brazilian Portuguese dictionary without invoking browser translation', async () => {
+    const { i18n, bridge, sent } = await boot({
+      languages: ['en-US'],
+      stored: { 'oip-web/language': 'pt-BR' },
+      translator: (s) => `[translated] ${s}`,
+    })
+    const id = i18n.defineMessage('t.portuguese', 'Appearance')
+    bridge.initLanguage()
+    expect(bridge.languagePref()).toBe('pt-BR')
+    expect(i18n.activeLocale()).toBe('pt-BR')
+    expect(i18n.t(id)).toBe('Aparência')
+    expect(sent).toEqual([])
+  })
+
   it("falls back to the base language when the translator doesn't offer the browser's region", async () => {
     const { i18n, bridge } = await boot({ languages: ['de-AT'] })
     const asked: string[] = []
