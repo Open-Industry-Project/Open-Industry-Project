@@ -1,0 +1,532 @@
+{
+  "version": 4,
+  "parts": [
+    {
+      "id": "infeed",
+      "type": "part",
+      "packageId": "oip.belt-conveyor",
+      "position": [
+        0,
+        0.8,
+        0
+      ],
+      "rotationY": 0,
+      "params": {
+        "fpmUnits": false,
+        "width": 1,
+        "standHeight": 0.8,
+        "runTag": "Belt1Run"
+      }
+    },
+    {
+      "id": "sorter",
+      "type": "part",
+      "packageId": "oip.shoe-sorter",
+      "position": [
+        13.585,
+        0.8,
+        0
+      ],
+      "rotationY": 0,
+      "params": {
+        "fpmUnits": false,
+        "length": 19,
+        "exits": [
+          [
+            2.3,
+            1
+          ],
+          [
+            4,
+            -1
+          ],
+          [
+            5.7,
+            -1
+          ],
+          [
+            7.4,
+            1
+          ],
+          [
+            9.1,
+            1
+          ],
+          [
+            10.8,
+            -1
+          ],
+          [
+            12.5,
+            1
+          ],
+          [
+            14.2,
+            -1
+          ],
+          [
+            15.9,
+            1
+          ],
+          [
+            17.6,
+            -1
+          ]
+        ],
+        "divertAngle": 30,
+        "runTag": "SorterRun",
+        "destTag": "SorterDest",
+        "inductTag": "SorterInduct",
+        "sortedExitTag": "SortedExit",
+        "sortPulseTag": "SortPulse",
+        "noSortTag": "NoSortPulse"
+      }
+    },
+    {
+      "id": "exit1",
+      "type": "part",
+      "packageId": "oip.spur-roller-conveyor",
+      "position": [
+        8.035,
+        0.8,
+        1.165
+      ],
+      "rotationY": -0.523599,
+      "params": {
+        "fpmUnits": false,
+        "length": 2.5,
+        "width": 0.8,
+        "speed": 2,
+        "angleFrontDeg": 0,
+        "angleBackDeg": -60
+      }
+    },
+    {
+      "id": "sink1",
+      "type": "part",
+      "packageId": "oip.despawner",
+      "position": [
+        9.5505,
+        0,
+        2.04
+      ],
+      "rotationY": -0.523599,
+      "params": {
+        "length": 1,
+        "width": 0.8,
+        "height": 1.5,
+        "countTag": "Exit1Count"
+      }
+    },
+    {
+      "id": "exit2",
+      "type": "part",
+      "packageId": "oip.spur-roller-conveyor",
+      "position": [
+        9.735,
+        0.8,
+        -1.165
+      ],
+      "rotationY": 0.523599,
+      "params": {
+        "fpmUnits": false,
+        "length": 2.5,
+        "width": 0.8,
+        "speed": 2,
+        "angleFrontDeg": 0,
+        "angleBackDeg": 60
+      }
+    },
+    {
+      "id": "sink2",
+      "type": "part",
+      "packageId": "oip.despawner",
+      "position": [
+        11.2505,
+        0,
+        -2.04
+      ],
+      "rotationY": 0.523599,
+      "params": {
+        "length": 1,
+        "width": 0.8,
+        "height": 1.5,
+        "countTag": "Exit2Count"
+      }
+    },
+    {
+      "id": "exit3",
+      "type": "part",
+      "packageId": "oip.spur-roller-conveyor",
+      "position": [
+        11.435,
+        0.8,
+        -1.165
+      ],
+      "rotationY": 0.523599,
+      "params": {
+        "fpmUnits": false,
+        "length": 2.5,
+        "width": 0.8,
+        "speed": 2,
+        "angleFrontDeg": 0,
+        "angleBackDeg": 60
+      }
+    },
+    {
+      "id": "sink3",
+      "type": "part",
+      "packageId": "oip.despawner",
+      "position": [
+        12.9505,
+        0,
+        -2.04
+      ],
+      "rotationY": 0.523599,
+      "params": {
+        "length": 1,
+        "width": 0.8,
+        "height": 1.5,
+        "countTag": "Exit3Count"
+      }
+    },
+    {
+      "id": "exit4",
+      "type": "part",
+      "packageId": "oip.spur-roller-conveyor",
+      "position": [
+        13.135,
+        0.8,
+        1.165
+      ],
+      "rotationY": -0.523599,
+      "params": {
+        "fpmUnits": false,
+        "length": 2.5,
+        "width": 0.8,
+        "speed": 2,
+        "angleFrontDeg": 0,
+        "angleBackDeg": -60
+      }
+    },
+    {
+      "id": "sink4",
+      "type": "part",
+      "packageId": "oip.despawner",
+      "position": [
+        14.6505,
+        0,
+        2.04
+      ],
+      "rotationY": -0.523599,
+      "params": {
+        "length": 1,
+        "width": 0.8,
+        "height": 1.5,
+        "countTag": "Exit4Count"
+      }
+    },
+    {
+      "id": "exit5",
+      "type": "part",
+      "packageId": "oip.spur-roller-conveyor",
+      "position": [
+        14.835,
+        0.8,
+        1.165
+      ],
+      "rotationY": -0.523599,
+      "params": {
+        "fpmUnits": false,
+        "length": 2.5,
+        "width": 0.8,
+        "speed": 2,
+        "angleFrontDeg": 0,
+        "angleBackDeg": -60
+      }
+    },
+    {
+      "id": "sink5",
+      "type": "part",
+      "packageId": "oip.despawner",
+      "position": [
+        16.3505,
+        0,
+        2.04
+      ],
+      "rotationY": -0.523599,
+      "params": {
+        "length": 1,
+        "width": 0.8,
+        "height": 1.5,
+        "countTag": "Exit5Count"
+      }
+    },
+    {
+      "id": "exit6",
+      "type": "part",
+      "packageId": "oip.spur-roller-conveyor",
+      "position": [
+        16.535,
+        0.8,
+        -1.165
+      ],
+      "rotationY": 0.523599,
+      "params": {
+        "fpmUnits": false,
+        "length": 2.5,
+        "width": 0.8,
+        "speed": 2,
+        "angleFrontDeg": 0,
+        "angleBackDeg": 60
+      }
+    },
+    {
+      "id": "sink6",
+      "type": "part",
+      "packageId": "oip.despawner",
+      "position": [
+        18.0505,
+        0,
+        -2.04
+      ],
+      "rotationY": 0.523599,
+      "params": {
+        "length": 1,
+        "width": 0.8,
+        "height": 1.5,
+        "countTag": "Exit6Count"
+      }
+    },
+    {
+      "id": "exit7",
+      "type": "part",
+      "packageId": "oip.spur-roller-conveyor",
+      "position": [
+        18.235,
+        0.8,
+        1.165
+      ],
+      "rotationY": -0.523599,
+      "params": {
+        "fpmUnits": false,
+        "length": 2.5,
+        "width": 0.8,
+        "speed": 2,
+        "angleFrontDeg": 0,
+        "angleBackDeg": -60
+      }
+    },
+    {
+      "id": "sink7",
+      "type": "part",
+      "packageId": "oip.despawner",
+      "position": [
+        19.7505,
+        0,
+        2.04
+      ],
+      "rotationY": -0.523599,
+      "params": {
+        "length": 1,
+        "width": 0.8,
+        "height": 1.5,
+        "countTag": "Exit7Count"
+      }
+    },
+    {
+      "id": "exit8",
+      "type": "part",
+      "packageId": "oip.spur-roller-conveyor",
+      "position": [
+        19.935,
+        0.8,
+        -1.165
+      ],
+      "rotationY": 0.523599,
+      "params": {
+        "fpmUnits": false,
+        "length": 2.5,
+        "width": 0.8,
+        "speed": 2,
+        "angleFrontDeg": 0,
+        "angleBackDeg": 60
+      }
+    },
+    {
+      "id": "sink8",
+      "type": "part",
+      "packageId": "oip.despawner",
+      "position": [
+        21.4505,
+        0,
+        -2.04
+      ],
+      "rotationY": 0.523599,
+      "params": {
+        "length": 1,
+        "width": 0.8,
+        "height": 1.5,
+        "countTag": "Exit8Count"
+      }
+    },
+    {
+      "id": "exit9",
+      "type": "part",
+      "packageId": "oip.spur-roller-conveyor",
+      "position": [
+        21.635,
+        0.8,
+        1.165
+      ],
+      "rotationY": -0.523599,
+      "params": {
+        "fpmUnits": false,
+        "length": 2.5,
+        "width": 0.8,
+        "speed": 2,
+        "angleFrontDeg": 0,
+        "angleBackDeg": -60
+      }
+    },
+    {
+      "id": "sink9",
+      "type": "part",
+      "packageId": "oip.despawner",
+      "position": [
+        23.1505,
+        0,
+        2.04
+      ],
+      "rotationY": -0.523599,
+      "params": {
+        "length": 1,
+        "width": 0.8,
+        "height": 1.5,
+        "countTag": "Exit9Count"
+      }
+    },
+    {
+      "id": "exit10",
+      "type": "part",
+      "packageId": "oip.spur-roller-conveyor",
+      "position": [
+        23.335,
+        0.8,
+        -1.165
+      ],
+      "rotationY": 0.523599,
+      "params": {
+        "fpmUnits": false,
+        "length": 2.5,
+        "width": 0.8,
+        "speed": 2,
+        "angleFrontDeg": 0,
+        "angleBackDeg": 60
+      }
+    },
+    {
+      "id": "sink10",
+      "type": "part",
+      "packageId": "oip.despawner",
+      "position": [
+        24.8505,
+        0,
+        -2.04
+      ],
+      "rotationY": 0.523599,
+      "params": {
+        "length": 1,
+        "width": 0.8,
+        "height": 1.5,
+        "countTag": "Exit10Count"
+      }
+    },
+    {
+      "id": "scanEye",
+      "type": "part",
+      "packageId": "oip.diffuse-sensor",
+      "position": [
+        2,
+        0.78,
+        0.557
+      ],
+      "rotationY": 3.141593,
+      "params": {
+        "tag": "ScanEye",
+        "maxRange": 1.04
+      }
+    },
+    {
+      "id": "scanColor",
+      "type": "part",
+      "packageId": "oip.color-sensor",
+      "position": [
+        2,
+        0.78,
+        -0.557
+      ],
+      "rotationY": 0,
+      "params": {
+        "colors": "#e6194b,#3cb44b,#ffe119,#4363d8,#f58231,#911eb4,#42d4f4,#f032e6,#800000,#000075",
+        "tolerance": 40,
+        "colorTag": "ScanColor",
+        "maxRange": 1.04
+      }
+    },
+    {
+      "id": "spawner",
+      "type": "part",
+      "packageId": "oip.box-spawner",
+      "position": [
+        0.45,
+        1.25,
+        0
+      ],
+      "rotationY": 0,
+      "params": {
+        "boxesPerMinute": 40,
+        "boxColors": "#e6194b,#3cb44b,#ffe119,#4363d8,#f58231,#911eb4,#42d4f4,#f032e6,#800000,#000075,#ffffff",
+        "keepSpacing": true,
+        "conveyorId": "infeed",
+        "runTag": "SpawnerRun",
+        "countTag": "SpawnedCount"
+      }
+    },
+    {
+      "id": "sinkEnd",
+      "type": "part",
+      "packageId": "oip.despawner",
+      "position": [
+        23.685,
+        0,
+        0
+      ],
+      "rotationY": 0,
+      "params": {
+        "length": 1,
+        "width": 1,
+        "height": 1.5,
+        "countTag": "NoSortCount"
+      }
+    },
+    {
+      "id": "feedHold",
+      "type": "part",
+      "packageId": "oip.push-button",
+      "position": [
+        1,
+        0.7,
+        -0.53
+      ],
+      "rotationY": 3.141593,
+      "params": {
+        "momentary": false,
+        "tag": "FeedHold",
+        "text": "FEED HOLD",
+        "buttonColor": "#e0a000"
+      },
+      "parent": "infeed"
+    }
+  ]
+}

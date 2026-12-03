@@ -1,0 +1,343 @@
+{
+  "id": "oip.shoe-sorter",
+  "name": "Shoe Sorter",
+  "category": "Equipment",
+  "conveyor": {
+    "bed": "straight",
+    "surface": "belt",
+    "speedParam": "speed",
+    "frictionParam": "friction"
+  },
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "deck",
+        "shape": {
+          "kind": "box",
+          "size": [
+            8,
+            0.04,
+            1
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.02,
+          0
+        ],
+        "conveys": true,
+        "hidden": true,
+        "color": [
+          0.05,
+          0.05,
+          0.06
+        ]
+      },
+      {
+        "name": "slat",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "array": {
+          "pitch": {
+            "axis": 0,
+            "spanParam": "length",
+            "spanAdd": -0.15,
+            "pitch": 0.15
+          },
+          "posable": true
+        }
+      },
+      {
+        "name": "shoe",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.0175,
+          -0.445
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": 0.055
+          }
+        ],
+        "collision": {
+          "box": [
+            0.1,
+            0.035,
+            0.09
+          ]
+        },
+        "array": {
+          "pitch": {
+            "axis": 0,
+            "spanParam": "length",
+            "spanAdd": -0.15,
+            "pitch": 0.15
+          },
+          "posable": true
+        }
+      },
+      {
+        "name": "curbL",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.0125,
+          -0.525
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ],
+        "collision": {
+          "box": [
+            0.2,
+            0.045000000000000005,
+            0.05
+          ]
+        },
+        "array": {
+          "pitch": {
+            "axis": 0,
+            "spanParam": "length",
+            "pitch": 0.2
+          },
+          "posable": true
+        }
+      },
+      {
+        "name": "curbR",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.0125,
+          0.525
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ],
+        "collision": {
+          "box": [
+            0.2,
+            0.045000000000000005,
+            0.05
+          ]
+        },
+        "array": {
+          "pitch": {
+            "axis": 0,
+            "spanParam": "length",
+            "pitch": 0.2
+          },
+          "posable": true
+        }
+      },
+      {
+        "name": "eye",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          -3.7,
+          0.05,
+          -0.5
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5,
+            "add": 0.3
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5
+          }
+        ],
+        "beam": {
+          "range": 1,
+          "rangeParam": "width",
+          "showParam": "showEye"
+        }
+      },
+      {
+        "name": "drive",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          3.87,
+          -0.07,
+          -0.675
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5,
+            "add": -0.13
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.175
+          }
+        ]
+      },
+      {
+        "name": "gearbox",
+        "parent": "drive",
+        "shape": {
+          "kind": "mesh",
+          "asset": "gearbox"
+        },
+        "offset": [
+          -0.13275,
+          -0.1375,
+          -0.022486
+        ],
+        "collision": "none"
+      },
+      {
+        "name": "legs",
+        "shape": {
+          "kind": "leg",
+          "spanParam": "length",
+          "widthParam": "width",
+          "standParam": "standHeight",
+          "frameDepth": 0.28
+        },
+        "offset": [
+          0,
+          -0.8,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "standHeight",
+            "scale": -1
+          }
+        ]
+      }
+    ],
+    "joints": [
+      {
+        "name": "driveSide",
+        "link": "drive",
+        "type": "prismatic",
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "min": 0,
+        "max": 2.5,
+        "cosmetic": true
+      }
+    ],
+    "bounds": {
+      "length": 8,
+      "width": 1.12,
+      "top": 0.035
+    }
+  },
+  "materials": [
+    {
+      "id": "slat",
+      "color": [
+        0.6,
+        0.62,
+        0.65
+      ],
+      "metalness": 0.85,
+      "roughness": 0.35
+    },
+    {
+      "id": "shoe",
+      "color": [
+        0.9,
+        0.2,
+        0.015
+      ],
+      "metalness": 0,
+      "roughness": 0.5
+    },
+    {
+      "id": "channel",
+      "color": [
+        0.15,
+        0.16,
+        0.17
+      ],
+      "metalness": 0.25,
+      "roughness": 0.6
+    },
+    {
+      "id": "plate",
+      "color": [
+        0.55,
+        0.56,
+        0.58
+      ],
+      "metalness": 0.75,
+      "roughness": 0.38
+    },
+    {
+      "id": "drive",
+      "color": [
+        0.1,
+        0.115,
+        0.13
+      ],
+      "metalness": 0.35,
+      "roughness": 0.5
+    }
+  ],
+  "assets": [
+    {
+      "id": "gearbox",
+      "mime": "model/gltf-binary",
+      "url": "/models/fabkit-worm-gearbox.glb"
+    }
+  ]
+}

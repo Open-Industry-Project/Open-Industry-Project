@@ -1,0 +1,1025 @@
+{
+  "name": "Every carton goes to the exit its colour assigns on both sides, white cartons run to the end, none reach the floor",
+  "duration": 75,
+  "inputs": [
+    {
+      "at": 55,
+      "tag": "FeedHold",
+      "value": true
+    }
+  ],
+  "checks": [
+    {
+      "always": true,
+      "tag": "Exit1Count",
+      "max": {
+        "tag": "Assigned1"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Assigned1",
+      "min": 3
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Exit1Count",
+      "equals": {
+        "tag": "Assigned1"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Confirm1",
+      "equals": {
+        "tag": "Assigned1"
+      }
+    },
+    {
+      "eventually": true,
+      "min": 3,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              7.685,
+              0.8,
+              0.815
+            ],
+            "max": [
+              8.385,
+              1.6,
+              1.515
+            ]
+          },
+          "color": "#e6194b"
+        }
+      }
+    },
+    {
+      "always": true,
+      "from": 70,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              7.685,
+              0.8,
+              0.815
+            ],
+            "max": [
+              8.385,
+              1.6,
+              1.515
+            ]
+          }
+        }
+      },
+      "max": {
+        "probe": {
+          "passed": {
+            "zone": {
+              "min": [
+                7.685,
+                0.8,
+                0.815
+              ],
+              "max": [
+                8.385,
+                1.6,
+                1.515
+              ]
+            },
+            "color": "#e6194b"
+          }
+        }
+      }
+    },
+    {
+      "always": true,
+      "tag": "Exit2Count",
+      "max": {
+        "tag": "Assigned2"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Assigned2",
+      "min": 3
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Exit2Count",
+      "equals": {
+        "tag": "Assigned2"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Confirm2",
+      "equals": {
+        "tag": "Assigned2"
+      }
+    },
+    {
+      "eventually": true,
+      "min": 3,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              9.385,
+              0.8,
+              -1.515
+            ],
+            "max": [
+              10.085,
+              1.6,
+              -0.815
+            ]
+          },
+          "color": "#3cb44b"
+        }
+      }
+    },
+    {
+      "always": true,
+      "from": 70,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              9.385,
+              0.8,
+              -1.515
+            ],
+            "max": [
+              10.085,
+              1.6,
+              -0.815
+            ]
+          }
+        }
+      },
+      "max": {
+        "probe": {
+          "passed": {
+            "zone": {
+              "min": [
+                9.385,
+                0.8,
+                -1.515
+              ],
+              "max": [
+                10.085,
+                1.6,
+                -0.815
+              ]
+            },
+            "color": "#3cb44b"
+          }
+        }
+      }
+    },
+    {
+      "always": true,
+      "tag": "Exit3Count",
+      "max": {
+        "tag": "Assigned3"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Assigned3",
+      "min": 3
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Exit3Count",
+      "equals": {
+        "tag": "Assigned3"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Confirm3",
+      "equals": {
+        "tag": "Assigned3"
+      }
+    },
+    {
+      "eventually": true,
+      "min": 3,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              11.085,
+              0.8,
+              -1.515
+            ],
+            "max": [
+              11.785,
+              1.6,
+              -0.815
+            ]
+          },
+          "color": "#ffe119"
+        }
+      }
+    },
+    {
+      "always": true,
+      "from": 70,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              11.085,
+              0.8,
+              -1.515
+            ],
+            "max": [
+              11.785,
+              1.6,
+              -0.815
+            ]
+          }
+        }
+      },
+      "max": {
+        "probe": {
+          "passed": {
+            "zone": {
+              "min": [
+                11.085,
+                0.8,
+                -1.515
+              ],
+              "max": [
+                11.785,
+                1.6,
+                -0.815
+              ]
+            },
+            "color": "#ffe119"
+          }
+        }
+      }
+    },
+    {
+      "always": true,
+      "tag": "Exit4Count",
+      "max": {
+        "tag": "Assigned4"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Assigned4",
+      "min": 3
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Exit4Count",
+      "equals": {
+        "tag": "Assigned4"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Confirm4",
+      "equals": {
+        "tag": "Assigned4"
+      }
+    },
+    {
+      "eventually": true,
+      "min": 3,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              12.785,
+              0.8,
+              0.815
+            ],
+            "max": [
+              13.485,
+              1.6,
+              1.515
+            ]
+          },
+          "color": "#4363d8"
+        }
+      }
+    },
+    {
+      "always": true,
+      "from": 70,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              12.785,
+              0.8,
+              0.815
+            ],
+            "max": [
+              13.485,
+              1.6,
+              1.515
+            ]
+          }
+        }
+      },
+      "max": {
+        "probe": {
+          "passed": {
+            "zone": {
+              "min": [
+                12.785,
+                0.8,
+                0.815
+              ],
+              "max": [
+                13.485,
+                1.6,
+                1.515
+              ]
+            },
+            "color": "#4363d8"
+          }
+        }
+      }
+    },
+    {
+      "always": true,
+      "tag": "Exit5Count",
+      "max": {
+        "tag": "Assigned5"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Assigned5",
+      "min": 3
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Exit5Count",
+      "equals": {
+        "tag": "Assigned5"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Confirm5",
+      "equals": {
+        "tag": "Assigned5"
+      }
+    },
+    {
+      "eventually": true,
+      "min": 3,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              14.485,
+              0.8,
+              0.815
+            ],
+            "max": [
+              15.185,
+              1.6,
+              1.515
+            ]
+          },
+          "color": "#f58231"
+        }
+      }
+    },
+    {
+      "always": true,
+      "from": 70,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              14.485,
+              0.8,
+              0.815
+            ],
+            "max": [
+              15.185,
+              1.6,
+              1.515
+            ]
+          }
+        }
+      },
+      "max": {
+        "probe": {
+          "passed": {
+            "zone": {
+              "min": [
+                14.485,
+                0.8,
+                0.815
+              ],
+              "max": [
+                15.185,
+                1.6,
+                1.515
+              ]
+            },
+            "color": "#f58231"
+          }
+        }
+      }
+    },
+    {
+      "always": true,
+      "tag": "Exit6Count",
+      "max": {
+        "tag": "Assigned6"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Assigned6",
+      "min": 3
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Exit6Count",
+      "equals": {
+        "tag": "Assigned6"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Confirm6",
+      "equals": {
+        "tag": "Assigned6"
+      }
+    },
+    {
+      "eventually": true,
+      "min": 3,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              16.185,
+              0.8,
+              -1.515
+            ],
+            "max": [
+              16.885,
+              1.6,
+              -0.815
+            ]
+          },
+          "color": "#911eb4"
+        }
+      }
+    },
+    {
+      "always": true,
+      "from": 70,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              16.185,
+              0.8,
+              -1.515
+            ],
+            "max": [
+              16.885,
+              1.6,
+              -0.815
+            ]
+          }
+        }
+      },
+      "max": {
+        "probe": {
+          "passed": {
+            "zone": {
+              "min": [
+                16.185,
+                0.8,
+                -1.515
+              ],
+              "max": [
+                16.885,
+                1.6,
+                -0.815
+              ]
+            },
+            "color": "#911eb4"
+          }
+        }
+      }
+    },
+    {
+      "always": true,
+      "tag": "Exit7Count",
+      "max": {
+        "tag": "Assigned7"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Assigned7",
+      "min": 3
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Exit7Count",
+      "equals": {
+        "tag": "Assigned7"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Confirm7",
+      "equals": {
+        "tag": "Assigned7"
+      }
+    },
+    {
+      "eventually": true,
+      "min": 3,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              17.885,
+              0.8,
+              0.815
+            ],
+            "max": [
+              18.585,
+              1.6,
+              1.515
+            ]
+          },
+          "color": "#42d4f4"
+        }
+      }
+    },
+    {
+      "always": true,
+      "from": 70,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              17.885,
+              0.8,
+              0.815
+            ],
+            "max": [
+              18.585,
+              1.6,
+              1.515
+            ]
+          }
+        }
+      },
+      "max": {
+        "probe": {
+          "passed": {
+            "zone": {
+              "min": [
+                17.885,
+                0.8,
+                0.815
+              ],
+              "max": [
+                18.585,
+                1.6,
+                1.515
+              ]
+            },
+            "color": "#42d4f4"
+          }
+        }
+      }
+    },
+    {
+      "always": true,
+      "tag": "Exit8Count",
+      "max": {
+        "tag": "Assigned8"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Assigned8",
+      "min": 3
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Exit8Count",
+      "equals": {
+        "tag": "Assigned8"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Confirm8",
+      "equals": {
+        "tag": "Assigned8"
+      }
+    },
+    {
+      "eventually": true,
+      "min": 3,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              19.585,
+              0.8,
+              -1.515
+            ],
+            "max": [
+              20.285,
+              1.6,
+              -0.815
+            ]
+          },
+          "color": "#f032e6"
+        }
+      }
+    },
+    {
+      "always": true,
+      "from": 70,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              19.585,
+              0.8,
+              -1.515
+            ],
+            "max": [
+              20.285,
+              1.6,
+              -0.815
+            ]
+          }
+        }
+      },
+      "max": {
+        "probe": {
+          "passed": {
+            "zone": {
+              "min": [
+                19.585,
+                0.8,
+                -1.515
+              ],
+              "max": [
+                20.285,
+                1.6,
+                -0.815
+              ]
+            },
+            "color": "#f032e6"
+          }
+        }
+      }
+    },
+    {
+      "always": true,
+      "tag": "Exit9Count",
+      "max": {
+        "tag": "Assigned9"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Assigned9",
+      "min": 3
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Exit9Count",
+      "equals": {
+        "tag": "Assigned9"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Confirm9",
+      "equals": {
+        "tag": "Assigned9"
+      }
+    },
+    {
+      "eventually": true,
+      "min": 3,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              21.285,
+              0.8,
+              0.815
+            ],
+            "max": [
+              21.985,
+              1.6,
+              1.515
+            ]
+          },
+          "color": "#800000"
+        }
+      }
+    },
+    {
+      "always": true,
+      "from": 70,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              21.285,
+              0.8,
+              0.815
+            ],
+            "max": [
+              21.985,
+              1.6,
+              1.515
+            ]
+          }
+        }
+      },
+      "max": {
+        "probe": {
+          "passed": {
+            "zone": {
+              "min": [
+                21.285,
+                0.8,
+                0.815
+              ],
+              "max": [
+                21.985,
+                1.6,
+                1.515
+              ]
+            },
+            "color": "#800000"
+          }
+        }
+      }
+    },
+    {
+      "always": true,
+      "tag": "Exit10Count",
+      "max": {
+        "tag": "Assigned10"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Assigned10",
+      "min": 3
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Exit10Count",
+      "equals": {
+        "tag": "Assigned10"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Confirm10",
+      "equals": {
+        "tag": "Assigned10"
+      }
+    },
+    {
+      "eventually": true,
+      "min": 3,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              22.985,
+              0.8,
+              -1.515
+            ],
+            "max": [
+              23.685,
+              1.6,
+              -0.815
+            ]
+          },
+          "color": "#000075"
+        }
+      }
+    },
+    {
+      "always": true,
+      "from": 70,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              22.985,
+              0.8,
+              -1.515
+            ],
+            "max": [
+              23.685,
+              1.6,
+              -0.815
+            ]
+          }
+        }
+      },
+      "max": {
+        "probe": {
+          "passed": {
+            "zone": {
+              "min": [
+                22.985,
+                0.8,
+                -1.515
+              ],
+              "max": [
+                23.685,
+                1.6,
+                -0.815
+              ]
+            },
+            "color": "#000075"
+          }
+        }
+      }
+    },
+    {
+      "always": true,
+      "tag": "NoSortCount",
+      "max": {
+        "tag": "AssignedNoSort"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "AssignedNoSort",
+      "min": 3
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "NoSortCount",
+      "equals": {
+        "tag": "AssignedNoSort"
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "NoSortConfirm",
+      "equals": {
+        "tag": "AssignedNoSort"
+      }
+    },
+    {
+      "eventually": true,
+      "min": 3,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              22.4,
+              0.8,
+              -0.4
+            ],
+            "max": [
+              23,
+              1.6,
+              0.4
+            ]
+          },
+          "color": "#ffffff"
+        }
+      }
+    },
+    {
+      "always": true,
+      "from": 70,
+      "probe": {
+        "passed": {
+          "zone": {
+            "min": [
+              22.4,
+              0.8,
+              -0.4
+            ],
+            "max": [
+              23,
+              1.6,
+              0.4
+            ]
+          }
+        }
+      },
+      "max": {
+        "probe": {
+          "passed": {
+            "zone": {
+              "min": [
+                22.4,
+                0.8,
+                -0.4
+              ],
+              "max": [
+                23,
+                1.6,
+                0.4
+              ]
+            },
+            "color": "#ffffff"
+          }
+        }
+      }
+    },
+    {
+      "eventually": true,
+      "from": 70,
+      "tag": "Delivered",
+      "equals": {
+        "tag": "SpawnedCount"
+      }
+    },
+    {
+      "always": true,
+      "tag": "QueueOverflow",
+      "equals": false
+    },
+    {
+      "always": true,
+      "max": 0,
+      "probe": {
+        "count": {
+          "zone": {
+            "min": [
+              -2,
+              -1,
+              -4
+            ],
+            "max": [
+              27,
+              0.3,
+              4
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

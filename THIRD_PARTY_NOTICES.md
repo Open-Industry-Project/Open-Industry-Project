@@ -102,6 +102,11 @@ they are under the same [LICENSE](LICENSE). When they are published through a pa
 also offers their models and textures under CC BY 4.0, the licence every listed part uses
 ([docs/part-libraries.md](docs/part-libraries.md)).
 
+The shoe sorter's gear motor (`public/models/fabkit-worm-gearbox.glb`, and its baked copy under
+`public/part-assets/`) is not first-party: it is "Worm gearbox" by FabKit (https://fabkit.web.app),
+licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). It is converted from FabKit's
+Draco-compressed file to an uncompressed GLB, with the model itself unchanged.
+
 ---
 
 ## Fonts

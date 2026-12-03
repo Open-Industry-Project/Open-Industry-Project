@@ -1796,6 +1796,7 @@ and opening mid-stroke drops it in mid-air.
 | Conveying (straight / arc / right-angle) | belt-conveyor, curved-conveyor, chain-transfer |
 | A bed of hinged sections, pulled into any shape | flex-conveyor (`conveys` links on joints, a `flexPath` handle, side guides as `showParam` links, zero-pressure accumulation: a `beam` per section and `ctx.setSurfaceSpeed([...])` per zone) |
 | Splayed merge conveyor (spur handle + guardExtents) | spur-conveyor, spur-roller-conveyor |
+| Sorting to exits by pushing the cargo (a posable array that collides) | shoe-sorter (one solid `shoe` per slat, posed with `setSubPose` to slide across the deck at a divert; a `numberList` of exits on either side; its own induction eye, so the program writes only a destination) |
 | Articulated arm + comms handshake | six-axis-robot, gantry (three coordinated servos, driven by a waypoint row, X/Y/Z position tags, or setpoints streamed every scan) |
 | Mobile vehicle (root motion) | agv |
 | Sensors (presence / colour / distance) | diffuse-sensor, color-sensor, laser-sensor |

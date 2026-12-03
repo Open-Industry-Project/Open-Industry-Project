@@ -67,6 +67,11 @@ export const SHIPPED_PART_ASSETS: Readonly<Record<string, ShippedPartAsset>> = {
     "ext": ".webp",
     "input": "8e7ea1c56a"
   },
+  "/models/fabkit-worm-gearbox.glb": {
+    "sha256": "63c3cbfebad3c04f785b0b1940bc9c6971320e9ce185ba52b7882660d34ea437",
+    "ext": ".glb",
+    "input": "8e25c1e2ff"
+  },
   "/models/gantry/Standard_BaseColor.webp": {
     "sha256": "d5e1503a2008c0a0424d7c3e3fb240cdd9b8459f9ce036c2b10060dd9c8a78c0",
     "ext": ".webp",

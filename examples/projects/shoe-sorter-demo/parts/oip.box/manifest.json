@@ -1,0 +1,22 @@
+{
+  "id": "oip.box",
+  "name": "Box",
+  "category": "Products",
+  "geometry": {
+    "kind": "cargo",
+    "cargoKind": "box",
+    "size": {
+      "length": 0.6,
+      "width": 0.4,
+      "height": 0.4
+    }
+  },
+  "materials": [],
+  "origin": {
+    "app": "v2:1832:21dkyd0dzdk"
+  },
+  "sdk": {
+    "level": 24,
+    "of": "v2:1832:21dkyd0dzdk"
+  }
+}

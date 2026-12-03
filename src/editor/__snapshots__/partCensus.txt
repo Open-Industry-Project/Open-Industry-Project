@@ -573,6 +573,32 @@ params reserved=[] tags=[]
 lamps [] animates=false
   drawn[0] {collision:staticHull,look:mesh}
 
+## oip.shoe-sorter (rig)
+class {conveyor:true,straight:{length:8.0000,width:1.0000},tailOrigin:false}
+footprint {hx:4.0000,hz:0.5000,y0:-0.4000,y1:0.0500}
+plugs []
+params reserved=[speed] tags=[speedTag:in:REAL,speedFpmTag:in:REAL,runTag:in:BOOL,runningTag:out:BOOL,presetLeftTag:in:BOOL,divertWord1Tag:in:DINT,divertWord2Tag:in:DINT,divertWord3Tag:in:DINT,divertWord4Tag:in:DINT,destTag:in:INT,inductTag:out:BOOL,sortedExitTag:out:INT,sortPulseTag:out:BOOL,noSortTag:out:BOOL,velocityTag:out:REAL,pulseTag:out:BOOL,encoderTag:out:REAL]
+lamps [] animates=false
+  link deck {conveys:true,hidden:true,shape:box}
+  link slat {shape:frame}
+  link shoe {body:true,shape:frame}
+  link curbL {body:true,shape:frame}
+  link curbR {body:true,shape:frame}
+  link eye {sensesBeam:true,shape:frame}
+  link drive {shape:frame}
+  link gearbox {shape:mesh}
+  link legs {shape:leg}
+  drawn[0] {material:slat,rides:slat}
+  drawn[1] {material:shoe,rides:shoe}
+  drawn[2] {material:plate}
+  drawn[3] {material:drive}
+  drawn[4] {material:shoe}
+  drawn[5] {look:roller}
+  drawn[6] {look:roller}
+  drawn[7] {material:channel}
+  drawn[8] {look:roller}
+  drawn[9] {material:drive}
+
 ## oip.six-axis-robot (rig)
 class {}
 footprint {hx:0.9400,hz:0.4150,y0:0,y1:3.4900}

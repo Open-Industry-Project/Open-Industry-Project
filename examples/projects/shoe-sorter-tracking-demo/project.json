@@ -1,0 +1,21 @@
+{
+  "version": 7,
+  "name": "Shoe Sorter PLC Tracking Demo",
+  "scene": "scene.json",
+  "packages": [
+    "parts/oip.box-spawner",
+    "parts/oip.box",
+    "parts/oip.belt-conveyor",
+    "parts/oip.diffuse-sensor",
+    "parts/oip.spur-roller-conveyor",
+    "parts/oip.despawner",
+    "parts/oip.color-sensor",
+    "parts/oip.push-button"
+  ],
+  "program": [
+    "plc/SorterTracking.ld"
+  ],
+  "tests": [
+    "tests/sort.test.json"
+  ]
+}
