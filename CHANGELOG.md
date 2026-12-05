@@ -20,6 +20,7 @@ The first public source release. The [README](README.md#features) lists what it 
   product collide once it is whole (Part SDK level 19,
   [docs/cargo-bodies.md](docs/cargo-bodies.md#assemblies)).
 - Project tests: JSON regression tests for a project's control logic (`npm run test-project`).
+- Settings is a fixed-size window with a category sidebar and a search, instead of one long scrolling page.
 - An MQTT publisher beside the simulated PLC: the program's variables on a broker, one retained topic each, with a
   set topic to write one. Over plain TCP from the desktop app and over WebSocket from a browser tab too, with a
   guide ([guides/mqtt/](guides/mqtt/)).

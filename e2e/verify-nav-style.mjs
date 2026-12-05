@@ -1,7 +1,7 @@
 // Verifies the camera navigation style (src/core/navigation.ts) end to end in a real browser:
 //   - default: a middle drag pans (the view direction stays, the target slides) and Shift+middle
 //     orbits (the target stays put, the view direction turns), the CAD convention
-//   - picking "Middle mouse orbits" in Settings > Preferences swaps the two, live, no reload
+//   - picking "Middle mouse orbits" in Settings > Navigation swaps the two, live, no reload
 //   - the pick survives a reload (editor/navigationPrefs.ts)
 //   - "Invert wheel zoom" reverses which way a wheel tick moves the camera, but not a trackpad pinch
 //   - "Orbit around selection": an orbit turns about the selected part's centre (it stays put on screen),
@@ -87,7 +87,7 @@ function judge(label, r, want) {
 async function openPreferences(page) {
   await page.keyboard.press('Shift+/')
   await page.locator('[data-shortcuts-overlay]').waitFor()
-  await page.locator('button.settings-tab', { hasText: 'Preferences' }).click()
+  await page.locator('[role="tab"][data-category="navigation"]').click()
 }
 
 async function closeSettings(page) {

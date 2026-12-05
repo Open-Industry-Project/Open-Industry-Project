@@ -61,7 +61,8 @@
   color: var(--text-dim);
 }
 
-.shortcuts-dialog kbd {
+.shortcuts-dialog kbd,
+.settings-window kbd {
   font: 11px/1 ui-monospace, 'Cascadia Mono', Consolas, monospace;
   background: var(--bg);
   border: 1px solid var(--line);
