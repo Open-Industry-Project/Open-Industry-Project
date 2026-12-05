@@ -550,6 +550,7 @@ export async function compileStaged(view: WarmHost, gpu: WebGPURenderer): Promis
   if (view.boxes.group.visible) { view.boxes.group.visible = false; deferred.push(view.boxes.group) }
   if (view.boxes.glass.visible) { view.boxes.glass.visible = false; deferred.push(view.boxes.glass) }
   if (view.boxes.dressing.group.visible) { view.boxes.dressing.group.visible = false; deferred.push(view.boxes.dressing.group) } // dressings ride the cargo
+  if (view.boxes.carve.group.visible) { view.boxes.carve.group.visible = false; deferred.push(view.boxes.carve.group) } // carvable stock is cargo
   // the instance pool's merged static hardware (legs/frames/structural boxes) draws from its output group,
   // which lives directly in the scene at visible=true and is NOT a part entry - so without this it paints
   // with the building in phase 1, floating a phase before the part bodies it belongs to. Defer it with the

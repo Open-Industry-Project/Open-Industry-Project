@@ -946,6 +946,43 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
    */
   become(zone: string, part: string): void
   /**
+   * Cut material away from carvable cargo (a part declaring `cargo.carve`) with a tool on this part's rig: a mill's
+   * cutter, a drill, a router bit. Call it on every tick the tool is cutting. `link` is the rig link the tool is on,
+   * `tip` the tool's tip in that link's frame (default its origin), `radius` the tool's radius in metres.
+   *
+   * After this tick the host takes the tip where the link was last posed and, on every carvable body whose box the
+   * tool's circle overlaps, lowers the drawn material to the tip's height inside that circle. A tip at or below the
+   * body's bottom cuts through it, so holes and outlines appear. Between two ticks of the same call (the same link
+   * and the same place in call order) the tool sweeps the path from the last tip to this one, so a fast move leaves
+   * no gaps. Once no cut has reached the item for half a second and nothing holds it, its collider becomes the
+   * material that is left, as a few boxes. The cuts stay on the item for the rest of the run, wherever it goes.
+   */
+  cut(spec: { link: string; tip?: [number, number, number]; radius: number }): void
+  /**
+   * Measure carvable cargo (see {@link cut}) in a zone: a probe, a laser line, a go/no-go gauge. `points` are plan
+   * points `[x, z]` in the body's own frame (metres from its origin, the centre of its stock's box), up to 64 of them.
+   * `part` picks the body by its product's package id; without it the first carvable body whose centre is in the
+   * zone is measured.
+   *
+   * Returns the answer to the same call on the last tick (the same place in call order, with as many points), like
+   * {@link sense} reads the last step: for each point the material height in metres above the stock's bottom face
+   * (0 where it is cut through, the stock's full height where it is untouched), or null for a point off the stock's
+   * plan. The whole answer is null on the first tick, and when the zone held no carvable body. The heights are the
+   * ones the view draws, from every cut the body has had in this run, wherever it was cut.
+   */
+  gauge(zone: string, points: readonly (readonly [number, number])[], part?: string): (number | null)[] | null
+  /**
+   * Turn a piece seated in an assembly (a gear on its stud, a wheel on its axle) about its slot's vertical axis:
+   * `angle` in radians from the pose it was seated at, positive counter-clockwise seen from above. It applies to the
+   * piece in slot `slot` of the first assembly base whose centre is in the zone. Call it on every tick with the angle
+   * the piece should stand at. The piece is drawn turned, and every reader of its pose sees it turned.
+   *
+   * Returns the angle the same call left the piece at on the last tick, or null when no piece was seated there. Its
+   * collider stays as it was seated, which is the same space for a round piece on its axis. A piece placed on a
+   * `loose` assembly cannot be turned.
+   */
+  spin(zone: string, slot: string, angle: number): number | null
+  /**
    * True for the single tick after the user "used" this part (a pilot-mode interact / click) - the
    * interaction primitive (push buttons, switches). Requires `definePart({ interactive: true })` so the editor
    * offers the Use prompt + routes the click here. Edge-shaped: handle the press once (toggle a latch, pulse a

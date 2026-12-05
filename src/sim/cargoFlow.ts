@@ -20,7 +20,9 @@ import { palletFootprint } from '../core/pallet'
 import { toteSizeOf } from '../core/tote'
 import type { BodyHolds } from './bodyHolds'
 import { filmWeb, loadInZone, markPiece, packageMaterialColor, rowsInZone } from './cargoLoads'
+import { CargoGauges } from './cargoGauge'
 import type { CargoRegistry } from './cargoRegistry'
+import { CargoSpins } from './cargoSpin'
 import { pointInZone } from './cargoSensing'
 import type { ZoneBox } from './cargoSensing'
 import type { CargoOp } from './embeddedBehavior'
@@ -51,6 +53,10 @@ export class CargoFlow {
    *  passing the load.
    *  Weak, so a record a rebuild replaced is not kept for the rest of the run. */
   private readonly webRollPrev = new WeakMap<BehaviorRecord, [number, number]>()
+  /** each carved body's heightfield as ctx.gauge last read it (cargoGauge.ts) */
+  private readonly gauges = new CargoGauges()
+  /** the seated pose of each piece ctx.spin has turned (cargoSpin.ts) */
+  private readonly spins = new CargoSpins()
   /** line completions (items removed by a despawner) and their summed cycle time, for measurements() */
   private completedCount = 0
   private totalCycleSeconds = 0
@@ -528,13 +534,18 @@ export class CargoFlow {
   }
 
   // ctx.mark / dress / join: each on the cargo in a named zone of the calling part, in call order. ctx.markHit: on the
-  // body a beam of the part hit this step.
+  // body a beam of the part hit this step. ctx.gauge and ctx.spin leave their answers on the record, for the part's
+  // next call (BehaviorRecord.cargoReads).
   fulfillCargoOps(b: BehaviorRecord, ops: CargoOp[]): void {
     const zones = b.partId ? this.sensors.zonesOf(b.partId) : undefined
     for (const op of ops) {
       if (op.op === 'markHit') {
         const box = b.beamBoxes?.[op.beam]
         if (box) this.markPiece(box, { [op.key]: op.value }, b)
+        continue
+      }
+      if (op.op === 'cut') {
+        this.cargo.cuts.cut(b, op, this.clock.step, this.rigs, this.boxes, this.cargo.wrapBodies(), this.cargo.shapeRefs)
         continue
       }
       const z = zones?.find((zz) => zz.name === op.zone)
@@ -549,6 +560,12 @@ export class CargoFlow {
         if (load && load.rows.length > 1) this.cargo.joinRows(load.rows)
       } else if (op.op === 'become') {
         this.becomeInZone(b, z, op.part, bodies)
+      } else if (op.op === 'gauge') {
+        const r = this.gauges.gauge(z, op.points, op.part, this.boxes, bodies, this.cargo.shapeRefs, this.cargo.cuts)
+        if (r) ((b.cargoReads ??= {}).gauge ??= [])[op.site] = r
+      } else if (op.op === 'spin') {
+        const r = this.spins.spin(z, op.slot, op.angle, this.boxes, bodies)
+        if (r !== null) ((b.cargoReads ??= {}).spin ??= [])[op.site] = r
       }
     }
   }

@@ -75,6 +75,8 @@ function inputsSame(s: SleepState, inp: BehaviorInput): boolean {
   // a click, a load cell and a zone's marks are not compared
   if (inp.used === true || inp.weights !== undefined) return false
   if (inp.zoneMarks !== undefined || inp.zoneMix !== undefined) return false
+  // an answer to a gauge or a spin is news
+  if (inp.cargoReads !== undefined) return false
   // the tag tables are replaced when a value changes and never written in place (SimWorld.setBehaviorInputTags)
   if (inp.tags !== s.tags || inp.driven !== s.driven) return false
   if (s.usesSpeeds && inp.conveyorSpeeds !== s.speeds) return false

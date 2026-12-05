@@ -596,7 +596,7 @@ function postFrame(w: SimWorld, held: boolean, fullWatch = false): void {
       colors: f.colors,
       kinds: f.kinds,
       caps: f.caps!,
-      ...frameWire.encode(f.partIds, f.dressings, f.shapes, f.shapeRefs),
+      ...frameWire.encode(f.partIds, f.dressings, f.shapes, f.shapeRefs, f.cuts),
       ...frameWire.encodeRecords(f),
       ...(held ? { paused: true as const } : {}),
       ...(plc ? { plc: plcFrame(plc, fullWatch, plcTransfer) } : {}),
