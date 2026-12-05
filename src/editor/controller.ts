@@ -1827,7 +1827,7 @@ export class EditorController {
     cameraOps.endFocusRun(this.camera)
   }
 
-  /** One "Focus Selection" (F) press (controller/camera.ts focusPress). (internal - for controller/keyboard.ts) */
+  /** One "Focus Selection" (F) press (controller/camera.ts focusPress), from the keyboard or the view.focus command. */
   focusPress(ids: readonly string[], selectedIds: readonly string[]): void {
     cameraOps.focusPress(this.camera, this.view, ids, selectedIds)
   }

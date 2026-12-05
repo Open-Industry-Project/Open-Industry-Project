@@ -70,7 +70,7 @@ try {
   await open(page)
   expect((await tabOf(page)) === 'preferences', 'the Settings command opens on Preferences')
   const cats = await page.locator('[role="tablist"] [role="tab"]').allInnerTexts()
-  expect(cats.length >= 7 && cats.includes('General') && cats.includes('Graphics') && cats.includes('Keyboard'), `the sidebar lists the categories (${cats.join(', ')})`)
+  expect(cats.length >= 8 && cats.includes('General') && cats.includes('Graphics') && cats.includes('Keyboard'), `the sidebar lists the categories (${cats.join(', ')})`)
   expect((await page.locator('[role="tab"][aria-selected="true"]').count()) === 1, 'exactly one is selected')
   const shown = await page.locator('.settings-category:not([hidden])').count()
   expect(shown === 1, `only the selected category shows (${shown})`)

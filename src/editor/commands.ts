@@ -51,6 +51,7 @@ import { canOpenExternal, openExternal, partFolderOf } from './parts/externalEdi
 import { getOipPartsApi } from './desktop/desktopPartsBridge'
 import { getShelfApi } from './parts/partShelf'
 import { sameAsBuiltIn } from '../core/builtInVersion'
+import { runSpaceMouse } from './spaceMouse/lazyStart'
 import type { PartPackage } from '../core/parts/partPackage'
 import type { SdkPart } from '../core/types'
 
@@ -290,6 +291,23 @@ const axisView = (id: AxisViewId, label: string): Command => ({
   keys: id,
   enabled: (ctx) => !!ctx.controller,
   run: ({ controller }) => controller?.viewAlongAxis(id),
+})
+
+/** Run `use` on a lazily loaded module. The 3D mouse code stays out of the first frame: most users have none. */
+function whenLoaded<M>(load: Promise<M>, use: (m: M) => void): void {
+  load.then(use).catch((e: unknown) => console.warn('[oip] loading the 3D mouse code failed', e))
+}
+
+/** a 3D mouse saved view's command: restores the slot's pose for this scene (spaceMouse/savedViews.ts) */
+const savedViewCommand = (slot: 1 | 2 | 3, label: string): Command => ({
+  id: `spaceMouse.view${slot}`,
+  label,
+  group: 'View',
+  enabled: (ctx) => !!ctx.controller,
+  run: ({ controller, store }) => {
+    if (!controller) return
+    whenLoaded(import('./spaceMouse/savedViews'), (m) => m.restoreViewSlot(store, controller.view, slot))
+  },
 })
 
 const COMMAND_DEFS: readonly Command[] = [
@@ -1049,6 +1067,51 @@ const COMMAND_DEFS: readonly Command[] = [
   axisView('view.left', 'Left View'),
   axisView('view.top', 'Top View'),
   axisView('view.bottom', 'Bottom View'),
+  {
+    // F frames the selection, or the whole scene with nothing selected. The keymap binds the chord
+    // (controller/keyboard.ts); this is the same press for the palette and a 3D mouse's Fit button.
+    id: 'view.focus',
+    label: 'Focus Selection',
+    group: 'View',
+    keys: 'view.focus',
+    enabled: (ctx) => !!ctx.controller && ctx.state.scene.parts.length > 0,
+    run: ({ controller, state }) => {
+      const ids = state.selectedIds.length > 0 ? state.selectedIds : state.scene.parts.map((p) => p.id)
+      if (ids.length > 0) controller?.focusPress(ids, state.selectedIds)
+    },
+  },
+  // ── 3D mouse (spaceMouse/device.ts). Its buttons run commands, so its own actions are commands too.
+  {
+    // WebHID's device chooser, which a browser opens only from a click or a key press
+    id: 'spaceMouse.connect',
+    label: 'Connect 3D Mouse…',
+    group: 'View',
+    enabled: () => typeof navigator !== 'undefined' && 'hid' in navigator,
+    // runSpaceMouse starts the device code too, which has not loaded if no 3D mouse was seen yet. The chooser opens
+    // after that load, inside the press's activation window (a few seconds), not in the press itself.
+    run: () => whenLoaded(runSpaceMouse(), (m) => void m?.connectThreeDMouse()),
+  },
+  {
+    id: 'spaceMouse.toggleRotationLock',
+    label: 'Lock 3D Mouse Rotation',
+    group: 'View',
+    run: () => whenLoaded(import('./spaceMouse/device'), (m) => m.toggleRotationLock()),
+  },
+  {
+    id: 'spaceMouse.settings',
+    label: '3D Mouse Settings…',
+    group: 'View',
+    run: ({ ui }) => {
+      whenLoaded(import('./spaceMouse/device'), (m) => {
+        m.requestSpaceMouseReveal()
+        ui.showSettings()
+      })
+    },
+  },
+  // A press restores the saved view; holding the device's button saves one (spaceMouse/buttons.ts)
+  savedViewCommand(1, 'Saved View 1'),
+  savedViewCommand(2, 'Saved View 2'),
+  savedViewCommand(3, 'Saved View 3'),
   {
     id: 'view.commandPalette',
     label: 'Command Palette…',

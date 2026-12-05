@@ -113,6 +113,7 @@ export type CameraHost = Pick<
   | 'raycaster'
   | 'selection'
   | 'setPointerRay'
+  | 'spaceMouse'
   | 'stagingId'
   | 'stopFollow'
   | 'xr'
@@ -583,8 +584,9 @@ export function stepWheelZoom(view: CameraHost, dt: number): void {
 export function trackCameraSettle(view: CameraHost): void {
   if (!view.onCameraSettled) return
   // a navigation gesture or the headset is still driving the camera: it has not come to rest, only
-  // paused mid-flight (a freelook hover between WASD taps holds a pose for whole seconds)
-  if (view.isNavigating() || view.xr?.presenting === true) {
+  // paused mid-flight (a freelook hover between WASD taps holds a pose for whole seconds, a SpaceMouse push
+  // against a distance clamp holds one for as long as it is pushed)
+  if (view.isNavigating() || view.spaceMouse.active || view.xr?.presenting === true) {
     view.nav.settleMoved = true
     view.nav.settleSince = 0
     return
