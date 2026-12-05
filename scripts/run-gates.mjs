@@ -112,6 +112,10 @@ const GATES = [
     why: 'the floor-grid toggle changes pixels and matches ?nobundle - a depthWrite-off base-pass overlay is painted over by the bundles WebGPU executes last',
   },
   {
+    script: 'verify-mouse3d.mjs',
+    why: "the 3D mouse moves the camera through a path with no device in CI: report parsing, the object-mode sign flip, the 250 ms stale-input cut, and the saved-view hold/press. A sign slip moves the scene the wrong way and nothing else notices",
+  },
+  {
     script: 'verify-pool-glb-dressing.mjs',
     why: 'repeated GLB dressing merges in the instance pool, and a setSubPose-driven link never does (it would render stuck)',
   },

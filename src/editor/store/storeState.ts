@@ -465,6 +465,8 @@ export interface EditorState {
   /** what an explicit Save did, and where the work is: "Saved", "Saved in this browser", "Saved as a
    *  folder" (auto-dismissed). editor/project/saveProject.ts, and the desktop folder flows. */
   saveNotice: Notice | null
+  /** a 3D mouse found through the Gamepad API, offering WebHID's full access (mouse3d/device.ts); stays until answered */
+  mouse3dNotice: Notice | null
 }
 
 /** Stable key for {@link EditorState.lockedRigNodes}: a part instance + one of its rig links. The NUL
@@ -576,5 +578,6 @@ export function initialEditorState(scene: SceneJSON | undefined, stProgram: stri
     folderConflict: null,
     folderHeldWhileShared: null,
     saveNotice: null,
+    mouse3dNotice: null,
   }
 }

@@ -27,6 +27,7 @@ const { guardIpc, isAppUrl, isTrustedSender, navigateDisposition, openDispositio
 const { APP_URL, registerScheme, serve: serveDistProtocol } = require('./distProtocol.cjs')
 const { distIsBuilt } = require('./pagesHost.cjs')
 const { doorAtStartup, readDoorSetting, writeDoorSetting } = require('./agentDoorSetting.cjs')
+const { installHidPermissions } = require('./hidPermission.cjs')
 const { setupUpdater } = require('./updater.cjs')
 const { SCHEME: LINK_SCHEME, deepLinkFromArgv, isDeepLinkArg, linkUrl, parseDeepLink, roomOf } = require('./deepLink.cjs')
 
@@ -1870,6 +1871,13 @@ app.whenReady().then(() => {
   )
   session.defaultSession.setPermissionCheckHandler((contents, _permission, requestingOrigin) =>
     contents ? isAppContents(contents, requestingOrigin) : isAppUrl(requestingOrigin, appOrigin),
+  )
+  // WebHID for a 3D mouse: the check handler above already answers true for 'hid' on the app's own pages.
+  installHidPermissions(
+    session.defaultSession,
+    isAppContents,
+    (url) => isAppUrl(url, appOrigin),
+    (frame) => require('electron').webContents.fromFrame(frame),
   )
   if (!packaged && process.env.DESKTOP_COI) enableCrossOriginIsolation()
   registerIpc()

@@ -11,7 +11,7 @@ export const SM = defineMessages('settings', {
 })
 
 /** The sidebar's categories, in their order. */
-export type SettingsCategory = 'general' | 'navigation' | 'parts' | 'collaboration' | 'connections' | 'graphics' | 'keyboard' | 'about'
+export type SettingsCategory = 'general' | 'navigation' | 'input' | 'parts' | 'collaboration' | 'connections' | 'graphics' | 'keyboard' | 'about'
 
 /** a table entry's hint, resolved for display */
 export const hintOf = (id: MessageId | undefined): string | undefined => (id === undefined ? undefined : t(id))
@@ -47,16 +47,28 @@ export function SearchScopeProvider({ query, title, children }: { query?: string
 /** The id of the row label a control sits beside, so a control with no text of its own (a switch) is named by it. */
 const RowLabelContext = createContext<string | undefined>(undefined)
 
-/** One setting: its label and hint on the left, its control on the right. */
-export function Row({ label, hint, children }: { label: string; hint?: string; children: ReactElement }): ReactElement | null {
+/** One setting: its label and hint on the left, its control on the right. `keyCap` is a key's printed name, shown
+ *  beside the label as a small cap (the 3D mouse's buttons). */
+export function Row({
+  label,
+  hint,
+  keyCap,
+  children,
+}: {
+  label: string
+  hint?: string
+  keyCap?: string
+  children: ReactElement
+}): ReactElement | null {
   const { query, all } = useContext(SearchContext)
   const labelId = useId()
-  if (query !== '' && !all && !`${label}\n${hint ?? ''}`.toLowerCase().includes(query)) return null
+  if (query !== '' && !all && !`${label}\n${hint ?? ''}\n${keyCap ?? ''}`.toLowerCase().includes(query)) return null
   return (
     <div className="setting-row">
       <span className="setting-text">
         <span className="setting-label" id={labelId}>
           {label}
+          {keyCap && <kbd className="setting-keycap">{keyCap}</kbd>}
         </span>
         {hint && <span className="setting-hint">{hint}</span>}
       </span>
@@ -151,7 +163,7 @@ const RevealContext = createContext<RevealGroup>(() => {})
 export const RevealProvider = RevealContext.Provider
 
 /**
- * A group that a command opens Settings on (agent connections, live link). `take` reads and clears the
+ * A group that a command opens Settings on (the 3D mouse, agent connections, live link). `take` reads and clears the
  * module's request flag and `listen` hears a request made while Settings is open. The request is counted, and served
  * once `ready` (the group has rendered at its full height).
  */

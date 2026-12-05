@@ -597,6 +597,13 @@ export interface IRenderView {
    */
   isNavigating(): boolean
 
+  /**
+   * The 3D mouse's latest report as a camera motion, each axis a rate in [-1, 1]: +tx right, +ty up,
+   * +tz forward, +rx pitch up, +ry yaw left, +rz roll (unused). Call on every device report; the view
+   * integrates it per frame and treats a report older than 250 ms as zero. null = the device is gone.
+   */
+  setMouse3dMotion(m: { tx: number; ty: number; tz: number; rx: number; ry: number; rz: number } | null): void
+
   /** current camera position + orbit target, for detecting whether the view has moved */
   cameraPose(): { px: number; py: number; pz: number; tx: number; ty: number; tz: number }
   /** where the camera comes to rest: the end of the ease in flight, or cameraPose() when there is none */

@@ -74,6 +74,7 @@ import { GuardOpeningsBanner } from './components/GuardOpeningsBanner'
 import { EditorController } from './controller'
 import { connectDesktopAgent } from './agent/desktopAgent'
 import { connectLiveLink } from './links/liveLink'
+import { dismissMouse3dNotice, startMouse3d } from './mouse3d/lazyStart'
 import type { AgentSession } from './agent/agentSession'
 import { discardUnopenedProject, downloadProject, downloadUnopenedProject, savedWorkingCopyText } from './project/projectFile'
 import { DEMO_SCENE_NAME } from './demo/demoScenes'
@@ -419,6 +420,7 @@ function nullView(): IRenderView {
     stopFollow() {},
     isFollowing: () => false,
     isNavigating: () => false,
+    setMouse3dMotion() {},
     cameraPose: () => ({ px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 }),
     lookPose: () => ({ px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 }),
     zoomWheel() {},
@@ -974,6 +976,7 @@ export function App({ store, sim }: AppProps) {
       // Desktop only: serve the agent tools to the shell's MCP server (agent/desktopAgent.ts, docs/agent-tools.md)
       const stopAgent = connectDesktopAgent(store, ctrl, setAgentSession)
       const stopLiveLink = connectLiveLink(() => ctrl.liveSource(), ctrl.liveChanges())
+      const stopMouse3d = startMouse3d({ store, view: v, runCommand })
       if (import.meta.env.DEV || new URLSearchParams(location.search).has('hook')) {
         const hook = (window.__oip ??= {})
         Object.assign(hook, {
@@ -1092,6 +1095,7 @@ export function App({ store, sim }: AppProps) {
         pkgSource?.disconnect()
         stopAgent()
         stopLiveLink()
+        stopMouse3d()
         stopOpenRequests()
         stopFileOpens()
         stopDemoFork()
@@ -1620,6 +1624,8 @@ export function App({ store, sim }: AppProps) {
         testId="save-notice"
         tone="info"
       />
+      {/* a 3D mouse found without WebHID's permission: Allow opens the browser's chooser inside the click */}
+      <NoticeToast notice={state.mouse3dNotice} onDismiss={() => dismissMouse3dNotice(store)} onAction={runCommand} testId="mouse3d-notice" tone="info" />
       {/* the browser translating the editor into its language (autoTranslate.ts) */}
       <TranslateToast />
       {/* answers askName() (nameDialog.ts): the app's own prompt, since window.prompt throws in Electron */}
