@@ -101,14 +101,11 @@ describe('boot skeleton mirrors the shell it stands in for', () => {
     expect(skeleton()).toContain(`aspect-ratio: ${ratio}`)
   })
 
-  it('reserves the logo’s box at the SVG’s own proportions', () => {
-    // The ratio is what gives an unloaded logo its height, so a cold load does not paint it 0 tall and
-    // then jump it up half its height when the file loads. It is a copy of the viewBox, so a new logo
-    // with other proportions would reserve the wrong box.
-    const svg = readFileSync(new URL('../../public/oip-logo.svg', import.meta.url), 'utf8')
-    const viewBox = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/)
-    const w = capture(viewBox, 1, 'the logo’s viewBox width')
-    const h = capture(viewBox, 2, 'the logo’s viewBox height')
+  it('reserves the logo’s box at the PNG’s own proportions', () => {
+    // The ratio reserves the image height before it loads, preventing a jump on a cold first load.
+    const png = readFileSync(new URL('../../public/biosol-logo.png', import.meta.url))
+    const w = png.readUInt32BE(16)
+    const h = png.readUInt32BE(20)
     const cover = capture(css.match(/\.viewport-cover-logo \{([\s\S]*?)\n\}/), 1, '.viewport-cover-logo')
     expect(cover).toContain(`aspect-ratio: ${w} / ${h};`)
   })

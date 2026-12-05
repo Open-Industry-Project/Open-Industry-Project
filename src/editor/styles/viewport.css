@@ -555,10 +555,8 @@
 .viewport-cover-logo {
   width: min(46%, 280px);
   height: auto;
-  /* the SVG's viewBox, so the box has its height before the file arrives: without it an unloaded
-     logo is 0 tall, the column centres without it, and the logo jumps up half its height when it
-     loads (a cold first load, which is who the cover and the boot skeleton exist for) */
-  aspect-ratio: 850 / 296.98;
+  /* reserve the PNG's dimensions before it loads, so the logo does not jump when it arrives */
+  aspect-ratio: 640 / 286;
   /* the viewport can get short between the toolbar and dock - don't let the logo
      crowd the spinner; cap by height too */
   max-height: 45%;
