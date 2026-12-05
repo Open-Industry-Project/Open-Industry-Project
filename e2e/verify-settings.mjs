@@ -16,6 +16,7 @@
 /* global process, console, window, document, localStorage */
 import { startServer } from './_server.mjs'
 import { chromium } from 'playwright'
+import fs from 'node:fs'
 
 const { url, vite } = await startServer()
 
@@ -33,6 +34,12 @@ const dialogUp = (page, want) =>
     .waitForFunction((w) => !!document.querySelector('[data-shortcuts-overlay]') === w, want, { timeout: 8000, polling: 100 })
     .then(() => true)
     .catch(() => false)
+
+// select a category by its sidebar tab; returns its panel
+const go = async (page, c) => {
+  await page.locator(`[role="tab"][data-category="${c}"]`).click()
+  return page.locator(`.settings-category[data-category="${c}"]`)
+}
 
 const tabOf = (page) => page.evaluate(() => document.querySelector('[data-shortcuts-overlay]')?.dataset.settingsTab ?? null)
 
@@ -62,8 +69,53 @@ try {
   // ── the two ways to open it, and which tab each opens on ───────────────────────────────────────
   await open(page)
   expect((await tabOf(page)) === 'preferences', 'the Settings command opens on Preferences')
-  const groups = await page.locator('.settings-group h3').allInnerTexts()
-  expect(groups.length >= 2, `it groups its rows (${groups.join(', ')})`)
+  const cats = await page.locator('[role="tablist"] [role="tab"]').allInnerTexts()
+  expect(cats.length >= 8 && cats.includes('General') && cats.includes('Graphics') && cats.includes('Keyboard'), `the sidebar lists the categories (${cats.join(', ')})`)
+  expect((await page.locator('[role="tab"][aria-selected="true"]').count()) === 1, 'exactly one is selected')
+  const shown = await page.locator('.settings-category:not([hidden])').count()
+  expect(shown === 1, `only the selected category shows (${shown})`)
+  // a fixed window: only the pane's body scrolls, however long the category
+  await go(page, 'graphics')
+  const h0 = await page.locator('.settings-window').evaluate((el) => el.getBoundingClientRect().height)
+  await go(page, 'general')
+  const h1 = await page.locator('.settings-window').evaluate((el) => el.getBoundingClientRect().height)
+  expect(Math.abs(h0 - h1) < 1, `the window height does not change between categories (${h0} / ${h1})`)
+  const sc = await page.evaluate(() => {
+    const body = document.querySelector('.settings-body')
+    const win = document.querySelector('.settings-window')
+    return { bodyScrolls: body.scrollHeight > body.clientHeight, winScrolls: win.scrollHeight > win.clientHeight + 1, pageScrolls: document.documentElement.scrollHeight > window.innerHeight }
+  })
+  await go(page, 'keyboard')
+  const kb = await page.evaluate(() => {
+    const body = document.querySelector('.settings-body')
+    return { bodyScrolls: body.scrollHeight > body.clientHeight, winScrolls: document.querySelector('.settings-window').scrollHeight > document.querySelector('.settings-window').clientHeight + 1 }
+  })
+  expect(kb.bodyScrolls && !kb.winScrolls && !sc.pageScrolls, `in the long Keyboard category only the pane scrolls (pane ${kb.bodyScrolls}, window ${kb.winScrolls}, page ${sc.pageScrolls})`)
+  // search filters rows across categories
+  const search = page.locator('[data-testid="settings-search"]')
+  await search.fill('shadow')
+  await page.waitForTimeout(200)
+  const hit = await page.locator('.settings-body.searching .setting-row:visible').count()
+  expect(hit >= 1 && hit < 6, `the search narrows the rows (${hit} shown for "shadow")`)
+  expect((await page.locator('.settings-body .setting-row:visible', { hasText: 'Shadow detail' }).count()) === 1, 'and finds the Graphics row by its label')
+  // shortcut matches use the pane's full width, not half of the two-column table
+  await search.fill('undo')
+  await page.waitForTimeout(200)
+  const wide = await page.evaluate(() => {
+    const row = document.querySelector('.settings-body.searching .shortcut-row')
+    const body = document.querySelector('.settings-body')
+    if (!row) return null
+    return { row: row.getBoundingClientRect().width, body: body.clientWidth }
+  })
+  expect(!!wide && wide.row > wide.body * 0.8, `a shortcut match spans the pane (${wide && Math.round(wide.row)} of ${wide && wide.body} px)`)
+  fs.mkdirSync('e2e/out', { recursive: true })
+  await page.locator('.settings-window').screenshot({ path: 'e2e/out/settings-search-zoom-light.png' })
+  await search.fill('zzqqxx')
+  await page.waitForTimeout(150)
+  expect((await page.locator('.settings-empty').count()) === 1, 'a query that matches nothing says so')
+  await search.fill('')
+  await page.waitForTimeout(150)
+  expect((await page.locator('.settings-body.searching').count()) === 0, 'clearing the search restores the category view')
   await page.keyboard.press('Escape')
   await dialogUp(page, false)
 
@@ -71,12 +123,12 @@ try {
   expect(await dialogUp(page, true), 'the ? chord still opens the same dialog')
   expect((await tabOf(page)) === 'shortcuts', 'and lands on Keyboard, because ? is a question about the keys')
   expect((await page.locator('.shortcut-row').count()) > 30, 'the keyboard table is intact')
-  await page.locator('.settings-tab', { hasText: 'Preferences' }).click({ force: true })
-  expect((await tabOf(page)) === 'preferences', 'the tabs switch')
+  await go(page, 'general')
+  expect((await tabOf(page)) === 'preferences', 'the categories switch')
 
   // ── a live switch: it writes, persists, and reaches the screen ──────────────────────────────────
   expect(!(await page.evaluate(() => window.__oip.store.getState().showStats)), 'baseline: the performance read-out is off')
-  await page.locator('.setting-row', { hasText: 'Performance read-out' }).locator('.setting-switch input').click({ force: true })
+  await (await go(page, 'graphics')).locator('.setting-row', { hasText: 'Performance read-out' }).locator('.setting-switch input').click({ force: true })
   await page.waitForTimeout(150)
   expect(await page.evaluate(() => window.__oip.store.getState().showStats), 'the switch turns it on')
   expect((await page.evaluate(() => localStorage.getItem('oip-web/showstats'))) === 'true', 'and persists it')
@@ -93,32 +145,33 @@ try {
 
   // ── graphics: persisted, and clear about when it applies ──────────────────────────────────────
   await open(page)
-  expect((await page.locator('.settings-note').count()) === 0, 'no reload note before anything changes')
-  await page.locator('.setting-row', { hasText: 'Quality' }).locator('.setting-select').selectOption('mobile')
+  const gfx = await go(page, 'graphics')
+  expect((await gfx.locator('.settings-note').count()) === 0, 'no reload note before anything changes')
+  await gfx.locator('.setting-row', { hasText: 'Quality' }).locator('.setting-select').selectOption('mobile')
   await page.waitForTimeout(200)
   expect(
     (await page.evaluate(() => localStorage.getItem('oip-web/graphics-tier'))) === 'mobile',
     'the quality choice is persisted for the next load',
   )
-  const note = await page.locator('.settings-note').innerText().catch(() => '')
+  const note = await gfx.locator('.settings-note').innerText().catch(() => '')
   expect(/next load/i.test(note), `and the dialog says when it applies (${JSON.stringify(note.replace(/\n/g, ' '))})`)
-  expect((await page.locator('.settings-note-action').count()) === 1, 'with a way to reload now')
+  expect((await gfx.locator('.settings-note-action').count()) === 1, 'with a way to reload now')
 
-  await page.locator('.setting-row', { hasText: 'Shadow detail' }).locator('.setting-select').selectOption('high')
+  await gfx.locator('.setting-row', { hasText: 'Shadow detail' }).locator('.setting-select').selectOption('high')
   await page.waitForTimeout(200)
   expect(
     (await page.evaluate(() => localStorage.getItem('oip-web/shadowquality'))) === 'high',
     'shadow detail persists too - setShadowQualityPref finally has a caller',
   )
   // the renderer: the way to turn off WebGPU on a surface with no address bar to type ?nowebgpu into
-  const rendererHint = await page.locator('.setting-row', { hasText: 'Renderer' }).locator('.setting-hint').innerText()
+  const rendererHint = await gfx.locator('.setting-row', { hasText: 'Renderer' }).locator('.setting-hint').innerText()
   expect(/this window runs (WebGPU|WebGL)/.test(rendererHint), `the renderer row says what this window runs (${JSON.stringify(rendererHint)})`)
   await page.locator('[data-testid="setting-renderer"]').selectOption('webgl')
   await page.waitForTimeout(200)
   expect((await page.evaluate(() => localStorage.getItem('oip-web/renderer'))) === 'webgl', 'a WebGL-only choice is persisted')
 
   // putting quality back to Automatic clears the key rather than storing a third state
-  await page.locator('.setting-row', { hasText: 'Quality' }).locator('.setting-select').selectOption('auto')
+  await gfx.locator('.setting-row', { hasText: 'Quality' }).locator('.setting-select').selectOption('auto')
   await page.waitForTimeout(200)
   expect(
     (await page.evaluate(() => localStorage.getItem('oip-web/graphics-tier'))) === null,
@@ -126,11 +179,13 @@ try {
   )
 
   // ── live editing: the name, and taking back the allowed programs ───────────────────────────────
+  await go(page, 'collaboration')
   expect((await page.locator('[data-testid="setting-forget-allowed"]').count()) === 0, 'with no allowed programs stored, their row is not shown')
   await page.keyboard.press('Escape')
   await dialogUp(page, false)
   await page.evaluate(() => localStorage.setItem('oip-web/allowed-modules', JSON.stringify(['r-a:k1', 'r-b:k2', 'own:k3'])))
   await open(page)
+  await go(page, 'collaboration')
   const nameInput = page.locator('[data-testid="setting-display-name"]')
   await nameInput.fill('Line tester')
   expect((await page.evaluate(() => localStorage.getItem('oip-web/display-name'))) === 'Line tester', 'the name field saves your name')
@@ -149,12 +204,15 @@ try {
   await page.waitForFunction(() => !!(window.__oip && window.__oip.store), { timeout: 60000 })
   expect(await page.evaluate(() => window.__oip.store.getState().showStats), 'the read-out preference survives a reload')
   await open(page)
-  const shadowAfter = await page.locator('.setting-row', { hasText: 'Shadow detail' }).locator('.setting-select').inputValue()
+  const gfx2 = await go(page, 'graphics')
+  const shadowAfter = await gfx2.locator('.setting-row', { hasText: 'Shadow detail' }).locator('.setting-select').inputValue()
   expect(shadowAfter === 'high', `and the dialog reopens showing the stored graphics choice (${shadowAfter})`)
+  await go(page, 'collaboration')
   const nameAfter = await page.locator('[data-testid="setting-display-name"]').inputValue()
   expect(nameAfter === 'Line tester', `and your name (${JSON.stringify(nameAfter)})`)
+  await go(page, 'graphics')
   const rendererAfter = await page.locator('[data-testid="setting-renderer"]').inputValue()
-  const rendererHintAfter = await page.locator('.setting-row', { hasText: 'Renderer' }).locator('.setting-hint').innerText()
+  const rendererHintAfter = await gfx2.locator('.setting-row', { hasText: 'Renderer' }).locator('.setting-hint').innerText()
   expect(rendererAfter === 'webgl' && /runs WebGL/.test(rendererHintAfter), `and the WebGL-only choice, which the reload honoured (${JSON.stringify(rendererHintAfter)})`)
   await page.locator('[data-testid="setting-renderer"]').selectOption('auto')
   await page.waitForTimeout(200)
@@ -193,21 +251,23 @@ try {
     expect(await dialogUp(touch, true), `${name}: its Settings item opens the dialog`)
     expect((await tabOf(touch)) === 'preferences', `${name}: on Preferences`)
     expect(await touch.evaluate(() => !document.querySelector('.overflow-popover:not(.project-popover)')), `${name}: and the menu closes`)
+    // below 720px the categories are a strip above the pane, scrolling sideways
+    await go(touch, 'about')
     const fit = await touch.evaluate(() => {
       const stamp = document.querySelector('[data-testid="settings-build"]').getBoundingClientRect()
-      const dialog = document.querySelector('.shortcuts-dialog').getBoundingClientRect()
-      const tabs = [...document.querySelectorAll('.settings-tab')].map((el) => el.getBoundingClientRect())
+      const dialog = document.querySelector('.settings-window').getBoundingClientRect()
+      const strip = document.querySelector('.settings-tabs').getBoundingClientRect()
       return {
         text: document.querySelector('[data-testid="settings-build"]').textContent,
         inside: stamp.left >= dialog.left && stamp.right <= dialog.right && dialog.right <= window.innerWidth && dialog.left >= 0,
-        // beside them where there is room, on a line above them on a phone
-        clearOfTabs: tabs.every((r) => stamp.left >= r.right || stamp.bottom <= r.top),
+        // the build stamp is on About, so the strip and the stamp are not on screen together
+        strip: { width: strip.width, height: strip.height, row: strip.width > strip.height * 2, inside: strip.left >= dialog.left - 1 && strip.right <= dialog.right + 1 },
         scrolls: document.documentElement.scrollWidth > window.innerWidth,
       }
     })
     expect(/build \S+/i.test(fit.text), `${name}: the build stamp reads ${JSON.stringify(fit.text)}`)
     expect(fit.inside, `${name}: and sits inside the dialog, which sits inside the screen`)
-    expect(fit.clearOfTabs, `${name}: clear of the tabs`)
+    expect(fit.strip.row && fit.strip.inside, `${name}: the categories are a strip above the pane (${Math.round(fit.strip.width)}x${Math.round(fit.strip.height)}) inside the dialog`)
     expect(!fit.scrolls, `${name}: and the page does not scroll sideways`)
     await touch.close()
   }

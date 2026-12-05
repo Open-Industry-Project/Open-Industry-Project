@@ -264,9 +264,9 @@ try {
   await page.waitForFunction(() => !document.querySelector('.palette'), null, { polling: 250, timeout: 15000 }).catch(() => {})
 
   // ── 5d'. two ways into one dialog, each opening its own tab ─────────────────────────────────────
-  // The dialog behind "Keyboard Shortcuts" is Settings (Preferences / Project / Keyboard). Settings has a
+  // The dialog behind "Keyboard Shortcuts" is Settings (a sidebar of categories; the Keyboard one is the key table). Settings has a
   // toolbar button of its own, since a Help row is not where anyone looks for preferences. Each entry
-  // must open its own tab, or the pair is two labels for one thing.
+  // must open its own view (data-settings-tab: preferences, or shortcuts for the Keyboard category), or the pair is two labels for one thing.
   console.log('Settings button and Help > Keyboard Shortcuts')
   // Polled on a timer, not waitForSelector: a headless page here can run below 1 fps, and a rAF-polled
   // visibility wait then times out on a dialog that is already mounted.

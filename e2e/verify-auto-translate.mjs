@@ -102,6 +102,7 @@ try {
 
   // 4. English in Settings sticks for the next load
   await page.locator('button[aria-label="«Settings»"]').click()
+  await page.locator('[role="tab"][data-category="general"]').click()
   const select = page.getByTestId('setting-language')
   await select.waitFor({ timeout: 10000 })
   check('Settings offers the browser language by its own name', (await select.locator('option[value="auto"]').innerText()).includes('Deutsch'))

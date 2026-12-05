@@ -417,6 +417,16 @@ export class EditorStore {
     if (this.state.saveNotice) this.setState({ saveNotice: null })
   }
 
+  /** Offer the 3D mouse's full access (spaceMouse/device.ts). It stays until answered. */
+  showSpaceMouseNotice(title: string, message: string, action: Notice['action']): void {
+    this.setState({ spaceMouseNotice: { key: this.noticeSeq++, title, message, action, stay: true } })
+  }
+
+  /** Dismiss the 3D mouse notice (the user's ✕, or its action). */
+  dismissSpaceMouseNotice(): void {
+    if (this.state.spaceMouseNotice) this.setState({ spaceMouseNotice: null })
+  }
+
   /** Show a report in the PLC panel, replacing the last one (see EditorState.stFileReport). */
   showStFileReport(report: Omit<StFileReportData, 'id'>): void {
     this.setState({ stFileReport: { ...report, id: this.program.nextReportId() } })

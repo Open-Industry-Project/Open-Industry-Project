@@ -64,6 +64,8 @@ import {
 import { setLoadStage, signalScenePainted } from '../renderReady'
 import type { Environment } from '../env'
 import { Freelook } from './freelook'
+import { SpaceMouseNavState, applySpaceMouse, setSpaceMouseMotion } from './spaceMouseNav'
+import type { SpaceMouseMotion } from './spaceMouseNav'
 import { Pilot } from './pilot'
 import type { PilotColliders } from './pilot'
 import { auditGpuTextures } from './gpuTextureAudit'
@@ -272,6 +274,8 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
   readonly orbitGizmo: OrbitGizmo
   /** internal - editor camera navigation's own state (viewCamera.ts) */
   readonly nav = new CameraNavState()
+  /** internal - SpaceMouse navigation's own state (spaceMouseNav.ts) */
+  readonly spaceMouse = new SpaceMouseNavState()
   /** see IRenderView.onProjectionChanged */
   onProjectionChanged: ((mode: ProjectionMode) => void) | null = null
 
@@ -1730,6 +1734,10 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     viewCamera.orbitBy(this, dxPx, dyPx)
   }
 
+  setSpaceMouseMotion(m: SpaceMouseMotion | null): void {
+    setSpaceMouseMotion(this.spaceMouse, m)
+  }
+
   isNavigating(): boolean {
     return this.freelook.active || this.pilot.active
   }
@@ -2120,6 +2128,7 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
       if (this.pilot.active) this.tickHeadsetWalk(xr, dt)
     } else {
       this.updateFocus(dt)
+      applySpaceMouse(this.spaceMouse, this, dt)
       if (this.pilot.active) this.pilot.update(dt)
       else if (this.freelook.active) this.freelook.update(dt)
       // suspended during an ortho RMB pan (freelook.isPanning), like a flight: update()

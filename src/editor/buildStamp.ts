@@ -2,7 +2,7 @@
  * The build stamp a person can read: which commit this tab is running and when that commit was made.
  * The web app deploys on every push to main, so the commit is its version; the date is what says at a
  * glance whether a tab is stale (a leftover service worker, or the build a collab room yields over).
- * Shown at the end of Settings' tab row (SettingsOverlay.tsx). The ids come from vite.config.ts `define`.
+ * Shown in Settings > About (components/settings/SettingsWindow.tsx). The ids come from vite.config.ts `define`.
  */
 
 /** `Build 7b3f5a0 · 2026-10-06` - `id` is the short sha (maybe `+dirty`), `time` the commit's unix
