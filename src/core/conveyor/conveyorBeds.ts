@@ -585,10 +585,14 @@ interface BedFamily<V> {
   view(part: PartInstance): V | null
   /** the two conveying ends, in the part frame */
   localEnds(v: V, part: PartInstance): LocalEnd[]
-  /** the conveying-surface plane over a part-local XZ point, in world terms, or null when the point is off the bed */
-  surfaceAt(v: V, part: PartInstance, lx: number, lz: number): ConveyingSurface | null
-  /** the world XZ velocity the surface imparts at world (x, z) while it runs at `speed` (never 0) */
-  surfaceVelocity(v: V, part: PartInstance, speed: number, x: number, z: number): SurfaceVelocity
+  /** the conveying-surface plane over a part-local XZ point, in world terms, or null when the point is off the bed.
+   *  A deck that passes over itself has several surfaces over one plan point: it answers with the one nearest
+   *  `nearY`, and with the lowest where the caller has no height to go by. Every kind below is single-valued, so
+   *  none of them declares the parameter. */
+  surfaceAt(v: V, part: PartInstance, lx: number, lz: number, nearY?: number): ConveyingSurface | null
+  /** the world XZ velocity the surface imparts at world (x, z) while it runs at `speed` (never 0). `nearY` chooses
+   *  between the surfaces of a deck that passes over itself, as in `surfaceAt`. */
+  surfaceVelocity(v: V, part: PartInstance, speed: number, x: number, z: number, nearY?: number): SurfaceVelocity
   /** how far the bed reaches from the part origin (m), for a quick "could this point be over it" test */
   reach(v: V): number
   /** the footprint box selection, broadphase and drop-rest read */
@@ -700,7 +704,7 @@ const spurBed: BedFamily<BedViews['spur']> = {
       { end: 'back', x: -spur.length / 2, z: 0, outX: -Math.cos(ba), outZ: Math.sin(ba), faceWidth: spur.width / Math.cos(ba) },
     ]
   },
-  surfaceAt: (v, part, lx, lz) => straightBed.surfaceAt(v.straight, part, lx, lz),
+  surfaceAt: (v, part, lx, lz, nearY) => straightBed.surfaceAt(v.straight, part, lx, lz, nearY),
   surfaceVelocity: (_v, part, speed) => forwardCarry(part, speed),
   reach: (v) => straightBed.reach(v.straight),
   footprint({ spur }) {
@@ -857,8 +861,8 @@ const BED_FAMILIES: { [K in BedKind]: BedFamily<BedViews[K]> } = {
 /** A conveyor's bed: its kind, its view, and its family's answers bound to that view. */
 export type ConveyorBed = { [K in BedKind]: { readonly kind: K; readonly view: BedViews[K] } }[BedKind] & {
   localEnds(part: PartInstance): LocalEnd[]
-  surfaceAt(part: PartInstance, lx: number, lz: number): ConveyingSurface | null
-  surfaceVelocity(part: PartInstance, speed: number, x: number, z: number): SurfaceVelocity
+  surfaceAt(part: PartInstance, lx: number, lz: number, nearY?: number): ConveyingSurface | null
+  surfaceVelocity(part: PartInstance, speed: number, x: number, z: number, nearY?: number): SurfaceVelocity
   reach(): number
   footprint(part: PartInstance): BedFootprint
   readonly resizeOnDeck: boolean
@@ -877,8 +881,8 @@ function resolveBed<K extends BedKind>(kind: K, part: PartInstance): ConveyorBed
     kind,
     view,
     localEnds: (p) => family.localEnds(view, p),
-    surfaceAt: (p, lx, lz) => family.surfaceAt(view, p, lx, lz),
-    surfaceVelocity: (p, speed, x, z) => family.surfaceVelocity(view, p, speed, x, z),
+    surfaceAt: (p, lx, lz, nearY) => family.surfaceAt(view, p, lx, lz, nearY),
+    surfaceVelocity: (p, speed, x, z, nearY) => family.surfaceVelocity(view, p, speed, x, z, nearY),
     reach: () => family.reach(view),
     footprint: (p) => family.footprint(view, p),
     resizeOnDeck: family.resizeOnDeck,

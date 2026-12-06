@@ -702,7 +702,7 @@ export class FlowFactTracker {
       const ox = x - p.position[0]
       const oz = z - p.position[2]
       if (ox * ox + oz * oz > c.reach2) continue
-      const s = conveyingSurfaceAt(p, x, z)
+      const s = conveyingSurfaceAt(p, x, z, bottom)
       if (!s) continue
       const gap = Math.abs(bottom - s.y)
       if (gap <= tol && gap < bestGap) {

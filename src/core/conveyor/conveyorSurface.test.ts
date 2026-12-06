@@ -203,3 +203,49 @@ describe('conveyingSurfaceAt (the physics-true surface plane - what the Alt face
     expect(conveyingSurfaceAt(ghost, 0, 0)).toBeNull()
   })
 })
+
+describe('the nearY hint (which surface, where a deck passes over itself)', () => {
+  afterEach(() => clearPackages())
+
+  // A deck that passes over itself has several conveying surfaces over one plan point, so surfaceAt takes the
+  // height the caller means. Every bed kind today has exactly one, and none of their families declares the
+  // parameter, so the hint must not move a single answer. This is what makes adding it behaviour-neutral.
+  const NEAR_YS = [-10, 0, 0.5, 0.75, 3, 100]
+
+  function sameWithAnyNearY(part: SdkPart, x: number, z: number): void {
+    const s0 = conveyingSurfaceAt(part, x, z)
+    expect(s0, 'the point is over the bed').not.toBeNull()
+    const v0 = conveyorSurfaceVelocity(part, x, z)
+    expect(v0, 'the bed is running').not.toBeNull()
+    for (const nearY of NEAR_YS) {
+      expect(conveyingSurfaceAt(part, x, z, nearY), `surfaceAt, nearY=${nearY}`).toEqual(s0)
+      expect(conveyorSurfaceVelocity(part, x, z, nearY), `surfaceVelocity, nearY=${nearY}`).toEqual(v0)
+    }
+  }
+
+  it('a straight roller, a belt, a curve and a turntable answer the same with it and without', () => {
+    registerPackage(rollerPkg())
+    registerPackage(beltPkg())
+    registerPackage(curvePkg())
+    registerPackage(turntablePkg())
+    sameWithAnyNearY(roller(1, [0, 0.75, 0]), 0.5, 0.1)
+    sameWithAnyNearY(belt(1, [0, 0.75, 0]), 0.5, 0)
+    sameWithAnyNearY(curve(2), 0.8, 0)
+    sameWithAnyNearY(turntable(1, 30), 0, 0)
+  })
+
+  it('an inclined bed keeps the height its tilt gives, which a far-off nearY does not pull toward itself', () => {
+    const base = rollerPkg() as unknown as { geometry: object; params: object }
+    registerPackage({
+      ...base,
+      id: 'acme.roller-inc',
+      params: { ...base.params, tiltDeg: { type: 'number', default: 0 } },
+      geometry: { ...base.geometry, inclineParam: 'tiltDeg' },
+    } as unknown as PartPackage)
+    const part = { id: 'r', type: 'part', packageId: 'acme.roller-inc', position: [0, 0.75, 0], rotationY: 0, params: { length: 3, width: 0.6, speed: 1, tiltDeg: 15 } } as unknown as SdkPart
+    // the one shipped kind whose surface is not at the part's own height, so the test is not vacuous
+    const tilted = conveyingSurfaceAt(part, 0.5, 0)
+    expect(tilted!.y).toBeGreaterThan(0.75)
+    sameWithAnyNearY(part, 0.5, 0)
+  })
+})

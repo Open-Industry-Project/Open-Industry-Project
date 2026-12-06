@@ -178,7 +178,7 @@ export function trueSurfaceOf(
 } {
   if (surface.normal[1] > 0.7 && surface.partId !== undefined) {
     const hit = store.getState().scene.parts.find((p) => p.id === surface.partId)
-    const conv = hit ? conveyingSurfaceAt(hit, surface.point[0], surface.point[2]) : null
+    const conv = hit ? conveyingSurfaceAt(hit, surface.point[0], surface.point[2], surface.point[1]) : null
     if (conv) return { point: [surface.point[0], conv.y, surface.point[2]], normal: conv.normal }
   }
   return surface

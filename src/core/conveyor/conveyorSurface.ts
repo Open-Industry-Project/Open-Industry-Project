@@ -30,7 +30,7 @@ export interface SurfaceVelocity {
  * As with the sim mirror, this reads the `speed` param directly and ignores comms /
  * interlock gating - a placed-and-running approximation, same fidelity as cargo at rest.
  */
-export function conveyorSurfaceVelocity(part: PartInstance, x: number, z: number): SurfaceVelocity | null {
+export function conveyorSurfaceVelocity(part: PartInstance, x: number, z: number, nearY?: number): SurfaceVelocity | null {
   if (part.type !== 'part') return null
   // `speed` is the reserved conveyor param name (see PartContext.setSurfaceVelocity): the one param
   // convention this static mirror shares with the render scroll/spin and the sim's interlock seed. Folded
@@ -39,7 +39,7 @@ export function conveyorSurfaceVelocity(part: PartInstance, x: number, z: number
   if (!bed) return null
   const speed = conveyorSpeedOf(part)
   if (speed === 0) return null
-  return bed.surfaceVelocity(part, speed, x, z)
+  return bed.surfaceVelocity(part, speed, x, z, nearY)
 }
 
 /** the true conveying-surface plane at a world XZ: its height and outward (upward) normal */
@@ -60,10 +60,14 @@ export interface ConveyingSurface {
  *     `inclineParam` - height rises with local X, the normal leans back by the tilt.
  *   - BELT (`path`): the segment profile - height and slope from the belt path at the local X.
  *   - CURVED (`arc`) and ROTATING DECK (turntable): flat at the origin height over the annulus / platter.
+ *
+ * `nearY` is the height the caller means: the ray hit it is seating a part on, the underside of the box it is
+ * asking about. A deck that passes over itself answers with the surface nearest that height. Left out, the answer
+ * is the lowest surface over the point. Every bed kind today has one surface over a point and ignores it.
  */
-export function conveyingSurfaceAt(part: PartInstance, x: number, z: number): ConveyingSurface | null {
+export function conveyingSurfaceAt(part: PartInstance, x: number, z: number, nearY?: number): ConveyingSurface | null {
   const bed = bedOf(part)
   if (!bed) return null
   const local = toLocalXZ(part, x, z)
-  return bed.surfaceAt(part, local.x, local.z)
+  return bed.surfaceAt(part, local.x, local.z, nearY)
 }
