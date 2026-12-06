@@ -199,8 +199,15 @@ function loftSectionsAlongPath(
     if (i === 0 || i === n - 1) ends.push(profile)
     // v runs along the cross-section perimeter arc-length (not the index j/m), so a wide flat deck gets a
     // proportionally wide v-band and a texture maps by real distance around the profile, as a belt fabric needs.
-    // It is then normalized, unlike u: the profile is a closed loop, so the seam where it meets itself has to
-    // land on a whole tile or it draws a line down the solid.
+    //
+    // It is then normalized to one tile around the whole perimeter, unlike u, which is metres. So a lofted belt's
+    // weave is `perimeter / BELT_TEX_PERIOD` times coarser ACROSS than the straight belt butted to it (1.6x for a
+    // 0.7 m deck). Laying v out in metres like u would match the density, but the profile is a closed ring whose
+    // last edge interpolates back to v = 0 over one face whatever the scale, so metres would also put a part-tile
+    // jump on that face. Fixing it properly means giving corner 0's two vertices (the ring already splits a sharp
+    // corner into an arriving and a leaving vertex) v = vTotal and v = 0, so the ring closes continuously - then
+    // metres work with no seam. Left alone deliberately: the face it lands on is a deck's 0.08 m side, and the
+    // surface a turning deck wants is a modular or slat belt rather than a woven one anyway.
     const vAt: number[] = []
     let perim = 0
     for (let j = 0; j < m; j++) {

@@ -203,7 +203,10 @@ describe("a lofted surface's u is metres along its own path", () => {
     expect(uAt(mesh, ring)).toBeCloseTo(5, 9)
   })
 
-  it('keeps v a fraction of the section perimeter, since a closed profile seams where it meets itself', () => {
+  it('keeps v one tile around the section perimeter, which is NOT the per-metre density u has', () => {
+    // Deliberate, and documented at the baking site: a closed ring's last edge runs back to v = 0 over one face
+    // whatever the scale, so matching u's density needs the ring split open at corner 0 first. The face it lands
+    // on is a deck's 0.08 m side. This pins the current behaviour so the difference is a decision, not a drift.
     const mesh = sweepProfileAlongPath(SEC, [[0, 0, 0], [4, 0, 0]])
     const vs = mesh.uvs.filter((_, i) => i % 2 === 1)
     expect(Math.min(...vs)).toBe(0)

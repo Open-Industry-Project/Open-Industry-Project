@@ -498,6 +498,19 @@ What the host does with the rows:
 
 A swept deck takes end joins only: nothing side-merges onto it.
 
+**Connecting it to straight conveyors.** Give it a level row at each end. A deck still climbing at its last row
+presents a climbing end, and a level conveyor cannot butt to it flush; a short `[length, 0, 0, 0]` row at each end
+makes both ends level at the heights the rows reached. Real spirals are built the same way: the helix never
+delivers level, a straight tangent section at each end does. Choose the total turn to aim the discharge too, since
+a whole number of turns discharges directly over the infeed.
+
+The grade still steps where a level row meets a climbing one, and that is cheaper here than it looks. Measured on
+steps up to 13.5 degrees, with loads of 0.3 m and 1.2 m, in both directions (climb into level, and level into
+climb): no rocking at all, and no loss of speed beyond 1.4%. What a load does do is ride up over the break, by
+about its half-length times `tan(step / 2)` - 49 mm for a 1.2 m load at a 13.5 degree step - because a rigid
+bottom bridging a break has to. Splitting the transition into two or three rows of increasing rise smooths that
+if you want it smooth, but nothing in the sim needs it.
+
 **Side guards.** Name two boolean params on the handle and the host builds their colliders along the same
 centreline, cut into one box per deck wedge, so a rail that turns and climbs follows the deck instead of boxing in
 the whole helix:
