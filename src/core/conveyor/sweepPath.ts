@@ -219,6 +219,41 @@ export function sweepCandidatesAt(
   return out
 }
 
+/** the unit travel direction on the surface at `pose`, climbing with the row it is on */
+export function sweepFlow(pose: SweepPose): { x: number; y: number; z: number } {
+  const k = 1 / Math.hypot(1, pose.grade)
+  return { x: Math.cos(pose.heading) * k, y: pose.grade * k, z: -Math.sin(pose.heading) * k }
+}
+
+/**
+ * The unit surface normal at `pose`. A swept facet is a hull under an identity pose and has no one tangent, so
+ * nothing about it says its slope: read as straight up, a facet of a deck that climbs is up to its grade out, and
+ * the seam-edge gate takes the support a carton has from a contact leaning off the surface
+ * (geometry/collisionShapes.ts runningSurfaceNormal).
+ */
+export function sweepNormal(pose: SweepPose): { x: number; y: number; z: number } {
+  const k = 1 / Math.hypot(1, pose.grade)
+  return { x: -pose.grade * Math.cos(pose.heading) * k, y: k, z: pose.grade * Math.sin(pose.heading) * k }
+}
+
+/**
+ * Where the sweep is cut into steps, in order: a curved row every `segRad` of turn, a straight row whole. Each
+ * station carries the row it ends, so the step between stations i and i+1 belongs to station i+1's row, and
+ * neighbours share a station rather than each working out its own copy of the section they meet at.
+ */
+export function sweepStations(frames: readonly SweepRowFrame[], segRad: number): { s: number; row: number }[] {
+  if (frames.length === 0) return []
+  const out: { s: number; row: number }[] = [{ s: 0, row: 0 }]
+  const step = Math.max(segRad, 1e-3)
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i]!
+    const length = Math.max(f.row.length, 1e-6)
+    const steps = f.turn === 0 ? 1 : Math.max(1, Math.ceil(Math.abs(f.turn) / step))
+    for (let k = 1; k <= steps; k++) out.push({ s: f.s0 + (length * k) / steps, row: i })
+  }
+  return out
+}
+
 /** what a row's facets are driven with at `speed` (m/s along the centreline, negative runs the deck back) */
 export interface SweepRowDrive {
   /** a curved row: rotation about (cx, cz), rad/s. 0 on a straight row */

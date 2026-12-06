@@ -1061,12 +1061,13 @@ export class SimWorld implements SimCore<BoxFrame> {
   }
 
   /**
-   * Build a curved SDK conveyor's arc deck (chord-box facets + lead-in/out stubs, the same as the built-in
-   * curved belt via conveyorDeckSubs) and attach its behavior - the arc analogue of spawnScriptedBeltConveyor.
-   * The behavior re-drives the arc field each tick (setArcSurfaceVelocity), so cargo is carried around the sweep
-   * and a PLC run-gate stops it. Returns false if there are no facets or the script failed to compile.
+   * Build an SDK conveyor whose whole deck is one compound body of facets (conveyorDeckSubs) and attach its
+   * behavior - the curve's and the swept deck's analogue of spawnScriptedBeltConveyor. Collecting the facets into
+   * one body is what lets the engine suppress the ghost collisions at their seams. The behavior re-drives the
+   * same entry objects each tick, so cargo is carried along the deck and a PLC run-gate stops it. Returns false
+   * if there are no facets or the script failed to compile.
    */
-  private spawnCurvedConveyor(part: SdkPart, pkg: PartPackage): boolean {
+  private spawnCompoundDeckConveyor(part: SdkPart, pkg: PartPackage): boolean {
     const subs = conveyorDeckSubs(part)
     if (subs.length === 0) return false
     const [x, y, z] = part.position
@@ -1184,16 +1185,16 @@ export class SimWorld implements SimCore<BoxFrame> {
     }
     if (pkg.geometry.kind === 'drawn' && pkg.geometry.conveys) {
       const bed = bedOf(part)
-      if (bed?.kind === 'arc') {
-        // a curve: build the arc chord + stub deck (curvedDeckSubs, via conveyorDeckSubs) and attach its behavior,
-        // so it both collides and carries cargo around the sweep (setArcSurfaceVelocity each tick). The flat-deck
-        // fallback in spawnFromPackage would put a straight box at the origin, missing the arc.
-        if (this.spawnCurvedConveyor(part, pkg)) {
+      if (bed?.kind === 'arc' || bed?.kind === 'sweep') {
+        // a curve or a swept deck: build its facets into one compound body and attach its behavior, so it both
+        // collides and carries cargo along the whole deck. The flat-deck fallback in spawnFromPackage would put a
+        // straight box at the origin, missing the shape entirely.
+        if (this.spawnCompoundDeckConveyor(part, pkg)) {
           const rec = this.bus.last()
           if (rec) rec.partId = part.id
         } else this.reportAttachFailure(part)
-        // the arc's inner/outer guard walls (+ tangent stubs)
-        this.addCustomCurvedGuards(part, guardRun)
+        // the arc's inner/outer guard walls (+ tangent stubs). A swept deck declares no guards.
+        if (bed.kind === 'arc') this.addCustomCurvedGuards(part, guardRun)
         return
       }
       if (bed?.kind === 'spur') {

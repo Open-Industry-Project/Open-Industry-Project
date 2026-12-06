@@ -1,6 +1,6 @@
 // Conveyor beds: the shape of a conveyor's conveying surface, as the host reads it.
 //
-// A conveyor part declares its bed kind (`conveyor.bed`: straight, spur, path, arc or turntable). Each kind has a
+// A conveyor part declares its bed kind (`conveyor.bed`: straight, spur, path, arc, sweep or turntable). Each kind has a
 // view here that reads the bed's live dimensions from the part's params and handles, and an entry in BED_FAMILIES
 // that answers the questions every kind must answer: its ends, footprint, surface and carry, and how it takes part
 // in side merges and guard junctions. BED_FAMILIES is typed over every kind, so a new kind does not compile until
@@ -12,9 +12,11 @@
 //
 // Questions about two beds at once (snap mating, guard merges, the roller-grid seams) stay with their own engines,
 // which read these answers.
-import { ARC_END_EXT, BELT_MIN_RUN_LENGTH, FRAME_WALL_THICKNESS, SPUR_SIDE_GAP, type BeltSegmentSpec, type ParamValue, type PartInstance } from '../types'
+import { ARC_END_EXT, BELT_MIN_RUN_LENGTH, FRAME_WALL_THICKNESS, MAX_SEGMENT_DEG, SPUR_SIDE_GAP, type BeltSegmentSpec, type ParamValue, type PartInstance } from '../types'
 import { beltEndPose, beltHorizontalExtent, beltPathFromParams, beltStartPose, beltXToS, buildBeltPath, sampleBeltPath } from './beltPath'
 import type { ConveyingSurface, SurfaceVelocity } from './conveyorSurface'
+import type { SweepCandidate, SweepRow, SweepRowFrame } from './sweepPath'
+import { sweepCandidatesAt, sweepFrames, sweepNormal, sweepPoseAt, sweepRowDrive, sweepStations } from './sweepPath'
 import { forwardXZ } from '../math'
 import type { ConveyorDecl } from '../parts/partPackage'
 import { memoByParams, memoByPkg } from '../parts/partMemo'
@@ -518,6 +520,95 @@ export function resolveInclineRad(part: PartInstance): number {
 
 // --- the bed families ---------------------------------------------------------
 
+/** Read a numberList value as `[plan length, radius, rise, bank]` rows, or null if absent/malformed. A radius of
+ *  0 is a straight row, and `bank` is reserved: a row that declares one is refused rather than ignored. */
+function parseSweepRows(v: unknown): SweepRow[] | null {
+  if (!Array.isArray(v) || v.length === 0) return null
+  const out: SweepRow[] = []
+  for (const row of v) {
+    if (!Array.isArray(row)) return null
+    const [length, radius, rise, bank] = row as unknown[]
+    if (typeof length !== 'number' || !(length > 0)) return null
+    if (typeof radius !== 'number' || !Number.isFinite(radius)) return null
+    if (rise !== undefined && (typeof rise !== 'number' || !Number.isFinite(rise))) return null
+    if (bank !== undefined && bank !== 0) return null
+    out.push({ length, radius, rise: rise ?? 0 })
+  }
+  return out
+}
+
+/** The param keys a package's declared `sweep` handle binds: the rows param (which carries the handle) and the
+ *  sibling width param it names (default `'width'`). Null if the package declares no `sweep` handle. */
+const sweepHandleOfPkgMemo = memoByPkg(function sweepHandleOfPkgUncached(
+  pkg: NonNullable<ReturnType<typeof getPackage>>,
+): { key: string; widthKey: string } | null {
+  for (const [key, spec] of Object.entries(pkg.params)) {
+    const h = (spec as { handle?: { kind?: string; widthParam?: string } }).handle
+    if (h?.kind === 'sweep') return { key, widthKey: h.widthParam ?? 'width' }
+  }
+  return null
+})
+
+/** The param keys of a package's `sweep` handle, or null if it declares none. */
+export function sweepHandleOfPkg(pkg: ReturnType<typeof getPackage>): { key: string; widthKey: string } | null {
+  return sweepHandleOfPkgMemo(pkg) ?? null
+}
+
+/** A swept deck's rows and the width carried along them. `frames` is the rows accumulated once (a walk per scene
+ *  change, not per question), which every reader and generator works from. */
+export interface SweepConveyorView {
+  rows: SweepRow[]
+  frames: SweepRowFrame[]
+  width: number
+  writeRows(rows: readonly SweepRow[]): Record<string, ParamValue>
+}
+
+const sweepConveyorView = memoByParams(function sweepConveyorViewUncached(part: PartInstance): SweepConveyorView | null {
+  if (part.type !== 'part') return null
+  const pkg = getPackage(part.packageId)
+  if (!pkg || pkg.conveyor?.bed !== 'sweep') return null
+  const keys = sweepHandleOfPkg(pkg)
+  if (!keys) return null
+  const param = paramReader(pkg, part)
+  const rows = parseSweepRows(param(keys.key))
+  if (!rows) return null
+  const wv = param(keys.widthKey)
+  const bounds = pkg.geometry.kind !== 'cargo' ? pkg.geometry.bounds : undefined
+  return {
+    rows,
+    frames: sweepFrames(rows),
+    width: typeof wv === 'number' && wv > 0 ? wv : (bounds?.width ?? 1),
+    writeRows: (rs) => ({ [keys.key]: rs.map((r) => [r.length, r.radius, r.rise, 0]) as unknown as ParamValue }),
+  }
+})
+
+/** The place on a swept deck over a part-local plan point: the one nearest the world height `nearY`, or the
+ *  lowest where the caller has no height to go by, since cargo rests on the deck it is nearest. */
+function sweepCandidate(v: SweepConveyorView, part: PartInstance, lx: number, lz: number, nearY?: number): SweepCandidate | null {
+  const all = sweepCandidatesAt(v.frames, v.width, lx, lz)
+  if (all.length === 0) return null
+  if (nearY === undefined) {
+    let best = all[0]!
+    for (const c of all) if (c.pose.y < best.pose.y) best = c
+    return best
+  }
+  let best = all[0]!
+  let gap = Math.abs(part.position[1] + best.pose.y - nearY)
+  for (const c of all) {
+    const g = Math.abs(part.position[1] + c.pose.y - nearY)
+    if (g < gap) {
+      best = c
+      gap = g
+    }
+  }
+  return best
+}
+
+/** a part-local plan point from a world one: the inverse of toWorldXZ */
+function toLocalXZ(part: PartInstance, x: number, z: number): { x: number; z: number } {
+  return rotateXZ(x - part.position[0], z - part.position[2], -part.rotationY)
+}
+
 export type BedKind = NonNullable<ConveyorDecl['bed']>
 
 /** What each bed kind's answers read: its view. A spur carries its straight view too, since its surface, carry and
@@ -527,6 +618,7 @@ export interface BedViews {
   spur: { spur: SpurConveyorView; straight: StraightConveyorView }
   path: BeltLikeView
   arc: CurvedConveyorView
+  sweep: SweepConveyorView
   turntable: RotatingDeckView
 }
 
@@ -587,8 +679,8 @@ interface BedFamily<V> {
   localEnds(v: V, part: PartInstance): LocalEnd[]
   /** the conveying-surface plane over a part-local XZ point, in world terms, or null when the point is off the bed.
    *  A deck that passes over itself has several surfaces over one plan point: it answers with the one nearest
-   *  `nearY`, and with the lowest where the caller has no height to go by. Every kind below is single-valued, so
-   *  none of them declares the parameter. */
+   *  `nearY`, and with the lowest where the caller has no height to go by. Only the swept bed is multi-valued;
+   *  the rest leave the parameter out of their own signatures. */
   surfaceAt(v: V, part: PartInstance, lx: number, lz: number, nearY?: number): ConveyingSurface | null
   /** the world XZ velocity the surface imparts at world (x, z) while it runs at `speed` (never 0). `nearY` chooses
    *  between the surfaces of a deck that passes over itself, as in `surfaceAt`. */
@@ -822,6 +914,91 @@ const arcBed: BedFamily<CurvedConveyorView> = {
   endJoinsOnly: false,
 }
 
+/**
+ * A deck swept along a centreline of rows, each of one curvature and one pitch: a straight run, a curve, a ramp,
+ * a spiral, or any sequence of them (src/core/conveyor/sweepPath.ts). Height is per row, so the deck is a screw
+ * rather than a tilt, which makes it the one kind that can pass over itself in plan and so the one whose
+ * `surfaceAt` has to choose between several surfaces.
+ */
+const sweepBed: BedFamily<SweepConveyorView> = {
+  view: (part) => sweepConveyorView(part),
+  localEnds(v) {
+    const first = v.frames[0]!.start
+    const last = v.frames[v.frames.length - 1]!.end
+    // each end faces out along its own tangent, and the discharge carries the height the rows gained
+    return [
+      {
+        end: 'front',
+        x: last.x,
+        z: last.z,
+        outX: Math.cos(last.heading),
+        outZ: -Math.sin(last.heading),
+        faceWidth: v.width,
+        ...(last.y !== first.y ? { y: last.y } : {}),
+      },
+      { end: 'back', x: first.x, z: first.z, outX: -Math.cos(first.heading), outZ: Math.sin(first.heading), faceWidth: v.width },
+    ]
+  },
+  surfaceAt(v, part, lx, lz, nearY) {
+    const c = sweepCandidate(v, part, lx, lz, nearY)
+    if (!c) return null
+    const n = sweepNormal(c.pose)
+    const ln = rotateXZ(n.x, n.z, part.rotationY)
+    return { y: part.position[1] + c.pose.y, normal: [ln.x, n.y, ln.z] }
+  },
+  surfaceVelocity(v, part, speed, x, z, nearY) {
+    const l = toLocalXZ(part, x, z)
+    const c = sweepCandidate(v, part, l.x, l.z, nearY)
+    if (!c) return { vx: 0, vz: 0 }
+    const f = v.frames[c.row]!
+    const d = sweepRowDrive(f, speed)
+    if (f.turn === 0) {
+      const w = rotateXZ(d.vx, d.vz, part.rotationY)
+      return { vx: w.x, vz: w.z }
+    }
+    // the row's own turn about its own centre, as sweepDeckSubs bakes it: v = omega x (p - centre)
+    const wc = toWorldXZ(part, f.cx, f.cz)
+    return { vx: d.omega * (z - wc.z), vz: -d.omega * (x - wc.x) }
+  },
+  reach(v) {
+    let r = 0
+    for (const f of v.frames) {
+      r = Math.max(r, Math.hypot(f.start.x, f.start.z), Math.hypot(f.end.x, f.end.z))
+      // a turn reaches no further than its centre plus its radius, whatever part of the circle it covers
+      if (f.turn !== 0) r = Math.max(r, Math.hypot(f.cx, f.cz) + Math.abs(f.row.radius))
+    }
+    return r + v.width / 2
+  },
+  footprint(v) {
+    // the box of the centreline's own steps, grown by the half width: a quarter turn keeps its corner of the
+    // plan rather than taking the whole circle its radius would give
+    const hw = v.width / 2
+    let x0 = Infinity
+    let x1 = -Infinity
+    let z0 = Infinity
+    let z1 = -Infinity
+    let y0 = Infinity
+    let y1 = -Infinity
+    for (const st of sweepStations(v.frames, MAX_SEGMENT_DEG * DEG)) {
+      const p = sweepPoseAt(v.frames, st.s)!
+      x0 = Math.min(x0, p.x - hw)
+      x1 = Math.max(x1, p.x + hw)
+      z0 = Math.min(z0, p.z - hw)
+      z1 = Math.max(z1, p.z + hw)
+      y0 = Math.min(y0, p.y)
+      y1 = Math.max(y1, p.y)
+    }
+    return { hx: (x1 - x0) / 2, cx: (x0 + x1) / 2, hz: (z1 - z0) / 2, cz: (z0 + z1) / 2, y0: y0 - 0.4, y1: y1 + 0.05 }
+  },
+  resizeOnDeck: false,
+  // like a curve, it meets other beds end to end only: its guards never open and nothing merges onto its side
+  mergeFaces: () => null,
+  guardHost: () => null,
+  sideMerge: () => null,
+  flanks: () => null,
+  endJoinsOnly: false,
+}
+
 /** A round deck turning on a revolute joint. Its ends are home-oriented on the rim at ±radius along local X, since
  *  the slew is run state. */
 const turntableBed: BedFamily<RotatingDeckView> = {
@@ -855,6 +1032,7 @@ const BED_FAMILIES: { [K in BedKind]: BedFamily<BedViews[K]> } = {
   spur: spurBed,
   path: pathBed,
   arc: arcBed,
+  sweep: sweepBed,
   turntable: turntableBed,
 }
 

@@ -2,8 +2,9 @@ import { rotateXZ } from '../transforms'
 import { conveyorSpeedParams } from '../conveyor/conveyorDirection'
 import { bedOf, bedView, DEG, partFootprint, rectangleBedOf, resolveInclineRad } from '../parts/partGeometry'
 import { beltColliders, buildBeltPath } from '../conveyor/beltPath'
+import { sweepDeckSubs } from './sweepColliders'
 import type { BeltSegmentSpec } from '../types'
-import { ARC_END_EXT, BELT_MIN_RUN_LENGTH, CONVEYOR_BODY_THICKNESS, GUARD_COLLISION_THICKNESS } from '../types'
+import { ARC_END_EXT, BELT_MIN_RUN_LENGTH, CONVEYOR_BODY_THICKNESS, GUARD_COLLISION_THICKNESS, MAX_SEGMENT_DEG } from '../types'
 import type { PartInstance } from '../types'
 
 /**
@@ -46,10 +47,11 @@ export type ConveyorEntry =
   // tangent {x: along-belt horizontal, y: vertical}: when present, a behavior-driven belt recomputes vx/vy/vz
   // each tick from its commanded speed × this tangent (rotated by the part's forward), so cargo is carried up
   // an incline run rather than pushed flat. Absent ⇒ vx/vy/vz are used directly (a flat deck / static belt).
-  // `dir` (optional) is the facet's own unit travel direction in the body's frame, carrying its climb, for a
-  // deck whose facets run different ways (a swept deck's rows): a commanded deck speed times this, rotated by
-  // the body, is the facet's velocity. It does for a commanded speed what `tan` does for a commanded velocity;
-  // they differ in frame, and a belt driven by speed still drives flat.
+  // `dir` (optional) is the facet's own unit travel direction, carrying its climb, for a deck whose facets run
+  // different ways (a swept deck's rows): a commanded deck speed times this is the facet's velocity. It is in
+  // world space, like an arc facet's centre of turn, because a conveying deck is a static body. It does for a
+  // commanded speed what `tan` does for a commanded velocity; they differ in frame, and a belt driven by speed
+  // still drives flat.
   // `rise` (optional, arc) is the height the facet climbs per radian of turn, so a facet that turns and climbs
   // carries cargo up the slope rather than round the level turn alone, and `omegaPerSpeed` is its turn rate per
   // m/s of commanded deck speed.
@@ -76,8 +78,6 @@ export interface ConveyorSubShape extends CollisionShape {
   normal?: Vec3
 }
 
-/** max arc-segment angle when tessellating a curved deck into chord facets */
-export const MAX_SEGMENT_DEG = 10
 
 
 /**
@@ -217,7 +217,15 @@ export function sdkCurvedDeckSubs(
   return subs
 }
 
-/** Part-local deck facets for a belt or a curve; [] for the rest. */
+/** a conveyor's declared speed, 0 when it declares none: what the facets are seeded with, before the part's
+ *  behavior re-drives them each tick */
+function declaredSpeed(part: PartInstance): number {
+  const key = conveyorSpeedParams(part).speed
+  const sp = key ? (part.params as unknown as Record<string, unknown>)[key] : undefined
+  return typeof sp === 'number' ? sp : 0
+}
+
+/** Part-local deck facets for a belt, a curve or a swept deck; [] for the rest. */
 export function conveyorDeckSubs(part: PartInstance): ConveyorSubShape[] {
   const bed = bedOf(part)
   if (bed === null) return []
@@ -228,11 +236,13 @@ export function conveyorDeckSubs(part: PartInstance): ConveyorSubShape[] {
     case 'arc': {
       // arc chord + stub facets, so it collides and carries cargo around the sweep (its behavior re-drives the arc
       // field each tick via setArcSurfaceVelocity). cx/cz seed to the part's world XZ.
-      const key = conveyorSpeedParams(part).speed
-      const sp = key ? (part.params as unknown as Record<string, unknown>)[key] : undefined
-      const speed = typeof sp === 'number' ? sp : 0
       const v = bed.view
-      return sdkCurvedDeckSubs(v.innerRadius, v.width, v.sweepDeg, speed, part.position[0], part.position[2], part.rotationY, Math.max(ARC_END_EXT, v.endExt))
+      return sdkCurvedDeckSubs(v.innerRadius, v.width, v.sweepDeg, declaredSpeed(part), part.position[0], part.position[2], part.rotationY, Math.max(ARC_END_EXT, v.endExt))
+    }
+    case 'sweep': {
+      // a swept deck: one wedge per step of its rows, each row driven from the one commanded belt speed
+      const v = bed.view
+      return sweepDeckSubs(v.frames, v.width, declaredSpeed(part), part.position[0], part.position[2], part.rotationY)
     }
     case 'straight':
     case 'spur':
@@ -305,8 +315,16 @@ function footprintHull(part: PartInstance): Vec3[] {
 export function collisionProxy(part: PartInstance): CollisionShape[] {
   const belt = bedView(part, 'path')
   if (belt) return beltDeckSubsLocal(belt.segments, belt.height, belt.width)
+  // a swept deck has the same trouble, and more of it: its footprint box is topped at the highest row, so over a
+  // spiral a cursor ray hit a phantom lid above every turn. Its own facets, stepped coarsely: enough to drop onto
+  // the turn under the cursor without casting the ray at the hundred the physics deck has.
+  const sweep = bedView(part, 'sweep')
+  if (sweep) return sweepDeckSubs(sweep.frames, sweep.width, 0, 0, 0, 0, { maxSegmentDeg: PROXY_SEGMENT_DEG })
   return [{ hull: footprintHull(part), ...IDENTITY }]
 }
+
+/** how coarsely the editor proxy steps a swept curve: a drop lands on the right turn well inside this */
+const PROXY_SEGMENT_DEG = 30
 
 /** the eight corners of a box's local-frame extent */
 function boxCorners(b: { hx: number; hy: number; hz: number }): Vec3[] {

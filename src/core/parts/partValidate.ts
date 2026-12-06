@@ -774,6 +774,10 @@ function validateConveyor(p: Record<string, unknown> | undefined, problems: Pack
       need(conveys, "an 'arc' bed conveys: give the geometry a conveying surface")
       need(!!handleOf((h) => h.kind === 'arc'), "an 'arc' bed is swept by an `arc` handle on its sweep param")
       return
+    case 'sweep':
+      need(conveys, "a 'sweep' bed conveys: give the geometry a conveying surface")
+      need(!!handleOf((h) => h.kind === 'sweep'), "a 'sweep' bed is shaped by a `sweep` handle on its rows param")
+      return
     case 'turntable': {
       const joint = Array.isArray(geo.joints) ? (geo.joints as { type?: unknown; link?: unknown }[]).find((j) => j?.type === 'revolute') : undefined
       const deck = joint ? links.find((l) => l?.name === joint.link) : undefined

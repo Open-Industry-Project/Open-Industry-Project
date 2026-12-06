@@ -1009,7 +1009,7 @@ export type CargoMarkValue = number | boolean | string
  * The handles are only the viewport's drag affordances; they don't decide what a part is.
  */
 export interface ConveyorDecl {
-  bed?: 'straight' | 'spur' | 'path' | 'arc' | 'turntable'
+  bed?: 'straight' | 'spur' | 'path' | 'arc' | 'sweep' | 'turntable'
   surface: 'belt' | 'roller'
   speedParam?: string
   reverseParam?: string

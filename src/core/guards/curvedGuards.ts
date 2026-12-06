@@ -2,7 +2,7 @@ import type { PartInstance } from '../types'
 import { ARC_END_EXT, FRAME_WALL_THICKNESS, GUARD_COLLISION_THICKNESS, GUARD_THICKNESS } from '../types'
 import { guardHeightOf } from './guardHeight'
 import { bedView, curvedGizmoOf, DEG, toWorldXZ } from '../parts/partGeometry'
-import { MAX_SEGMENT_DEG } from '../geometry/collisionShapes'
+import { MAX_SEGMENT_DEG } from '../types'
 import type { GuardWall } from './beltGuards'
 
 /**

@@ -42,33 +42,30 @@ export function driveDeckEntries(b: BehaviorRecord, parsed: BehaviorOutput, sv: 
         omegaPerSpeed?: number
       }
       const deck = b.deckBodies?.[i]
-      if (!parsed.arc && parsed.deckSpeed !== undefined && m.omegaPerSpeed !== undefined) {
-        // a swept deck's curved row: the host worked out the turn rate per m/s from the row's radius and pitch
-        // (sweepRowDrive), so the part commands a belt speed and never a rotation rate
-        const s = typeof parsed.deckSpeed === 'number' ? parsed.deckSpeed : (parsed.deckSpeed[i] ?? 0)
-        m.kind = 'arc'
-        m.omega = s * m.omegaPerSpeed
-      } else if (!parsed.arc && parsed.deckSpeed !== undefined && deck) {
+      const speed = parsed.deckSpeed === undefined ? undefined : typeof parsed.deckSpeed === 'number' ? parsed.deckSpeed : (parsed.deckSpeed[i] ?? 0)
+      if (!parsed.arc && speed !== undefined && (m.dir || m.omegaPerSpeed !== undefined)) {
+        // a swept deck's row: the host worked out its drive from the row's own radius, pitch and heading
+        // (sweepRowDrive), so the part commands a belt speed and never a direction or a rotation rate. Both are
+        // in world space, as a static deck's facets are.
+        if (m.omegaPerSpeed !== undefined) {
+          m.kind = 'arc'
+          m.omega = speed * m.omegaPerSpeed
+        } else {
+          m.kind = 'linear'
+          m.vx = speed * m.dir!.x
+          m.vy = speed * m.dir!.y
+          m.vz = speed * m.dir!.z
+        }
+      } else if (!parsed.arc && speed !== undefined && deck) {
         // ctx.setSurfaceSpeed: along this deck's own local +X, read off its body now (a hinged section's
         // orientation is whatever its joints put it in this tick), so each section carries its own way
         const q = deck.GetRotation()
         const qx = q.GetX(), qy = q.GetY(), qz = q.GetZ(), qw = q.GetW()
-        const s = typeof parsed.deckSpeed === 'number' ? parsed.deckSpeed : (parsed.deckSpeed[i] ?? 0)
+        const s = speed
         m.kind = 'linear'
-        const d = m.dir
-        if (d) {
-          // a swept deck's straight row: its own direction in the body's frame, carrying the row's climb, since
-          // the rows of one deck run different ways and share the body's pose
-          const xx = 1 - 2 * (qy * qy + qz * qz), xz = 2 * (qx * qz - qw * qy)
-          const zx = 2 * (qx * qz + qw * qy), zz = 1 - 2 * (qx * qx + qy * qy)
-          m.vx = s * (xx * d.x + zx * d.z)
-          m.vy = s * d.y
-          m.vz = s * (xz * d.x + zz * d.z)
-        } else {
-          m.vx = s * (1 - 2 * (qy * qy + qz * qz))
-          m.vy = s * 2 * (qx * qy + qw * qz)
-          m.vz = s * 2 * (qx * qz - qw * qy)
-        }
+        m.vx = s * (1 - 2 * (qy * qy + qz * qz))
+        m.vy = s * 2 * (qx * qy + qw * qz)
+        m.vz = s * 2 * (qx * qz - qw * qy)
       } else if (parsed.arc) {
         m.kind = 'arc'
         m.cx = parsed.arc.cx

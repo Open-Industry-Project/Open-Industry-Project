@@ -7,6 +7,7 @@ import { conveyorSpeedOf } from '../../core/conveyor/conveyorDirection'
 import { registryRevision } from '../../core/parts/partRegistry'
 import { flexStations } from '../../core/conveyor/flexPath'
 import { bedOf } from '../../core/conveyor/conveyorBeds'
+import { sweepLength, sweepPoseAt } from '../../core/conveyor/sweepPath'
 import { DEG, flexPathOf, resolveInclineRad } from '../../core/parts/partGeometry'
 
 /**
@@ -195,6 +196,20 @@ function customArrowPoints(part: PartInstance): Vector3[] | null {
       }
       return pts
     }
+    // swept deck: along its centreline, so a spiral's arrow spirals with it
+    case 'sweep': {
+      const v = bed.view
+      const total = sweepLength(v.frames)
+      if (total < 0.05) return null
+      const span = total * 0.8
+      const n = Math.min(120, Math.max(2, Math.ceil(span / 0.2)))
+      const pts: Vector3[] = []
+      for (let i = 0; i <= n; i++) {
+        const p = sweepPoseAt(v.frames, total * 0.1 + (span * i) / n)!
+        pts.push(new Vector3(p.x, p.y + ARROW_LIFT, p.z))
+      }
+      return pts
+    }
     // turntable: the deck is home-oriented at rest (its slew is run state, not a param), so the arrow points
     // along local +X across the plate
     case 'turntable':
@@ -284,6 +299,8 @@ function flowArrowSignatureUncached(part: PartInstance): string {
       return `Cs|${bed.view.straight.length}|${resolveInclineRad(part)}|${speed}`
     case 'arc':
       return `Cc|${bed.view.innerRadius}|${bed.view.width}|${bed.view.sweepDeg}|${speed}`
+    case 'sweep':
+      return `Cw|${bed.view.rows.map((r) => `${r.length},${r.radius},${r.rise}`).join(';')}|${bed.view.width}|${speed}`
     case 'turntable':
       return `Ct|${bed.view.radius}|${speed}`
   }

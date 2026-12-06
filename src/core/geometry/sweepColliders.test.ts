@@ -95,18 +95,26 @@ describe('sweepDeckSubs drive', () => {
   })
 
   it("a straight row's entry carries its own direction, so rows of one deck run their own ways", () => {
-    // a quarter turn, then a straight ramp: the ramp runs -Z, not the part's +X
+    // a quarter turn, then a straight ramp: the ramp runs local -Z, not the part's +X
     const f = sweepFrames([{ length: Math.PI / 2, radius: 1, rise: 0 }, { length: 2, radius: 0, rise: 0.5 }])
-    const subs = sweepDeckSubs(f, WIDTH, 1.5, 0, 0, 0)
-    const e = subs[subs.length - 1]!.entry!
-    expect(e.kind).toBe('linear')
-    if (e.kind !== 'linear') throw new Error('linear')
-    expect(e.dir!.x).toBeCloseTo(0, 9)
-    expect(e.dir!.z).toBeCloseTo(-1 / Math.hypot(1, 0.25), 9)
-    expect(e.dir!.y).toBeCloseTo(0.25 / Math.hypot(1, 0.25), 9)
-    expect(Math.hypot(e.dir!.x, e.dir!.y, e.dir!.z)).toBeCloseTo(1, 9)
+    const k = 1 / Math.hypot(1, 0.25)
+    const flat = sweepDeckSubs(f, WIDTH, 1.5, 0, 0, 0)
+    const level = flat[flat.length - 1]!.entry!
+    if (level.kind !== 'linear') throw new Error('linear')
+    expect(level.dir!.x).toBeCloseTo(0, 9)
+    expect(level.dir!.z).toBeCloseTo(-k, 9)
+    expect(level.dir!.y).toBeCloseTo(0.25 * k, 9)
+    expect(Math.hypot(level.dir!.x, level.dir!.y, level.dir!.z)).toBeCloseTo(1, 9)
     // the baked velocity is the commanded speed along that direction
-    expect(Math.hypot(e.vx, e.vy, e.vz)).toBeCloseTo(1.5, 9)
+    expect(Math.hypot(level.vx, level.vy, level.vz)).toBeCloseTo(1.5, 9)
+    // and the direction is in world space, as the centre of turn beside it is: a part yawed a quarter turn
+    // sends the same row down world -X
+    const yawed = sweepDeckSubs(f, WIDTH, 1.5, 0, 0, Math.PI / 2)
+    const e = yawed[yawed.length - 1]!.entry!
+    if (e.kind !== 'linear') throw new Error('linear')
+    expect(e.dir!.x).toBeCloseTo(-k, 9)
+    expect(e.dir!.z).toBeCloseTo(0, 9)
+    expect(e.dir!.y).toBeCloseTo(0.25 * k, 9)
   })
 })
 

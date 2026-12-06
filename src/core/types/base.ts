@@ -446,6 +446,10 @@ export const ROLLER_RADIUS = ROLLER_CLASSES.light.radius
 
 /** static collision slab under every conveying surface; top face at part origin y */
 export const CONVEYOR_BODY_THICKNESS = 0.15
+/** the longest turn one facet of a curved or swept deck may span (deg), so its chord stays inside the arc by at
+ *  most the sagitta: 6 mm at a 1.6 m radius. The guards and the footprint step by the same limit, so a deck's
+ *  collision, its walls and its plan extent are cut at the same places. */
+export const MAX_SEGMENT_DEG = 10
 // Surface frictions are material-based. Jolt combines two bodies' frictions as the
 // geometric mean sqrt(a·b), not their product; constants tuned for a product (roller
 // 0.8 / belt 0.5) nearly double the effective grip. Values are chosen

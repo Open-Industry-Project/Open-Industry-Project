@@ -34,15 +34,15 @@ describe('driveDeckEntries: a swept deck commands a belt speed', () => {
   })
 
   it("a straight row runs its own way, not the part's forward, and carries its climb", () => {
-    // a ramp running local -Z at a 0.25 grade, on a part yawed a quarter turn: local -Z is world -X
+    // a ramp running world -X at a 0.25 grade, on a part whose forward is +X: the row's way, not the part's
     const k = 1 / Math.hypot(1, 0.25)
-    const e: ConveyorEntry = { kind: 'linear', vx: 0, vy: 0, vz: 0, dir: { x: 0, y: 0.25 * k, z: -k } }
-    drive([e], 2, Math.PI / 2)
+    const e: ConveyorEntry = { kind: 'linear', vx: 0, vy: 0, vz: 0, dir: { x: -k, y: 0.25 * k, z: 0 } }
+    drive([e], 2)
     expect(e.kind).toBe('linear')
     if (e.kind !== 'linear') throw new Error('linear')
     expect(e.vx).toBeCloseTo(-2 * k, 12)
     expect(e.vz).toBeCloseTo(0, 12)
-    expect(e.vy).toBeCloseTo(2 * 0.25 * k, 12) // up the slope, the climb unrotated by a yaw
+    expect(e.vy).toBeCloseTo(2 * 0.25 * k, 12) // up the slope
     expect(Math.hypot(e.vx, e.vy, e.vz)).toBeCloseTo(2, 12)
   })
 

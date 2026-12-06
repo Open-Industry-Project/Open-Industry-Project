@@ -395,6 +395,16 @@ export type ParamHandle =
    *  and writes back `2·|distance|`, clamped to the param's min/max. When an `'x'` and a `'z'` handle share
    *  the link, the host also draws the tool's outline rectangle between them. `frameY` drops the handle
    *  plane below the link origin (the EOAT frame sits at −0.075). Rig parts only; ignored elsewhere. */
+  /** the swept-conveyor marker: this `numberList` param holds the deck's rows, `[plan length, radius, rise,
+   *  bank]` each - the plan arc length of the row's centreline, its radius (0 is straight; positive turns from
+   *  local +X toward -Z), the height it gains, and a reserved bank angle that must be 0. `widthParam` names the
+   *  sibling param giving the deck width (default `'width'`). Declaring it makes the host treat the part as a
+   *  swept conveyor: it builds the deck's collision facets and their drive from the rows, derives the two ends
+   *  (the first row's tail and the last row's head, at the height the rows gained) so the deck butt-snaps to any
+   *  conveyor, and answers which of its surfaces a point is under where the deck passes over itself. A straight
+   *  run, a curve, a ramp and a spiral are all rows, so the host owns the trigonometry and the part commands only
+   *  a belt speed (`ctx.setSurfaceSpeed`). */
+  | { kind: 'sweep'; widthParam?: string }
   | { kind: 'rigSize'; link: string; axis: 'x' | 'z'; frameY?: number }
   /** the flex-conveyor path: this `numberList` param holds [x, z] control points (part-local, the last one the
    *  discharge end) of a bed built as `sections` equal sections hinged end to end, running from the part origin

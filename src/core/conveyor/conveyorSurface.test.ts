@@ -208,8 +208,8 @@ describe('the nearY hint (which surface, where a deck passes over itself)', () =
   afterEach(() => clearPackages())
 
   // A deck that passes over itself has several conveying surfaces over one plan point, so surfaceAt takes the
-  // height the caller means. Every bed kind today has exactly one, and none of their families declares the
-  // parameter, so the hint must not move a single answer. This is what makes adding it behaviour-neutral.
+  // height the caller means. Only the swept bed has more than one (sweepBed.test.ts exercises the choosing); the
+  // rest leave the parameter out of their own signatures, so the hint must not move any of their answers.
   const NEAR_YS = [-10, 0, 0.5, 0.75, 3, 100]
 
   function sameWithAnyNearY(part: SdkPart, x: number, z: number): void {
