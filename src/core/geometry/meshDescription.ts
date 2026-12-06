@@ -182,10 +182,14 @@ function loftSectionsAlongPath(
     normalize(i === 0 ? sub(path[1]!, path[0]!) : i === n - 1 ? sub(path[n - 1]!, path[n - 2]!) : sub(path[i + 1]!, path[i - 1]!))
   const widths = sectionWidthAxes(path, tangentAt, opts?.frame ?? 'level')
 
-  // cumulative arc length → a uniform u, so texture density doesn't bunch on a curve
+  // Cumulative arc length along the path, in metres, which is what u carries: every finish that samples uv
+  // tiles per metre of surface (a belt's fabric, the tread and deck walking surfaces - render/parts/common.ts),
+  // and the belt's scroll advances its offset by the belt's speed over BELT_TEX_PERIOD, so a u normalized to
+  // 0..1 would stretch the weave by the whole path length AND scroll it that many times too fast. The straight
+  // belt's own bed bakes the same metres by hand (examples/parts/belt-conveyor/part.js, `ulen`). Measured in 3D,
+  // so a deck that climbs tiles and scrolls along its ramp, which is the distance its surface speed is spent on.
   const arc: number[] = [0]
   for (let i = 1; i < n; i++) arc[i] = arc[i - 1]! + length3(sub(path[i]!, path[i - 1]!))
-  const total = arc[n - 1]! || 1
 
   const positions: number[] = []
   const uvs: number[] = []
@@ -195,6 +199,8 @@ function loftSectionsAlongPath(
     if (i === 0 || i === n - 1) ends.push(profile)
     // v runs along the cross-section perimeter arc-length (not the index j/m), so a wide flat deck gets a
     // proportionally wide v-band and a texture maps by real distance around the profile, as a belt fabric needs.
+    // It is then normalized, unlike u: the profile is a closed loop, so the seam where it meets itself has to
+    // land on a whole tile or it draws a line down the solid.
     const vAt: number[] = []
     let perim = 0
     for (let j = 0; j < m; j++) {
@@ -208,7 +214,7 @@ function loftSectionsAlongPath(
     const t = tangentAt(i)
     const w = widths[i]!
     const up = cross(w, t) // unit: w ⊥ t, both unit
-    const u = arc[i]! / total
+    const u = arc[i]!
     for (let j = 0; j < m; j++) {
       const pu = profile[j]![0]
       const pw = profile[j]![1]

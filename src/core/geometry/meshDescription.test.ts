@@ -181,3 +181,32 @@ describe('sweep end caps', () => {
     }
   })
 })
+
+describe("a lofted surface's u is metres along its own path", () => {
+  // Every finish that samples uv tiles per metre of surface, and a belt's fabric scroll advances its texture
+  // offset by the belt's speed over one period, so a u normalized to 0..1 would stretch the weave by the whole
+  // path length and scroll it that many times too fast. A 15 m spiral scrolled at 15x its own belt speed.
+  const SEC = deckSection(1, 0.1)
+  const uAt = (mesh: { uvs: number[] }, vert: number): number => mesh.uvs[vert * 2]!
+  const ring = SEC.length * 2 // a hard corner gets a vertex per face, so a station is 2 verts per corner
+
+  it('counts the metres the path covers, not a fraction of it', () => {
+    const mesh = sweepProfileAlongPath(SEC, [[0, 0, 0], [2, 0, 0], [5, 0, 0]])
+    expect(uAt(mesh, 0)).toBeCloseTo(0, 9)
+    expect(uAt(mesh, ring)).toBeCloseTo(2, 9)
+    expect(uAt(mesh, 2 * ring)).toBeCloseTo(5, 9)
+  })
+
+  it('measures a climbing path along its ramp, which is what its surface speed is spent on', () => {
+    // 3 across and 4 up is 5 along the slope
+    const mesh = sweepProfileAlongPath(SEC, [[0, 0, 0], [3, 4, 0]])
+    expect(uAt(mesh, ring)).toBeCloseTo(5, 9)
+  })
+
+  it('keeps v a fraction of the section perimeter, since a closed profile seams where it meets itself', () => {
+    const mesh = sweepProfileAlongPath(SEC, [[0, 0, 0], [4, 0, 0]])
+    const vs = mesh.uvs.filter((_, i) => i % 2 === 1)
+    expect(Math.min(...vs)).toBe(0)
+    expect(Math.max(...vs)).toBeLessThanOrEqual(1)
+  })
+})

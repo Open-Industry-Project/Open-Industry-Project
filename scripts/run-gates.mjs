@@ -508,6 +508,10 @@ const GATES = [
     why: "a swept deck's side rail is the one guard the host cuts along a centreline that turns AND climbs; the generic authored-box channel every other drawn bed falls back to would box in the whole helix as one AABB. Carries two controls (the same deck with its toggles off, and one declaring no guard params), because a chute survivable without a rail would pass on its own",
   },
   {
+    script: 'verify-belt-scroll-rate.mjs',
+    why: "every finish that samples uv tiles per metre of surface and the belt's scroll advances by its speed over one period, so a lofted bed has to bake u in metres; it baked a 0..1 fraction of the path instead, and a 15 m spiral ran its fabric at 15x the belt's speed. Two decks of different lengths at one speed catch that, where no single deck would",
+  },
+  {
     script: 'verify-sweep-gizmo.mjs',
     why: "a swept deck's shape is a four-column table, so the gizmo is what stands between someone and a spiral. It drags each dot through the editor's own pick, which is also the only place the precedence that lets a dot near the origin win the press over the transform gizmo's X arrow can be checked",
   },
