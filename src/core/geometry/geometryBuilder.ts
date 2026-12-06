@@ -17,6 +17,8 @@ import type { Vec3 } from './meshDescription'
 import { bevelBoxDescription, cylinderDescription, extrudeDescription, latheDescription, transformDescription } from './geometryShapes'
 import { subtractDescriptions } from './geometryCsg'
 import { filletCorner } from '../filletCorner'
+import { readSweepRows, sweepFrames, sweepPoseAt, sweepStations } from '../conveyor/sweepPath'
+import { MAX_SEGMENT_DEG } from '../types'
 
 /** default arc sub-segments per filleted corner / per arc() call */
 const DEFAULT_ARC_SEG = 6
@@ -168,6 +170,20 @@ export function createGeometryBuilder(): GeometryBuilder {
       for (let i = 0; i <= seg; i++) {
         const a = start + (end - start) * (i / seg)
         out.push([center[0] + radius * Math.cos(a), center[1] + radius * Math.sin(a), center[2]])
+      }
+      return out
+    },
+    sweptPath(rows, segmentDeg = MAX_SEGMENT_DEG): ReadonlyArray<readonly [number, number, number]> {
+      const parsed = readSweepRows(rows)
+      if (!parsed) return []
+      const frames = sweepFrames(parsed)
+      // what a deck may declare caps this at about 11.5k points (readSweepRows), so the path itself needs no
+      // budget of its own: the vertex budget bites in sweep(), which multiplies it by the profile's points
+      const stations = sweepStations(frames, Math.max(segmentDeg, 1) * (Math.PI / 180))
+      const out: Vec3[] = []
+      for (const st of stations) {
+        const p = sweepPoseAt(frames, st.s)!
+        out.push([p.x, p.y, p.z])
       }
       return out
     },

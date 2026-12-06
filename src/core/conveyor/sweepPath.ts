@@ -78,6 +78,35 @@ function isStraight(radius: number): boolean {
   return !Number.isFinite(radius) || Math.abs(radius) < 1e-9 || Math.abs(radius) >= STRAIGHT_R
 }
 
+/** the most rows a swept deck may declare */
+export const SWEEP_MAX_ROWS = 64
+/** the most turning a swept deck may declare, in whole turns. A deck is cut into a facet per 10 degrees of turn,
+ *  so this is what keeps a mistyped row from asking for a hundred thousand of them. */
+export const SWEEP_MAX_TURNS = 32
+
+/**
+ * Read a declared rows table (`[plan length, radius, rise, bank]` each) as rows, or null if it is absent,
+ * malformed or past the caps. A radius of 0 is a straight row, and `bank` is reserved: a row that declares one
+ * is refused rather than quietly flattened, so a deck that cannot be built does not look built.
+ */
+export function readSweepRows(v: unknown): SweepRow[] | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > SWEEP_MAX_ROWS) return null
+  const out: SweepRow[] = []
+  let turns = 0
+  for (const row of v) {
+    if (!Array.isArray(row)) return null
+    const [length, radius, rise, bank] = row as unknown[]
+    if (typeof length !== 'number' || !(length > 0)) return null
+    if (typeof radius !== 'number' || !Number.isFinite(radius)) return null
+    if (rise !== undefined && (typeof rise !== 'number' || !Number.isFinite(rise))) return null
+    if (bank !== undefined && bank !== 0) return null
+    if (!isStraight(radius)) turns += Math.abs(length / radius) / (Math.PI * 2)
+    if (turns > SWEEP_MAX_TURNS) return null
+    out.push({ length, radius, rise: rise ?? 0 })
+  }
+  return out
+}
+
 /**
  * Every row with its start and end pose, its centre of turn and its climb. Pose, candidate and drive readers all
  * take frames, so a sweep is walked once per scene change rather than once per question.

@@ -917,6 +917,9 @@ export type CargoMarkValue = number | boolean | string;
  *     `angleBackParam`. The spur conveyors.
  *   - `'path'`: a tail-origin bent belt, its segments edited by a `path` handle. The belt conveyor.
  *   - `'arc'`: a curve, swept by an `arc` handle. The curved conveyors.
+ *   - `'sweep'`: a deck carried along a centreline of rows, each of one curvature and one pitch, declared by a
+ *     `sweep` handle. A straight run, a curve, a ramp and a spiral are all rows of one, and a row that turns while
+ *     it rises makes a screw, so a swept deck is the one kind that can pass over itself.
  *   - `'turntable'`: a deck turning on a revolute joint whose link is a cylinder (its rim is where neighbours butt).
  *   Omit `bed` for a part that conveys but is not a conveyor to its neighbours (a powered deck inside a machine).
  * - `surface`: what cargo rides on, which sets its grip: `'belt'` when cargo rests on a surface that moves with it (a
@@ -940,7 +943,7 @@ export type CargoMarkValue = number | boolean | string;
  * The handles are only the viewport's drag affordances; they don't decide what a part is.
  */
 export interface ConveyorDecl {
-    bed?: 'straight' | 'spur' | 'path' | 'arc' | 'turntable';
+    bed?: 'straight' | 'spur' | 'path' | 'arc' | 'sweep' | 'turntable';
     surface: 'belt' | 'roller';
     speedParam?: string;
     reverseParam?: string;
@@ -1008,8 +1011,8 @@ export interface PartPackage {
  * Who made a part a project copied from a part library, kept with the copy so the credit goes wherever the part does
  * (an exported project, a room, a part file). Its models are under CC BY 4.0, whose one condition is attribution, and
  * the people who publish parts should be named where they are used. Written by the app from the library's listing:
- * `by` is the publisher the parts repository's checks confirmed (a GitHub account or organization), or the Open
- * Industry Project for the project's own libraries. Not part of what the part is (its fingerprint leaves it out), so
+ * `by` is the name the part is published under (its namespace's name, or the GitHub account that submitted it), or
+ * the Open Industry Project for the project's own libraries. Not part of what the part is (its fingerprint leaves it out), so
  * a credit never makes a copy read as edited. Kept through edits and Save as New Part, since a changed part is still
  * based on the publisher's work.
  */
@@ -1018,7 +1021,7 @@ export interface PartCredit {
     by?: string;
     /** the library's name, e.g. "Community" */
     library: string;
-    /** where to find the publisher: their GitHub page, or the project's site */
+    /** where to find the publisher: their own site, their GitHub page, or the project's site */
     url?: string;
 }
 

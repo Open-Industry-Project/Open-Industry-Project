@@ -1279,6 +1279,18 @@ export interface GeometryBuilder {
    */
   fillet(points: ReadonlyArray<readonly [number, number, number]>, radius: number, arcSegments?: number): ReadonlyArray<readonly [number, number, number]>
   /**
+   * A 3-D centreline through `rows`, each `[plan length, radius, rise, bank]`: the plan arc length of the row's
+   * centreline, its radius (0 is straight; positive turns from +X toward -Z), the height it gains over the row,
+   * and a reserved bank angle that must be 0. {@link arc} samples one arc in a plane; this chains any number of
+   * them at any pitch, so a ramp, an S-bend, a helix and a spiral chute are all rows of one. Feed it to
+   * {@link sweep} or {@link loft}. `segmentDeg` is the longest turn one step may span (default 10).
+   *
+   * A conveyor with a `sweep` bed declares the same rows, and the host builds its collision and its drive from
+   * them: lofting the deck along this path is what keeps the deck the part draws and the deck cargo rides on the
+   * same one. `[]` for rows that are absent, malformed, or past what a deck may declare (64 rows, 32 turns).
+   */
+  sweptPath(rows: ReadonlyArray<readonly number[]>, segmentDeg?: number): ReadonlyArray<readonly [number, number, number]>
+  /**
    * Sample a circular arc: `segments` + 1 points from `start` to `end` radians on a circle of `radius` centred
    * at `center`, in the X-Y plane (Z = the centre's). The general curved-path primitive - rounded ends, pulley
    * wraps, fan layouts - composed by the part and fed to {@link sweep} or stitched into a longer path.

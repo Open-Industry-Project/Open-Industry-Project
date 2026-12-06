@@ -439,7 +439,19 @@ export type ParamHandle =
  *  and writes back `2·|distance|`, clamped to the param's min/max. When an `'x'` and a `'z'` handle share
  *  the link, the host also draws the tool's outline rectangle between them. `frameY` drops the handle
  *  plane below the link origin (the EOAT frame sits at −0.075). Rig parts only; ignored elsewhere. */
+/** the swept-conveyor marker: this `numberList` param holds the deck's rows, `[plan length, radius, rise,
+ *  bank]` each - the plan arc length of the row's centreline, its radius (0 is straight; positive turns from
+ *  local +X toward -Z), the height it gains, and a reserved bank angle that must be 0. `widthParam` names the
+ *  sibling param giving the deck width (default `'width'`). Declaring it makes the host treat the part as a
+ *  swept conveyor: it builds the deck's collision facets and their drive from the rows, derives the two ends
+ *  (the first row's tail and the last row's head, at the height the rows gained) so the deck butt-snaps to any
+ *  conveyor, and answers which of its surfaces a point is under where the deck passes over itself. A straight
+ *  run, a curve, a ramp and a spiral are all rows, so the host owns the trigonometry and the part commands only
+ *  a belt speed (`ctx.setSurfaceSpeed`). */
  | {
+    kind: 'sweep';
+    widthParam?: string;
+} | {
     kind: 'rigSize';
     link: string;
     axis: 'x' | 'z';
@@ -1360,6 +1372,18 @@ export interface GeometryBuilder {
      * smooths the bends into the centreline. Feed the result to {@link sweep}.
      */
     fillet(points: ReadonlyArray<readonly [number, number, number]>, radius: number, arcSegments?: number): ReadonlyArray<readonly [number, number, number]>;
+    /**
+     * A 3-D centreline through `rows`, each `[plan length, radius, rise, bank]`: the plan arc length of the row's
+     * centreline, its radius (0 is straight; positive turns from +X toward -Z), the height it gains over the row,
+     * and a reserved bank angle that must be 0. {@link arc} samples one arc in a plane; this chains any number of
+     * them at any pitch, so a ramp, an S-bend, a helix and a spiral chute are all rows of one. Feed it to
+     * {@link sweep} or {@link loft}. `segmentDeg` is the longest turn one step may span (default 10).
+     *
+     * A conveyor with a `sweep` bed declares the same rows, and the host builds its collision and its drive from
+     * them: lofting the deck along this path is what keeps the deck the part draws and the deck cargo rides on the
+     * same one. `[]` for rows that are absent, malformed, or past what a deck may declare (64 rows, 32 turns).
+     */
+    sweptPath(rows: ReadonlyArray<readonly number[]>, segmentDeg?: number): ReadonlyArray<readonly [number, number, number]>;
     /**
      * Sample a circular arc: `segments` + 1 points from `start` to `end` radians on a circle of `radius` centred
      * at `center`, in the X-Y plane (Z = the centre's). The general curved-path primitive - rounded ends, pulley

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { SweepRow } from './sweepPath'
-import { sweepCandidatesAt, sweepFrames, sweepLength, sweepPoseAt, sweepRowBound, sweepRowDrive } from './sweepPath'
+import {
+  SWEEP_MAX_ROWS,
+  SWEEP_MAX_TURNS,
+  readSweepRows,
+  sweepCandidatesAt,
+  sweepFrames,
+  sweepLength,
+  sweepPoseAt,
+  sweepRowBound,
+  sweepRowDrive,
+} from './sweepPath'
 
 const TWO_PI = Math.PI * 2
 
@@ -129,5 +139,35 @@ describe('sweepRowDrive (the host owns the trigonometry)', () => {
   it('a negative speed runs the deck back', () => {
     const f = sweepFrames([SPIRAL])
     expect(sweepRowDrive(f[0]!, -1).omega).toBeCloseTo(-sweepRowDrive(f[0]!, 1).omega, 9)
+  })
+})
+
+describe('readSweepRows', () => {
+  it('reads the four columns, taking a missing rise as level', () => {
+    expect(readSweepRows([[3, 0, 0.5, 0]])).toEqual([{ length: 3, radius: 0, rise: 0.5 }])
+    expect(readSweepRows([[3, 0]])).toEqual([{ length: 3, radius: 0, rise: 0 }])
+  })
+
+  it('refuses what it cannot build rather than quietly flattening it', () => {
+    expect(readSweepRows([])).toBeNull()
+    expect(readSweepRows(null)).toBeNull()
+    expect(readSweepRows([[0, 1, 0, 0]])).toBeNull() // a row of no length
+    expect(readSweepRows([[-2, 1, 0, 0]])).toBeNull()
+    expect(readSweepRows([[3, Number.NaN, 0, 0]])).toBeNull()
+    expect(readSweepRows([[3, 0, Number.POSITIVE_INFINITY, 0]])).toBeNull()
+    expect(readSweepRows([[3, 1, 0, 5]])).toBeNull() // bank is reserved, so a declared one is refused
+    expect(readSweepRows(['3, 1, 0, 0'])).toBeNull()
+  })
+
+  it('caps the rows and the turning, since a deck is cut into a facet per 10 degrees', () => {
+    const one = [1, 1, 0, 0]
+    expect(readSweepRows(Array.from({ length: SWEEP_MAX_ROWS }, () => one))).not.toBeNull()
+    expect(readSweepRows(Array.from({ length: SWEEP_MAX_ROWS + 1 }, () => one))).toBeNull()
+    // a mistyped length on a tight radius is the way to ask for a hundred thousand facets
+    const turns = (n: number): number[][] => [[n * TWO_PI * 0.5, 0.5, 0, 0]]
+    expect(readSweepRows(turns(SWEEP_MAX_TURNS - 1))).not.toBeNull()
+    expect(readSweepRows(turns(SWEEP_MAX_TURNS + 1))).toBeNull()
+    // a long straight row is no such cost, so length alone is not capped
+    expect(readSweepRows([[5000, 0, 0, 0]])).not.toBeNull()
   })
 })

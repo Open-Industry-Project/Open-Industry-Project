@@ -16,7 +16,7 @@ import { ARC_END_EXT, BELT_MIN_RUN_LENGTH, FRAME_WALL_THICKNESS, MAX_SEGMENT_DEG
 import { beltEndPose, beltHorizontalExtent, beltPathFromParams, beltStartPose, beltXToS, buildBeltPath, sampleBeltPath } from './beltPath'
 import type { ConveyingSurface, SurfaceVelocity } from './conveyorSurface'
 import type { SweepCandidate, SweepRow, SweepRowFrame } from './sweepPath'
-import { sweepCandidatesAt, sweepFrames, sweepNormal, sweepPoseAt, sweepRowDrive, sweepStations } from './sweepPath'
+import { readSweepRows, sweepCandidatesAt, sweepFrames, sweepNormal, sweepPoseAt, sweepRowDrive, sweepStations } from './sweepPath'
 import { forwardXZ } from '../math'
 import type { ConveyorDecl } from '../parts/partPackage'
 import { memoByParams, memoByPkg } from '../parts/partMemo'
@@ -520,23 +520,6 @@ export function resolveInclineRad(part: PartInstance): number {
 
 // --- the bed families ---------------------------------------------------------
 
-/** Read a numberList value as `[plan length, radius, rise, bank]` rows, or null if absent/malformed. A radius of
- *  0 is a straight row, and `bank` is reserved: a row that declares one is refused rather than ignored. */
-function parseSweepRows(v: unknown): SweepRow[] | null {
-  if (!Array.isArray(v) || v.length === 0) return null
-  const out: SweepRow[] = []
-  for (const row of v) {
-    if (!Array.isArray(row)) return null
-    const [length, radius, rise, bank] = row as unknown[]
-    if (typeof length !== 'number' || !(length > 0)) return null
-    if (typeof radius !== 'number' || !Number.isFinite(radius)) return null
-    if (rise !== undefined && (typeof rise !== 'number' || !Number.isFinite(rise))) return null
-    if (bank !== undefined && bank !== 0) return null
-    out.push({ length, radius, rise: rise ?? 0 })
-  }
-  return out
-}
-
 /** The param keys a package's declared `sweep` handle binds: the rows param (which carries the handle) and the
  *  sibling width param it names (default `'width'`). Null if the package declares no `sweep` handle. */
 const sweepHandleOfPkgMemo = memoByPkg(function sweepHandleOfPkgUncached(
@@ -570,7 +553,7 @@ const sweepConveyorView = memoByParams(function sweepConveyorViewUncached(part: 
   const keys = sweepHandleOfPkg(pkg)
   if (!keys) return null
   const param = paramReader(pkg, part)
-  const rows = parseSweepRows(param(keys.key))
+  const rows = readSweepRows(param(keys.key))
   if (!rows) return null
   const wv = param(keys.widthKey)
   const bounds = pkg.geometry.kind !== 'cargo' ? pkg.geometry.bounds : undefined
@@ -628,7 +611,10 @@ export interface BedFootprint {
   hz: number
   y0: number
   y1: number
+  /** the box's centre, where it is not the part origin: a tail-origin belt is off-centre along x, and a swept
+   *  deck whose rows turn is off-centre both ways. Absent is 0, as a centre-origin bed's is. */
   cx?: number
+  cz?: number
 }
 
 /** A bed's end faces as a side-merging mover sees them: the bed width, the face X at (end sign, z), and whether

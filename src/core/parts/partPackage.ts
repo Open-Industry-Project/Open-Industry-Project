@@ -986,6 +986,9 @@ export type CargoMarkValue = number | boolean | string
  *     `angleBackParam`. The spur conveyors.
  *   - `'path'`: a tail-origin bent belt, its segments edited by a `path` handle. The belt conveyor.
  *   - `'arc'`: a curve, swept by an `arc` handle. The curved conveyors.
+ *   - `'sweep'`: a deck carried along a centreline of rows, each of one curvature and one pitch, declared by a
+ *     `sweep` handle. A straight run, a curve, a ramp and a spiral are all rows of one, and a row that turns while
+ *     it rises makes a screw, so a swept deck is the one kind that can pass over itself.
  *   - `'turntable'`: a deck turning on a revolute joint whose link is a cylinder (its rim is where neighbours butt).
  *   Omit `bed` for a part that conveys but is not a conveyor to its neighbours (a powered deck inside a machine).
  * - `surface`: what cargo rides on, which sets its grip: `'belt'` when cargo rests on a surface that moves with it (a

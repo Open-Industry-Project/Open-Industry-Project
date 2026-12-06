@@ -122,3 +122,46 @@ describe('geometryBuilder - general ops (sweep/fillet/arc/box/merge); a bent bel
     expect(m()).toEqual(m())
   })
 })
+
+describe('sweptPath - a 3-D centreline from rows, so a swept deck draws the deck cargo rides on', () => {
+  it('a straight row runs along +X and carries its rise', () => {
+    const g = createGeometryBuilder()
+    const path = g.sweptPath([[4, 0, 1, 0]])
+    expect(path.length).toBe(2) // a straight row needs no steps
+    expect(path[0]).toEqual([0, 0, 0])
+    expect(path[1]![0]).toBeCloseTo(4, 9)
+    expect(path[1]![1]).toBeCloseTo(1, 9)
+    expect(path[1]![2]).toBeCloseTo(0, 9)
+  })
+
+  it('a quarter turn steps at the segment limit and leaves +X heading -Z', () => {
+    const g = createGeometryBuilder()
+    const path = g.sweptPath([[Math.PI / 2, 1, 0, 0]])
+    expect(path.length).toBe(10) // 9 steps at the 10 degree default
+    const end = path[path.length - 1]!
+    expect(end[0]).toBeCloseTo(1, 9)
+    expect(end[2]).toBeCloseTo(-1, 9)
+    for (const p of path) expect(Math.hypot(p[0] - 0, p[2] + 1)).toBeCloseTo(1, 9) // on the circle
+    expect(g.sweptPath([[Math.PI / 2, 1, 0, 0]], 45).length).toBe(3)
+  })
+
+  it('a spiral climbs a turn of rise a turn, and a mesh lofts along it', () => {
+    const g = createGeometryBuilder()
+    const path = g.sweptPath([[3 * Math.PI * 2 * 0.8, 0.8, 3, 0]])
+    expect(path.length).toBe(109)
+    expect(path[0]![1]).toBeCloseTo(0, 9)
+    expect(path[36]![1]).toBeCloseTo(1, 9)
+    expect(path[108]![1]).toBeCloseTo(3, 9)
+    // the deck a part draws: a slab section lofted along the same centreline the host built its facets from
+    const deck = g.sweep(deckSection(0.6, 0.05), path)
+    const ring = g.sweep(deckSection(0.6, 0.05), [path[0]!, path[1]!]).positions.length / 2
+    expect(deck.positions.length).toBe(ring * path.length)
+  })
+
+  it('rows it cannot build give no path', () => {
+    const g = createGeometryBuilder()
+    expect(g.sweptPath([])).toEqual([])
+    expect(g.sweptPath([[3, 1, 0, 5]])).toEqual([]) // bank is reserved
+    expect(g.sweptPath([[33 * Math.PI * 2 * 0.5, 0.5, 0, 0]])).toEqual([]) // past the turn cap
+  })
+})

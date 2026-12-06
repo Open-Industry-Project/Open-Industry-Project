@@ -405,6 +405,9 @@ side-merge snapping), declare it in the manifest:
   - `'spur'`: a straight bed whose length handle names splay angles;
   - `'path'`: a bent belt edited by a `path` handle;
   - `'arc'`: a curve swept by an `arc` handle;
+  - `'sweep'`: a deck carried along rows of one curvature and one pitch, declared by a `sweep` handle. A straight
+    run, a curve, a ramp and a spiral are all rows of one. See
+    [A deck that turns and climbs](#a-deck-that-turns-and-climbs-the-sweep-bed);
   - `'turntable'`: a revolute joint turning a cylinder deck.
 
   To give the deck `"bed": "straight"`, add `length` and `width` params with
@@ -423,6 +426,73 @@ side-merge snapping), declare it in the manifest:
   belt datasheet quotes (a smooth PVC belt about 0.4, a rough-top about 0.9, a low-friction modular belt about
   0.2). Other cargo grips by its own friction against it. Without one the surface grips as its `surface` kind
   does: 0.59 against a carton for a belt, 0.42 for rollers. The shipped conveyors call theirs `friction`.
+
+### A deck that turns and climbs (the `sweep` bed)
+
+A `straight` bed is a line and an `arc` bed is a level curve. A `sweep` bed is both at once, and more: its shape
+is a list of **rows**, each one curvature and one pitch, laid end to end along a centreline.
+
+A row is `[plan length, radius, rise, bank]`:
+
+- **plan length** is how far the row's centreline runs *in plan* (metres), not along the slope. A spiral's is
+  `turns x 2pi x radius`. Measured up the ramp it would depend on the grade, which depends on the length.
+- **radius** is the centreline radius. `0` is straight; positive turns from local +X toward -Z, the way an `arc`
+  bed sweeps.
+- **rise** is the height the row gains (negative descends), spread evenly along it.
+- **bank** is reserved and must be `0`. A row that declares one is refused rather than quietly flattened.
+
+A deck may declare up to 64 rows and 32 turns of total turning.
+
+Because the rise is spread along the row rather than tilting the whole deck, a row that turns while it rises is a
+**screw**, which is the one deck shape that can pass over itself in plan. A three-turn spiral is one row:
+
+```jsonc
+"conveyor": { "bed": "sweep", "surface": "belt", "speedParam": "speed", "frictionParam": "friction" },
+"params": {
+  // 3 turns at a 0.8 m centreline, 3 m of lift: plan length = 3 x 2pi x 0.8
+  "rows": {
+    "type": "numberList", "arity": 4, "default": [[15.08, 0.8, 3, 0]],
+    "handle": { "kind": "sweep", "widthParam": "width" }
+  },
+  "width": { "type": "number", "default": 0.7 }
+}
+```
+
+Draw the deck by lofting a cross-section along `g.sweptPath(rows)`, which is the same centreline the host builds
+the collision facets from, so the deck you draw and the deck cargo rides on cannot drift:
+
+```js
+geometry(g, p) {
+  const hw = p.width / 2
+  const path = g.sweptPath(p.rows) // [[x, y, z], ...]
+  // [up, width] pairs, CCW: a slab with its top face at up = 0
+  const section = [[-0.08, -hw], [-0.08, hw], [0, hw], [0, -hw]]
+  return g.sweep(section, path, { caps: true })
+}
+```
+
+Drive it with `ctx.setSurfaceSpeed(speed)` and nothing else. The host works out each row's turn rate from its own
+radius and pitch, so a commanded metre per second is spent **along the ramp**: a climbing row turns slower than
+`speed / radius` by exactly its slope, and the rest of the speed lifts the cargo. Never compute a rotation rate
+yourself here (`setArcSurfaceVelocity` is for a level `arc` bed, where there is no climb to divide).
+
+```js
+step(ctx) { ctx.setSurfaceSpeed(ctx.params.speed) }
+```
+
+What the host does with the rows:
+
+- builds the deck's collision as one wedge per 10 degrees of turn, with neighbours sharing their corners so the
+  engine drops the contacts at the seams (a carton crossing them neither hops nor dips);
+- drives each row from one facet entry, so a spiral of any number of turns costs one, not one per wedge;
+- answers which of its surfaces a plan point is under, nearest first to a height the caller gives: a box on turn
+  two is held by turn two's deck, not by turn one's;
+- puts the two snap ends at the first row's tail and the last row's head, each facing along its own tangent, with
+  the discharge at the height the rows gained. A spiral of whole turns therefore discharges directly over its
+  infeed.
+
+A swept deck takes end joins only: nothing side-merges onto it, and it has no guard walls of its own. Draw
+guards into its geometry if it needs them.
 
 ### Tier 1: `rig` (links and joints)
 
