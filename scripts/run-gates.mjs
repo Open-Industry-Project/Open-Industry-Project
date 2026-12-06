@@ -496,6 +496,10 @@ const GATES = [
     why: 'the carry contract: a running belt carries its load and a STOPPED one holds it, on the flat and up a 12 deg incline. It is also the gate that notices a units change (the FPM switch made `speed: 0` a 394 FPM belt)',
   },
   {
+    script: 'verify-swept-deck-carry.mjs',
+    why: 'a swept deck is the one bed whose facets turn AND climb, so its carry rests on a vendor patch (an arc facet adding its stored linear velocity to its turn) that nothing else exercises. It also proves an author can build a spiral from rows alone: the part commands a belt speed and the host owns the trigonometry',
+  },
+  {
     script: 'verify-chain-bend-scroll.mjs',
     why: "the chain transfer's bends scroll with its run at ONE link rate around the turn, and only while the lane's joint is engaged - a frozen bend beside a moving run is the 'data moved, pixels didn't' family, in miniature",
   },
