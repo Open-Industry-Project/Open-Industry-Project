@@ -1185,42 +1185,52 @@ export class SimWorld implements SimCore<BoxFrame> {
     }
     if (pkg.geometry.kind === 'drawn' && pkg.geometry.conveys) {
       const bed = bedOf(part)
+      // The deck is shaped by the bed's kind.
+      let spawned: boolean
       if (bed?.kind === 'arc' || bed?.kind === 'sweep') {
         // a curve or a swept deck: build its facets into one compound body and attach its behavior, so it both
         // collides and carries cargo along the whole deck. The flat-deck fallback in spawnFromPackage would put a
         // straight box at the origin, missing the shape entirely.
-        if (this.spawnCompoundDeckConveyor(part, pkg)) {
-          const rec = this.bus.last()
-          if (rec) rec.partId = part.id
-        } else this.reportAttachFailure(part)
-        // the arc's inner/outer guard walls (+ tangent stubs). A swept deck declares no guards.
-        if (bed.kind === 'arc') this.addCustomCurvedGuards(part, guardRun)
-        return
-      }
-      if (bed?.kind === 'spur') {
+        spawned = this.spawnCompoundDeckConveyor(part, pkg)
+      } else if (bed?.kind === 'spur') {
         // a spur: build the parallelogram hull deck. The flat length×width fallback box misses the splay overhang
         // past ±length/2, so cargo crossing the angled discharge/infeed face would fall off a bed that looks solid.
-        // Guards go through the general static-box channel with the host's snap extents folded in, so a merged
-        // junction's guard colliders reach the host wall like the visual.
-        if (this.spawnSdkSpurConveyor(part, pkg, bed.view.spur)) {
-          const rec = this.bus.last()
-          if (rec) rec.partId = part.id
-        } else this.reportAttachFailure(part)
-        this.addFunctionStaticColliders(part, pkg, { extents, openings, guardRun })
-        return
+        spawned = this.spawnSdkSpurConveyor(part, pkg, bed.view.spur)
+      } else {
+        // any other drawn conveying bed (a lone belt, a drawn straight, a deck with no declared bed): a conveying
+        // body + behavior.
+        spawned = this.spawnFromPackage(pkg, part.position, part.rotationY, JSON.stringify(part.params))
       }
-      // any other drawn conveying bed (a lone belt, a drawn straight, a deck with no declared bed): a conveying
-      // body + behavior; tag the just-pushed record with the part id so any joint output is routed to its visual
-      // (decks/beds emit none, harmless).
-      if (this.spawnFromPackage(pkg, part.position, part.rotationY, JSON.stringify(part.params))) {
+      // tag the just-pushed record with the part id, so any joint output is routed to its visual (decks and beds
+      // emit none, harmless)
+      if (spawned) {
         const rec = this.bus.last()
         if (rec) rec.partId = part.id
       } else this.reportAttachFailure(part)
-      // a belt gets its path-aware side guards here. Anything else
-      // gets the general AABB-box channel for its collision:'box' guards: the same coarse static colliders a
-      // non-conveying function part gets, so cargo can't leave its bed.
-      if (bed?.kind === 'path') this.addCustomBeltGuards(part, openings, extents, guardRun)
-      else this.addFunctionStaticColliders(part, pkg, { openings })
+      // Its guards come from wherever the bed family says they do (core/conveyor/conveyorBeds.ts BedGuardSource),
+      // which is also what guardRuns.ts reads: a bed whose guards merge must be named so in one place, or the
+      // builder and the resolver walk different lists. A bed with no declaration of its own is read as drawing
+      // its own guards, the same coarse static colliders a non-conveying function part gets, so cargo can't
+      // leave its bed.
+      switch (bed?.guardWalls ?? 'authored') {
+        case 'belt':
+          this.addCustomBeltGuards(part, openings, extents, guardRun)
+          break
+        case 'curve':
+          this.addCustomCurvedGuards(part, guardRun)
+          break
+        case 'authoredMerging':
+          // the host's snap extents folded in, so a merged junction's guard colliders reach the host wall like
+          // the visual
+          this.addFunctionStaticColliders(part, pkg, { extents, openings, guardRun })
+          break
+        case 'authored':
+          this.addFunctionStaticColliders(part, pkg, { openings })
+          break
+        case 'rigLinks':
+        case 'none':
+          break
+      }
     } else if (pkg.geometry.kind === 'drawn') {
       // a non-conveying function part: realize its declared solids, collision:'box' submeshes as AABB
       // boxes, collision:'hull' ones as convex hulls (the general collision channel; a conveying belt

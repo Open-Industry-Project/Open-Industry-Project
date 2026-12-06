@@ -652,6 +652,31 @@ export interface BedFlanks {
 
 /** The questions every bed kind answers. Everything but `surfaceAt` and `surfaceVelocity` reads the part's
  *  type, packageId and params only, never its pose, because bedOf and conveyorLocalEnds memoise on params. */
+/**
+ * Where the side-guard colliders of a **drawn** conveying part with this bed come from. A rig's guards are its
+ * guard links whatever bed it declares (guards/rigGuards.ts), so a rig-only bed answers `rigLinks`.
+ *
+ * Both sides of the guard merge read this: the sim's builder (world.ts addSdkPart) to decide which enumeration
+ * to build and whether to hand it the run, and the resolver (guards/guardRuns.ts) to decide which to read. They
+ * used to each carry their own `if` over the bed kind, and a bed added to one but not the other built guards
+ * that could never join a neighbour - or, for the swept deck, none at all.
+ */
+export type BedGuardSource =
+  /** the host enumerates them along the belt path (guards/beltGuards.ts); collinear chords merge across a butt */
+  | 'belt'
+  /** the host enumerates them around the arc, chords plus tangent stubs (guards/curvedGuards.ts); only the
+   *  straight stubs can be collinear with a neighbour, so only they merge */
+  | 'curve'
+  /** the part draws them itself, as `collision: 'box'` submeshes carrying `sideGuard` (guards/functionGuards.ts),
+   *  and they take part in a merge run */
+  | 'authoredMerging'
+  /** the same authored boxes, built as colliders but never joined into a run */
+  | 'authored'
+  /** only a rig can carry this bed, so its guards are rig guard links */
+  | 'rigLinks'
+  /** this bed has no side guards, and an author who draws one gets no collider for it */
+  | 'none'
+
 interface BedFamily<V> {
   /** the bed's live dimensions, or null when its declaration is incomplete */
   view(part: PartInstance): V | null
@@ -685,6 +710,9 @@ interface BedFamily<V> {
    * check-layout warns about an end placed against its side. A device mounted on its guard still opens it.
    */
   endJoinsOnly: boolean
+  /** where its guard colliders come from. Required, so a new bed kind has to name one; `'none'` is a real answer
+   *  and this is where it is said, instead of being what happens when nobody wrote the branch. */
+  guardWalls: BedGuardSource
 }
 
 /** a constant carry along the part's +X */
@@ -758,6 +786,9 @@ const straightBed: BedFamily<StraightConveyorView> = {
   // the full bed length at z = ±width/2, with the L-frame outside the bed edge
   flanks: (v) => ({ x0: -v.length / 2, x1: v.length / 2, hw: v.width / 2, frameOut: FRAME_WALL_THICKNESS }),
   endJoinsOnly: false,
+  // a drawn straight draws its own rails. They collide, but nothing hands this bed a merge run, so a butt here
+  // leaves two guard bodies meeting at the seam.
+  guardWalls: 'authored',
 }
 
 /** A straight bed whose end faces splay, so it merges flush onto a straight line at an angle. */
@@ -803,6 +834,9 @@ const spurBed: BedFamily<BedViews['spur']> = {
   // A spur is itself the merge: a line fed into its side would cross product entering at an angle, in a section too
   // short to sequence the two.
   endJoinsOnly: true,
+  // the same authored boxes as a straight, but the builder hands the spur its run, so a merged junction's guard
+  // reaches the host wall like the visual does
+  guardWalls: 'authoredMerging',
 }
 
 /** A tail-origin bent belt: the surface follows its segment profile. */
@@ -859,6 +893,7 @@ const pathBed: BedFamily<BeltLikeView> = {
     return { x0: 0, x1: 2 * hl, hw: v.width / 2, frameOut: FRAME_WALL_THICKNESS }
   },
   endJoinsOnly: false,
+  guardWalls: 'belt',
 }
 
 /** A curve: a flat annulus about the part origin, swept from local +X toward -Z. */
@@ -892,6 +927,7 @@ const arcBed: BedFamily<CurvedConveyorView> = {
   sideMerge: () => null,
   flanks: () => null,
   endJoinsOnly: false,
+  guardWalls: 'curve',
 }
 
 /**
@@ -977,6 +1013,9 @@ const sweepBed: BedFamily<SweepConveyorView> = {
   sideMerge: () => null,
   flanks: () => null,
   endJoinsOnly: false,
+  // the generic authored channel, as a drawn straight gets: the host has no enumeration for a rail that turns
+  // and climbs, so a swept deck's guards are whatever its geometry draws with `sideGuard`
+  guardWalls: 'authored',
 }
 
 /** A round deck turning on a revolute joint. Its ends are home-oriented on the rim at ±radius along local X, since
@@ -1005,6 +1044,8 @@ const turntableBed: BedFamily<RotatingDeckView> = {
   // the guards span only the lane (±width/2 in X) on the bare plate rim at z = ±radius
   flanks: (v) => ({ x0: -v.width / 2, x1: v.width / 2, hw: v.radius, frameOut: 0 }),
   endJoinsOnly: false,
+  // rotatingDeckView refuses a non-rig package, so only a rig carries this bed
+  guardWalls: 'rigLinks',
 }
 
 const BED_FAMILIES: { [K in BedKind]: BedFamily<BedViews[K]> } = {
@@ -1029,6 +1070,7 @@ export type ConveyorBed = { [K in BedKind]: { readonly kind: K; readonly view: B
   sideMerge(): BedSideMerge | null
   flanks(): BedFlanks | null
   readonly endJoinsOnly: boolean
+  readonly guardWalls: BedGuardSource
 }
 
 function resolveBed<K extends BedKind>(kind: K, part: PartInstance): ConveyorBed | null {
@@ -1049,6 +1091,7 @@ function resolveBed<K extends BedKind>(kind: K, part: PartInstance): ConveyorBed
     sideMerge: () => family.sideMerge(view),
     flanks: () => family.flanks(view),
     endJoinsOnly: family.endJoinsOnly,
+    guardWalls: family.guardWalls,
   } as ConveyorBed
 }
 

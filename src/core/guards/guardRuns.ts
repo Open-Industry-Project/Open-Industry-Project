@@ -5,7 +5,7 @@ import { getPackage } from '../parts/partRegistry'
 import { resolvePartParams } from '../parts/partScript'
 import { partQuat } from '../frame'
 import { rigGuardWallLink, rigHasGuardWall } from '../rig/rigGuards'
-import { bedOf, bedView, rigInclineRad } from '../parts/partGeometry'
+import { bedOf, rigInclineRad } from '../parts/partGeometry'
 import { beltGuardWalls } from './beltGuards'
 import { curvedGuardWalls } from './curvedGuards'
 import { functionStaticWalls } from './functionGuards'
@@ -100,65 +100,70 @@ function wallSpansOf(part: PartInstance, openings: GuardOpenings | undefined, ex
   if (part.type !== 'part') return []
   const pkg = getPackage(part.packageId)
   if (!pkg) return []
-  // Belt-like parts: walls come from the shared builder enumeration, one per guard chord. Collinear chords
-  // are already collapsed there, so what arrives here is one wall per straight line, the granularity the
-  // cross-part merge works at (a bend's chords turn and never merge).
   if (pkg.geometry.kind !== 'rig') {
+    // Which enumeration a drawn part's guards come from is the bed family's answer, the same one the sim's
+    // builder switches on (core/conveyor/conveyorBeds.ts BedGuardSource, sim/world.ts addSdkPart). Reading it
+    // here rather than carrying a second `if` over the bed kind is what keeps the two walking one list: the
+    // merge is keyed by wall, so a bed the builder enumerates one way and this resolver another would address
+    // different boxes. A part with no bed (an inert or purely-conveying drawn part) contributes no spans.
     const out: WallSpan[] = []
-    for (const w of beltGuardWalls(part, pkg, openings, extents)) {
-      const quat: Quat = w.quat
-      out.push({
-        partId: part.id,
-        side: w.side === -1 ? 'left' : 'right',
-        key: w.key,
-        origin: w.pos,
-        quat,
-        axis: qApply(quat, [1, 0, 0]),
-        hy: w.hy,
-        hz: w.hz,
-        spans: [[-w.halfLen, w.halfLen]],
-      })
-    }
-    if (out.length > 0) return out
-    // Curved parts: chord walls + straight tangent stubs, from the shared builder enumeration. Only the
-    // stubs are straight, so only they can pair with a butted neighbour. The chords turn and sameWall's
-    // parallel test drops them, with no special case.
-    for (const w of curvedGuardWalls(part)) {
-      out.push({
-        partId: part.id,
-        side: w.side === -1 ? 'left' : 'right',
-        key: w.key,
-        origin: w.pos,
-        quat: w.quat,
-        axis: qApply(w.quat, [1, 0, 0]),
-        hy: w.hy,
-        hz: w.hz,
-        spans: [[-w.halfLen, w.halfLen]],
-      })
-    }
-    if (out.length > 0) return out
-    // Spur parts, whose guards are coarse `collision:'box'` boxes. Restricted to the spur: that is the one
-    // addFunctionStaticColliders call site that takes a merge run, and it folds the same `extents` and `openings`
-    // in, so both sides derive the wall list from identical params and the keys address the same boxes. The other
-    // call sites take no run, so admitting them here could desync. Only sideGuard boxes merge. A rail or
-    // frame submesh is a different wall with a different cross-section, and merging across roles would
-    // silently reshape one into the other.
-    if (bedView(part, 'spur') === null) return out
-    const pq = partQuat(part)
-    for (const w of functionStaticWalls(part, pkg, extents, openings)) {
-      if (!w.sideGuard) continue
-      const d = qApply(pq, [w.localCx, w.localCy, w.localCz])
-      out.push({
-        partId: part.id,
-        side: w.sideGuard,
-        key: w.key,
-        origin: [part.position[0] + d[0], part.position[1] + d[1], part.position[2] + d[2]],
-        quat: pq,
-        axis: qApply(pq, [1, 0, 0]),
-        hy: w.hy,
-        hz: w.hz,
-        spans: [[-w.hx, w.hx]],
-      })
+    const source = bedOf(part)?.guardWalls
+    if (source === 'belt') {
+      // one wall per guard chord. Collinear chords are already collapsed in the enumeration, so what arrives
+      // here is one wall per straight line, the granularity the cross-part merge works at.
+      for (const w of beltGuardWalls(part, pkg, openings, extents)) {
+        const quat: Quat = w.quat
+        out.push({
+          partId: part.id,
+          side: w.side === -1 ? 'left' : 'right',
+          key: w.key,
+          origin: w.pos,
+          quat,
+          axis: qApply(quat, [1, 0, 0]),
+          hy: w.hy,
+          hz: w.hz,
+          spans: [[-w.halfLen, w.halfLen]],
+        })
+      }
+    } else if (source === 'curve') {
+      // chord walls + straight tangent stubs. Only the stubs are straight, so only they can pair with a butted
+      // neighbour. The chords turn and sameWall's parallel test drops them, with no special case.
+      for (const w of curvedGuardWalls(part)) {
+        out.push({
+          partId: part.id,
+          side: w.side === -1 ? 'left' : 'right',
+          key: w.key,
+          origin: w.pos,
+          quat: w.quat,
+          axis: qApply(w.quat, [1, 0, 0]),
+          hy: w.hy,
+          hz: w.hz,
+          spans: [[-w.halfLen, w.halfLen]],
+        })
+      }
+    } else if (source === 'authoredMerging') {
+      // guards the part drew itself, as coarse `collision:'box'` boxes. Only the bed whose builder call takes a
+      // merge run says `authoredMerging`: that call folds the same `extents` and `openings` in, so both sides
+      // derive the wall list from identical params and the keys address the same boxes. A bed that says plain
+      // `authored` gets no run, so admitting it here would desync. Only sideGuard boxes merge: a rail or frame
+      // submesh is a different wall with a different cross-section, and merging across roles would silently
+      // reshape one into the other.
+      const pq = partQuat(part)
+      for (const w of functionStaticWalls(part, pkg, extents, openings)) {
+        if (!w.sideGuard) continue
+        const d = qApply(pq, [w.localCx, w.localCy, w.localCz])
+        out.push({
+          partId: part.id,
+          side: w.sideGuard,
+          key: w.key,
+          origin: [part.position[0] + d[0], part.position[1] + d[1], part.position[2] + d[2]],
+          quat: pq,
+          axis: qApply(pq, [1, 0, 0]),
+          hy: w.hy,
+          hz: w.hz,
+          spans: [[-w.hx, w.hx]],
+        })
+      }
     }
     return out
   }

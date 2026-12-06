@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { PACKAGE_FORMAT } from '../parts/partPackage'
 import type { PartPackage } from '../parts/partPackage'
 import { clearPackages, registerPackage } from '../parts/partRegistry'
+import { beltGuardWalls } from '../guards/beltGuards'
+import { curvedGuardWalls } from '../guards/curvedGuards'
 import { findSnapToTarget } from '../snap/snapFeatures'
 import type { SdkPart } from '../types'
 import { bedOf } from './conveyorBeds'
@@ -214,6 +216,19 @@ describe.each(KINDS)('every bed answers the general contract: %s', (kind) => {
     expect(plan).toBeGreaterThan(0)
     // a level deck spends the whole speed in plan; a climbing one spends the rest lifting, so never more
     expect(plan).toBeLessThanOrEqual(1.5 + 1e-6)
+  })
+
+  // `guardWalls` is a decision, so check it is the true one: the enumeration a bed names must be the one that
+  // answers for it, and the ones it does not name must stay silent. The sim's builder and the merge resolver
+  // both pick their enumeration from this value, so a bed naming the wrong one gets no guards at all rather
+  // than wrong ones - which is how the swept deck went without any.
+  it('names the guard enumeration that actually answers for it', () => {
+    const p = host()
+    const belt = beltGuardWalls(p, spec.pkg).length
+    const curve = curvedGuardWalls(p).length
+    const named = bedOf(p)!.guardWalls
+    expect(named === 'belt' ? belt > 0 : belt === 0, `beltGuardWalls gave ${belt} walls to a '${named}' bed`).toBe(true)
+    expect(named === 'curve' ? curve > 0 : curve === 0, `curvedGuardWalls gave ${curve} walls to a '${named}' bed`).toBe(true)
   })
 
   // The check that was missing. A bed can have perfect ends and still be invisible to the snap engine, which is
