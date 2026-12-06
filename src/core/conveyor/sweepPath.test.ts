@@ -97,6 +97,25 @@ describe('sweepCandidatesAt (which surface, where the deck passes over itself)',
     expect(sweepCandidatesAt(f, 0.6, -0.2, 0)).toEqual([]) // before the start
   })
 
+  it('answers over its own centreline whichever way the row turns', () => {
+    // The inversion reads a point's heading about the turn centre, and on a row of NEGATIVE radius the deck is
+    // on the far side of that centre. Taken without the radius sign every reading is half a revolution out, and
+    // a left-turning deck answered with nothing under any point of itself: no drop-rest, no sensing, no pilot.
+    for (const radius of [1, -1, 0.6, -0.6]) {
+      const f = sweepFrames(readSweepRows([[135, radius, 0.4, 0]])!)
+      const total = sweepLength(f)
+      for (let i = 0; i <= 6; i++) {
+        const s = (total * i) / 6
+        const p = sweepPoseAt(f, s)!
+        const got = sweepCandidatesAt(f, 0.6, p.x, p.z)
+        expect(got.length, `radius ${radius} at s=${s.toFixed(3)}`).toBeGreaterThan(0)
+        // and it answers with the place it was asked about, not some other turn's
+        expect(Math.min(...got.map((k) => Math.abs(k.s - s)))).toBeLessThan(1e-6)
+        expect(Math.min(...got.map((k) => Math.abs(k.lateral)))).toBeLessThan(1e-9)
+      }
+    }
+  })
+
   it('a row bound rejects a plan point before any inversion', () => {
     const straight = sweepRowBound(sweepFrames([{ length: 3, radius: 0, rise: 0 }])[0]!, 0.6)
     expect(straight.annulus).toBe(false)

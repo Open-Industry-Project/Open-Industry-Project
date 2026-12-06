@@ -246,8 +246,12 @@ export function sweepCandidatesAt(
     const ar = Math.abs(r)
     const d = Math.hypot(lx - f.cx, lz - f.cz)
     if (d < ar - hw - 1e-9 || d > ar + hw + 1e-9) continue
-    // heading space: the centre-to-point direction is (sin h, cos h), so a point's heading is atan2(dx, dz)
-    const hp = Math.atan2(lx - f.cx, lz - f.cz)
+    // Heading space: the centre-to-point direction is r*(sin h, cos h), so a point's heading is atan2(dx, dz)
+    // taken through the radius SIGN. On a row that turns the other way the deck lies on the far side of its own
+    // centre, and without the sign every reading is half a revolution out: a left-turning deck answered with no
+    // surface at any point on its own centreline, so nothing could be dropped on it or sensed over it.
+    const sgn = Math.sign(r)
+    const hp = Math.atan2(sgn * (lx - f.cx), sgn * (lz - f.cz))
     const lateral = r - Math.sign(r) * d
     const TWO_PI = Math.PI * 2
     // s = r * (hp + k*2pi - h0), so k ranges over the turns the row covers
