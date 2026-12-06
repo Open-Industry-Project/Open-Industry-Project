@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { clearPackages, registerPackage } from './partRegistry'
 import type { PartPackage } from './partPackage'
@@ -18,6 +21,7 @@ import {
   resizeParamKey,
   resizePart,
 } from './partGeometry'
+import type { ParamHandle } from './partApi'
 import type { SdkPart } from '../types'
 import { PACKAGE_FORMAT } from './partPackage'
 
@@ -527,5 +531,29 @@ describe('vertical (axis:y) face handle', () => {
     expect(p.tall).toBeCloseTo(2, 10)
     expect(p.height).toBeUndefined()
     expect(partFootprint({ ...part, params: { length: 1, width: 1, tall: 2 } } as unknown as SdkPart).y1).toBeCloseTo(2, 10)
+  })
+})
+
+describe('the handle kinds are a closed set (docs/part-gizmos.md)', () => {
+  // That table is where a part author reads what each handle kind is for, so a kind the SDK accepts and the table
+  // omits is a gizmo nobody can find. This record is exhaustive both ways, so a new `ParamHandle` kind fails the
+  // typecheck until it is listed here, and listing it fails this test until the table has its row.
+  const KINDS: Record<ParamHandle['kind'], string> = {
+    face: 'a dot on the named face, sizing a number',
+    path: 'the belt tail and its segment ends',
+    arc: 'the curved conveyor sweep and width',
+    sweep: 'the swept bed; a marker, with no gizmo yet',
+    rigSize: "a dot along a rig link's own axis",
+    flexPath: 'the flex conveyor, pulled by its points',
+  }
+
+  it('every kind has a row in the table', () => {
+    const doc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'docs', 'part-gizmos.md'), 'utf8')
+    // the kinds table only: the section's heading to the next one
+    const section = doc.split('\n## The handle kinds')[1]?.split('\n## ')[0] ?? ''
+    const listed = new Set([...section.matchAll(/^\| `([A-Za-z]+)` \|/gm)].map((m) => m[1]!))
+    expect(Object.keys(KINDS).filter((k) => !listed.has(k)).sort()).toEqual([])
+    // and nothing is listed that the SDK no longer accepts
+    expect([...listed].filter((k) => !(k in KINDS)).sort()).toEqual([])
   })
 })
