@@ -46,10 +46,17 @@ export type ConveyorEntry =
   // tangent {x: along-belt horizontal, y: vertical}: when present, a behavior-driven belt recomputes vx/vy/vz
   // each tick from its commanded speed × this tangent (rotated by the part's forward), so cargo is carried up
   // an incline run rather than pushed flat. Absent ⇒ vx/vy/vz are used directly (a flat deck / static belt).
+  // `dir` (optional) is the facet's own unit travel direction in the body's frame, carrying its climb, for a
+  // deck whose facets run different ways (a swept deck's rows): a commanded deck speed times this, rotated by
+  // the body, is the facet's velocity. It does for a commanded speed what `tan` does for a commanded velocity;
+  // they differ in frame, and a belt driven by speed still drives flat.
+  // `rise` (optional, arc) is the height the facet climbs per radian of turn, so a facet that turns and climbs
+  // carries cargo up the slope rather than round the level turn alone, and `omegaPerSpeed` is its turn rate per
+  // m/s of commanded deck speed.
   // `friction` (optional) is the facet's own surface friction, for a body whose facets grip differently: the
   // contact listener combines it with the cargo's in place of the body's. Absent ⇒ the body's friction applies.
-  | { kind: 'linear'; vx: number; vy: number; vz: number; tan?: { x: number; y: number }; friction?: number }
-  | { kind: 'arc'; cx: number; cz: number; omega: number; friction?: number }
+  | { kind: 'linear'; vx: number; vy: number; vz: number; tan?: { x: number; y: number }; dir?: Vec3; friction?: number }
+  | { kind: 'arc'; cx: number; cz: number; omega: number; rise?: number; omegaPerSpeed?: number; friction?: number }
 
 /**
  * One sub-shape of a compound conveyor body: a CollisionShape that also carries a
@@ -64,6 +71,9 @@ export interface ConveyorSubShape extends CollisionShape {
   /** the direction cargo travels along this facet, part-local, where the pose does not say (a hull under an
    *  identity pose: a curve's wedge). See {@link runningSurfaceFlow}. */
   flow?: Vec3
+  /** the facet's surface normal, part-local, where neither its pose nor its tangent says it (a swept deck's
+   *  wedge, which both turns and climbs). See {@link runningSurfaceNormal}. */
+  normal?: Vec3
 }
 
 /** max arc-segment angle when tessellating a curved deck into chord facets */
@@ -337,8 +347,12 @@ function rotateByQuat(p: Vec3, qx: number, qy: number, qz: number, qw: number): 
  * normal comes from its own tangent. Read as world up, each prism of a bend was up to the bend's angle out, and the
  * seam-edge gate took the support a carton had from it for a contact leaning off the surface: a carton lost 21 to
  * 38% of its speed for a step where a belt turned up 10 degrees.
+ *
+ * A facet that turns as well as climbs has no one tangent to derive it from, so it carries its own `normal`.
  */
 export function runningSurfaceNormal(sub: CollisionShape): Vec3 {
+  const own = (sub as Partial<ConveyorSubShape>).normal
+  if (own) return own
   const tan = hullTangent(sub)
   if (tan) return { x: -tan.y, y: tan.x, z: 0 }
   return rotateByQuat({ x: 0, y: 1, z: 0 }, sub.qx, sub.qy, sub.qz, sub.qw)

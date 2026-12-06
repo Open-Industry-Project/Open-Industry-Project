@@ -248,6 +248,7 @@ export function createConveyorContactListener(
       } else {
         wy += s * e.omega
         vx += s * e.omega * (c1z - e.cz)
+        vy += s * e.omega * (e.rise ?? 0)
         vz -= s * e.omega * (c1x - e.cx)
       }
     }
@@ -335,10 +336,12 @@ export function syncFacet(t: Float64Array, e: ConveyorEntry, slot: number): void
     t[o + 3] = e.vz
   } else {
     t[o] = 2
-    // the native listener adds an arc facet's linear slots to its turn (vendor/jolt-physics-src patch 0009), and a
-    // freed slot block is reused first-fit, so a released linear facet's velocity would ride on this one unwritten
+    // The native listener adds an arc facet's linear slots to its turn (vendor/jolt-physics-src patch 0009), which
+    // is how a facet that turns and climbs carries cargo up the slope: slot 2 is the climb, and the horizontal
+    // slots stay zero because the turn already has the horizontal motion. Both are written rather than left, since
+    // a freed slot block is reused first-fit and a released linear facet's velocity would otherwise ride on this one.
     t[o + 1] = 0
-    t[o + 2] = 0
+    t[o + 2] = e.omega * (e.rise ?? 0)
     t[o + 3] = 0
     t[o + 4] = e.omega
     t[o + 5] = e.cx

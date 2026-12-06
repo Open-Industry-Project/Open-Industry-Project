@@ -23,6 +23,14 @@ describe('syncFacet leaves no stale velocity in a reused slot', () => {
     expect([t[S + 1], t[S + 2], t[S + 3]]).toEqual([0, 0, 0])
   })
 
+  it("an arc facet's climb is the one linear slot it carries", () => {
+    const t = new Float64Array(2 * FACET_STRIDE)
+    // a quarter metre of rise per radian, turning at 2 rad/s: half a metre a second up
+    syncFacet(t, { kind: 'arc', cx: 0, cz: 0, omega: 2, rise: 0.25 }, 1)
+    expect(t[S + 2]).toBeCloseTo(0.5, 12)
+    expect([t[S + 1], t[S + 3]]).toEqual([0, 0]) // the turn already has the horizontal motion
+  })
+
   it('a linear facet written over an arc one sets its own carry', () => {
     const t = new Float64Array(2 * FACET_STRIDE)
     syncFacet(t, { kind: 'arc', cx: 2, cz: 3, omega: 0.5 }, 1)

@@ -33,18 +33,42 @@ export function driveDeckEntries(b: BehaviorRecord, parsed: BehaviorOutput, sv: 
   if (b.conveyorEntries) {
     const ces = b.conveyorEntries
     for (let i = 0; i < ces.length; i++) {
-      const m = ces[i] as { kind: 'linear' | 'arc'; vx?: number; vy?: number; vz?: number; cx?: number; cz?: number; omega?: number; tan?: { x: number; y: number } }
+      const m = ces[i] as {
+        kind: 'linear' | 'arc'
+        vx?: number; vy?: number; vz?: number
+        cx?: number; cz?: number; omega?: number
+        tan?: { x: number; y: number }
+        dir?: { x: number; y: number; z: number }
+        omegaPerSpeed?: number
+      }
       const deck = b.deckBodies?.[i]
-      if (!parsed.arc && parsed.deckSpeed !== undefined && deck) {
+      if (!parsed.arc && parsed.deckSpeed !== undefined && m.omegaPerSpeed !== undefined) {
+        // a swept deck's curved row: the host worked out the turn rate per m/s from the row's radius and pitch
+        // (sweepRowDrive), so the part commands a belt speed and never a rotation rate
+        const s = typeof parsed.deckSpeed === 'number' ? parsed.deckSpeed : (parsed.deckSpeed[i] ?? 0)
+        m.kind = 'arc'
+        m.omega = s * m.omegaPerSpeed
+      } else if (!parsed.arc && parsed.deckSpeed !== undefined && deck) {
         // ctx.setSurfaceSpeed: along this deck's own local +X, read off its body now (a hinged section's
         // orientation is whatever its joints put it in this tick), so each section carries its own way
         const q = deck.GetRotation()
         const qx = q.GetX(), qy = q.GetY(), qz = q.GetZ(), qw = q.GetW()
         const s = typeof parsed.deckSpeed === 'number' ? parsed.deckSpeed : (parsed.deckSpeed[i] ?? 0)
         m.kind = 'linear'
-        m.vx = s * (1 - 2 * (qy * qy + qz * qz))
-        m.vy = s * 2 * (qx * qy + qw * qz)
-        m.vz = s * 2 * (qx * qz - qw * qy)
+        const d = m.dir
+        if (d) {
+          // a swept deck's straight row: its own direction in the body's frame, carrying the row's climb, since
+          // the rows of one deck run different ways and share the body's pose
+          const xx = 1 - 2 * (qy * qy + qz * qz), xz = 2 * (qx * qz - qw * qy)
+          const zx = 2 * (qx * qz + qw * qy), zz = 1 - 2 * (qx * qx + qy * qy)
+          m.vx = s * (xx * d.x + zx * d.z)
+          m.vy = s * d.y
+          m.vz = s * (xz * d.x + zz * d.z)
+        } else {
+          m.vx = s * (1 - 2 * (qy * qy + qz * qz))
+          m.vy = s * 2 * (qx * qy + qw * qz)
+          m.vz = s * 2 * (qx * qz - qw * qy)
+        }
       } else if (parsed.arc) {
         m.kind = 'arc'
         m.cx = parsed.arc.cx
