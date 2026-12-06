@@ -151,14 +151,13 @@ describe('applyMouse3d', () => {
     expect(view.nav.zoomPending).toBe(0.5)
   })
 
-  it('a gesture start drops focus, wheel zoom, pivot and follow; release ends it', () => {
+  it('a gesture start drops focus, wheel zoom and follow; release ends it', () => {
     const { view, followed } = rig()
     const s = new Mouse3dNavState()
     push(s, view, { tx: 1 }, 3)
     expect(s.active).toBe(true)
     expect(followed()).toBe(1)
     expect(view.nav.zoomPending).toBe(0)
-    expect(view.nav.orbitPivot).toBeNull()
     push(s, view, {}, 1)
     expect(s.active).toBe(false)
   })
@@ -173,7 +172,6 @@ describe('applyMouse3d', () => {
     camera.updateMatrixWorld()
     const after = pivot.clone().project(camera)
     expect(s.pivot).toBe(pivot)
-    expect(view.nav.orbitPivot).toBe(pivot)
     expect(after.x).toBeCloseTo(before.x, 6)
     expect(after.y).toBeCloseTo(before.y, 6)
     expect(after.z).toBeCloseTo(before.z, 6)
@@ -191,7 +189,6 @@ describe('applyMouse3d', () => {
     expect(s.pivot).not.toBeNull()
     push(s, view, {}, 1)
     expect(s.pivot).toBeNull()
-    expect(view.nav.orbitPivot).toBeNull()
     push(s, view, { ry: 1 }, 2)
     expect(picks).toBe(2)
   })

@@ -37,11 +37,17 @@ reads "<name>: connected with all buttons." on the full path and "<name>: workin
 the basic one, and lists only the buttons the basic path can report. With neither API (Safari) it says the browser
 can't use a 3D mouse.
 
-## With the vendor's driver installed
+## The mouse wheel while the 3D mouse moves
 
-If your 3D mouse's driver is installed, turn off its actions for this browser or the desktop app in the driver's own
-settings. Settings > Input devices shows the same hint. The app does nothing of its own about a driver: a driver that
-also acts on the device (keys, wheel events) runs beside the app's commands until it is told not to.
+While the 3D mouse moves the view, the mouse wheel is ignored app-wide (`src/editor/mouse3d/wheelGuard.ts`): one
+capture-phase listener on the window cancels and stops every wheel event within 150 ms of the last motion the view
+was given. Only motion past the deadzone counts (the `toMotion` result, after locks and dominant axis), so a hand
+resting on the cap leaves the wheel working. This is a rule about the app's own inputs: the view takes one zoom
+input at a time. It detects no driver.
+
+A driver that maps a button to a key types that key, which reaches the app as an ordinary key press. No default
+assignment uses Esc, Alt, Shift or Ctrl. Settings > Input devices says to set such a button to None, or to change it
+in the driver's own settings.
 
 ## Vendor boundary
 
@@ -79,9 +85,9 @@ Each frame `applyMouse3d` moves the camera by the latest motion, after the focus
 update. Rotation turns the camera about a pivot chosen once, when the gesture starts (motion going from zero to
 non-zero), and kept until the motion returns to zero: the surface under the last known pointer position when the
 pointer is over the viewport and hits something drawn, else the selection's centre, else the centre of all the parts.
-It is held in `nav.orbitPivot`, and the turn adds the same translation as a mouse orbit drag (`shiftToPivot`), so the
-pivot stays put on screen. With no parts there is no pivot and the turn is about the orbit target. Flying turns about
-the camera. Slide pans the camera and target
+The 3D mouse keeps the pivot to itself (never `nav.orbitPivot`), and the turn adds the same translation as a mouse
+orbit drag (`shiftToPivot`), so the pivot stays put on screen. With no parts, or a centre off screen, there is no
+pivot and the turn is about the orbit target. Flying turns about the camera. Slide pans the camera and target
 together. Push and pull dolly toward the target (the distance scales by `exp(-1.5 * tz * dt)`). A pilot session, a
 freelook pan or an XR session blocks it, and freelook flies instead of orbiting.
 
@@ -135,10 +141,11 @@ codes taken from a vendor's driver, SDK or header.
 `window.__oip.mouse3d.feedReport(reportId, bytes)` (dev server or `?hook`) feeds a raw report through the same path
 as a device, so no hardware is needed. The page must be visible and focused. `e2e/verify-mouse3d.mjs` (in
 `npm run gates`) holds the directions in object mode, the distance kept by a twist, slide moving the target with the
-camera, the stale cut, the top button, saving and restoring a view, and Settings opening from the menu button. A
-stand-in gamepad (`navigator.getGamepads` replaced before the app loads, listed by a `gamepadconnected` event) checks
+camera, a wheel ignored while the cap moves and working with a hand resting inside the deadzone, the stale cut, the
+top button, saving and restoring a view, and Settings opening from the menu button. A stand-in gamepad
+(`navigator.getGamepads` replaced before the app loads, listed by a `gamepadconnected` event) checks
 the basic path: a held twist keeps turning, the notice and its remembered dismissal, the Settings status and its
-driver hint, and a pad button running its command. On a fresh page a pad from another vendor loads nothing, and a 3D
+key hint, and a pad button running its command. On a fresh page a pad from another vendor loads nothing, and a 3D
 mouse pad loads the device code, which then reads it.
 Unit tests: `src/core/mouse3d.test.ts`, `src/render/viewport/mouse3dNav.test.ts`,
 `src/editor/mouse3d/mouse3d.test.ts`, `apps/desktop/hidPermission.test.cjs`.

@@ -90,7 +90,7 @@ const M = defineMessages('settings', {
   mouse3dDiagCopy: 'Copy',
   mouse3dDiagCopied: 'Copied',
   mouse3dDriverHint:
-    "If your 3D mouse's driver is installed, turn off its actions for this browser or the desktop app in the driver's own settings.",
+    "If your 3D mouse's driver maps a button to a key, that key also reaches the app. Set such a button to None here, or change it in the driver's own settings.",
 })
 
 /** A device button Settings offers to assign: its name in the settings, its row label, and the name printed on its key. */
@@ -188,7 +188,7 @@ export function Mouse3dGroup(): ReactElement {
           <span />
         )}
       </Row>
-      {/* a driver acting on the same device would run its own actions beside the app's */}
+      {/* a key the driver types for a button arrives as an ordinary key press, beside the app's own action */}
       <p className="settings-subgroup-hint" data-testid="setting-mouse3d-driver-hint">
         {t(M.mouse3dDriverHint)}
       </p>

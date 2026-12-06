@@ -27,6 +27,7 @@ import { ButtonTracker, motionAllowed, type ButtonAction } from './buttons'
 import { GamepadSource, gamepadsSupported, type PadFrame } from './gamepad'
 import { fullAccessAsked, initMouse3dPrefs, rememberFullAccessAsked, setMouse3dPref, mouse3dSettings } from './prefs'
 import { restoreViewSlot, saveViewSlot } from './savedViews'
+import { WheelMotion, installWheelGuard } from './wheelGuard'
 
 // The slice of WebHID used here. TypeScript's DOM lib has no WebHID types.
 interface HidInputReportEvent extends Event {
@@ -166,6 +167,8 @@ class Manager {
   /** 3D mice seen through the Gamepad API and not covered by an open WebHID device, by key */
   private readonly pads = new Map<string, PadFrame>()
   private readonly gamepads: GamepadSource
+  /** when the device last moved the view, for the wheel guard (wheelGuard.ts) */
+  private readonly wheel = new WheelMotion()
   /** getDevices() has answered, so a missing WebHID device means no permission, not "not listed yet" */
   private hidListed = false
   /** the full-access notice was offered in this load */
@@ -179,7 +182,7 @@ class Manager {
       this.buttons.clear()
     }
     this.gamepads = new GamepadSource({ frame: (f) => this.feedPad(f), gone: (key) => this.dropPad(key) })
-    this.offs.push(() => this.gamepads.dispose())
+    this.offs.push(() => this.gamepads.dispose(), installWheelGuard(this.wheel))
     window.addEventListener('blur', pause)
     document.addEventListener('visibilitychange', pause)
     this.offs.push(
@@ -361,7 +364,9 @@ class Manager {
     if (diagListeners.size > 0) this.noteDiag(device, next, reportId)
     const allowed = motionAllowed({ hidden: document.hidden, focused: document.hasFocus() })
     if (next.axes !== prev.axes) {
-      this.host.view.setMouse3dMotion(allowed ? toMotion(next.axes, mouse3dSettings()) : null)
+      const motion = allowed ? toMotion(next.axes, mouse3dSettings()) : null
+      this.wheel.motion(motion, performance.now())
+      this.host.view.setMouse3dMotion(motion)
     }
     if (next.held === prev.held) return
     const { pressed, released } = buttonEdges(prev.held, next.held)

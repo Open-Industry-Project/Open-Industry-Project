@@ -59,7 +59,7 @@ export class Mouse3dNavState {
 export interface Mouse3dHost {
   readonly camera: PerspectiveCamera & { readonly orthographic: boolean }
   readonly controls: Pick<OrbitControls, 'target' | 'enabled' | 'minDistance' | 'maxDistance' | 'minPolarAngle' | 'maxPolarAngle'>
-  readonly nav: Pick<CameraNavState, 'focusAnim' | 'zoomPending' | 'orbitPivot' | 'pivotM' | 'pivotQ0' | 'pivotQ1' | 'pivotT0' | 'pivotD' | 'pivotRD'>
+  readonly nav: Pick<CameraNavState, 'focusAnim' | 'zoomPending' | 'pivotM' | 'pivotQ0' | 'pivotQ1' | 'pivotT0' | 'pivotD' | 'pivotRD'>
   readonly freelook: Pick<Freelook, 'active' | 'isPanning' | 'flySpeed' | 'turn'>
   readonly pilot: { readonly active: boolean }
   readonly xr: { readonly presenting: boolean } | null
@@ -79,10 +79,9 @@ function clampAxis(v: number): number {
   return Math.max(-1, Math.min(1, v))
 }
 
-function endGesture(state: Mouse3dNavState, view: Mouse3dHost): void {
+function endGesture(state: Mouse3dNavState): void {
   state.active = false
   state.pivot = null
-  view.nav.orbitPivot = null
 }
 
 /**
@@ -103,7 +102,7 @@ export function applyMouse3d(state: Mouse3dNavState, view: Mouse3dHost, dt: numb
   const idle = tx === 0 && ty === 0 && tz === 0 && rx === 0 && ry === 0
   // a cancelled pointer drag disables the controls until release; the orbit waits for it too
   if (idle || blocked || dt <= 0 || (!flying && !view.controls.enabled)) {
-    if (state.active) endGesture(state, view)
+    if (state.active) endGesture(state)
     return false
   }
   if (!state.active) {
@@ -115,8 +114,6 @@ export function applyMouse3d(state: Mouse3dNavState, view: Mouse3dHost, dt: numb
     // a flight turns about the camera itself
     state.pivot = flying ? null : view.pickPivot(state.pointer)
   }
-  // OrbitControls' update clears the pivot on a frame that turns nothing, so it is set again each frame
-  view.nav.orbitPivot = state.pivot
   const k = state.speed * dt
   const cam = view.camera
   if (flying) {

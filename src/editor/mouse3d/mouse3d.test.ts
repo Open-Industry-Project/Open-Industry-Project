@@ -4,6 +4,7 @@ import { ButtonTracker, motionAllowed, SAVE_VIEW_HOLD_MS, savedViewSlot } from '
 import { initMouse3dPrefs, readStoredMouse3d, setMouse3dButton, setMouse3dPref, MOUSE3D_KEY, mouse3dRev, mouse3dSettings, subscribeMouse3d } from './prefs'
 import { savedView, writeSavedView, SAVED_VIEWS_KEY } from './savedViews'
 import { gamepadName } from './gamepad'
+import { WHEEL_GUARD_MS, WheelMotion, wheelSwallowed } from './wheelGuard'
 import { FULL_ACCESS_ASKED_KEY, fullAccessAsked, rememberFullAccessAsked } from './prefs'
 import { COMMANDS } from '../commands'
 import { hasMultiAxisCollection, isThreeDMouse as coreHid, isThreeDMouseGamepad as corePad } from '../../core/mouse3d'
@@ -184,5 +185,26 @@ describe('the 3D mouse watcher', () => {
       }
     }
     expect(watchDevice({ vendorId: 0x256f, productId: 0xc652, collections: [keyboard] })).toBe(false)
+  })
+})
+
+describe('the wheel guard', () => {
+  const still = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0 }
+
+  it('swallows a wheel only within WHEEL_GUARD_MS of the last motion', () => {
+    expect(wheelSwallowed(null, 1000)).toBe(false)
+    expect(wheelSwallowed(1000, 1000)).toBe(true)
+    expect(wheelSwallowed(1000, 1000 + WHEEL_GUARD_MS)).toBe(true)
+    expect(wheelSwallowed(1000, 1001 + WHEEL_GUARD_MS)).toBe(false)
+  })
+
+  it('counts only motion the view is given, so a resting hand inside the deadzone leaves the wheel working', () => {
+    const g = new WheelMotion()
+    g.motion(still, 1000) // raw axes inside the deadzone come out of toMotion as all zero
+    g.motion(null, 1010) // not focused: no motion
+    expect(g.swallows(1020)).toBe(false)
+    g.motion({ ...still, rz: 0.2 }, 1100)
+    expect(g.swallows(1100 + WHEEL_GUARD_MS)).toBe(true)
+    expect(g.swallows(1101 + WHEEL_GUARD_MS)).toBe(false)
   })
 })

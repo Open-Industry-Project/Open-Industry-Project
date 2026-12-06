@@ -56,6 +56,37 @@ const push = (page, axes, ms = 600) =>
     },
     { axes, ms },
   )
+/**
+ * Feed `axes` for about 320 ms while five wheel events go to the canvas, then let go. Resolves to how many wheel
+ * events reached the canvas's own listeners.
+ */
+const wheelRun = (page, axes) =>
+  page.evaluate(async (axes) => {
+    const bytes = (a) => {
+      const b = new Uint8Array(12)
+      a.forEach((v, i) => {
+        b[i * 2] = v & 0xff
+        b[i * 2 + 1] = (v >> 8) & 0xff
+      })
+      return b
+    }
+    const canvas = window.__oip.view.renderer?.domElement ?? document.querySelector('canvas')
+    const r = canvas.getBoundingClientRect()
+    let reached = 0
+    const count = () => reached++
+    canvas.addEventListener('wheel', count)
+    for (let i = 0; i < 20; i++) {
+      await window.__oip.mouse3d.feedReport(1, bytes(axes))
+      if (i % 4 === 2) {
+        const at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }
+        canvas.dispatchEvent(new WheelEvent('wheel', { ...at, deltaY: -100, deltaMode: 0, bubbles: true, cancelable: true }))
+      }
+      await new Promise((res) => setTimeout(res, 16))
+    }
+    await window.__oip.mouse3d.feedReport(1, bytes([0, 0, 0, 0, 0, 0]))
+    canvas.removeEventListener('wheel', count)
+    return reached
+  }, axes)
 /** report 28: the button codes now held, up to six */
 const buttons = (page, codes) =>
   page.evaluate((codes) => {
@@ -121,6 +152,20 @@ try {
   const pMoved = Math.hypot(c1.px - c0.px, c1.py - c0.py, c1.pz - c0.pz)
   check('slide (raw x) moves the target', tMoved > 0.1, `${tMoved.toFixed(3)}`)
   check('...with the camera, distance unchanged', Math.abs(tMoved - pMoved) < 0.01 && Math.abs(dist(c1) - dist(c0)) < 0.01, `t ${tMoved.toFixed(3)} p ${pMoved.toFixed(3)}`)
+
+  // while the 3D mouse moves the view the wheel is ignored (mouse3d/wheelGuard.ts), so only one input zooms
+  const h0 = await pose(page)
+  const reachedMoving = await wheelRun(page, [0, 0, 0, 0, 0, 300])
+  const h1 = await pose(page)
+  check('a wheel while the cap moves never reaches the view', reachedMoving === 0, `${reachedMoving} reached`)
+  check('...and the twist keeps its distance (no wheel zoom)', Math.abs(dist(h1) / dist(h0) - 1) < 0.02, `${dist(h0).toFixed(2)} -> ${dist(h1).toFixed(2)}`)
+  await page.waitForTimeout(400)
+  // a hand resting on the cap reads a few counts, inside the deadzone: that is no motion, so the wheel works
+  const reachedResting = await wheelRun(page, [6, 0, -5, 0, 4, 0])
+  await page.waitForTimeout(800)
+  const h2 = await pose(page)
+  check('a wheel with a hand resting inside the deadzone reaches the view', reachedResting === 5, `${reachedResting} reached`)
+  check('...and zooms it', Math.abs(dist(h2) / dist(h1) - 1) > 0.02, `${dist(h1).toFixed(2)} -> ${dist(h2).toFixed(2)}`)
 
   // zero report: the camera rests
   const d0 = await pose(page)
