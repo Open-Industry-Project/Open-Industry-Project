@@ -190,6 +190,9 @@ AI-assisted contributions are welcome on the same terms as any other:
 ## Pull Requests
 
 - Keep each PR focused on one change, and explain why you made it, not only what it does.
+- Fill in every section of the [PR template](.github/PULL_REQUEST_TEMPLATE.md). The web form starts from it;
+  `gh pr create --body` does not, so copy its headings into your description. A check fails a PR that leaves a
+  section empty and comments with which ones; it runs again when you edit the description.
 - If you changed behavior, mention how you tested it (which gates you ran, which scene you
   tried, any before and after numbers).
 - If you find a new trap that tests don't catch, add it to [AGENTS.md](AGENTS.md).

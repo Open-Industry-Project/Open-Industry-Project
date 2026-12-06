@@ -1,0 +1,77 @@
+name: PR template
+
+# Fails a pull request whose description leaves a section of .github/PULL_REQUEST_TEMPLATE.md empty, and names the
+# sections in a comment on it.
+#
+# pull_request_target, not pull_request: a first-time contributor's pull_request runs wait for a maintainer's
+# approval, and a fork's pull_request token cannot comment. This trigger is safe only while the job never checks out
+# or runs the pull request's code. It checks out the base branch, and the description reaches the script through an
+# environment variable, never through the text of a command.
+#
+# synchronize is listed because a check belongs to a commit: without it a push would drop the result.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+    branches:
+      - main
+
+permissions:
+  contents: read
+  # To post, update and delete the comment.
+  pull-requests: write
+
+concurrency:
+  group: pr-template-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  template:
+    # Dependabot writes its own description.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      # No ref given, so this is the base branch: the script and the template that run are main's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/PULL_REQUEST_TEMPLATE.md
+            scripts/check-pr-body.mjs
+          sparse-checkout-cone-mode: false
+      - name: Check the description
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -u
+          marker='<!-- pr-template-check -->'
+          status=0
+          empty="$(node scripts/check-pr-body.mjs)" || status=$?
+          # 1 means empty sections. Anything else is the script failing, which is not the contributor's fault.
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+
+          old="$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" \
+            | head -n 1)"
+
+          if [ "$status" -eq 0 ]; then
+            if [ -n "$old" ]; then gh api -X DELETE "repos/$REPO/issues/comments/$old"; fi
+            exit 0
+          fi
+
+          list="$(printf '%s\n' "$empty" | sed 's/^/- /')"
+          body="$(printf '%s\n' "$marker" \
+            "This pull request's description is missing these sections of the [template](https://github.com/$REPO/blob/main/.github/PULL_REQUEST_TEMPLATE.md), or leaves them empty:" \
+            "" "$list" "" \
+            "Edit the description to fill them in, keeping the template's headings. The check runs again when you save it. [CONTRIBUTING.md](https://github.com/$REPO/blob/main/CONTRIBUTING.md#pull-requests) says what each section is for.")"
+          if [ -n "$old" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$old" -f body="$body" > /dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$body" > /dev/null
+          fi
+          printf '%s\n' "$empty" | while IFS= read -r title; do
+            echo "::error title=PR template::The \"$title\" section of the description is missing or empty."
+          done
+          exit 1

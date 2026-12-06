@@ -329,3 +329,10 @@ which handles the server, teardown, the WebGPU error guard and the machine-wide 
   mid-evaluate. Let the tree go quiet, or use `npm run preview:prod`.
 - **Orphaned processes**: kill command lines matching `vite|e2e/|run dev|npx-cli`; spare `index.mjs` (the collab
   server).
+
+## Pull requests
+
+A PR description fills in every section of [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md),
+under the template's own headings. `gh pr create --body` replaces the template, so copy the headings into the body.
+[pr-template.yml](.github/workflows/pr-template.yml) fails a PR with an empty section and comments with which
+(`PR_BODY=... node scripts/check-pr-body.mjs` is the same check).
