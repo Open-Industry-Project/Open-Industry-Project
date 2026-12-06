@@ -279,6 +279,18 @@ describe('format 3 -> 4: the vocabulary pass', () => {
     expect(model).toEqual({ name: 'arm', shape: { kind: 'mesh', asset: 'glb' }, offset: at, collision: { box: [0.4, 0.4, 0.5] } })
   })
 
+  it('a handle names its bed: a `sweep` handle on a conveying part is a swept deck, as an `arc` one is a curve', () => {
+    // format 3 had no declared conveyor, so the upgrade reads the bed off the handles. Every handle that names a
+    // bed belongs in that table (core/parts/partUpgrade), or a part keeps a bed the host will not give it.
+    const swept = { kind: 'drawn', bounds: { length: 2, width: 2, top: 3 }, conveys: true }
+    const rows = { rows: { type: 'numberList', arity: 4, default: [[1080, 0.8, 3, 0]], handle: { kind: 'sweep' } } }
+    const bedOf = (params: Record<string, unknown>): unknown =>
+      (upgradeStoredPackage(v3({ geometry: swept, params })).pkg.conveyor as { bed?: unknown } | undefined)?.bed
+    expect(bedOf(rows)).toBe('sweep')
+    // and nothing is a swept deck by accident: the same geometry with no handle declares no bed
+    expect(bedOf({})).toBeUndefined()
+  })
+
   it("geometry kind 'function' becomes 'drawn'", () => {
     const { pkg } = upgradeStoredPackage(v3({ geometry: { kind: 'function', bounds: { length: 1, width: 1, height: 1 }, conveys: true } }))
     expect(pkg.geometry).toEqual({ kind: 'drawn', bounds: { length: 1, width: 1, top: 1 }, conveys: true })

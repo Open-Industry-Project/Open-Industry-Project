@@ -3,7 +3,7 @@
 
 import { isFiniteNum, isVec3, validateRig, validateSizeParams } from './partValidateRig'
 import { RETIRED_SNAP_ADVICE, RETIRED_SNAP_KINDS, RETIRED_SWEEP_ADVICE, RETIRED_SWEEP_KIND } from './partUpgrade'
-import { PACKAGE_FORMAT, parseCopyGripName, type PackageProblem, type PartCredit, type PartPackage } from './partPackage'
+import { PACKAGE_FORMAT, parseCopyGripName, type ConveyorDecl, type PackageProblem, type PartCredit, type PartPackage } from './partPackage'
 
 /** Structural validation of an untrusted, imported package. Returns [] when OK. */
 export function validatePartPackage(pkg: unknown): PackageProblem[] {
@@ -714,7 +714,12 @@ function validateAssets(assets: unknown, problems: PackageProblem[]): Set<string
   return ids
 }
 
-const CONVEYOR_BEDS: readonly string[] = ['straight', 'spur', 'path', 'arc', 'turntable']
+// Keyed by the declared kind rather than listed, so a new bed cannot reach a part author before its rule below
+// does: adding one to `ConveyorDecl['bed']` fails the typecheck here until it is named.
+const CONVEYOR_BED_RULE: Record<NonNullable<ConveyorDecl['bed']>, true> = {
+  straight: true, spur: true, path: true, arc: true, sweep: true, turntable: true,
+}
+const CONVEYOR_BEDS: readonly string[] = Object.keys(CONVEYOR_BED_RULE)
 
 /** A conveyor declaration's rules ({@link ConveyorDecl}): each bed has the declaration that gives its geometry. */
 function validateConveyor(p: Record<string, unknown> | undefined, problems: PackageProblem[]): void {

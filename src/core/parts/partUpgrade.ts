@@ -157,6 +157,7 @@ function inferConveyorV3(pkg: Record<string, unknown>): ConveyorDecl | undefined
   let bed: ConveyorDecl['bed']
   if (handles.some((h) => h.kind === 'path')) bed = 'path'
   else if (conveys && handles.some((h) => h.kind === 'arc')) bed = 'arc'
+  else if (conveys && handles.some((h) => h.kind === 'sweep')) bed = 'sweep'
   else if (conveys && faceX && faceZ) bed = faceX.angleFrontParam !== undefined || faceX.angleBackParam !== undefined ? 'spur' : 'straight'
   else if (geo.kind === 'rig' && Array.isArray(geo.joints)) {
     const joint = (geo.joints as { type?: unknown; link?: unknown }[]).find((j) => j && j.type === 'revolute')

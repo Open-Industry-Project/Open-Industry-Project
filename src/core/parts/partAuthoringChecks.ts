@@ -9,7 +9,17 @@
 // document loads, and a typo'd reference is not worth deleting someone's placed part over. The author gets it
 // where they can fix it (the same split as validateSnapParamRefs).
 
-import type { Finish, ParamSchema, ParamSpec } from './partApi'
+import type { Finish, ParamHandle, ParamSchema, ParamSpec } from './partApi'
+
+/** The param type each handle kind drags. Keyed by kind, so a new one fails the typecheck until it says which. */
+const HANDLE_PARAM_TYPE: Record<ParamHandle['kind'], 'number' | 'numberList'> = {
+  face: 'number',
+  arc: 'number',
+  rigSize: 'number',
+  path: 'numberList',
+  flexPath: 'numberList',
+  sweep: 'numberList',
+}
 import { blankNonCode } from '../determinism'
 import { editDistance } from '../editDistance'
 import { rigLampNames } from './partPackage'
@@ -147,7 +157,7 @@ export function checkParamSpecs(params: ParamSchema): AuthoringProblem[] {
     if (s.rest !== undefined && s.type !== 'number') add(key, '.rest', `rest: '${String(s.rest)}' fills a number param only`)
     const h = s.handle as Record<string, unknown> | undefined
     if (h) {
-      const need = h.kind === 'path' || h.kind === 'flexPath' ? 'numberList' : 'number'
+      const need = HANDLE_PARAM_TYPE[h.kind as ParamHandle['kind']] ?? 'number'
       if (s.type !== need) add(key, '.handle', `a '${String(h.kind)}' handle drags a '${need}' param, not a '${s.type}' one`)
       for (const f of ['angleFrontParam', 'angleBackParam', 'bayParam', 'widthParam', 'heightParam', 'innerRadiusParam', 'lengthParam']) if (h[f] !== undefined) ref(`.handle.${f}`, h[f], 'number')
       for (const f of ['bayGateParam', 'leftGuardParam', 'rightGuardParam', 'innerGuardParam', 'outerGuardParam', 'infeedBrakeParam', 'dischargeBrakeParam']) if (h[f] !== undefined) ref(`.handle.${f}`, h[f], 'boolean')

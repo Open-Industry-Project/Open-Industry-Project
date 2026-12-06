@@ -394,3 +394,51 @@ describe('geometry(): a spinning instanced bank', () => {
     expect(messages(grained, bank("material: 'arm'"))).toEqual([])
   })
 })
+
+// A swept deck (conveyor.bed 'sweep') is declared in two places a validator keeps its own table of: the bed kind
+// (core/parts/partValidate CONVEYOR_BED_RULE) and the param type its handle drags (core/parts/partAuthoringChecks
+// HANDLE_PARAM_TYPE). Both shipped without the bed in them, so the engine carried cargo up a helix while every
+// manifest that asked for one was refused here. Only a part going through this door catches that: an e2e gate
+// that builds its package in the page runs neither table.
+describe('a swept deck is declarable (docs/part-authoring-guide.md "A deck that turns and climbs")', () => {
+  const spiral: PackageManifest = {
+    id: 'acme.spiral',
+    name: 'Spiral',
+    conveyor: { bed: 'sweep', surface: 'belt', speedParam: 'speed' },
+    geometry: { kind: 'drawn', conveys: true, bounds: { length: 2.3, width: 2.3, top: 3 } },
+  }
+  const body = (handle: string): string => `definePart({
+  params: {
+    rows: { type: 'numberList', arity: 4, default: [[1080, 0.8, 3, 0]]${handle} },
+    width: { type: 'number', default: 0.7 },
+    speed: { type: 'number', default: 0.6 },
+  },
+  geometry(g, p) {
+    return [{ desc: g.sweep([[-0.1, -0.35], [-0.1, 0.35], [0, 0.35], [0, -0.35]], g.sweptPath(p.rows), { caps: true }), finish: 'belt' }]
+  },
+  step(ctx) { ctx.setSurfaceSpeed(ctx.params.speed) },
+})`
+  const SWEEP_HANDLE = `, handle: { kind: 'sweep', widthParam: 'width' }`
+
+  it('a three-turn spiral passes every check an author meets', () => {
+    const res = validatePart(spiral, body(SWEEP_HANDLE))
+    expect(res.diagnostics).toEqual([])
+    expect(res.ok).toBe(true)
+    expect(res.package?.conveyor?.bed).toBe('sweep')
+  })
+
+  it('and the bed still refuses a rows param with no `sweep` handle on it', () => {
+    const res = validatePart(spiral, body(''))
+    expect(res.ok).toBe(false)
+    expect(res.diagnostics.map((d) => d.message).join('\n')).toMatch(/'sweep' bed is shaped by a `sweep` handle/)
+  })
+
+  it('and the handle still refuses a param that is not the rows table', () => {
+    const onNumber = body(SWEEP_HANDLE).replace(
+      `speed: { type: 'number', default: 0.6 }`,
+      `speed: { type: 'number', default: 0.6, handle: { kind: 'sweep' } }`,
+    )
+    expect(validatePart(spiral, onNumber).diagnostics.map((d) => d.message).join('\n'))
+      .toMatch(/a 'sweep' handle drags a 'numberList' param, not a 'number' one/)
+  })
+})
