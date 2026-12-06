@@ -43,9 +43,10 @@ const WARM = Number(env.BENCH_WARM ?? 10)
 const REPS = Number(env.BENCH_REPS ?? 3)
 const HZ = env.BENCH_HZ ? Number(env.BENCH_HZ) : null
 const SCAN_MS = env.BENCH_SCAN_MS ? Number(env.BENCH_SCAN_MS) : null
-// The Jolt build. `wasm` (SIMD, single thread) is what the sim worker loads (sim/worker.ts), so it is the default:
-// the bare package entry is the compat build, without SIMD, which measured ~1.3x slower - a bench on it reported a
-// physics cost the app does not pay. `mt` is the threaded build the worker loads under ?joltthreads.
+// The Jolt build. `wasm` (SIMD, single thread) is the default: it is what the sim worker loads on a machine below
+// the core count of sim/joltThreads.ts, and its timings do not move with how many cores are free. `mt` is the
+// threaded build the worker loads everywhere else. The bare package entry is the compat build, without SIMD, which
+// measured ~1.3x slower - a bench on it reported a physics cost the app does not pay.
 const JOLT = env.BENCH_JOLT ?? 'wasm'
 if (!['wasm', 'compat', 'mt'].includes(JOLT)) throw new Error(`BENCH_JOLT: no build '${JOLT}' (wasm | compat | mt)`)
 const loadJolt = async (): ReturnType<typeof initJolt> =>

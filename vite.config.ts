@@ -40,7 +40,7 @@ const UNLOCKED_SPECS: string[] = readdirSync(entry('./src'), { recursive: true, 
   })
   .map((f) => `src/${f.split('\\').join('/')}`)
 
-// Threaded Jolt (?joltthreads, sim/worker.ts) needs SharedArrayBuffer, which browsers only
+// Threaded Jolt (sim/joltThreads.ts) needs SharedArrayBuffer, which browsers only
 // expose in a cross-origin isolated context: these two headers on the document + every
 // same-origin subresource. Everything we serve is same-origin (models/textures/fonts local,
 // collab is a WebSocket, which COEP exempts), so isolation breaks nothing in dev.
@@ -321,8 +321,7 @@ export default defineConfig({
     }),
   ],
   // jolt: discovered late inside the worker graph otherwise, forcing a dev full-reload.
-  // Both worker variants are listed (the /wasm-multithread one sits behind the dynamic
-  // ?joltthreads import in sim/worker.ts). iwer/devui: behind the dynamic ?xremu import;
+  // Both worker variants are listed (sim/worker.ts imports one of them dynamically). iwer/devui: behind the dynamic ?xremu import;
   // pre-bundle so first use doesn't trigger a mid-boot "optimized dependencies changed"
   // reload that races the app mount. occt-import-js: the STEP importer's worker (editor/stepImport.worker.ts),
   // first reached when someone imports a CAD file - a reload then would throw away the import.

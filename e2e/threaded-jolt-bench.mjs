@@ -1,6 +1,7 @@
 // Threaded-Jolt bench: body-count ceiling, single-thread vs multithread WASM.
 // Window-diffs the worker's cumulative step-cost counters (SimClient.stepStats) at each N.
-// The threaded modes open /app/?joltthreads, which needs the COOP/COEP headers vite sends.
+// The threaded modes open /app/?joltthreads, which needs the COOP/COEP headers vite sends, and the single ones
+// /app/?joltthreads=0: unasked, the worker picks the build by core count (src/sim/joltThreads.ts).
 // The script fails if the page isn't crossOriginIsolated (a stale dev server).
 //
 // Modes (forked jolt-physics build, native C++ ConveyorContactListener by default):
@@ -21,10 +22,10 @@ const argv = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith
   return [k, v ?? true]
 }))
 const MODE_DEFS = {
-  single: { query: '', scene: 'conveyor' },
-  'single-js': { query: '?jsconveyor', scene: 'conveyor' },
+  single: { query: '?joltthreads=0', scene: 'conveyor' },
+  'single-js': { query: '?joltthreads=0&jsconveyor', scene: 'conveyor' },
   threads: { query: '?joltthreads', scene: 'conveyor' },
-  'single-raw': { query: '?joltraw', scene: 'floor' },
+  'single-raw': { query: '?joltthreads=0&joltraw', scene: 'floor' },
   'threads-raw': { query: '?joltthreads&joltraw', scene: 'floor' },
 }
 const MODES = String(argv.modes ?? 'single-js,single,threads').split(',')

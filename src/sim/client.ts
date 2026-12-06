@@ -11,6 +11,7 @@ import type { WiredBindings } from '../plc/link/plcLink'
 import type { PlcRun } from './plcGroup'
 import type { TagValue } from '../plc/types'
 import type { PlcFrameState } from './plcHost'
+import { joltThreadsToken } from './joltThreads'
 import { scenePatch } from './scenePatch'
 import type { MainToWorker, StepStats, WorkerToMain } from './protocol'
 import { SimClockRate } from './simClockRate'
@@ -58,7 +59,7 @@ export class SimClient {
   forces: Readonly<Record<string, number | boolean>> = {}
 
   /** which Jolt build the worker initialized (set on its ready message); null until then.
-   *  'wasm-multithread' only under ?joltthreads in a cross-origin isolated context. */
+   *  'wasm-multithread' in a cross-origin isolated context on a machine with enough cores (joltThreads.ts). */
   joltInfo: {
     variant: 'wasm' | 'wasm-multithread'
     crossOriginIsolated: boolean
@@ -113,7 +114,8 @@ export class SimClient {
   /** create + wire the worker on first use; idempotent */
   private ensureWorker(): Worker {
     if (this.worker) return this.worker
-    // ?joltthreads opts the worker into the multithreaded Jolt build; ?joltraw is the bench-only
+    // ?joltthreads asks for the multithreaded Jolt build and ?joltthreads=0 for the single-thread one, where the
+    // worker would otherwise choose by core count (joltThreads.ts); ?joltraw is the bench-only
     // "raw solver" mode (no contact listener, no sleeping - see SimWorld); ?jsconveyor forces the
     // per-contact JS listener over the forked build's native one (rollback hatch). The flags ride
     // the Worker `name` because a worker's own location is the script URL - it can't see the page query.
@@ -127,7 +129,7 @@ export class SimClient {
     // ?plcengine=walker runs the program on the walker, the typed engine's reference (plc/interpreter.ts), to tell a
     // fault of a device's WebAssembly engine from one of the program
     const walker = params?.get('plcengine') === 'walker' ? '-walker' : ''
-    const name = `jolt${params?.has('joltthreads') ? '-threads' : ''}${params?.has('joltraw') ? '-raw' : ''}${params?.has('jsconveyor') ? '-jsconv' : ''}${params?.has('perfparts') ? '-perfparts' : ''}${plcThread}${walker}`
+    const name = `jolt${joltThreadsToken(params)}${params?.has('joltraw') ? '-raw' : ''}${params?.has('jsconveyor') ? '-jsconv' : ''}${params?.has('perfparts') ? '-perfparts' : ''}${plcThread}${walker}`
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name })
     if (typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated === true) {
       this.beacon = new SharedArrayBuffer(PART_CALL_BEACON_BYTES)

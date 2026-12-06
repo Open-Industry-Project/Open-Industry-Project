@@ -159,7 +159,7 @@ export type StepStats = {
 export type WorkerToMain =
   | {
       type: 'ready'
-      /** which Jolt build initialized: 'wasm' (single-thread) or 'wasm-multithread' (?joltthreads + isolation) */
+      /** which Jolt build initialized: 'wasm' (single-thread) or 'wasm-multithread' (isolation and enough cores, joltThreads.ts) */
       joltVariant: 'wasm' | 'wasm-multithread'
       crossOriginIsolated: boolean
       hardwareConcurrency: number

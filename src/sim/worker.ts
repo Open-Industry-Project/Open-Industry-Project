@@ -11,6 +11,7 @@ import type { SceneJSON } from '../core/types'
 import { StError } from '../plc'
 import { setScanEngine } from '../plc/interpreter'
 import { catchUpSteps } from './catchUp'
+import { joltThreadsMode, joltThreadsWanted } from './joltThreads'
 import { WATCH_HZ } from './plcHost'
 import { PlcGroup, samePrograms, type PlcRun } from './plcGroup'
 import type { PlcFrameSent, PlcFrameWire } from './plcHost'
@@ -202,17 +203,16 @@ function plcFaultMsg(err: unknown): WorkerToMain {
     : { type: 'plcFault', message: String(err instanceof Error ? err.message : err) }
 }
 
-// Which Jolt build to load. Default: '/wasm' = SIMD-enabled build with a separate .wasm file
-// (vs the bare 'jolt-physics' = 'wasm-compat', which is SIMD-off and base64-embedded; SIMD
-// ships in every target browser, Safari since 16.4). Opt-in via ?joltthreads (passed
-// as the Worker's `name` by SimClient; a worker's own location.search is the script URL, not
-// the page): '/wasm-multithread' = SIMD + pthreads, Jolt's job system fanned out over real
-// threads. pthreads need SharedArrayBuffer, which only exists in a cross-origin isolated
-// context (COOP/COEP), so a non-isolated context falls back to the single-thread build rather
-// than failing init.
-// name tokens (set by SimClient): 'jolt[-threads][-raw][-jsconv][-perfparts]'
-const threadsRequested = self.name.includes('-threads')
-const threaded = threadsRequested && globalThis.crossOriginIsolated === true
+// Which Jolt build to load. '/wasm-multithread' = SIMD + pthreads, Jolt's job system fanned out over real
+// threads: on a line of 4,100 moving boxes it cut the physics step from 44 ms to 10.5 ms. It is loaded on a
+// machine with enough cores (joltThreads.ts). pthreads need SharedArrayBuffer, which only exists in a cross-origin
+// isolated context (COOP/COEP), so a non-isolated context loads the single-thread build rather than failing init.
+// '/wasm' = the single-thread SIMD build with a separate .wasm file (vs the bare 'jolt-physics' = 'wasm-compat',
+// which is SIMD-off and base64-embedded; SIMD ships in every target browser, Safari since 16.4).
+// ?joltthreads asks for the threaded build whatever the core count, ?joltthreads=0 for the single-thread one
+// (passed as the Worker's `name` by SimClient; a worker's own location.search is the script URL, not the page).
+// name tokens (set by SimClient): 'jolt[-threads|-nothreads][-raw][-jsconv][-perfparts]'
+const threadsMode = joltThreadsMode(self.name)
 // ?joltraw - bench-only raw-solver mode: SimWorld skips the contact listener (which the
 // multithreaded build cannot run in JS form at all: Jolt fires contact callbacks on its pthread
 // job threads, and each pthread is an isolated JS realm where the listener object doesn't exist)
@@ -221,6 +221,9 @@ const benchRaw = self.name.includes('-raw')
 // ?jsconveyor - force the per-contact JS listener even when the forked build's native
 // ConveyorContactListener is available (rollback hatch / A-B lever; see SimWorld ctor)
 const forceJsListener = self.name.includes('-jsconv')
+// the JS listener rules out the threaded build: Jolt calls a contact listener on its job threads, and each is a
+// JS realm of its own where the listener object does not exist
+const threaded = !forceJsListener && joltThreadsWanted(threadsMode, navigator.hardwareConcurrency ?? 0, globalThis.crossOriginIsolated === true)
 // ?perfparts - opt into the O(parts) profiling timers (per-part script/rig cost + the beams/zones
 // sub-phases). Off by default: a worker performance.now() is ~350 ns and these fire per part per step,
 // so with them on ~1.4 us of every part's reported script cost is the measurement itself.
@@ -237,8 +240,12 @@ const spawnPlcThread = (): PlcThreadWorker => new Worker(new URL('./plcThread.wo
 function getJolt(): Promise<JoltModule> {
   if (!joltPromise) {
     joltPromise = (async () => {
-      if (threadsRequested && !threaded)
-        console.warn('[sim] ?joltthreads requested but this context is not cross-origin isolated (missing COOP/COEP headers?) - using the single-thread Jolt build')
+      if (threadsMode === 'on' && !threaded)
+        console.warn(
+          forceJsListener
+            ? '[sim] ?joltthreads requested with ?jsconveyor, whose listener cannot run on threads - using the single-thread Jolt build'
+            : '[sim] ?joltthreads requested but this context is not cross-origin isolated (missing COOP/COEP headers?) - using the single-thread Jolt build',
+        )
       const initJolt = threaded
         ? (await import('jolt-physics/wasm-multithread')).default
         : (await import('jolt-physics/wasm')).default
