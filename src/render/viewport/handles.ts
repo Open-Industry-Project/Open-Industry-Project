@@ -12,6 +12,8 @@ import {
 } from 'three'
 import type { PerspectiveCamera, Ray, Raycaster } from 'three'
 import { beltPathFromParams, beltSegmentFrames, defaultBeltSegments, sampleBeltPathExt } from '../../core/conveyor/beltPath'
+import { sweepGizmoOf, sweepHandleLocal, sweepHandleValue, sweepHandlesOf } from '../../core/conveyor/sweepGizmo'
+import type { SweepGizmo, SweepResizeHandle } from '../../core/conveyor/sweepGizmo'
 import { guardArcRange, openingAt, openingsOnSide, rowsToOpeningSpecs } from '../../core/guards/guardOpeningEdit'
 import type { GuardWall } from '../../core/guards/guardOpeningEdit'
 import { OVERLAY_LAYER } from '../env'
@@ -43,6 +45,8 @@ import { rayLineParam } from './gizmo'
 const HANDLE_COLOR = 0xff8000 // handle color (1, 0.5, 0)
 const HANDLE_COLOR_HOVER = 0xffcc00 // handle hover color (1, 0.8, 0)
 const HANDLE_SIZE = 0.09
+/** the line a swept row's rise dot drags along */
+const SWEEP_UP = new Vector3(0, 1, 0)
 const HANDLE_PX = 13
 const proxyGeo = new BoxGeometry(HANDLE_SIZE * 2.4, HANDLE_SIZE * 2.4, HANDLE_SIZE * 2.4)
 /** guard-wall polyline spacing along a belt (m): a bend's chord then stays within a few mm of the guard */
@@ -115,6 +119,7 @@ function sameHandle(a: ResizeHandle, b: ResizeHandle): boolean {
   if ('curve' in a || 'curve' in b) return 'curve' in a && 'curve' in b && a.curve === b.curve
   if ('flexPoint' in a || 'flexPoint' in b) return 'flexPoint' in a && 'flexPoint' in b && a.flexPoint === b.flexPoint
   if ('belt' in a || 'belt' in b) return 'belt' in a && 'belt' in b && a.belt === b.belt
+  if ('sweep' in a || 'sweep' in b) return 'sweep' in a && 'sweep' in b && a.sweep === b.sweep && a.row === b.row
   return 'axis' in a && 'axis' in b && a.axis === b.axis && a.sign === b.sign
 }
 
@@ -192,6 +197,8 @@ export class ResizeHandles {
   // belt tail + per-segment dots: count varies with the segment chain, so pooled
   // and (re)assigned in setPart rather than fixed like `cubes`.
   private readonly beltCubes: { handle: ResizeHandle | null; group: Group; sprite: Sprite; proxy: Mesh; dir: Vector3 | null; endOn: boolean }[] = []
+  // a swept deck's dots: one width dot plus an extent and a rise dot per row, so the count follows the rows
+  private readonly sweepCubes: { handle: ResizeHandle | null; group: Group; sprite: Sprite; proxy: Mesh; dir: Vector3 | null; endOn: boolean }[] = []
   // side-guard opening edge dots (guard-openings mode): two per opening per wall, so the count varies.
   private readonly openingCubes: { handle: GuardOpeningHandle | null; group: Group; sprite: Sprite; proxy: Mesh }[] =
     []
@@ -218,6 +225,7 @@ export class ResizeHandles {
   private drag:
     | { kind: 'line'; origin: Vector3; dir: Vector3; offset: number }
     | { kind: 'curve'; param: 'angle' | 'width'; offset: number }
+    | { kind: 'sweep'; handle: SweepResizeHandle; offset: number }
     | { kind: 'opening'; guard: GuardWall }
     | { kind: 'flex'; dx: number; dz: number }
     | null = null
@@ -263,6 +271,58 @@ export class ResizeHandles {
       // the overlay projection cache needs a camera-independent visit set).
       group.traverse((o) => { o.layers.enable(OVERLAY_LAYER); o.frustumCulled = false })
       this.beltCubes.push({ handle: null, group, sprite, proxy, dir: null, endOn: false })
+    }
+  }
+
+  private ensureSweepCubes(n: number): void {
+    while (this.sweepCubes.length < n) {
+      const group = new Group()
+      const sprite = new Sprite(this.material)
+      sprite.scale.setScalar(HANDLE_SIZE)
+      sprite.renderOrder = 990
+      const proxy = new Mesh(proxyGeo, this.proxyMaterial)
+      group.add(sprite, proxy)
+      group.visible = false
+      this.root.add(group)
+      // lazily built, so opt in to the overlay pass here (see ensureBeltCubes)
+      group.traverse((o) => { o.layers.enable(OVERLAY_LAYER); o.frustumCulled = false })
+      this.sweepCubes.push({ handle: null, group, sprite, proxy, dir: null, endOn: false })
+    }
+  }
+
+  private hideSweepCubes(): void {
+    for (const cube of this.sweepCubes) {
+      cube.group.visible = false
+      cube.handle = null
+    }
+  }
+
+  /**
+   * Lay out a swept deck's dots (core/conveyor/sweepGizmo.ts): the width dot on the outer edge halfway along,
+   * and per row an extent dot on the centreline at its end and a rise dot standing outside the deck there. A
+   * swept deck owns its whole shape, so the box handles are hidden for it (setPart).
+   *
+   * The rise dot drags a vertical line, so it caches one; the other two read the deck plane in dragExtent and
+   * need none.
+   */
+  private setSweepHandles(part: PartInstance, gizmo: SweepGizmo): void {
+    const handles = sweepHandlesOf(gizmo)
+    this.ensureSweepCubes(handles.length)
+    for (let k = 0; k < this.sweepCubes.length; k++) {
+      const cube = this.sweepCubes[k]!
+      const handle = handles[k]
+      const l = handle ? sweepHandleLocal(gizmo, handle) : null
+      if (!handle || !l) {
+        cube.group.visible = false
+        cube.handle = null
+        continue
+      }
+      const w = toWorldXZ(part, l.x, l.z)
+      cube.group.position.set(w.x, part.position[1] + l.y, w.z)
+      cube.group.visible = true
+      cube.handle = handle
+      cube.proxy.userData.handle = handle
+      cube.dir = handle.sweep === 'rise' ? new Vector3(0, 1, 0) : null
     }
   }
 
@@ -518,6 +578,7 @@ export class ResizeHandles {
         cube.group.visible = false
         cube.handle = null
       }
+      this.hideSweepCubes()
       this.root.visible = true
       return
     }
@@ -528,6 +589,8 @@ export class ResizeHandles {
     const curved = gizmo !== null
     // a flex conveyor gets a dot on each path control point, and none of the box handles
     const flex = flexPathOf(part)
+    // a swept deck owns its whole shape through its rows, so it gets its own dots and none of the box ones
+    const sweep = sweepGizmoOf(part)
     // belts own their length via the tail/segment dots, so suppress the box X handles
     // and keep only the Z (width) faces; the belt dots come from setBeltHandles below.
     // belt-like = the built-in belt or an SDK part declaring a `path` handle (docs/part-gizmos.md).
@@ -564,7 +627,7 @@ export class ResizeHandles {
         group.position.set(w.x, part.position[1], w.z)
         continue
       }
-      const enabled = curved || flex
+      const enabled = curved || flex || sweep
         ? false
         : belt
           ? handle.axis === 'z' && !!resize.z
@@ -601,13 +664,17 @@ export class ResizeHandles {
         cube.handle = null
       }
     }
+    if (sweep) {
+      this.setSweepHandles(part, sweep)
+      any = true
+    } else this.hideSweepCubes()
     this.root.visible = any
   }
 
   pick(raycaster: Raycaster): ResizeHandle | null {
     if (!this.root.visible) return null
     this.root.updateMatrixWorld(true)
-    const proxies = [...this.cubes.filter((c) => !c.endOn), ...this.beltCubes.filter((c) => !c.endOn), ...this.openingCubes]
+    const proxies = [...this.cubes.filter((c) => !c.endOn), ...this.beltCubes.filter((c) => !c.endOn), ...this.sweepCubes.filter((c) => !c.endOn), ...this.openingCubes]
       .filter((c) => c.group.visible)
       .map((c) => c.proxy)
     const hits = raycaster.intersectObjects(proxies, false)
@@ -626,7 +693,7 @@ export class ResizeHandles {
       const hot = handle !== null && sameHandle(h, handle)
       sprite.material = hot ? this.hoverMaterial : this.material
     }
-    for (const { handle: h, sprite } of this.beltCubes) {
+    for (const { handle: h, sprite } of [...this.beltCubes, ...this.sweepCubes]) {
       const hot = handle !== null && h !== null && sameHandle(h, handle)
       sprite.material = hot ? this.hoverMaterial : this.material
     }
@@ -657,12 +724,34 @@ export class ResizeHandles {
       this.drag = { kind: 'opening', guard: handle.guard }
       return
     }
-    const dot = [...this.cubes, ...this.beltCubes].find((c) => c.handle !== null && c.group.visible && sameHandle(c.handle, handle))?.group.position
+    const dot = [...this.cubes, ...this.beltCubes, ...this.sweepCubes].find((c) => c.handle !== null && c.group.visible && sameHandle(c.handle, handle))?.group.position
     if ('flexPoint' in handle) {
       // a flex path dot reads a whole deck-plane point (dragPoint), not an extent
       this.drag = { kind: 'flex', dx: 0, dz: 0 }
       const at = ray && dot ? this.dragPoint(ray) : null
       if (at && dot) this.drag = { kind: 'flex', dx: dot.x - at.x, dz: dot.z - at.z }
+      return
+    }
+    if ('sweep' in handle) {
+      // A rise dot drags the vertical line through its own row's start height, so the extent it reads back IS
+      // that row's rise. The extent and width dots read the row's own deck plane in dragExtent instead.
+      if (handle.sweep === 'rise') {
+        const gizmo = sweepGizmoOf(part)
+        const f = gizmo?.frames[handle.row]
+        if (!gizmo || !f || !dot) return
+        const origin = new Vector3(dot.x, part.position[1] + f.start.y, dot.z)
+        const at = ray ? rayLineParam(origin, SWEEP_UP, ray) : null
+        this.drag = { kind: 'line', origin, dir: SWEEP_UP.clone(), offset: at === null ? 0 : f.row.rise - at }
+        return
+      }
+      this.drag = { kind: 'sweep', handle, offset: 0 }
+      const gizmo = sweepGizmoOf(part)
+      const at = ray && gizmo ? this.sweepDragValue(ray, handle) : null
+      if (at !== null && gizmo) {
+        const l = sweepHandleLocal(gizmo, handle)
+        const here = l ? sweepHandleValue(gizmo, handle, l.x, l.z) : null
+        if (here !== null) this.drag.offset = here - at
+      }
       return
     }
     if ('curve' in handle) {
@@ -755,6 +844,10 @@ export class ResizeHandles {
       return at === null ? null : at + this.drag.offset
     }
     if (this.drag.kind === 'flex') return null
+    if (this.drag.kind === 'sweep') {
+      const value = this.sweepDragValue(ray, this.drag.handle)
+      return value === null ? null : value + this.drag.offset
+    }
     const value = this.curveDragValue(ray, this.drag.param)
     return value === null ? null : value + this.drag.offset
   }
@@ -768,6 +861,26 @@ export class ResizeHandles {
     if (t < 0) return null
     const off = this.drag.kind === 'flex' ? this.drag : { dx: 0, dz: 0 }
     return { x: ray.origin.x + ray.direction.x * t + off.dx, z: ray.origin.z + ray.direction.z * t + off.dz }
+  }
+
+  /**
+   * Intersect the pointer ray with the dragged row's own deck plane and read its param in local space. A swept
+   * deck climbs, so each row's plane is at its own height rather than the part origin's: dragging the third turn
+   * of a spiral reads the angle on the plane that turn is actually on.
+   */
+  private sweepDragValue(ray: Ray, handle: SweepResizeHandle): number | null {
+    const part = this.part
+    if (!part) return null
+    const gizmo = sweepGizmoOf(part)
+    if (!gizmo) return null
+    const l = sweepHandleLocal(gizmo, handle)
+    if (!l) return null
+    const planeY = part.position[1] + l.y
+    if (Math.abs(ray.direction.y) < 1e-6) return null
+    const t = (planeY - ray.origin.y) / ray.direction.y
+    if (t < 0) return null
+    const local = toLocalXZ(part, ray.origin.x + ray.direction.x * t, ray.origin.z + ray.direction.z * t)
+    return sweepHandleValue(gizmo, handle, local.x, local.z)
   }
 
   /** intersect the pointer ray with the deck plane and read the dragged arc param in local space */
@@ -795,7 +908,7 @@ export class ResizeHandles {
   updateScale(camera: PerspectiveCamera, viewportHeight: number): void {
     if (!this.root.visible) return
     const k = HANDLE_PX / HANDLE_SIZE
-    for (const { group } of [...this.cubes, ...this.beltCubes, ...this.openingCubes, this.ghost]) {
+    for (const { group } of [...this.cubes, ...this.beltCubes, ...this.sweepCubes, ...this.openingCubes, this.ghost]) {
       if (!group.visible) continue
       const d = camera.position.distanceTo(group.position)
       group.scale.setScalar(Math.max(worldPerPixel(camera, d, viewportHeight) * k, 1e-4))
@@ -804,7 +917,7 @@ export class ResizeHandles {
     if (this.drag) return
     const ortho = (camera as PerspectiveCamera & { orthographic?: boolean }).orthographic === true
     if (ortho) camera.getWorldDirection(_sight)
-    for (const cube of [...this.cubes, ...this.beltCubes]) {
+    for (const cube of [...this.cubes, ...this.beltCubes, ...this.sweepCubes]) {
       if (!cube.group.visible) continue
       if (!ortho) _sight.subVectors(cube.group.position, camera.position).normalize()
       cube.endOn = cube.dir !== null && Math.abs(cube.dir.dot(_sight)) > LINE_END_ON

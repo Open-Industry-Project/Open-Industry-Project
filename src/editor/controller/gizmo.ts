@@ -3,6 +3,7 @@
 // and shares the drag module's helpers, so every function takes the owning controller (`ec`).
 
 import { isCargoPart } from '../../core/frame'
+import { sweepGizmoOf } from '../../core/conveyor/sweepGizmo'
 import { curvedGizmoOf, flexPathOf, effectiveResize, isConveyorLike, partFootprint, toWorldXZ } from '../../core/parts/partGeometry'
 import type { PartInstance } from '../../core/types'
 import { junctionOpeningRows } from '../../core/junctionOpeningRows'
@@ -28,11 +29,11 @@ export function refreshHoverHighlight(ec: EditorController, s: EditorState, x: n
   // a pose gizmo handle beats everything below it, as it does on press (pointer.ts)
   const rigHandle = ec.singleRigGizmoId(s) ? ec.view.pickRobotHandle(x, y) : null
   ec.view.setRobotHighlight(rigHandle)
-  const flexDot = rigHandle ? null : ec.pickFlexDot(s, x, y)
-  const gizmoHandle = !rigHandle && !flexDot && ec.gizmoVisible(s) ? ec.view.pickGizmoHandle(x, y) : null
+  const shapeDot = rigHandle ? null : ec.pickShapeDot(s, x, y)
+  const gizmoHandle = !rigHandle && !shapeDot && ec.gizmoVisible(s) ? ec.view.pickGizmoHandle(x, y) : null
   ec.view.setGizmoHighlight(gizmoHandle)
-  // gizmo wins when both are under the cursor, matching begin-drag precedence (a flex path dot excepted)
-  const dot = flexDot ?? (!rigHandle && !gizmoHandle && s.selectedIds.length === 1 ? ec.view.pickResizeHandle(x, y) : null)
+  // gizmo wins when both are under the cursor, matching begin-drag precedence (a bed-shape dot excepted)
+  const dot = shapeDot ?? (!rigHandle && !gizmoHandle && s.selectedIds.length === 1 ? ec.view.pickResizeHandle(x, y) : null)
   ec.view.setResizeHighlight(dot)
   // guard-openings mode: off a dot, the point on a guard under the pointer shows where a press would act
   const target = s.sideGuardMode && !dot ? guardOpeningsTarget(s) : null
@@ -40,16 +41,18 @@ export function refreshHoverHighlight(ec: EditorController, s: EditorState, x: n
 }
 
 /**
- * A flex conveyor's path dot (its infeed or a control point) under the pointer, or null. These are the resize
- * handles that take precedence over the transform gizmo. The infeed is the part origin, where the gizmo pivots, so
- * under a gizmo-first rule it could never be grabbed. The control points sit along the bed's own +X, where the
- * gizmo's X arrow lies, so from any distance where the arrow reaches them the arrow would take the press and move
- * the part instead of the point. The dots are small, so the gizmo's arrows and planes stay reachable around them.
+ * A dot that shapes the bed itself (a flex conveyor's path point or a swept deck's row) under the pointer, or
+ * null. These are the resize handles that take precedence over the transform gizmo. A flex conveyor's infeed is
+ * the part origin, where the gizmo pivots, so under a gizmo-first rule it could never be grabbed; the rest of
+ * these sit along the bed's own +X from that origin, where the gizmo's X arrow lies, so from any distance where
+ * the arrow reaches them the arrow would take the press and move the part instead of reshaping it (a swept deck
+ * whose first row runs straight puts that row's extent dot right under the arrow). The dots are small, so the
+ * gizmo's arrows and planes stay reachable around them.
  */
-export function pickFlexDot(ec: EditorController, s: EditorState, x: number, y: number): ResizeHandle | null {
+export function pickShapeDot(ec: EditorController, s: EditorState, x: number, y: number): ResizeHandle | null {
   if (s.selectedIds.length !== 1) return null
   const handle = ec.view.pickResizeHandle(x, y)
-  return handle && 'flexPoint' in handle ? handle : null
+  return handle && ('flexPoint' in handle || 'sweep' in handle) ? handle : null
 }
 
 export function gizmoVisible(ec: EditorController, s: EditorState): boolean {
@@ -194,7 +197,12 @@ export function pushResizeHandles(ec: EditorController, s: EditorState): void {
     resize !== null &&
     !IS_COARSE_POINTER && // touch can't grab the face-cube handles either - see gizmoVisible
     single.locked !== true && // locked parts show no handles
-    (resize.x === true || resize.y === true || resize.z === true || curvedGizmoOf(single) !== null || flexPathOf(single) !== null) &&
+    (resize.x === true ||
+      resize.y === true ||
+      resize.z === true ||
+      curvedGizmoOf(single) !== null ||
+      flexPathOf(single) !== null ||
+      sweepGizmoOf(single) !== null) &&
     s.mode !== 'placing' &&
     s.tool !== 'ruler' &&
     s.tool !== 'list' &&

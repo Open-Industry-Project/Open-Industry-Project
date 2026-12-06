@@ -542,7 +542,7 @@ describe('the handle kinds are a closed set (docs/part-gizmos.md)', () => {
     face: 'a dot on the named face, sizing a number',
     path: 'the belt tail and its segment ends',
     arc: 'the curved conveyor sweep and width',
-    sweep: 'the swept bed; a marker, with no gizmo yet',
+    sweep: "the swept bed's per-row extent and rise dots, and its width",
     rigSize: "a dot along a rig link's own axis",
     flexPath: 'the flex conveyor, pulled by its points',
   }

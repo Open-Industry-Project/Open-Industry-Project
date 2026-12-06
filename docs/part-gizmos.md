@@ -63,12 +63,12 @@ real part needs it, the same rule that governs param types and `ctx` commands.
 | `path` | `numberList` of `[length, tilt]` | tail dot + one node per row | per-segment length (tail shifts to hold the head) | the belt's tail + segment-end dots |
 | `flexPath` | `numberList` of `[x, z]` control points + a length param | an infeed dot (the origin) + one dot per point on the deck plane | a point: that point and the bed length the new path implies (infeed holds). The infeed: the part's position and heading, every point re-expressed so the path holds in the world. A shape past the length range or hinge limit stops at the limit (core `flexPull`) | the flex conveyor, pulled into shape by its points |
 | `rigSize` | a `number` + a rig `link` and its local `axis` (`'x'` / `'z'`) | a dot on the link's axis at `value/2`, following the posed link; an `'x'` and a `'z'` handle on one link also draw the outline between them | twice the pointer's distance along that axis | the six-axis robot's EOAT tool size; rig parts only |
-| `sweep` | a `numberList` of `[extent, radius, rise, bank]` rows + a sibling `widthParam` | nothing | nothing | the swept bed, a deck that turns and climbs ([part-authoring-guide](part-authoring-guide.md#a-deck-that-turns-and-climbs-the-sweep-bed)); declaring it marks the part a swept conveyor and shapes its deck and collision facets |
+| `sweep` | a `numberList` of `[extent, radius, rise, bank]` rows + a sibling `widthParam` | per row an extent dot on the centreline at its end and a rise dot standing outside the deck there, plus one width dot on the outer edge halfway along | the row's extent in its own declared unit (degrees of turn on a curved row, metres on a straight one), the row's rise, or the deck width | the swept bed, a deck that turns and climbs ([part-authoring-guide](part-authoring-guide.md#a-deck-that-turns-and-climbs-the-sweep-bed)); declaring it marks the part a swept conveyor and shapes its deck and collision facets |
 
-**A kind may be a marker before it is a gizmo.** `sweep` is in the table because it is a handle a part declares
-and the bed reads, but the engine draws nothing for it: a swept deck is edited through its rows in the Inspector.
-A gizmo for it (a dot per row's extent, another per rise) is an engine change under the rule above, so it waits
-for a shipped part that needs one. Every kind is in this table: `partGizmos.test.ts` fails if one is missing.
+**A handle need not bind every number it shapes.** The `sweep` handle's radius column stays an Inspector field,
+as the `arc` handle's `innerRadius` does: dragging a radius swings everything downstream of the row about a centre
+the pointer is not standing on. A row's extent and rise, and the deck width, are what a pointer can follow.
+Every kind is in this table: `partGizmos.test.ts` fails if one is missing.
 
 **The belt's gizmo is a `path` handle**, not a special case. Its tail and segment dots come from
 declaring `handle: { kind: 'path', … }` on the `segments` numberList, and `face` on `width`. The

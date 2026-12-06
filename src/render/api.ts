@@ -3,6 +3,7 @@ import type { BoxFrame, CargoKindName, CargoShapeRef } from '../core/frame'
 import type { PartInstance, SceneJSON } from '../core/types'
 import type { DisplayUnits } from '../core/units'
 import type { SubPose } from '../core/rig/rigPose'
+import type { SweepResizeHandle } from '../core/conveyor/sweepGizmo'
 
 export interface RenderStats {
   drawCalls: number
@@ -161,8 +162,10 @@ export interface GizmoSnap {
  * - {@link BeltResizeHandle} - path-belt tail / per-segment length dot.
  * - {@link GuardOpeningHandle} - belt side-guard opening edge / guard-end dot (the
  *   side-guards gizmo mode), shown only while the Side Guards mode is active.
+ * - `SweepResizeHandle` (core/conveyor/sweepGizmo.ts) - a swept deck's per-row extent / rise dot and its
+ *   one width dot.
  */
-export type ResizeHandle = BoxResizeHandle | CurveResizeHandle | BeltResizeHandle | GuardOpeningHandle | FlexResizeHandle
+export type ResizeHandle = BoxResizeHandle | CurveResizeHandle | BeltResizeHandle | GuardOpeningHandle | FlexResizeHandle | SweepResizeHandle
 
 export interface BoxResizeHandle {
   axis: 'x' | 'y' | 'z'

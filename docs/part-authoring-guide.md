@@ -490,7 +490,11 @@ What the host does with the rows:
   two is held by turn two's deck, not by turn one's;
 - puts the two snap ends at the first row's tail and the last row's head, each facing along its own tangent, with
   the discharge at the height the rows gained. A spiral of whole turns therefore discharges directly over its
-  infeed.
+  infeed;
+- gives the selected deck a gizmo from the handle ([part-gizmos.md](part-gizmos.md)): per row a dot on the
+  centreline at its end for the extent and one standing beside it for the rise, plus a width dot on the outer
+  edge halfway along. The radius stays an Inspector field, since dragging one swings everything downstream of
+  the row about a centre the pointer is not on.
 
 A swept deck takes end joins only: nothing side-merges onto it.
 

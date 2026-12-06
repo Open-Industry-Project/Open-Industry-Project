@@ -508,6 +508,10 @@ const GATES = [
     why: "a swept deck's side rail is the one guard the host cuts along a centreline that turns AND climbs; the generic authored-box channel every other drawn bed falls back to would box in the whole helix as one AABB. Carries two controls (the same deck with its toggles off, and one declaring no guard params), because a chute survivable without a rail would pass on its own",
   },
   {
+    script: 'verify-sweep-gizmo.mjs',
+    why: "a swept deck's shape is a four-column table, so the gizmo is what stands between someone and a spiral. It drags each dot through the editor's own pick, which is also the only place the precedence that lets a dot near the origin win the press over the transform gizmo's X arrow can be checked",
+  },
+  {
     script: 'verify-chain-bend-scroll.mjs',
     why: "the chain transfer's bends scroll with its run at ONE link rate around the turn, and only while the lane's joint is engaged - a frozen bend beside a moving run is the 'data moved, pixels didn't' family, in miniature",
   },

@@ -1449,8 +1449,8 @@ export class EditorController {
     gizmoOps.refreshHoverHighlight(this, s, x, y)
   }
 
-  pickFlexDot(s: EditorState, x: number, y: number): ResizeHandle | null {
-    return gizmoOps.pickFlexDot(this, s, x, y)
+  pickShapeDot(s: EditorState, x: number, y: number): ResizeHandle | null {
+    return gizmoOps.pickShapeDot(this, s, x, y)
   }
 
   /** internal - for controller/ modules */

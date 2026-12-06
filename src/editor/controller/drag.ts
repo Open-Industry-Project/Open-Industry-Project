@@ -11,6 +11,7 @@ import { rotateXZ, yawAboutPivot } from '../../core/transforms'
 import { getPackage } from '../../core/parts/partRegistry'
 import { linkFieldOwnership, restQuatOf } from '../../core/rig/rigPose'
 import type { LinkFieldOwnership, RigParams } from '../../core/rig/rigPose'
+import { resizeSweepRow, sweepGizmoOf } from '../../core/conveyor/sweepGizmo'
 import { resolvePartParams } from '../../core/parts/partScript'
 import type { ParamValue } from '../../core/parts/partApi'
 import { rigInclineRad } from '../../core/parts/partGeometry'
@@ -286,6 +287,8 @@ export function beginResizeDrag(ec: EditorController, e: PointerEvent, handle: R
     if (!curvedGizmoOf(part)) return
   } else if ('belt' in handle) {
     if (!isBeltLike(part)) return // built-in belt OR a belt-like SDK part (docs/part-gizmos.md)
+  } else if ('sweep' in handle) {
+    if (!sweepGizmoOf(part)) return
   } else {
     const resize = effectiveResize(part) // package-driven for custom parts, not the static PART_DEFS flag
     if (!(handle.axis === 'x' ? resize.x : handle.axis === 'y' ? resize.y : resize.z)) return
@@ -980,6 +983,24 @@ export function moveResize(ec: EditorController, drag: Drag & { kind: 'resize' }
       ...drag.start,
       parts: drag.start.parts.map((p) =>
         p.id === drag.id ? ({ ...p, position: r.position, params: r.params } as unknown as PartInstance) : p,
+      ),
+    })
+    return
+  }
+  // a swept deck's dots: one row's turn or rise, or the deck width. The math and the table write are core's
+  // (conveyor/sweepGizmo.ts), and only params change - the origin is the infeed, so growing a row carries
+  // everything downstream of it round and up, which is what the drag asked for.
+  if ('sweep' in drag.handle) {
+    const gizmo = sweepGizmoOf(part)
+    if (!gizmo) return
+    const range = drag.handle.sweep === 'width' ? partNumberRange(part, gizmo.widthKey) : null
+    const params = resizeSweepRow(gizmo, drag.handle, range ? clamp(extent, range.min, range.max) : extent)
+    if (!params) return // a shape the bed would refuse: leave the deck as the last accepted sample left it
+    drag.moved = true
+    ec.store.setTransient({
+      ...drag.start,
+      parts: drag.start.parts.map((p) =>
+        p.id === drag.id ? ({ ...p, params: { ...p.params, ...params } } as unknown as PartInstance) : p,
       ),
     })
     return

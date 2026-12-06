@@ -192,7 +192,7 @@ async function main() {
     check('the infeed held (the part did not move)', bent.position.every((v, i) => Math.abs(v - [0, H, 0][i]) < 1e-9), JSON.stringify(bent.position))
 
     // the first control point the other way (+z): an S. Still from the wide camera, where this dot sits right on the
-    // move gizmo's X arrow: the path dot must win the press (controller pickFlexDot), not the gizmo
+    // move gizmo's X arrow: the path dot must win the press (controller pickShapeDot), not the gizmo
     const MID_TO = [3, H, 1.2]
     const onArrow = await page.evaluate(() => {
       const { view } = window.__oip

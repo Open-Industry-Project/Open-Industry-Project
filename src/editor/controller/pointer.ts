@@ -155,9 +155,9 @@ export function onPointerDown(pp: PointerPress, ec: EditorController, e: Pointer
     }
   }
 
-  const flexDot = ec.pickFlexDot(s, e.clientX, e.clientY)
-  if (flexDot) {
-    dragOps.beginResizeDrag(ec, e, flexDot, s)
+  const shapeDot = ec.pickShapeDot(s, e.clientX, e.clientY)
+  if (shapeDot) {
+    dragOps.beginResizeDrag(ec, e, shapeDot, s)
     return
   }
   if (ec.gizmoVisible(s)) {
