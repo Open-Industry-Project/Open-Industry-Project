@@ -16,7 +16,7 @@ import { createPortal } from 'react-dom'
 import { asCopyOfBuiltIn } from '../../core/builtInVersion'
 import { CARGO_CAP_FORK_POCKETS, CARGO_CAP_HEAVY, CARGO_CAP_LOAD_BASE, cargoCapsOf } from '../../core/frame'
 import { partChanges } from '../../core/parts/partChanges'
-import { libraryCredit, libraryStatus, libraryUrl, offeredVersion } from '../../core/parts/partLibrary'
+import { libraryCredit, libraryStatus, libraryUrl, offeredVersion, publisherName, publisherUrl } from '../../core/parts/partLibrary'
 import type { LibraryPart, LibraryVersion } from '../../core/parts/partLibrary'
 import type { SourceStatus } from '../../core/parts/partOrigin'
 import { isCargoPackage } from '../../core/parts/partPackage'
@@ -243,7 +243,7 @@ export function GetPartsWindow({ store, state, onClose, onPublish }: Props): Rea
   )
 
   // who made it, kept with the project's copy (core/parts/partPackage.ts PartCredit)
-  const creditOf = (l: LibraryListing, partId: string) => libraryCredit(l.index!, l.index!.parts.find((p) => p.id === partId), l.firstParty)
+  const creditOf = (l: LibraryListing, partId: string) => libraryCredit(l.index!, l.index!.parts.find((p) => p.id === partId), l.firstParty, l.signed === true)
   const add = (l: LibraryListing, pkg: PartPackage): void => installFromLibrary(store, pkg, creditOf(l, pkg.id))
   const update = (l: LibraryListing, pkg: PartPackage, status: SourceStatus, library: string): void => {
     const mine = mineOf(pkg.id)
@@ -275,7 +275,7 @@ export function GetPartsWindow({ store, state, onClose, onPublish }: Props): Rea
 
   const q = query.trim().toLowerCase()
   const matches = (p: LibraryPart): boolean =>
-    (byPublisher === null || p.publisher === byPublisher) &&
+    (byPublisher === null || publisherName(p) === byPublisher) &&
     (q === '' || p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q) || (p.description ?? '').toLowerCase().includes(q))
   const parts = (source?.index?.parts ?? []).filter(matches)
   const chosen = parts.find((p) => p.id === selected) ?? parts[0] ?? null
@@ -318,24 +318,35 @@ export function GetPartsWindow({ store, state, onClose, onPublish }: Props): Rea
           <dd>
             {t(M.licenceTerms, { code: l.index!.licence.code, assets: l.index!.licence.assets })}
           </dd>
-          {part.publisher && (
-            <>
-              <dt>{t(M.publisher)}</dt>
-              <dd data-testid="get-parts-publisher">
-                <a href={`https://github.com/${part.publisher}`} target="_blank" rel="noreferrer">
-                  {part.publisher}
-                </a>
-                {byPublisher !== part.publisher && l.index!.parts.filter((p) => p.publisher === part.publisher).length > 1 && (
-                  <>
-                    {' · '}
-                    <button type="button" className="getparts-link" data-testid="get-parts-more-from" onClick={() => setByPublisher(part.publisher!)}>
-                      {t(M.moreFrom, { publisher: part.publisher, count: l.index!.parts.filter((p) => p.publisher === part.publisher).length })}
-                    </button>
-                  </>
-                )}
-              </dd>
-            </>
-          )}
+          {/* the name a part is published under: its namespace's, or the GitHub account that submitted it */}
+          {part.publisher &&
+            (() => {
+              const name = publisherName(part)!
+              const url = publisherUrl(part, l.signed === true)
+              const theirs = l.index!.parts.filter((p) => publisherName(p) === name).length
+              return (
+                <>
+                  <dt>{t(M.publisher)}</dt>
+                  <dd data-testid="get-parts-publisher">
+                    {url ? (
+                      <a href={url} target="_blank" rel="noreferrer">
+                        {name}
+                      </a>
+                    ) : (
+                      name
+                    )}
+                    {byPublisher !== name && theirs > 1 && (
+                      <>
+                        {' · '}
+                        <button type="button" className="getparts-link" data-testid="get-parts-more-from" onClick={() => setByPublisher(name)}>
+                          {t(M.moreFrom, { publisher: name, count: theirs })}
+                        </button>
+                      </>
+                    )}
+                  </dd>
+                </>
+              )
+            })()}
           {/* the project's own libraries list no publisher: their parts are credited to the project, as the copy will be */}
           {!part.publisher &&
             (() => {

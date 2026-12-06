@@ -1077,8 +1077,8 @@ export interface PartPackage {
  * Who made a part a project copied from a part library, kept with the copy so the credit goes wherever the part does
  * (an exported project, a room, a part file). Its models are under CC BY 4.0, whose one condition is attribution, and
  * the people who publish parts should be named where they are used. Written by the app from the library's listing:
- * `by` is the publisher the parts repository's checks confirmed (a GitHub account or organization), or the Open
- * Industry Project for the project's own libraries. Not part of what the part is (its fingerprint leaves it out), so
+ * `by` is the name the part is published under (its namespace's name, or the GitHub account that submitted it), or
+ * the Open Industry Project for the project's own libraries. Not part of what the part is (its fingerprint leaves it out), so
  * a credit never makes a copy read as edited. Kept through edits and Save as New Part, since a changed part is still
  * based on the publisher's work.
  */
@@ -1087,7 +1087,7 @@ export interface PartCredit {
   by?: string
   /** the library's name, e.g. "Community" */
   library: string
-  /** where to find the publisher: their GitHub page, or the project's site */
+  /** where to find the publisher: their own site, their GitHub page, or the project's site */
   url?: string
 }
 

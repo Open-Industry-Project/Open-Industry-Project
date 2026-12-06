@@ -33,7 +33,8 @@ part and signs the index.
   from the part itself rather than the publisher's text. Each listed part is downloaded and checked when the window
   opens. Add to project copies it into the project's parts (`origin.library`) without placing it. Update opens the
   part change dialog, and Update all takes every newer version after one confirmation. A listed part names its
-  publisher, linked to their GitHub account. More from <publisher> filters the library to their parts. Add a library
+  publisher: the name its namespace is published as, or the GitHub account that submitted it. More from <publisher>
+  filters the library to their parts. Add a library
   adds one by the address of its index.json, with the same check as Settings (`addLibrary`). Under "Your parts",
   Publish a part opens Publish to Part Library for the selected part, the project's only part of its own, or a list
   to choose from.
@@ -220,8 +221,14 @@ a part), which opens
 
 ## Publisher identity
 
-- **GitHub is who publishes.** The pull request's author is the publisher, and the listing names them
-  (`LibraryPart.publisher`: the account of a `u.<login>.*` id, or the organization that owns the namespace).
+- **GitHub is who submits.** The pull request's author submits the part, and the index records them
+  (`LibraryPart.publisher`: the account of a `u.<login>.*` id, or the organization that holds the namespace).
+- **A namespace can be published under a name of its own.** Its entry in the namespace file may give a `name` and a
+  `url` (`LibraryPart.publishedAs`). Get parts and a project copy's credit then name that, and the GitHub account
+  stays in the index as the record of who submitted. This is how a maintainer lists parts for a maker who does not
+  submit them: the project's organization holds the namespace and the listing names the maker. Handing the
+  namespace over later changes the organization in the namespace file and nothing a user sees. The site is linked
+  only from an index the project signed, since any library can be added by address.
 - **Namespaces follow GitHub organizations.** `acme.*` belongs to the GitHub organization that has verified the domain
   `acme.com`, and any member may publish under it. A personal account gets `u.<login>.*`. `oip.*` is reserved for
   first-party parts. The namespace file in the parts repository records which organization owns which namespace, and

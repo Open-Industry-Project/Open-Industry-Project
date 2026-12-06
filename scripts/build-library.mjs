@@ -95,7 +95,7 @@ try {
   const { LIBRARY_INDEX_FORMAT, checkLibraryDownload, validateLibraryIndex } = await vite.ssrLoadModule('/src/core/parts/partLibrary.ts')
   const { PART_SDK_LEVEL } = await vite.ssrLoadModule('/src/core/parts/partSdk.ts')
   const { packageThumbFile } = await vite.ssrLoadModule('/src/core/parts/partPackage.ts')
-  const { publisherOf, submissionProblems } = await vite.ssrLoadModule('/src/core/parts/partSubmission.ts')
+  const { publishedAsOf, publisherOf, submissionProblems } = await vite.ssrLoadModule('/src/core/parts/partSubmission.ts')
   const thumbsDir = join(repo, 'public', 'thumbnails', 'pkg')
   const namespaces = listed ? JSON.parse(readFileSync(namespacesPath, 'utf8')) : null
   // a listed version records what it does alone, measured as the old-parts corpus measures (sim/partBehaviour.ts)
@@ -141,6 +141,9 @@ try {
           continue
         }
         extra.publisher = publisher
+        // the name the namespace's parts are published as, when the namespace file gives one
+        const publishedAs = publishedAsOf(r.pkg.id, namespaces)
+        if (publishedAs) extra.publishedAs = publishedAs
       }
       chosen.push({ pkg: r.pkg, thumb: join(at, 'thumbnail.webp'), ...(description ? { description } : {}), ...extra })
     }
@@ -173,7 +176,7 @@ try {
   index.name = libraryName
 
   const files = []
-  for (const { pkg, thumb: thumbSource, description, publisher } of [...chosen].sort((a, b) => (a.pkg.id < b.pkg.id ? -1 : 1))) {
+  for (const { pkg, thumb: thumbSource, description, publisher, publishedAs } of [...chosen].sort((a, b) => (a.pkg.id < b.pkg.id ? -1 : 1))) {
     const fingerprint = partFingerprint(pkg)
     // the part's catalog picture (scripts/gen-thumbnails.mjs), named by its hash like the part
     const thumbBytes = existsSync(thumbSource) ? new Uint8Array(readFileSync(thumbSource)) : null
@@ -244,6 +247,7 @@ try {
         ...(pkg.category ? { category: pkg.category } : {}),
         ...(description ? { description } : {}),
         ...(publisher ? { publisher } : {}),
+        ...(publishedAs ? { publishedAs } : {}),
         versions: [],
       }
       index.parts.push(entry)

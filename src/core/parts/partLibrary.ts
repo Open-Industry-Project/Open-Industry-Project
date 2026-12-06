@@ -45,8 +45,11 @@ export interface LibraryPart {
   /** read from indexes written while publishers chose training use; no longer written (every listed part is under MIT
    *  and CC BY 4.0, which allow any use) */
   training?: boolean
-  /** who publishes it, in the listed library: a GitHub account or organization (core/parts/partSubmission.ts publisherOf) */
+  /** who submitted it, in the listed library: a GitHub account or organization (core/parts/partSubmission.ts publisherOf) */
   publisher?: string
+  /** the name and site it is published as, when its namespace gives one (core/parts/partSubmission.ts publishedAsOf).
+   *  Shown in place of the GitHub account. */
+  publishedAs?: { name: string; url?: string }
   /** oldest first; a version is never removed or rewritten */
   versions: LibraryVersion[]
 }
@@ -82,6 +85,7 @@ function isLibraryPath(p: unknown): p is string {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const HTTPS_URL = /^https:\/\/[^\s"'<>]+$/
 const isText = (v: unknown, max = 200): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= max
 
 /** Check an index read from the network. Returns the index, or every problem found. */
@@ -120,6 +124,12 @@ export function validateLibraryIndex(raw: unknown): { index: PartLibraryIndex } 
     if (part.description !== undefined && !isText(part.description, 2000)) bad(`${at}.description must be text of at most 2000 characters`)
     if (part.training !== undefined && typeof part.training !== 'boolean') bad(`${at}.training must be true or false`)
     if (part.publisher !== undefined && (typeof part.publisher !== 'string' || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(part.publisher))) bad(`${at}.publisher must be a GitHub account or organization name`)
+    if (part.publishedAs !== undefined) {
+      const as = part.publishedAs
+      if (part.publisher === undefined) bad(`${at}.publishedAs needs a publisher`)
+      if (!isObject(as) || !isText(as.name, 80)) bad(`${at}.publishedAs.name must be text of at most 80 characters`)
+      else if (as.url !== undefined && (typeof as.url !== 'string' || as.url.length > 200 || !HTTPS_URL.test(as.url))) bad(`${at}.publishedAs.url must be an https address`)
+    }
     if (!Array.isArray(part.versions) || part.versions.length === 0) return bad(`${at}.versions must list at least one version`)
     part.versions.forEach((v: unknown, j) => {
       const vat = `${at}.versions[${j}]`
@@ -182,7 +192,7 @@ export function checkLibraryAppend(published: PartLibraryIndex | null, next: Par
       for (const v of part.versions) newVersion(part.id, v)
       continue
     }
-    if (part.publisher !== old.publisher) problems.push(`${part.id}: its publisher changed`)
+    if (part.publisher !== old.publisher || !sameJson(part.publishedAs ?? null, old.publishedAs ?? null)) problems.push(`${part.id}: its publisher changed`)
     if (part.category !== old.category) problems.push(`${part.id}: its category changed`)
     if (part.versions.length < old.versions.length) {
       problems.push(`${part.id}: a published version was removed`)
@@ -276,13 +286,37 @@ export function checkLibraryDownload(version: LibraryVersion, partId: string, by
 /** The site the project's own libraries credit. */
 export const PROJECT_CREDIT_URL = 'https://www.openindustryproject.org'
 
+/** The name a listed part is published under: its namespace's name, or the GitHub account that submitted it. */
+export function publisherName(part: Pick<LibraryPart, 'publisher' | 'publishedAs'>): string | undefined {
+  return part.publishedAs?.name ?? part.publisher
+}
+
 /**
- * Who made a library's part, as its project copy credits them (core/parts/partPackage.ts PartCredit): the listed publisher
- * and their GitHub page, the Open Industry Project for a first-party library, or only the library's name for one that
- * names no publisher.
+ * Where a listed part's publisher is found. A namespace's own site is followed only from an index the project signed,
+ * since any library can be added by address and could name any site. Otherwise it is the submitter's GitHub page.
  */
-export function libraryCredit(index: Pick<PartLibraryIndex, 'name'>, part: Pick<LibraryPart, 'publisher'> | undefined, firstParty: boolean): PartCredit {
-  if (part?.publisher) return { by: part.publisher, library: index.name, url: `https://github.com/${part.publisher}` }
+export function publisherUrl(part: Pick<LibraryPart, 'publisher' | 'publishedAs'>, signed: boolean): string | undefined {
+  if (signed && part.publishedAs?.url) return part.publishedAs.url
+  if (part.publishedAs && !signed) return undefined
+  return part.publisher ? `https://github.com/${part.publisher}` : undefined
+}
+
+/**
+ * Who made a library's part, as its project copy credits them (core/parts/partPackage.ts PartCredit): the name it is
+ * published under and where to find them, the Open Industry Project for a first-party library, or only the library's
+ * name for one that names no publisher.
+ */
+export function libraryCredit(
+  index: Pick<PartLibraryIndex, 'name'>,
+  part: Pick<LibraryPart, 'publisher' | 'publishedAs'> | undefined,
+  firstParty: boolean,
+  signed = false,
+): PartCredit {
+  const by = part && publisherName(part)
+  if (part && by) {
+    const url = publisherUrl(part, signed)
+    return { by, library: index.name, ...(url ? { url } : {}) }
+  }
   if (firstParty) return { by: 'Open Industry Project', library: index.name, url: PROJECT_CREDIT_URL }
   return { library: index.name }
 }

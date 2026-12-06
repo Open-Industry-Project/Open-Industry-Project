@@ -86,7 +86,7 @@ export const installLibraryPart: AgentTool = {
       }
       const got = await downloadVersion(listing.url, id, version)
       if ('error' in got) throw new AgentToolError(`${id} could not be downloaded: ${got.error}`)
-      installFromLibrary(ctx.store, got.pkg, libraryCredit(listing.index!, part, listing.firstParty))
+      installFromLibrary(ctx.store, got.pkg, libraryCredit(listing.index!, part, listing.firstParty, listing.signed === true))
       return { id, status: 'upToDate', was: status, library: listing.index!.id }
     }
     throw new AgentToolError(`no configured part library lists ${id}${only ? ` (${only})` : ''}: list_library_parts names what they offer`)

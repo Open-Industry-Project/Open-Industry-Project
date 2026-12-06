@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bytesToBase64 } from './partAssets'
 import type { PartPackage } from './partPackage'
-import { glbTriangles, imageSize, namespaceProblem, publisherOf, submissionProblems } from './partSubmission'
+import { glbTriangles, imageSize, namespaceProblem, publishedAsOf, publisherOf, submissionProblems } from './partSubmission'
 
 const NS = { namespaces: { acme: { org: 'Acme-Robotics' } } }
 
@@ -11,6 +11,14 @@ describe('namespaces', () => {
     expect(namespaceProblem('acme.transfer', 'jdoe', ['acme-robotics'], NS)).toBe('')
     expect(publisherOf('u.jdoe.lift-table', NS)).toBe('jdoe')
     expect(publisherOf('acme.transfer', NS)).toBe('Acme-Robotics')
+  })
+
+  it('reads the name a namespace is published as, for parts a maintainer submits for their maker', () => {
+    const held = { namespaces: { acme: { org: 'Acme-Robotics' }, kit: { org: 'Open-Industry-Project', name: 'Acme Kit', url: 'https://acme.example' } } }
+    expect(publishedAsOf('kit.belt', held)).toEqual({ name: 'Acme Kit', url: 'https://acme.example' })
+    expect(publisherOf('kit.belt', held)).toBe('Open-Industry-Project')
+    expect(publishedAsOf('acme.transfer', held)).toBeNull()
+    expect(publishedAsOf('u.jdoe.lift-table', held)).toBeNull()
   })
 
   it("refuses another account's, an unregistered or a non-member's namespace, and the project's own", () => {

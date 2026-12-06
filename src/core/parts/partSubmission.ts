@@ -32,9 +32,13 @@ export const SUBMISSION_LIMITS = {
   descriptionChars: 2000,
 } as const
 
-/** The namespace file in the parts repository: which GitHub organization owns which namespace. */
+/**
+ * The namespace file in the parts repository: which GitHub organization may publish under which namespace. `name` and
+ * `url` are who the namespace's parts are published as, when that is not the organization: a maker whose parts a
+ * maintainer submits for them. The project owner sets them when the namespace is registered.
+ */
 export interface NamespaceFile {
-  namespaces: Record<string, { org: string }>
+  namespaces: Record<string, { org: string; name?: string; url?: string }>
 }
 
 /** Who a part's id says publishes it: the GitHub account a `u.<login>.*` id names, or the organization that owns its namespace. */
@@ -42,6 +46,15 @@ export function publisherOf(partId: string, namespaces: NamespaceFile): string |
   const segs = partId.split('.')
   if (segs[0] === 'u') return segs.length >= 3 ? segs[1]! : null
   return namespaces.namespaces[segs[0]!]?.org ?? null
+}
+
+/** The name and site a namespace's parts are published as, when its entry gives a name. A personal part has none. */
+export function publishedAsOf(partId: string, namespaces: NamespaceFile): { name: string; url?: string } | null {
+  const segs = partId.split('.')
+  if (segs[0] === 'u') return null
+  const entry = namespaces.namespaces[segs[0]!]
+  if (!entry?.name) return null
+  return { name: entry.name, ...(entry.url ? { url: entry.url } : {}) }
 }
 
 /**

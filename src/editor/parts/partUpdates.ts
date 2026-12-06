@@ -91,7 +91,7 @@ export function partUpdatesOf(
             edited: status === 'changedInBoth',
             current: copy,
             next,
-            credit: libraryCredit(index, index.parts.find((p) => p.id === copy.id), offer.listing.firstParty),
+            credit: libraryCredit(index, index.parts.find((p) => p.id === copy.id), offer.listing.firstParty, offer.listing.signed === true),
           })
         }
       }

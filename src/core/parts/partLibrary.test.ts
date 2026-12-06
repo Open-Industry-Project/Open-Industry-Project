@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { oippartBytesToFolder, partToOippartBytes } from './partArchive'
-import { asLibraryCopy, checkLibraryAppend, checkLibraryDownload, isFirstPartyLibrary, libraryCredit, libraryStatus, libraryUrl, offeredVersion, validateLibraryIndex } from './partLibrary'
+import { asLibraryCopy, checkLibraryAppend, checkLibraryDownload, isFirstPartyLibrary, libraryCredit, libraryStatus, libraryUrl, offeredVersion, publisherName, publisherUrl, validateLibraryIndex } from './partLibrary'
 import type { LibraryPart, LibraryVersion, PartLibraryIndex } from './partLibrary'
 import { partFingerprint } from './partOrigin'
 import { PACKAGE_FORMAT, type PartPackage } from './partPackage'
@@ -22,6 +22,14 @@ function index(parts: unknown[] = []): Record<string, unknown> {
 const PLATFORM = pkg('oip.platform')
 
 describe('validateLibraryIndex', () => {
+  it('reads the name a part is published as, and refuses one with no publisher or a site that is not https', () => {
+    const listed = (extra: object) => validateLibraryIndex(index([{ id: 'oip.platform', name: 'Platform', versions: [version(PLATFORM)], ...extra }]))
+    expect('index' in listed({ publisher: 'someone', publishedAs: { name: 'Acme Kit', url: 'https://acme.example' } })).toBe(true)
+    expect(listed({ publishedAs: { name: 'Acme Kit' } })).toEqual({ problems: ['parts[0].publishedAs needs a publisher'] })
+    expect(listed({ publisher: 'someone', publishedAs: { name: 'Acme Kit', url: 'javascript:alert(1)' } })).toEqual({ problems: ['parts[0].publishedAs.url must be an https address'] })
+    expect(listed({ publisher: 'someone', publishedAs: {} })).toEqual({ problems: ['parts[0].publishedAs.name must be text of at most 80 characters'] })
+  })
+
   it('accepts a well-formed index', () => {
     const r = validateLibraryIndex(index([{ id: 'oip.platform', name: 'Platform', versions: [version(PLATFORM)] }]))
     expect('index' in r && r.index.parts[0]!.id).toBe('oip.platform')
@@ -165,6 +173,18 @@ describe('the credit a library copy keeps', () => {
     expect(libraryCredit({ name: 'Team parts' }, {}, false)).toEqual({ library: 'Team parts' })
   })
 
+  it("names a part by what its namespace is published as, and follows that site only from a signed index", () => {
+    const part = { publisher: 'Open-Industry-Project', publishedAs: { name: 'Acme Kit', url: 'https://acme.example' } }
+    expect(publisherName(part)).toBe('Acme Kit')
+    expect(publisherName({ publisher: 'jdoe' })).toBe('jdoe')
+    expect(publisherUrl(part, true)).toBe('https://acme.example')
+    // an index anyone could have written: the name shows, with no link to a site it chose or to the submitter
+    expect(publisherUrl(part, false)).toBeUndefined()
+    expect(publisherUrl({ publisher: 'Open-Industry-Project', publishedAs: { name: 'Acme Kit' } }, true)).toBe('https://github.com/Open-Industry-Project')
+    expect(libraryCredit({ name: 'Community' }, part, false, true)).toEqual({ by: 'Acme Kit', library: 'Community', url: 'https://acme.example' })
+    expect(libraryCredit({ name: 'Community' }, part, false)).toEqual({ by: 'Acme Kit', library: 'Community' })
+  })
+
   it('is not part of what the part is, so a credited copy is still the library version', () => {
     const credited = asLibraryCopy(PLATFORM, { by: 'jdoe', library: 'Community', url: 'https://github.com/jdoe' })
     expect(partFingerprint(credited)).toBe(partFingerprint(PLATFORM))
@@ -208,6 +228,9 @@ describe('checkLibraryAppend', () => {
 
   it('refuses a changed publisher, licence or library id', () => {
     expect(checkLibraryAppend(lib([v('a')]), lib([v('a')], { publisher: 'someone' })).problems).toEqual(['oip.platform: its publisher changed'])
+    const as = (name: string) => lib([v('a')], { publisher: 'someone', publishedAs: { name } })
+    expect(checkLibraryAppend(as('Acme Kit'), as('Acme Kit')).problems).toEqual([])
+    expect(checkLibraryAppend(as('Acme Kit'), as('Other')).problems).toEqual(['oip.platform: its publisher changed'])
     expect(checkLibraryAppend(lib([v('a')]), { ...lib([v('a')]), licence: { code: 'MIT', assets: 'CC0' } }).problems).toEqual(['the licence changed'])
     expect(checkLibraryAppend(lib([v('a')]), { ...lib([v('a')]), id: 'oip.other' }).problems).toEqual(['the library id changed from "oip.structure" to "oip.other"'])
   })
