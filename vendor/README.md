@@ -2,14 +2,14 @@
 
 ## jolt-physics (a fork of JoltPhysics.js)
 
-`vendor/jolt-physics-1.1.1-oip.14.tgz` is the physics engine the app runs: a build of
+`vendor/jolt-physics-1.1.1-oip.15.tgz` is the physics engine the app runs: a build of
 [JoltPhysics.js](https://github.com/jrouwe/JoltPhysics.js) (MIT) with additions this project needs, installed through a
 `file:` dependency in the root `package.json`. `npm install jolt-physics` from the registry gives upstream's build,
 which the app can run but only on its slower JavaScript fallbacks. `vendor/jolt-physics/` holds the unpacked package
 files the tarball is made from.
 
 **Source:** upstream commit `c43eabb4c90f4db4cb292f88a0d768efe896c3ca` ("Update to Jolt v5.7.0", three commits after
-the `1.1.1` tag; upstream has not tagged a release with Jolt 5.7.0) plus the eight patches in
+the `1.1.1` tag; upstream has not tagged a release with Jolt 5.7.0) plus the nine patches in
 `vendor/jolt-physics-src/`. `node scripts/jolt-src.mjs <dir>` fetches upstream at that commit and applies them as
 commits on a branch `oip/1.1.1-jolt-5.7.0`. What the build adds:
 
@@ -42,6 +42,7 @@ The patches are source only; the compiled files exist only in this tarball.
 | `0006-Share-a-rider-s-load-over-the-surfaces-...` | the second Jolt patch (friction at the center of pressure), `SetFrictionAtPressureCenter`, the seam-edge gate (`SetSeamEdgeGate`: a flat body's corner no longer catches on the next surface's edge, nor does the edge of a body coming onto it off an incline), and a patch step that applies every patch in order |
 | `0007-ConveyorSeams-remove-the-edge-between-...` | `ConveyorSeams`: the step's body-against-body collision, replaced for a linked conveyor body so the rider is collided against it and its neighbours into one internal-edge-removing collector |
 | `0008-Take-both-ends-of-the-line-where-...` | the third Jolt patch (contact along parallel edges) |
+| `0009-ConveyorContactListener-let-an-arc-...` | an arc facet adds its own linear velocity to its turn, so a deck that turns and climbs drives cargo along the slope at belt speed instead of the horizontal turn alone. A level curve writes zero and is unchanged |
 
 ### Changing the engine
 

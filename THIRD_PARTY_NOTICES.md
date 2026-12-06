@@ -211,16 +211,16 @@ by messages and is fetched only when someone imports a STEP file.
 ### jolt-physics is a local fork, not the upstream package
 
 `jolt-physics` does not come from npm here. It is a local build, version
-**`1.1.1-oip.14`**, installed from `vendor/jolt-physics-1.1.1-oip.14.tgz` through a
+**`1.1.1-oip.15`**, installed from `vendor/jolt-physics-1.1.1-oip.15.tgz` through a
 `file:` dependency in `package.json`. No such version is published on npm.
 
 The vendored `package.json` names the version and the fork in its `description`, but
 keeps upstream's `repository` and `homepage` fields. Those point at
-<https://github.com/jrouwe/JoltPhysics.js>, which has no `1.1.1-oip.14` and none of the
+<https://github.com/jrouwe/JoltPhysics.js>, which has no `1.1.1-oip.15` and none of the
 changes listed here.
 
 **The fork's source is in this repository:** upstream commit `c43eabb` (Jolt 5.7.0, three
-commits after the `1.1.1` tag) plus the eight patches
+commits after the `1.1.1` tag) plus the nine patches
 in `vendor/jolt-physics-src/`, which `node scripts/jolt-src.mjs <dir>` applies to a fresh
 upstream clone.
 
@@ -233,9 +233,9 @@ upstream clone.
   between them at runtime (`src/sim/worker.ts`, `src/sim/world.ts`). The live one is
   reported as `conveyorListener: 'native' | 'js' | 'none'`, and `?jsconveyor` forces
   the JS path. So the fork is detectable, and the app runs without it.
-- **What the eight commits touch**, against that upstream commit (1533 insertions in
+- **What the nine commits touch**, against that upstream commit (1536 insertions in
   8 files):
-  `JoltJS.h` (+615, the listener, `ConveyorSeams`, which removes the edge between two conveyor bodies as Jolt does
+  `JoltJS.h` (+618, the listener, `ConveyorSeams`, which removes the edge between two conveyor bodies as Jolt does
   inside one, and `BodySnapshot`, a batched reader for body positions
   and rotations), `JoltJS.idl` (+31, the bindings that expose them to JavaScript),
   `CMakeLists.txt` (+10/-1: sizes the thread pool to the machine, applies the patches), and a `patches/` directory that applies
@@ -247,7 +247,7 @@ upstream clone.
 - **Rebuilding:** see [vendor/README.md](vendor/README.md). The `patches/README.md` that
   the first patch adds explains the three Jolt patches.
 - **Traceability:** the `-oip.N` suffix is applied when the tarball is packaged, and
-  the fork's own `package.json` reads `1.1.1`. So `-oip.14` does not name a commit of
+  the fork's own `package.json` reads `1.1.1`. So `-oip.15` does not name a commit of
   the fork.
 
 Only the built tarball lives here. MIT requires the copyright notice to travel with it,

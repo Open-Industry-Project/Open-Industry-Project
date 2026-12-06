@@ -1,5 +1,5 @@
 From b4588a87cf5bc5b68235a60d0fb0528a16e1acc7 Mon Sep 17 00:00:00 2001
-From: ryevdokimov <robert.yevdokimov@autstand.com>
+From: ryevdokimov <105675984+ryevdokimov@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 01:00:24 -0500
 Subject: [PATCH 7/7] ConveyorSeams: remove the edge between two conveyor
  bodies as Jolt does inside one

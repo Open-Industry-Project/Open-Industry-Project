@@ -335,6 +335,11 @@ export function syncFacet(t: Float64Array, e: ConveyorEntry, slot: number): void
     t[o + 3] = e.vz
   } else {
     t[o] = 2
+    // the native listener adds an arc facet's linear slots to its turn (vendor/jolt-physics-src patch 0009), and a
+    // freed slot block is reused first-fit, so a released linear facet's velocity would ride on this one unwritten
+    t[o + 1] = 0
+    t[o + 2] = 0
+    t[o + 3] = 0
     t[o + 4] = e.omega
     t[o + 5] = e.cx
     t[o + 6] = e.cz
