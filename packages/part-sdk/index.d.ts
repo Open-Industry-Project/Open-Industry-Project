@@ -449,10 +449,16 @@ export type ParamHandle =
  *  (the first row's tail and the last row's head, at the height the rows gained) so the deck butt-snaps to any
  *  conveyor, and answers which of its surfaces a point is under where the deck passes over itself. A straight
  *  run, a curve, a ramp and a spiral are all rows, so the host owns the trigonometry and the part commands only
- *  a belt speed (`ctx.setSurfaceSpeed`). */
+ *  a belt speed (`ctx.setSurfaceSpeed`). `leftGuardParam`/`rightGuardParam` name the boolean side-guard toggles
+ *  whose walls the host builds along the centreline (defaults `'leftGuard'`/`'rightGuard'`; left and right are
+ *  looking along travel, so left is the inside of a positive-radius turn). Unlike the `path` and `arc` handles,
+ *  a missing param reads as **unguarded**: there is no swept part older than the toggle, and a collider with no
+ *  rail drawn beside it is a wall cargo hits and nobody can see. */
  | {
     kind: 'sweep';
     widthParam?: string;
+    leftGuardParam?: string;
+    rightGuardParam?: string;
 } | {
     kind: 'rigSize';
     link: string;

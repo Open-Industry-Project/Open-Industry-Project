@@ -9,6 +9,7 @@ import { bedOf, rigInclineRad } from '../parts/partGeometry'
 import { beltGuardWalls } from './beltGuards'
 import { curvedGuardWalls } from './curvedGuards'
 import { functionStaticWalls } from './functionGuards'
+import { sweptGuardWalls } from './sweptGuards'
 import { qApply, qMul, rigWorldPoses, linkHalfExtents } from '../rig/rigPose'
 import type { Quat, RigParams, Vec3 } from '../rig/rigPose'
 import { guardColliderCrossSection } from '../geometry/collisionShapes'
@@ -129,6 +130,22 @@ function wallSpansOf(part: PartInstance, openings: GuardOpenings | undefined, ex
       // chord walls + straight tangent stubs. Only the stubs are straight, so only they can pair with a butted
       // neighbour. The chords turn and sameWall's parallel test drops them, with no special case.
       for (const w of curvedGuardWalls(part)) {
+        out.push({
+          partId: part.id,
+          side: w.side === -1 ? 'left' : 'right',
+          key: w.key,
+          origin: w.pos,
+          quat: w.quat,
+          axis: qApply(w.quat, [1, 0, 0]),
+          hy: w.hy,
+          hz: w.hz,
+          spans: [[-w.halfLen, w.halfLen]],
+        })
+      }
+    } else if (source === 'sweep') {
+      // one wall per deck wedge, around the swept centreline. A curved row's walls turn, so sameWall's parallel
+      // test drops them; a straight row's can butt a neighbour like any other straight guard.
+      for (const w of sweptGuardWalls(part)) {
         out.push({
           partId: part.id,
           side: w.side === -1 ? 'left' : 'right',

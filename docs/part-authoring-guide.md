@@ -492,8 +492,28 @@ What the host does with the rows:
   the discharge at the height the rows gained. A spiral of whole turns therefore discharges directly over its
   infeed.
 
-A swept deck takes end joins only: nothing side-merges onto it, and it has no guard walls of its own. Draw
-guards into its geometry if it needs them.
+A swept deck takes end joins only: nothing side-merges onto it.
+
+**Side guards.** Name two boolean params on the handle and the host builds their colliders along the same
+centreline, cut into one box per deck wedge, so a rail that turns and climbs follows the deck instead of boxing in
+the whole helix:
+
+```jsonc
+"rows": {
+  "type": "numberList", "arity": 4, "default": [[1080, 0.8, 3, 0]],
+  "handle": { "kind": "sweep", "widthParam": "width", "leftGuardParam": "leftGuard", "rightGuardParam": "rightGuard" }
+},
+"leftGuard": { "type": "boolean", "default": true, "label": "Left guard", "group": "Guards" },
+"rightGuard": { "type": "boolean", "default": true, "label": "Right guard", "group": "Guards" }
+```
+
+Left and right are looking along travel, so left is the inside of a positive-radius turn. `guardHeight` sets how
+far they stand above the surface, as on any conveyor.
+
+Unlike the `path` and `arc` beds, leaving the params out means **no guards**, not guards on: the host builds the
+collider and your `geometry()` draws the rail, so a deck that declares a guard it does not draw gets a wall cargo
+hits and nobody can see. Draw the rail by lofting its own cross-section along the same `g.sweptPath(rows)`, offset
+across the deck, exactly as you drew the slab.
 
 ### Tier 1: `rig` (links and joints)
 

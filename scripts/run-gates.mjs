@@ -365,6 +365,10 @@ const GATES = [
     why: 'the tutorial commits into a real scene and its progress outlives a reload, so a run that is not bound to the scene it is building in resumes over whatever tab happens to be active - reaching into the user’s own line to select a conveyor and turn its comms on before they have clicked anything, then offering to write the tour’s ST program over theirs. Pins the binding: parked in another tab the tour is inert and offers the way back, a deleted tutorial scene ends the run instead of stranding it, and a pre-binding saved run is dropped rather than landed somewhere it may not belong',
   },
   {
+    script: 'verify-project-tutorial.mjs',
+    why: 'a project carries its own tutorials as data, and every half of that is only real in the running app: the .oip’s tutorial and picture files reach the overlay through the real import, the offer is made once, a step with a condition advances only when the person has done the thing (Play pressed for real, through the spotlight), a reload resumes the run, and the scene is the same after the run as before it',
+  },
+  {
     script: 'verify-dock-popout.mjs',
     why: 'the popped-out PLC panel is a portal into a second OS window. Two of its properties are invisible to unit tests and fail silently: the popup must inherit the opener’s cross-origin isolation (it is opened as about:blank for this reason; without it the two documents can land in different agent clusters, where this one cannot touch the popup’s DOM), and the panel must stay live rather than becoming a second app instance, which this proves by typing in the popup and reading the change out of the main window’s store. Also pins the two ways a panel goes missing: closing the window has to hand it back to the dock it left, and a popout must never be restored from storage into a window that cannot be reopened without a user gesture',
   },
@@ -498,6 +502,10 @@ const GATES = [
   {
     script: 'verify-swept-deck-carry.mjs',
     why: 'a swept deck is the one bed whose facets turn AND climb, so its carry rests on a vendor patch (an arc facet adding its stored linear velocity to its turn) that nothing else exercises. It also proves an author can build a spiral from rows alone: the part commands a belt speed and the host owns the trigonometry',
+  },
+  {
+    script: 'verify-swept-guard-holds.mjs',
+    why: "a swept deck's side rail is the one guard the host cuts along a centreline that turns AND climbs; the generic authored-box channel every other drawn bed falls back to would box in the whole helix as one AABB. Carries two controls (the same deck with its toggles off, and one declaring no guard params), because a chute survivable without a rail would pass on its own",
   },
   {
     script: 'verify-chain-bend-scroll.mjs',

@@ -4,6 +4,7 @@ import type { PartPackage } from '../parts/partPackage'
 import { clearPackages, registerPackage } from '../parts/partRegistry'
 import { beltGuardWalls } from '../guards/beltGuards'
 import { curvedGuardWalls } from '../guards/curvedGuards'
+import { sweptGuardWalls } from '../guards/sweptGuards'
 import { findSnapToTarget } from '../snap/snapFeatures'
 import type { SdkPart } from '../types'
 import { bedOf } from './conveyorBeds'
@@ -104,6 +105,8 @@ const SPECIMENS: Record<BedKind, Specimen> = {
       params: {
         rows: { type: 'numberList', arity: 4, default: [[90, 1, 0.5, 0]], handle: { kind: 'sweep', widthParam: 'width' } },
         width: { type: 'number', default: 0.7 },
+        leftGuard: { type: 'boolean', default: true },
+        rightGuard: { type: 'boolean', default: true },
         speed: { type: 'number', default: 1 },
       } as PartPackage['params'],
     }),
@@ -224,11 +227,15 @@ describe.each(KINDS)('every bed answers the general contract: %s', (kind) => {
   // than wrong ones - which is how the swept deck went without any.
   it('names the guard enumeration that actually answers for it', () => {
     const p = host()
-    const belt = beltGuardWalls(p, spec.pkg).length
-    const curve = curvedGuardWalls(p).length
     const named = bedOf(p)!.guardWalls
-    expect(named === 'belt' ? belt > 0 : belt === 0, `beltGuardWalls gave ${belt} walls to a '${named}' bed`).toBe(true)
-    expect(named === 'curve' ? curve > 0 : curve === 0, `curvedGuardWalls gave ${curve} walls to a '${named}' bed`).toBe(true)
+    const counts: Record<string, number> = {
+      belt: beltGuardWalls(p, spec.pkg).length,
+      curve: curvedGuardWalls(p).length,
+      sweep: sweptGuardWalls(p).length,
+    }
+    for (const [from, n] of Object.entries(counts)) {
+      expect(named === from ? n > 0 : n === 0, `the ${from} enumeration gave ${n} walls to a '${named}' bed`).toBe(true)
+    }
   })
 
   // The check that was missing. A bed can have perfect ends and still be invisible to the snap engine, which is

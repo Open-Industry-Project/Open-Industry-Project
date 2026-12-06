@@ -10,6 +10,7 @@ import { bedOf, faceHandleOfPkg, pathHandleOfPkg, rigInclineRad, sdkSpurCorners 
 import type { SpurConveyorView } from '../core/parts/partGeometry'
 import { beltGuardWalls } from '../core/guards/beltGuards'
 import { curvedGuardWalls } from '../core/guards/curvedGuards'
+import { sweptGuardWalls } from '../core/guards/sweptGuards'
 import { functionStaticHulls, functionStaticWalls } from '../core/guards/functionGuards'
 import { rotateXZ } from '../core/transforms'
 import { resolvePartParams } from '../core/geometry/geometryEval'
@@ -1219,6 +1220,9 @@ export class SimWorld implements SimCore<BoxFrame> {
         case 'curve':
           this.addCustomCurvedGuards(part, guardRun)
           break
+        case 'sweep':
+          this.addCustomSweptGuards(part, guardRun)
+          break
         case 'authoredMerging':
           // the host's snap extents folded in, so a merged junction's guard colliders reach the host wall like
           // the visual
@@ -1323,6 +1327,24 @@ export class SimWorld implements SimCore<BoxFrame> {
       }
     }
   }
+  /** Static side-guard walls for a swept conveying part: the collision twin of the rail the part draws along its
+   *  own centreline, cut into one box per deck wedge so a rail that turns and climbs follows the deck instead of
+   *  boxing in the whole helix. Self-gates out for a deck that declares no guard toggle. */
+  private addCustomSweptGuards(part: SdkPart, guardRun?: GuardRun): void {
+    // Walls come from core/guards/sweptGuards.ts, the same enumeration guardRuns.ts reads, so a merge decision
+    // keyed by wall applies to the box the resolver meant. Only a straight row's walls can merge; a curved
+    // row's turn, and sameWall's parallel test drops them.
+    for (const w of sweptGuardWalls(part)) {
+      const override = guardRun?.walls[w.key]
+      const spans = override ?? [[-w.halfLen, w.halfLen] as [number, number]]
+      for (const [lo, hi] of spans) {
+        if (hi - lo <= 1e-4) continue
+        const d = qApply(w.quat, [(lo + hi) / 2, 0, 0])
+        this.bodies.addStaticBoxQuat((hi - lo) / 2, w.hy, w.hz, w.pos[0] + d[0], w.pos[1] + d[1], w.pos[2] + d[2], { x: w.quat[0], y: w.quat[1], z: w.quat[2], w: w.quat[3] }, 0)
+      }
+    }
+  }
+
   /** Build an SDK spur's parallelogram hull deck (the centre-origin twin of addSpurConveyor's) and attach its
    *  behavior, so the splay overhang past ±length/2 is real conveying deck, not air, and cargo rides the
    *  sheared bed across the merge. A declared belt surface grips like the built-in spur belt (BELT_FRICTION). */

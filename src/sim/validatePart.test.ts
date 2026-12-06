@@ -433,6 +433,24 @@ describe('a swept deck is declarable (docs/part-authoring-guide.md "A deck that 
     expect(res.diagnostics.map((d) => d.message).join('\n')).toMatch(/'sweep' bed is shaped by a `sweep` handle/)
   })
 
+  it('a guarded spiral passes too, with its two toggles named on the handle', () => {
+    // the host builds the rail colliders along the centreline from these (core/guards/sweptGuards.ts); the
+    // geometry below draws the rail itself. Proven through validatePart, the door check-part and add-part use:
+    // the swept bed shipped unreachable because only an in-page gate ever built it.
+    const guarded = body(`, handle: { kind: 'sweep', widthParam: 'width', leftGuardParam: 'leftGuard', rightGuardParam: 'rightGuard' }`)
+      .replace(`speed: { type: 'number', default: 0.6 },`, `speed: { type: 'number', default: 0.6 },
+    leftGuard: { type: 'boolean', default: true },
+    rightGuard: { type: 'boolean', default: true },`)
+    const res = validatePart(spiral, guarded)
+    expect(res.diagnostics).toEqual([])
+    expect(res.ok).toBe(true)
+  })
+
+  it('and refuses a guard toggle that names a param of the wrong type', () => {
+    const wrong = body(`, handle: { kind: 'sweep', widthParam: 'width', leftGuardParam: 'width' }`)
+    expect(validatePart(spiral, wrong).diagnostics.map((d) => d.message).join('\n')).toMatch(/leftGuardParam/)
+  })
+
   it('and the handle still refuses a param that is not the rows table', () => {
     const onNumber = body(SWEEP_HANDLE).replace(
       `speed: { type: 'number', default: 0.6 }`,

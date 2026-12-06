@@ -522,18 +522,32 @@ export function resolveInclineRad(part: PartInstance): number {
 
 /** The param keys a package's declared `sweep` handle binds: the rows param (which carries the handle) and the
  *  sibling width param it names (default `'width'`). Null if the package declares no `sweep` handle. */
+interface SweepHandleKeys {
+  key: string
+  widthKey: string
+  leftGuardKey: string
+  rightGuardKey: string
+}
+
 const sweepHandleOfPkgMemo = memoByPkg(function sweepHandleOfPkgUncached(
   pkg: NonNullable<ReturnType<typeof getPackage>>,
-): { key: string; widthKey: string } | null {
+): SweepHandleKeys | null {
   for (const [key, spec] of Object.entries(pkg.params)) {
-    const h = (spec as { handle?: { kind?: string; widthParam?: string } }).handle
-    if (h?.kind === 'sweep') return { key, widthKey: h.widthParam ?? 'width' }
+    const h = (spec as { handle?: { kind?: string; widthParam?: string; leftGuardParam?: string; rightGuardParam?: string } }).handle
+    if (h?.kind === 'sweep') {
+      return {
+        key,
+        widthKey: h.widthParam ?? 'width',
+        leftGuardKey: h.leftGuardParam ?? 'leftGuard',
+        rightGuardKey: h.rightGuardParam ?? 'rightGuard',
+      }
+    }
   }
   return null
 })
 
 /** The param keys of a package's `sweep` handle, or null if it declares none. */
-export function sweepHandleOfPkg(pkg: ReturnType<typeof getPackage>): { key: string; widthKey: string } | null {
+export function sweepHandleOfPkg(pkg: ReturnType<typeof getPackage>): SweepHandleKeys | null {
   return sweepHandleOfPkgMemo(pkg) ?? null
 }
 
@@ -543,6 +557,12 @@ export interface SweepConveyorView {
   rows: SweepRow[]
   frames: SweepRowFrame[]
   width: number
+  /** side-guard toggles, looking along travel: the sweep handle's `leftGuardParam`/`rightGuardParam` booleans.
+   *  A missing param reads as UNGUARDED, the opposite of the path and arc beds: those default on for parts made
+   *  before the toggle existed, and no swept part is that old. The host builds the collider; the part draws the
+   *  rail, so a deck that declares a guard it does not draw gets a wall nobody can see. */
+  leftGuard: boolean
+  rightGuard: boolean
 }
 
 const sweepConveyorView = memoByParams(function sweepConveyorViewUncached(part: PartInstance): SweepConveyorView | null {
@@ -556,7 +576,13 @@ const sweepConveyorView = memoByParams(function sweepConveyorViewUncached(part: 
   if (!rows) return null
   const wv = param(keys.widthKey)
   const bounds = pkg.geometry.kind !== 'cargo' ? pkg.geometry.bounds : undefined
-  return { rows, frames: sweepFrames(rows), width: typeof wv === 'number' && wv > 0 ? wv : (bounds?.width ?? 1) }
+  return {
+    rows,
+    frames: sweepFrames(rows),
+    width: typeof wv === 'number' && wv > 0 ? wv : (bounds?.width ?? 1),
+    leftGuard: param(keys.leftGuardKey) === true,
+    rightGuard: param(keys.rightGuardKey) === true,
+  }
 })
 
 /** The place on a swept deck over a part-local plan point: the one nearest the world height `nearY`, or the
@@ -667,6 +693,9 @@ export type BedGuardSource =
   /** the host enumerates them around the arc, chords plus tangent stubs (guards/curvedGuards.ts); only the
    *  straight stubs can be collinear with a neighbour, so only they merge */
   | 'curve'
+  /** the host enumerates them along the swept centreline, one per deck wedge (guards/sweptGuards.ts); only a
+   *  straight row's walls can be collinear with a neighbour, so only they merge */
+  | 'sweep'
   /** the part draws them itself, as `collision: 'box'` submeshes carrying `sideGuard` (guards/functionGuards.ts),
    *  and they take part in a merge run */
   | 'authoredMerging'
@@ -1013,9 +1042,7 @@ const sweepBed: BedFamily<SweepConveyorView> = {
   sideMerge: () => null,
   flanks: () => null,
   endJoinsOnly: false,
-  // the generic authored channel, as a drawn straight gets: the host has no enumeration for a rail that turns
-  // and climbs, so a swept deck's guards are whatever its geometry draws with `sideGuard`
-  guardWalls: 'authored',
+  guardWalls: 'sweep',
 }
 
 /** A round deck turning on a revolute joint. Its ends are home-oriented on the rim at ±radius along local X, since
