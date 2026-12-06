@@ -629,6 +629,10 @@ export class SimWorld implements SimCore<BoxFrame> {
       inp.zoneMarks = zoneMarks
       inp.zoneMix = zoneMix
       inp.weights = b.partId ? this.loadCells.readingsOf(b.partId) : undefined // ctx.weight
+      // ctx.gauge / ctx.spin: the answers to the last call, handed over once (a part with a zone is always called
+      // on a step that has them, partSleep.ts inputsSame)
+      inp.cargoReads = b.cargoReads
+      b.cargoReads = undefined
       inp.joints = b.measuredJoints
       inp.grips = b.heldGrips
       inp.gripWidths = b.heldWidths
@@ -1399,7 +1403,7 @@ export class SimWorld implements SimCore<BoxFrame> {
   frame(): BoxFrame {
     // one WASM call for all pos+quats, kept as the next step's snapshot (frameSnapshot); null = stock-build fallback,
     // read per box in buildFrame
-    return buildFrame(this.boxes, this.cargo.frameSnapshot(), this.bus.behaviors, this.units, this.dressings, this.conveyorSpeeds, this.clock.step / this.hz, this.cargo.shapeRefs)
+    return buildFrame(this.boxes, this.cargo.frameSnapshot(), this.bus.behaviors, this.units, this.dressings, this.conveyorSpeeds, this.clock.step / this.hz, this.cargo.shapeRefs, this.cargo.cuts.frameCuts())
   }
 
   /** each cargo row's marks (ctx.mark, markHit, product attributes), index-aligned with frame(); null for a row with

@@ -2099,6 +2099,16 @@
         },
         "nestDepth": {
           "type": "number"
+        },
+        "carve": {
+          "description": "The part is stock a machine cuts (ctx.cut): while the scene runs it is drawn as a block of its collider's box,\nand wherever a tool's tip passes, material leaves that block. Its own mesh links are not drawn: the block takes\nthe material of its first colliding link that declares a `color` or `colorParam` (with that link's `metalness` and\n`roughness`), and is bare aluminium when none does. `cell` is the size of the drawn grid (m, default 0.0015, at\nleast 0.0005). Once its cuts have rested for half a second and nothing holds it, the collider becomes the\nmaterial that is left, as a few boxes. The cuts stay on the item for the rest of the run.",
+          "type": "object",
+          "properties": {
+            "cell": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

@@ -570,7 +570,8 @@ More fields, each documented in [`manifest.d.ts`](../packages/part-sdk/manifest.
 - **What cargo is to the machines around it:** `cargo` also takes `forkPockets` (forks are checked against a block
   pallet's channels at its footprint), `heavy` (it bears loads: a firmer solver, and never counted as dropped),
   `loadBase` (a wrap starts from it and it anchors a unit load), `separateContacts` (a hollow body standing on a foot)
-  and `nestDepth` (another of its shape set on it sits this many metres lower). A plastic pallet is a rig with
+  `nestDepth` (another of its shape set on it sits this many metres lower) and `carve` (it is stock a machine cuts
+  with `ctx.cut`, see the behavior context below). A plastic pallet is a rig with
   `cargo: { forkPockets: true, heavy: true, loadBase: true }`. The built-in pallet and tote have these by kind
   ([cargo-bodies.md](cargo-bodies.md)).
 - A top-level `thumbnail` (a data URL) is the catalog card's picture.
@@ -1466,6 +1467,22 @@ inside its footprint.
   where they meet the machine, since the new one stands with its centre where the old one's was. Use it instead of
   `despawn` and `spawn`, which count the item as finished and start a new one. Many items into one (jars into a
   tray) is an assembly, below.
+- `cut({ link, tip?, radius })` cuts material away from stock with a tool on your rig (a mill's cutter, a drill).
+  Stock is a cargo part whose manifest declares `cargo: { carve: { cell? } }`: while the scene runs it is drawn as a
+  block of its collider's box on a grid of `cell` metres (default 0.0015), and its own mesh links are hidden. Call
+  `cut` on every tick the tool cuts. `tip` is the tool's tip in `link`'s frame (default its origin) and `radius`
+  the tool's radius in metres. On every stock body the tool's circle reaches, the material inside it drops to the
+  tip's height, and a tip at or below the body's bottom cuts through it. The same call on consecutive ticks sweeps
+  the path between the two tips, so a fast move leaves no gaps. Once the cuts have rested for half a second and
+  nothing holds the item, its collider becomes the material that is left (a few boxes). The cuts stay on the
+  item wherever it goes for the rest of the run, and Stop gives fresh stock.
+- `gauge(zone, points, part?)` measures stock in a zone: for each plan point `[x, z]` in the body's own frame it
+  answers the material height in metres above the stock's bottom (null off the stock), from the same cuts the view
+  draws. It returns last tick's answer to the same call, so call it on every tick you measure, and read null on the
+  first tick and when the zone holds no stock.
+- `spin(zone, slot, angle)` turns the piece seated in `slot` of the assembly in the zone to `angle` radians about
+  the slot's vertical axis (a gear on its stud). It returns the angle the piece stood at after last tick's call, or
+  null when the slot is empty. The load's collider keeps the seated pose, which suits round pieces on their axis.
 - **Product attributes**: a param flagged `attribute: true` on a cargo part (or a unit load) is authored and saved
   like any param, starts the run as that mark, is type-checked when a machine marks it, and reads out live in
   the Inspector.

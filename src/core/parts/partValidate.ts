@@ -69,13 +69,13 @@ function validateCargoDecl(p: Record<string, unknown> | undefined, problems: Pac
   const c = p?.cargo
   if (c === undefined) return
   if (!c || typeof c !== 'object' || Array.isArray(c)) {
-    problems.push({ field: 'cargo', message: 'cargo must be an object: { friction?, massParam?, colorParam?, forkPockets?, heavy?, loadBase?, separateContacts?, nestDepth? }' })
+    problems.push({ field: 'cargo', message: 'cargo must be an object: { friction?, massParam?, colorParam?, forkPockets?, heavy?, loadBase?, separateContacts?, nestDepth?, carve? }' })
     return
   }
   const geo = p?.geometry as { kind?: unknown; joints?: unknown } | undefined
   if (geo?.kind !== 'rig') problems.push({ field: 'cargo', message: 'cargo is declared on a rig geometry: its links are the cargo body' })
   else if (Array.isArray(geo.joints) && geo.joints.length > 0) problems.push({ field: 'cargo', message: 'cargo moves as one rigid body, so its rig has no joints' })
-  const d = c as { friction?: unknown; massParam?: unknown; colorParam?: unknown; nestDepth?: unknown } & Record<string, unknown>
+  const d = c as { friction?: unknown; massParam?: unknown; colorParam?: unknown; nestDepth?: unknown; carve?: unknown } & Record<string, unknown>
   if (d.friction !== undefined && !(typeof d.friction === 'number' && Number.isFinite(d.friction) && d.friction >= 0)) {
     problems.push({ field: 'cargo.friction', message: 'cargo.friction must be a number >= 0' })
   }
@@ -84,6 +84,13 @@ function validateCargoDecl(p: Record<string, unknown> | undefined, problems: Pac
   }
   if (d.nestDepth !== undefined && !(typeof d.nestDepth === 'number' && Number.isFinite(d.nestDepth) && d.nestDepth > 0)) {
     problems.push({ field: 'cargo.nestDepth', message: 'cargo.nestDepth must be a number > 0 (m)' })
+  }
+  if (d.carve !== undefined) {
+    const cv = d.carve as { cell?: unknown } | null
+    if (!cv || typeof cv !== 'object' || Array.isArray(cv)) problems.push({ field: 'cargo.carve', message: 'cargo.carve must be an object: { cell? }' })
+    else if (cv.cell !== undefined && !(typeof cv.cell === 'number' && Number.isFinite(cv.cell) && cv.cell >= 0.0005 && cv.cell <= 0.05)) {
+      problems.push({ field: 'cargo.carve.cell', message: 'cargo.carve.cell must be a number from 0.0005 to 0.05 (m)' })
+    }
   }
   const params = (p?.params ?? {}) as Record<string, { type?: unknown } | undefined>
   for (const [field, type, fallback] of [['massParam', 'number', 'mass'], ['colorParam', 'color', 'color']] as const) {

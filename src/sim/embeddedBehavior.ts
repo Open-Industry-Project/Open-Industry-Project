@@ -83,7 +83,7 @@ interface Instance {
    *  (C-despawn); zoneAges = summed cargo age per zone (ctx.zoneAge); zoneMarks = per zone, how many cargo
    *  bodies in it carry each truthy mark (ctx.marked); zoneMix = per zone, its count and age by product and by kind
    *  (ctx.zone's filter); weights = kg on each load-cell link (ctx.weight). */
-  sensed: { beams: Record<string, BeamHit>; zones: Record<string, number>; zoneAges: Record<string, number>; zoneMarks: Record<string, Record<string, number>>; zoneMix: Record<string, ZoneMix>; weights: Record<string, number> }
+  sensed: { beams: Record<string, BeamHit>; zones: Record<string, number>; zoneAges: Record<string, number>; zoneMarks: Record<string, Record<string, number>>; zoneMix: Record<string, ZoneMix>; weights: Record<string, number>; reads: CargoReads | undefined }
   /** holder so step() can set the per-tick "used" flag that ctx.used() (a create-time closure) reads */
   inUsed: { used: boolean }
   /** holder for the scene's live conveyor speeds (partId → commanded speed), so ctx.conveyorRunning(id) - the
@@ -142,7 +142,31 @@ export type CargoOp =
   | { op: 'dress'; zone: string; id: string; material: string; opacity?: number; upTo?: number; web?: { link: string; offset: [number, number, number]; height: number } }
   | { op: 'join'; zone: string }
   | { op: 'become'; zone: string; part: string }
+  /** ctx.cut: `site` is the call's place among this tick's cut calls, which pairs it with the last tick's same call */
+  | { op: 'cut'; link: string; tip: [number, number, number]; radius: number; site: number }
+  /** ctx.gauge: `site` is the call's place among this tick's gauge calls, where its answer comes back (CargoReads) */
+  | { op: 'gauge'; zone: string; points: [number, number][]; part?: string; site: number }
+  /** ctx.spin: `site` as for gauge, among this tick's spin calls */
+  | { op: 'spin'; zone: string; slot: string; angle: number; site: number }
+
+/**
+ * What the host answered to last tick's ctx.gauge and ctx.spin calls, by each call's site (its place among that
+ * tick's calls of its kind). A gauge answer is a height per point (null off the stock) or null for no carvable body;
+ * a spin answer is the angle the piece now stands at, or null when no seated piece was there.
+ */
+export interface CargoReads {
+  gauge?: ((number | null)[] | null)[]
+  spin?: (number | null)[]
+}
 const MAX_SPAWNS_PER_TICK = 8 // a buggy behavior can't flood the world in one tick
+/** ctx.cut calls a part may make in one tick; later ones are dropped */
+const MAX_CUTS_PER_TICK = 16
+/** the largest tool radius ctx.cut takes (m) */
+const MAX_CUT_RADIUS = 0.5
+/** ctx.gauge and ctx.spin calls a part may make in one tick, each; later ones are dropped */
+const MAX_READS_PER_TICK = 8
+/** the points one ctx.gauge measures at most; later ones are dropped */
+const MAX_GAUGE_POINTS = 64
 // Values a part hands to ctx are read once into locals and validated there. Checking a field and then reading it
 // again lets a getter (or a Proxy, or the part's own `.every`) pass the check and hand back NaN or an object on the
 // second read, straight into Jolt or the frame (docs/part-sandbox.md).
@@ -281,6 +305,8 @@ export interface BehaviorInput {
   zoneMix?: Record<string, ZoneMix>
   /** kg resting on each load-cell link this tick (ctx.weight), keyed by link name; absent when the part has none */
   weights?: Record<string, number>
+  /** the answers to last tick's ctx.gauge and ctx.spin calls; absent when it made none that found anything */
+  cargoReads?: CargoReads
   joints?: Record<string, number>
   grips?: Record<string, boolean>
   /** each holding gripper's load reach along its X (m), for the robot controller's grip joint; not part of ctx */
@@ -438,7 +464,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     // ref-swap pattern as inConveyorSpeeds) instead of copying tables per part per tick
     const tagsBox: { cur: Record<string, TagVal>; prev: Record<string, TagVal>; driven: Record<string, TagVal> } = { cur: {}, prev: {}, driven: {} }
     const readBoolTag = (v: TagVal | undefined): boolean => (typeof v === 'number' ? v !== 0 : (v ?? false))
-    const sensed: Instance['sensed'] = { beams: NO_BEAMS, zones: NO_COUNTS, zoneAges: NO_COUNTS, zoneMarks: NO_MARKS, zoneMix: NO_MIX, weights: NO_COUNTS }
+    const sensed: Instance['sensed'] = { beams: NO_BEAMS, zones: NO_COUNTS, zoneAges: NO_COUNTS, zoneMarks: NO_MARKS, zoneMix: NO_MIX, weights: NO_COUNTS, reads: undefined }
     // the tally a zone filter picks out (ZoneFilter), or undefined for no usable filter: read field by field, so the
     // script's object is never kept
     const filtered = (zone: string, filter: unknown): ZoneTally | null | undefined => {
@@ -710,6 +736,47 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       become: (zone: string, part: string) => {
         if (typeof zone === 'string' && zone && typeof part === 'string' && part) out.cargo.push({ op: 'become', zone, part })
       },
+      cut: (spec: { link?: unknown; tip?: unknown; radius?: unknown }) => {
+        if (!spec) return
+        const link = spec.link
+        const radius = finiteOrUndef(spec.radius)
+        if (typeof link !== 'string' || !link || radius === undefined || radius <= 0) return
+        const tip = spec.tip === undefined ? [0, 0, 0] as [number, number, number] : readVec3(spec.tip)
+        if (!tip) return
+        let site = 0
+        for (const op of out.cargo) if (op.op === 'cut') site++
+        if (site >= MAX_CUTS_PER_TICK) return
+        out.cargo.push({ op: 'cut', link, tip, radius: Math.min(radius, MAX_CUT_RADIUS), site })
+      },
+      gauge: (zone: string, points: unknown, part?: unknown): (number | null)[] | null => {
+        if (typeof zone !== 'string' || !zone || !Array.isArray(points)) return null
+        let site = 0
+        for (const op of out.cargo) if (op.op === 'gauge') site++
+        if (site >= MAX_READS_PER_TICK) return null
+        const pts: [number, number][] = []
+        const n = Math.min(points.length, MAX_GAUGE_POINTS)
+        for (let i = 0; i < n; i++) {
+          const pt: unknown = points[i]
+          if (!Array.isArray(pt)) return null
+          const x = finiteOrUndef(pt[0])
+          const z = finiteOrUndef(pt[1])
+          if (x === undefined || z === undefined) return null
+          pts.push([x, z])
+        }
+        out.cargo.push({ op: 'gauge', zone, points: pts, ...(typeof part === 'string' && part ? { part } : {}), site })
+        // last tick's answer for the same call, when it measured as many points
+        const r = sensed.reads?.gauge?.[site]
+        return r && r.length === pts.length ? r.slice() : null
+      },
+      spin: (zone: string, slot: string, angle: number): number | null => {
+        const a = finiteOrUndef(angle)
+        if (typeof zone !== 'string' || !zone || typeof slot !== 'string' || !slot || a === undefined) return null
+        let site = 0
+        for (const op of out.cargo) if (op.op === 'spin') site++
+        if (site >= MAX_READS_PER_TICK) return null
+        out.cargo.push({ op: 'spin', zone, slot, angle: a, site })
+        return sensed.reads?.spin?.[site] ?? null
+      },
       readTag: (name: string) => {
         const v = tagsBox.cur[tagKey(name)]
         return typeof v === 'number' ? v !== 0 : (v ?? false)
@@ -967,6 +1034,7 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
     sn.zoneMarks = input.zoneMarks ?? NO_MARKS
     sn.zoneMix = input.zoneMix ?? NO_MIX
     sn.weights = input.weights ?? NO_COUNTS
+    sn.reads = input.cargoReads
     const t1 = timed ? now() : 0
     // refresh joint feedback in place (the proxy reads this object). Merge, not replace: the host sends the
     // host-applied pose per joint each tick, and a joint not reported retains its last measured value.

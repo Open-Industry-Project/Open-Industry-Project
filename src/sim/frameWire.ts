@@ -1,3 +1,4 @@
+import type { FrameCut } from '../core/carve'
 import type { BoxFrame, CargoShapeRef, FrameDressing } from '../core/frame'
 
 /**
@@ -13,6 +14,8 @@ import type { BoxFrame, CargoShapeRef, FrameDressing } from '../core/frame'
  *    length plus just the entries whose content changed, by index;
  *  - `shapes` (each body's own shape key, core/cargoBody.ts) goes like `partIds`, and `shapeRefs` (what each key
  *    is) only as the keys the client has not had: a run's set of shapes only grows.
+ *  - `cuts` (ctx.cut's logs, core/carve.ts) only ever grow, so each log goes out as its segments the client has not
+ *    had, plus the list of live logs when a log came or went;
  *  - the records by part (`lamps`, `tags`, `beamHits` and the rest of {@link FRAME_RECORDS}) go out whole the
  *    first time, then as the parts whose entry changed, or not at all when none did ({@link RecordEncoder}). On an
  *    800-part line they are 180 KB a frame, 2 ms of main-thread deserialization sixty times a second, and between
@@ -108,6 +111,15 @@ export interface FrameWireFields extends Partial<FrameRecords> {
   shapes?: readonly (string | null)[]
   shapesKept?: true
   shapeRefsNew?: Record<string, CargoShapeRef>
+  cutsPatch?: CutsPatch
+  cutsKept?: true
+}
+
+/** what changed in the cut logs: the live logs' ids when the set changed, and each log's new segments */
+export interface CutsPatch {
+  logs?: readonly number[]
+  /** [log, body, segments already sent, the new ones] */
+  add?: readonly [number, number, number, readonly number[]][]
 }
 
 /** worker side: one per worker, `reset()` whenever the world is rebuilt or dropped */
@@ -116,6 +128,7 @@ export class FrameWireEncoder {
   private sentDressings: string[] | null = null // per-entry JSON of what the client holds; null = it holds none
   private sentShapes: readonly (string | null)[] | null = null
   private sentShapeRefs = new Set<string>()
+  private sentCuts: Map<number, number> | null = null // log id -> numbers the client holds; null = it holds none
   private readonly records = new Map(FRAME_RECORDS.map((field) => [field, new RecordEncoder()]))
 
   /** a frame's records by part, each as far as it changed since the last frame */
@@ -142,6 +155,7 @@ export class FrameWireEncoder {
     this.sentDressings = null
     this.sentShapes = null
     this.sentShapeRefs = new Set()
+    this.sentCuts = null
   }
 
   encode(
@@ -149,10 +163,32 @@ export class FrameWireEncoder {
     dressings: readonly Readonly<FrameDressing>[] | undefined,
     shapes?: readonly (string | null)[],
     shapeRefs?: Readonly<Record<string, CargoShapeRef>>,
+    cuts?: readonly Readonly<FrameCut>[],
   ): FrameWireFields {
     const idsKept = this.sentPartIds !== null && sameIds(this.sentPartIds, partIds)
     if (!idsKept) this.sentPartIds = partIds
-    return { ...(idsKept ? { partIdsKept: true as const } : { partIds }), ...this.encodeDressings(dressings), ...this.encodeShapes(shapes, shapeRefs) }
+    return { ...(idsKept ? { partIdsKept: true as const } : { partIds }), ...this.encodeDressings(dressings), ...this.encodeShapes(shapes, shapeRefs), ...this.encodeCuts(cuts) }
+  }
+
+  private encodeCuts(cuts: readonly Readonly<FrameCut>[] | undefined): FrameWireFields {
+    if (!cuts || cuts.length === 0) {
+      this.sentCuts = null // absent on the wire = the client drops its logs
+      return {}
+    }
+    const prev = this.sentCuts
+    const next = new Map<number, number>()
+    let add: [number, number, number, readonly number[]][] | undefined
+    let changedSet = prev === null || prev.size !== cuts.length
+    for (const c of cuts) {
+      const had = prev?.get(c.log)
+      if (had === undefined) changedSet = true
+      const from = had ?? 0
+      next.set(c.log, c.segs.length)
+      if (c.segs.length > from) (add ??= []).push([c.log, c.body, from, c.segs.slice(from)])
+    }
+    this.sentCuts = next
+    if (!changedSet && !add) return { cutsKept: true }
+    return { cutsPatch: { ...(changedSet ? { logs: cuts.map((c) => c.log) } : {}), ...(add ? { add } : {}) } }
   }
 
   private encodeShapes(shapes: readonly (string | null)[] | undefined, refs: Readonly<Record<string, CargoShapeRef>> | undefined): FrameWireFields {
@@ -198,6 +234,9 @@ export class FrameWireDecoder {
   shapeRefs: Readonly<Record<string, CargoShapeRef>> = {}
   /** the frame's records by part: each the last copy, a new object when it changed, absent when the frame has none */
   records: Partial<FrameRecords> = {}
+  /** the cut logs, each one array that grows in place; a new list whenever a log grew, came or went */
+  cuts: readonly FrameCut[] | undefined = undefined
+  private readonly cutLogs = new Map<number, { body: number; log: number; segs: number[] }>()
   private readonly recordDecoders = new Map(FRAME_RECORDS.map((field) => [field, new RecordDecoder<unknown>()]))
 
   /** call on every frame message, including ones the caller then drops, or the copies fall a frame behind */
@@ -221,6 +260,28 @@ export class FrameWireDecoder {
       for (const [i, d] of changed) next[i] = d
       this.dressings = next
     } else this.dressings = undefined
+    this.acceptCuts(msg)
+  }
+
+  private acceptCuts(msg: FrameWireFields): void {
+    if (msg.cutsKept) return
+    const patch = msg.cutsPatch
+    if (!patch) {
+      this.cutLogs.clear()
+      this.cuts = undefined
+      return
+    }
+    for (const [log, body, from, segs] of patch.add ?? []) {
+      let c = this.cutLogs.get(log)
+      if (!c) this.cutLogs.set(log, (c = { body, log, segs: [] }))
+      c.segs.length = Math.min(c.segs.length, from)
+      for (const v of segs) c.segs.push(v)
+    }
+    if (patch.logs) {
+      const live = new Set(patch.logs)
+      for (const id of this.cutLogs.keys()) if (!live.has(id)) this.cutLogs.delete(id)
+    }
+    this.cuts = [...this.cutLogs.values()]
   }
 }
 
