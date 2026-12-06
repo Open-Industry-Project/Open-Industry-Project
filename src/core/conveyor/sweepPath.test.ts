@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest'
+import type { SweepRow } from './sweepPath'
+import { sweepCandidatesAt, sweepFrames, sweepLength, sweepPoseAt, sweepRowBound, sweepRowDrive } from './sweepPath'
+
+const TWO_PI = Math.PI * 2
+
+// a spiral as one row: 3 turns at a 0.8 m centreline, 3 m of rise
+const SPIRAL: SweepRow = { length: 3 * TWO_PI * 0.8, radius: 0.8, rise: 3 }
+
+describe('sweepFrames / sweepPoseAt', () => {
+  it('a straight row runs along +X and carries its rise', () => {
+    const f = sweepFrames([{ length: 3, radius: 0, rise: 0.5 }])
+    expect(sweepLength(f)).toBeCloseTo(3, 9)
+    const mid = sweepPoseAt(f, 1.5)!
+    expect([mid.x, mid.z, mid.y]).toEqual([1.5, 0, 0.25])
+    expect(mid.heading).toBe(0)
+    expect(mid.grade).toBeCloseTo(0.5 / 3, 9)
+    const end = sweepPoseAt(f, 3)!
+    expect([end.x, end.z, end.y]).toEqual([3, 0, 0.5])
+  })
+
+  it('a quarter-turn row leaves +X heading -Z, as the arc bed sweeps', () => {
+    const f = sweepFrames([{ length: Math.PI / 2, radius: 1, rise: 0 }])
+    expect(f[0]!.cx).toBeCloseTo(0, 9)
+    expect(f[0]!.cz).toBeCloseTo(-1, 9) // the centre is one radius off the start, across the travel
+    const end = sweepPoseAt(f, Math.PI / 2)!
+    expect(end.x).toBeCloseTo(1, 9)
+    expect(end.z).toBeCloseTo(-1, 9)
+    expect(end.heading).toBeCloseTo(Math.PI / 2, 9)
+  })
+
+  it('rows accumulate: a straight run into a curve starts the curve where the run ended', () => {
+    const f = sweepFrames([
+      { length: 2, radius: 0, rise: 0 },
+      { length: Math.PI / 2, radius: 1, rise: 0 },
+    ])
+    expect(f[1]!.start.x).toBeCloseTo(2, 9)
+    expect(f[1]!.start.z).toBeCloseTo(0, 9)
+    const end = sweepPoseAt(f, sweepLength(f))!
+    expect(end.x).toBeCloseTo(3, 9)
+    expect(end.z).toBeCloseTo(-1, 9)
+  })
+
+  it('poses clamp to the ends rather than running off', () => {
+    const f = sweepFrames([{ length: 2, radius: 0, rise: 1 }])
+    expect(sweepPoseAt(f, -5)!.y).toBeCloseTo(0, 9)
+    expect(sweepPoseAt(f, 99)!.y).toBeCloseTo(1, 9)
+    expect(sweepPoseAt([], 0)).toBeNull()
+  })
+})
+
+describe('sweepCandidatesAt (which surface, where the deck passes over itself)', () => {
+  it('a 3-turn spiral answers once per turn over one plan point, a turn of rise apart', () => {
+    const f = sweepFrames([SPIRAL])
+    // a quarter turn round from the inlet, off the seam where the inlet and outlet share a plan point
+    const hp = Math.PI / 2
+    const x = f[0]!.cx + 0.8 * Math.sin(hp)
+    const z = f[0]!.cz + 0.8 * Math.cos(hp)
+    const c = sweepCandidatesAt(f, 0.6, x, z)
+    expect(c.length).toBe(3)
+    expect(c.map((k) => Number(k.pose.y.toFixed(6)))).toEqual([0.25, 1.25, 2.25]) // 1 m of rise a turn
+    expect(c[0]!.s).toBeLessThan(c[1]!.s) // nearest-first in s
+    for (const k of c) expect(Math.abs(k.lateral)).toBeLessThan(1e-9) // on the centreline
+  })
+
+  it('the inlet and outlet of a whole-turn spiral both answer over the shared plan point', () => {
+    const f = sweepFrames([SPIRAL])
+    const c = sweepCandidatesAt(f, 0.6, 0, 0)
+    // the outlet sits directly over the inlet, so a point there is under four decks, not three
+    expect(c.map((k) => Number(k.pose.y.toFixed(6)))).toEqual([0, 1, 2, 3])
+  })
+
+  it('a point off the deck answers with nothing, inside or outside the ring', () => {
+    const f = sweepFrames([SPIRAL])
+    const inner = sweepCandidatesAt(f, 0.6, 0, -0.8) // the column at the centre
+    expect(inner).toEqual([])
+    const outer = sweepCandidatesAt(f, 0.6, 0, 0.4) // past the outer edge (0.8 + 0.3)
+    expect(outer).toEqual([])
+  })
+
+  it('a straight row answers once, and only within its width and its length', () => {
+    const f = sweepFrames([{ length: 3, radius: 0, rise: 0 }])
+    expect(sweepCandidatesAt(f, 0.6, 1.5, 0).length).toBe(1)
+    expect(sweepCandidatesAt(f, 0.6, 1.5, 0.29).length).toBe(1)
+    expect(sweepCandidatesAt(f, 0.6, 1.5, 0.31)).toEqual([]) // beside the deck
+    expect(sweepCandidatesAt(f, 0.6, 3.2, 0)).toEqual([]) // past the end
+    expect(sweepCandidatesAt(f, 0.6, -0.2, 0)).toEqual([]) // before the start
+  })
+
+  it('a row bound rejects a plan point before any inversion', () => {
+    const straight = sweepRowBound(sweepFrames([{ length: 3, radius: 0, rise: 0 }])[0]!, 0.6)
+    expect(straight.annulus).toBe(false)
+    const curved = sweepRowBound(sweepFrames([SPIRAL])[0]!, 0.6)
+    expect(curved.annulus).toBe(true)
+    if (curved.annulus) {
+      expect(curved.r0).toBeCloseTo(0.5, 9)
+      expect(curved.r1).toBeCloseTo(1.1, 9)
+    }
+  })
+})
+
+describe('sweepRowDrive (the host owns the trigonometry)', () => {
+  it("a level curve turns at speed / radius, the arc bed's own rule", () => {
+    const f = sweepFrames([{ length: Math.PI / 2, radius: 1.25, rise: 0 }])
+    const d = sweepRowDrive(f[0]!, 2)
+    expect(d.omega).toBeCloseTo(2 / 1.25, 9)
+    expect(d.risePerRad).toBe(0)
+  })
+
+  it('a spiral surface runs at the commanded speed along the ramp, not along its plan arc', () => {
+    const f = sweepFrames([SPIRAL])
+    const d = sweepRowDrive(f[0]!, 1.5)
+    // the facet carries omega about the column plus omega * risePerRad upward: together, belt speed
+    const horizontal = d.omega * 0.8
+    const vertical = d.omega * d.risePerRad
+    expect(Math.hypot(horizontal, vertical)).toBeCloseTo(1.5, 9)
+    expect(horizontal).toBeLessThan(1.5) // the plan rate is short of belt speed by the slope
+    expect(d.risePerRad).toBeCloseTo(3 / (3 * TWO_PI), 9) // 1 m a turn
+  })
+
+  it('a straight ramp carries cargo up the slope at the commanded speed', () => {
+    const f = sweepFrames([{ length: 3, radius: 0, rise: 0.5 }])
+    const d = sweepRowDrive(f[0]!, 1)
+    expect(Math.hypot(d.vx, d.vy, d.vz)).toBeCloseTo(1, 9)
+    expect(d.vy / d.vx).toBeCloseTo(0.5 / 3, 9) // along the row's own grade
+    expect(d.omega).toBe(0)
+  })
+
+  it('a negative speed runs the deck back', () => {
+    const f = sweepFrames([SPIRAL])
+    expect(sweepRowDrive(f[0]!, -1).omega).toBeCloseTo(-sweepRowDrive(f[0]!, 1).omega, 9)
+  })
+})
