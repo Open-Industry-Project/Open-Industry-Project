@@ -432,12 +432,13 @@ side-merge snapping), declare it in the manifest:
 A `straight` bed is a line and an `arc` bed is a level curve. A `sweep` bed is both at once, and more: its shape
 is a list of **rows**, each one curvature and one pitch, laid end to end along a centreline.
 
-A row is `[plan length, radius, rise, bank]`:
+A row is `[extent, radius, rise, bank]`:
 
-- **plan length** is how far the row's centreline runs *in plan* (metres), not along the slope. A spiral's is
-  `turns x 2pi x radius`. Measured up the ramp it would depend on the grade, which depends on the length.
-- **radius** is the centreline radius. `0` is straight; positive turns from local +X toward -Z, the way an `arc`
-  bed sweeps.
+- **radius** is the centreline radius, and it decides how the row is measured. `0` is straight; positive turns
+  from local +X toward -Z, the way an `arc` bed sweeps.
+- **extent** is how far the row runs: **degrees of turn** on a curved row, **metres** on a straight one. So three
+  turns is `1080` and a quarter turn is `90`, whatever the radius. (Neither is a distance up the slope, which
+  would depend on the grade, which depends on the length.)
 - **rise** is the height the row gains (negative descends), spread evenly along it.
 - **bank** is reserved and must be `0`. A row that declares one is refused rather than quietly flattened.
 
@@ -449,9 +450,9 @@ Because the rise is spread along the row rather than tilting the whole deck, a r
 ```jsonc
 "conveyor": { "bed": "sweep", "surface": "belt", "speedParam": "speed", "frictionParam": "friction" },
 "params": {
-  // 3 turns at a 0.8 m centreline, 3 m of lift: plan length = 3 x 2pi x 0.8
+  // 3 turns at a 0.8 m centreline, 3 m of lift
   "rows": {
-    "type": "numberList", "arity": 4, "default": [[15.08, 0.8, 3, 0]],
+    "type": "numberList", "arity": 4, "default": [[1080, 0.8, 3, 0]],
     "handle": { "kind": "sweep", "widthParam": "width" }
   },
   "width": { "type": "number", "default": 0.7 }

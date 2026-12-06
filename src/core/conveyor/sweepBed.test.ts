@@ -8,8 +8,9 @@ import { bedOf, bedView } from './conveyorBeds'
 import { conveyingSurfaceAt, conveyorSurfaceVelocity } from './conveyorSurface'
 
 const TWO_PI = Math.PI * 2
-// 3 turns at a 0.8 m centreline, 3 m of rise: the shape a spiral conveyor is
-const SPIRAL_ROW = [3 * TWO_PI * 0.8, 0.8, 3, 0]
+// 3 turns at a 0.8 m centreline, 3 m of rise: the shape a spiral conveyor is. A curved row declares its turn in
+// degrees, so three turns is 1080 and the plan arc it covers is the host's to work out.
+const SPIRAL_ROW = [1080, 0.8, 3, 0]
 const GRADE = 3 / (3 * TWO_PI * 0.8)
 
 // a swept deck: a `sweep` handle on its rows numberList, drawn geometry that conveys
@@ -41,12 +42,12 @@ describe('the sweep bed', () => {
   it('reads its rows, and refuses a row it cannot honour', () => {
     registerPackage(sweepPkg())
     const v = bedView(spiral(), 'sweep')
-    expect(v?.rows).toEqual([{ length: SPIRAL_ROW[0], radius: 0.8, rise: 3 }])
+    expect(v?.rows).toEqual([{ length: 3 * TWO_PI * 0.8, radius: 0.8, rise: 3 }]) // resolved to its plan arc
     expect(v?.width).toBe(0.6)
     expect(v?.frames.length).toBe(1)
     // bank is reserved: a row that declares one is refused rather than silently flattened
     expect(bedOf(swept([[2, 0, 0, 5]]))).toBeNull()
-    expect(bedOf(swept([[0, 0.8, 1, 0]]))).toBeNull() // a row of no length
+    expect(bedOf(swept([[0, 0.8, 1, 0]]))).toBeNull() // a row of no extent
     expect(bedOf(swept([]))).toBeNull()
   })
 
@@ -69,7 +70,7 @@ describe('the sweep bed', () => {
 
   it('a ramp out of a curve leaves facing its own way, not the part\'s', () => {
     registerPackage(sweepPkg())
-    const part = swept([[Math.PI / 2, 1, 0, 0], [2, 0, 0.5, 0]])
+    const part = swept([[90, 1, 0, 0], [2, 0, 0.5, 0]])
     const ends = bedOf(part)!.localEnds(part)
     const front = ends.find((e) => e.end === 'front')!
     // a quarter turn then 2 m: the head is 1 m along +X and 3 m along -Z, pointing -Z, half a metre up
@@ -159,7 +160,7 @@ describe('a swept deck as a solid', () => {
 
   it('a quarter turn keeps its corner of the plan rather than taking the whole circle', () => {
     registerPackage(sweepPkg())
-    const part = swept([[Math.PI / 2, 1, 0, 0]])
+    const part = swept([[90, 1, 0, 0]])
     const fp = bedOf(part)!.footprint(part)
     // the turn covers x in [-0.3, 1.3] and z in [-1.3, 0.3], not the full ±1.3 both ways
     expect(fp.hx).toBeCloseTo(0.8, 2)

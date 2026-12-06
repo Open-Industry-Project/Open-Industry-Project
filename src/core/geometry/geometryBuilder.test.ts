@@ -136,18 +136,18 @@ describe('sweptPath - a 3-D centreline from rows, so a swept deck draws the deck
 
   it('a quarter turn steps at the segment limit and leaves +X heading -Z', () => {
     const g = createGeometryBuilder()
-    const path = g.sweptPath([[Math.PI / 2, 1, 0, 0]])
+    const path = g.sweptPath([[90, 1, 0, 0]]) // a curved row declares its turn in degrees
     expect(path.length).toBe(10) // 9 steps at the 10 degree default
     const end = path[path.length - 1]!
     expect(end[0]).toBeCloseTo(1, 9)
     expect(end[2]).toBeCloseTo(-1, 9)
     for (const p of path) expect(Math.hypot(p[0] - 0, p[2] + 1)).toBeCloseTo(1, 9) // on the circle
-    expect(g.sweptPath([[Math.PI / 2, 1, 0, 0]], 45).length).toBe(3)
+    expect(g.sweptPath([[90, 1, 0, 0]], 45).length).toBe(3)
   })
 
   it('a spiral climbs a turn of rise a turn, and a mesh lofts along it', () => {
     const g = createGeometryBuilder()
-    const path = g.sweptPath([[3 * Math.PI * 2 * 0.8, 0.8, 3, 0]])
+    const path = g.sweptPath([[1080, 0.8, 3, 0]]) // three turns at 0.8 m, lifting 3 m
     expect(path.length).toBe(109)
     expect(path[0]![1]).toBeCloseTo(0, 9)
     expect(path[36]![1]).toBeCloseTo(1, 9)
@@ -162,6 +162,6 @@ describe('sweptPath - a 3-D centreline from rows, so a swept deck draws the deck
     const g = createGeometryBuilder()
     expect(g.sweptPath([])).toEqual([])
     expect(g.sweptPath([[3, 1, 0, 5]])).toEqual([]) // bank is reserved
-    expect(g.sweptPath([[33 * Math.PI * 2 * 0.5, 0.5, 0, 0]])).toEqual([]) // past the turn cap
+    expect(g.sweptPath([[33 * 360, 0.5, 0, 0]])).toEqual([]) // past the turn cap
   })
 })

@@ -142,16 +142,27 @@ describe('sweepRowDrive (the host owns the trigonometry)', () => {
   })
 })
 
-describe('readSweepRows', () => {
-  it('reads the four columns, taking a missing rise as level', () => {
+describe('readSweepRows (the declared spelling)', () => {
+  it('a straight row declares metres', () => {
     expect(readSweepRows([[3, 0, 0.5, 0]])).toEqual([{ length: 3, radius: 0, rise: 0.5 }])
-    expect(readSweepRows([[3, 0]])).toEqual([{ length: 3, radius: 0, rise: 0 }])
+    expect(readSweepRows([[3, 0]])).toEqual([{ length: 3, radius: 0, rise: 0 }]) // a missing rise is level
+    // a radius too large to turn measurably is a straight row, so its extent is metres too
+    expect(readSweepRows([[4, 5000, 0, 0]])).toEqual([{ length: 4, radius: 5000, rise: 0 }])
+  })
+
+  it('a curved row declares degrees of turn, so a spiral needs no trigonometry', () => {
+    // three turns at 0.8 m: the author writes the turn, not 3 x 2pi x 0.8
+    expect(readSweepRows([[1080, 0.8, 3, 0]])).toEqual([{ length: 3 * TWO_PI * 0.8, radius: 0.8, rise: 3 }])
+    const quarter = readSweepRows([[90, 1.25, 0, 0]])!
+    expect(quarter[0]!.length).toBeCloseTo((Math.PI / 2) * 1.25, 12)
+    // the radius sign still decides which way it turns, so the extent stays positive
+    expect(readSweepRows([[90, -1.25, 0, 0]])![0]!.length).toBeCloseTo((Math.PI / 2) * 1.25, 12)
   })
 
   it('refuses what it cannot build rather than quietly flattening it', () => {
     expect(readSweepRows([])).toBeNull()
     expect(readSweepRows(null)).toBeNull()
-    expect(readSweepRows([[0, 1, 0, 0]])).toBeNull() // a row of no length
+    expect(readSweepRows([[0, 1, 0, 0]])).toBeNull() // a row of no extent
     expect(readSweepRows([[-2, 1, 0, 0]])).toBeNull()
     expect(readSweepRows([[3, Number.NaN, 0, 0]])).toBeNull()
     expect(readSweepRows([[3, 0, Number.POSITIVE_INFINITY, 0]])).toBeNull()
@@ -163,11 +174,10 @@ describe('readSweepRows', () => {
     const one = [1, 1, 0, 0]
     expect(readSweepRows(Array.from({ length: SWEEP_MAX_ROWS }, () => one))).not.toBeNull()
     expect(readSweepRows(Array.from({ length: SWEEP_MAX_ROWS + 1 }, () => one))).toBeNull()
-    // a mistyped length on a tight radius is the way to ask for a hundred thousand facets
-    const turns = (n: number): number[][] => [[n * TWO_PI * 0.5, 0.5, 0, 0]]
-    expect(readSweepRows(turns(SWEEP_MAX_TURNS - 1))).not.toBeNull()
-    expect(readSweepRows(turns(SWEEP_MAX_TURNS + 1))).toBeNull()
-    // a long straight row is no such cost, so length alone is not capped
+    // a mistyped extent is the way to ask for a hundred thousand facets
+    expect(readSweepRows([[(SWEEP_MAX_TURNS - 1) * 360, 0.5, 0, 0]])).not.toBeNull()
+    expect(readSweepRows([[(SWEEP_MAX_TURNS + 1) * 360, 0.5, 0, 0]])).toBeNull()
+    // a long straight row is no such cost, so metres alone are not capped
     expect(readSweepRows([[5000, 0, 0, 0]])).not.toBeNull()
   })
 })

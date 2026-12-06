@@ -543,7 +543,6 @@ export interface SweepConveyorView {
   rows: SweepRow[]
   frames: SweepRowFrame[]
   width: number
-  writeRows(rows: readonly SweepRow[]): Record<string, ParamValue>
 }
 
 const sweepConveyorView = memoByParams(function sweepConveyorViewUncached(part: PartInstance): SweepConveyorView | null {
@@ -557,12 +556,7 @@ const sweepConveyorView = memoByParams(function sweepConveyorViewUncached(part: 
   if (!rows) return null
   const wv = param(keys.widthKey)
   const bounds = pkg.geometry.kind !== 'cargo' ? pkg.geometry.bounds : undefined
-  return {
-    rows,
-    frames: sweepFrames(rows),
-    width: typeof wv === 'number' && wv > 0 ? wv : (bounds?.width ?? 1),
-    writeRows: (rs) => ({ [keys.key]: rs.map((r) => [r.length, r.radius, r.rise, 0]) as unknown as ParamValue }),
-  }
+  return { rows, frames: sweepFrames(rows), width: typeof wv === 'number' && wv > 0 ? wv : (bounds?.width ?? 1) }
 })
 
 /** The place on a swept deck over a part-local plan point: the one nearest the world height `nearY`, or the

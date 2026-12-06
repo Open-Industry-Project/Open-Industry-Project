@@ -70,16 +70,16 @@ async function main() {
         '})',
       ].join('\n')
       // the spiral is one row; the ramp is a quarter turn into a long straight climb, so its straight row runs
-      // local -Z and not the part's forward
-      const spiralRows = [[TURNS * Math.PI * 2 * RADIUS, RADIUS, RISE, 0]]
-      const rampRows = [[Math.PI / 2, 1, 0, 0], [6, 0, 6 * RAMP_GRADE, 0]]
+      // local -Z and not the part's forward. A curved row declares degrees of turn, a straight one metres.
+      const spiralRows = [[TURNS * 360, RADIUS, RISE, 0]]
+      const rampRows = [[90, 1, 0, 0], [6, 0, 6 * RAMP_GRADE, 0]]
       const pkg = {
         format: 6,
         id: 'test.swept-deck',
         name: 'Swept Deck',
         conveyor: { bed: 'sweep', surface: 'belt', speedParam: 'speed', frictionParam: 'friction' },
         params: {
-          // [plan length, radius, rise, bank]; a spiral's plan length is turns x 2pi x radius
+          // [extent, radius, rise, bank]; extent is degrees of turn on a curved row, metres on a straight one
           rows: { type: 'numberList', arity: 4, default: spiralRows, handle: { kind: 'sweep', widthParam: 'width' } },
           width: { type: 'number', default: WIDTH },
           speed: { type: 'number', default: 0, min: -3, max: 3 },

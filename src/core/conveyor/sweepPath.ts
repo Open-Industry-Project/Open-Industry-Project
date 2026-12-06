@@ -1,12 +1,14 @@
 /**
- * One row of a swept deck: a segment of the centreline at one curvature and one pitch.
+ * One row of a swept deck, resolved: a segment of the centreline at one curvature and one pitch.
  *
- * `length` is the row's **plan** arc length, not its length along the ramp, and `rise` is the height over it. A
- * spiral is then written from what an author knows (`turns * 2pi * radius`, and the rise); were `length` measured up
- * the ramp it would depend on the grade, which depends on the length. The surface is longer than the plan by
- * hypot(1, rise/length), which is how a commanded m/s divides between turning and climbing: see
- * {@link sweepRowDrive}. A belt `path` row
- * spells its rows the other way (a length along the tilt plus an angle), since a belt cannot turn in plan.
+ * `length` is the row's **plan** arc length in metres, not its length along the ramp: measured up the ramp it
+ * would depend on the grade, which depends on the length. The surface is longer than the plan by
+ * hypot(1, rise/length), which is how a commanded m/s divides between turning and climbing
+ * ({@link sweepRowDrive}).
+ *
+ * This is the resolved form, which the generators and readers work in. A **declared** row says how far a curve
+ * turns in degrees rather than the plan arc that comes to, so nobody writes trigonometry to spell a spiral:
+ * {@link readSweepRows} is the only place the two meet.
  */
 export interface SweepRow {
   /** plan arc length of the centreline over this row (m, > 0) */
@@ -71,6 +73,8 @@ export interface SweepCandidate {
   lateral: number
 }
 
+const DEG = Math.PI / 180
+
 /** a straight row declares radius 0; a radius past this is treated as straight, since its turn is unmeasurable */
 const STRAIGHT_R = 1000
 
@@ -85,9 +89,17 @@ export const SWEEP_MAX_ROWS = 64
 export const SWEEP_MAX_TURNS = 32
 
 /**
- * Read a declared rows table (`[plan length, radius, rise, bank]` each) as rows, or null if it is absent,
- * malformed or past the caps. A radius of 0 is a straight row, and `bank` is reserved: a row that declares one
- * is refused rather than quietly flattened, so a deck that cannot be built does not look built.
+ * Read a declared rows table as resolved rows. A declared row is `[extent, radius, rise, bank]`:
+ *
+ * - `extent` is **degrees of turn** on a curved row and **metres** on a straight one, which the radius decides.
+ *   A three-turn spiral is `[1080, 0.8, 3, 0]`, spelled the way the `arc` bed asks for a curve (a sweep in
+ *   degrees beside a radius) rather than as the plan arc that works out to.
+ * - `radius` is the centreline radius in metres. 0 is straight, and positive turns from +X toward -Z.
+ * - `rise` is the height the row gains, negative to descend.
+ * - `bank` is reserved and must be 0: a row that declares one is refused rather than quietly flattened, so a
+ *   deck that cannot be built does not look built.
+ *
+ * Null for a table that is absent, malformed, or past the caps.
  */
 export function readSweepRows(v: unknown): SweepRow[] | null {
   if (!Array.isArray(v) || v.length === 0 || v.length > SWEEP_MAX_ROWS) return null
@@ -95,14 +107,19 @@ export function readSweepRows(v: unknown): SweepRow[] | null {
   let turns = 0
   for (const row of v) {
     if (!Array.isArray(row)) return null
-    const [length, radius, rise, bank] = row as unknown[]
-    if (typeof length !== 'number' || !(length > 0)) return null
+    const [extent, radius, rise, bank] = row as unknown[]
+    if (typeof extent !== 'number' || !(extent > 0)) return null
     if (typeof radius !== 'number' || !Number.isFinite(radius)) return null
     if (rise !== undefined && (typeof rise !== 'number' || !Number.isFinite(rise))) return null
     if (bank !== undefined && bank !== 0) return null
-    if (!isStraight(radius)) turns += Math.abs(length / radius) / (Math.PI * 2)
+    if (isStraight(radius)) {
+      out.push({ length: extent, radius, rise: rise ?? 0 })
+      continue
+    }
+    turns += extent / 360
     if (turns > SWEEP_MAX_TURNS) return null
-    out.push({ length, radius, rise: rise ?? 0 })
+    // the turn the author wrote, as the plan arc it covers: everything downstream works in arc length
+    out.push({ length: Math.abs(radius) * extent * DEG, radius, rise: rise ?? 0 })
   }
   return out
 }
