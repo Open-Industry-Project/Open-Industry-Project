@@ -311,8 +311,7 @@ itself shows only on an installed build.
 
 ## Scripted runs
 
-`electron smoke.cjs` against the dev server checks that the full editor runs in Electron. Physics is WASM Jolt
-here too. There is no native Jolt addon or native physics-to-render bridge in this shell.
+Physics is WASM Jolt here too. There is no native Jolt addon or native physics-to-render bridge in this shell.
 
 For scripted or headless runs, clear `ELECTRON_RUN_AS_NODE` first. Otherwise Electron runs the script as plain
 Node, and `require('electron')` returns a path string (`app` is undefined).

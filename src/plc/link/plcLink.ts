@@ -2,7 +2,7 @@
 // named-tag IO map (sensors in, actuators out) + one scan per tick. This decouples
 // the sim from *what* runs the logic:
 //   - LocalPlcLink  -> an ST program compiled + interpreted in this thread (training)
-//   - (future) WsPlcLink -> a real PLC / FTEcho / soft-PLC reached over WebSocket (demos)
+//   - a link to a controller outside this thread, which would implement the same interface
 // When the sim grows a device-signal bus, it talks to this interface, not to either
 // backend directly.
 

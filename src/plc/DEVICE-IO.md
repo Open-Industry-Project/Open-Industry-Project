@@ -191,8 +191,7 @@ attaches. The controller mirrors the same set (`plcDrivenKeys`) for the pilot cr
 prompt. It shows only for `'tag'` params marked `autoWhenDriven` in the part's schema, the ones the script's auto
 gate reads. A driven tag the device merely publishes (a button's press) or reads as an indicator (a button's
 `lampTag`) never owns the interaction, so those stay a plain "Use". Declared program *inputs* are not driven:
-reading a tag isn't owning it. `WsPlcLink` ([`wsPlcLink.ts`](wsPlcLink.ts), server half [`softPlc.ts`](softPlc.ts))
-ships its output names at attach in the same way. The editor does not use it.
+reading a tag isn't owning it.
 
 ## Process image + fixed-timestep scan
 
@@ -250,8 +249,8 @@ reads a *frozen* copy of its inputs and writes its outputs once at the end. Two 
 
 > **The interleave is a `LocalPlcLink` concern, not a `PlcLink`-wide one.** It works because the local
 > interpreter scans on *our* clock. A remote PLC owns its **own** scan cadence, and you cannot drive it one
-> `step()` per 10 ms scan over a socket. So `WsPlcLink`, which the editor does not use, is a **main-thread** link:
-> it exchanges the process image at roughly frame rate through the direct-injection seam (`SimClient.setTags` +
+> `step()` per 10 ms scan over a socket. A link to one would be a **main-thread** link that
+> exchanges the process image at roughly frame rate through the direct-injection seam (`SimClient.setTags` +
 > `frame.tags`), **not** through `PlcHost`. Sampling fidelity note: scans faster than the step period all see
 > the same `%I` within a step (inputs only change when physics steps), so the scan samples at the sim
 > rate (the world's true information rate). A shorter cycle time gives finer timer/edge resolution, not a

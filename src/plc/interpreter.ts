@@ -199,7 +199,6 @@ function instanceStore(fb: UserFb, globals: GlobalStore | null): GlobalStore {
     image: {
       chunks: img.chunks,
       home: (n) => (own.has(identKey(n)) ? img.home(n) : outer?.home(n)),
-      index: (n) => img.index(n),
     },
   }
 }
@@ -287,16 +286,13 @@ const CHUNK_FIELDS = 512
 /**
  * A POU's variables, or the program's globals: one fixed-shape record (shapedRecord), or for a POU past CHUNK_FIELDS
  * several, each a fixed-shape record of up to that many, split in declaration order. Every variable has one home chunk,
- * fixed for the definition, so generated code addresses it by index (`V2.Tag900`) and everything that goes by name
- * asks `home`. The chunks are never replaced, so a reference to one stays good for the image's life. A POU that fits one
+ * fixed for the definition, and everything that goes by name asks `home`. The chunks are never replaced, so a reference to one stays good for the image's life. A POU that fits one
  * chunk (nearly all) is exactly the record it always was.
  */
 interface Image {
   readonly chunks: readonly Record<string, DataValue>[]
   /** the chunk holding `name`; undefined for a name it does not hold (a one-chunk image answers its record for any name) */
   home(name: string): Record<string, DataValue> | undefined
-  /** the index of `name`'s chunk (0 for a one-chunk image, and for a name it does not hold) */
-  index(name: string): number
 }
 
 /** How a definition's fields fall into chunks: computed once per definition, shared by its every instance. */
@@ -321,7 +317,7 @@ function makeImage(key: object, fields: readonly { name: string; type: DataType 
   const chunks = lay.slices.map((slice) => shapedRecord(slice, slice))
   if (chunks.length === 1) {
     const only = chunks[0]!
-    return { chunks, home: () => only, index: () => 0 }
+    return { chunks, home: () => only }
   }
   const at = lay.at
   return {
@@ -330,7 +326,6 @@ function makeImage(key: object, fields: readonly { name: string; type: DataType 
       const i = at.get(name)
       return i === undefined ? undefined : chunks[i]
     },
-    index: (name) => at.get(name) ?? 0,
   }
 }
 

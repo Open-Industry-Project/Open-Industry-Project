@@ -22,7 +22,7 @@
 // keeps it unchanged, but cannot run: it is listed with the reason and fails the check.
 //
 // Exit 0 = valid, 1 = invalid (or unrunnable, or repaired with --strict), 2 = usage/IO error. Runs the REAL src/core validators through vite's
-// SSR module loader (the repo's programmatic-vite pattern, see build-embedded-plc.mjs), so there is
+// SSR module loader (the repo's programmatic-vite pattern), so there is
 // no second validator implementation to drift from the app.
 
 import { readFileSync, statSync, writeFileSync } from 'node:fs'

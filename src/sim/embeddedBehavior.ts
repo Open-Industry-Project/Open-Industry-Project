@@ -1,5 +1,4 @@
-// Flat, FFI-friendly façade over the custom-part behavior runtime - the behavior twin of
-// embeddedPlc.ts. A host (the browser sim worker, locked down so part code compiles inside an SES
+// Flat, FFI-friendly façade over the custom-part behavior runtime. A host (the browser sim worker, locked down so part code compiles inside an SES
 // Compartment: docs/part-sandbox.md) evaluates this bundle once, then drives user part scripts through strings +
 // numbers only. No objects cross the boundary and no host APIs (Date.now / Math.random / window /
 // fetch) are used, so the same part script runs across both shipping surfaces (browser + Electron) and

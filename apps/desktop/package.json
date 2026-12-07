@@ -64,7 +64,6 @@
     "files": [
       "*.cjs",
       "!*.test.cjs",
-      "!smoke.cjs",
       "vendor/libplctag/plctag.dll",
       "vendor/libplctag/libplctag.so",
       "vendor/libplctag/LICENSE-MPL-2.0.txt",

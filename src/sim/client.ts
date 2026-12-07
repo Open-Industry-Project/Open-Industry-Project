@@ -437,7 +437,7 @@ export class SimClient {
   /** Push PLC tag values to the worker directly, for custom-part behaviors to read (device-IO bus,
    *  PLC→part half). The local program does not route through here; it scans in-worker (PlcHost).
    *  So this is the direct-injection seam: test hooks driving tags with no program attached, and
-   *  the per-frame process-image exchange a future remote-PLC (WsPlcLink) backend needs. While a
+   *  the per-frame process-image exchange a remote-PLC backend would need. While a
    *  local program is attached its scans overwrite these values, so don't mix the two. */
   setTags(tags: Record<string, number | boolean>): void {
     if (!this._running) return

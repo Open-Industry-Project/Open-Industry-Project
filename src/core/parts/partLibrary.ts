@@ -42,9 +42,6 @@ export interface LibraryPart {
   category?: string
   /** what it is and what it is for, a paragraph of plain text (shown in Get parts) */
   description?: string
-  /** read from indexes written while publishers chose training use; no longer written (every listed part is under MIT
-   *  and CC BY 4.0, which allow any use) */
-  training?: boolean
   /** who submitted it, in the listed library: a GitHub account or organization (core/parts/partSubmission.ts publisherOf) */
   publisher?: string
   /** the name and site it is published as, when its namespace gives one (core/parts/partSubmission.ts publishedAsOf).
@@ -122,7 +119,6 @@ export function validateLibraryIndex(raw: unknown): { index: PartLibraryIndex } 
     if (!isText(part.name)) bad(`${at}.name must be a non-empty string`)
     if (part.category !== undefined && !isText(part.category, 64)) bad(`${at}.category must be a non-empty string`)
     if (part.description !== undefined && !isText(part.description, 2000)) bad(`${at}.description must be text of at most 2000 characters`)
-    if (part.training !== undefined && typeof part.training !== 'boolean') bad(`${at}.training must be true or false`)
     if (part.publisher !== undefined && (typeof part.publisher !== 'string' || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(part.publisher))) bad(`${at}.publisher must be a GitHub account or organization name`)
     if (part.publishedAs !== undefined) {
       const as = part.publishedAs
