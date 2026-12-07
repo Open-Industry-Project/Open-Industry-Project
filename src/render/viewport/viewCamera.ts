@@ -113,6 +113,7 @@ export type CameraHost = Pick<
   | 'raycaster'
   | 'selection'
   | 'setPointerRay'
+  | 'mouse3d'
   | 'stagingId'
   | 'stopFollow'
   | 'xr'
@@ -426,8 +427,15 @@ export function endOrbitSnap(view: CameraHost): void {
   view.nav.orbitSnap = null
 }
 
+/** what turning about a pivot reaches: the rig and the scratch values of {@link CameraNavState} */
+export interface PivotHost {
+  readonly camera: Pick<Object3D, 'position' | 'up'>
+  readonly controls: { readonly target: Vector3 }
+  readonly nav: Pick<CameraNavState, 'pivotM' | 'pivotQ0' | 'pivotQ1' | 'pivotT0' | 'pivotD' | 'pivotRD'>
+}
+
 /** before a turn about the target: note the target and the rig's orientation (as lookAt gives it) */
-export function notePivotStart(view: CameraHost): void {
+export function notePivotStart(view: PivotHost): void {
   const t0 = view.nav.pivotT0.copy(view.controls.target)
   view.nav.pivotQ0.setFromRotationMatrix(view.nav.pivotM.lookAt(view.camera.position, t0, view.camera.up))
 }
@@ -436,7 +444,7 @@ export function notePivotStart(view: CameraHost): void {
  * After a turn about the target (noted by notePivotStart): move camera and target together so the turn was
  * about `pivot` instead. Returns false when the rig did not turn.
  */
-export function shiftToPivot(view: CameraHost, pivot: Vector3): boolean {
+export function shiftToPivot(view: PivotHost, pivot: Vector3): boolean {
   view.nav.pivotQ1.setFromRotationMatrix(view.nav.pivotM.lookAt(view.camera.position, view.controls.target, view.camera.up))
   const r = view.nav.pivotQ1.multiply(view.nav.pivotQ0.invert())
   if (1 - Math.abs(r.w) < 1e-12) return false
@@ -522,15 +530,13 @@ export function zoomPivotAt(view: CameraHost, clientX: number, clientY: number):
   const last = view.nav.zoomPick
   if (clientX === last.x && clientY === last.y && now - last.at < 250) return
   view.nav.zoomPick = { x: clientX, y: clientY, at: now }
-  view.setPointerRay(clientX, clientY)
-  const ray = view.raycaster.ray
-  const far = view.camera.far
-  for (const hit of view.raycaster.intersectObjects(view.raycastParts(far), true)) {
-    if (hit.distance > far) break
-    if (!zoomTargetable(view, hit.object)) continue
-    view.nav.zoomPivot.copy(hit.point)
+  const surface = surfaceAt(view, clientX, clientY)
+  if (surface) {
+    view.nav.zoomPivot.copy(surface)
     return
   }
+  const ray = view.raycaster.ray
+  const far = view.camera.far
   const floor = ray.intersectPlane(view.groundPlane, view.hitPoint)
   if (floor && floor.distanceTo(ray.origin) <= far) {
     view.nav.zoomPivot.copy(floor)
@@ -538,6 +544,50 @@ export function zoomPivotAt(view: CameraHost, clientX: number, clientY: number):
   }
   const depth = view.camTmp.subVectors(view.controls.target, view.camera.position).length()
   ray.at(Math.max(depth, WHEEL_ZOOM.minPivotDistance), view.nav.zoomPivot)
+}
+
+/** The visible surface under a client position, or null when the ray hits nothing drawn within the far plane. */
+export function surfaceAt(view: CameraHost, clientX: number, clientY: number): Vector3 | null {
+  view.setPointerRay(clientX, clientY)
+  const far = view.camera.far
+  for (const hit of view.raycaster.intersectObjects(view.raycastParts(far), true)) {
+    if (hit.distance > far) break
+    if (!zoomTargetable(view, hit.object)) continue
+    return hit.point
+  }
+  return null
+}
+
+/**
+ * The point a 3D mouse gesture turns about: the surface under the pointer (when it is over the viewport and
+ * hits something), else the selection's centre, else the centre of all parts, else null (the orbit target).
+ * The result is a fresh vector.
+ */
+export function pickMouse3dPivot(view: CameraHost, pointer: { x: number; y: number } | null): Vector3 | null {
+  if (pointer) {
+    const hit = surfaceAt(view, pointer.x, pointer.y)
+    if (hit) return hit.clone()
+  }
+  const chosen: Entry[] = []
+  for (const id of view.selection) {
+    const e = view.entries.get(id)
+    if (e) chosen.push(e)
+  }
+  // A centre off screen would swing the view away, so it falls through, as in pickOrbitPivot.
+  if (chosen.length > 0) {
+    const c = frameBounds(view, chosen).center
+    if (onScreen(view, c)) return c.clone()
+  }
+  if (view.entries.size > 0) {
+    const c = frameBounds(view, [...view.entries.values()]).center
+    if (onScreen(view, c)) return c.clone()
+  }
+  return null
+}
+
+function onScreen(view: CameraHost, p: Vector3): boolean {
+  const ndc = view.nav.pivotD.copy(p).project(view.camera)
+  return ndc.z >= -1 && ndc.z <= 1 && Math.abs(ndc.x) <= 1 && Math.abs(ndc.y) <= 1
 }
 
 /**
@@ -583,8 +633,9 @@ export function stepWheelZoom(view: CameraHost, dt: number): void {
 export function trackCameraSettle(view: CameraHost): void {
   if (!view.onCameraSettled) return
   // a navigation gesture or the headset is still driving the camera: it has not come to rest, only
-  // paused mid-flight (a freelook hover between WASD taps holds a pose for whole seconds)
-  if (view.isNavigating() || view.xr?.presenting === true) {
+  // paused mid-flight (a freelook hover between WASD taps holds a pose for whole seconds, a 3D mouse push
+  // against a distance clamp holds one for as long as it is pushed)
+  if (view.isNavigating() || view.mouse3d.active || view.xr?.presenting === true) {
     view.nav.settleMoved = true
     view.nav.settleSince = 0
     return

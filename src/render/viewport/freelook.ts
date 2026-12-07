@@ -102,6 +102,19 @@ export class Freelook {
     return this.panning
   }
 
+  /** the flight's current speed in m/s, boost included */
+  get flySpeed(): number {
+    return this.speed * (this.boosting ? BOOST : 1)
+  }
+
+  /** turn the look direction by radians (+yaw left, +pitch up), on the same yaw/pitch the mouse turns */
+  turn(dYaw: number, dPitch: number): void {
+    if (!this.isActive) return
+    this.yaw += dYaw
+    this.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, this.pitch + dPitch))
+    this.applyRotation()
+  }
+
   /** pilot mode owns the pointer lock; suspend RMB-fly (and its lock listeners) while it runs */
   setSuspended(suspended: boolean): void {
     this.suspended = suspended
@@ -143,7 +156,7 @@ export class Freelook {
     if (this.keys.has('fly.up')) m.y += 1
     if (this.keys.has('fly.down')) m.y -= 1
     if (m.lengthSq() < 1e-12) return
-    m.normalize().multiplyScalar(this.speed * (this.boosting ? BOOST : 1) * dt)
+    m.normalize().multiplyScalar(this.flySpeed * dt)
     this.camera.position.add(m)
   }
 

@@ -55,6 +55,10 @@ declare global {
        *  counts or screenshots the finished scene waits on. A timed wait screenshots a half-built scene and
        *  still reads as a passing gate (see docs/e2e-and-budgets.md on the draw budget's staircase). Exposed in App.tsx. */
       assetsBusy?: () => boolean
+      /** @internal test hook: feed a 3D mouse input report (WebHID report id, data bytes) through the device path
+       *  (mouse3d/device.ts), so a gate drives motion and buttons without a device. The first report loads the
+       *  device code; `loaded` says whether it runs. Exposed in mouse3d/lazyStart.ts. */
+      mouse3d?: { feedReport(reportId: number, bytes: ArrayLike<number>): Promise<void>; loaded(): boolean }
       /** ?bench: the device benchmark's live result blob (editor/bench.ts), for verify-bench-mode */
       bench?: () => import('./bench').BenchResult | null
       /** The scene file's text, and Import Project's scene-file path: opening one as a new project named after

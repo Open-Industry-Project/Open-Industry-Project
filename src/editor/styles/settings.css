@@ -203,7 +203,8 @@
 }
 
 .settings-window button:focus-visible,
-.settings-window select:focus-visible {
+.settings-window select:focus-visible,
+.settings-window summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -262,15 +263,84 @@
   font-weight: 600;
 }
 
-/* A search hides what it left empty: a category or group without a row. */
+/* A search hides what it left empty: a category or group without a row, and a sub-heading without one. */
 .settings-body.searching .settings-category:not(:has(.setting-row, .shortcut-row)),
-.settings-body.searching .settings-group:not(:has(.setting-row)) {
+.settings-body.searching .settings-group:not(:has(.setting-row)),
+.settings-subgroup:not(:has(.setting-row)) {
   display: none;
 }
 
 /* shortcut matches take the pane's full width, not one half of the two-column table */
 .settings-body.searching .shortcuts-groups {
   columns: 1;
+}
+
+.settings-subgroup,
+.settings-diagnostics {
+  margin-top: 16px;
+}
+
+/* a run of rows inside a group (the 3D mouse's invert and button sets): sentence case, a step under the group's caps */
+.settings-subgroup h4,
+.settings-disclosure summary {
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* a note for every row of a sub-group, said once under its heading */
+.settings-subgroup-hint {
+  max-width: 62ch;
+  margin: 0 0 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-dim);
+}
+
+/* a folded sub-group: its heading is the toggle, with a chevron that turns when it opens */
+.settings-disclosure summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding: 2px 6px 2px 0;
+  border-radius: 4px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.settings-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-disclosure summary::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin: 0 1px 0 2px;
+  border-right: 1.5px solid var(--text-dim);
+  border-bottom: 1.5px solid var(--text-dim);
+  transform: rotate(-45deg);
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.settings-disclosure[open] summary::before {
+  transform: rotate(45deg);
+}
+
+.settings-disclosure summary:hover::before {
+  border-color: var(--text);
+}
+
+.settings-disclosure[open] summary {
+  margin-bottom: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-disclosure summary::before {
+    transition: none;
+  }
 }
 
 .settings-empty {
@@ -387,6 +457,15 @@
   flex: none;
 }
 
+/* a key's printed name beside its row's label (the 3D mouse's buttons), a size under the Keyboard list's caps */
+.settings-window kbd.setting-keycap {
+  margin-left: 8px;
+  padding: 1px 5px;
+  font-size: 10px;
+  color: var(--text-dim);
+  vertical-align: 1px;
+}
+
 /* A switch has no text, so it lines up with its label's first line rather than a baseline. */
 .setting-control:has(> .setting-switch) {
   align-self: flex-start;
@@ -476,6 +555,21 @@
   }
 }
 
+/* the one action a row asks for (3D mouse: Allow full access), filled with the accent; --bg text on it is 4.6:1
+   light and 5.4:1 dark */
+.setting-button.setting-button-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.setting-button.setting-button-primary:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+  color: var(--bg);
+}
+
 .setting-select {
   padding: 3px 6px;
   border-radius: 4px;
@@ -489,6 +583,19 @@
 .setting-button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* a slider with its value beside it (3D mouse speed) */
+.setting-range {
+  width: 140px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.setting-range-value {
+  min-width: 32px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .setting-input {

@@ -64,6 +64,8 @@ import {
 import { setLoadStage, signalScenePainted } from '../renderReady'
 import type { Environment } from '../env'
 import { Freelook } from './freelook'
+import { Mouse3dNavState, applyMouse3d, setMouse3dMotion } from './mouse3dNav'
+import type { Mouse3dMotion } from './mouse3dNav'
 import { Pilot } from './pilot'
 import type { PilotColliders } from './pilot'
 import { auditGpuTextures } from './gpuTextureAudit'
@@ -269,6 +271,8 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
   readonly orbitGizmo: OrbitGizmo
   /** internal - editor camera navigation's own state (viewCamera.ts) */
   readonly nav = new CameraNavState()
+  /** internal - 3D mouse navigation's own state (mouse3dNav.ts) */
+  readonly mouse3d = new Mouse3dNavState()
   /** see IRenderView.onProjectionChanged */
   onProjectionChanged: ((mode: ProjectionMode) => void) | null = null
 
@@ -492,6 +496,8 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     window.addEventListener('keyup', this.onShiftChange)
     window.addEventListener('blur', this.onWindowBlur)
     this.renderer.domElement.addEventListener('pointerdown', this.onShiftChange)
+    this.renderer.domElement.addEventListener('pointermove', this.onMouse3dPointer)
+    this.renderer.domElement.addEventListener('pointerleave', this.onMouse3dPointerLeave)
 
     // cancel navigation: snapshot on an orbit/pan drag start so a right-click
     // or Esc mid-drag snaps the camera back. The abort listeners run in the capture
@@ -1704,6 +1710,24 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     viewCamera.orbitBy(this, dxPx, dyPx)
   }
 
+  /** the pointer's position, for the point a 3D mouse gesture turns about */
+  private onMouse3dPointer = (e: PointerEvent): void => {
+    this.mouse3d.pointer = { x: e.clientX, y: e.clientY }
+  }
+
+  private onMouse3dPointerLeave = (): void => {
+    this.mouse3d.pointer = null
+  }
+
+  /** the point a 3D mouse gesture starting now turns about (Mouse3dHost) */
+  pickPivot(pointer: { x: number; y: number } | null): Vector3 | null {
+    return viewCamera.pickMouse3dPivot(this, pointer)
+  }
+
+  setMouse3dMotion(m: Mouse3dMotion | null): void {
+    setMouse3dMotion(this.mouse3d, m)
+  }
+
   isNavigating(): boolean {
     return this.freelook.active || this.pilot.active
   }
@@ -1961,6 +1985,8 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     window.removeEventListener('keyup', this.onShiftChange)
     window.removeEventListener('blur', this.onWindowBlur)
     this.renderer.domElement.removeEventListener('pointerdown', this.onShiftChange)
+    this.renderer.domElement.removeEventListener('pointermove', this.onMouse3dPointer)
+    this.renderer.domElement.removeEventListener('pointerleave', this.onMouse3dPointerLeave)
     this.renderer.domElement.removeEventListener('wheel', this.onZoomWheel)
     this.controls.removeEventListener('start', this.onNavStart)
     this.controls.removeEventListener('end', this.onNavEnd)
@@ -2094,6 +2120,7 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
       if (this.pilot.active) this.tickHeadsetWalk(xr, dt)
     } else {
       this.updateFocus(dt)
+      applyMouse3d(this.mouse3d, this, dt)
       if (this.pilot.active) this.pilot.update(dt)
       else if (this.freelook.active) this.freelook.update(dt)
       // suspended during an ortho RMB pan (freelook.isPanning), like a flight: update()
