@@ -14,6 +14,7 @@ function host(stock: number[], loose = 0, subPoses: Record<string, SubPose> = {}
   const closed = new Set<number>()
   const at = new Map<number, [number, number, number]>()
   const made: { position: number[]; yaw: number }[] = []
+  const outlet = { n: 0 }
   const io: MagazineIo = {
     held: (i) => closed.has(i) && items.has(i),
     pose: (i, position) => void at.set(i, [position[0], position[1], position[2]]),
@@ -24,7 +25,7 @@ function host(stock: number[], loose = 0, subPoses: Record<string, SubPose> = {}
         items.delete(i)
       }
     },
-    zone: () => 0,
+    zone: () => outlet.n,
     loose: () => loose,
     joints: () => ({}),
     subPoses: () => subPoses,
@@ -34,7 +35,7 @@ function host(stock: number[], loose = 0, subPoses: Record<string, SubPose> = {}
       return true
     },
   }
-  return { io, items, at, made }
+  return { io, items, at, made, outlet }
 }
 
 function magazine(more: Partial<RigMagazine> = {}, above: Partial<PosableArraySpec> = {}, params: RigParams = {}): Magazine {
@@ -172,5 +173,18 @@ describe('a magazine', () => {
     for (let t = 1; t < 2.5; t += DT) after.step(late.io, DT, t)
     expect(late.made).toHaveLength(0)
     expect(after.state().count).toBe(1)
+  })
+
+  it('holds the next item back while one stands in its outlet, keeps the request, and lets it out once the outlet is clear', () => {
+    const m = magazine({ outlet: 'out' })
+    const h = host([0, 1, 2])
+    run(m, h.io, 1)
+    h.outlet.n = 1
+    m.request()
+    run(m, h.io, 2)
+    expect(m.state()).toMatchObject({ count: 3, blocked: true, busy: true, dispensed: 0 })
+    h.outlet.n = 0
+    run(m, h.io, 2)
+    expect(m.state()).toMatchObject({ count: 2, blocked: false, busy: false, dispensed: 1 })
   })
 })

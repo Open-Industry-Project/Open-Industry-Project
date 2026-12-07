@@ -74,9 +74,7 @@ A part is one portable, deterministic package:
     it stands at rest and does not move with a link. A magazine that starts full makes its items where its
     positions stand as the run starts, under whatever joints have moved them. The Stock section shows one magazine of a part: the first that starts full, else the first. In the
     part editor a node's Magazine section adds one, sized to its product, sets it up, and tries it (Test
-    dispense); PLC control: Dispense tag writes the behavior
-    ([stack-magazine](../examples/parts/stack-magazine/); its tags are the shared
-    [`_shared/magazine.js`](../examples/parts/_shared/magazine.js)).
+    dispense); PLC control: Dispense tag writes the behavior.
 
   A part that declares none of these is not a conveyor, is always connected, connects to nothing, and
   stores nothing.

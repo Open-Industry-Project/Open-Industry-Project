@@ -87,7 +87,6 @@ export const ORDER: string[] = [
   'oip.unit-load',
   'oip.pallet-spawner',
   'oip.pallet-dispenser',
-  'oip.stack-magazine',
   'oip.stretch-wrapper',
   'oip.fence',
   'oip.gantry',

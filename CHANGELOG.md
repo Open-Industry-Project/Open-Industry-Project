@@ -19,9 +19,7 @@ The first public source release. The [README](README.md#features) lists what it 
   script of its own asks with `ctx.dispense(link)` and reads `ctx.magazine(link)`. A part's `holds` can name a
   product param (`partParam`), so it stores whichever cargo part a placed copy is set to, and `fit` sizes it to that
   product. The Inspector's Stock section shows what a part stores and how big one is, a cell per position, and
-  **Fit to product**. The new **Stack Magazine** is a chute with a pusher built on a magazine node: it pushes the
-  bottom item out on a Use or a rising edge of its Dispense tag, holds it back while the outlet is blocked, takes in
-  an item dropped in from above, and reports Count, Empty, Full, Blocked, Busy and Dispensed.
+  **Fit to product**.
 - Product assemblies: a cargo part can declare `assembly` slots, and during a run a loose piece that reaches its
   slot snaps exactly into place and travels with the base as one body. The product's marks say which pieces are on
   it, so a photoeye set to a mark reports it to a PLC. **Import part > A product assembly…** makes the parts and
