@@ -117,7 +117,7 @@ function sameColor(a: readonly number[], b: readonly number[]): boolean {
 }
 
 // Cast one world beam against every cargo box; return the nearest hit (or a clear result at full range).
-// `snap` is the step's batched pose rows (null = stock build), `near` the rows the cargo registry's floor grid says may lie
+// `snap` is the step's batched pose rows, `near` the rows the cargo registry's floor grid says may lie
 // near the beam (null = every row), `s` the sensor registry's scratch for the OBB test and `pilotBody` the walking pilot.
 // `hit.box` is left holding the cargo body the beam hit, or null when it is clear or hit the pilot (ctx.markHit).
 // `prev` is what this beam read on the step before. The same object is returned when the beam reads the same now,
@@ -128,7 +128,7 @@ export function castBeamRows(
   dir: Vec3,
   range: number,
   boxes: readonly LiveBox[],
-  snap: Float32Array | null,
+  snap: Float32Array,
   near: readonly number[] | null,
   s: { pos: Vec3; quat: Quat; half: Vec3 },
   pilotBody: Jolt.Body | null,
@@ -149,22 +149,12 @@ export function castBeamRows(
     const i = near ? near[k]! : k
     const box = boxes[i]!
     const o = i * 7
-    let cx: number
-    let cy: number
-    let cz: number
-    if (snap) {
-      cx = snap[o] as number
-      cy = snap[o + 1] as number
-      cz = snap[o + 2] as number
-    } else {
-      const p = box.body.GetPosition()
-      cx = p.GetX()
-      cy = p.GetY()
-      cz = p.GetZ()
-    }
+    const cx = snap[o] as number
+    const cy = snap[o + 1] as number
+    const cz = snap[o + 2] as number
     // Bounding-sphere prefilter, sqrt-free (dir is unit): most boxes are nowhere near a given beam, so
     // reject on the centre's behind/overshoot/perpendicular distance vs the box's bounding radius before
-    // running the OBB slab test (and, on the stock-build path, the rotation's WASM getters). The
+    // running the OBB slab test. The
     // sphere contains the OBB, so this can never reject a box the slab test would hit.
     const rSq = box.hx * box.hx + box.hy * box.hy + box.hz * box.hz
     const wx = cx - ox
@@ -182,18 +172,10 @@ export function castBeamRows(
     s.pos[0] = cx
     s.pos[1] = cy
     s.pos[2] = cz
-    if (snap) {
-      s.quat[0] = snap[o + 3] as number
-      s.quat[1] = snap[o + 4] as number
-      s.quat[2] = snap[o + 5] as number
-      s.quat[3] = snap[o + 6] as number
-    } else {
-      const q = box.body.GetRotation()
-      s.quat[0] = q.GetX()
-      s.quat[1] = q.GetY()
-      s.quat[2] = q.GetZ()
-      s.quat[3] = q.GetW()
-    }
+    s.quat[0] = snap[o + 3] as number
+    s.quat[1] = snap[o + 4] as number
+    s.quat[2] = snap[o + 5] as number
+    s.quat[3] = snap[o + 6] as number
     s.half[0] = box.hx
     s.half[1] = box.hy
     s.half[2] = box.hz
@@ -228,31 +210,20 @@ export function castBeamRows(
  *  a gripper link that declares no `grabZone`. Distance is measured to the box's oriented bounding box (0 if
  *  the point is inside), not its centre. A top-down vacuum cup contacts the box's top face, so a
  *  centre-distance test would miss it by ~half the box height, enough that the demo robot could not pick. */
-export function grabbableBoxesInReach(boxes: readonly LiveBox[], holders: ReadonlyMap<number, BodyHolder>, snap: Float32Array | null, pos: Vec3, radius: number): LiveBox[] {
+export function grabbableBoxesInReach(boxes: readonly LiveBox[], holders: ReadonlyMap<number, BodyHolder>, snap: Float32Array, pos: Vec3, radius: number): LiveBox[] {
   const found: LiveBox[] = []
   const radiusSq = radius * radius
   // a commanded-but-empty gripper polls this every step while seeking (the idle-rig skip keeps it live for
   // exactly that), so read the batched snapshot rows (index-aligned with boxes[i]) instead of making ~9
-  // WASM getter crossings per box; getters remain the stock-build fallback.
+  // WASM getter crossings per box.
   for (let i = 0; i < boxes.length; i++) {
     const box = boxes[i]
     if (!box || holders.has(box.id)) continue
-    let bx: number, by: number, bz: number
-    let quat: Quat
-    if (snap) {
-      const o = i * 7
-      bx = snap[o] as number
-      by = snap[o + 1] as number
-      bz = snap[o + 2] as number
-      quat = [snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number]
-    } else {
-      const p = box.body.GetPosition()
-      bx = p.GetX()
-      by = p.GetY()
-      bz = p.GetZ()
-      const q = box.body.GetRotation()
-      quat = [q.GetX(), q.GetY(), q.GetZ(), q.GetW()]
-    }
+    const o = i * 7
+    const bx = snap[o] as number
+    const by = snap[o + 1] as number
+    const bz = snap[o + 2] as number
+    const quat: Quat = [snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number]
     // the gripper point in the box's local frame, then the distance to the box surface (clamp to extents)
     const rel: Vec3 = [pos[0] - bx, pos[1] - by, pos[2] - bz]
     const local = qApply(qConjugate(quat), rel)
@@ -271,25 +242,17 @@ export function grabbableBoxesInReach(boxes: readonly LiveBox[], holders: Readon
  * pose). Centre-inside is the right test for a plate volume (a surface test would also catch a box the plate has
  * merely brushed past); the volume is authored deep enough to contain the cargo it is meant to lift.
  */
-export function grabbableBoxesInZone(boxes: readonly LiveBox[], holders: ReadonlyMap<number, BodyHolder>, snap: Float32Array | null, pos: Vec3, quat: Quat, half: Vec3, centre: Vec3): LiveBox[] {
+export function grabbableBoxesInZone(boxes: readonly LiveBox[], holders: ReadonlyMap<number, BodyHolder>, snap: Float32Array, pos: Vec3, quat: Quat, half: Vec3, centre: Vec3): LiveBox[] {
   const found: LiveBox[] = []
   const inv = qConjugate(quat)
   // same batched-snapshot read as grabbableBoxesInReach: a commanded-but-empty gripper polls this every step
   for (let i = 0; i < boxes.length; i++) {
     const box = boxes[i]
     if (!box || holders.has(box.id)) continue
-    let bx: number, by: number, bz: number
-    if (snap) {
-      const o = i * 7
-      bx = snap[o] as number
-      by = snap[o + 1] as number
-      bz = snap[o + 2] as number
-    } else {
-      const p = box.body.GetPosition()
-      bx = p.GetX()
-      by = p.GetY()
-      bz = p.GetZ()
-    }
+    const o = i * 7
+    const bx = snap[o] as number
+    const by = snap[o + 1] as number
+    const bz = snap[o + 2] as number
     // the box centre in the gripper's frame, re-based on the volume's centre and tested against its half-extents
     const local = qApply(inv, [bx - pos[0], by - pos[1], bz - pos[2]])
     if (Math.abs(local[0] - centre[0]) > half[0] || Math.abs(local[1] - centre[1]) > half[1] || Math.abs(local[2] - centre[2]) > half[2]) continue

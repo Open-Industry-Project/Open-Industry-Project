@@ -164,7 +164,7 @@ export type WorkerToMain =
       crossOriginIsolated: boolean
       hardwareConcurrency: number
       /** which contact-listener path worlds will use: 'native' (forked build's C++ ConveyorContactListener),
-       *  'js' (per-contact ContactListenerJS - stock build or ?jsconveyor), 'none' (?joltraw bench mode) */
+       *  'js' (per-contact ContactListenerJS - ?jsconveyor), 'none' (?joltraw bench mode) */
       conveyorListener: 'native' | 'js' | 'none'
     }
   | {

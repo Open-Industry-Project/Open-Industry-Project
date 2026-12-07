@@ -1,5 +1,5 @@
 // The conveyor contact path: the ghost-collision gates, the running-surface and flank tests, the per-contact JS
-// listener (the ?jsconveyor / stock-build fallback) and the native listener's facet table. ConveyorFacets (conveyorFacets.ts) owns
+// listener (?jsconveyor) and the native listener's facet table. ConveyorFacets (conveyorFacets.ts) owns
 // the conveyor maps and the table; everything here reads or writes what it is handed.
 import type Jolt from 'jolt-physics'
 import type { ConveyorEntry } from '../core/geometry/collisionShapes'

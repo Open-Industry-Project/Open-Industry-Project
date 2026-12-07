@@ -439,7 +439,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     this.cargo.beginStep()
     if (this.flow.seedDue) this.flow.seedAuthoredUnits(this.sceneParts)
     // Cull cargo that has fallen off the world (SDK sinks remove in-zone cargo via CargoFlow.fulfillDespawns).
-    // Heights come from the batched pose snapshot when the forked build provides one - one WASM
+    // Heights come from the batched pose snapshot - one WASM
     // crossing for every body, shared with beams via the step snapshot (CargoRegistry.stepSnapshot) - instead of two
     // getters per box. Downward iteration keeps row i aligned with boxes[i] across removals, and a
     // removal bumps boxesRev so any later consumer re-snapshots rather than reading shifted rows.
@@ -449,7 +449,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     for (let i = boxes.length - 1; i >= 0; i--) {
       const box = boxes[i]
       if (!box) continue
-      const y = cullSnap ? (cullSnap[i * 7 + 1] as number) : box.body.GetPosition().GetY()
+      const y = cullSnap[i * 7 + 1] as number
       if (y < CULL_Y) {
         if (this.flowFacts) {
           const p = box.body.GetPosition()
@@ -1430,8 +1430,7 @@ export class SimWorld implements SimCore<BoxFrame> {
   }
 
   frame(): BoxFrame {
-    // one WASM call for all pos+quats, kept as the next step's snapshot (frameSnapshot); null = stock-build fallback,
-    // read per box in buildFrame
+    // one WASM call for all pos+quats, kept as the next step's snapshot (frameSnapshot)
     return buildFrame(this.boxes, this.cargo.frameSnapshot(), this.bus.behaviors, this.units, this.dressings, this.conveyorSpeeds, this.clock.step / this.hz, this.cargo.shapeRefs)
   }
 

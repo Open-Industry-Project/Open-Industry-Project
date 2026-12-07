@@ -43,12 +43,10 @@ export class CargoRegistry {
    * removeBox drops it with the anchor. Run state, like the cargo it is on.
    */
   readonly dressings = new Map<number, Map<string, FrameDressing>>()
-  /** forked build's batched pos/quat reader for the frame walk + beam casts (null = stock build) */
+  /** the Jolt build's batched pos/quat reader for the frame walk + beam casts */
   private bodySnapshot: Jolt.BodySnapshot | null = null
   private snapIds: Uint32Array | null = null
   private snapOut: Float32Array | null = null
-  /** the stock-build snapshot buffer (see snapshotBoxes) */
-  private snapJs: Float32Array | null = null
   /** (step, boxesRev) the cached step snapshot was taken at - see stepSnapshot() */
   private stepSnapStep = -1
   private stepSnapRev = -1
@@ -645,11 +643,10 @@ export class CargoRegistry {
     this.stepping = false
   }
 
-  /** grow-on-demand accessors for the native snapshot's shared buffers; null on a stock build */
-  private ensureSnapshot(count: number): { ids: Uint32Array; out: Float32Array } | null {
+  /** grow-on-demand accessors for the native snapshot's shared buffers */
+  private ensureSnapshot(count: number): { ids: Uint32Array; out: Float32Array } {
     const J = this.J
-    const Snapshot = (J as { BodySnapshot?: new (cap: number) => Jolt.BodySnapshot }).BodySnapshot
-    if (typeof Snapshot !== 'function') return null
+    const Snapshot = (J as unknown as { BodySnapshot: new (cap: number) => Jolt.BodySnapshot }).BodySnapshot
     if (!this.bodySnapshot || this.bodySnapshot.GetCapacity() < count) {
       if (this.bodySnapshot) J.destroy(this.bodySnapshot)
       let cap = 4096
@@ -664,27 +661,12 @@ export class CargoRegistry {
 
   /** One WASM call reads every live box's pos+quat (7 floats each, box-list order). It replaces the
    *  ~9 getter crossings per box the frame walk / beam casts would otherwise make (~1 µs per box). */
-  snapshotBoxes(): Float32Array | null {
+  snapshotBoxes(): Float32Array {
     const n = this.boxes.length
     const s = this.ensureSnapshot(n)
-    let out: Float32Array
-    if (s && this.bodySnapshot) {
-      for (let i = 0; i < n; i++) s.ids[i] = (this.boxes[i] as LiveBox).key
-      this.bodySnapshot.Fill(this.system, n)
-      out = s.out
-    } else {
-      // stock build, no native snapshot: the same rows through the getters. Only needed once a unit load exists
-      // (its pieces' rows must be composed, below); until then the callers' own getter fallbacks are exact.
-      if (this.units.size === 0) return null
-      if (!this.snapJs || this.snapJs.length < n * 7) this.snapJs = new Float32Array(Math.max(64, n * 2) * 7)
-      out = this.snapJs
-      for (let i = 0; i < n; i++) {
-        const b = (this.boxes[i] as LiveBox).body
-        const p = b.GetPosition()
-        const q = b.GetRotation()
-        out.set([p.GetX(), p.GetY(), p.GetZ(), q.GetX(), q.GetY(), q.GetZ(), q.GetW()], i * 7)
-      }
-    }
+    for (let i = 0; i < n; i++) s.ids[i] = (this.boxes[i] as LiveBox).key
+    ;(this.bodySnapshot as Jolt.BodySnapshot).Fill(this.system, n)
+    const out = s.out
     // a unit load's pieces all read the unit's pose above; compose each with its fixed offset in the unit
     if (this.units.size) composeUnitRows(this.boxes, out, n)
     return out
@@ -695,9 +677,10 @@ export class CargoRegistry {
    * despawns, load cells, cargo ops, flow facts, the gripper's grab search. Keyed by (step, boxesRev), so a spawn or
    * despawn mid-step re-reads rows for the shifted list, and a pose written between steps re-reads them (placeBody).
    */
-  stepSnapshot(): Float32Array | null {
-    if (this.stepSnapStep !== this.clock.step || this.stepSnapRev !== this.boxesRev) this.keepAsStepSnapshot(this.snapshotBoxes())
-    return this.stepSnap
+  stepSnapshot(): Float32Array {
+    const kept = this.stepSnap
+    if (kept === null || this.stepSnapStep !== this.clock.step || this.stepSnapRev !== this.boxesRev) return this.keepAsStepSnapshot(this.snapshotBoxes())
+    return kept
   }
 
   /**
@@ -705,11 +688,11 @@ export class CargoRegistry {
    * next step begins with, unless something moves a body (placeBody) or changes the list (boxesRev) first. Kept as
    * that step's snapshot, which saves the next step a second fill of every body.
    */
-  frameSnapshot(): Float32Array | null {
+  frameSnapshot(): Float32Array {
     return this.keepAsStepSnapshot(this.snapshotBoxes())
   }
 
-  private keepAsStepSnapshot(snap: Float32Array | null): Float32Array | null {
+  private keepAsStepSnapshot(snap: Float32Array): Float32Array {
     this.stepSnap = snap
     this.stepSnapStep = this.clock.step
     this.stepSnapRev = this.boxesRev
@@ -746,8 +729,8 @@ export class CargoRegistry {
   }
 
   /** the rows whose centre may lie in world XZ box [x0, x1] x [z0, z1], ascending; null = scan every row */
-  rowsNear(snap: Float32Array | null, x0: number, z0: number, x1: number, z1: number): number[] | null {
-    if (!snap || this.boxes.length < GRID_MIN_ROWS) return null
+  rowsNear(snap: Float32Array, x0: number, z0: number, x1: number, z1: number): number[] | null {
+    if (this.boxes.length < GRID_MIN_ROWS) return null
     const ix0 = Math.floor(x0 / GRID_CELL)
     const ix1 = Math.floor(x1 / GRID_CELL)
     const iz0 = Math.floor(z0 / GRID_CELL)
@@ -768,8 +751,8 @@ export class CargoRegistry {
   /** Whether {@link rowsNear} would answer with no rows, and null where it answers null. It stops at the first cell
    *  that holds a row and lists none: a sensor beside a full rack asks this on every step, and listing and sorting
    *  the rack's rows to learn there is one cost more than every beam cast of the step. */
-  noRowsNear(snap: Float32Array | null, x0: number, z0: number, x1: number, z1: number): boolean | null {
-    if (!snap || this.boxes.length < GRID_MIN_ROWS) return null
+  noRowsNear(snap: Float32Array, x0: number, z0: number, x1: number, z1: number): boolean | null {
+    if (this.boxes.length < GRID_MIN_ROWS) return null
     const ix0 = Math.floor(x0 / GRID_CELL)
     const ix1 = Math.floor(x1 / GRID_CELL)
     const iz0 = Math.floor(z0 / GRID_CELL)

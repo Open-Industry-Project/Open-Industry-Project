@@ -256,7 +256,7 @@ function getJolt(): Promise<JoltModule> {
         joltVariant: threaded ? 'wasm-multithread' : 'wasm',
         crossOriginIsolated: globalThis.crossOriginIsolated === true,
         hardwareConcurrency: navigator.hardwareConcurrency ?? 0,
-        conveyorListener: benchRaw ? 'none' : forceJsListener || !('ConveyorContactListener' in jolt) ? 'js' : 'native',
+        conveyorListener: benchRaw ? 'none' : forceJsListener ? 'js' : 'native',
       })
       return jolt
     })()

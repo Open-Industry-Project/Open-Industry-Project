@@ -70,17 +70,17 @@ export function buttedPairs(parts: readonly PartInstance[]): [string, string][] 
 }
 
 export class ConveyorSeams {
-  /** null on a jolt-physics build without ConveyorSeams: every seam is then left to the contact listener's gate */
+  /** null when a probe switched it off: every seam is then left to the contact listener's gate */
   private readonly native: NativeSeams | null
 
   constructor(
     private readonly J: JoltModule,
     system: Jolt.PhysicsSystem,
   ) {
-    const Native = (J as unknown as { ConveyorSeams?: new (system: Jolt.PhysicsSystem) => NativeSeams }).ConveyorSeams
+    const Native = (J as unknown as { ConveyorSeams: new (system: Jolt.PhysicsSystem) => NativeSeams }).ConveyorSeams
     // a probe may switch it off for a comparison
     const off = (globalThis as { __oipNoSeams?: boolean }).__oipNoSeams === true
-    this.native = typeof Native === 'function' && !off ? new Native(system) : null
+    this.native = off ? null : new Native(system)
   }
 
   /** whether the engine removes seam edges between linked bodies */

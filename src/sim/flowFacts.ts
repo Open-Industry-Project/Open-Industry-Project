@@ -15,6 +15,8 @@ import type { LiveBox, StepClock } from './worldTypes'
 /** how far (m) outside a box a beam's blocked point may sit and still be that box's (its rounded edge, a step of travel) */
 const BEAM_TARGET_MARGIN = 0.03
 
+const NO_ROWS = new Float32Array(0)
+
 export class SimFlowFacts {
   readonly tracker: FlowFactTracker
   // The tables handed to the tracker, kept from step to step: a part's entry is written when its beam readings or
@@ -27,10 +29,8 @@ export class SimFlowFacts {
   private seenTags: unknown[] = []
   /** the parts whose entry changed on this step (FlowStepInput.beamParts) */
   private readonly changed: string[] = []
-  /** the stock build's pose rows when the registry has no snapshot (no unit loads): read through the getters */
-  private poses: Float32Array = new Float32Array(0)
   /** the snapshot the current step reads, for beamTarget (valid only inside step) */
-  private rows: ArrayLike<number> = this.poses
+  private rows: ArrayLike<number> = NO_ROWS
   private readonly isHeld: (id: number) => boolean
   private readonly beamTarget: (part: string, link: string, distance: number) => FlowBeamTarget | undefined
 
@@ -54,25 +54,7 @@ export class SimFlowFacts {
   step(): void {
     const boxes = this.boxes
     const n = boxes.length
-    let rows: ArrayLike<number> | null = this.cargo.stepSnapshot()
-    if (!rows) {
-      if (this.poses.length < n * 7) this.poses = new Float32Array(Math.max(64, n * 2) * 7)
-      const out = this.poses
-      for (let i = 0; i < n; i++) {
-        const b = boxes[i]!.body
-        const p = b.GetPosition()
-        const o = i * 7
-        out[o] = p.GetX()
-        out[o + 1] = p.GetY()
-        out[o + 2] = p.GetZ()
-        const q = b.GetRotation()
-        out[o + 3] = q.GetX()
-        out[o + 4] = q.GetY()
-        out[o + 5] = q.GetZ()
-        out[o + 6] = q.GetW()
-      }
-      rows = out
-    }
+    const rows = this.cargo.stepSnapshot()
     this.rows = rows
     const beamHits = this.beamHits
     const partTags = this.partTags

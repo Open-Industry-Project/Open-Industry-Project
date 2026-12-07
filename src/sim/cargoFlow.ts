@@ -106,15 +106,8 @@ export class CargoFlow {
       for (let i = this.boxes.length - 1; i >= 0; i--) {
         const box = this.boxes[i]
         if (!box || this.holds.personHeld(box)) continue
-        let inZone: boolean
-        if (snap) {
-          const o = i * 7
-          inZone = pointInZone(z, snap[o] as number, snap[o + 1] as number, snap[o + 2] as number)
-        } else {
-          const p = box.body.GetPosition()
-          inZone = pointInZone(z, p.GetX(), p.GetY(), p.GetZ())
-        }
-        if (inZone) {
+        const o = i * 7
+        if (pointInZone(z, snap[o] as number, snap[o + 1] as number, snap[o + 2] as number)) {
           this.completedCount++
           this.totalCycleSeconds += this.clock.step / this.hz - box.spawnTime
           this.cargo.removeBox(i)

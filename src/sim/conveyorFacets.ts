@@ -29,7 +29,7 @@ export class ConveyorFacets {
   private readonly listener: Jolt.ContactListenerJS
   /** the dynamic bodies (by pointer) the JS listener saw a running entry drive this step; see keepConveyedAwake */
   private readonly conveyed = new Set<number>()
-  /** forked build's native conveyor listener (null = stock build / ?jsconveyor / ?joltraw) */
+  /** the Jolt build's native conveyor listener (null = ?jsconveyor / ?joltraw) */
   private readonly nativeConveyor: Jolt.ConveyorContactListener | null
   /** Float64 view over the native listener's facet table (see FACET_* constants) */
   private facetTable: Float64Array | null = null
@@ -58,21 +58,21 @@ export class ConveyorFacets {
     // job threads, whose isolated JS realms don't hold the JS listener object). The native class
     // runs the identical ghost-gate + surface-velocity math in C++, fed by a facet table that JS
     // re-syncs each step (see sync). Contract details: JoltJS.h in the fork.
-    const NativeListener = (J as { ConveyorContactListener?: new (cap: number, a: number, b: number, c: number, d: number) => Jolt.ConveyorContactListener }).ConveyorContactListener
-    this.nativeConveyor = !opts.benchRaw && !opts.forceJsListener && typeof NativeListener === 'function'
+    const NativeListener = (J as unknown as { ConveyorContactListener: new (cap: number, a: number, b: number, c: number, d: number) => Jolt.ConveyorContactListener }).ConveyorContactListener
+    this.nativeConveyor = !opts.benchRaw && !opts.forceJsListener
       ? new NativeListener(FACET_CAPACITY, GHOST_MIN_SEPARATION, GHOST_SPEC_UP_DOT, GHOST_RAM_DEPTH, GHOST_RAM_UP_DOT)
       : null
     if (this.nativeConveyor) {
       this.nativeConveyor.SetFrictionCoupling(FRICTION_COUPLING)
-      // an older fork lacks this; a box sliding on two decks at once is then turned (FRICTION_AT_PRESSURE_CENTER)
-      ;(this.nativeConveyor as { SetFrictionAtPressureCenter?: (on: boolean) => void }).SetFrictionAtPressureCenter?.(pressureCenterOn())
-      // older forks lack these setters; they then convey every contact and gate every flank
-      this.nativeConveyor.SetSurfaceGateCos?.(SURFACE_GATE_COS)
-      this.nativeConveyor.SetFlankProtectCos?.(FLANK_PROTECT_COS)
-      // an older fork lacks this; a turned box then hops a few millimetres at every seam (SEAM_EDGE_NORMAL_COS)
-      ;(this.nativeConveyor as { SetSeamEdgeGate?: (normalCos: number, flatCos: number, depth: number) => void }).SetSeamEdgeGate?.(seamEdgeNormalCos(), SEAM_EDGE_FLAT_COS, SEAM_EDGE_DEPTH)
-      // an older fork lacks this too; its cargo then sleeps on a slow deck (see keepConveyedAwake)
-      this.nativeConveyor.SetKeepConveyedAwake?.(system)
+      // without this a box sliding on two decks at once is turned (FRICTION_AT_PRESSURE_CENTER)
+      ;(this.nativeConveyor as unknown as { SetFrictionAtPressureCenter: (on: boolean) => void }).SetFrictionAtPressureCenter(pressureCenterOn())
+      // without these every contact is conveyed and every flank gated
+      this.nativeConveyor.SetSurfaceGateCos(SURFACE_GATE_COS)
+      this.nativeConveyor.SetFlankProtectCos(FLANK_PROTECT_COS)
+      // without this a turned box hops a few millimetres at every seam (SEAM_EDGE_NORMAL_COS)
+      ;(this.nativeConveyor as unknown as { SetSeamEdgeGate: (normalCos: number, flatCos: number, depth: number) => void }).SetSeamEdgeGate(seamEdgeNormalCos(), SEAM_EDGE_FLAT_COS, SEAM_EDGE_DEPTH)
+      // without this cargo sleeps on a slow deck (see keepConveyedAwake)
+      this.nativeConveyor.SetKeepConveyedAwake(system)
       const heap = (J as unknown as { HEAPF64: Float64Array }).HEAPF64
       this.facetTable = new Float64Array(heap.buffer, this.nativeConveyor.GetFacetTablePtr(), FACET_CAPACITY * FACET_STRIDE)
       this.facetFree = [{ base: 0, count: FACET_CAPACITY }]

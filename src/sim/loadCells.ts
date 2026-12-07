@@ -167,25 +167,17 @@ export class LoadCells {
     const [hx, hy, hz] = cell.he
     const deckKey = cell.id.GetIndexAndSequenceNumber()
     // candidates: the rows standing over the platform's footprint, widened by the largest body
-    if (snap && boxes.length >= GRID_MIN_ROWS) this.cargo.ensureRowGrid(snap)
+    if (boxes.length >= GRID_MIN_ROWS) this.cargo.ensureRowGrid(snap)
     const reach = Math.hypot(hx, hz) + this.cargo.maxRowRadius + 1e-6
     const nearShared = this.cargo.rowsNear(snap, dp[0] - reach, dp[2] - reach, dp[0] + reach, dp[2] + reach)
     const near = nearShared ? nearShared.slice() : boxes.map((_, i) => i)
     const pos = (i: number): Vec3 => {
-      if (snap) {
-        const o = i * 7
-        return [snap[o] as number, snap[o + 1] as number, snap[o + 2] as number]
-      }
-      const bp = boxes[i]!.body.GetPosition()
-      return [bp.GetX(), bp.GetY(), bp.GetZ()]
+      const o = i * 7
+      return [snap[o] as number, snap[o + 1] as number, snap[o + 2] as number]
     }
     const quat = (i: number): Quat => {
-      if (snap) {
-        const o = i * 7
-        return [snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number]
-      }
-      const q = boxes[i]!.body.GetRotation()
-      return [q.GetX(), q.GetY(), q.GetZ(), q.GetW()]
+      const o = i * 7
+      return [snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number]
     }
     const toLocal = (w: Vec3): Vec3 => qApply(dqInv, [w[0] - dp[0], w[1] - dp[1], w[2] - dp[2]])
     const onDeck = (w: Vec3): boolean => {

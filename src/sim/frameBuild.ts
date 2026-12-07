@@ -6,10 +6,10 @@ import type { SubPose } from '../core/rig/rigPose'
 import { marksOf } from './worldTypes'
 import type { BehaviorRecord, LiveBox, UnitLoad } from './worldTypes'
 
-/** the frame for this step; `snap` is the batched pose rows (null = the stock build's getters, read per box here) */
+/** the frame for this step; `snap` is the batched pose rows */
 export function buildFrame(
   boxes: readonly LiveBox[],
-  snap: Float32Array | null,
+  snap: Float32Array,
   behaviors: readonly BehaviorRecord[],
   units: ReadonlySet<UnitLoad>,
   liveDressings: ReadonlyMap<number, ReadonlyMap<string, FrameDressing>>,
@@ -34,26 +34,14 @@ export function buildFrame(
     colors[i * 3] = box.color[0]
     colors[i * 3 + 1] = box.color[1]
     colors[i * 3 + 2] = box.color[2]
-    if (snap) {
-      const o = i * 7
-      positions[i * 3] = snap[o] as number
-      positions[i * 3 + 1] = snap[o + 1] as number
-      positions[i * 3 + 2] = snap[o + 2] as number
-      quats[i * 4] = snap[o + 3] as number
-      quats[i * 4 + 1] = snap[o + 4] as number
-      quats[i * 4 + 2] = snap[o + 5] as number
-      quats[i * 4 + 3] = snap[o + 6] as number
-    } else {
-      const p = box.body.GetPosition()
-      positions[i * 3] = p.GetX()
-      positions[i * 3 + 1] = p.GetY()
-      positions[i * 3 + 2] = p.GetZ()
-      const q = box.body.GetRotation()
-      quats[i * 4] = q.GetX()
-      quats[i * 4 + 1] = q.GetY()
-      quats[i * 4 + 2] = q.GetZ()
-      quats[i * 4 + 3] = q.GetW()
-    }
+    const o = i * 7
+    positions[i * 3] = snap[o] as number
+    positions[i * 3 + 1] = snap[o + 1] as number
+    positions[i * 3 + 2] = snap[o + 2] as number
+    quats[i * 4] = snap[o + 3] as number
+    quats[i * 4 + 1] = snap[o + 4] as number
+    quats[i * 4 + 2] = snap[o + 5] as number
+    quats[i * 4 + 3] = snap[o + 6] as number
     halfExtents[i * 3] = box.hx
     halfExtents[i * 3 + 1] = box.hy
     halfExtents[i * 3 + 2] = box.hz

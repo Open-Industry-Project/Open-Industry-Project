@@ -13,22 +13,13 @@ import { pointInZone } from './cargoSensing'
 import type { BehaviorRecord, LiveBox, RigInstance, UnitLoad } from './worldTypes'
 
 /** every live cargo body as the load measure sees it (core/cargoWrap), row for row with boxes */
-export function wrapBodies(boxes: readonly LiveBox[], snap: Float32Array | null): WrapBody[] {
+export function wrapBodies(boxes: readonly LiveBox[], snap: Float32Array): WrapBody[] {
   const out: WrapBody[] = []
   for (let i = 0; i < boxes.length; i++) {
     const box = boxes[i]!
-    let pos: Vec3
-    let quat: Quat
-    if (snap) {
-      const o = i * 7
-      pos = [snap[o] as number, snap[o + 1] as number, snap[o + 2] as number]
-      quat = [snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number]
-    } else {
-      const p = box.body.GetPosition()
-      const q = box.body.GetRotation()
-      pos = [p.GetX(), p.GetY(), p.GetZ()]
-      quat = [q.GetX(), q.GetY(), q.GetZ(), q.GetW()]
-    }
+    const o = i * 7
+    const pos: Vec3 = [snap[o] as number, snap[o + 1] as number, snap[o + 2] as number]
+    const quat: Quat = [snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number]
     out.push({ pos, quat, half: [box.hx, box.hy, box.hz] })
   }
   return out

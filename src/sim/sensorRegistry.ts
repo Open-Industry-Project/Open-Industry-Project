@@ -89,10 +89,10 @@ export class SensorRegistry {
   // `prev` is the beam's last reading, returned as it is when the beam reads the same (castBeamRows).
   castBeam(origin: Vec3, dir: Vec3, range: number, prev?: FrameBeamHit): FrameBeamHit {
     const cargo = this.cargo
-    const snap = cargo.stepSnapshot() // one batched read per tick shared by every beam; null = stock build
+    const snap = cargo.stepSnapshot() // one batched read per tick shared by every beam
     // only the rows near the beam (rowsNear): the segment's box, widened by the largest body's bounding radius,
     // which is exactly as far as castBeamRows' sphere prefilter lets a body's centre sit off the beam
-    if (snap && this.boxes.length >= GRID_MIN_ROWS) cargo.ensureRowGrid(snap)
+    if (this.boxes.length >= GRID_MIN_ROWS) cargo.ensureRowGrid(snap)
     const reach = cargo.maxRowRadius + 1e-6
     const ox = origin[0]
     const oz = origin[2]
@@ -120,7 +120,6 @@ export class SensorRegistry {
   nothingNear(emitters: readonly BeamEmitter[], rec: { beamBounds?: BeamBounds }): boolean {
     const cargo = this.cargo
     const snap = cargo.stepSnapshot()
-    if (!snap) return false // the stock build reads each body through its getters: cast as before
     const n = emitters.length
     let bounds = rec.beamBounds
     let fresh = bounds !== undefined && bounds.ranges.length === n
@@ -213,15 +212,8 @@ export class SensorRegistry {
       const i = near ? near[k]! : k
       const box = boxes[i]
       if (!box || holds.personHeld(box)) continue
-      let inZone: boolean
-      if (snap) {
-        const o = i * 7
-        inZone = pointInZone(z, snap[o] as number, snap[o + 1] as number, snap[o + 2] as number)
-      } else {
-        const p = box.body.GetPosition()
-        inZone = pointInZone(z, p.GetX(), p.GetY(), p.GetZ())
-      }
-      if (inZone) {
+      const o = i * 7
+      if (pointInZone(z, snap[o] as number, snap[o + 1] as number, snap[o + 2] as number)) {
         n++
         const a = now - box.spawnTime
         age += a
