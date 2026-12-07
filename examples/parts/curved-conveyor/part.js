@@ -47,12 +47,13 @@ definePart({
     beltColor: { type: 'color', default: '#ffffff', label: 'Belt color', desc: 'Tint multiplied into the belt weave. White leaves the fabric at full brightness; a dark tint multiplies it down toward black.' },
     // 'alternate' swaps the belt image to a directional-arrows fabric whose arrows scroll along the travel.
     beltTexture: {
-      type: 'enum', default: 'standard', label: 'Belt weave',
-      desc: 'What the belt surface is made of. Arrows carry directional chevrons that scroll along travel, the cheapest way to make flow direction readable in a screenshot. Modular is hinged plastic, which is what a real side-flexing curve runs on: a one-piece fabric cannot turn without stretching across its width.',
+      type: 'enum', default: 'standard', label: 'Belt surface',
+      desc: 'Which surface the belt wears. Arrows carry directional chevrons that scroll along travel, the cheapest way to make flow direction readable in a screenshot. Modular plastic is hinged modules laid in rows and staggered like brickwork; slat is narrower slats, each one piece across the belt. Those two are what a turning deck really runs on, and on a turn their rows fan with the radius the way the real belt does.',
       options: [
         { value: 'standard', label: 'Standard' },
         { value: 'alternate', label: 'Arrows (shows flow)' },
         { value: 'modular', label: 'Modular plastic' },
+        { value: 'slat', label: 'Slat' },
       ],
     },
     innerGuard: { type: 'boolean', default: true, label: 'Inner guard', group: 'Guards', desc: 'Guard wall along the INNER edge of the curve. A real barrier, so turning it off lets cargo cut the corner and leave the bed.' },

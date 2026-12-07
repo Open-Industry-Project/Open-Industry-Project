@@ -364,11 +364,13 @@ definePart({
     // 'alternate' swaps the belt-surface image to /textures/BeltFabricArrows.jpg — directional arrows that
     // scroll along travel to show flow direction.
     beltTexture: {
-      type: 'enum', default: 'standard', label: 'Belt weave',
-      desc: 'Which fabric the belt surface wears. Alternate carries directional arrows that scroll along travel, which is the cheapest way to make flow direction readable in a screenshot.',
+      type: 'enum', default: 'standard', label: 'Belt surface',
+      desc: 'Which surface the belt wears. Arrows carry directional chevrons that scroll along travel, the cheapest way to make flow direction readable in a screenshot. Modular plastic is hinged modules laid in rows and staggered like brickwork; slat is narrower slats, each one piece across the belt. Those two are what a turning deck really runs on, and on a turn their rows fan with the radius the way the real belt does.',
       options: [
         { value: 'standard', label: 'Standard' },
         { value: 'alternate', label: 'Arrows (shows flow)' },
+        { value: 'modular', label: 'Modular plastic' },
+        { value: 'slat', label: 'Slat' },
       ],
     },
     // the 'group' field clusters params into collapsible Inspector sections.
@@ -520,13 +522,17 @@ definePart({
       var qBack = [0, 0, Math.sin((bedAng + Math.PI) / 2), Math.cos((bedAng + Math.PI) / 2)]
       var bedHx = path[path.length - 1][0], bedHy = path[path.length - 1][1]
       var wrapU = Math.PI * r
+      // A modular or slat surface has a real size ACROSS the belt - 125 mm modules, 31 mm slats - so its v is
+      // metres, like its u. The woven fabrics keep the identity v the bank has always used, which lays one tile
+      // across whatever the belt is wide; changing those would restyle every belt already built.
+      var vSpan = p.beltTexture === 'modular' || p.beltTexture === 'slat' ? 2 * bw : 1 // the template is z +/-1, so its v spans the WHOLE width
       bed = { desc: bandSfc.build(), finish: 'belt', instances: [
-        { position: [0, 0, 0], quaternion: qFwd, scale: [bedL, 1, bw], data: [bedL, 0] },
-        { position: [bedHx - bedNx * 2 * r, bedHy - bedNy * 2 * r, 0], quaternion: qBack, scale: [bedL, 1, bw], data: [bedL, bedL + wrapU] },
+        { position: [0, 0, 0], quaternion: qFwd, scale: [bedL, 1, bw], data: [bedL, 0, vSpan, 0] },
+        { position: [bedHx - bedNx * 2 * r, bedHy - bedNy * 2 * r, 0], quaternion: qBack, scale: [bedL, 1, bw], data: [bedL, bedL + wrapU, vSpan, 0] },
       ] }
       bedWraps = { desc: wrapSfc.build(), finish: 'belt', instances: [
-        { position: [bedHx, bedHy, 0], quaternion: qFwd, scale: [1, 1, bw], data: [1, bedL] },
-        { position: [-bedNx * 2 * r, -bedNy * 2 * r, 0], quaternion: qBack, scale: [1, 1, bw], data: [1, 2 * bedL + wrapU] },
+        { position: [bedHx, bedHy, 0], quaternion: qFwd, scale: [1, 1, bw], data: [1, bedL, vSpan, 0] },
+        { position: [-bedNx * 2 * r, -bedNy * 2 * r, 0], quaternion: qBack, scale: [1, 1, bw], data: [1, 2 * bedL + wrapU, vSpan, 0] },
       ] }
     } else {
       function nrm(a, b) { var tx = b[0] - a[0], ty = b[1] - a[1], l = Math.hypot(tx, ty) || 1; return [-ty / l, tx / l] }

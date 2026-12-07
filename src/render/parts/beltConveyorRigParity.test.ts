@@ -116,14 +116,31 @@ describe('Belt Conveyor (geometry-function tier - full multi-material belt with 
     const [band, wrap] = beds
     expect(band!.instances!.length).toBe(2) // top run + bottom return
     expect(wrap!.instances!.length).toBe(2) // head + tail drum
-    // data = [uMul, uAdd] metres: u·uMul + uAdd rebuilds the loop arc-length, chained in loop order
-    // top → head wrap → bottom return → tail wrap, so the weave tiles continuously across the pieces
+    // data = [uMul, uAdd, vMul, vAdd]: u·uMul + uAdd rebuilds the loop arc-length, chained in loop order
+    // top → head wrap → bottom return → tail wrap, so the weave tiles continuously across the pieces. A woven
+    // belt's v is the identity, one tile across the belt whatever it is wide; a modular or slat surface asks
+    // for metres instead (the next case).
     const L = 3, piR = Math.PI * (0.28 / 2)
-    expect(band!.instances![0]!.data).toEqual([L, 0])
+    expect(band!.instances![0]!.data).toEqual([L, 0, 1, 0])
     expect(wrap!.instances![0]!.data![0]).toBe(1) // wrap u is baked in real metres (0..πr)
     expect(wrap!.instances![0]!.data![1]).toBeCloseTo(L, 6)
     expect(band!.instances![1]!.data![1]).toBeCloseTo(L + piR, 6)
     expect(wrap!.instances![1]!.data![1]).toBeCloseTo(2 * L + piR, 6)
+  })
+
+  it('a modular or slat surface takes its v in metres, so a module is a real size on any belt width', () => {
+    for (const beltTexture of ['modular', 'slat']) {
+      // the band is inset 5 mm off each guard, so v spans the belt itself rather than the declared width
+      for (const [width, span] of [[1.0, 0.99], [2.0, 1.99]]) {
+        const beds = realize({ ...STRAIGHT, width, beltTexture }).filter((p) => p.finish === 'belt')
+        for (const bed of beds) for (const inst of bed.instances!) expect(inst.data![2]).toBeCloseTo(span!, 6)
+      }
+    }
+    // the woven fabrics are untouched: one tile across, whatever the belt is wide
+    for (const beltTexture of ['standard', 'alternate']) {
+      const beds = realize({ ...STRAIGHT, beltTexture }).filter((p) => p.finish === 'belt')
+      for (const bed of beds) for (const inst of bed.instances!) expect(inst.data![2]).toBe(1)
+    }
   })
 
   it('bed templates are param-independent across length/width (the pooling contract; the wrap tracks height only)', () => {

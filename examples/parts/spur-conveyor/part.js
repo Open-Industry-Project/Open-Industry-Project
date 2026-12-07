@@ -57,11 +57,13 @@ definePart({
     beltColor: { type: 'color', default: '#ffffff', label: 'Belt color', desc: 'Tint multiplied into the belt weave. White leaves the fabric at full brightness; a dark tint multiplies it down toward black.' },
     // 'alternate' samples /textures/BeltFabricArrows.jpg instead of the plain weave; its arrows scroll along travel.
     beltTexture: {
-      type: 'enum', default: 'standard', label: 'Belt weave',
-      desc: 'Which fabric the belt surface wears. Alternate carries directional arrows that scroll along travel, which is the cheapest way to make flow direction readable in a screenshot.',
+      type: 'enum', default: 'standard', label: 'Belt surface',
+      desc: 'Which surface the belt wears. Arrows carry directional chevrons that scroll along travel, the cheapest way to make flow direction readable in a screenshot. Modular plastic is hinged modules laid in rows and staggered like brickwork; slat is narrower slats, each one piece across the belt. Those two are what a turning deck really runs on, and on a turn their rows fan with the radius the way the real belt does.',
       options: [
         { value: 'standard', label: 'Standard' },
         { value: 'alternate', label: 'Arrows (shows flow)' },
+        { value: 'modular', label: 'Modular plastic' },
+        { value: 'slat', label: 'Slat' },
       ],
     },
     leftGuard: { type: 'boolean', default: true, label: 'Left guard', group: 'Guards', desc: 'Guard wall down the left side, looking along travel. A real barrier, so turning it off lets cargo leave the bed sideways - which on a spur is usually the point.' },
@@ -147,6 +149,7 @@ definePart({
     var bandInsts = [], wrapInsts = []
     var capSfc = g.surface()
     var cw = w / count
+    var vMetric = p.beltTexture === 'modular' || p.beltTexture === 'slat'
     for (var i = 0; i < count; i++) {
       var zc = -hw + cw * (i + 0.5)
       var fX = frontX(zc), bX = backX(zc)
@@ -157,7 +160,9 @@ definePart({
       var m0 = bX + PR, m1 = Math.max(fX - PR, bX + PR) // nose wrap centres; the noses reach bX / fX exactly
       var run = m1 - m0
       var zMid = (zL + zR) / 2, hz = (zR - zL) / 2
-      var vW = (zR - zL) / w, vL = (zL + hw) / w
+      // metres across for a modular/slat surface, a fraction of the belt width for the woven ones (see the same
+      // switch in oip.belt-conveyor): a strip still samples only its own slice either way
+      var vW = vMetric ? zR - zL : (zR - zL) / w, vL = vMetric ? zL + hw : (zL + hw) / w
       wrapInsts.push({ position: [m0, -BT, zMid], quaternion: qBack, scale: [1, 1, hz], data: [1, 0, vW, vL] }) // back nose, seam → top
       bandInsts.push({ position: [m0, 0, zMid], scale: [run, 1, hz], data: [run, wrapU, vW, vL] }) // top run
       wrapInsts.push({ position: [m1, 0, zMid], scale: [1, 1, hz], data: [1, wrapU + run, vW, vL] }) // front nose
