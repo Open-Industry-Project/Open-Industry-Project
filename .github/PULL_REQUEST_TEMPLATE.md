@@ -16,6 +16,11 @@
 
 - [ ] `npm run gates` (rendering, physics, or editor-shell changes)
 
+<!-- If this changes or removes what an existing test expects (an assertion, a speed floor, a budget,
+     a recorded result under test-corpus/ or __snapshots__/, a test turned off), add this line and say
+     why the old expectation was wrong. A check asks for it. New tests need no line.
+Test change: <reason> -->
+
 ## Evidence
 
 <!-- Required for any change you can see in the app: UI, rendering, physics, parts, editor

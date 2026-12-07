@@ -195,6 +195,11 @@ AI-assisted contributions are welcome on the same terms as any other:
   section empty and comments with which ones; it runs again when you edit the description.
 - If you changed behavior, mention how you tested it (which gates you ran, which scene you
   tried, any before and after numbers).
+- Never edit an expected value, loosen a limit or turn a test off to make a check pass. When an
+  existing expectation was wrong (an assertion, a speed floor, a budget, a recorded result under
+  `test-corpus/` or `__snapshots__/`), change it and add a line `Test change: <reason>` to the
+  description saying why the old one was wrong. The description check asks for that line. New tests
+  need none.
 - If you find a new trap that tests don't catch, add it to [AGENTS.md](AGENTS.md).
 
 ## Bugs and Feature Requests

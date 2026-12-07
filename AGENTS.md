@@ -335,4 +335,6 @@ which handles the server, teardown, the WebGPU error guard and the machine-wide 
 A PR description fills in every section of [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md),
 under the template's own headings. `gh pr create --body` replaces the template, so copy the headings into the body.
 [pr-template.yml](.github/workflows/pr-template.yml) fails a PR with an empty section and comments with which
-(`PR_BODY=... node scripts/check-pr-body.mjs` is the same check).
+(`PR_BODY=... node scripts/check-pr-body.mjs` is the same check). A PR that changes or removes what an existing test
+expects (an assertion, a floor, a budget, a recorded result, a test turned off) also owes a `Test change: <reason>`
+line saying why the old expectation was wrong; the same check asks for it.
