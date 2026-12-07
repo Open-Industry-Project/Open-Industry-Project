@@ -3,7 +3,8 @@ import type { PartPackage, RigJoint } from '../../core/parts/partPackage'
 import { registerPackage, unregisterPackage } from '../../core/parts/partRegistry'
 import { buildPackage, manifestOfPackage } from '../../sim/buildPackage'
 import { validatePart } from '../../sim/validatePart'
-import { gripConfigKey, jointPlcBehavior, magazineConfigKey, readJointPlcConfig } from '../jointPlcControl'
+import { gripConfigKey, isHandEditedPanelScript, isReplaceableBehavior, jointPlcBehavior, magazineConfigKey, readJointPlcConfig } from '../jointPlcControl'
+import { renameRigLink } from '../../core/parts/partPackage'
 import { getPackage } from '../../core/parts/partRegistry'
 import { addGripArea, addMagazine, addNewPart, deleteRigNode, editRigLink, removeMagazine, renameRigNode, saveAsNewPart, selectedGripArea, setGripPlcControl, setMagazinePlcControl, setRigJoint, type AuthoringDeps } from './partAuthoring'
 import { setNextIdSuffix } from '../../core/scene/scene'
@@ -208,6 +209,63 @@ describe('a grip area', () => {
     expect(Object.keys(getPackage(ID)!.params)).toEqual(keys)
     expect(link('stack')?.array?.count).toBe(keys.find((k) => k.endsWith('Capacity')))
     expect(validatePart(manifestOfPackage(getPackage(ID)!), getPackage(ID)!.behavior).diagnostics).toEqual([])
+  })
+
+  it('Dispense tag over a script of its own keeps that script, and None brings it back', () => {
+    register()
+    const { ec } = deps()
+    const own = getPackage(ID)!.behavior
+    addMagazine(ec, ID, 'hand', 'oip.box')
+    expect(getPackage(ID)!.behavior).toBe(own)
+    // it is the part's own script: replaced only when that is confirmed
+    expect(setMagazinePlcControl(ec, ID, 'magazine', 4, () => false)).toBe(false)
+    expect(setMagazinePlcControl(ec, ID, 'magazine', 4, () => true)).toBe(true)
+    expect(getPackage(ID)!.behavior).toContain('magazine(ctx, "magazine",')
+    expect(isReplaceableBehavior(getPackage(ID)!.behavior)).toBe(true)
+    // an edit of the node writes the script again, and the kept script stays in it
+    editRigLink(ec, ID, 'magazine', { offset: [0, 0.1, 0] })
+    expect(setMagazinePlcControl(ec, ID, 'magazine', null)).toBe(true)
+    expect(getPackage(ID)!.behavior).toBe(own)
+    expect(link('magazine')?.array?.copies).toBe(4)
+    expect(validatePart(manifestOfPackage(getPackage(ID)!), getPackage(ID)!.behavior).diagnostics).toEqual([])
+  })
+
+  it('a script the panel wrote and the author then edited is left alone, and a PLC control asks before it replaces it', () => {
+    register()
+    const { ec } = deps()
+    addMagazine(ec, ID, 'hand', 'oip.box')
+    setMagazinePlcControl(ec, ID, 'magazine', 4, () => true)
+    const written = getPackage(ID)!
+    expect(isHandEditedPanelScript(written.behavior)).toBe(false)
+    const mine = written.behavior.replace('    const p = ctx.params', "    const p = ctx.params\n    ctx.report('mine', 1)")
+    expect(mine).not.toBe(written.behavior)
+    registerPackage({ ...written, behavior: mine })
+    expect(isHandEditedPanelScript(mine)).toBe(true)
+    // edits of the node, a rename the author does not want written into the script, and Remove magazine keep it
+    editRigLink(ec, ID, 'magazine', { offset: [0, 0.1, 0] })
+    expect(getPackage(ID)!.behavior).toBe(mine)
+    expect(renameRigNode(ec, ID, 'magazine', 'stack', () => false)).toBe(true)
+    expect(getPackage(ID)!.behavior).toBe(mine)
+    let asked = 0
+    expect(setMagazinePlcControl(ec, ID, 'stack', null, () => (asked++, false))).toBe(false)
+    expect(asked).toBe(1)
+    removeMagazine(ec, ID, 'stack')
+    expect(getPackage(ID)!.behavior).toBe(mine)
+    expect(link('stack')).toBeUndefined()
+  })
+
+  it('a renamed zone node stays the outlet and the intake of the magazine that names it', () => {
+    const frame = { shape: { kind: 'frame' as const }, offset: [0, 0, 0] as [number, number, number] }
+    const geometry = {
+      kind: 'rig' as const,
+      joints: [],
+      links: [
+        { name: 'outlet', ...frame, zone: { size: [0.1, 0.1, 0.1] as [number, number, number] } },
+        { name: 'mag', ...frame, grip: { zone: { size: [0.1, 0.1, 0.1] as [number, number, number] } }, array: { copies: 2, step: [0, 0.1, 0] as [number, number, number], posable: true }, magazine: { part: 'oip.box', travel: 0.1, outlet: 'outlet', intake: 'outlet' } },
+      ],
+    }
+    const next = renameRigLink(geometry, 'outlet', 'exit')
+    expect(next?.links.find((l) => l.name === 'mag')?.magazine).toMatchObject({ outlet: 'exit', intake: 'exit' })
   })
 
   it('a removed magazine takes everything under it, and the joints that drive it, with it', () => {

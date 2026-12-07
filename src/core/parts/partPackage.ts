@@ -837,6 +837,10 @@ export function renameRigLink(
     if (l.name === oldName) next = { ...next, name: newName }
     if (l.parent === oldName) next = { ...next, parent: newName }
     if (l.aim?.target === oldName) next = { ...next, aim: { ...l.aim, target: newName } }
+    // a magazine names its outlet and intake zones by link
+    if (l.magazine && (l.magazine.outlet === oldName || l.magazine.intake === oldName)) {
+      next = { ...next, magazine: { ...l.magazine, ...(l.magazine.outlet === oldName ? { outlet: newName } : {}), ...(l.magazine.intake === oldName ? { intake: newName } : {}) } }
+    }
     return next
   })
   const joints = geometry.joints.map((j): RigJoint => (j.link === oldName ? { ...j, link: newName } : j))

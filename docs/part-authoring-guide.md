@@ -1278,10 +1278,13 @@ The Part Editor writes the same carving for you. Import the model onto a node (*
    for the built-in PLC, `MAIN.ToB` over ADS). On a joint that spins endlessly the mode is **Spin** instead: a BOOL
    `Run` tag in (TRUE spins), an optional REAL `Speed (rpm)` tag in (empty: the copy's own Speed, up to the joint's
    Speed), and a BOOL `At speed` tag out; the host runs the servo. The script keeps its settings on an `// oip-panel` line and is
-   written again when a joint's PLC control or limits change or its node is deleted or merged back, so edits to it
-   are lost. Each joint's param keys are kept on that line too, so a placed copy's tag names stay bound when other
-   joints change. A script you wrote is replaced
-   only after a confirm, and setting every joint back to None gives the empty template.
+   written again when a joint's PLC control or limits change or its node is deleted or merged back. Each joint's
+   param keys are kept on that line too, so a placed copy's tag names stay bound when other joints change. A
+   script you wrote is replaced only after a confirm, and is kept in the new one on an `// oip-previous` line:
+   setting every control back to None brings it back (the empty template when there was none). Placed copies lose
+   the values of the params your script declared. Once you edit the written script (its last line, `// oip-sum`,
+   no longer matches), the editor leaves it alone as it does a script of your own, and asks before a PLC control
+   replaces it.
 8. **Grip area** makes the part a gripper. **Add grip area** puts a `frame` node under the selected node with a
    `grip.zone` box, and selects it: move the node to where the tool takes hold (between the fingers, under the cup)
    and set the box's **Size** and **Center**, or pick **Sphere** for a `grip.radius`. The view draws the area over

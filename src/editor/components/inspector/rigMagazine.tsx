@@ -64,7 +64,7 @@ const M = defineMessages('inspector.rigMagazine', {
   plcEmptyDoes: 'The program reads it: TRUE when the magazine is out of items.',
   plcExample: 'Example, with the fields set to MagDispense and MagEmpty. One item comes out each time Start goes TRUE, unless the magazine is empty:',
   plcAlso: 'Stored product, Capacity and the starting amount (Stock) are also set on the placed part.',
-  plcReplace: 'This part has its own behavior script. Dispense tag writes a new one in its place. Undo brings yours back. Continue?',
+  plcReplace: 'This part has its own behavior script. Dispense tag writes a new one in its place, and placed copies lose the values and tag names of its params. Setting PLC control back to None brings your script back, but not those values. Continue?',
   codeHint: 'Without PLC control, the behavior asks for an item with these lines. Replace true with your condition:',
   remove: 'Remove magazine',
 })

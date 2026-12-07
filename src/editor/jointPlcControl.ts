@@ -82,6 +82,42 @@ export function canMagazineTag(link: RigLink): boolean {
 }
 
 const CONFIG_PREFIX = '// oip-panel '
+/** The line that keeps the script the panel replaced, as a JSON string: None on every control writes it back. */
+const PREVIOUS_PREFIX = '// oip-previous '
+/** The last line: a sum of the lines above it. A script whose sum does not match was edited by hand. */
+const SUM_PREFIX = '// oip-sum '
+
+/** A short sum of a script's text, the same whatever its line ends and trailing blank lines (FNV-1a, 32 bits). */
+function sumOf(text: string): string {
+  const t = text.replace(/\r\n/g, '\n').replace(/\s+$/, '')
+  let h = 0x811c9dc5
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193)
+  return (h >>> 0).toString(16).padStart(8, '0')
+}
+
+/** The script the panel replaced when it first wrote this one, or null. */
+export function readPreviousScript(behavior: string): string | null {
+  const line = behavior.split('\n').find((l) => l.startsWith(PREVIOUS_PREFIX))
+  if (!line) return null
+  try {
+    const raw = JSON.parse(line.slice(PREVIOUS_PREFIX.length).trim()) as unknown
+    return typeof raw === 'string' && raw.trim() ? raw : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * True when a script the panel wrote has been edited by hand since: its sum line does not match its text. The panel
+ * then leaves it alone, as it does a script it did not write. A script from before the sum line counts as not edited.
+ */
+export function isHandEditedPanelScript(behavior: string): boolean {
+  if (!readJointPlcConfig(behavior)) return false
+  const text = behavior.replace(/\r\n/g, '\n').replace(/\s+$/, '')
+  const at = text.lastIndexOf('\n' + SUM_PREFIX)
+  if (at < 0) return false
+  return text.slice(at + 1 + SUM_PREFIX.length).trim() !== sumOf(text.slice(0, at))
+}
 
 const KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -113,9 +149,10 @@ export function readJointPlcConfig(behavior: string): JointPlcConfig | null {
   }
 }
 
-/** True when the script has nothing of its own: the new-part template, or a script the panel wrote. */
+/** True when the script has nothing of its own: the new-part template, or a script the panel wrote that has not
+ *  been edited by hand since. */
 export function isReplaceableBehavior(behavior: string): boolean {
-  if (readJointPlcConfig(behavior)) return true
+  if (readJointPlcConfig(behavior)) return !isHandEditedPanelScript(behavior)
   const code = behavior.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/\s+/g, '')
   return code === EMPTY_SCRIPT
 }
@@ -192,9 +229,11 @@ const RPM = (2 * Math.PI) / 60
 
 /**
  * The behavior script for `config` over the rig's joints and links. A configured joint or grip area that no longer
- * exists or can no longer take its mode is dropped. An empty config gives the new-part template back.
+ * exists or can no longer take its mode is dropped. An empty config gives back `previous`, the script the panel
+ * replaced, or the new-part template when there was none. A script for a config that is not empty keeps `previous`
+ * in a line of its own.
  */
-export function jointPlcBehavior(rawPartName: string, config: JointPlcConfig, joints: readonly RigJoint[], links: readonly RigLink[] = []): string {
+export function jointPlcBehavior(rawPartName: string, config: JointPlcConfig, joints: readonly RigJoint[], links: readonly RigLink[] = [], previous: string | null = null): string {
   // the name goes into a // comment, so a line break in it would end the comment
   const partName = rawPartName.replace(/[\r\n\u2028\u2029]+/g, ' ')
   // stems over the whole config, before any joint is dropped, so the joints that stay keep theirs
@@ -216,6 +255,7 @@ export function jointPlcBehavior(rawPartName: string, config: JointPlcConfig, jo
   }
   const names = Object.keys(live)
   if (names.length === 0) {
+    if (previous) return previous
     return [
       `// ${partName} - a custom part. Its geometry (links/joints) lives in manifest.json; edit it in the`,
       `// app (select a node → Inspector) or here. This script is the behavior, run every simulation tick.`,
@@ -360,11 +400,13 @@ export function jointPlcBehavior(rawPartName: string, config: JointPlcConfig, jo
       ``,
     )
   }
-  return [
+  const text = [
     `// ${partName} - written by the Part Editor (PLC control of a joint, a grip area or a magazine). Changing a PLC`,
-    `// control, a joint's limits, a grip area or a magazine there writes this script again, so edits made here are`,
-    `// lost. Set every PLC control to None to write your own.`,
+    `// control, a joint's limits, a grip area or a magazine there writes this script again. Once you edit it here,`,
+    `// the Part Editor leaves it alone, and asks before a PLC control replaces it.`,
     `${CONFIG_PREFIX}${JSON.stringify(live)}`,
+    // a line break in the kept script is escaped by the JSON, so it stays one line
+    ...(previous ? [`${PREVIOUS_PREFIX}${JSON.stringify(previous)}`] : []),
     ``,
     ...helpers,
     `definePart({`,
@@ -379,6 +421,15 @@ export function jointPlcBehavior(rawPartName: string, config: JointPlcConfig, jo
     ...calls,
     `  },`,
     `})`,
-    ``,
   ].join('\n')
+  return `${text}\n${SUM_PREFIX}${sumOf(text)}\n`
+}
+
+/**
+ * The script to write for `config` in place of `current`. The script the panel first replaced travels with it: one
+ * the panel did not write is kept in the new script, and comes back when `config` is empty.
+ */
+export function nextPanelScript(current: string, partName: string, config: JointPlcConfig, joints: readonly RigJoint[], links: readonly RigLink[] = [], keepPrevious = true): string {
+  const previous = !keepPrevious ? null : readJointPlcConfig(current) ? readPreviousScript(current) : isReplaceableBehavior(current) ? null : current
+  return jointPlcBehavior(partName, config, joints, links, previous)
 }

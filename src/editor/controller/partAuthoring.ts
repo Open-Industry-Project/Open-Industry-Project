@@ -13,7 +13,7 @@ import { fitRigToModel } from '../../core/parts/modelFit'
 import { meshLinkBox, parseGlb, type Box3Like } from '../../core/glbBox'
 import { canDeleteRigNode, defaultShape, rigSubtree } from '../rigTree'
 import { mergeRigPiece as mergedGeometry, releaseKeptNodes, reparentRigLink as reparentedGeometry, setRigPivot as pivotedGeometry, splitRigNode as splitGeometry } from '../rigSplit'
-import { DEFAULT_MAGAZINE_CAPACITY, gripConfigKey, hasGripTag, isReplaceableBehavior, jointPlcBehavior, jointPlcKeys, magazineConfigKey, magazineTagOf, readJointPlcConfig, type JointPlcConfig, type JointPlcMode } from '../jointPlcControl'
+import { DEFAULT_MAGAZINE_CAPACITY, gripConfigKey, hasGripTag, isHandEditedPanelScript, isReplaceableBehavior, jointPlcKeys, nextPanelScript, magazineConfigKey, magazineTagOf, readJointPlcConfig, type JointPlcConfig, type JointPlcMode } from '../jointPlcControl'
 import type { AuthorableShapeKind } from '../rigTree'
 import type { PartAsset, PartMaterial, PartPackage, RigGeometry, RigGrip, RigJoint, RigLink, RigMagazine, RigServo, RigShape } from '../../core/parts/partPackage'
 import { buildPackage, manifestOfPackage } from '../../sim/buildPackage'
@@ -96,7 +96,7 @@ export function renameRigNode(
   // a panel-written script that drives this node's grip area or magazine is written again under the new name, with
   // nothing asked
   const config = readJointPlcConfig(pkg.behavior)
-  if (config && (hasGripTag(config, linkName) || magazineTagOf(config, linkName))) {
+  if (config && !isHandEditedPanelScript(pkg.behavior) && (hasGripTag(config, linkName) || magazineTagOf(config, linkName))) {
     const to: Record<string, string> = { [gripConfigKey(linkName)]: gripConfigKey(newName), [magazineConfigKey(linkName)]: magazineConfigKey(newName) }
     const renamed = Object.fromEntries(Object.entries(config).map(([k, v]) => [to[k] ?? k, v]))
     ec.store.commitPackage('Rename node', withJointPlcScript({ ...pkg, geometry }, renamed))
@@ -408,9 +408,24 @@ export function setRigJoint(
  *  removed joint does not build. Any other script, or a rewrite that does not build, leaves `pkg` as it is.
  *  `config`: what to write it for, when that is not what the script says now (a renamed node). */
 function withJointPlcScript(pkg: PartPackage, config: JointPlcConfig | null = readJointPlcConfig(pkg.behavior)): PartPackage {
-  if (!config || pkg.geometry.kind !== 'rig') return pkg
-  const result = validatePart(manifestOfPackage(pkg), jointPlcBehavior(pkg.name, config, pkg.geometry.joints, pkg.geometry.links))
-  return result.ok && result.package ? result.package : pkg
+  // a script the panel wrote and the author then edited is theirs: it is left as any script of their own is
+  if (!config || pkg.geometry.kind !== 'rig' || isHandEditedPanelScript(pkg.behavior)) return pkg
+  return panelPackage(pkg, config) ?? pkg
+}
+
+/**
+ * `pkg` with the panel's script for `config`, or null when it does not build. The script the panel first replaced
+ * comes back when `config` is empty (nextPanelScript). If that script no longer builds on the part as it is now,
+ * the new-part template is written instead.
+ */
+function panelPackage(pkg: PartPackage, config: JointPlcConfig): PartPackage | null {
+  if (pkg.geometry.kind !== 'rig') return null
+  const { joints, links } = pkg.geometry
+  for (const keep of [true, false]) {
+    const result = validatePart(manifestOfPackage(pkg), nextPanelScript(pkg.behavior, pkg.name, config, joints, links, keep))
+    if (result.ok && result.package) return result.package
+  }
+  return null
 }
 
 /**
@@ -426,9 +441,9 @@ export function setGripPlcControl(ec: AuthoringDeps, packageId: string, linkName
   // a grip area already driven keeps its key stem, so its placed copies' tag names stay bound
   if (!on) delete config[at]
   else if (config[at]?.mode !== 'grip') config[at] = { mode: 'grip' }
-  const result = validatePart(manifestOfPackage(pkg), jointPlcBehavior(pkg.name, config, pkg.geometry.joints, pkg.geometry.links))
-  if (!result.ok || !result.package) return false
-  ec.store.commitPackage('PLC control', result.package, { coalesceKey: `plc:${packageId}:${at}` })
+  const next = panelPackage(pkg, config)
+  if (!next) return false
+  ec.store.commitPackage('PLC control', next, { coalesceKey: `plc:${packageId}:${at}` })
   return true
 }
 
@@ -466,9 +481,7 @@ function withMagazinePlc(pkg: PartPackage, linkName: string, capacity: number | 
     }
     return { ...l, array, magazine }
   })
-  const next: PartPackage = { ...pkg, geometry: { ...pkg.geometry, links } }
-  const result = validatePart(manifestOfPackage(next), jointPlcBehavior(next.name, config, next.geometry.kind === 'rig' ? next.geometry.joints : [], links))
-  return result.ok && result.package ? result.package : null
+  return panelPackage({ ...pkg, geometry: { ...pkg.geometry, links } }, config)
 }
 
 /**
@@ -523,7 +536,7 @@ export function setMagazinePlcControl(ec: AuthoringDeps, packageId: string, link
 export function removeMagazine(ec: AuthoringDeps, packageId: string, linkName: string): void {
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return
-  const off = readJointPlcConfig(pkg.behavior)?.[magazineConfigKey(linkName)] ? withMagazinePlc(pkg, linkName, null) : pkg
+  const off = !isHandEditedPanelScript(pkg.behavior) && readJointPlcConfig(pkg.behavior)?.[magazineConfigKey(linkName)] ? withMagazinePlc(pkg, linkName, null) : pkg
   const base = off ?? pkg
   if (base.geometry.kind !== 'rig') return
   // the node and everything under it, with the joints that drive them, as Delete node does
@@ -555,9 +568,9 @@ export function setJointPlcControl(
   if (mode === null) delete config[jointName]
   // a joint already driven keeps its key stem, so its placed copies' tag names stay bound
   else config[jointName] = key ? { ...mode, key } : mode
-  const result = validatePart(manifestOfPackage(pkg), jointPlcBehavior(pkg.name, config, pkg.geometry.joints, pkg.geometry.links))
-  if (!result.ok || !result.package) return false
-  ec.store.commitPackage('PLC control', result.package, { coalesceKey: `plc:${packageId}:${jointName}` })
+  const next = panelPackage(pkg, config)
+  if (!next) return false
+  ec.store.commitPackage('PLC control', next, { coalesceKey: `plc:${packageId}:${jointName}` })
   return true
 }
 
