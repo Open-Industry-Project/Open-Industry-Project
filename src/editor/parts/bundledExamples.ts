@@ -65,6 +65,8 @@ export const ORDER: string[] = [
   'oip.diffuse-sensor',
   'oip.color-sensor',
   'oip.laser-sensor',
+  'oip.vision-camera',
+  'oip.laser-profiler',
   'oip.push-button',
   'oip.box-spawner',
   'oip.despawner',

@@ -25,6 +25,8 @@ import { editDistance } from '../editDistance'
 import { rigLampNames } from './partPackage'
 import { RIG_FINISHES } from './partValidateRig'
 import { MAX_PITCH_INSTANCES, pitchArrayWanted } from '../rig/rigPose'
+import { CAMERA_PARAM_TYPES } from './partCamera'
+import { PROFILE_PARAM_TYPES } from './partProfile'
 import type { PartPackageGeometry, RigLink, SizeParamRef } from './partPackage'
 
 export interface AuthoringProblem {
@@ -273,6 +275,12 @@ export function checkGeometryRefs(geometry: PartPackageGeometry, params: ParamSc
     }
     if (l.beam?.rangeParam !== undefined) ref(`${at}.beam.rangeParam`, l.beam.rangeParam, 'number')
     if (l.beam?.showParam !== undefined) ref(`${at}.beam.showParam`, l.beam.showParam, 'boolean')
+    for (const [block, types, what] of [[l.camera, CAMERA_PARAM_TYPES, 'camera'], [l.profile, PROFILE_PARAM_TYPES, 'profile']] as const) {
+      for (const [key, type] of Object.entries(types)) {
+        const name = (block as Record<string, unknown> | undefined)?.[key]
+        if (name !== undefined) ref(`${at}.${what}.${key}`, name, type)
+      }
+    }
     if (l.squash) {
       const lamp = l.squash.lamp ?? l.name
       if (!lampNames.has(lamp)) {

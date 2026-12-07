@@ -121,6 +121,7 @@ export function createCustomVisual(part: PartInstance): PartVisual {
     group.userData.applyConveyorSpeed = content.applyConveyorSpeed // the view routes frame.conveyorSpeeds here
     group.userData.applyValues = content.applyValues // ...and frame.values (the behavior's reported params) here
     group.userData.probeTick = content.probeTick // sensor-beam probe (rig beam links), like the built-in sensors
+    group.userData.cameras = content.cameras // camera links, for the live link's camera feeds (cameraFeeds.ts)
     // every full rebuild (signature change, package edit/hot-reload) replaces the subtree, so bump the
     // structural counter the view polls (render bundles re-record, as for the async loads).
     // This rebuild also created new callbacks (tick/probeTick/appliers above); the bump tells the view's

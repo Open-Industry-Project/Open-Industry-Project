@@ -21,6 +21,7 @@
   "public/thumbnails/pkg/oip.floor-marking.webp": "4fe5a3823e54ff6c",
   "public/thumbnails/pkg/oip.gantry.webp": "d9de402fbec11831",
   "public/thumbnails/pkg/oip.guard-rail.webp": "77f3b2e4815d2b8b",
+  "public/thumbnails/pkg/oip.laser-profiler.webp": "dd6b3c178fef9fd6",
   "public/thumbnails/pkg/oip.laser-sensor.webp": "feaf8dc890045f02",
   "public/thumbnails/pkg/oip.light-curtain.webp": "fdabf3dd2f1de37e",
   "public/thumbnails/pkg/oip.pallet-dispenser.webp": "82457da58410aec7",
@@ -39,5 +40,6 @@
   "public/thumbnails/pkg/oip.stairs.webp": "54ff674913793971",
   "public/thumbnails/pkg/oip.stretch-wrapper.webp": "4496d57dd5de1bd3",
   "public/thumbnails/pkg/oip.turntable-conveyor.webp": "402b60b38c82c777",
-  "public/thumbnails/pkg/oip.unit-load.webp": "7f43e23f279146ce"
+  "public/thumbnails/pkg/oip.unit-load.webp": "7f43e23f279146ce",
+  "public/thumbnails/pkg/oip.vision-camera.webp": "b3958a550731057f"
 }

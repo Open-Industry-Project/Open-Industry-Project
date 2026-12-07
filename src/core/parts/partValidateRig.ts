@@ -3,6 +3,8 @@
 import type { Finish } from './partApi'
 import { RETIRED_SHAPE_KINDS } from './partUpgrade'
 import type { PackageProblem, Vec3Tuple, Vec4Tuple } from './partPackage'
+import { CAMERA_FAR_MAX, CAMERA_LIMITS, CAMERA_NEAR, CAMERA_NOISE_MAX, CAMERA_PARAM_TYPES } from './partCamera'
+import { PROFILE_LIMITS, PROFILE_PARAMS } from './partProfile'
 
 export function isFiniteNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v)
@@ -365,6 +367,11 @@ export function validateRig(g: { links?: unknown; joints?: unknown; posable?: un
       if (beam.rangeParam !== undefined && (typeof beam.rangeParam !== 'string' || beam.rangeParam === '')) add(`${at}.beam.rangeParam`, 'beam.rangeParam must be a non-empty param name')
       if (beam.showParam !== undefined && (typeof beam.showParam !== 'string' || beam.showParam === '')) add(`${at}.beam.showParam`, 'beam.showParam must be a non-empty param name')
     }
+    const camera = (l as { camera?: unknown }).camera
+    if (camera !== undefined) validateCamera(camera, `${at}.camera`, add)
+    const profile = (l as { profile?: unknown }).profile
+    if (profile !== undefined) validateProfile(profile, `${at}.profile`, add)
+    if (profile !== undefined && camera !== undefined) add(`${at}.profile`, 'a link has a camera or a profile, not both')
     const zone = (l as { zone?: unknown }).zone as { size?: unknown; sizeParams?: unknown } | undefined
     if (zone !== undefined) {
       if (!isVec3(zone.size) || zone.size.some((n) => n <= 0)) add(`${at}.zone.size`, 'zone.size must be 3 positive numbers')
@@ -543,4 +550,33 @@ export function validateRig(g: { links?: unknown; joints?: unknown; posable?: un
   })
   const tool = (g as { tool?: unknown }).tool
   if (tool !== undefined && (typeof tool !== 'string' || !names.has(tool))) add('geometry.tool', `tool must name a link of this rig (got ${JSON.stringify(tool)})`)
+}
+
+/** A link's `camera` block (RigLink.camera): each value a finite number inside its limits, each param name non-empty. */
+function validateCamera(camera: unknown, at: string, add: (field: string, message: string) => void): void {
+  if (typeof camera !== 'object' || camera === null || Array.isArray(camera)) return add(at, 'camera must be an object: { fovDeg, width, height, fps }')
+  const c = camera as Record<string, unknown>
+  if (c.depth !== undefined && typeof c.depth !== 'boolean') add(`${at}.depth`, 'camera.depth must be true or false')
+  validateSensor(c, 'camera', CAMERA_LIMITS, Object.keys(CAMERA_PARAM_TYPES), at, add)
+}
+
+/** What a camera and a profiler share: each of `limits` a number inside it, a range from `near` to `far` metres, a
+ *  `noise` share and param names. `what` names the block in the messages. */
+function validateSensor(o: Record<string, unknown>, what: string, limits: Record<string, readonly [number, number]>, params: readonly string[], at: string, add: (field: string, message: string) => void): void {
+  for (const [key, [lo, hi]] of Object.entries(limits)) {
+    const v = o[key]
+    if (!isFiniteNum(v) || v < lo || v > hi) add(`${at}.${key}`, `${what}.${key} must be a number from ${lo} to ${hi}`)
+  }
+  if (o.near !== undefined && (!isFiniteNum(o.near) || o.near <= 0)) add(`${at}.near`, `${what}.near must be > 0 (metres)`)
+  if (o.far !== undefined && (!isFiniteNum(o.far) || o.far <= (isFiniteNum(o.near) ? o.near : CAMERA_NEAR) || o.far > CAMERA_FAR_MAX)) add(`${at}.far`, `${what}.far must be further than ${what}.near, and at most ${CAMERA_FAR_MAX} m`)
+  if (o.noise !== undefined && (!isFiniteNum(o.noise) || o.noise < 0 || o.noise > CAMERA_NOISE_MAX)) add(`${at}.noise`, `${what}.noise must be a number from 0 to ${CAMERA_NOISE_MAX}`)
+  for (const key of params) {
+    const v = o[key]
+    if (v !== undefined && (typeof v !== 'string' || v === '')) add(`${at}.${key}`, `${what}.${key} must be a non-empty param name`)
+  }
+}
+
+function validateProfile(profile: unknown, at: string, add: (field: string, message: string) => void): void {
+  if (typeof profile !== 'object' || profile === null || Array.isArray(profile)) return add(at, 'profile must be an object: { fanDeg, points, rate }')
+  validateSensor(profile as Record<string, unknown>, 'profile', PROFILE_LIMITS, Object.values(PROFILE_PARAMS), at, add)
 }

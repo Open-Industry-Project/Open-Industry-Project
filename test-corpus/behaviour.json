@@ -107,6 +107,7 @@
   "oip.ibc-tote/6670-2bnxbfu8135.json": "ec8110958bfb0abd",
   "oip.klt-bin/2212-26b1e41ycq0.json": "a00a8998ed257780",
   "oip.klt-bin/2218-26xc8p3dsb.json": "a00a8998ed257780",
+  "oip.laser-profiler/5405-bk2c5hlre8.json": "42ca9cfeb22c9248",
   "oip.laser-sensor/7256-1tvqxgjzhf.json": "9d0a6422a9adbaf3",
   "oip.laser-sensor/8236-5dwwpezkxp.json": "9d0a6422a9adbaf3",
   "oip.laser-sensor/8250-1g5fo20rm9t.json": "9d0a6422a9adbaf3",
@@ -226,5 +227,8 @@
   "oip.turntable-conveyor/67499-1kmaclveou4.json": "97670415ea476aa0",
   "oip.unit-load/5564-ierzzzctah.json": "621403b850d07797",
   "oip.unit-load/5571-1u8x9frwxb.json": "621403b850d07797",
-  "oip.unit-load/5572-hoo3p912t9.json": "621403b850d07797"
+  "oip.unit-load/5572-hoo3p912t9.json": "621403b850d07797",
+  "oip.vision-camera/5594-re1l4asdrh.json": "f1ce0ddfbb87e9e0",
+  "oip.vision-camera/5756-c21gg3y5ek.json": "f1ce0ddfbb87e9e0",
+  "oip.vision-camera/6338-20soj65p6sc.json": "f1ce0ddfbb87e9e0"
 }

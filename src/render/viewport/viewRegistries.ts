@@ -3,6 +3,7 @@
 
 import type { Object3D } from 'three'
 import { visualStructureEpoch } from '../parts/structureRev'
+import { sensorBeamGroup } from '../sensorBeamOverlay'
 import type { Entry, PartTick, PartViewTick, PartProbeTick } from './viewTypes'
 import type { RenderView } from './view'
 
@@ -16,6 +17,8 @@ export class ViewRegistries {
   readonly tickRefs: Array<{ entry: Entry; tick: PartTick }> = []
   readonly viewTickRefs: Array<{ entry: Entry; viewTick: PartViewTick }> = []
   readonly probeTickRefs: Array<{ entry: Entry; probeTick: PartProbeTick }> = []
+  /** the camera links' groups (userData.cameras), for the live link's camera feeds (cameraFeeds.ts) */
+  readonly cameraRefs: Array<{ entry: Entry; group: Object3D }> = []
   registriesStructureRev = -1
   registriesVisualEpoch = -1
   // A probeTick can appear after the sync that armed the gate (a sensor's rig attaches
@@ -67,11 +70,13 @@ export function refreshTickRegistries(view: RegistriesHost): void {
   reg.tickRefs.length = 0
   reg.viewTickRefs.length = 0
   reg.probeTickRefs.length = 0
+  reg.cameraRefs.length = 0
   for (const entry of view.entries.values()) {
     const ud = entry.visual.object.userData
     if (typeof ud.tick === 'function') reg.tickRefs.push({ entry, tick: ud.tick as PartTick })
     if (typeof ud.viewTick === 'function') reg.viewTickRefs.push({ entry, viewTick: ud.viewTick as PartViewTick })
     if (typeof ud.probeTick === 'function') reg.probeTickRefs.push({ entry, probeTick: ud.probeTick as PartProbeTick })
+    for (const group of (ud.cameras as readonly Object3D[] | undefined) ?? []) reg.cameraRefs.push({ entry, group })
   }
   // a probeTick may have just appeared (async rig attach, a sensor rig rebuilt its closures); the probe gate re-fires
   // off this revision, which is ordering-independent (see probeRegistryRev). Only then: every part's structure bump
@@ -115,4 +120,15 @@ export function collectOverlays(view: RegistriesHost): Object3D[] {
   // behind them (a fence, a conveyor) would paint over them and a web would come and go with the camera (cargoDressing.ts)
   if (view.boxes.dressing.hasVisible() && view.boxes.dressing.group.visible) out.push(view.boxes.dressing.group)
   return out
+}
+
+/**
+ * What a part's camera does not see (cameraFeeds.ts): the editor overlays above but the cargo (see-through loads and
+ * their dressings are things a camera sees), with the sensor beams, the part a grip area holds and the walk presence.
+ */
+export function cameraHiddenRoots(view: RegistriesHost & Pick<RenderView, 'walk'>): Object3D[] {
+  const cargo: readonly Object3D[] = [view.boxes.glass, view.boxes.dressing.group]
+  const hidden = collectOverlays(view).filter((o) => !cargo.includes(o))
+  for (const o of [sensorBeamGroup, view.gripArea.heldRoot, view.walk.presenceGroup]) if (o.visible) hidden.push(o)
+  return hidden
 }
