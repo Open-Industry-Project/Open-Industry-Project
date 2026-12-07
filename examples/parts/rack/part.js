@@ -204,8 +204,8 @@ definePart({
     // The RACK is the part this fits: ambient flush engages within 0.75 m, and a rack is 5.4 x 1.1, so the gate
     // is comfortably narrower than the part. Box (0.6 x 0.4) and pallet (1.22 x 1.02) do NOT get this - a box
     // dropped 0.7 m clear of another, obvious air to the eye, is still inside the gate and gets yanked flush,
-    // so cargo does not opt in. Undeclared parts never flush ambiently; hold-B Face
-    // mode is the explicit path for those.
+    // so cargo does not opt in. Undeclared parts never flush ambiently; Reposition
+    // with Alt held is the explicit path for those.
     snap: { flush: true },
     // geometry()'s materials: the end-frame lacing, footplates and beam-end connectors (frameColor repaints them
     // live), the wire decking (shelfColor), and the hardware - bolts, nuts, washers, post caps and the uprights'

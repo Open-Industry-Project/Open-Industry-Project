@@ -15,8 +15,7 @@ import type { Content } from './types'
 // C-cargo: the part is a piece of cargo. Placed instances render through the instanced SimBoxes batch
 // (core/frame buildAuthoredCargoFrame idle, the sim frame running) and the view hides this scene visual. The mesh
 // built here is kept for what the batch cannot do: the placement-staging preview (the staged entry renders this
-// visual directly), the catalog thumbnail, and giving the group root the cargo's world transform for
-// collision-vertex snap. A 'box' is the cardboard box (cargoBox.ts) scaled
+// visual directly) and the catalog thumbnail. A 'box' is the cardboard box (cargoBox.ts) scaled
 // to the instance's length/height/width and tinted by its color param; a 'pallet' is the wooden pallet (pallet.ts);
 // a 'tote' is the plastic tote (tote.ts).
 
@@ -57,7 +56,7 @@ export function buildCargo(geo: Extract<PartPackage['geometry'], { kind: 'cargo'
     : isTote ? toteGeometry(TOTE_SIZE[0], TOTE_SIZE[1], TOTE_SIZE[2]) : (boxGeometry ??= createCargoBoxGeometry())
   const mesh = shadowMesh(geometry, material)
   // lift a hair off the floor so the placement preview does not z-fight the coplanar floor (render-only:
-  // the hidden placed visual never draws, vsnap reads the footprint)
+  // the hidden placed visual never draws)
   mesh.position.y = PREVIEW_FLOOR_LIFT
   root.add(mesh)
 

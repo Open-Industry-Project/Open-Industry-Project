@@ -127,7 +127,6 @@ export const KEY_BINDINGS = [
   { id: 'snap.grid', mode: 'editor', group: 'Snapping', label: 'Grid snap', keys: ['KeyY'] },
   { id: 'snap.live', mode: 'editor', group: 'Snapping', label: 'Part snap', keys: ['KeyN'], hint: 'declared mates: conveyor ends, device mounts' },
   { id: 'snap.face', mode: 'editor', group: 'Snapping', label: 'Face snap', keys: ['shift+KeyN'], hint: 'flush a box onto a neighbour face' },
-  { id: 'snap.vertex', mode: 'editor', group: 'Snapping', label: 'Vertex snap', keys: ['KeyB'], hint: 'hold; drag a corner onto another part' },
   { id: 'place.floor', mode: 'editor', group: 'Snapping', label: 'Drop to floor', keys: ['PageDown'] },
   { id: 'place.reposition', mode: 'editor', group: 'Snapping', label: 'Reposition on surfaces', keys: ['shift+KeyG'], hint: 'then Alt aligns to the face, X/Y/Z pick the axis' },
 

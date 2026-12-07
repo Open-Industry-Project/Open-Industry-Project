@@ -1,6 +1,6 @@
 // Play / Pause / Stop of the EditorController (../controller.ts): the run edges, which
 // build and tear down the sim world, attach the program and drop run-owned cargo. A run edge resets every
-// area (drags, reposition, vertex snap, placement, the program and links, cargo, the pilot's carry), so every
+// area (drags, reposition, placement, the program and links, cargo, the pilot's carry), so every
 // function takes the owning controller (`ec`).
 
 import { isCargoPart } from '../../core/frame'
@@ -16,7 +16,6 @@ export function run(ec: EditorController): void {
   if (s.running) return
   if (ec.drag) dragOps.cancelActiveDrag(ec)
   if (ec.reposition) ec.cancelReposition()
-  if (ec.vsnap) ec.disarmVertexSnap()
   if (s.mode === 'placing') ec.store.cancelPlacing()
   ec.runPromotedBoxes.clear()
   ec.frozenCargo.clear()

@@ -666,7 +666,7 @@ export class InstancePoolManager {
   /**
    * Write-through drag: re-bake only the given parts' instance rows from their sources' current
    * world matrices, in place: no membership change, no signature walk, no aSel loss. A pure-move
-   * drag (gizmo/rotate/vertex-snap/reposition) streams pose transients through here every sync,
+   * drag (gizmo/rotate/reposition) streams pose transients through here every sync,
    * so the dragged parts stay pooled. The scene keeps its merged draws and the outline mask keeps
    * its aSel pool path for the whole drag. Ejecting the dragged set instead un-batches it, measured
    * at +16.8ms/frame for a 100-part group drag.

@@ -1708,7 +1708,7 @@
       "type": "object",
       "properties": {
         "flush": {
-          "description": "Ambient face-flush: dragged near another part, this part's footprint box sits flush against that\npart's nearest vertical footprint face (90-degree-stepped yaw, slide + corner-flush along the face,\nheight untouched). Declare it on parts that get tiled - crates, pallets, racks - where flush-beside-\nthe-last-one is wanted on nearly every drop (it compounds with Shift-drag duplicate into rapid row\nbuilding). Ambient snapping is always declared intent, never inferred: a part without this flag never\nflushes on its own - the editor's hold-B Face mode is the explicit, universal alternative.",
+          "description": "Ambient face-flush: dragged near another part, this part's footprint box sits flush against that\npart's nearest vertical footprint face (90-degree-stepped yaw, slide + corner-flush along the face,\nheight untouched). Declare it on parts that get tiled - crates, pallets, racks - where flush-beside-\nthe-last-one is wanted on nearly every drop (it compounds with Shift-drag duplicate into rapid row\nbuilding). Ambient snapping is always declared intent, never inferred: a part without this flag never\nflushes on its own - the editor's Reposition with Alt held is the explicit, universal alternative.",
           "type": "boolean"
         },
         "mounts": {

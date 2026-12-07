@@ -40,8 +40,6 @@ import {
   SPACE_KEY,
   TRACKBALL_KEY,
   TREETYPES_KEY,
-  VSNAP_COLLISION_KEY,
-  VSNAP_ORIGIN_KEY,
   persistPref,
 } from './storePrefs'
 import type { ExternalPlcSettings, PlcLinkSettings, UaServerSettings } from './storePrefs'
@@ -71,7 +69,7 @@ export const AUTOSAVE_KEY = 'oip-web/autosave'
 // The preference / clipboard / user-package storage keys (and their read/write helpers) live in the
 // store modules (storePrefs / storeClipboard / storePackages); the keys stay re-exported here so
 // existing './store' imports keep working unchanged.
-export { FACESNAP_KEY, FLOWARROWS_KEY, GRIDSNAP_KEY, LIVESNAP_KEY, SHOWGRID_KEY, SHOWNOTES_KEY, SHOWSTATS_KEY, SPACE_KEY, TRACKBALL_KEY, TREETYPES_KEY, VSNAP_COLLISION_KEY, VSNAP_ORIGIN_KEY } from './storePrefs'
+export { FACESNAP_KEY, FLOWARROWS_KEY, GRIDSNAP_KEY, LIVESNAP_KEY, SHOWGRID_KEY, SHOWNOTES_KEY, SHOWSTATS_KEY, SPACE_KEY, TRACKBALL_KEY, TREETYPES_KEY } from './storePrefs'
 export { CLIPBOARD_KEY } from './storeClipboard'
 export { USERPKG_KEY } from './storePackages'
 
@@ -1116,18 +1114,6 @@ export class EditorStore {
 
   toggleProjection(): void {
     this.setProjection(this.state.projection === 'perspective' ? 'orthographic' : 'perspective')
-  }
-
-  setVertexSnapOriginMode(vertexSnapOriginMode: boolean): void {
-    if (vertexSnapOriginMode === this.state.vertexSnapOriginMode) return
-    this.setState({ vertexSnapOriginMode })
-    persistPref(VSNAP_ORIGIN_KEY, String(vertexSnapOriginMode))
-  }
-
-  setVertexSnapCollision(vertexSnapCollision: boolean): void {
-    if (vertexSnapCollision === this.state.vertexSnapCollision) return
-    this.setState({ vertexSnapCollision })
-    persistPref(VSNAP_COLLISION_KEY, String(vertexSnapCollision))
   }
 
   startPlacing(type: PartType, packageId: string | null = null): void {

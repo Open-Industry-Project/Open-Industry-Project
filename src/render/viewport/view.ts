@@ -76,7 +76,6 @@ import { GripAreaOverlay, type GripAreaView } from './gripAreaOverlay'
 import { OrbitGizmo } from './orbitGizmo'
 import * as robotGizmoDrag from './robotGizmoDrag'
 import type { RobotDrag } from './robotGizmoDrag'
-import * as vertexSnapPick from './vertexSnapPick'
 import { createWebGPUOutline } from './outline'
 import { ConsolidatedSelectionOutline } from './consolidatedOutline'
 import type { ISelectionOutline } from './outline'
@@ -252,8 +251,6 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
   readonly projTmp = new Vector3()
   /** internal - for viewport modules */
   readonly camTmp = new Vector3()
-  /** internal - for viewport modules: vertex-snap scratch + markers (vertexSnapPick.ts) */
-  readonly vsnap = vertexSnapPick.createVertexSnapState()
   private readonly resizeObserver: ResizeObserver
   // the ResizeObserver only marks this; the next tick applies it (see resize / applyResize)
   private pendingResize = false
@@ -1006,38 +1003,6 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     viewOverlays.flashSnap(this, x, z, y)
   }
 
-  // --- vertex snapping ----------
-  // The screen-space nearest-vertex queries + snap markers live in vertexSnapPick.ts
-  // (per-view scratch/marker state on this.vsnap). The view owns the camera projection;
-  // the controller drives the modal interaction + markers. These wrappers keep the
-  // IRenderView surface.
-
-  /** nearest snap vertex (world) on any of `ids`, within `thresholdPx` of the cursor; null if none */
-  vertexSnapSource(clientX: number, clientY: number, ids: readonly string[], thresholdPx: number, useCollision: boolean): Vector3 | null {
-    return vertexSnapPick.vertexSnapSource(this, clientX, clientY, ids, thresholdPx, useCollision)
-  }
-
-  /** nearest snap vertex (world) on a visible part not in `exclude`, within `thresholdPx`; with its part id */
-  vertexSnapTarget(
-    clientX: number,
-    clientY: number,
-    exclude: ReadonlySet<string>,
-    thresholdPx: number,
-    useCollision: boolean,
-  ): { point: Vector3; partId: string } | null {
-    return vertexSnapPick.vertexSnapTarget(this, clientX, clientY, exclude, thresholdPx, useCollision)
-  }
-
-  /** intersect the cursor ray with the camera-facing plane through `through` (free-drag fallback) */
-  cameraPlanePoint(clientX: number, clientY: number, through: Vector3): Vector3 | null {
-    return vertexSnapPick.cameraPlanePoint(this, clientX, clientY, through)
-  }
-
-  /** show/update the vertex-snap source + target markers; null hides each */
-  showVertexMarkers(source: Vector3 | null, target: Vector3 | null): void {
-    vertexSnapPick.showVertexMarkers(this, source, target)
-  }
-
   /** internal - frame routing's repeat gates and driven / hand-posed rigs (viewFrameRouting.ts) */
   readonly routing = new FrameRoutingState()
 
@@ -1353,8 +1318,7 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
    * The entry's cached world AABB, recomputing it (and the collision proxy) first if a
    * scene sync marked it stale. Every bbox/proxy consumer must come through here. The
    * per-frame syncs of a gizmo drag only set boundsDirty, so the traversal runs on
-   * the first ray/vertex-snap that actually needs the bound, not on every drag frame.
-   * (internal - public for viewport modules: vertexSnapPick's broad-phase reads it)
+   * the first ray that actually needs the bound, not on every drag frame.
    */
   boundsOf(entry: Entry): Box3 {
     if (entry.boundsDirty) {

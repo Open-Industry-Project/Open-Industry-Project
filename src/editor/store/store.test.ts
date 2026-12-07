@@ -3,7 +3,7 @@ import { FLOOR_SURFACE_Y, SCENE_VERSION } from '../../core/types'
 import type { SdkPart, PartInstance, SceneJSON } from '../../core/types'
 import { partFootprint } from '../../core/parts/partGeometry'
 import { partDisplayName } from '../../core/parts/partDisplayName'
-import { EditorStore, documentSceneOf, GRIDSNAP_KEY, SPACE_KEY, USERPKG_KEY, VSNAP_COLLISION_KEY, VSNAP_ORIGIN_KEY, editStack, editTarget, editTargetFocusId, rigNodeKey } from './store'
+import { EditorStore, documentSceneOf, GRIDSNAP_KEY, SPACE_KEY, USERPKG_KEY, editStack, editTarget, editTargetFocusId, rigNodeKey } from './store'
 import { assembleProject, loadStoredProject, PROJECT_KEY } from '../project/projectFile'
 
 /**
@@ -1684,31 +1684,6 @@ describe('EditorStore', () => {
     expect(store.getState()).toBe(unchanged)
     expect(JSON.parse(localStorage.getItem(GRIDSNAP_KEY)!)).toEqual({ enabled: true, translate: 0.5, rotate: 45 })
     expect(new EditorStore().getState().gridSnap).toEqual({ enabled: true, translate: 0.5, rotate: 45 })
-  })
-
-  it('toggles vertex-snap modes (collision default), persists, and rehydrates them', () => {
-    vi.stubGlobal('localStorage', fakeStorage())
-    const store = new EditorStore()
-    // defaults: vertex (not origin), collision (not mesh) - the project's default preference
-    expect(store.getState().vertexSnapOriginMode).toBe(false)
-    expect(store.getState().vertexSnapCollision).toBe(true)
-
-    store.setVertexSnapOriginMode(true)
-    store.setVertexSnapCollision(false)
-    expect(store.getState().vertexSnapOriginMode).toBe(true)
-    expect(store.getState().vertexSnapCollision).toBe(false)
-    expect(localStorage.getItem(VSNAP_ORIGIN_KEY)).toBe('true')
-    expect(localStorage.getItem(VSNAP_COLLISION_KEY)).toBe('false')
-
-    const unchanged = store.getState()
-    store.setVertexSnapOriginMode(true) // no-op
-    expect(store.getState()).toBe(unchanged)
-
-    // a fresh store rehydrates both prefs
-    const next = new EditorStore()
-    expect(next.getState().vertexSnapOriginMode).toBe(true)
-    expect(next.getState().vertexSnapCollision).toBe(false)
-    expect(store.canUndo).toBe(false) // view toggles are not edits
   })
 })
 

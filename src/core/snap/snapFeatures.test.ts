@@ -1529,7 +1529,7 @@ describe('ambient face-flush (declared: snap.flush - the tiling snap)', () => {
     registerPackage(cratePkg('acme.plain', 1, 1, 1)) // byte-identical geometry, no snap.flush
     const target = crate('t', 'acme.crate', 0, 0, 0)
     // the exact drop that flushes a declared crate does nothing for an undeclared one (its author never
-    // opted in; the explicit hold-B Face mode is the path for it instead)
+    // opted in; Reposition with Alt held is the explicit path for it instead)
     expect(findSnap(crate('m', 'acme.plain', 99, 0, 99), pose(1.1, 0, 0.2, 0), [target])).toBeNull()
     expect(findSnap(crate('m', 'acme.crate', 99, 0, 99), pose(1.1, 0, 0.2, 0), [target])).not.toBeNull()
   })

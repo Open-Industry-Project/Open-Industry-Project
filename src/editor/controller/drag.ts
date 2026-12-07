@@ -109,10 +109,6 @@ export type Drag =
   // (`size:<param>`) handle drag, which streams the named number param as scene transients (like a resize
   // drag) and commits once on release; `sizeParam`/`start`/`moved` are set only for that variant.
   | { kind: 'rigGizmo'; pointerId: number; id: string; joint: number; startAngle: number; sizeParam?: string; start?: SceneJSON; moved?: boolean }
-  // vertex snap: translate the selection so `source` (a vertex
-  // captured at drag start) lands on a vertex of another part. `ids` is the moved
-  // subtree; `origin` holds each id's pre-drag position so the displacement reapplies.
-  | { kind: 'vertexSnap'; pointerId: number; start: SceneJSON; ids: string[]; origin: Map<string, [number, number, number]>; source: Vector3; moved: boolean }
 
 /** Per-drag memo of a legged part's rest surface: the XZ the surface was raycast from, and the resulting Y. */
 type RestCache = Map<string, { x: number; z: number; surfaceY: number }>
@@ -1074,13 +1070,6 @@ export function cancelActiveDrag(ec: EditorController, revert = true): void {
     // revert the live transient edit (no history); the transient pump re-centers the gizmo via onStoreChange
     if (drag.moved) ec.store.setTransientPackage(drag.startPkg)
     else ec.pushGizmo(ec.store.getState())
-  } else if (drag.kind === 'vertexSnap') {
-    // RMB / Esc cancels the whole gesture and leaves vertex-snap mode
-    setDraggedBodyFrozen(ec, drag.ids, false)
-    ec.view.setTransformReadout(null)
-    ec.view.showVertexMarkers(null, null)
-    ec.vsnap = null
-    if (revert) ec.store.setTransient(drag.start)
   } else {
     if (drag.kind === 'gizmo' || drag.kind === 'rotate') ec.view.endGizmoDrag()
     if (drag.kind === 'gizmo' || drag.kind === 'rotate') setDraggedBodyFrozen(ec, drag.ids, false)

@@ -101,14 +101,6 @@ export function onPointerDown(pp: PointerPress, ec: EditorController, e: Pointer
     return
   }
 
-  // vertex-snap mode (B held): LMB either jumps the origin onto a vertex (origin mode)
-  // or begins the vertex drag. Swallow the press so it never falls through to select/gizmo.
-  if (ec.vsnap) {
-    if (s.vertexSnapOriginMode) ec.originSnapToVertex(e.clientX, e.clientY, e.shiftKey)
-    else ec.beginVertexSnapDrag(e)
-    return
-  }
-
   if (s.mode === 'placing' && s.placingType) {
     // prefer the cached preview (WYSIWYG under Alt toggles), but only when
     // it was computed for this pointer position (a stray move can race it)
@@ -274,11 +266,6 @@ export function onPointerMove(pp: PointerPress, ec: EditorController, e: Pointer
       return
     }
   }
-  // vertex-snap mode, not yet dragging: track the source vertex under the cursor
-  if (ec.vsnap && !ec.drag) {
-    ec.updateVertexSnapSource(e.clientX, e.clientY, e.shiftKey)
-    return
-  }
   const s = ec.store.getState()
 
   if (ec.reposition) {
@@ -333,9 +320,6 @@ export function onPointerMove(pp: PointerPress, ec: EditorController, e: Pointer
     case 'rigGizmo':
       dragOps.moveRigGizmo(ec, drag, e)
       break
-    case 'vertexSnap':
-      ec.moveVertexSnap(drag, e.clientX, e.clientY, e.shiftKey)
-      break
   }
 }
 
@@ -375,19 +359,6 @@ export function onPointerUp(pp: PointerPress, ec: EditorController, e: PointerEv
     } else {
       ec.noteRigJog(drag.id) // a joint or IK drag held the arm somewhere new: the Inspector says it is not saved
     }
-    return
-  }
-  if (drag.kind === 'vertexSnap') {
-    dragOps.setDraggedBodyFrozen(ec, drag.ids, false)
-    ec.view.setTransformReadout(null)
-    // a vertex snap is a translation - same commit-seam re-rest as the main commit below, so a legged
-    // deck snapped onto/off a platform regrows its legs to the surface now beneath it
-    if (drag.moved)
-      ec.commitTransform('Vertex Snap', ec.reRestSurfaceParams(ec.store.getState().scene, drag.ids), { before: drag.start })
-    // mode may still be armed (B still held): re-pick a fresh source; else clear the markers
-    if (ec.vsnap) ec.updateVertexSnapSource(e.clientX, e.clientY, e.shiftKey)
-    else ec.view.showVertexMarkers(null, null)
-    ec.resetSnap()
     return
   }
   // author-mode rig-node drag: edits were applied live to the package (not the scene), so there's nothing to

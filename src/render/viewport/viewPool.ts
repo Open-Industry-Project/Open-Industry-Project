@@ -164,7 +164,7 @@ export function poolRebuild(view: PoolHost, onlyIfExemptChanged = false): void {
  *   now, while the pointer is still stationary, so the one-time re-bake can't hitch a moving
  *   frame. Clearing is lazy: the commit's syncScene (or the next store change's setSelection
  *   rebuild, whose exempt key changes) re-pools at the final poses.
- * - pure-move (gizmo/rotate/vertex-snap/reposition): the parts stay pooled. syncScene streams
+ * - pure-move (gizmo/rotate/reposition): the parts stay pooled. syncScene streams
  *   their poses into the pool buffers in place (instancePool.writeThrough), so merged draws
  *   and the aSel outline path stay for the whole drag. No rebuild at either boundary here:
  *   writeThrough invalidates the pool signature, and the release's syncScene re-bakes once.

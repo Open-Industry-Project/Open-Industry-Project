@@ -24,7 +24,6 @@ export function activeDragIds(ec: DragPresenceDeps, s: EditorState): string[] | 
     switch (d.kind) {
       case 'gizmo':
       case 'rotate':
-      case 'vertexSnap':
         return d.ids
       case 'resize':
       case 'guardOpening':

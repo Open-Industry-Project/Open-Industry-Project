@@ -1,4 +1,3 @@
-import { Vector3 } from 'three'
 import type { BoxFrame } from '../core/frame'
 import { subscribePartDiagnostics } from '../core/parts/partDiagnostics'
 import { getPackage, onPackagesChanged } from '../core/parts/partRegistry'
@@ -51,7 +50,6 @@ import { IS_COARSE_POINTER } from './controller/gizmo'
 import * as cargoOps from './controller/liveCargo'
 import * as snapOps from './controller/snapRest'
 import * as repositionOps from './controller/reposition'
-import * as vertexSnapOps from './controller/vertexSnap'
 import * as pointerOps from './controller/pointer'
 import * as keyboardOps from './controller/keyboard'
 import { watchAppOnScreen } from './dialogHost'
@@ -77,7 +75,7 @@ export type { LiveCargoPose }
 // in its module and held here (the walk overlays, camera, placement, catalog press, reposition, pointer press,
 // pilot, program, PLC links, Use sessions, live snap, drag presence). What several areas share stays on this
 // class: the store / view / sim, the drag in flight, the pointer, the latest frame, live and run-scoped cargo,
-// the vertex-snap arm, the face-snap axis, and the store-sync `prev*` bookkeeping of onStoreChange.
+// the face-snap axis, and the store-sync `prev*` bookkeeping of onStoreChange.
 
 export class EditorController {
   // Each area under ./controller/ owns its state in an object held here (WalkOverlays, CameraState, PlacementState,
@@ -112,12 +110,6 @@ export class EditorController {
   /** the live snap of the gesture in flight (controller/snapRest.ts LiveSnapState); e2e scripts read `snap.candidate`
    *  at runtime */
   private readonly snap: snapOps.LiveSnapState = snapOps.createLiveSnapState()
-  // vertex snap: non-null while the
-  // hold-key is down. `source` is the world-space vertex under the cursor the next
-  // drag will grab (null when no vertex is near). The actual drag lives in `this.drag`
-  // (kind 'vertexSnap') so RMB/Esc cancel + commit flow through the shared drag paths.
-  // internal - for controller/ modules
-  vsnap: { source: Vector3 | null } | null = null
   private prevMode: EditorState['mode']
   private prevRunning: boolean
   private prevScene: SceneJSON
@@ -1546,7 +1538,7 @@ export class EditorController {
    * pointer-down / gesture start, while the hand is still stationary. Structural drags
    * (resize/guard-opening: they regenerate hardware) eject their parts from the instance
    * pool up front, so the one-time re-bake can't read as a hitch when motion starts; pure-move
-   * drags (gizmo/rotate/vertex-snap/reposition) keep their parts pooled and stream poses through
+   * drags (gizmo/rotate/reposition) keep their parts pooled and stream poses through
    * writeThrough instead. Called by the begin*Drag handlers right after they set
    * `drag`/`reposition`; the mirror push in onStoreChange keeps the set current for the drag's
    * lifetime and clears it on release.
@@ -1816,7 +1808,7 @@ export class EditorController {
   }
 
   /**
-   * Commit a transform the viewport made (gizmo drag, vertex snap, reposition, snap-to-floor) and end
+   * Commit a transform the viewport made (gizmo drag, reposition, snap-to-floor) and end
    * the consecutive-F run unless it is following. The count belongs to the selection and a move doesn't change the selection, so without
    * this F, move the part, F would start following instead of re-focusing on where the part now is. An
    * active follow keeps its count: onStoreChange reads it to retarget the follow when the
@@ -1913,41 +1905,6 @@ export class EditorController {
   // --- pointer -------------------------------------------------------------
 
   private onContextMenu = (e: MouseEvent): void => pointerOps.onContextMenu(this, e)
-
-  // --- vertex snapping -----------------------------------------------------
-  // Hold B to arm. Two modes (store.vertexSnapOriginMode):
-  //  - Vertex→Vertex (default): the vertex under the cursor on the selection is the
-  //    source; LMB-drag translates the whole selection (subtree) so it sits on a
-  //    vertex of another part, free-dragging on the camera plane when none is near.
-  //  - Origin→Vertex: a single click jumps the selection's origin onto the nearest
-  //    scene vertex (no drag).
-  // Source geometry is the collision proxy by default ("Snap to Collision Vertices");
-  // store.vertexSnapCollision sets the default and holding Shift inverts it live.
-  // LMB-up commits, B-up / Esc / RMB cancels.
-
-  armVertexSnap(): void {
-    vertexSnapOps.armVertexSnap(this)
-  }
-
-  updateVertexSnapSource(clientX: number, clientY: number, shift: boolean): void {
-    vertexSnapOps.updateVertexSnapSource(this, clientX, clientY, shift)
-  }
-
-  originSnapToVertex(clientX: number, clientY: number, shift: boolean): void {
-    vertexSnapOps.originSnapToVertex(this, clientX, clientY, shift)
-  }
-
-  beginVertexSnapDrag(e: PointerEvent): boolean {
-    return vertexSnapOps.beginVertexSnapDrag(this, e)
-  }
-
-  moveVertexSnap(drag: Drag & { kind: 'vertexSnap' }, clientX: number, clientY: number, shift: boolean): void {
-    vertexSnapOps.moveVertexSnap(this, drag, clientX, clientY, shift)
-  }
-
-  disarmVertexSnap(): void {
-    vertexSnapOps.disarmVertexSnap(this)
-  }
 
   private onPointerDown = (e: PointerEvent): void => pointerOps.onPointerDown(this.press, this, e)
 

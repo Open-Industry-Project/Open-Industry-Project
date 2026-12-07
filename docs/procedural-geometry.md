@@ -95,7 +95,7 @@ a boundary between core and render, not a portability concern. The same reasons 
    deterministic core, and talking to the GPU stays downstream, so the simulation is reproducible.
 3. **One definition for physics, collision, snapping and the editor.** Geometry as a description lives in
    `core/` (which bans `three`), so **one** definition feeds Jolt physics, the collider, drop-raycast,
-   vertex-snap, the Inspector and gizmos, and serialization
+   the Inspector and gizmos, and serialization
    ([collisionShapes.ts](../src/core/geometry/collisionShapes.ts) is the single source of truth). A
    `THREE.BufferGeometry` feeds only the renderer, so the geometry would be kept twice and drift.
 4. **Validation, caps, caching and editing.** A description can be capped in vertices and instances before it is

@@ -153,7 +153,7 @@ export const partFootprint = memoByParams(function partFootprintUncached(part: P
       if (bed) return bed.footprint(part)
       // C-cargo (a dynamic-cargo package): a centre-origin box reflowing with the instance's size params,
       // like the built-in box/pallet, so floorRest seats the underside on the floor and
-      // collision-vertex snap / the pick proxy see the true box.
+      // the pick proxy sees the true box.
       const cargo = cargoView(part)
       if (cargo) return { hx: cargo.halfExtents[0], hz: cargo.halfExtents[2], y0: -cargo.halfExtents[1], y1: cargo.halfExtents[1] }
       // Rig/drawn/cargo: their declared `bounds` box (a default until authored). An

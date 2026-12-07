@@ -42,14 +42,6 @@ const M = defineMessages('viewportToolbar', {
   faceSnapHint:
     'Tiling parts (racks) land flush on neighbor faces ({faceKey}). Cargo is left out on purpose: a box is smaller than the grab distance, so it would snap to neighbors it does not touch. Hold Alt during {repositionKey} to face-snap anything onto the surface under the cursor.',
   resetDefaults: 'Reset to defaults',
-  vertexSnapTitle: 'Vertex Snap (hold B)',
-  base: 'Base',
-  vertex: 'Vertex',
-  origin: 'Origin',
-  source: 'Source',
-  collision: 'Collision',
-  mesh: 'Mesh',
-  flipHint: 'Hold Shift while snapping to flip Collision↔Mesh.',
   numberLabel: '{label} ({unit})',
 })
 
@@ -455,28 +447,6 @@ function SnapConfig({ store, state, onClose }: SnapConfigProps) {
       >
         {t(M.resetDefaults)}
       </button>
-
-      {/* vertex-snap (hold B) options */}
-      <div className="snap-config-title snap-config-sub">{t(M.vertexSnapTitle)}</div>
-      <SnapChoice
-        label={t(M.base)}
-        value={state.vertexSnapOriginMode ? 'origin' : 'vertex'}
-        options={[
-          { value: 'vertex', label: t(M.vertex) },
-          { value: 'origin', label: t(M.origin) },
-        ]}
-        onChange={(v) => store.setVertexSnapOriginMode(v === 'origin')}
-      />
-      <SnapChoice
-        label={t(M.source)}
-        value={state.vertexSnapCollision ? 'collision' : 'mesh'}
-        options={[
-          { value: 'collision', label: t(M.collision) },
-          { value: 'mesh', label: t(M.mesh) },
-        ]}
-        onChange={(v) => store.setVertexSnapCollision(v === 'collision')}
-      />
-      <div className="snap-config-hint">{t(M.flipHint)}</div>
     </div>
   )
 }

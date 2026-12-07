@@ -364,7 +364,7 @@ export interface IRenderView {
    * The parts a live pointer drag is moving (null when idle). Push at pointer-down/drag-begin.
    * `structural` (resize/guard-opening, where the drag regenerates hardware) ejects them from
    * the instance pool immediately, so the one-time re-bake happens while the hand is still
-   * stationary. A pure move drag (structural=false: gizmo/rotate/vertex-snap/reposition) keeps
+   * stationary. A pure move drag (structural=false: gizmo/rotate/reposition) keeps
    * them pooled and writes their poses into the pool buffers in place (writeThrough), so merged
    * draws and the aSel outline path keep working through the drag. Clearing is lazy: the next
    * rebuild after the commit syncs the pool to the final poses.
@@ -390,32 +390,6 @@ export interface IRenderView {
   whenPartsRevealed(): Promise<void>
   flashSnap(x: number, z: number, y?: number): void
 
-  // Vertex snapping: hold a key to
-  // snap a vertex of the dragged selection onto a vertex of another part. `useCollision`
-  // picks the source geometry - collision-proxy corners (the "Snap to Collision
-  // Vertices" default) or the detailed render mesh. The view owns the camera projection:
-  // it returns the vertex nearest the cursor in screen space, the camera-plane fallback
-  // point, and draws the snap markers.
-  /** nearest snap vertex (world) on any of `ids`, within `thresholdPx` of the cursor; null if none */
-  vertexSnapSource(
-    clientX: number,
-    clientY: number,
-    ids: readonly string[],
-    thresholdPx: number,
-    useCollision: boolean,
-  ): Vector3 | null
-  /** nearest snap vertex (world) on a visible part NOT in `exclude`, within `thresholdPx`; with its part id */
-  vertexSnapTarget(
-    clientX: number,
-    clientY: number,
-    exclude: ReadonlySet<string>,
-    thresholdPx: number,
-    useCollision: boolean,
-  ): { point: Vector3; partId: string } | null
-  /** intersect the cursor ray with the camera-facing plane through `through` (free-drag fallback) */
-  cameraPlanePoint(clientX: number, clientY: number, through: Vector3): Vector3 | null
-  /** show/update the vertex-snap source + target markers; null hides each */
-  showVertexMarkers(source: Vector3 | null, target: Vector3 | null): void
   /** global flow-direction arrow overlay toggle */
   setFlowArrowsVisible(visible: boolean): void
   /** show/hide the floor reference grid */

@@ -24,8 +24,6 @@ export const SHOWNOTES_KEY = 'oip-web/shownotes'
 export const SHOWSTATS_KEY = 'oip-web/showstats'
 export const TREETYPES_KEY = 'oip-web/tree-types'
 export const TRACKBALL_KEY = 'oip-web/trackball'
-export const VSNAP_ORIGIN_KEY = 'oip-web/vsnap-origin'
-export const VSNAP_COLLISION_KEY = 'oip-web/vsnap-collision'
 
 export function readLiveSnap(): boolean {
   if (typeof localStorage === 'undefined') return true
@@ -140,24 +138,6 @@ export function readTrackball(): boolean {
   }
 }
 
-export function readVertexSnapOrigin(): boolean {
-  if (typeof localStorage === 'undefined') return false
-  try {
-    return localStorage.getItem(VSNAP_ORIGIN_KEY) === 'true'
-  } catch {
-    return false
-  }
-}
-
-export function readVertexSnapCollision(): boolean {
-  // defaults to collision vertices ("Snap to Collision Vertices"), per project preference
-  if (typeof localStorage === 'undefined') return true
-  try {
-    return localStorage.getItem(VSNAP_COLLISION_KEY) !== 'false'
-  } catch {
-    return true
-  }
-}
 
 export function readGridSnap(): GridSnap {
   const translate = DEFAULT_TRANSLATE_SNAP

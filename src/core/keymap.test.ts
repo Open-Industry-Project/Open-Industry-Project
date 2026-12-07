@@ -260,7 +260,7 @@ describe('bindingMatches (the shortcuts panel search)', () => {
 
   it('matches the label, hint and group, ignoring case', () => {
     expect(bindingMatches(byId('edit.undo'), 'UNDO')).toBe(true)
-    expect(bindingMatches(byId('snap.vertex'), 'corner')).toBe(true) // hint: 'hold; drag a corner onto another part'
+    expect(bindingMatches(byId('snap.face'), 'neighbour')).toBe(true) // hint: 'flush a box onto a neighbour face'
     expect(bindingMatches(byId('snap.grid'), 'snapping')).toBe(true) // group
     expect(bindingMatches(byId('edit.undo'), 'snapping')).toBe(false)
   })
@@ -298,23 +298,23 @@ describe('matchesChord', () => {
 describe('display text (the shortcuts panel)', () => {
   afterEach(() => setLocale('en', null))
   const undo = DEFAULT_KEYMAP.find((b) => b.id === 'edit.undo')!
-  const vertex = DEFAULT_KEYMAP.find((b) => b.id === 'snap.vertex')!
+  const face = DEFAULT_KEYMAP.find((b) => b.id === 'snap.face')!
 
   it('is the English source with no locale installed', () => {
     expect(keyLabel(undo)).toBe('Undo')
     expect(keyGroupLabel('Snapping')).toBe('Snapping')
-    expect(keyHintText(vertex)).toBe(vertex.hint)
+    expect(keyHintText(face)).toBe(face.hint)
   })
 
   it('reads the installed locale, by message ids taken from the binding ids', () => {
     setLocale('de', new Map([
       ['keymap.edit.undo.label', 'Rückgängig'],
       ['keymap.group.Edit', 'Bearbeiten'],
-      ['keymap.snap.vertex.hint', 'halten; eine Ecke ziehen'],
+      ['keymap.snap.face.hint', 'eine Kiste bündig an eine Nachbarfläche'],
     ]))
     expect(keyLabel(undo)).toBe('Rückgängig')
     expect(keyGroupLabel('Edit')).toBe('Bearbeiten')
-    expect(keyHintText(vertex)).toBe('halten; eine Ecke ziehen')
+    expect(keyHintText(face)).toBe('eine Kiste bündig an eine Nachbarfläche')
     // the search finds a row by what is shown, and still by the English
     expect(bindingMatches(undo, 'rückgängig')).toBe(true)
     expect(bindingMatches(undo, 'undo')).toBe(true)

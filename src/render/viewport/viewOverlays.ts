@@ -241,8 +241,7 @@ export function hideFlySpeed(view: OverlayHost): void {
 
 /**
  * Ping the junction a live snap just engaged (controller.applyLiveSnap, once per new target).
- * Cyan is the snap colour shared with the vertex-snap target marker, and like that marker
- * this is an annotation, not scene geometry: depthTest off + renderOrder 999 so the parts it
+ * Cyan is the snap colour. This is an annotation, not scene geometry: depthTest off + renderOrder 999 so the parts it
  * marks can't clip it. Additive so it shows as a light pulse over both the dark belt and the
  * lit floor instead of a translucent grey washer.
  */

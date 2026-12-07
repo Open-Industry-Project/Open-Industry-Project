@@ -11,8 +11,8 @@ import type { PartInstance } from '../types'
  * Engine-agnostic collision-shape model: the single source of truth for a part's
  * *physical* geometry (as opposed to its cosmetic render mesh). The sim layer
  * (`SimWorld`) turns these into Jolt bodies; the editor builds invisible raycast
- * proxies and vertex-snap points from the same definitions, so drop placement,
- * snapping, and physics can never drift from one another.
+ * proxies from the same definitions, so drop placement and physics can never
+ * drift from one another.
  */
 
 export interface Vec3 {
@@ -24,8 +24,7 @@ export interface Vec3 {
 /**
  * A collision solid in part-local space: exactly one of box / hull, placed at a
  * local pose. The shared geometric primitive behind every consumer - physics
- * bodies (`ConveyorSubShape`), the editor's vertex-snap points
- * (`collisionVerticesLocal`), and the drop-raycast proxy (`collisionProxy`).
+ * bodies (`ConveyorSubShape`) and the drop-raycast proxy (`collisionProxy`).
  */
 export interface CollisionShape {
   /** exactly one of box / hull describes the geometry (part-local, pre-pose) */
@@ -255,8 +254,7 @@ export function conveyorDeckSubs(part: PartInstance): ConveyorSubShape[] {
 // --- editor collision proxy ------------------------------------------------
 //
 // A coarse per-part collision solid, distinct from the fine conveyorDeckSubs
-// facets above: the editor uses it for vertex snapping and for the
-// drop-placement raycast, where a single deck reads better than the many physics
+// facets above: the editor uses it for the drop-placement raycast, where a single deck reads better than the many physics
 // facets. Both granularities live here so they can never drift from each other.
 
 const IDENTITY = { lx: 0, ly: 0, lz: 0, qx: 0, qy: 0, qz: 0, qw: 1 } as const
@@ -267,7 +265,7 @@ const IDENTITY = { lx: 0, ly: 0, lz: 0, qx: 0, qy: 0, qz: 0, qw: 1 } as const
  * An inclined straight roller conveyor is the exception: its render deck tilts about the centre
  * (rigWorldPoses `inclineRad`, docs/conveyor-incline.md), but partFootprint reports a rise-expanded
  * axis-aligned AABB (a flat top at head height across the whole bed). Handing that AABB to the drop-raycast
- * proxy / vertex-snap would make a box dropped over the tail float up to head height (and, cast down an angled
+ * proxy would make a box dropped over the tail float up to head height (and, cast down an angled
  * camera ray, end up displaced to the side). So for a tilt we un-expand the AABB back to the flat deck slab and
  * rotate its corners by Rz(θ) about the local origin (the exact tilt render + sim apply), so the proxy top
  * follows the true deck.
@@ -306,8 +304,8 @@ function footprintHull(part: PartInstance): Vec3[] {
 }
 
 /**
- * The part's editor collision proxy: a simplified solid used as the vertex-snap
- * source and drop-raycast target - the footprint oriented box (partFootprint already reflows a custom/SDK
+ * The part's editor collision proxy: a simplified solid used as the
+ * drop-raycast target - the footprint oriented box (partFootprint already reflows a custom/SDK
  * conveyor's true bed). A path-bed belt is its physics deck facets instead: its footprint is one box topped at
  * the highest run, so on a Z-frame or nose-over a cursor ray hit that phantom top over the low run (or its side)
  * and the drop landed away from the cursor.

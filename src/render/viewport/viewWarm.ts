@@ -1,7 +1,7 @@
 // Render-pipeline pre-warm for the view: the first-load staged compile, the
 // per-add (pumpWarm) and scene-load (compileSwap) warms, the bulk-reveal budget, the interaction extras.
 
-import { Group, Vector3, WebGLRenderer } from 'three'
+import { Group, WebGLRenderer } from 'three'
 import type { Object3D } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import type { PartInstance } from '../../core/types'
@@ -90,10 +90,8 @@ export type WarmHost = Pick<
   | 'refreshOutline'
   | 'renderer'
   | 'scene'
-  | 'showVertexMarkers'
   | 'shownOnceReleased'
   | 'tickSerial'
-  | 'vsnap'
   | 'warm'
 >
 
@@ -777,22 +775,10 @@ export async function warmInteractionExtras(view: WarmHost, gpu: WebGPURenderer)
     warmSelectionOutline(view)
     // tier 2 - resize-handle sprites (~90 ms cold on the first select of a resizable part), the
     // ruler's line/bracket/end-dot pipelines (first M-measure; the bracket is a hidden child so it
-    // needs its own reveal), the pooled drag-eject sources (a drag un-hides pooled hardware that
-    // the pool keeps invisible at load, so it would compile cold on the first grab), and the
-    // vertex-snap markers, which are created lazily on first use - mint them here so their first
-    // real show can't hitch mid-drag.
-    //
-    // Minting them means showing them, so hide them again in the same synchronous step and let
-    // `burst` own the reveal. Left lit across the tier-2 await (loop live, after the cover), they would draw
-    // a near-white dot over the parts at the world origin for ~750 ms (`depthTest: false`,
-    // renderOrder 999). Two calls with no await between, so no frame draws either state.
-    const markerWarmPos = new Vector3()
-    view.showVertexMarkers(markerWarmPos, markerWarmPos)
-    view.showVertexMarkers(null, null)
+    // needs its own reveal), and the pooled drag-eject sources (a drag un-hides pooled hardware that
+    // the pool keeps invisible at load, so it would compile cold on the first grab).
     const tier2: Object3D[] = [view.handles.root, view.overlays.rulerGroup, view.overlays.rulerBracket]
     tier2.push(metalProbeIn(view)) // the first metal's environment (metalWarmProbe)
-    if (view.vsnap.sourceMarker) tier2.push(view.vsnap.sourceMarker)
-    if (view.vsnap.targetMarker) tier2.push(view.vsnap.targetMarker)
     // The pooled sources go in batches, not one compile each. A compile scoped to a root still walks the whole
     // live scene for its lights, so one call per source costs sources x scene: on a 420-part line that is 6,297
     // calls over 7,196 visible objects, an 11 s freeze on the first seconds after the cover lifts.
@@ -800,8 +786,7 @@ export async function warmInteractionExtras(view: WarmHost, gpu: WebGPURenderer)
     try {
       await burst(tier2, 'extras2')
     } finally {
-      view.showVertexMarkers(null, null)
-      notifyBundleStructureChanged() // the marker meshes joined the scene → re-record the draw list
+      notifyBundleStructureChanged() // the metal probe joined the scene → re-record the draw list
     }
     // re-run with the pooled sources minted, so the drag-eject mask path is warm too (the first
     // pass above could not see them - they were still hidden when it staged its membership)

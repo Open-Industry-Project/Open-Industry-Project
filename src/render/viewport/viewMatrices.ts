@@ -121,7 +121,7 @@ export function syncPartContainer(view: MatrixHost, entry: Entry): void {
  * ensureFreshPose() compares both revs per frame and before frozen-matrix reads, and re-bakes on
  * movement, so a swinging diverter re-bakes exactly the frames it moves and re-freezes when it
  * holds still. Only a live pointer drag unfreezes (below). Code that needs world matrices
- * on a frozen part (vertex snap) already forces updateWorldMatrix on demand; raycasts use
+ * on a frozen part already forces updateWorldMatrix on demand; raycasts use
  * the baked matrix, correct because the part hasn't moved. InstancedMesh instance matrices
  * and shader uniforms are independent of node matrixAutoUpdate, so roller spin / belt
  * scroll still animate. Re-enabling marks the subtree dirty so the next frame recomputes it.
@@ -203,7 +203,7 @@ export function ensureFreshPose(view: MatrixHost, entry: Entry): void {
  * backends gate on it) and this updates only what can move:
  *  - every scene child except the two part containers: the overlay/dynamic subtrees (gizmo,
  *    handles, ruler dots, presence avatars, sim boxes + their outlines, env lights, instance
- *    pools, backdrop, snap flashes, vsnap markers, XR rig). These are small, and walking all
+ *    pools, backdrop, snap flashes, XR rig). These are small, and walking all
  *    non-parts children keeps any future ad-hoc scene child correct by default;
  *  - live part entries (buildings/dock doors, drag-unfrozen parts, non-freezable kinds);
  *  - frozen entries only re-bake through ensureFreshPose when poseRev/structureVersion moved,

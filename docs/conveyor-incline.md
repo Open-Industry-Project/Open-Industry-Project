@@ -68,8 +68,8 @@ The physics deck matches the render. In a one-off headless measurement, not a te
 ways (raised head + lowered tail), so the selection AABB and focus framing cover the tilted bed. The XZ plan
 extent is `(L/2)·cos θ` (see "The footprint is the plan extent" below). Test in `partGizmos.test.ts`.
 
-**Editor drop-raycast + vertex-snap proxy** ([collisionShapes.ts](../src/core/geometry/collisionShapes.ts) `footprintHull`).
-For an inclined roller, the proxy that `surfaceAt`/`surfaceBelow`/vertex-snap raycast is not the rise-expanded
+**Editor drop-raycast proxy** ([collisionShapes.ts](../src/core/geometry/collisionShapes.ts) `footprintHull`).
+For an inclined roller, the proxy that `surfaceAt`/`surfaceBelow` raycast is not the rise-expanded
 footprint AABB. That AABB would be a phantom flat top at head height across the whole bed. A box dropped or
 Shift+G collision-repositioned over the tail would float up to head height and, cast down an angled camera ray,
 end up displaced to the side. Instead `footprintHull` un-expands the AABB back to the flat deck slab and tilts

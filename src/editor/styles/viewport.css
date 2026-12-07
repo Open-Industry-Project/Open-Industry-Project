@@ -115,12 +115,6 @@
   font-size: 12px;
 }
 
-.snap-config-sub {
-  margin-top: 4px;
-  padding-top: 8px;
-  border-top: 1px solid var(--panel-edge);
-}
-
 .snap-choice {
   display: flex;
   gap: 0;

@@ -47,7 +47,7 @@ export interface RenderViewOptions {
   renderer?: WebGLRenderer | WebGPURenderer
 }
 
-/** one placed part's render-side record, exported for the viewport modules (vertexSnapPick.ts) */
+/** one placed part's render-side record, exported for the viewport modules */
 export interface Entry {
   part: PartInstance
   visual: PartVisual

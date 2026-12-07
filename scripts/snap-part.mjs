@@ -40,7 +40,7 @@
 //
 // NOT modelled (editor-only layers on top of findSnap): the sticky-target hysteresis between pointer-moves,
 // the Alt / live-snap toggle, the floor/leg rest resolvers that run when NOTHING snaps, and the explicit
-// pointer-ray modes (hold-B Face mode `faceMatePose`, surface align `surfaceAlignPose`/`surfaceRestPose`),
+// pointer-ray modes (Reposition's surface rest `surfaceRestPose`, and its Alt surface align `surfaceAlignPose`),
 // which need a ray hit on a mesh this script does not have.
 //
 // Exit 0 = snapped (and written), 1 = no snap (or a part failed to bake), 2 = usage/IO error.
@@ -263,7 +263,7 @@ try {
 
   let reason = null
   if (!c) {
-    if (!conveyor && declared.length === 0) reason = `${moverPkg.id} declares no snap feature (no \`snap\` block, not conveyor-like) - the editor places it by the floor/surface rest resolvers only; hold-B Face mode is the explicit way to seat it${host && isConveyorLike(host) ? '. To feed this conveyor, give it a position above the belt (add-part --scaffold puts a source over the infeed of a line)' : ''}`
+    if (!conveyor && declared.length === 0) reason = `${moverPkg.id} declares no snap feature (no \`snap\` block, not conveyor-like) - the editor places it by the floor/surface rest resolvers only; Reposition with Alt held is the explicit way to seat it${host && isConveyorLike(host) ? '. To feed this conveyor, give it a position above the belt (add-part --scaffold puts a source over the infeed of a line)' : ''}`
     else if (conveyor && host && !isConveyorLike(host)) reason = `${moverPkg.id} is conveyor-like and snaps only to conveyors; ${hostName} is not one`
     else {
       reason = `${moverPkg.id} declares ${conveyor ? 'conveyor ends' : declared.map((k) => `snap.${k}`).join(', ')}, but nothing on ${hostName} engages from the proposed pose (wrong host kind, or outside the engage/height/facing gates)`

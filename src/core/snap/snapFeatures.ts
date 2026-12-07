@@ -106,7 +106,7 @@ export interface SnapCandidate {
  *   it and in height, clamped to the face rect.
  * - `snap.flush` declarers (crates / pallets / racks, parts that get tiled): footprint sits flush against a
  *   neighbour's footprint face, 90-degree steps, slide + corner-flush, Y kept (floor/leg resolvers own it).
- *   Declared only; the editor's hold-B Face mode ({@link faceMatePose}) covers any part explicitly.
+ *   Declared only; the editor's Reposition with Alt held (surfaceAlignPose) covers any part explicitly.
  *
  * `others` excludes nothing - the engine must skip moving.id itself.
  */
@@ -274,7 +274,7 @@ function solvePlug(
       // inside the gate and would be pulled flush; the same goes for a pallet (1.22 × 1.02). The SNAP_KIND_OWNER
       // ledger in bundledPackageData.test.ts pins both halves: the rack declares it, cargo must not.
       // A part that declares nothing does not flush, so no per-type exceptions (spawners, conveyors, …) are
-      // needed. The editor's hold-B Face mode (faceMatePose) is the explicit path for any undeclared part. The
+      // needed. The editor's Reposition with Alt held (surfaceAlignPose) is the explicit path for any undeclared part. The
       // caller can still switch the whole ambient tier off (opts.faceFlush - the editor's Shift+N face-snap toggle).
       if (opts?.faceFlush !== false) offer(snapFaceFlush(moving, proposed, target), 'flush -> face')
       return

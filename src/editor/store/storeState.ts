@@ -25,8 +25,6 @@ import {
   readSpace,
   readTrackball,
   readTreeTypes,
-  readVertexSnapCollision,
-  readVertexSnapOrigin,
 } from './storePrefs'
 import type { ExternalPlcSettings } from './storePrefs'
 import { plcSetupOf } from './storePlcs'
@@ -257,10 +255,6 @@ export interface EditorState {
   sideGuardMode: boolean
   /** guard-openings mode: the opening clicked last (a row of the selected part's guardOpenings, on one wall) */
   selectedGuardOpening: { index: number; guard: 'left' | 'right' } | null
-  /** vertex snap "Snap Origin to Vertex" mode (B): click a vertex to jump the selection's origin onto it, vs the default drag-a-vertex-onto-a-vertex */
-  vertexSnapOriginMode: boolean
-  /** "Snap to Collision Vertices" (default) vs "Snap to Mesh Vertices"; hold Shift while snapping to invert */
-  vertexSnapCollision: boolean
   /** 'pilot' is the first-person walk-around mode */
   mode: 'idle' | 'placing' | 'pilot'
   placingType: PartType | null
@@ -515,8 +509,6 @@ export function initialEditorState(scene: SceneJSON | undefined, stProgram: stri
     projection: 'perspective',
     sideGuardMode: false,
     selectedGuardOpening: null,
-    vertexSnapOriginMode: readVertexSnapOrigin(),
-    vertexSnapCollision: readVertexSnapCollision(),
     mode: 'idle',
     placingType: null,
     placingPackageId: null,

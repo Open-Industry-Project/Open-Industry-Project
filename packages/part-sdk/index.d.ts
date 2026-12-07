@@ -1722,7 +1722,7 @@ export interface SnapSpec {
      *  height untouched). Declare it on parts that get tiled - crates, pallets, racks - where flush-beside-
      *  the-last-one is wanted on nearly every drop (it compounds with Shift-drag duplicate into rapid row
      *  building). Ambient snapping is always declared intent, never inferred: a part without this flag never
-     *  flushes on its own - the editor's hold-B Face mode is the explicit, universal alternative. */
+     *  flushes on its own - the editor's Reposition with Alt held is the explicit, universal alternative. */
     flush?: boolean;
     /**
      * Points this part lands onto a compatible host surface (sensors, diverters, …).

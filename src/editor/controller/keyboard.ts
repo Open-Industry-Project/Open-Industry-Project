@@ -75,12 +75,6 @@ export function onKeyDown(ec: EditorController, e: KeyboardEvent): void {
       return
     }
   }
-  // Esc leaves armed (not yet dragging) vertex-snap mode before any other shortcut
-  if (ec.vsnap && e.key === 'Escape') {
-    ec.disarmVertexSnap()
-    e.preventDefault()
-    return
-  }
   const s = ec.store.getState()
 
   // Escape runs ahead of the keymap: it isn't one action but "back out of whatever is in
@@ -269,12 +263,6 @@ export function onKeyDown(ec: EditorController, e: KeyboardEvent): void {
     case 'snap.face':
       ec.store.setFaceSnap(!s.faceSnap)
       return
-    case 'snap.vertex':
-      // Vertex Snap: hold to snap a vertex of the
-      // selection onto a vertex of another part. Release / Esc / RMB cancels.
-      if (e.repeat) return
-      if (!ec.vsnap) ec.armVertexSnap()
-      return
     case 'view.flowArrows':
       // Toggle Flow Arrows (period)
       ec.store.toggleFlowArrows()
@@ -324,12 +312,5 @@ export function onKeyUp(ec: EditorController, e: KeyboardEvent): void {
   if (e.key === 'Alt' && ec.store.getState().mode === 'placing') {
     // Alt released mid-placement: the ghost returns to the plain rest-under-cursor preview
     if (ec.lastPointer) placementOps.previewPlacing(ec.placement, ec, ec.lastPointer.x, ec.lastPointer.y, false)
-    return
   }
-  if (e.key.toLowerCase() !== 'b') return
-  // Releasing the hold-key ends vertex-snap mode. An in-flight drag keeps going and
-  // commits on mouse-up (no source is kept once the mode is off); only the armed,
-  // not-yet-dragging state disarms immediately.
-  if (ec.drag?.kind === 'vertexSnap') ec.vsnap = null
-  else if (ec.vsnap) ec.disarmVertexSnap()
 }
