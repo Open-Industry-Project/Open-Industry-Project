@@ -439,8 +439,8 @@ const GATE_X = (CELL_FENCE_WEST_X + CELL_EAST_X) / 2
  * That height is the tightest number in the cell, and it is set by the arm rather than by the conveyors. The
  * pick never moves (a single 0.4 m layer on the case line, always 1.4 m), but the place climbs three courses
  * above the deck: level, the top one is placed at 2.34 m. Every pick and place still solves there. The lift-off above
- * the finished stack only just solves, which is why that apex is 0.22 m and the arm is 1.7x. scripts/palletizerWaypoints.mjs is the record: at 1.0 m exactly one
- * layout in 45 works, and it is this one.
+ * the finished stack only just solves, which is why that apex is 0.22 m and the arm is 1.7x. Of 45 layouts swept
+ * at 1.0 m (pedestal height against pick apex), exactly one works, and it is this one.
  */
 const PALLET_DECK_H = SURFACE_H
 /** the pallet line's width - a EUR pallet is 1.22 x 1.02, so this clears it either way round */
@@ -503,8 +503,8 @@ export const PALLET_STACK_PATTERN: { dx: number; dy: number; dz: number; turns: 
 ).flat()
 
 /**
- * The cell, as one table of numbers - the scene, the robot's trained poses (scripts/palletizerWaypoints.mjs
- * solves against these exact values) and the program's calibration all read from here, so the layout can't
+ * The cell, as one table of numbers - the scene, the robot's trained poses (solved
+ * against these exact values) and the program's calibration all read from here, so the layout can't
  * drift apart between them.
  */
 export const CELL = {
@@ -568,15 +568,13 @@ export const CELL = {
 } as const
 
 /**
- * The palletizer arm: geometry + trained joint poses, solved offline by scripts/palletizerWaypoints.mjs against
+ * The palletizer arm: geometry + trained joint poses, solved against
  * the {@link cell} numbers above. The arm faces -X, which puts the transfer table and the pallet symmetric about
  * its centreline (±30° of base swing) instead of at the edge of its envelope.
  *
  * Every pose is tool-down with the vacuum plate's long axis on world X, so the 5 cases it lifts keep the layer's
- * own orientation. Down means exactly down, at the lift-off apexes as much as on the layer. The solver
- * is closed-form (every pose comes back at down = 1.000); an iterative one cannot tell "unreachable" from "not
- * converged" and returns apexes canted off level, so the arm carries the layer tilted. See the header of
- * palletizerWaypoints.mjs.
+ * own orientation. Down means exactly down, at the lift-off apexes as much as on the layer: an apex canted off
+ * level makes the arm carry the layer tilted. palletizerCell.test.ts pins every pose plate-down.
  *
  * The middle course is laid with the same wrist as the other two: the line reverses it (the row order flips),
  * so the interlock needs no extra wrist angle. The test editor/palletizerCell.test.ts re-validates these poses
@@ -617,7 +615,7 @@ export const PALLETIZER = {
     // blend via-point: the arm hands off before reaching it (examples/parts/six-axis-robot), so a short leg like
     // this one is mostly blended away and the layer begins its swing well below the pose. Walked as flown, a
     // 0.7 m apex sent the third course across 19 mm into the second; at 1.1 the flown path keeps 63 mm of
-    // daylight over a finished stack. scripts/palletizerWaypoints.mjs sweeps it, palletizerCell.test.ts pins it.
+    // daylight over a finished stack. palletizerCell.test.ts pins it.
     { name: 'PickHigh', pose: [31.373, -51.018, -43.032, 0, -85.95, 31.373] }, //    index 1: apex over the layer
     { name: 'Pick', pose: [31.373, -57.346, -51.132, 0, -71.522, 31.373] }, //       index 2: plate down on the layer
     { name: 'PlaceHigh', pose: [-29.065, -47.616, -30.183, 0, -102.201, -29.065] }, // index 3: apex over the pallet
