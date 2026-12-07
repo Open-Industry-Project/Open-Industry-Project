@@ -62,14 +62,10 @@ residual. None of them needs a new word.
 | the cut rig render and sim both build from (`onEdge`, `anchor`, `dropWhenMounted`) | [structureCuts.ts](../src/core/structureCuts.ts) |
 | a mount that opens a guard | [partGeometry.ts](../src/core/parts/partGeometry.ts) `isGuardPusher` / `guardPusherContacts` |
 
-## Old documents
+## Old words
 
-Saved scenes, project libraries and collab rooms embed their packages, so format 2 spellings keep arriving. The
-format 2 -> 3 step in `PACKAGE_UPGRADES` rewrites them on load: `railing` -> `onEdge`, `stairFoot` -> `anchor:
-'floor'`, a `stairMount` -> the `edgeMount` above with format 2's own defaults (rise 0.178, tread 0.28, frozen in the
-step), and a face-out `conveyorGuard` mount gains `opens: true`, which is what format 2 read it as. The format 3 -> 4
-step turns a box link's `role: 'deck'` into `notchable: true`. An author writing an old word is refused by name, with
-the current spelling.
+A package writing a format 2 or 3 word (`railing`, `stairFoot`, `stairMount`, `role`) is refused by name, with the
+current spelling. Stored packages older than format 4 no longer open.
 
 ## Conveyor guard sides
 

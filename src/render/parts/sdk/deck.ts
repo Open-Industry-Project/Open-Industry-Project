@@ -1,21 +1,13 @@
 import { Mesh, MeshStandardMaterial } from 'three'
 import type { Group } from 'three'
-import { getPackage } from '../../../core/parts/partRegistry'
-import type { PartPackage } from '../../../core/parts/partPackage'
-import type { SdkPart } from '../../../core/types'
 import { createDeckSurface, shadowMesh, unitBox } from '../common'
 import type { Content } from './types'
 import { DEFAULT_DECK_THICK } from './shared'
 
 // ---- deck ----------------------------------------------------------------
 
+// The placeholder a part shows while its package has not loaded.
 const FALLBACK = { length: 1, width: 1, thick: DEFAULT_DECK_THICK }
-
-// The placeholder a part shows while its package has not loaded. Package format 4 has no geometry kind 'deck';
-// a stored one loads as the equivalent rig (partUpgrade.ts deckRig).
-function deckDims(_pkg: PartPackage | undefined): { length: number; width: number; thick: number } {
-  return { length: FALLBACK.length, width: FALLBACK.width, thick: FALLBACK.thick }
-}
 
 export function buildDeck(root: Group): Content {
   const deckSurface = createDeckSurface()
@@ -27,8 +19,8 @@ export function buildDeck(root: Group): Content {
   root.add(deck, accent)
   return {
     materials: [deckSurface.material, accentMat],
-    refresh(p: SdkPart): void {
-      const { length, width, thick } = deckDims(getPackage(p.packageId))
+    refresh(): void {
+      const { length, width, thick } = FALLBACK
       deckSurface.setExtent(length, width)
       deck.scale.set(length, thick, width)
       deck.position.y = -thick / 2 // top face at the origin, like the sim body

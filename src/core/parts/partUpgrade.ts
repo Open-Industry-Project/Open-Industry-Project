@@ -1,10 +1,7 @@
 // Upgrades from older stored package formats to PACKAGE_FORMAT, and the retired kinds a stored package may still
 // name: each loads with its links dropped for a grace period.
 
-import type { ParamSchema } from './partApi'
-import { evalPartGeometry } from '../geometry/geometryEval'
-import { resolvePartParams } from './partScript'
-import { type ConveyorDecl, PACKAGE_FORMAT, type PackageUpgrade, type PartOrigin, type RigGeometry } from './partPackage'
+import { PACKAGE_FORMAT, type PackageUpgrade, type PartOrigin } from './partPackage'
 
 /** How long a retired kind keeps loading after its retirement reaches main. Covers an autosave or a file that
  *  someone opens rarely. */
@@ -56,33 +53,27 @@ export function dropRetiredRigLinks<T>(raw: T, retired: Readonly<Record<string, 
   return { pkg, dropped: [...gone].map(String) }
 }
 
+/** The oldest stored package format this build carries forward. An older one is refused by the validator. */
+export const OLDEST_PACKAGE_FORMAT = 4
+
 /**
  * How a stored package of an older format is carried forward, keyed by the format each step upgrades from.
- *   1 -> 2: a rig link's seven lamp fields became one {@link RigLink.lamps} list plus
- *          {@link RigLink.squash} ({@link upgradeLampsToFormat2}).
- *   2 -> 3: the stair-and-platform words became general ones: `snap.stairMount` is an `edgeMount`
- *          facing into the deck, `railing` is `onEdge`, `stairFoot` is `anchor: 'floor'`, and a diverter's
- *          guard-opening mount says `opens` ({@link upgradeCutsToFormat3}).
- *   3 -> 4: the vocabulary pass (docs/sdk-vocabulary.md): one word per idea, one place per
- *          declaration ({@link upgradeToFormat4}).
  *   4 -> 5: a sensor beam names its params (`rangeParam` / `showParam`) instead of the host reading params
  *          named `maxRange` / `showBeam` ({@link upgradeBeamsToFormat5}).
  *   5 -> 6: `basedOn` and `fromShelf` became one {@link PartOrigin} keyed by source, `origin.app` and
  *          `origin.shelf` (docs/part-sources.md; {@link canonicalOrigin}).
  *
  * This is how a manifest field is renamed, merged or removed without a grace period. Scenes, project libraries and
- * collab rooms embed every package they use, so a shipped field is read forever unless rewritten on the way in. To
- * change one: bump PACKAGE_FORMAT, add the step from the old number here, and make the validator and renderer know
- * only the new spelling. A step stays forever (a document of that format may always exist) and costs one function.
+ * collab rooms embed every package they use, so a shipped field is read until its step is retired unless rewritten
+ * on the way in. To change one: bump PACKAGE_FORMAT, add the step from the old number here, and make the validator
+ * and renderer know only the new spelling. Retiring a step raises {@link OLDEST_PACKAGE_FORMAT}: a document of an
+ * older format then no longer opens.
  *
  * The cost of a bump: an older build (an open tab from before the deploy, a peer in the same room) refuses a newer
  * format by name ("saved by a newer version"). So bump only for a change a step has to translate; an added
  * optional field needs no bump, since an older build never reads it.
  */
 export const PACKAGE_UPGRADES: Readonly<Record<number, PackageUpgrade>> = {
-  1: upgradeLampsToFormat2,
-  2: upgradeCutsToFormat3,
-  3: upgradeToFormat4,
   4: upgradeBeamsToFormat5,
   5: (pkg) => ({ pkg: canonicalOrigin(pkg), notes: [] }),
 }
@@ -107,32 +98,10 @@ export function canonicalOrigin<T>(raw: T): T {
 }
 
 /**
- * The rig a retired one-box `deck` geometry becomes (format 4), in the current spelling: the same conveyor in the
- * general form. A conveying box `thick` deep with its top at the origin (the body the sim always built: conveyor
- * friction, surface velocity from the behavior), in the concrete deck finish, plus the yellow bar the deck drew
- * near its discharge end; bounds that give the same footprint (y from -thick to 0.05). Also what a retired sweep
- * becomes ({@link replaceSweepGeometry}).
- */
-export function deckRig(length: number, width: number, thick = 0.1): RigGeometry {
-  const bar = Math.max(length * 0.07, 0.06)
-  return {
-    kind: 'rig',
-    links: [
-      { name: 'deck', shape: { kind: 'box', size: [length, thick, width] }, offset: [0, -thick / 2, 0], conveys: true, finish: 'deck', notchable: true },
-      // the deck's discharge-end bar: sRGB #f2bd0f in linear, decoration only
-      { name: 'accent', shape: { kind: 'box', size: [bar, 0.012, Math.max(width * 0.8, 0.05)] }, offset: [length / 2 - bar, 0.008, 0], color: [0.888, 0.509, 0.0048], metalness: 0.1, roughness: 0.5, collision: 'none' },
-    ],
-    joints: [],
-    bounds: { length, width, top: 0.05, bottom: -thick },
-  }
-}
-
-/**
  * A snap declaration in the current spelling. `snap` is read out of a part's behavior (`definePart({ snap })`), and
  * behavior code is stored verbatim in documents and rooms, so a script written for an older format keeps declaring
- * the old words forever; the package build reads it through here (sim/validatePart.ts), and the format 4 upgrade
- * step uses it on a stored package's `snap`. Format 4: `edges` -> `tile`. Returns the argument itself when nothing
- * changed.
+ * the old words; the package build reads it through here (sim/validatePart.ts). Format 4: `edges` -> `tile`.
+ * Returns the argument itself when nothing changed.
  */
 export function canonicalSnap<T>(snap: T): T {
   const s = snap as Record<string, unknown> | undefined
@@ -141,126 +110,8 @@ export function canonicalSnap<T>(snap: T): T {
   return (rest.tile === undefined && edges !== undefined ? { ...rest, tile: edges } : rest) as T
 }
 
-/**
- * The conveyor format 3 inferred from a package, as a declaration (the format 4 upgrade step). Each test is the one
- * the host's classifiers applied in format 3 (the belt, curve, straight, spur and turntable views then in
- * core/parts/partGeometry.ts), frozen here: they are what an old package meant, whatever the live rules become.
- */
-function inferConveyorV3(pkg: Record<string, unknown>): ConveyorDecl | undefined {
-  const params = (pkg.params ?? {}) as Record<string, { handle?: Record<string, unknown> } | undefined>
-  const handles = Object.values(params).map((spec) => (spec && typeof spec === 'object' ? spec.handle : undefined)).filter((h): h is Record<string, unknown> => !!h && typeof h === 'object')
-  const geo = (pkg.geometry ?? {}) as { kind?: unknown; conveys?: unknown; links?: unknown; joints?: unknown }
-  const links = Array.isArray(geo.links) ? (geo.links as Record<string, unknown>[]) : []
-  const conveys = geo.kind === 'drawn' ? geo.conveys === true : geo.kind === 'rig' ? links.some((l) => l && l.conveys === true) : false
-  const faceX = handles.find((h) => h.kind === 'face' && h.axis === 'x')
-  const faceZ = handles.some((h) => h.kind === 'face' && h.axis === 'z')
-  let bed: ConveyorDecl['bed']
-  if (handles.some((h) => h.kind === 'path')) bed = 'path'
-  else if (conveys && handles.some((h) => h.kind === 'arc')) bed = 'arc'
-  else if (conveys && handles.some((h) => h.kind === 'sweep')) bed = 'sweep'
-  else if (conveys && faceX && faceZ) bed = faceX.angleFrontParam !== undefined || faceX.angleBackParam !== undefined ? 'spur' : 'straight'
-  else if (geo.kind === 'rig' && Array.isArray(geo.joints)) {
-    const joint = (geo.joints as { type?: unknown; link?: unknown }[]).find((j) => j && j.type === 'revolute')
-    const deck = joint ? links.find((l) => l && l.name === joint.link) : undefined
-    if ((deck?.shape as { kind?: unknown } | undefined)?.kind === 'cylinder') bed = 'turntable'
-  }
-  let belt = bed === 'path'
-  if (!belt && geo.kind === 'drawn' && conveys && typeof pkg.behavior === 'string') {
-    const parts = evalPartGeometry(pkg.behavior, resolvePartParams(pkg.params as ParamSchema, {}))
-    belt = (parts ?? []).some((mp) => mp.finish === 'belt')
-  }
-  // the names format 3's host mirrored, on a part that conveys
-  const speedParam = conveys && (params.speed as { type?: unknown } | undefined)?.type === 'number' ? 'speed' : undefined
-  const reverseParam = conveys && (params.reverse as { type?: unknown } | undefined)?.type === 'boolean' ? 'reverse' : undefined
-  if (!bed && !belt && !speedParam) return undefined
-  return { ...(bed ? { bed } : {}), surface: belt ? 'belt' : 'roller', ...(speedParam ? { speedParam } : {}), ...(reverseParam ? { reverseParam } : {}) }
-}
-
-/** Which side of the bed (-Z = left) a link sits on, from its Z offset (base, else the sign of a width-scaled
- *  offsetParam); null when centred. What format 3 read a guard's or frame's side from; format 4 declares it. */
-function linkZSide(link: RawLink): 'left' | 'right' | null {
-  const offset = Array.isArray(link.offset) ? (link.offset as unknown[]) : []
-  let z = typeof offset[2] === 'number' ? offset[2] : 0
-  if (z === 0 && Array.isArray(link.offsetParams)) {
-    const p = (link.offsetParams as { axis?: unknown; scale?: unknown }[]).find((o) => o && o.axis === 2)
-    z = typeof p?.scale === 'number' ? p.scale : 0
-  }
-  return z === 0 ? null : z < 0 ? 'left' : 'right'
-}
-
 /** A rig link as a plain record, for the upgrade steps (which read stored JSON, not typed packages). */
 type RawLink = Record<string, unknown> & { shape?: Record<string, unknown> }
-
-/**
- * Format 3 -> 4: the vocabulary pass (docs/sdk-vocabulary.md), one small function per rename over a link or the
- * package, in the order they were made.
- *   link.edges (a wireframe colour)          -> link.outline
- *   link.noCollision: true                   -> link.collision: 'none'
- *   a mesh shape's collision: { size }       -> the link's collision: { box: size }
- *   geometry kind 'function'                 -> 'drawn'
- *   link.array.enabledParam / .grid.enabledParam -> link.showParam (an array that was only the gate is dropped)
- *   a primitive lamp link's color            -> lamps[0].offColor (the colour the lamp shows while dark)
- *   a boolean param named enableComms        -> commsParam: 'enableComms'
- *   no conveyor declaration                  -> conveyor: { bed, surface } where format 3 inferred one, by the same
- *                                               tests (inferConveyorV3): a path handle, a conveying arc handle,
- *                                               conveying x + z face handles (spur when the length handle names
- *                                               splay angles), a revolute joint on a cylinder link; surface belt
- *                                               for a path bed or a drawn bed that draws a belt (default params),
- *                                               else roller; on a conveying part, a number param named speed ->
- *                                               speedParam, a boolean named reverse -> reverseParam
- *   link.grabZone / grabRadius / grabParams  -> link.grip: { zone, radius, radiusParams }
- *   bounds { height, floorY }                -> bounds { top, bottom } (rig, drawn); a cargo box's bounds -> size
- *   snap.edges                               -> snap.tile (also for a snap read from stored behavior code,
- *                                               {@link canonicalSnap})
- *   link role: r                             -> finish: r, plus what the role switched on: a guard / frame box
- *                                               off the centreline -> sideGuard / sideRail: its side; a frame on
- *                                               a conveying rig -> bed: true; a deck box -> notchable: true.
- *                                               (A centred guard-finish box loses its zero friction; no shipped
- *                                               part had one.)
- *   geometry kind 'deck' { length, width }   -> the rig {@link deckRig} builds (same body, footprint and look)
- *   shape kind 'deck' { length, width, h }   -> a box [length, h ?? 0.1, width] with conveys: true
- */
-function upgradeToFormat4(pkg: Record<string, unknown>): { pkg: Record<string, unknown>; notes: string[] } {
-  const notes: string[] = []
-  let geo = pkg.geometry as { kind?: unknown; links?: unknown; length?: unknown; width?: unknown; height?: unknown } | undefined
-  let out = pkg
-  if (geo && geo.kind === 'function') {
-    geo = { ...geo, kind: 'drawn' }
-    out = { ...out, geometry: geo }
-  }
-  if (geo && geo.kind === 'deck') {
-    const num = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback)
-    geo = deckRig(num(geo.length, 1), num(geo.width, 1), num(geo.height, 0.1)) as unknown as typeof geo
-    out = { ...out, geometry: geo }
-  }
-  if (geo && geo.kind === 'rig' && Array.isArray(geo.links)) {
-    const rigConveys = (geo.links as RawLink[]).some((l) => l && typeof l === 'object' && l.conveys === true)
-    const links = (geo.links as RawLink[]).map((raw) => (raw && typeof raw === 'object' ? upgradeLinkTo4(raw, rigConveys, notes) : raw))
-    out = { ...out, geometry: { ...geo, links } }
-  }
-  // bounds: height / floorY -> top / bottom (rig, drawn); a cargo box's bounds -> size
-  const g4 = out.geometry as Record<string, unknown> | undefined
-  if (g4 && typeof g4 === 'object') {
-    const b = g4.bounds as Record<string, unknown> | undefined
-    if (g4.kind === 'cargo' && b !== undefined && g4.size === undefined) {
-      const { bounds: _b, ...rest } = g4
-      out = { ...out, geometry: { ...rest, size: b } }
-    } else if (b && typeof b === 'object' && ('height' in b || 'floorY' in b)) {
-      const { height, floorY, ...rest } = b
-      out = { ...out, geometry: { ...g4, bounds: { ...rest, ...(height !== undefined ? { top: height } : {}), ...(floorY !== undefined ? { bottom: floorY } : {}) } } }
-    }
-  }
-  if (out.snap && typeof out.snap === 'object') {
-    const snap = canonicalSnap(out.snap)
-    if (snap !== out.snap) out = { ...out, snap }
-  }
-  if (out.conveyor === undefined) {
-    const conveyor = inferConveyorV3(out)
-    if (conveyor) out = { ...out, conveyor }
-  }
-  if (out.commsParam === undefined && ((out.params ?? {}) as Record<string, { type?: unknown } | undefined>).enableComms?.type === 'boolean') out = { ...out, commsParam: 'enableComms' }
-  return { pkg: out, notes }
-}
 
 /**
  * Package format 4 -> 5: a beam's params become its own declaration. Format 4 drew every beam of a part out to the
@@ -291,174 +142,6 @@ function upgradeBeamsToFormat5(pkg: Record<string, unknown>): { pkg: Record<stri
     return { ...l, beam: next }
   })
   return changed ? { pkg: { ...pkg, geometry: { ...geo, links } }, notes } : { pkg, notes }
-}
-
-function upgradeLinkTo4(raw: RawLink, rigConveys: boolean, notes: string[]): RawLink {
-  const { edges, noCollision, role, grabZone, grabRadius, grabParams, ...link } = raw
-  const next: RawLink = { ...link }
-  if (grabZone !== undefined || grabRadius !== undefined || grabParams !== undefined) {
-    next.grip = { ...(grabZone !== undefined ? { zone: grabZone } : {}), ...(grabRadius !== undefined ? { radius: grabRadius } : {}), ...(grabParams !== undefined ? { radiusParams: grabParams } : {}) }
-  }
-  if (edges !== undefined) next.outline = edges
-  if (noCollision === true) next.collision = 'none'
-  const array = raw.array as (Record<string, unknown> & { grid?: Record<string, unknown> }) | undefined
-  if (array && typeof array === 'object') {
-    // array.enabledParam / array.grid.enabledParam -> the link's showParam; an array that was only the gate goes
-    const gate = array.enabledParam ?? array.grid?.enabledParam
-    if (gate !== undefined) {
-      const { enabledParam: _g, ...restArray } = array
-      if (restArray.grid && typeof restArray.grid === 'object') {
-        const { enabledParam: _gg, ...grid } = restArray.grid
-        restArray.grid = grid
-      }
-      if (restArray.distribute === undefined && restArray.count === undefined && restArray.grid === undefined) delete next.array
-      else next.array = restArray
-      if (next.showParam === undefined) next.showParam = gate
-      else if (next.showParam !== gate) notes.push(`link "${String(raw.name)}" had both showParam "${String(next.showParam)}" and an array gate "${String(gate)}"; format 4 has one switch per link, so it keeps showParam and the link no longer follows "${String(gate)}"`)
-    }
-  }
-  // a primitive lamp link's colour was its lamp's unlit colour: say it on the lamp
-  const lamps = raw.lamps
-  if (raw.color !== undefined && raw.shape?.kind !== 'mesh' && Array.isArray(lamps) && lamps.length > 0 && lamps[0] && typeof lamps[0] === 'object') {
-    const [first, ...others] = lamps as Record<string, unknown>[]
-    next.lamps = [first!.offColor === undefined ? { ...first, offColor: raw.color } : first, ...others]
-    delete next.color
-  }
-  if (role !== undefined) {
-    next.finish = role
-    // what the role switched on, spelled out (format 3 read these off the finish): a guard or frame box off the
-    // centreline was a side wall, a frame on a conveying rig joined the conveyor gates, a deck box took notches
-    const isBox = raw.shape?.kind === 'box'
-    const side = isBox ? linkZSide(raw) : null
-    if (role === 'guard' && side) next.sideGuard = side
-    if (role === 'frame' && side) next.sideRail = side
-    if (role === 'frame' && rigConveys) next.bed = true
-    if (role === 'deck' && isBox) next.notchable = true
-  }
-  const shape = raw.shape
-  if (shape && shape.kind === 'deck') {
-    const num = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback)
-    next.shape = { kind: 'box', size: [num(shape.length, 1), num(shape.height, 0.1), num(shape.width, 1)] }
-    next.conveys = true
-  }
-  if (shape && shape.kind === 'mesh' && shape.collision !== undefined) {
-    const { collision, ...rest } = shape
-    next.shape = rest
-    const size = (collision as { size?: unknown } | null)?.size
-    if (size !== undefined) next.collision = { box: size }
-  }
-  return next
-}
-
-/**
- * Format 2 -> 3: the words that tied neighbour cuts to one pairing (docs/part-snap-cuts.md).
- *   link.railing: edge                 -> link.onEdge: edge
- *   link.stairFoot: true               -> link.anchor: 'floor'
- *   snap.stairMount { accepts, widthParam, stepsParam, reach, risePerStep, treadRun, landingDepth, topOffset }
- *                                      -> snap.edgeMount { accepts, alongParam: widthParam, reach, facing: 'into',
- *                                           at: [landingDepth, topOffset, 0], atParams: steps x tread along X and
- *                                           steps x rise up, fromFloor: { param: stepsParam }, opens, notch, lift }
- *   a mount facing OUT onto a conveyorGuard  -> the same mount with opens: true (format 2 read the facing as "opens")
- * A part carrying both a stairMount and an edgeMount keeps its edgeMount and loses the stairMount, with a note: a
- * package has one edge connector, and no shipped part ever declared both.
- */
-function upgradeCutsToFormat3(pkg: Record<string, unknown>): { pkg: Record<string, unknown>; notes: string[] } {
-  const notes: string[] = []
-  let out = pkg
-  const geo = pkg.geometry as { kind?: unknown; links?: unknown } | undefined
-  if (geo && geo.kind === 'rig' && Array.isArray(geo.links)) {
-    const links = (geo.links as Record<string, unknown>[]).map((raw) => {
-      if (!raw || typeof raw !== 'object' || !('railing' in raw || 'stairFoot' in raw)) return raw
-      const { railing, stairFoot, ...link } = raw
-      return { ...link, ...(railing !== undefined ? { onEdge: railing } : {}), ...(stairFoot === true ? { anchor: 'floor' } : {}) }
-    })
-    out = { ...out, geometry: { ...geo, links } }
-  }
-  const snap = pkg.snap as Record<string, unknown> | undefined
-  if (snap && typeof snap === 'object') {
-    let next: Record<string, unknown> = snap
-    const sm = snap.stairMount as Record<string, unknown> | undefined
-    if (sm !== undefined) {
-      const { stairMount: _gone, ...rest } = next
-      next = rest
-      if (snap.edgeMount !== undefined) notes.push('snap.stairMount dropped: the part also declares an edgeMount, and a package has one edge connector')
-      else if (sm && typeof sm === 'object') {
-        const num = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
-        // format 2's defaults, frozen here: they are what an old stairMount meant, whatever the live ones become
-        const TREAD_V2 = 0.28
-        const RISE_V2 = 0.178
-        const steps = sm.stepsParam
-        next = {
-          ...next,
-          edgeMount: {
-            accepts: sm.accepts,
-            alongParam: sm.widthParam,
-            reach: sm.reach,
-            facing: 'into',
-            at: [num(sm.landingDepth, 0), num(sm.topOffset, 0), 0],
-            atParams: [
-              { axis: 0, param: steps, scale: num(sm.treadRun, TREAD_V2) },
-              { axis: 1, param: steps, scale: num(sm.risePerStep, RISE_V2) },
-            ],
-            fromFloor: { param: steps },
-            opens: true,
-            notch: true,
-            lift: true,
-          },
-        }
-      }
-    }
-    if (Array.isArray(next.mounts)) {
-      const mounts = (next.mounts as Record<string, unknown>[]).map((m) => (m && m.face === 'out' && m.accepts === 'conveyorGuard' && m.opens === undefined ? { ...m, opens: true } : m))
-      next = { ...next, mounts }
-    }
-    if (next !== snap) out = { ...out, snap: next }
-  }
-  return { pkg: out, notes }
-}
-
-/**
- * Format 1 -> 2: a rig link's lamp fields, spelled seven ways, become {@link RigLink.lamps} + {@link RigLink.squash}.
- *   link.emissive, lampParam, lampOpacity      -> lamps: [{ emissive, param, opacity }]     (a primitive's own lamp)
- *   mesh shape.lamp + link.emissive            -> lamps: [{ emissive, material, param, opacity }]
- *   mesh shape.lamps[{ name, material, ... }]  -> lamps: [{ name, material, emissive, opacity }]
- *   link.lampSquash, squashLamp                -> squash: { amount, lamp }
- * A format-1 `lampParam` lit the lamp named like the link, so it goes to that lamp. Two things format 1 accepted
- * that did nothing are dropped with a note, because format 2 refuses them: an `emissive` on a mesh link with no
- * `lamp` material (nothing to light), and a `lampSquash` off a mesh link (only a mesh link's clones squash).
- */
-function upgradeLampsToFormat2(pkg: Record<string, unknown>): { pkg: Record<string, unknown>; notes: string[] } {
-  const geo = pkg.geometry as { kind?: unknown; links?: unknown } | undefined
-  if (!geo || geo.kind !== 'rig' || !Array.isArray(geo.links)) return { pkg, notes: [] }
-  const notes: string[] = []
-  const links = (geo.links as Record<string, unknown>[]).map((raw) => {
-    if (!raw || typeof raw !== 'object') return raw
-    const { emissive, lampParam, lampOpacity, lampSquash, squashLamp, ...link } = raw as Record<string, unknown>
-    const shapeIn = link.shape as Record<string, unknown> | undefined
-    const mesh = shapeIn?.kind === 'mesh'
-    let shape = shapeIn
-    const lamps: Record<string, unknown>[] = []
-    if (mesh && shapeIn) {
-      const { lamp, lamps: specs, ...rest } = shapeIn
-      shape = rest
-      if (Array.isArray(specs)) for (const spec of specs as Record<string, unknown>[]) lamps.push({ ...spec })
-      else if (typeof lamp === 'string' && emissive !== undefined) lamps.push({ emissive, material: lamp })
-      else if (emissive !== undefined) notes.push(`link "${String(link.name)}": emissive on a mesh with no lamp material lit nothing; dropped`)
-    } else if (emissive !== undefined) lamps.push({ emissive })
-    for (const lamp of lamps) {
-      if ((lamp.name ?? link.name) !== link.name) continue
-      if (lampParam !== undefined) lamp.param = lampParam
-      if (lampOpacity !== undefined && lamp.opacity === undefined) lamp.opacity = lampOpacity
-    }
-    const out: Record<string, unknown> = { ...link, ...(shape ? { shape } : {}) }
-    if (lamps.length > 0) out.lamps = lamps
-    if (lampSquash !== undefined) {
-      if (mesh) out.squash = { amount: lampSquash, ...(squashLamp !== undefined ? { lamp: squashLamp } : {}) }
-      else notes.push(`link "${String(link.name)}": lampSquash off a mesh link squashed nothing; dropped`)
-    }
-    return out
-  })
-  return { pkg: { ...pkg, geometry: { ...geo, links } }, notes }
 }
 
 /**
@@ -496,9 +179,7 @@ export function upgradeStoredPackage<T>(raw: T, upgrades: Readonly<Record<number
   }
   const { pkg: kept, dropped } = dropRetiredRigLinks(pkg)
   if (dropped.length > 0) repairs.push(`retired rig link(s) ${dropped.join(', ')} dropped`)
-  const { pkg: flat, replaced } = replaceSweepGeometry(kept)
-  if (replaced) repairs.push(`retired sweep geometry replaced by a flat deck of the same footprint`)
-  const { pkg: unexposed, dropped: exposes } = dropRetiredExposes(flat)
+  const { pkg: unexposed, dropped: exposes } = dropRetiredExposes(kept)
   if (exposes) repairs.push(`retired exposes (a scoped cell's public tags) dropped`)
   const { pkg: snapped, dropped: snapKinds } = dropRetiredSnapKinds(unexposed)
   if (snapKinds.length > 0) repairs.push(`retired ${snapKinds.join(' and ')} dropped`)
@@ -557,28 +238,7 @@ export function dropRetiredExposes<T>(raw: T): { pkg: T; dropped: boolean } {
 }
 
 /** The retired whole-part geometry kind: a declarative swept bed, `{ kind: 'mesh', sweep, bounds, conveys? }`.
- *  `geometry()` draws any swept, inclined or curved bed and more, and the sweep is not on the authoring ladder
- *  (docs/procedural-geometry.md). Its physics was a flat deck (an arc or incline was drawn curved but carried
- *  cargo flat), so a stored one becomes exactly that deck ({@link replaceSweepGeometry}).
- *  Not to be confused with a rig link's `shape.kind: 'mesh'`, a GLB model, which stays. Retired. */
+ *  `geometry()` draws any swept, inclined or curved bed and more (docs/procedural-geometry.md). The validator
+ *  refuses it with this advice. Not to be confused with a rig link's `shape.kind: 'mesh'`, a GLB model, which stays. */
 export const RETIRED_SWEEP_KIND = 'mesh'
 export const RETIRED_SWEEP_ADVICE = "draw the bed in the behavior's geometry() with g.sweep (a function geometry, `conveys: true` for a conveyor), as examples/parts/belt-conveyor does"
-
-/**
- * A stored package whose geometry is the retired sweep ({@link RETIRED_SWEEP_KIND}) with a flat `deck` in its
- * place: the footprint the sim already built for it (the sweep's own length, its profile's width), so cargo rides
- * it as before. What is lost is the drawn profile and any param-driven length, which a deck does not have. Unlike
- * a retired rig link this never expires: it converts rather than drops, so it costs a few lines and no grace
- * period. Returns the input itself when there is nothing to replace.
- */
-export function replaceSweepGeometry<T>(raw: T): { pkg: T; replaced: boolean } {
-  const geo = (raw as { geometry?: { kind?: unknown; sweep?: { profile?: unknown; length?: unknown }; bounds?: { length?: unknown; width?: unknown } } } | null)?.geometry
-  if (!geo || geo.kind !== RETIRED_SWEEP_KIND) return { pkg: raw, replaced: false }
-  const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
-  const profile = Array.isArray(geo.sweep?.profile) ? (geo.sweep.profile as unknown[]) : []
-  const ws = profile.map((pt) => (Array.isArray(pt) ? pt[1] : undefined)).filter((w): w is number => typeof w === 'number' && Number.isFinite(w))
-  const profileWidth = ws.length ? Math.max(...ws) - Math.min(...ws) : 0
-  const length = positive(geo.sweep?.length) ? geo.sweep.length : positive(geo.bounds?.length) ? geo.bounds.length : 1
-  const width = positive(profileWidth) ? profileWidth : positive(geo.bounds?.width) ? geo.bounds.width : 1
-  return { pkg: { ...(raw as object), geometry: deckRig(length, width) } as T, replaced: true }
-}

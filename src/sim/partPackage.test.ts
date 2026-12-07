@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { clearPackages } from '../core/parts/partRegistry'
 import { PACKAGE_FORMAT } from '../core/parts/partPackage'
 import { validatePartPackage, validateSnapParamRefs } from '../core/parts/partValidate'
-import { upgradeStoredPackage } from '../core/parts/partUpgrade'
 import type { PartPackage } from '../core/parts/partPackage'
 import { validateScene } from '../core/scene/scene'
 import { SCENE_VERSION, DEFAULT_SIM_HZ } from '../core/types'
@@ -250,27 +249,6 @@ describe('custom-part packages (External IDE + SDK model)', () => {
     const a = run()
     expect(a[0]).toBeGreaterThan(0.6) // conveyed +X by the imported part's behavior
     expect(run()).toEqual(a) // reproducible
-  })
-
-  it('a stored swept bed (the retired geometry.kind "mesh") still carries cargo once it loads', () => {
-    // saved before the kind was retired: the sim built it a flat deck, and the load now makes it one
-    const saved = {
-      ...buildPackage({ id: 'oip.swept-belt', name: 'Swept Belt', geometry: { kind: 'rig', links: [{ name: 'deck', shape: { kind: 'box', size: [6, 0.1, 1] }, offset: [0, -0.05, 0], conveys: true }], joints: [], bounds: { length: 6, width: 1, top: 0.05, bottom: -0.1 } } }, behaviorSource),
-      geometry: {
-        kind: 'mesh',
-        conveys: true,
-        sweep: { profile: [[-0.1, -0.5], [-0.1, 0.5], [0, 0.5], [0, -0.5]], length: 6 },
-        bounds: { length: 6, width: 1, top: 0.1 },
-      },
-    }
-    const pkg = upgradeStoredPackage(saved).pkg as unknown as PartPackage
-    expect(validatePartPackage(pkg)).toEqual([])
-    const w = new SimWorld(Jolt, sceneWith(pkg, { speed: 1.2 }))
-    w.spawnBoxAt(0, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
-    for (let i = 0; i < DEFAULT_SIM_HZ * 3; i++) w.step()
-    const x = w.frame().positions[0]
-    w.dispose() // free the Jolt interface (the shared module OOMs if every test leaks one)
-    expect(x).toBeGreaterThan(0.6) // conveyed +X, as the sweep was
   })
 
   it('a bent belt (function geometry, segments) carries cargo up its incline (per-segment, behavior-driven)', () => {
