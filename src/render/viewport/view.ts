@@ -72,6 +72,7 @@ import type { GpuTextureAuditResult } from './gpuTextureAudit'
 import { TransformGizmo } from './gizmo'
 import { ResizeHandles } from './handles'
 import { RigGizmoOverlay } from './rigGizmoOverlay'
+import { CameraFeeds } from './cameraFeeds'
 import { GripAreaOverlay, type GripAreaView } from './gripAreaOverlay'
 import { OrbitGizmo } from './orbitGizmo'
 import * as robotGizmoDrag from './robotGizmoDrag'
@@ -190,6 +191,17 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
   readonly rigGizmoOverlay = new RigGizmoOverlay()
   /** internal - the grip area of the rig node selected in the Part Editor, drawn (gripAreaOverlay.ts) */
   readonly gripArea = new GripAreaOverlay()
+  /** the pictures the parts' camera links take, for the live link (cameraFeeds.ts) */
+  readonly cameraFeeds = new CameraFeeds({
+    // read on each draw: the renderer is made in the constructor, after the fields
+    renderer: () => this.renderer,
+    scene: () => this.scene,
+    cameras: () => {
+      this.refreshTickRegistries()
+      return this.registries.cameraRefs.map((r) => ({ partId: r.entry.part.id, group: r.group }))
+    },
+    hiddenRoots: () => viewRegistries.cameraHiddenRoots(this),
+  })
   /** internal - for viewport modules */
   readonly entries = new Map<string, Entry>()
   readonly seen = new Set<string>()
@@ -1952,6 +1964,7 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     this.warm.revealWaiters = []
     releaseBundleGroup(this.partsGroup) // forget the bundle registration (a remount re-creates it)
     this.xr?.dispose() // ends any live session; its resumeLoop no-ops once disposed
+    this.cameraFeeds.dispose()
     cancelAnimationFrame(this.rafId)
     this.resizeObserver.disconnect()
     this.walk.dispose() // the peer avatars + their capsule

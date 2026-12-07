@@ -379,6 +379,33 @@ export interface GridAxisSpec {
   maxSpacing?: number
 }
 
+/** A rig link's camera ({@link RigLink.camera}). Lengths are metres, the field of view is degrees. */
+export interface RigCamera {
+  /** vertical field of view, degrees (1 to 170) */
+  fovDeg: number
+  /** picture width and height in pixels (16 to 4096) */
+  width: number
+  height: number
+  /** the most pictures a second a client is sent (0.1 to 60) */
+  fps: number
+  /** what it sees, from `near` to `far` metres (defaults 0.05 and 50) */
+  near?: number
+  far?: number
+  /** a depth camera (a stereo or time-of-flight one): each pixel is the distance along the view axis, in whole
+   *  millimetres, and 0 where nothing is within `far`. Off: a colour camera */
+  depth?: boolean
+  /** depth only: the spread of each measured distance, as a share of it (0 to 0.1; 0.002 is 2 mm at 1 m), the grain
+   *  a real depth sensor shows. 0 (the default) is exact */
+  noise?: number
+  fovParam?: string
+  widthParam?: string
+  heightParam?: string
+  fpsParam?: string
+  /** a boolean param that makes it a depth camera, over `depth` */
+  depthParam?: string
+  noiseParam?: string
+}
+
 /** One sub-part of a multi-body rig: a shape at a local transform under an optional parent link. */
 export interface RigLink {
   /** unique within the rig; referenced by joints and child links */
@@ -499,6 +526,15 @@ export interface RigLink {
    *  unchanged). A beam sees cargo and the walking pilot, never the part's own links. Package format 4 had no
    *  `showParam`, and drew to a param that happened to be named `maxRange` / hid on one named `showBeam`. */
   beam?: { range: number; rangeParam?: string; showParam?: string; axis?: Vec3Tuple; tint?: 'hit' }
+  /** A camera looking from this link's origin along its local +Z (the beam convention), with local +Y up in the
+   *  picture. The host renders the scene from there, with the editor's overlays left out, and hands the frames to a
+   *  program outside the app through the live link (docs/live-link.md, "Cameras"): a vision system in the loop. The
+   *  picture is `width` x `height` pixels with a vertical field of view of `fovDeg`, taken at most `fps` times a
+   *  second, seeing from `near` to `far` metres. With `depth` it is a depth camera: each pixel is the distance in
+   *  millimetres, with optional `noise`. Each `*Param` names a `number` param that sets the value instead (`depthParam`
+   *  a `boolean` one), so the Inspector reaches it; the declared value is the fallback when the param is not a usable number. Nothing
+   *  is rendered while no client asks for frames. Render-only: the sim has no camera. */
+  camera?: RigCamera
   /** A box detection and removal zone (`size` = [w, h, d]) centred on this link's origin. The host
    *  counts cargo inside it each tick (`ctx.zone(linkName)`) and removes that cargo when the behavior calls
    *  `ctx.despawn(linkName)`: an exit or sink that reports throughput and clears cargo from the line. `sizeParams`

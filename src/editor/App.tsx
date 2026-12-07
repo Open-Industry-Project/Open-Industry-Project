@@ -73,7 +73,7 @@ import { ViewportToolbar } from './components/ViewportToolbar'
 import { GuardOpeningsBanner } from './components/GuardOpeningsBanner'
 import { EditorController } from './controller'
 import { connectDesktopAgent } from './agent/desktopAgent'
-import { connectLiveLink } from './links/liveLink'
+import { connectLiveLink, liveCameras } from './links/liveLink'
 import type { AgentSession } from './agent/agentSession'
 import { discardUnopenedProject, downloadProject, downloadUnopenedProject, savedWorkingCopyText } from './project/projectFile'
 import { DEMO_SCENE_NAME } from './demo/demoScenes'
@@ -448,6 +448,7 @@ function nullView(): IRenderView {
     setPilotAvatars() {},
     showRotationFeedback() {},
     getStats: () => ({ drawCalls: 0, drawPath: null, triangles: 0, cpuMs: 0, cpuTotalMs: 0, frames: 0, gpuMs: null, gpuTotalMs: null, gpuFrames: 0, refreshMs: null, missedFrames: 0, backend: 'WebGL', matrixLiveParts: 0, textures: 0, geometries: 0 }),
+    cameraFeeds: { list: () => [], capture: () => Promise.resolve(null) },
     dispose() {},
   }
 }
@@ -969,7 +970,7 @@ export function App({ store, sim }: AppProps) {
       const pkgSource = connectDesktopPackages(store)
       // Desktop only: serve the agent tools to the shell's MCP server (agent/desktopAgent.ts, docs/agent-tools.md)
       const stopAgent = connectDesktopAgent(store, ctrl, setAgentSession)
-      const stopLiveLink = connectLiveLink(() => ctrl.liveSource(), ctrl.liveChanges())
+      const stopLiveLink = connectLiveLink(() => ctrl.liveSource(), ctrl.liveChanges(), liveCameras(v.cameraFeeds, () => ctrl.liveSource().state.time))
       if (import.meta.env.DEV || new URLSearchParams(location.search).has('hook')) {
         const hook = (window.__oip ??= {})
         Object.assign(hook, {

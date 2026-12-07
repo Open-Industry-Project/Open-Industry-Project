@@ -7,6 +7,9 @@ import { base64ToBytes } from '../../core/parts/partAssets'
 import { sha256Hex } from '../../core/sha256'
 import { keySetOf, watchNameOf } from '../../core/watchKeys'
 import { forEachWatchValue, watchKeyCount, type WatchValue } from '../../core/watchTable'
+import type { CameraFormat, LiveCameras } from './liveCameras'
+
+export { liveCameras } from './liveCameras'
 
 type Table = Readonly<Record<string, WatchValue>>
 
@@ -162,6 +165,7 @@ export class LiveLinkSession {
     private readonly api: LiveLinkApi,
     private readonly source: () => LiveSource,
     private readonly changes: LiveChanges | null = null,
+    private readonly cameras: LiveCameras | null = null,
   ) {
     this.#offs = [
       api.onWant((want) => {
@@ -171,9 +175,18 @@ export class LiveLinkSession {
         this.update()
       }),
       api.onAsk(({ n, what, data }) => {
-        const answer = what === 'variables' ? this.variables() : this.change(what, data)
-        if (answer instanceof Promise) void answer.then((a) => api.answer({ n, answer: a }), (e: unknown) => api.answer({ n, answer: { error: e instanceof Error ? e.message : String(e) } }))
-        else api.answer({ n, answer })
+        const answer = what === 'variables' ? this.variables() : what === 'cameras' || what === 'frame' ? this.camera(what, data) : this.change(what, data)
+        if (!(answer instanceof Promise)) return api.answer({ n, answer })
+        answer.then(
+          (a: unknown) => api.answer({ n, answer: a }),
+          (e: unknown) => {
+            // a camera that fails to draw answers null (no frame); a change that fails says why
+            if (what === 'cameras' || what === 'frame') {
+              console.warn('[oip] a camera frame for the live link failed', e)
+              api.answer({ n, answer: null })
+            } else api.answer({ n, answer: { error: e instanceof Error ? e.message : String(e) } })
+          },
+        )
       }),
     ]
     api.attach()
@@ -185,6 +198,15 @@ export class LiveLinkSession {
     const out: { name: string; type: string }[] = []
     if (program && watch) forEachWatchValue(watch, (name, v) => out.push({ name, type: program.typeOf(name) ?? (typeof v === 'boolean' ? 'BOOL' : typeof v === 'number' ? 'LREAL' : 'STRING') }))
     return out
+  }
+
+  /** The cameras, or a picture from one (docs/live-link.md, "Cameras"). The shell has checked the shape of what it sent. */
+  private camera(what: 'cameras' | 'frame', data: unknown): unknown {
+    const cams = this.cameras
+    if (what === 'cameras') return cams ? cams.list() : []
+    const d = data as { camera: string; format: CameraFormat; quality: number }
+    if (!cams) return Promise.resolve(null)
+    return cams.frame(d.camera, d.format, d.quality).then((f) => f ?? { error: 'no such camera' })
   }
 
   /** Do what a client asked, or say why not. The shell has checked that it may, and the shape of what it sent. */
@@ -273,7 +295,7 @@ export class LiveLinkSession {
 }
 
 /** Serve the live link while it is on and the editor is mounted. Returns the disconnect. */
-export function connectLiveLink(source: () => LiveSource, changes: LiveChanges): () => void {
+export function connectLiveLink(source: () => LiveSource, changes: LiveChanges, cameras: LiveCameras | null = null): () => void {
   const api = liveLinkApi()
   if (!api) return () => {}
   let session: LiveLinkSession | null = null
@@ -282,7 +304,7 @@ export function connectLiveLink(source: () => LiveSource, changes: LiveChanges):
     if (on === (session !== null)) return
     if (timer) clearInterval(timer)
     session?.stop()
-    session = on ? new LiveLinkSession(api, source, changes) : null
+    session = on ? new LiveLinkSession(api, source, changes, cameras) : null
     timer = session && setInterval(() => session?.update(), EVERY_MS)
   }
   let gone = false
