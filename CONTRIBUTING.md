@@ -196,6 +196,9 @@ AI-assisted contributions are welcome on the same terms as any other:
   review; "the AI wrote it" isn't an answer to a review question.
 - **Keep it reviewable.** No large generated PRs that nobody has read, and no PRs or issues opened
   by an autonomous agent. Open an issue first for anything big.
+- **Point your assistant at the contributing skill.**
+  [.claude/skills/contributing/SKILL.md](.claude/skills/contributing/SKILL.md) is the short form of
+  this page for an agent preparing a pull request.
 - **Verify it.** It passes the checks above, and the PR says how you tested it.
 
 ## Pull Requests

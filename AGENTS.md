@@ -337,4 +337,5 @@ under the template's own headings. `gh pr create --body` replaces the template, 
 [pr-template.yml](.github/workflows/pr-template.yml) fails a PR with an empty section and comments with which
 (`PR_BODY=... node scripts/check-pr-body.mjs` is the same check). A PR that changes or removes what an existing test
 expects (an assertion, a floor, a budget, a recorded result, a test turned off) also owes a `Test change: <reason>`
-line saying why the old expectation was wrong; the same check asks for it.
+line saying why the old expectation was wrong; the same check asks for it. An outside contributor's agent starts
+from the `contributing` skill.
