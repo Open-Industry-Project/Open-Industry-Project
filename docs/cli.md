@@ -87,7 +87,7 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
 
 Never hand-edit scene.json; these go through the same checks the editor does.
 
-- **`npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,...] [--id <id>] [--at x,z | x,y,z] [--rot <deg>]... [--place | --scaffold]`**
+- **`npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,...] [--id <id>] [--at x,z | x,y,z] [--rot <deg>]... [--place]`**
   - The options after a part apply to that part, and place it: a part given any of them is placed without `--place`.
   - `--at x,z` rests the part on the floor there by the editor's drop rule (its underside on the floor, a legged deck
     at its stand height), as does a placed part with no `--at`. `--at x,y,z` puts its origin exactly there.
@@ -100,12 +100,6 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   - A built-in needs only its id (checked, then placed); an authored part is baked and added to the library. Creates
     the project if missing. A part in the project's `parts/` is named by its id, listed or not. A folder already in
     `parts/` is listed, not copied, and moved to `parts/<id>/` (with its `part.js`) when it has another name.
-  - `--scaffold` lays out a straight line with the real snap engine (eyes on a guard across the belt, buttons on the
-    frame, a spawner over the infeed). It wires only the tags its program and starter test use, uniquely named
-    (`Belt1Run`, `DischargeEye`, `StartPB`, `SpawnerRun`) unless a tag is named in `--params`. Other tag params stay
-    blank, i.e. unwired. It takes a guard device's `--at` x as its spot along the line and holds a spawner with the
-    belt it drops onto. It writes a Start/Stop latch that starts stopped, plus a starter test that presses Start and
-    whose box physically reaches the eye. It never overwrites a program or test. See src/core/lineScaffold.ts.
   - `building` places the building (at most one per scene; id `bld_1`; `--at x,z` is its floor centre). Its
     `--params` are the ones edit-part takes on it.
 - **`npm run edit-part -- <project-folder> <partId> [--params k=v,...] [--at x,y,z] [--rot deg] [--name text] [--docks]`** -

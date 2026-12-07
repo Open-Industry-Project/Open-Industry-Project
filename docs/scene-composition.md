@@ -47,7 +47,7 @@ outside the group keeps its old id (pointing at nothing, or at whatever later to
 seated on anything. Inside one project, Group + Duplicate does the same copy, placed where the user is working.
 
 Reuse belongs where it adapts to where it goes: a **part** for one machine every placement follows, and for a layout,
-generating it in place (`core/lineScaffold.ts`, an agent through the agent door) rather than pasting a snapshot.
+generating it in place (an agent through the agent door) rather than pasting a snapshot.
 
 Older documents still read. Saved assemblies are left out on read, with a repair saying so, and copies already placed
 are ordinary parts (docs/projects.md). Fields of linked copies (`masterId`, `instanceId`, `masterKey`, `overrides`)

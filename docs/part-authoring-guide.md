@@ -202,23 +202,8 @@ This creates `my-test/` if needed, bakes your part into the project, and checks 
 you name exist (`npm run catalog` lists the ids). `--place` rests one of each on the floor at the origin; give a
 part `--at x,z` after it to rest it elsewhere, or `--at x,y,z` to put its origin exactly there.
 
-`--scaffold` instead of `--place` lays out a straight line through the editor's snap engine (code:
-[lineScaffold.ts](../src/core/lineScaffold.ts)):
-
-- Conveyors end to end along +X from x = 0 at a 0.8 m stand height, in argument order.
-- Guard devices (sensors) on the +Z guard facing across the belt, one 0.6 m before the discharge (several spread
-  from the infeed to there); `--at` x picks a device's spot along the line.
-- Buttons on the -Z frame near the infeed; a spawner above the infeed; a sink on the floor past the discharge;
-  cargo on the first belt; anything else on the floor beside the line.
-
-It wires only the tags its program and starter test use, with unique names (`Belt1Run`, `DischargeEye`,
-`StartPB` / `StopPB`, `Spawner1Run`); a tag named in `--params` keeps its name, and other tag params stay blank.
-If the project has no program, it writes `plc/program.st` (listed in the manifest's `program`): a Start/Stop latch that starts
-stopped, running the conveyors while latched. It never overwrites an existing program; it prints the
-declarations to add instead. With a conveyor and something on it (cargo or a source) it writes
-`tests/starter.test.json`, which presses Start and checks the line was stopped before and that a box then
-physically moves (reaches the discharge eye, rides the belt, or is fed on). Replace it with what your part must
-do. Without a conveyor and cargo it writes no test and says why.
+Seat a device on a host the way the editor's drop does with
+`npm run snap-part -- <part> --project my-test --host <id> --id <id> --write`.
 
 The project holds a copy of your part. After editing, rerun `npm run add-part -- my-test ./my-part` (no
 `--place`) to refresh it, or edit `my-test/parts/<id>/` directly and treat that as the source. A part written
@@ -242,8 +227,7 @@ conveyor at `[x, standHeight, z]`, a device on it at the same y, and a box on it
 ### 3. Say what "works" means
 
 Write a PLC program and a test in `tests/`. The program is the files under `plc/` that `project.json` lists in
-`program`, joined in that order ([projects.md](projects.md#the-program-as-files-format-7)); `add-part --scaffold`
-starts one in `plc/program.st`. The simplest form is bare declarations and statements, whose variables are the
+`program`, joined in that order ([projects.md](projects.md#the-program-as-files-format-7)). The simplest form is bare declarations and statements, whose variables are the
 scene's tags by name. A program that is one `PROGRAM … END_PROGRAM` also answers to bare names, but two or more
 PROGRAMs and nothing else do not, and `check-wiring` warns that nothing reaches the parts' tags
 ([DEVICE-IO.md](../src/plc/DEVICE-IO.md#a-program-wholly-inside-one-program-bare-names-too)):

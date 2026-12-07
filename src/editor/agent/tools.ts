@@ -334,7 +334,7 @@ const addPart: AgentTool = {
     if (parent !== undefined) findPart(scene, parent)
     const part = createSdkPart(pkg, nextId(scene, 'part'), position, optNum(args, 'rotationY') ?? 0, { placed: true, units: scene.units })
     // a `rest: 'surfaceBelow'` stand is resolved from the drop in the viewport; here the floor is below, so the
-    // stand reaches it from the height the part was given (what add-part --scaffold does too), floored at the
+    // stand reaches it from the height the part was given, floored at the
     // 0.1 every other rest path keeps (controller/drag.ts, snapRest.ts)
     for (const [key, spec] of Object.entries(pkg.params ?? {})) {
       if (spec.rest === 'surfaceBelow' && !(key in params) && position[1] > 0) part.params[key] = Math.max(0.1, position[1])

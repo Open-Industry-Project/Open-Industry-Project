@@ -263,7 +263,7 @@ try {
 
   let reason = null
   if (!c) {
-    if (!conveyor && declared.length === 0) reason = `${moverPkg.id} declares no snap feature (no \`snap\` block, not conveyor-like) - the editor places it by the floor/surface rest resolvers only; Reposition with Alt held is the explicit way to seat it${host && isConveyorLike(host) ? '. To feed this conveyor, give it a position above the belt (add-part --scaffold puts a source over the infeed of a line)' : ''}`
+    if (!conveyor && declared.length === 0) reason = `${moverPkg.id} declares no snap feature (no \`snap\` block, not conveyor-like) - the editor places it by the floor/surface rest resolvers only; Reposition with Alt held is the explicit way to seat it${host && isConveyorLike(host) ? '. To feed this conveyor, give it a position above the belt' : ''}`
     else if (conveyor && host && !isConveyorLike(host)) reason = `${moverPkg.id} is conveyor-like and snaps only to conveyors; ${hostName} is not one`
     else {
       reason = `${moverPkg.id} declares ${conveyor ? 'conveyor ends' : declared.map((k) => `snap.${k}`).join(', ')}, but nothing on ${hostName} engages from the proposed pose (wrong host kind, or outside the engage/height/facing gates)`

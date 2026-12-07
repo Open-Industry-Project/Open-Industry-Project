@@ -499,24 +499,6 @@ A test runs real physics, so a program that is right on paper can still meet wha
   while a box is under the diverter) and checks the counts and the alarm afterwards: `always` the sorted counts
   never exceed the spawned count, and, once restarted, each box still reaches its lane (a `passed` probe per lane).
 
-## Getting started (scaffolding)
-
-```
-npm run scaffold-project -- <project-folder>
-```
-
-writes a starter `tests/example.test.json`, pre-filled with the project's real tag names
-(pulled from its ST program's `VAR_INPUT`/`VAR_OUTPUT`) so you edit values, not structure, plus a
-`tests/README.md` reference. It's **idempotent**: an existing file is never overwritten. On a latch/
-seal-in style program the generated test passes as-is (press the first input, expect the first output
-coil), giving a green baseline to build from.
-
-**Scaffolding generates files on purpose, and stays out of the export path.** `Save Project to Folder`
-(core/project/projectFolder.ts) is a faithful, byte-reproducible *mirror* of project data. Injecting template
-files there would break the round-trip and the reproducible archive. So the starter lives in this
-separate command: **export mirrors, scaffold generates.** It writes no CI workflow, because the OIP CLI
-is not installable in a standalone repo.
-
 ## In the app
 
 The editor runs a project's tests in place: run all, red/green per check (`sim.runTests`,

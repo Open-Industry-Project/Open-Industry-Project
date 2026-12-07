@@ -21,7 +21,7 @@ duplicate it.
 ## How a part's own body works
 
 - **Recognised once.** `cargoView` returns a part-bodied view through `partCargoView`, and `isCargoPackage`
-  (core/parts/partPackage.ts) is the package-level test the sim, the frame, the scaffold and the product dropdown share.
+  (core/parts/partPackage.ts) is the package-level test the sim, the frame and the product dropdown share.
 - **Collider** (core/cargoBody.ts `cargoPieces`): the rig's colliding links at rest pose, by the same rule machine rigs
   use (core/rig/rigLinkBody.ts `rigLinkEmitsBody`). A box link is a box; a cylinder link stays a cylinder (a machine rig's
   cylinder collides as its bounding box). The sim builds one Jolt compound per shape key

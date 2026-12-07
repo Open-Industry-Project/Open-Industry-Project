@@ -52,7 +52,6 @@
     "capabilities": "node scripts/capabilities.mjs",
     "check-wiring": "node scripts/check-wiring.mjs",
     "check-layout": "node scripts/check-layout.mjs",
-    "scaffold-project": "node scripts/scaffold-project.mjs",
     "og-image": "node scripts/gen-og-image.mjs",
     "pwa-icons": "node scripts/gen-pwa-icons.mjs",
     "desktop-icon": "node scripts/gen-desktop-icon.mjs",
