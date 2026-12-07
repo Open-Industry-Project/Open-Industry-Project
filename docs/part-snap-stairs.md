@@ -107,11 +107,6 @@ applies the declared effects:
 - **Rectangular deck hole.** The rig deck is a box link, so the interior-overlap carve is an axis-aligned
   rectangle (the stair footprint's AABB). A convex hull would be exact, but the rectangle is enough for the box
   deck. The common edge-flush snap needs no hole at all.
-- **Stairs seated by the landing are moved on load.** A document whose stair has the landing's far end at the
-  deck edge holds that stair a landing's depth short of the edge, connected to nothing. Loading moves it in
-  ([stairReseat.ts](../src/core/stairReseat.ts), listed among the load's repairs): a stair on the app's built-in
-  that meets no deck edge but would one `STAIRS_LANDING_DEPTH` further along its +X. A project's own edited copy
-  of the stairs keeps its seat, and so does its landing.
 - **Top endpoint only.** Only the flight *top* opens a railing. A stair whose *foot* meets a lower deck (a run
   between two platforms) doesn't open that lower railing.
 

@@ -25,7 +25,6 @@ const CONTENT: Record<string, string> = {
 const KNOWN_COUPLINGS: Record<string, string> = {
   'core/frame.ts': 'a kind-only spawn (ctx.spawn({ kind }), kept so stored part versions keep spawning) is the built-in of its kind (kindSpawnRef)',
   'core/parts/partPackage.ts': 'a stored unit load that names no pieces gets oip.pallet + oip.box (unitPiecesOf); a new one names its pieces',
-  'core/stairReseat.ts': 'stairs re-seat on a platform by id: should be a declared snap capability',
   'core/builtInVersion.ts': 'the Pallet Spawner is hidden from the catalog by id: should be a manifest flag',
 }
 

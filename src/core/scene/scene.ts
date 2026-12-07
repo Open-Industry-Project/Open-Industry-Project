@@ -1,5 +1,4 @@
 import { sanitizeParents } from './hierarchy'
-import { reseatOlderStairs } from '../stairReseat'
 import { canonicalAddress, looksLikeAddress } from '../io/iecAddress'
 import { controllerTag, splitControllerTag } from '../io/controllerTag'
 import { sceneSettings, validateScenePlcs } from './scenePlcs'
@@ -10,7 +9,7 @@ import { getPackage, isAuthoritativePackage } from '../parts/partRegistry'
 import { validatePartPackage } from '../parts/partValidate'
 import { upgradeStoredPackage } from '../parts/partUpgrade'
 import type { PartPackage } from '../parts/partPackage'
-import { DEFAULT_SIM_HZ, MAX_SIM_HZ, MIN_SIM_HZ, PART_DEFS, SCENE_VERSION, STAIRS_LANDING_DEPTH, WALL_RULE_NUMBERS, WALL_VARIANTS, toSimRate } from '../types'
+import { DEFAULT_SIM_HZ, MAX_SIM_HZ, MIN_SIM_HZ, PART_DEFS, SCENE_VERSION, WALL_RULE_NUMBERS, WALL_VARIANTS, toSimRate } from '../types'
 import type {
   BuildingPart,
   BuildingWallRule,
@@ -637,10 +636,6 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
   const plcs = validateScenePlcs(root.plcs, repairs)
   // the values its displays show (SceneJSON.display): names only, each once
   const display = readDisplayList(root.display, repairs)
-  // a stair an older app seated by its own top landing moves in onto the deck edge it met (core/stairReseat.ts)
-  for (const i of reseatOlderStairs(parts, runsAsEmbedded)) {
-    repairs.push(`parts[${i}]${parts[i]!.name ? ` (${parts[i]!.name})` : ''} stood by its own top landing, which the deck it reaches now replaces, so it moves ${STAIRS_LANDING_DEPTH} m onto the deck edge`)
-  }
   // drop dangling/cyclic parent refs so a stale or hand-edited scene loads as a valid tree
   const sanitized = sanitizeParents(parts)
   sanitized.forEach((p, i) => {
