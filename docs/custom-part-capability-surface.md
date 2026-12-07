@@ -66,7 +66,9 @@ ground-truth `position` / `velocity` / `colour` / `id`, and none should be added
   tag, and the ST program tracks the box from belt speed and time.
 - **Smart sensors are narrow devices.** A vision system that really outputs object pose or dimensions is a
   narrow part type, not a general primitive. Build it as a bounded device capability only when a concrete part
-  needs it.
+  needs it. A camera link (`camera`) is the narrow piece the host does provide: it renders pictures for a vision
+  program outside the app (the live link's cameras), and the program's result reaches the PLC as any outside
+  input does. The behavior never reads the picture, so no ground truth leaks into the control logic.
 
 ### Effect: writes, applied by the host in a fixed phase (never arbitrary mutation)
 

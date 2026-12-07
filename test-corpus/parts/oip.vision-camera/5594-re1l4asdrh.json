@@ -1,0 +1,316 @@
+{
+  "format": 6,
+  "id": "oip.vision-camera",
+  "name": "Vision Camera",
+  "params": {
+    "mountHeight": {
+      "type": "number",
+      "default": 2,
+      "min": 0.5,
+      "max": 6,
+      "step": 0.05,
+      "label": "Height (m)",
+      "desc": "How high the lens is above the floor."
+    },
+    "reach": {
+      "type": "number",
+      "default": 0.6,
+      "min": 0.2,
+      "max": 2,
+      "step": 0.05,
+      "label": "Reach (m)",
+      "desc": "How far the arm holds the camera out from the mast. Rotate the part to aim the arm over the line."
+    },
+    "tiltDeg": {
+      "type": "number",
+      "default": 0,
+      "min": -60,
+      "max": 60,
+      "step": 1,
+      "label": "Tilt (°)",
+      "desc": "The camera looks straight down at 0. A positive tilt turns the view away from the mast."
+    },
+    "fovDeg": {
+      "type": "number",
+      "default": 60,
+      "min": 5,
+      "max": 120,
+      "step": 1,
+      "label": "Field of view (°)",
+      "group": "Camera",
+      "desc": "The vertical field of view."
+    },
+    "resX": {
+      "type": "number",
+      "default": 640,
+      "min": 16,
+      "max": 4096,
+      "step": 1,
+      "label": "Width (px)",
+      "group": "Camera",
+      "desc": "The width of each picture, in pixels."
+    },
+    "resY": {
+      "type": "number",
+      "default": 480,
+      "min": 16,
+      "max": 4096,
+      "step": 1,
+      "label": "Height (px)",
+      "group": "Camera",
+      "desc": "The height of each picture, in pixels."
+    },
+    "fps": {
+      "type": "number",
+      "default": 15,
+      "min": 0.1,
+      "max": 60,
+      "step": 0.1,
+      "label": "Frame rate (fps)",
+      "group": "Camera",
+      "desc": "The most pictures a second a client of the live link is sent. Nothing is rendered while no client asks."
+    }
+  },
+  "behavior": "// Vision Camera — an overhead industrial camera on a floor stand, for a vision program outside the app. The `eye`\n// link carries a `camera` (RigLink.camera): the host renders the scene from there, without the editor's overlays,\n// and serves the pictures on the live link (docs/live-link.md, \"Cameras\"), where OpenCV or any other vision stack\n// reads them. What the program finds goes back to the PLC the usual way: MQTT, OPC UA or the live link's writes.\n//\n// The part draws a stand: a base plate, a mast `mountHeight` tall, an arm reaching `reach` over the line, and the\n// camera at its end looking straight down, tilted by `tiltDeg` toward the mast. Rotate the part to aim the arm.\n// Part-local metres: +Z is the arm, y 0 the floor.\n//\n// This is the part's source. `npm run build-parts` writes behavior.ts (this script as the app ships it, with\n// `manifest` / `rig()` left out) and rig.json (the manifest, with the rig compiled from rig()).\n\nconst DEG = Math.PI / 180\n\nconst HEIGHT = 2 // default lens height above the floor\nconst REACH = 0.6 // default arm length, mast centre to lens\n\ndefinePart({\n  params: {\n    mountHeight: { type: 'number', default: HEIGHT, min: 0.5, max: 6, step: 0.05, label: 'Height (m)', desc: 'How high the lens is above the floor.' },\n    reach: { type: 'number', default: REACH, min: 0.2, max: 2, step: 0.05, label: 'Reach (m)', desc: 'How far the arm holds the camera out from the mast. Rotate the part to aim the arm over the line.' },\n    tiltDeg: { type: 'number', default: 0, min: -60, max: 60, step: 1, label: 'Tilt (°)', desc: 'The camera looks straight down at 0. A positive tilt turns the view away from the mast.' },\n    fovDeg: { type: 'number', default: 60, min: 5, max: 120, step: 1, label: 'Field of view (°)', group: 'Camera', desc: 'The vertical field of view.' },\n    resX: { type: 'number', default: 640, min: 16, max: 4096, step: 1, label: 'Width (px)', group: 'Camera', desc: 'The width of each picture, in pixels.' },\n    resY: { type: 'number', default: 480, min: 16, max: 4096, step: 1, label: 'Height (px)', group: 'Camera', desc: 'The height of each picture, in pixels.' },\n    fps: { type: 'number', default: 15, min: 0.1, max: 60, step: 0.1, label: 'Frame rate (fps)', group: 'Camera', desc: 'The most pictures a second a client of the live link is sent. Nothing is rendered while no client asks.' },\n  },\n  // the tilt is held where the param sets it: the host mirrors it at rest (the joint's `rest`), the run from here\n  react(ctx) {\n    ctx.joints.tilt = ctx.params.tiltDeg * DEG\n  },\n})\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "base",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.4,
+            0.02,
+            0.4
+          ]
+        },
+        "offset": [
+          0,
+          0.01,
+          0
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "mast",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.06,
+            2.125,
+            0.06
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "mountHeight",
+              "scale": 1,
+              "add": 0.125
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1.0625,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 0.5,
+            "add": 0.0625
+          }
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "arm",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.05,
+            0.05,
+            0.63
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "reach",
+              "add": 0.03
+            }
+          ]
+        },
+        "offset": [
+          0,
+          2.125,
+          0.315
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 1,
+            "add": 0.125
+          },
+          {
+            "axis": 2,
+            "param": "reach",
+            "scale": 0.5,
+            "add": 0.015
+          }
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "head",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          2,
+          0.6
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 1,
+            "add": 0
+          },
+          {
+            "axis": 2,
+            "param": "reach"
+          }
+        ]
+      },
+      {
+        "name": "gimbal",
+        "parent": "head",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.065,
+          0
+        ]
+      },
+      {
+        "name": "body",
+        "parent": "gimbal",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.07,
+            0.07,
+            0.11
+          ]
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "color": [
+          0.02,
+          0.02,
+          0.02
+        ]
+      },
+      {
+        "name": "lens",
+        "parent": "gimbal",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.022,
+          "height": 0.03
+        },
+        "offset": [
+          0,
+          -0.05,
+          0
+        ],
+        "color": [
+          0.02,
+          0.02,
+          0.02
+        ],
+        "collision": "none"
+      },
+      {
+        "name": "eye",
+        "parent": "gimbal",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          -0.065,
+          0
+        ],
+        "rotation": [
+          1.57079633,
+          0,
+          0
+        ],
+        "camera": {
+          "fovDeg": 60,
+          "width": 640,
+          "height": 480,
+          "fps": 15,
+          "near": 0.05,
+          "far": 50,
+          "fovParam": "fovDeg",
+          "widthParam": "resX",
+          "heightParam": "resY",
+          "fpsParam": "fps"
+        }
+      }
+    ],
+    "joints": [
+      {
+        "name": "tilt",
+        "link": "gimbal",
+        "type": "revolute",
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "min": -1.04719755,
+        "max": 1.04719755,
+        "rest": {
+          "param": "tiltDeg",
+          "scale": 0.01745329
+        }
+      }
+    ],
+    "bounds": {
+      "length": 0.4,
+      "width": 0.855,
+      "centerZ": 0.2275,
+      "top": 2.15
+    }
+  },
+  "category": "Devices",
+  "materials": [],
+  "sdk": {
+    "level": 26,
+    "of": "v2:4379:20b3u6wujt6"
+  }
+}

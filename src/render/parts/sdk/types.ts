@@ -1,6 +1,6 @@
 // The shared Content contract every SDK geometry builder (deck / cargo / mesh / function / rig)
 // implements and the factory in sdkPart.ts consumes.
-import type { Material } from 'three'
+import type { Group, Material } from 'three'
 import type { SubPose } from '../../../core/rig/rigPose'
 import type { RollerGrid } from '../../../core/conveyor/rollerGrid'
 import type { GuardOpenings } from '../../../core/guards/guardOpenings'
@@ -70,6 +70,9 @@ export interface Content {
    *  exactly as it does the built-in sensors' - draws the beam line + publishes the guard-hole segment.
    *  Returns true when a beam visual changed (stretch/tint) - the same activity mark as `tick`. */
   probeTick?: (probe: BeamProbe) => boolean
+  /** the groups of the rig's camera links (rigCameras.ts), each carrying its CAMERA_MARK; the view collects them via
+   *  userData.cameras for the live link's camera feeds (viewport/cameraFeeds.ts) */
+  cameras?: readonly Group[]
   /** editor IK gizmo (rig with joints only); the view reads it via userData.robotGizmo and draws it in its
    *  RigGizmoOverlay for the editor's gizmo target, not by the part's selected flag. */
   gizmo?: RobotGizmoApi
