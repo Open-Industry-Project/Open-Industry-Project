@@ -132,8 +132,9 @@ export async function createWebGPURenderer(): Promise<WebGPURenderer> {
     { createFilmNodeMaterial },
     { createFloorNodeMaterial },
     { createWebGPUOutputDrawer },
-    // the view asks for this one itself once the scene is up (view.ts); asked here so it is not a late round trip
+    // the view asks for these two itself once the scene is up (view.ts); asked here so they are not late round trips
     _floorLampMap,
+    _floorProbe,
   ] = await Promise.all([
     import('three/webgpu'),
     import('./projectionStats'),
@@ -152,8 +153,10 @@ export async function createWebGPURenderer(): Promise<WebGPURenderer> {
     import('../parts/floorNodeMaterial'),
     import('./cameraOutputNode'),
     import('../floorLampMap'),
+    import('../floorProbe'),
   ])
   void _floorLampMap
+  void _floorProbe
   // render bundles (bundleGroups.ts, default on; `?nobundle` turns them off): hand the module three's
   // BundleGroup so the scene containers built by RenderView/InstancePoolManager (both
   // constructed after this resolves) become bundle-capable. Never registered on the WebGL

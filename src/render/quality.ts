@@ -106,7 +106,8 @@ export function setRendererPref(p: RendererPref): void {
 }
 
 /**
- * Whether the hall floor mirrors what stands on it (viewport/floorReflection.ts). On unless the user turns it
+ * Whether the hall floor mirrors what stands on it (viewport/floorReflection.ts) and the building round it
+ * (floorProbe.ts). On unless the user turns it
  * off: it is the one part of the floor's look with a frame cost, about 2.3 ms of GPU time on an integrated GPU
  * of 2023, and a slower machine may want that back. The reflections exist only on WebGPU and off the mobile
  * tier, whatever this says. `?nofloorreflect` turns them off for one load.

@@ -83,7 +83,8 @@ import type { ISelectionOutline } from './outline'
 import { OutlineMaskMergeManager, wantsOutlineMaskMerge } from './outlineMaskMerge'
 import type { OutlineMaskMergeSurface } from './outlineMaskMerge'
 import { ViewXR } from './xr'
-import { renderQuality, createAdaptiveQuality } from '../quality'
+import { floorReflectionsPref, renderQuality, createAdaptiveQuality } from '../quality'
+import { hasUrlFlag } from '../urlFlags'
 import { HitchCounter } from './frameHitch'
 import { FrameMeter } from './frameMeter'
 import type { AdaptiveQuality } from '../quality'
@@ -660,6 +661,19 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
         stop()
       }, 2000)
     }).catch((e: unknown) => console.warn('the floor lamp map module did not load', e))
+    // The building's shell for its floor to reflect (floorProbe.ts). Under the same conditions as the
+    // screen-space reflections, which it completes (consolidatedOutlineNode.ts).
+    if (!(this.renderer instanceof WebGLRenderer) && !renderQuality.singlePass && floorReflectionsPref() && !hasUrlFlag('nofloorreflect')) {
+      const renderer = this.renderer
+      void import('../floorProbe').then(({ watchFloorProbe }) => {
+        const stop = watchFloorProbe(renderer, this.scene)
+        const poll = setInterval(() => {
+          if (!this.disposed) return
+          clearInterval(poll)
+          stop()
+        }, 2000)
+      }).catch((e: unknown) => console.warn('the building reflection module did not load', e))
+    }
     if (!(this.renderer instanceof WebGLRenderer)) viewWarm.startStagedPrewarm(this, this.renderer)
 
     // VR walkthrough (WebGL only). While a session presents, the session's rAF drives

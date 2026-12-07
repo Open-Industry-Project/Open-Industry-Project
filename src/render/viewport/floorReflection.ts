@@ -20,7 +20,7 @@ const F0 = 0.04
  * mirrored (`maxDistance`), so a wall's reflection ended in a line on the floor. That line moved with the
  * camera's height and read as a shadow.
  */
-const WALL_DEPTH = 0.6
+const WALL_DEPTH = 1.2
 
 /** Whether an object is drawn in this scene: it and everything above it visible, up to the scene itself.
  *  A building built for another scene (a thumbnail) is not. */
@@ -57,7 +57,8 @@ export interface FloorReflection {
  * The reflection's strength follows the floor's cloud texture, as the lamps' reflection does
  * (floorNodeMaterial.ts), so worn patches are duller in both.
  * What is reflected is a copy of the scene's colour (`capture`) with the hall's walls blacked out, so only what
- * stands on the floor is mirrored. The rays are marched against the scene's own depth.
+ * stands on the floor is mirrored. The rays are marched against the scene's own depth. The walls are mirrored
+ * from a cube map of the building instead (floorProbe.ts), which holds all of a wall and not its lowest metres.
  */
 export function createFloorReflection(sceneRT: RenderTarget, camera: Camera, scene: Scene): FloorReflection {
   const source = new RenderTarget(1, 1, {

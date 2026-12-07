@@ -219,7 +219,7 @@ export const FLOOR_LAMP_RADIANCE = 6
  * reflection is a pale blob with nothing round it to explain it, and reads as a stain.
  */
 export const FLOOR_LAMP_FADE = { from: 0.3, to: 0.7 }
-export const FLOOR_LAMP_SPREAD = 0.06
+export const FLOOR_LAMP_SPREAD = 0.15
 /** a sealed slab: how much of the slab tile's grain is drawn. The rest is the tile's own average. */
 export const FLOOR_GRAIN = 0.5
 /** strength of the floor's screen-space reflections (viewport/floorReflection.ts) */
@@ -329,7 +329,8 @@ function floorMaterial(): MeshStandardMaterial {
   // The lamps' reflection (floorNodeMaterial.ts is the same math): mirror the view ray in the floor, follow it
   // up to the lamps' height, read the lamp map there. Wider the further the ray went, stronger at a grazing
   // view (Schlick), and duller where the cloud is dark and in a saw joint.
-  // machine overhead also blocks its lamp.
+  // machine overhead also blocks its lamp. It fades toward the map's edge over the width the map is blurred to
+  // there (floorE), since a blurred map still holds light at its edge.
   const lampGlsl = `
 \tvec3 floorI = inverseTransformDirection(normalize(-vViewPosition), viewMatrix);
 \tvec3 floorR = uFloorTurn * vec3(floorI.x, -floorI.y, floorI.z);
@@ -340,7 +341,8 @@ function floorMaterial(): MeshStandardMaterial {
 \t\t\tfloat floorCloud = 4.0 * texture2D(uFloorMacro, floorP / ${f(periodA)}).r * texture2D(uFloorMacro, floorQ / ${f(periodB)}).r;
 \t\t\tfloat floorGloss = (${f(FLOOR_GLOSS.min)} + ${f(FLOOR_GLOSS.range)} * smoothstep(${f(FLOOR_GLOSS.cloudLow)}, ${f(FLOOR_GLOSS.cloudHigh)}, floorCloud)) * (1.0 - max(floorJ.x, floorJ.y));
 \t\t\tfloat floorF = min(${f(FLOOR_FRESNEL_CAP)}, 0.04 + 0.96 * pow(1.0 - floorR.y, 5.0)) * (1.0 - smoothstep(${f(FLOOR_LAMP_FADE.from)}, ${f(FLOOR_LAMP_FADE.to)}, floorR.y));
-\t\t\ttotalEmissiveRadiance += vec3(1.0, 0.96, 0.88) * (uFloorLamp.z * textureLod(uFloorLampMap, floorL, log2(1.0 + floorT * uFloorLamp.y)).g * floorF * floorGloss);
+\t\t\tvec2 floorE = smoothstep(vec2(0.0), (1.0 + floorT * uFloorLamp.y) * ${f(2 * FLOOR_LAMP_SPREAD)} / max(uFloorLamp.y, 1e-4) * uFloorLampInv, min(floorL, 1.0 - floorL));
+\t\t\ttotalEmissiveRadiance += vec3(1.0, 0.96, 0.88) * (uFloorLamp.z * textureLod(uFloorLampMap, floorL, log2(1.0 + floorT * uFloorLamp.y)).g * floorF * floorGloss * floorE.x * floorE.y);
 \t\t}
 \t}`
   mat.onBeforeCompile = (shader) => {
