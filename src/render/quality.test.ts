@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { applyQualityOverrides, graphicsTierPref, GRAPHICS_TIER_KEY, setGraphicsTierPref, type RenderQuality } from './quality'
+import {
+  applyQualityOverrides,
+  FLOOR_REFLECTIONS_KEY,
+  floorReflectionsPref,
+  graphicsTierPref,
+  GRAPHICS_TIER_KEY,
+  setFloorReflectionsPref,
+  setGraphicsTierPref,
+  type RenderQuality,
+} from './quality'
 
 const MOBILE: RenderQuality = {
   tier: 'mobile',
@@ -100,5 +109,28 @@ describe('graphicsTierPref', () => {
     })
     expect(graphicsTierPref()).toBe('auto')
     expect(() => setGraphicsTierPref('desktop')).not.toThrow()
+  })
+})
+
+describe('floorReflectionsPref', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('is on until turned off, and stores nothing while on', () => {
+    const store = fakeStorage()
+    vi.stubGlobal('localStorage', store)
+    expect(floorReflectionsPref()).toBe(true)
+    setFloorReflectionsPref(false)
+    expect(floorReflectionsPref()).toBe(false)
+    setFloorReflectionsPref(true)
+    expect(floorReflectionsPref()).toBe(true)
+    expect(store.raw.has(FLOOR_REFLECTIONS_KEY)).toBe(false)
+  })
+
+  it('stays on without storage', () => {
+    vi.stubGlobal('localStorage', undefined)
+    expect(floorReflectionsPref()).toBe(true)
+    expect(() => setFloorReflectionsPref(false)).not.toThrow()
   })
 })

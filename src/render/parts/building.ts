@@ -2,10 +2,13 @@ import {
   Box3,
   BufferAttribute,
   BufferGeometry,
+  DataTexture,
   DoubleSide,
   DynamicDrawUsage,
   Group,
   InstancedMesh,
+  LinearFilter,
+  Matrix3,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -13,6 +16,7 @@ import {
   Quaternion,
   RepeatWrapping,
   SRGBColorSpace,
+  Vector2,
   Vector3,
 } from 'three'
 import type { Material, Object3D, PerspectiveCamera, Texture } from 'three'
@@ -52,7 +56,7 @@ const SECTION = BUILDING_SECTION_SIZE
 // ~20% darker and warmer than the (ambient-lit) walls. three.js has no per-material ambient toggle, so approximate
 // it by knocking the floor albedo down with a faintly warm grey. This restores the wall-over-floor contrast the flat
 // web look loses, putting the lit floor (~99) below the walls (~120).
-const FLOOR_TINT = 0xe6e2db
+const FLOOR_TINT = 0xdbd7d1
 const ROOF_THICKNESS = 0.08
 const BASE_HEIGHT = 0.4
 const COLUMN_WIDTH = 0.3
@@ -156,7 +160,7 @@ export interface FloorMacro {
 // Joints fall on the cell edges (the column lines) and halfway between them. A bare saw cut is ~5 mm, but sealant
 // and worn edges make a real joint read wider. 16 mm shows up close and fades by mid-hall; at 20 mm the empty hall
 // read as a grid of panels.
-const FLOOR_MACRO: FloorMacro = {
+export const FLOOR_MACRO: FloorMacro = {
   metresPerUv: SECTION,
   periodA: 37,
   periodB: 23,
@@ -164,6 +168,85 @@ const FLOOR_MACRO: FloorMacro = {
   jointSpacing: SECTION / 2,
   jointWidth: 0.016,
   jointDarken: 0.5,
+}
+
+/**
+ * Where the lamp map (floorLampMap.ts) plugs into a floor material, kept on the material's
+ * `userData.floorLamps`. The map is the hall's lamps seen from below, over the hall's footprint, `lengthM`
+ * along the floor's local +X and `widthM` along +Z. The floor mirrors its view ray, follows it up to the
+ * lamps' height and reads the map where it lands.
+ */
+export interface FloorLampSlot {
+  set(tex: Texture, lengthM: number, widthM: number, lamps: FloorLampFrame): void
+}
+
+export interface FloorLampFrame {
+  /** turns a world direction into the floor's frame */
+  turn: Matrix3
+  /** the lamps' height over the floor in metres; 0 when the hall has none */
+  height: number
+  /** the lamp map's cell size in metres */
+  cell: number
+}
+
+interface FloorLamps {
+  tex: Texture
+  lengthM: number
+  widthM: number
+  frame: FloorLampFrame
+}
+let floorLamps: FloorLamps | null = null
+
+/**
+ * The lamp map last drawn, or null to forget it. A floor material built later starts with it: the floor is
+ * rebuilt when it is hidden and shown or the hall is resized, and would otherwise go without its lamps until
+ * the map is next drawn.
+ */
+export function setFloorLamps(lamps: FloorLamps | null): void {
+  floorLamps = lamps
+}
+
+/** hand a new floor material's slot the lamp map already drawn, if there is one */
+export function fillFloorLampSlot(slot: FloorLampSlot): void {
+  if (floorLamps) slot.set(floorLamps.tex, floorLamps.lengthM, floorLamps.widthM, floorLamps.frame)
+}
+
+/** how bright a lamp is next to the lit floor, and how far its reflection spreads per metre the ray travels */
+export const FLOOR_LAMP_RADIANCE = 6
+/**
+ * The lamps' reflection fades as the view steepens, faster than fresnel alone: full while the mirrored ray climbs
+ * less steeply than `from` (the sine of its angle off the floor), gone by `to`. Seen from above, a lamp's
+ * reflection is a pale blob with nothing round it to explain it, and reads as a stain.
+ */
+export const FLOOR_LAMP_FADE = { from: 0.3, to: 0.7 }
+export const FLOOR_LAMP_SPREAD = 0.06
+/** a sealed slab: how much of the slab tile's grain is drawn. The rest is the tile's own average. */
+export const FLOOR_GRAIN = 0.5
+/** strength of the floor's screen-space reflections (viewport/floorReflection.ts) */
+export const FLOOR_REFLECT_GAIN = 2
+/**
+ * The most the floor reflects, of what fresnel asks for. Fresnel alone reaches a full mirror at a grazing view,
+ * and from a camera a metre off the floor the slab then read as wet. Sealed concrete is too rough for that. At
+ * standing eye height fresnel is under the cap out to about 5 m, so the floor near the viewer is as it was.
+ */
+export const FLOOR_FRESNEL_CAP = 0.25
+/** how the floor's cloud sets its gloss: `min` in the darkest patches, `min + range` in the lightest */
+export const FLOOR_GLOSS = { min: 0.2, range: 1.2, cloudLow: 0.55, cloudHigh: 1.35 }
+
+const liveFloors = new Set<Mesh>()
+/** The floor mesh of every building now built, for the screen-space reflections. Asked for here and not searched
+ *  for by name: an imported model may name a node of its own "Floor". */
+export function buildingFloors(): ReadonlySet<Mesh> {
+  return liveFloors
+}
+
+/** a stand-in until the lamp map arrives: no lamps. 2x2: on WebGPU a 1x1 shares a view cache key with three's default */
+export function floorLampBlank(): Texture {
+  const tex = new DataTexture(new Uint8Array([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]), 2, 2)
+  tex.magFilter = LinearFilter
+  tex.minFilter = LinearFilter
+  tex.needsUpdate = true
+  return tex
 }
 
 type FloorNodeFactory = (map: Texture, macro: Texture, tint: number, m: FloorMacro) => MeshStandardMaterial
@@ -205,6 +288,7 @@ function floorMaterial(): MeshStandardMaterial {
   // the WebGPU material samples the tile in its colorNode and has no `map`
   mat.name = 'Floor_01'
   mat.userData.floorMap = map
+  mat.userData.floorMacro = macro
   mat.side = DoubleSide
   mat.roughness = 0.85
   mat.metalness = 0.15
@@ -218,13 +302,59 @@ function floorMaterial(): MeshStandardMaterial {
 \tvec2 floorW = max(fwidth(floorP), vec2(1e-4));
 \tvec2 floorJ = clamp((${f(jointWidth / 2)} - floorD) / floorW + 0.5, 0.0, 1.0) * min(vec2(1.0), ${f(jointWidth)} / floorW);
 \tdiffuseColor.rgb *= 1.0 - ${f(jointDarken)} * max(floorJ.x, floorJ.y);`
+  // floorP is the floor's local position turned a quarter and offset to the footprint's corner, so the lamp
+  // map's uv is (floorP.y, -floorP.x) over the footprint's size
+  const uLampMap = { value: floorLampBlank() }
+  const uLampInv = { value: new Vector2(1, 1) }
+  const uTurn = { value: new Matrix3() }
+  // the lamps' height, their reflection's spread in mip levels per metre, and their strength
+  const uLamp = { value: new Vector3(0, 0, FLOOR_LAMP_RADIANCE) }
+  // the WebGPU material brings its own slot (floorNodeMaterial.ts)
+  if (!nodeFactory) {
+    const slot: FloorLampSlot = {
+      set(tex, lengthM, widthM, frame) {
+        uLampMap.value = tex
+        uLampInv.value.set(1 / lengthM, 1 / widthM)
+        uTurn.value.copy(frame.turn)
+        uLamp.value.x = frame.height
+        uLamp.value.y = FLOOR_LAMP_SPREAD / frame.cell
+      },
+    }
+    mat.userData.floorLamps = slot
+    fillFloorLampSlot(slot)
+  }
+  const lampUniforms = '\nuniform sampler2D uFloorLampMap;\nuniform vec2 uFloorLampInv;\nuniform mat3 uFloorTurn;\nuniform vec3 uFloorLamp;'
+  // the sealed slab: the tile blended toward its own average, which its smallest mip level holds
+  const smoothed = `\n\tdiffuseColor.rgb = diffuse * mix(textureLod(map, vMapUv, 20.0).rgb, texture2D(map, vMapUv).rgb, ${f(FLOOR_GRAIN)});`
+  // The lamps' reflection (floorNodeMaterial.ts is the same math): mirror the view ray in the floor, follow it
+  // up to the lamps' height, read the lamp map there. Wider the further the ray went, stronger at a grazing
+  // view (Schlick), and duller where the cloud is dark and in a saw joint.
+  // machine overhead also blocks its lamp.
+  const lampGlsl = `
+\tvec3 floorI = inverseTransformDirection(normalize(-vViewPosition), viewMatrix);
+\tvec3 floorR = uFloorTurn * vec3(floorI.x, -floorI.y, floorI.z);
+\tif (uFloorLamp.x > 0.0 && uFloorLamp.z > 0.0 && floorR.y > 0.001) {
+\t\tfloat floorT = uFloorLamp.x / floorR.y;
+\t\tvec2 floorL = (vec2(floorP.y, -floorP.x) + floorR.xz * floorT) * uFloorLampInv;
+\t\tif (floorL.x > 0.0 && floorL.y > 0.0 && floorL.x < 1.0 && floorL.y < 1.0) {
+\t\t\tfloat floorCloud = 4.0 * texture2D(uFloorMacro, floorP / ${f(periodA)}).r * texture2D(uFloorMacro, floorQ / ${f(periodB)}).r;
+\t\t\tfloat floorGloss = (${f(FLOOR_GLOSS.min)} + ${f(FLOOR_GLOSS.range)} * smoothstep(${f(FLOOR_GLOSS.cloudLow)}, ${f(FLOOR_GLOSS.cloudHigh)}, floorCloud)) * (1.0 - max(floorJ.x, floorJ.y));
+\t\t\tfloat floorF = min(${f(FLOOR_FRESNEL_CAP)}, 0.04 + 0.96 * pow(1.0 - floorR.y, 5.0)) * (1.0 - smoothstep(${f(FLOOR_LAMP_FADE.from)}, ${f(FLOOR_LAMP_FADE.to)}, floorR.y));
+\t\t\ttotalEmissiveRadiance += vec3(1.0, 0.96, 0.88) * (uFloorLamp.z * textureLod(uFloorLampMap, floorL, log2(1.0 + floorT * uFloorLamp.y)).g * floorF * floorGloss);
+\t\t}
+\t}`
   mat.onBeforeCompile = (shader) => {
     shader.uniforms['uFloorMacro'] = { value: macro }
+    shader.uniforms['uFloorLampMap'] = uLampMap
+    shader.uniforms['uFloorLampInv'] = uLampInv
+    shader.uniforms['uFloorTurn'] = uTurn
+    shader.uniforms['uFloorLamp'] = uLamp
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uFloorMacro;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>${lampGlsl}`)
+      .replace('#include <common>', `#include <common>\nuniform sampler2D uFloorMacro;${lampUniforms}`)
       .replace(
         '#include <map_fragment>',
-        `#include <map_fragment>
+        `#include <map_fragment>${smoothed}
 \tvec2 floorP = vMapUv * ${f(metresPerUv)};
 \tvec2 floorQ = mat2(${f(Math.cos(turn))}, ${f(Math.sin(turn))}, ${f(-Math.sin(turn))}, ${f(Math.cos(turn))}) * floorP;
 \tdiffuseColor.rgb *= 4.0 * texture2D(uFloorMacro, floorP / ${f(periodA)}).r * texture2D(uFloorMacro, floorQ / ${f(periodB)}).r;${joints}`,
@@ -411,7 +541,7 @@ function placeModule(tpl: ModuleTemplate, x: number, y: number, z: number, yaw: 
 
 // The wall panels stand on the edge of the footprint and are this deep (their outer face, base.ts's overhang).
 // Their inner face is not flat, and stands a little outside the footprint at the foot.
-const FLOOR_UNDER_WALLS = 0.25
+export const FLOOR_UNDER_WALLS = 0.25
 
 /**
  * The floor: one plane at y=0 (the part-rest plane) over the whole footprint, `lengthSections` x
@@ -458,6 +588,7 @@ export function createBuildingVisual(part: PartInstance): PartVisual {
   floor.receiveShadow = true
   floor.raycast = noRaycast
   group.add(floor)
+  liveFloors.add(floor)
 
   const walls = new Group()
   // capacities go through bucketCapacity so these three declare the same WGSL instance-array size as every
@@ -1203,6 +1334,7 @@ export function createBuildingVisual(part: PartInstance): PartVisual {
     },
     dispose(): void {
       disposed = true
+      liveFloors.delete(floor)
       for (const mat of [floorMat, wallMat, columnMat, baseMat, roofMat, interiorSteelMat, interiorGuardMat, ...glbMats]) mat.dispose()
       for (const mat of dockMats.values()) mat.dispose() // bay materials are cache-owned here
       for (const mat of bakedMats.values()) mat.dispose()

@@ -45,7 +45,10 @@ import {
 } from './outline'
 import { OVERLAY_LAYER } from '../env'
 import { SEL_ATTR, batchHasSelection } from './selTierChannel'
-import { renderQuality } from '../quality'
+import { floorReflectionsPref, renderQuality } from '../quality'
+import { hasUrlFlag } from '../urlFlags'
+import { createFloorReflection } from './floorReflection'
+import type { FloorReflection } from './floorReflection'
 
 type LayeredRenderer = WebGPURenderer & {
   autoClear: boolean
@@ -86,6 +89,12 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
   /** run the full composite on the next frame even with nothing selected, so its pipeline compiles
    *  inside the load bracket (first frame, and after warmSelection) instead of on the first click */
   private composeWarmPending = true
+  /** the floor's reflections, and the two composites with them added; null where they are off */
+  private readonly floorReflection: FloorReflection | null = null
+  /** the scene's colour before the overlays are drawn over it, which is what the floor reflects */
+  private readonly reflectSource: RenderTarget | null = null
+  private readonly pipelineReflect: RenderPipeline | null = null
+  private readonly pipelineBareReflect: RenderPipeline | null = null
   private readonly maskRegular: MeshBasicNodeMaterial
   private readonly maskActive: MeshBasicNodeMaterial
   private readonly maskPool: MeshBasicNodeMaterial
@@ -166,6 +175,19 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
     const base = texture(this.sceneRT.texture)
     this.pipeline = new RenderPipeline(renderer, this.detect().add(base))
     this.pipelineBare = new RenderPipeline(renderer, base)
+    // The floor's reflections (floorReflection.ts). Not on the mobile tier: the march reads depth once per pixel
+    // of ray length. Settings > Graphics > Floor reflections turns them off, and `?nofloorreflect` for one load.
+    if (!renderQuality.singlePass && floorReflectionsPref() && !hasUrlFlag('nofloorreflect')) {
+      this.reflectSource = new RenderTarget(1, 1, {
+        type: HalfFloatType,
+        depthBuffer: false,
+        colorSpace: ColorManagement.workingColorSpace as ColorSpace,
+      })
+      this.floorReflection = createFloorReflection(this.reflectSource.texture, this.sceneRT.depthTexture, camera, scene)
+      const reflected = vec4(this.floorReflection.node, 0)
+      this.pipelineReflect = new RenderPipeline(renderer, this.detect().add(base).add(reflected))
+      this.pipelineBareReflect = new RenderPipeline(renderer, base.add(reflected))
+    }
     this.syncSize()
   }
 
@@ -327,6 +349,7 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
   private syncSize(): void {
     const size = this.renderer.getDrawingBufferSize(new Vector2())
     this.sceneRT.setSize(size.x, size.y)
+    this.reflectSource?.setSize(size.x, size.y)
     this.maskRT.setSize(size.x, size.y)
     this.uTexel.value.set(1 / size.x, 1 / size.y)
   }
@@ -334,17 +357,20 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
   render(): void {
     this.renderer.info.autoReset = false
     this.renderer.info.reset()
-    this.renderLayeredScene()
+    // The reflection march bakes in the perspective projection, so an orthographic view goes without.
+    const reflect = this.floorReflection !== null && !(this.camera as { isOrthographicCamera?: boolean }).isOrthographicCamera
+    this.renderLayeredScene(reflect)
+    if (reflect) this.floorReflection!.update()
     // Nothing selected: the composite would sample an all-zero mask 33 times per pixel and add nothing,
     // so draw the scene straight through (the WebGL twin returns early the same way,
     // consolidatedOutline.ts). No mask clear either: renderMask clears before it draws a selection.
     if (this.regularRoots.length === 0 && this.activeRoots.length === 0 && !this.composeWarmPending) {
-      this.pipelineBare.render()
+      ;(reflect ? this.pipelineBareReflect! : this.pipelineBare).render()
       return
     }
     this.composeWarmPending = false
     this.renderMask()
-    this.pipeline.render()
+    ;(reflect ? this.pipelineReflect! : this.pipeline).render()
   }
 
   /** combined mask: one scene traversal drawing each selected mesh with its tier's mask material */
@@ -479,7 +505,7 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
    *  hardware. The last pass runs against the full depth buffer, so geometry in front still hides it.
    *  The overlays are hidden during the scene pass so they are not drawn twice. Collapses to one plain
    *  pass on the mobile tier (quality.ts singlePass, renderSinglePass above). */
-  private renderLayeredScene(): void {
+  private renderLayeredScene(reflect: boolean): void {
     if (renderQuality.singlePass) {
       this.renderSinglePass()
       return
@@ -506,6 +532,9 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
       setBundlesActive(!bundleReplaySuppressed())
       renderer.render(scene, camera)
       setBundlesActive(false)
+      // The floor reflects the scene as it is here, before the overlays. The overlays write no depth, so a
+      // reflection read after them showed a flow arrow painted on the belt under it.
+      if (reflect) renderer.copyTextureToTexture(this.sceneRT.texture, this.reflectSource!.texture)
       scene.matrixWorldAutoUpdate = false
       scene.background = null
       if (overlays.length > 0) {
@@ -543,11 +572,15 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
   dispose(): void {
     this.pipeline.dispose()
     this.pipelineBare.dispose()
+    this.pipelineReflect?.dispose()
+    this.pipelineBareReflect?.dispose()
+    this.floorReflection?.dispose()
     this.maskRegular.dispose()
     this.maskActive.dispose()
     this.maskPool.dispose()
     this.maskMerge?.dispose()
     this.sceneRT.dispose()
+    this.reflectSource?.dispose()
     this.maskRT.dispose()
   }
 }

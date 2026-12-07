@@ -638,6 +638,16 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     // LoadStage in renderReady.ts): the pre-warm below stalls presentation outright, and a label stays
     // readable through that where a spinner freezes.
     setLoadStage('models')
+    // the lamps the floor reflects (floorLampMap.ts), loaded after the first frame. It stops itself once the
+    // view is disposed.
+    void import('../floorLampMap').then(({ watchFloorLamps }) => {
+      const stop = watchFloorLamps(this.scene)
+      const poll = setInterval(() => {
+        if (!this.disposed) return
+        clearInterval(poll)
+        stop()
+      }, 2000)
+    }).catch((e: unknown) => console.warn('the floor lamp map module did not load', e))
     if (!(this.renderer instanceof WebGLRenderer)) viewWarm.startStagedPrewarm(this, this.renderer)
 
     // VR walkthrough (WebGL only). While a session presents, the session's rAF drives

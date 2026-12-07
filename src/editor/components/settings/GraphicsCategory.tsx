@@ -2,8 +2,10 @@ import { useState } from 'react'
 import type { ReactElement } from 'react'
 import {
   activeRendererKind,
+  floorReflectionsPref,
   graphicsTierPref,
   rendererPref,
+  setFloorReflectionsPref,
   setGraphicsTierPref,
   setRendererPref,
   setShadowQualityPref,
@@ -33,6 +35,8 @@ const M = defineMessages('settings', {
   quality: 'Quality',
   shadowDetail: 'Shadow detail',
   shadowDetailHint: 'shadow-map resolution; lower costs less GPU memory',
+  floorReflections: 'Floor reflections',
+  floorReflectionsHint: 'the hall floor mirrors what stands on it; turn off on a slow GPU. WebGPU only',
   renderer: 'Renderer',
   rendererAutoHint: 'WebGPU where it works, else WebGL',
   rendererAutoHintRunning: 'WebGPU where it works, else WebGL; this window runs {renderer}',
@@ -57,7 +61,7 @@ const SHADOWS: { value: ShadowQuality; label: MessageId }[] = [
 
 /** The performance read-out, and the graphics choices that apply on the next load. */
 export function GraphicsCategory({ store, state }: { store: EditorStore; state: EditorState }): ReactElement {
-  // The three graphics prefs are resolved once at module load (a live shadow-map resize destroys a texture that
+  // The graphics prefs are resolved once at module load (a live shadow-map resize destroys a texture that
   // recorded WebGPU bundles hold by handle; see quality.ts), so they are held as local state here and applied on the
   // next load. Saying so is the dialog's job.
   const [tier, setTier] = useState<GraphicsTierPref>(() => graphicsTierPref())
@@ -66,7 +70,9 @@ export function GraphicsCategory({ store, state }: { store: EditorStore; state: 
   const [bootShadow] = useState<ShadowQuality>(() => shadowQualityPref())
   const [renderer, setRenderer] = useState<RendererPref>(() => rendererPref())
   const [bootRenderer] = useState<RendererPref>(() => rendererPref())
-  const needsReload = tier !== bootTier || shadow !== bootShadow || renderer !== bootRenderer
+  const [reflections, setReflections] = useState<boolean>(() => floorReflectionsPref())
+  const [bootReflections] = useState<boolean>(() => floorReflectionsPref())
+  const needsReload = tier !== bootTier || shadow !== bootShadow || renderer !== bootRenderer || reflections !== bootReflections
   // what this window actually got, which 'Automatic' alone cannot say (a device with no WebGPU falls back)
   const running = activeRendererKind()
   const runningName = running ? (running === 'webgpu' ? 'WebGPU' : 'WebGL') : null // i18n-ok: renderer API names
@@ -118,6 +124,15 @@ export function GraphicsCategory({ store, state }: { store: EditorStore; state: 
             </option>
           ))}
         </select>
+      </Row>
+      <Row label={t(M.floorReflections)} hint={t(M.floorReflectionsHint)}>
+        <Switch
+          checked={reflections}
+          onChange={(on) => {
+            setReflections(on)
+            setFloorReflectionsPref(on)
+          }}
+        />
       </Row>
       <Row label={t(M.renderer)} hint={rendererHint}>
         <select

@@ -105,6 +105,33 @@ export function setRendererPref(p: RendererPref): void {
   }
 }
 
+/**
+ * Whether the hall floor mirrors what stands on it (viewport/floorReflection.ts). On unless the user turns it
+ * off: it is the one part of the floor's look with a frame cost, about 2.3 ms of GPU time on an integrated GPU
+ * of 2023, and a slower machine may want that back. The reflections exist only on WebGPU and off the mobile
+ * tier, whatever this says. `?nofloorreflect` turns them off for one load.
+ */
+export const FLOOR_REFLECTIONS_KEY = 'oip-web/floor-reflections'
+
+export function floorReflectionsPref(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return true
+    return localStorage.getItem(FLOOR_REFLECTIONS_KEY) !== 'off'
+  } catch {
+    return true // private mode / storage disabled
+  }
+}
+
+/** Persist the choice; it applies on the next load, since the composite that adds them is built once at boot. */
+export function setFloorReflectionsPref(on: boolean): void {
+  try {
+    if (on) localStorage.removeItem(FLOOR_REFLECTIONS_KEY)
+    else localStorage.setItem(FLOOR_REFLECTIONS_KEY, 'off')
+  } catch {
+    /* private mode / storage disabled */
+  }
+}
+
 /** the renderer this page actually runs, once App has mounted one (null before), for Settings to report */
 let activeRenderer: 'webgpu' | 'webgl' | null = null
 export function noteActiveRenderer(kind: 'webgpu' | 'webgl'): void {

@@ -52,6 +52,15 @@ export interface Environment {
   dispose(): void
 }
 
+/**
+ * The key light: how far from the origin it stands, its compass direction, its height above the horizon in
+ * degrees and the blur of its shadow's edge. It stands high, as a hall's ceiling lamps do, so a machine's shadow
+ * is short and falls beside its foot. A 2 m machine casts about 0.7 m. Steeper than this and a shadow no longer
+ * shows from above how tall a part is.
+ * The walls' baked light is a rig of its own, with its own directions (scripts/bake-wall-lighting.mjs).
+ */
+const KEY = { reach: 20, azimuth: [-Math.SQRT1_2, Math.SQRT1_2], elevation: 70, shadowRadius: 8 } as const
+
 /** `?liveshadow`: the main key's shadow re-renders every frame (no freeze), for A/B */
 function liveKeyShadow(): boolean {
   return typeof location !== 'undefined' && new URLSearchParams(location.search).has('liveshadow')
@@ -69,7 +78,9 @@ export function createEnvironment(scene: Scene): Environment {
   // key + fill directional rig (light comes from these directions toward the origin).
   // Soft, partial-strength shadows (0.6 shadow opacity).
   const key = new DirectionalLight(0xfff3e0, KEY_BASE)
-  key.position.set(-8.1, 16.4, 8.1)
+  const elevation = (KEY.elevation * Math.PI) / 180
+  const flat = Math.cos(elevation) * KEY.reach
+  key.position.set(KEY.azimuth[0] * flat, Math.sin(elevation) * KEY.reach, KEY.azimuth[1] * flat)
   key.castShadow = true
   key.shadow.mapSize.set(shadowMapSize, shadowMapSize)
   const shadowCam = key.shadow.camera
@@ -83,7 +94,7 @@ export function createEnvironment(scene: Scene): Environment {
   shadowCam.updateProjectionMatrix()
   key.shadow.bias = -0.0004
   key.shadow.normalBias = 0.02
-  key.shadow.radius = 4
+  key.shadow.radius = KEY.shadowRadius
   // Frozen: the key does track moving boxes and parts, but on a parked editor frame nothing that casts into
   // it moves, and re-rendering a 2048² depth pass of the whole plant per frame wastes idle GPU (and
   // battery). The view flags it on every frame that can have moved a caster (refreshKeyShadow);

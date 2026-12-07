@@ -117,6 +117,16 @@ These use public API but lean on r187 *behavior*. Each has a canary or gate.
   falls back to elimination; nothing else reads it. Canary: `frameMeter.test.ts` pins the parsing; after a bump,
   `?stats` on the demo must show a gpu line with a value.
 
+- **The floor's reflections ride on `SSRNode`** ([floorReflection.ts](../src/render/viewport/floorReflection.ts)) -
+  three's screen-space reflection addon wants a normals target and a metalness target. The building floor is one
+  horizontal plane, so both are made from the depth: a pixel on y = 0 inside the hall is the only "metal", and the
+  normal is a uniform holding view-space up. Two behaviours of r187's `SSRNode` are leaned on. It reads the surface
+  normal as `normalNode.rgb` and the normal at a hit as `normalNode.sample(uv).rgb`, so the uniform is given a
+  `sample()` that answers "down", which accepts every hit. And with `reflectNonMetals` off it discards a pixel
+  whose metalness is 0 before it marches. If either moves, the floor shows no reflections or reflects through
+  things; nothing else breaks. Kill switch `?nofloorreflect`, and Settings > Graphics > Floor reflections. The check after a bump: the demo at eye level shows
+  the machines mirrored faintly in the floor and nothing mirrored on walls or parts.
+
 - **OrbitControls private fields** ([view.ts](../src/render/viewport/view.ts)) - the wheel belongs to
   the view's cursor zoom ([wheelZoom.ts](../src/render/viewport/wheelZoom.ts)), so the constructor
   detaches `OrbitControls._onMouseWheel` from the canvas (`enableZoom = false` would also kill the
@@ -309,7 +319,7 @@ These use public API but lean on r187 *behavior*. Each has a canary or gate.
 ## Kill-switch index
 
 `?nowebgpu` (WebGL fallback) · `?nobundle` · `?nobundlecam` · `?bundlelive` ·
-`?nopasscache` · `?serialcompile` · `?noinstancepool` · `?stockinstraycast`
+`?nopasscache` · `?serialcompile` · `?noinstancepool` · `?stockinstraycast` · `?nofloorreflect`
 
 Diagnostics globals: `__oipBundleCam` (bundle patch counters), `__oipSubPassCache`,
 `__oipProjStats` (per-pass projection visits),

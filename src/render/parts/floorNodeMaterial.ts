@@ -1,9 +1,10 @@
-import { Color } from 'three'
+import { Color, Matrix3, Vector2, Vector3 } from 'three'
 import type { MeshStandardMaterial, Texture } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import type { Node } from 'three/webgpu'
-import { abs, clamp, color, float, fract, fwidth, max, min, texture, uv, vec2 } from 'three/tsl'
-import type { FloorMacro } from './building'
+import { abs, cameraPosition, clamp, color, float, fract, fwidth, log2, max, min, mix, positionWorld, pow, select, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { FLOOR_FRESNEL_CAP, FLOOR_GLOSS, FLOOR_GRAIN, FLOOR_LAMP_FADE, FLOOR_LAMP_RADIANCE, FLOOR_LAMP_SPREAD, fillFloorLampSlot, floorLampBlank } from './building'
+import type { FloorLampSlot, FloorMacro } from './building'
 
 type Scalar = Node<'float'>
 
@@ -30,7 +31,42 @@ export function createFloorNodeMaterial(map: Texture, macro: Texture, tint: numb
   const a = texture(macro, p.div(m.periodA)).x
   const b = texture(macro, turned.div(m.periodB)).x
   const j = max(jointCoverage(p.x, m), jointCoverage(p.y, m))
-  const shade = a.mul(b).mul(4).mul(float(1).sub(j.mul(m.jointDarken)))
-  mat.colorNode = texture(map, uv()).xyz.mul(color(new Color(tint))).mul(shade)
+  const cloud = a.mul(b).mul(4)
+  const shade = cloud.mul(float(1).sub(j.mul(m.jointDarken)))
+  // the sealed slab: the tile blended toward its own average, which its smallest mip level holds
+  const tile = mix(texture(map, uv()).level(float(20)).xyz, texture(map, uv()).xyz, FLOOR_GRAIN)
+  mat.colorNode = tile.mul(color(new Color(tint))).mul(shade)
+
+  // the lamps' reflection, the same math as building.ts lampGlsl (building.ts FloorLampSlot)
+  const uInv = uniform(new Vector2(1, 1))
+  const q = vec2(p.y, p.x.negate())
+  const uTurn = uniform(new Matrix3())
+  const uLamp = uniform(new Vector3(0, 0, FLOOR_LAMP_RADIANCE))
+  const incident = positionWorld.sub(cameraPosition).normalize()
+  const mirrored = uTurn.mul(vec3(incident.x, incident.y.negate(), incident.z))
+  const up = max(mirrored.y, float(0.001))
+  const travel = uLamp.x.div(up)
+  const lampUv = q.add(vec2(mirrored.x, mirrored.z).mul(travel)).mul(uInv)
+  const lampMap = texture(floorLampBlank(), lampUv).level(log2(float(1).add(travel.mul(uLamp.y))))
+  const inside = select(
+    lampUv.x.greaterThan(0).and(lampUv.y.greaterThan(0)).and(lampUv.x.lessThan(1)).and(lampUv.y.lessThan(1)).and(mirrored.y.greaterThan(0.001)).and(uLamp.x.greaterThan(0)),
+    float(1),
+    float(0),
+  )
+  const gloss = float(FLOOR_GLOSS.min).add(smoothstep(FLOOR_GLOSS.cloudLow, FLOOR_GLOSS.cloudHigh, cloud).mul(FLOOR_GLOSS.range)).mul(float(1).sub(j))
+  const fresnel = min(float(FLOOR_FRESNEL_CAP), float(0.04).add(pow(float(1).sub(up), 5).mul(0.96))).mul(float(1).sub(smoothstep(FLOOR_LAMP_FADE.from, FLOOR_LAMP_FADE.to, up)))
+  mat.emissiveNode = vec3(1, 0.96, 0.88).mul(uLamp.z.mul(lampMap.y).mul(fresnel).mul(gloss).mul(inside))
+
+  const slot: FloorLampSlot = {
+    set(tex, lengthM, widthM, lamps) {
+      lampMap.value = tex
+      uInv.value.set(1 / lengthM, 1 / widthM)
+      uTurn.value.copy(lamps.turn)
+      uLamp.value.x = lamps.height
+      uLamp.value.y = FLOOR_LAMP_SPREAD / lamps.cell
+    },
+  }
+  mat.userData.floorLamps = slot
+  fillFloorLampSlot(slot)
   return mat as unknown as MeshStandardMaterial
 }
