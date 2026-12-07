@@ -92,8 +92,6 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
   private composeWarmPending = true
   /** the floor's reflections, and the two composites with them added; null where they are off */
   private readonly floorReflection: FloorReflection | null = null
-  /** the scene's colour before the overlays are drawn over it, which is what the floor reflects */
-  private readonly reflectSource: RenderTarget | null = null
   private readonly pipelineReflect: RenderPipeline | null = null
   private readonly pipelineBareReflect: RenderPipeline | null = null
   private readonly maskRegular: MeshBasicNodeMaterial
@@ -180,12 +178,7 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
     // The floor's reflections (floorReflection.ts). Not on the mobile tier: the march reads depth once per pixel
     // of ray length. Settings > Graphics > Floor reflections turns them off, and `?nofloorreflect` for one load.
     if (!renderQuality.singlePass && floorReflectionsPref() && !hasUrlFlag('nofloorreflect')) {
-      this.reflectSource = new RenderTarget(1, 1, {
-        type: HalfFloatType,
-        depthBuffer: false,
-        colorSpace: ColorManagement.workingColorSpace as ColorSpace,
-      })
-      this.floorReflection = createFloorReflection(this.reflectSource.texture, this.sceneRT.depthTexture, camera, scene)
+      this.floorReflection = createFloorReflection(this.sceneRT, camera, scene)
       const reflected = vec4(this.floorReflection.node, 0)
       this.pipelineReflect = new RenderPipeline(renderer, this.detect().add(base).add(reflected))
       this.pipelineBareReflect = new RenderPipeline(renderer, base.add(reflected))
@@ -351,7 +344,7 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
   private syncSize(): void {
     const size = this.renderer.getDrawingBufferSize(new Vector2())
     this.sceneRT.setSize(size.x, size.y)
-    this.reflectSource?.setSize(size.x, size.y)
+    this.floorReflection?.setSize(size.x, size.y)
     this.maskRT.setSize(size.x, size.y)
     this.uTexel.value.set(1 / size.x, 1 / size.y)
   }
@@ -536,7 +529,10 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
       setBundlesActive(false)
       // The floor reflects the scene as it is here, before the overlays. The overlays write no depth, so a
       // reflection read after them showed a flow arrow painted on the belt under it.
-      if (reflect) renderer.copyTextureToTexture(this.sceneRT.texture, this.reflectSource!.texture)
+      if (reflect) {
+        this.floorReflection!.capture(renderer)
+        renderer.setRenderTarget(this.sceneRT)
+      }
       scene.matrixWorldAutoUpdate = false
       scene.background = null
       if (overlays.length > 0) {
@@ -582,7 +578,6 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
     this.maskPool.dispose()
     this.maskMerge?.dispose()
     this.sceneRT.dispose()
-    this.reflectSource?.dispose()
     this.maskRT.dispose()
   }
 }

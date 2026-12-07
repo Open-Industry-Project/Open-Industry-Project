@@ -1,6 +1,7 @@
-import { DataTexture, LinearFilter, Matrix4, RepeatWrapping, Vector2, Vector3 } from 'three'
-import type { Camera, Material, Mesh, Object3D, Scene, Texture } from 'three'
-import type { Node } from 'three/webgpu'
+import { ColorManagement, DataTexture, HalfFloatType, LinearFilter, Matrix4, RenderTarget, RepeatWrapping, Vector2, Vector3 } from 'three'
+import type { Camera, ColorSpace, Material, Mesh, Object3D, Scene, Texture } from 'three'
+import { NodeMaterial, QuadMesh } from 'three/webgpu'
+import type { Node, Renderer } from 'three/webgpu'
 import { abs, float, getViewPosition, normalize, pow, select, smoothstep, texture, uniform, uv, vec2, vec4 } from 'three/tsl'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
 import { FLOOR_FRESNEL_CAP, FLOOR_GLOSS, FLOOR_MACRO, FLOOR_REFLECT_GAIN, FLOOR_UNDER_WALLS, buildingFloors } from '../parts/building'
@@ -13,6 +14,13 @@ const FLOOR_TOLERANCE = 0.03
 const FLOOR_TOLERANCE_PER_METRE = 0.001
 /** reflectance of a dielectric seen straight on */
 const F0 = 0.04
+/**
+ * How far inside the hall's footprint a thing must stand to be reflected. The walls, and the columns and
+ * bracing on them, are nearer the edge than this and are left out. Only the lowest metres of a thing are
+ * mirrored (`maxDistance`), so a wall's reflection ended in a line on the floor. That line moved with the
+ * camera's height and read as a shadow.
+ */
+const WALL_DEPTH = 0.6
 
 /** Whether an object is drawn in this scene: it and everything above it visible, up to the scene itself.
  *  A building built for another scene (a thumbnail) is not. */
@@ -28,8 +36,13 @@ function shownIn(scene: Scene, o: Object3D): boolean {
 export interface FloorReflection {
   /** what the floor reflects, to add over the scene colour; zero off the floor */
   readonly node: Node<'vec3'>
+  /** Take what the floor may reflect from the scene's colour as it is now. Call after the scene is drawn and
+   *  before the editor overlays, so a flow arrow or a gizmo has no reflection. Leaves the render target set
+   *  to its own, for the caller to put back. */
+  capture(renderer: Renderer): void
   /** read the camera, once a frame before the composite */
   update(): void
+  setSize(width: number, height: number): void
   dispose(): void
 }
 
@@ -43,12 +56,17 @@ export interface FloorReflection {
  * moved or resized. A scene with no building reflects nothing. With several, the first one shown reflects.
  * The reflection's strength follows the floor's cloud texture, as the lamps' reflection does
  * (floorNodeMaterial.ts), so worn patches are duller in both.
- * `sceneColor` is what gets reflected and `sceneDepth` what the rays are marched against. The caller hands a
- * colour without the editor overlays, so a flow arrow or a gizmo has no reflection.
+ * What is reflected is a copy of the scene's colour (`capture`) with the hall's walls blacked out, so only what
+ * stands on the floor is mirrored. The rays are marched against the scene's own depth.
  */
-export function createFloorReflection(sceneColor: Texture, sceneDepth: Texture, camera: Camera, scene: Scene): FloorReflection {
-  const color = texture(sceneColor)
-  const depth = texture(sceneDepth)
+export function createFloorReflection(sceneRT: RenderTarget, camera: Camera, scene: Scene): FloorReflection {
+  const source = new RenderTarget(1, 1, {
+    type: HalfFloatType,
+    depthBuffer: false,
+    colorSpace: ColorManagement.workingColorSpace as ColorSpace,
+  })
+  const color = texture(source.texture)
+  const depth = texture(sceneRT.depthTexture!)
   const uProjectionInverse = uniform(camera.projectionMatrixInverse)
   const uCameraWorld = uniform(camera.matrixWorld)
   const uCameraPosition = uniform(new Vector3())
@@ -67,6 +85,15 @@ export function createFloorReflection(sceneColor: Texture, sceneDepth: Texture, 
     float(1),
     float(0),
   )
+
+  // the copy: the scene's colour where the pixel stands inside the walls, black elsewhere (walls, sky)
+  const inner = uFloorHalf.sub(FLOOR_UNDER_WALLS + WALL_DEPTH)
+  const insideWalls = select(abs(local.x).lessThan(inner.x).and(abs(local.z).lessThan(inner.y)), float(1), float(0))
+  const copyMaterial = new NodeMaterial()
+  copyMaterial.fragmentNode = vec4(texture(sceneRT.texture).sample(uv()).xyz.mul(insideWalls), 1)
+  copyMaterial.depthTest = false
+  copyMaterial.depthWrite = false
+  const copy = new QuadMesh(copyMaterial)
 
   // SSRNode reads the surface normal as `.rgb` and the normal at a hit as `.sample(uv).rgb`, and skips a hit
   // whose normal faces along the ray. A ray off the floor always climbs, so "down" at the hit accepts all.
@@ -138,8 +165,15 @@ export function createFloorReflection(sceneColor: Texture, sceneDepth: Texture, 
   }
   return {
     node,
-    update() {
+    capture(renderer) {
       findFloor()
+      renderer.setRenderTarget(source)
+      copy.render(renderer)
+    },
+    setSize(width, height) {
+      source.setSize(width, height)
+    },
+    update() {
       uCameraPosition.value.setFromMatrixPosition(camera.matrixWorld)
       viewInverse.copy(camera.matrixWorld).invert()
       uUpView.value.set(0, 1, 0).transformDirection(viewInverse)
@@ -147,6 +181,8 @@ export function createFloorReflection(sceneColor: Texture, sceneDepth: Texture, 
     dispose() {
       pass.dispose()
       grey.dispose()
+      copyMaterial.dispose()
+      source.dispose()
     },
   }
 }
