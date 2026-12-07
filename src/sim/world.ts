@@ -229,12 +229,10 @@ export class SimWorld implements SimCore<BoxFrame> {
   /** benchRaw (?joltraw, bench-only): skip the contact listener entirely and disable sleeping, so
    *  e2e/threaded-jolt-bench.mjs can measure pure solver scaling. Conveyor carry, ghost-collision
    *  gating and sensors are dead in this mode.
-   *  forceJsListener (?jsconveyor): use the per-contact JS ContactListenerJS even when the forked
-   *  build's native ConveyorContactListener is available - the rollback hatch / A-B lever.
    *  hz: the scene's physics step rate; absent steps at DEFAULT_SIM_HZ; anything else goes through toSimRate.
    *  flowFacts: false skips collecting flow facts (sim/flowFacts.ts): the A/B lever that shows they cost little and
    *  change nothing. */
-  constructor(jolt: JoltModule, scene: SceneJSON, opts: { benchRaw?: boolean; forceJsListener?: boolean; perfParts?: boolean; hz?: number; flowFacts?: boolean; wakeAllParts?: boolean; castAllBeams?: boolean } = {}) {
+  constructor(jolt: JoltModule, scene: SceneJSON, opts: { benchRaw?: boolean; perfParts?: boolean; hz?: number; flowFacts?: boolean; wakeAllParts?: boolean; castAllBeams?: boolean } = {}) {
     this.wakeAllParts = opts.wakeAllParts === true
     this.castAllBeams = opts.castAllBeams === true
     const J = jolt
@@ -296,13 +294,9 @@ export class SimWorld implements SimCore<BoxFrame> {
     if (benchRaw) physicsSettings.mAllowSleeping = false
     this.system.SetPhysicsSettings(physicsSettings)
 
-    // the JS contact listener's temporaries, made here (before the world's own) so the Jolt allocations keep their
-    // order; the facet table owns them from its construction below
-    const surfaceVel = new J.Vec3(0, 0, 0)
-    const angularVel = new J.Vec3(0, 0, 0)
     this.axisY = new J.Vec3(0, 1, 0)
     this.kin = { pos: new J.RVec3(0, 0, 0), quat: new J.Quat(0, 0, 0, 1) }
-    this.facets = new ConveyorFacets(J, this.system, surfaceVel, angularVel, { benchRaw, forceJsListener: opts.forceJsListener === true })
+    this.facets = new ConveyorFacets(J, this.system, { benchRaw })
     this.bodies = new PartBodies(J, this.bodyInterface, this.axisY, this.facets)
     this.seams = new ConveyorSeams(J, this.system)
     this.partGroups = this.bodies.groups

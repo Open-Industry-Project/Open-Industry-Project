@@ -69,29 +69,25 @@ describe('conveyor friction param', () => {
     clearPackages()
   })
 
-  for (const forceJsListener of [false, true]) {
-    const listener = forceJsListener ? 'JS listener' : 'native listener'
+  it('a carton holds on a grippy belt and slides on a low-friction one', () => {
+    registerPackage(beltPkg())
+    world = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [belt('grip', [0, 2, 0], 0.9), belt('slip', [0, 2, 5], 0.2)] })
+    const grip = slide(world, [0, 2, 0], 2)
+    const slip = slide(world, [0, 2, 5], 2)
+    expect(grip()).toBeLessThan(0.02)
+    expect(slip()).toBeGreaterThan(0.5)
+  })
 
-    it(`a carton holds on a grippy belt and slides on a low-friction one (${listener})`, () => {
-      registerPackage(beltPkg())
-      world = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [belt('grip', [0, 2, 0], 0.9), belt('slip', [0, 2, 5], 0.2)] }, { forceJsListener })
-      const grip = slide(world, [0, 2, 0], 2)
-      const slip = slide(world, [0, 2, 5], 2)
-      expect(grip()).toBeLessThan(0.02)
-      expect(slip()).toBeGreaterThan(0.5)
-    })
-
-    it(`each of two butted belts grips as its own param says (${listener})`, () => {
-      registerPackage(beltPkg())
-      const a = belt('a', [0, 2, 0], 0.2)
-      const b = buttedAfter(a, 'b', 0.9)
-      world = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [a, b] }, { forceJsListener })
-      const bodies = (world as unknown as { partGroups: Map<string, { bodies: unknown[] }> }).partGroups
-      expect(bodies.get('b')?.bodies.length ?? 0).toBeGreaterThan(0) // each belt has a deck body of its own
-      const onA = slide(world, a.position, 2)
-      const onB = slide(world, b.position, 2)
-      expect(onB()).toBeLessThan(0.02)
-      expect(onA()).toBeGreaterThan(0.5)
-    })
-  }
+  it('each of two butted belts grips as its own param says', () => {
+    registerPackage(beltPkg())
+    const a = belt('a', [0, 2, 0], 0.2)
+    const b = buttedAfter(a, 'b', 0.9)
+    world = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [a, b] })
+    const bodies = (world as unknown as { partGroups: Map<string, { bodies: unknown[] }> }).partGroups
+    expect(bodies.get('b')?.bodies.length ?? 0).toBeGreaterThan(0) // each belt has a deck body of its own
+    const onA = slide(world, a.position, 2)
+    const onB = slide(world, b.position, 2)
+    expect(onB()).toBeLessThan(0.02)
+    expect(onA()).toBeGreaterThan(0.5)
+  })
 })

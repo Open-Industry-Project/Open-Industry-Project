@@ -64,7 +64,7 @@ export class SimClient {
     variant: 'wasm' | 'wasm-multithread'
     crossOriginIsolated: boolean
     hardwareConcurrency: number
-    conveyorListener: 'native' | 'js' | 'none'
+    conveyorListener: 'native' | 'none'
   } | null = null
   /** cumulative physics step-cost counters for the current run, updated every frame; consumers
    *  window-diff two reads (e2e/threaded-jolt-bench.mjs, StatsOverlay's `phys` line). null until
@@ -116,8 +116,7 @@ export class SimClient {
     if (this.worker) return this.worker
     // ?joltthreads asks for the multithreaded Jolt build and ?joltthreads=0 for the single-thread one, where the
     // worker would otherwise choose by core count (joltThreads.ts); ?joltraw is the bench-only
-    // "raw solver" mode (no contact listener, no sleeping - see SimWorld); ?jsconveyor forces the
-    // per-contact JS listener over the forked build's native one (rollback hatch). The flags ride
+    // "raw solver" mode (no contact listener, no sleeping - see SimWorld). The flags ride
     // the Worker `name` because a worker's own location is the script URL - it can't see the page query.
     const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
     // ?perfparts additionally enables the O(parts) profiling timers (per-part script/rig cost, the beams
@@ -129,7 +128,7 @@ export class SimClient {
     // ?plcengine=walker runs the program on the walker, the typed engine's reference (plc/interpreter.ts), to tell a
     // fault of a device's WebAssembly engine from one of the program
     const walker = params?.get('plcengine') === 'walker' ? '-walker' : ''
-    const name = `jolt${joltThreadsToken(params)}${params?.has('joltraw') ? '-raw' : ''}${params?.has('jsconveyor') ? '-jsconv' : ''}${params?.has('perfparts') ? '-perfparts' : ''}${plcThread}${walker}`
+    const name = `jolt${joltThreadsToken(params)}${params?.has('joltraw') ? '-raw' : ''}${params?.has('perfparts') ? '-perfparts' : ''}${plcThread}${walker}`
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name })
     if (typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated === true) {
       this.beacon = new SharedArrayBuffer(PART_CALL_BEACON_BYTES)

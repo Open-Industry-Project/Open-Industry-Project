@@ -242,8 +242,8 @@ describe('a carton over a seam between two belts', () => {
 describe('handing a box between a running bed and a stopped one', () => {
   const BOXES: Size[] = [{ hx: 0.1, hy: 0.1, hz: 0.1 }, { hx: 0.15, hy: 0.2, hz: 0.15 }, { hx: 0.3, hy: 0.15, hz: 0.2 }]
   /** x of a box set down with its centre at x0, the seam at x = 0, after `seconds` */
-  function xAfter(parts: SdkPart[], size: Size, x0: number, seconds: number, forceJsListener = false): number {
-    const world = new SimWorld(Jolt, scene(parts), { forceJsListener })
+  function xAfter(parts: SdkPart[], size: Size, x0: number, seconds: number): number {
+    const world = new SimWorld(Jolt, scene(parts))
     world.spawnBoxAt(x0, PY + size.hy + 0.002, 0, size.hx, size.hy, size.hz)
     for (let i = 0; i < seconds * 60; i++) world.step()
     const x = world.frame().positions[0]!
@@ -272,16 +272,6 @@ describe('handing a box between a running bed and a stopped one', () => {
         const x = xAfter(butted(make('a', 1), make('b', 0)), size, -1.5, 4)
         expect(x, `half length ${size.hx}`).toBeGreaterThan(0.05) // measured 127 to 249 mm
         expect(x, `half length ${size.hx}`).toBeLessThan(0.35)
-      }
-    })
-
-    it(`${name}: the JavaScript listener puts a box where the native one does`, () => {
-      for (const size of BOXES) {
-        for (const [v0, v1] of [[1, 0], [0.5, 2], [2, 0.5]] as const) {
-          const native = xAfter(butted(make('a', v0), make('b', v1)), size, -1.5, 3)
-          const js = xAfter(butted(make('a', v0), make('b', v1)), size, -1.5, 3, true)
-          expect(Math.abs(js - native), `half length ${size.hx}, ${v0} -> ${v1} m/s`).toBeLessThan(0.001)
-        }
       }
     })
   }

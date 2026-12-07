@@ -8,11 +8,9 @@
 //   single / threads          N boxes riding roller conveyors (the real workload) on the
 //                             native listener. 'threads' = multithread build - viable only
 //                             because the native listener has no JS in the contact path.
-//   single-js                 same scene, ?jsconveyor forces the legacy per-contact JS
-//                             listener → the native-vs-JS A/B on identical code otherwise.
 //   single-raw / threads-raw  ?joltraw: no contact listener, sleeping disabled; boxes rest
 //                             awake on the floor. Pure solver-scaling baseline.
-// Run: node e2e/threaded-jolt-bench.mjs [--modes=single-js,single,threads] [--series=100,200,...]
+// Run: node e2e/threaded-jolt-bench.mjs [--modes=single,threads] [--series=100,200,...]
 /* global process, console, window, localStorage */
 import { startServer } from './_server.mjs'
 import { chromium } from 'playwright'
@@ -23,12 +21,11 @@ const argv = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith
 }))
 const MODE_DEFS = {
   single: { query: '?joltthreads=0', scene: 'conveyor' },
-  'single-js': { query: '?joltthreads=0&jsconveyor', scene: 'conveyor' },
   threads: { query: '?joltthreads', scene: 'conveyor' },
   'single-raw': { query: '?joltthreads=0&joltraw', scene: 'floor' },
   'threads-raw': { query: '?joltthreads&joltraw', scene: 'floor' },
 }
-const MODES = String(argv.modes ?? 'single-js,single,threads').split(',')
+const MODES = String(argv.modes ?? 'single,threads').split(',')
 const SERIES = String(argv.series ?? '100,200,400,600,800,1000,1200,1500').split(',').map(Number)
 const BUDGET_MS = 1000 / 60 // one 60 Hz step
 const SETTLE_MS = 2500
@@ -170,7 +167,7 @@ async function main() {
       const c = ceilingOf(rows)
       console.log(`${mode.padEnd(8)} ceiling ≈ ${c ?? `>${rows[rows.length - 1].n} (never crossed)`} boxes  (hardwareConcurrency ${hw})`)
     }
-    for (const [sm, tm] of [['single-js', 'single'], ['single', 'threads'], ['single-raw', 'threads-raw']]) {
+    for (const [sm, tm] of [['single', 'threads'], ['single-raw', 'threads-raw']]) {
       const s = results[sm], t = results[tm]
       if (!s || !t) continue
       for (const row of s.rows) {

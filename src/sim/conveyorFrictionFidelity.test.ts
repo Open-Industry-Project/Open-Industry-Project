@@ -78,11 +78,6 @@ function shippedPkg(dir: string): PartPackage {
   return pkg
 }
 
-interface Opts {
-  /** the ContactListenerJS fallback instead of the forked build's native listener */
-  js: boolean
-}
-
 /** the world's cargo bodies, in spawn order */
 const cargoBodies = (w: SimWorld): { body: { SetFriction(f: number): void } }[] => (w as unknown as { boxes: { body: { SetFriction(f: number): void } }[] }).boxes
 
@@ -98,9 +93,9 @@ function track(w: SimWorld, seconds: number): number[][] {
 }
 
 /** a carton set down 3 m up a stopped belt tilted `tiltDeg`: how far it slid back over the 2 s after a 1 s settle */
-function slideOnIncline(tiltDeg: number, mu: number, o: Opts, mass = 5): number {
+function slideOnIncline(tiltDeg: number, mu: number, mass = 5): number {
   registerPackage(beltPkg(tiltDeg, 0))
-  const w = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [belt('b', [0, 2, 0], mu)] }, { forceJsListener: o.js })
+  const w = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [belt('b', [0, 2, 0], mu)] })
   try {
     const t = tiltDeg * RAD
     w.spawnBoxAt(3 * Math.cos(t), 2 + 3 * Math.sin(t) + 0.16, 0, 0.2, 0.15, 0.2, 0, mass)
@@ -113,9 +108,9 @@ function slideOnIncline(tiltDeg: number, mu: number, o: Opts, mass = 5): number 
 }
 
 /** a carton sliding down a stopped belt tilted `tiltDeg`: its acceleration along the slope, once sliding */
-function slideAcceleration(tiltDeg: number, mu: number, o: Opts): number {
+function slideAcceleration(tiltDeg: number, mu: number): number {
   registerPackage(beltPkg(tiltDeg, 0))
-  const w = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [belt('b', [0, 2, 0], mu)] }, { forceJsListener: o.js })
+  const w = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [belt('b', [0, 2, 0], mu)] })
   try {
     const t = tiltDeg * RAD
     w.spawnBoxAt(5 * Math.cos(t), 2 + 5 * Math.sin(t) + 0.16, 0, 0.2, 0.15, 0.2, 0)
@@ -142,9 +137,9 @@ function catchUp(xs: number[][], k: number, speed: number): number {
 }
 
 /** a carton resting near the tail of a flat belt that starts at 2 m/s, its friction `cargoFriction`: its catch-up rate */
-function catchUpOnBelt(mu: number, o: Opts, cargoFriction = BOX_FRICTION): number {
+function catchUpOnBelt(mu: number, cargoFriction = BOX_FRICTION): number {
   registerPackage(beltPkg(0, 2))
-  const w = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [belt('b', [0, 2, 0], mu)] }, { forceJsListener: o.js })
+  const w = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [belt('b', [0, 2, 0], mu)] })
   try {
     w.spawnBoxAt(0.5, 2.2, 0, 0.2, 0.15, 0.2, 0)
     cargoBodies(w)[0]!.body.SetFriction(cargoFriction)
@@ -163,56 +158,51 @@ const near = (measured: number, expected: number, rel: number, what: string): vo
 describe('conveyor friction fidelity', () => {
   afterEach(() => clearPackages())
 
-  for (const js of [false, true]) {
-    const o: Opts = { js }
-    const listener = js ? 'JS listener' : 'native listener'
-
-    it(`a carton breaks away within 1 degree of atan(mu), at any mass (${listener})`, () => {
-      for (const mu of [0.2, 0.4, 0.59, 0.9]) {
-        const critical = Math.atan(mu) / RAD
-        for (const mass of [1, 5, 50]) {
-          expect(slideOnIncline(critical - 1, mu, o, mass), `mu ${mu}, ${mass} kg, 1 deg below`).toBeLessThan(0.02)
-          expect(slideOnIncline(critical + 1, mu, o, mass), `mu ${mu}, ${mass} kg, 1 deg above`).toBeGreaterThan(0.5)
-        }
+  it('a carton breaks away within 1 degree of atan(mu), at any mass', () => {
+    for (const mu of [0.2, 0.4, 0.59, 0.9]) {
+      const critical = Math.atan(mu) / RAD
+      for (const mass of [1, 5, 50]) {
+        expect(slideOnIncline(critical - 1, mu, mass), `mu ${mu}, ${mass} kg, 1 deg below`).toBeLessThan(0.02)
+        expect(slideOnIncline(critical + 1, mu, mass), `mu ${mu}, ${mass} kg, 1 deg above`).toBeGreaterThan(0.5)
       }
-    })
+    }
+  })
 
-    it(`a sliding carton accelerates at g (sin t - mu cos t) (${listener})`, () => {
-      for (const [mu, deg] of [[0.2, 35], [0.4, 35], [0.59, 45], [0.9, 55]] as const) {
-        const t = deg * RAD
-        near(slideAcceleration(deg, mu, o), G * (Math.sin(t) - mu * Math.cos(t)), 0.01, `mu ${mu} at ${deg} deg`)
-      }
-    })
+  it('a sliding carton accelerates at g (sin t - mu cos t)', () => {
+    for (const [mu, deg] of [[0.2, 35], [0.4, 35], [0.59, 45], [0.9, 55]] as const) {
+      const t = deg * RAD
+      near(slideAcceleration(deg, mu), G * (Math.sin(t) - mu * Math.cos(t)), 0.01, `mu ${mu} at ${deg} deg`)
+    }
+  })
 
-    it(`a carton on a belt that starts catches up at mu g (${listener})`, () => {
-      for (const mu of [0.2, 0.4, 0.59, 0.9]) near(catchUpOnBelt(mu, o), mu * G, 0.01, `mu ${mu}`)
-    })
+  it('a carton on a belt that starts catches up at mu g', () => {
+    for (const mu of [0.2, 0.4, 0.59, 0.9]) near(catchUpOnBelt(mu), mu * G, 0.01, `mu ${mu}`)
+  })
 
-    it(`other cargo grips at mu sqrt(f / carton), Jolt's pair rule (${listener})`, () => {
-      for (const f of [0.25, 1]) near(catchUpOnBelt(0.59, o, f), 0.59 * Math.sqrt(f / BOX_FRICTION) * G, 0.01, `cargo friction ${f}`)
-    })
+  it("other cargo grips at mu sqrt(f / carton), Jolt's pair rule", () => {
+    for (const f of [0.25, 1]) near(catchUpOnBelt(0.59, f), 0.59 * Math.sqrt(f / BOX_FRICTION) * G, 0.01, `cargo friction ${f}`)
+  })
 
-    it(`each of two butted belts grips at its own mu (${listener})`, () => {
-      registerPackage(beltPkg(0, 2))
-      const a = belt('a', [0, 2, 0], 0.2)
-      const head = conveyorEndsOf(a).find((e) => e.outX > 0)!
-      const tail = conveyorEndsOf(belt('b', [0, 0, 0], 0.9)).find((e) => e.outX < 0)!
-      const b = belt('b', [head.x - tail.x, head.y - tail.y, head.z - tail.z], 0.9)
-      const w = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [a, b] }, { forceJsListener: js })
-      try {
-        const groups = (w as unknown as { partGroups: Map<string, { bodies: unknown[] }> }).partGroups
-        expect(groups.get('b')?.bodies.length ?? 0, 'b has a deck body of its own').toBeGreaterThan(0)
-        w.spawnBoxAt(0.5, 2.2, 0, 0.2, 0.15, 0.2, 0)
-        w.spawnBoxAt(b.position[0] + 0.5, 2.2, 0, 0.2, 0.15, 0.2, 0)
-        track(w, SETTLE)
-        const xs = track(w, 1.5)
-        near(catchUp(xs, 0, 2), 0.2 * G, 0.01, 'on the 0.2 member')
-        near(catchUp(xs, 1, 2), 0.9 * G, 0.01, 'on the 0.9 member')
-      } finally {
-        w.dispose()
-      }
-    })
-  }
+  it('each of two butted belts grips at its own mu', () => {
+    registerPackage(beltPkg(0, 2))
+    const a = belt('a', [0, 2, 0], 0.2)
+    const head = conveyorEndsOf(a).find((e) => e.outX > 0)!
+    const tail = conveyorEndsOf(belt('b', [0, 0, 0], 0.9)).find((e) => e.outX < 0)!
+    const b = belt('b', [head.x - tail.x, head.y - tail.y, head.z - tail.z], 0.9)
+    const w = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [a, b] })
+    try {
+      const groups = (w as unknown as { partGroups: Map<string, { bodies: unknown[] }> }).partGroups
+      expect(groups.get('b')?.bodies.length ?? 0, 'b has a deck body of its own').toBeGreaterThan(0)
+      w.spawnBoxAt(0.5, 2.2, 0, 0.2, 0.15, 0.2, 0)
+      w.spawnBoxAt(b.position[0] + 0.5, 2.2, 0, 0.2, 0.15, 0.2, 0)
+      track(w, SETTLE)
+      const xs = track(w, 1.5)
+      near(catchUp(xs, 0, 2), 0.2 * G, 0.01, 'on the 0.2 member')
+      near(catchUp(xs, 1, 2), 0.9 * G, 0.01, 'on the 0.9 member')
+    } finally {
+      w.dispose()
+    }
+  })
 
   // the shipped parts' own decks: the belt's drawn path bed and the roller's rig deck link
   for (const [dir, mu] of [['belt-conveyor', 0.3], ['roller-conveyor', 0.3], ['belt-conveyor', 0.8]] as const) {

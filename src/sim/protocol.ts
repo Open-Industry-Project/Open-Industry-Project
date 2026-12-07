@@ -163,9 +163,8 @@ export type WorkerToMain =
       joltVariant: 'wasm' | 'wasm-multithread'
       crossOriginIsolated: boolean
       hardwareConcurrency: number
-      /** which contact-listener path worlds will use: 'native' (forked build's C++ ConveyorContactListener),
-       *  'js' (per-contact ContactListenerJS - ?jsconveyor), 'none' (?joltraw bench mode) */
-      conveyorListener: 'native' | 'js' | 'none'
+      /** the contact listener worlds will use: 'native' (the fork's ConveyorContactListener) or 'none' (?joltraw bench mode) */
+      conveyorListener: 'native' | 'none'
     }
   | {
       type: 'frame'

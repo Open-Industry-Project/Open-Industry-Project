@@ -229,10 +229,10 @@ upstream clone.
   `package/LICENSE`, and is also tracked at `vendor/jolt-physics/LICENSE`.
 - **What diverges:** the build exposes a native `ConveyorContactListener` to
   JavaScript, so a conveyor's surface velocity is applied in the physics step rather
-  than from JS. The engine keeps a JS implementation of the same behaviour and picks
-  between them at runtime (`src/sim/worker.ts`, `src/sim/world.ts`). The live one is
-  reported as `conveyorListener: 'native' | 'js' | 'none'`, and `?jsconveyor` forces
-  the JS path. So the fork is detectable, and the app runs without it.
+  than from JS. The engine uses that listener, the fork's body snapshot and its conveyor
+  seams (`src/sim/conveyorFacets.ts`, `src/sim/cargoRegistry.ts`,
+  `src/sim/conveyorSeams.ts`), so the app needs this build and does not run on the
+  upstream one.
 - **What the nine commits touch**, against that upstream commit (1536 insertions in
   8 files):
   `JoltJS.h` (+618, the listener, `ConveyorSeams`, which removes the edge between two conveyor bodies as Jolt does

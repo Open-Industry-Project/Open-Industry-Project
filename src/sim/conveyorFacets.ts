@@ -1,11 +1,10 @@
-// The conveyor surface-velocity table SimWorld's contact listeners read: every conveyor body's entries by body key,
-// their body-local facet axes, and - on the forked build - the native listener's facet table that mirrors them.
-// SimWorld registers a conveyor body here as it builds it, releases it with its part, and calls sync() once per step
-// after the behaviors drove the entries and before the solver reads them. The gates and the listeners themselves
-// live in conveyorContacts.ts.
+// The conveyor surface-velocity table the contact listener reads: every conveyor body's entries by body key, and the
+// native listener's facet table that mirrors them. SimWorld registers a conveyor body here as it builds it, releases
+// it with its part, and syncs the table once per step after the behaviors drove the entries and before the solver
+// reads them. The gates' constants and the table's layout live in conveyorContacts.ts.
 import type Jolt from 'jolt-physics'
 import type { ConveyorEntry } from '../core/geometry/collisionShapes'
-import { allocFacets, CONVEYOR_TAG, createConveyorContactListener, FACET_CAPACITY, FACET_STRIDE, FLANK_PROTECT_COS, freeFacets, pressureCenterOn, FRICTION_COUPLING, GHOST_MIN_SEPARATION, GHOST_RAM_DEPTH, GHOST_RAM_UP_DOT, GHOST_SPEC_UP_DOT, SEAM_EDGE_DEPTH, SEAM_EDGE_FLAT_COS, seamEdgeNormalCos, SURFACE_GATE_COS, syncFacet, syncFacetBlock, writeFacetAxes } from './conveyorContacts'
+import { allocFacets, CONVEYOR_TAG, FACET_CAPACITY, FACET_STRIDE, FLANK_PROTECT_COS, freeFacets, pressureCenterOn, FRICTION_COUPLING, GHOST_MIN_SEPARATION, GHOST_RAM_DEPTH, GHOST_RAM_UP_DOT, GHOST_SPEC_UP_DOT, SEAM_EDGE_DEPTH, SEAM_EDGE_FLAT_COS, seamEdgeNormalCos, SURFACE_GATE_COS, syncFacet, syncFacetBlock, writeFacetAxes } from './conveyorContacts'
 import type { FacetAxes } from './conveyorContacts'
 import type { JoltModule } from './worldTypes'
 
@@ -22,14 +21,7 @@ export class ConveyorFacets {
   // one-element array; a compound conveyor body maps to one entry per sub-shape,
   // indexed by the sub-shape's 1-based user data.
   private readonly conveyors = new Map<number, ConveyorEntry[]>()
-  // body id -> body-local facet axes per entry, parallel to `conveyors` (null = the facet declares
-  // none, and is then neither surface-gated nor flank-protected). Static, so written once at
-  // registration rather than re-synced per step; see SURFACE_GATE_COS / FLANK_PROTECT_COS.
-  private readonly conveyorAxes = new Map<number, (FacetAxes | null)[]>()
-  private readonly listener: Jolt.ContactListenerJS
-  /** the dynamic bodies (by pointer) the JS listener saw a running entry drive this step; see keepConveyedAwake */
-  private readonly conveyed = new Set<number>()
-  /** the Jolt build's native conveyor listener (null = ?jsconveyor / ?joltraw) */
+  /** the Jolt build's conveyor listener (null = ?joltraw) */
   private readonly nativeConveyor: Jolt.ConveyorContactListener | null
   /** Float64 view over the native listener's facet table (see FACET_* constants) */
   private facetTable: Float64Array | null = null
@@ -38,28 +30,18 @@ export class ConveyorFacets {
   /** bodyKey → allocated facet block, for freeing when the conveyor body is destroyed */
   private readonly facetBlocks = new Map<number, { base: number; count: number }>()
 
-  /**
-   * Installs the contact listener on `system`. `surfaceVel` / `angularVel` are the JS listener's reusable Jolt
-   * temporaries, made by the caller at a fixed point in its construction (so the world's Jolt allocations keep
-   * their order); this table owns them from here and destroys them in dispose().
-   * benchRaw: no listener at all; forceJsListener: the JS listener even where the native one exists.
-   */
+  /** Installs the contact listener on `system`. benchRaw: no listener at all. */
   constructor(
     private readonly J: JoltModule,
     private readonly system: Jolt.PhysicsSystem,
-    private readonly surfaceVel: Jolt.Vec3,
-    private readonly angularVel: Jolt.Vec3,
-    opts: { benchRaw: boolean; forceJsListener: boolean },
+    opts: { benchRaw: boolean },
   ) {
-    this.listener = createConveyorContactListener(J, this.conveyors, this.conveyorAxes, surfaceVel, angularVel, this.conveyed)
-    // Prefer the forked build's native conveyor listener: the JS listener's per-contact WASM→JS
-    // crossings dominate step cost at industrial contact counts (~12 ms/step @1000 boxes) and are
-    // fundamentally incompatible with the multithreaded build (contact callbacks fire on pthread
-    // job threads, whose isolated JS realms don't hold the JS listener object). The native class
-    // runs the identical ghost-gate + surface-velocity math in C++, fed by a facet table that JS
-    // re-syncs each step (see sync). Contract details: JoltJS.h in the fork.
+    // The listener is the fork's C++ class: a contact callback in JS costs a WASM to JS crossing per contact
+    // (measured ~12 ms a step at 1000 boxes) and cannot run on the threaded build, whose job threads are JS realms
+    // of their own. It runs the ghost gates and the surface-velocity math, fed by a facet table that sync writes
+    // each step. The contract is JoltJS.h in the fork.
     const NativeListener = (J as unknown as { ConveyorContactListener: new (cap: number, a: number, b: number, c: number, d: number) => Jolt.ConveyorContactListener }).ConveyorContactListener
-    this.nativeConveyor = !opts.benchRaw && !opts.forceJsListener
+    this.nativeConveyor = !opts.benchRaw
       ? new NativeListener(FACET_CAPACITY, GHOST_MIN_SEPARATION, GHOST_SPEC_UP_DOT, GHOST_RAM_DEPTH, GHOST_RAM_UP_DOT)
       : null
     if (this.nativeConveyor) {
@@ -77,14 +59,11 @@ export class ConveyorFacets {
       this.facetTable = new Float64Array(heap.buffer, this.nativeConveyor.GetFacetTablePtr(), FACET_CAPACITY * FACET_STRIDE)
       this.facetFree = [{ base: 0, count: FACET_CAPACITY }]
       system.SetContactListener(this.nativeConveyor)
-    } else if (!opts.benchRaw) {
-      system.SetContactListener(this.listener)
     }
   }
 
   /**
-   * Register a conveyor body's surface-velocity entries with both listener paths: the JS map
-   * (ContactListenerJS fallback + the per-step sync source) and, in native-listener mode, a facet
+   * Register a conveyor body's surface-velocity entries: the map the per-step sync reads, and a facet
    * block advertised through the body's user data (tag bit 31, base slot bits 12..30, count bits
    * 0..11 - the contract in the fork's JoltJS.h). An empty entry list still gets the tag: the body
    * participates in ghost gating only (a conveying rig's frame rail). `key` is the body's bodyKey.
@@ -92,7 +71,6 @@ export class ConveyorFacets {
   register(body: Jolt.Body, key: number, entries: ConveyorEntry[], axes?: readonly (FacetAxes | null)[]): void {
     this.rev++
     this.conveyors.set(key, entries)
-    if (axes) this.conveyorAxes.set(key, [...axes])
     if (!this.nativeConveyor) return
     let base = 0
     let count = entries.length
@@ -118,7 +96,6 @@ export class ConveyorFacets {
   release(key: number): void {
     this.rev++
     this.conveyors.delete(key)
-    this.conveyorAxes.delete(key)
     const block = this.facetBlocks.get(key)
     if (block) {
       freeFacets(this.facetFree, block.base, block.count)
@@ -129,8 +106,7 @@ export class ConveyorFacets {
   /**
    * Push every conveyor's current entry values into the native facet table, once per step after
    * behaviors ran (SDK belts recompute their `tan` facets' vx/vy/vz each tick; PLC speed changes
-   * mutate entries live). O(total facets) double writes (hundreds), vs the tens of thousands of
-   * per-contact JS crossings this replaces. Must complete before Jolt's Step, which reads the
+   * mutate entries live). O(total facets) double writes (hundreds). Must complete before Jolt's Step, which reads the
    * table (on job threads in the multithreaded build).
    */
   sync(): void {
@@ -195,27 +171,14 @@ export class ConveyorFacets {
    * callback may not change a body.
    */
   keepConveyedAwake(): void {
-    if (this.nativeConveyor) {
-      this.nativeConveyor.KeepConveyedAwake?.(this.system)
-      return
-    }
-    if (this.conveyed.size === 0) return
-    for (const ptr of this.conveyed) {
-      const body = this.J.wrapPointer(ptr, this.J.Body)
-      if (body.IsActive()) body.ResetSleepTimer()
-    }
-    this.conveyed.clear()
+    this.nativeConveyor?.KeepConveyedAwake?.(this.system)
   }
 
-  /** destroy the listeners and the temporaries; after the world's JoltInterface is gone */
+  /** destroy the listener; after the world's JoltInterface is gone */
   dispose(): void {
-    const J = this.J
-    J.destroy(this.listener)
     if (this.nativeConveyor) {
-      J.destroy(this.nativeConveyor)
+      this.J.destroy(this.nativeConveyor)
       this.facetTable = null
     }
-    J.destroy(this.surfaceVel)
-    J.destroy(this.angularVel)
   }
 }
