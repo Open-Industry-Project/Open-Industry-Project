@@ -18,8 +18,8 @@ import { COALESCE_MS } from './storeHistory'
 import type { UndoHistory } from './storeHistory'
 import type { RoomSinks } from './storeRoom'
 
-// The library as a pre-project browser stored it. Read only: restoreUserPackages and the project migration
-// (projectFile.readLegacyUserPackages); persistUserPackages drops it once the project doc holds the library.
+// The library as a pre-project browser stored it. Nothing reads it; persistUserPackages drops it once the project
+// doc holds the library, since it can hold megabytes of the origin's localStorage.
 export const USERPKG_KEY = 'oip-web/user-packages'
 
 /**
@@ -91,9 +91,8 @@ export function keepProjectVersion(store: EditorStore, packageId: string): boole
 /**
  * Save a library change (solo only; in a room the shared doc owns packages). The library lives in the project doc,
  * so this is a project write. It does not also copy the library to {@link USERPKG_KEY}:
- * localStorage holds a few MB per origin, embedded models would take as much of it as the library itself, and the
- * reader ({@link restoreUserPackages}) only runs when there is no project doc. The copy a pre-project browser
- * left is dropped once the project doc holds the library.
+ * localStorage holds a few MB per origin, and embedded models would take as much of it as the library itself.
+ * The copy a pre-project browser left is dropped once the project doc holds the library.
  */
 export function persistUserPackages(store: EditorStore): void {
   if (store.collab) return
@@ -101,35 +100,8 @@ export function persistUserPackages(store: EditorStore): void {
   try {
     if (hasStoredProject()) localStorage.removeItem(USERPKG_KEY)
   } catch {
-    // no storage, or it refused: the legacy copy stays where it was, unread while the project doc exists
+    // no storage, or it refused: the legacy copy stays where it was, unread
   }
-}
-
-/**
- * Restore a pre-project browser's authored parts ({@link USERPKG_KEY}) at startup: validate each, register it (so
- * render + the Inspector resolve it and any placed instance picks up its latest version, overriding the
- * possibly-stale copy a loaded scene embedded), and surface it in the catalog so it stays placeable. Solo only. The
- * project-doc boot path uses {@link EditorStore.adoptProjectLibrary} instead, seeding from the loaded
- * project's shared library; this remains for the boot with no project doc, and nothing writes the key.
- */
-export function restoreUserPackages(store: EditorStore): void {
-  if (store.collab) return
-  if (typeof localStorage === 'undefined') return
-  let raw: string | null
-  try {
-    raw = localStorage.getItem(USERPKG_KEY)
-  } catch {
-    return
-  }
-  if (!raw) return
-  let arr: unknown
-  try {
-    arr = JSON.parse(raw)
-  } catch {
-    return // corrupt store: ignore rather than throw at boot
-  }
-  if (!Array.isArray(arr)) return
-  store.adoptProjectLibrary(arr.map((p: unknown) => upgradeStoredPackage(p).pkg).filter((p): p is PartPackage => validatePartPackage(p).length === 0))
 }
 
 // ---- the library operations behind EditorStore's methods of the same names ----------------------------------
@@ -370,8 +342,7 @@ export function updateFromApp(store: EditorStore, areas: LibraryAreas, packageId
 
 /**
  * Register an authored-part library (a project's shared `packages`) into the registry + catalog, merging by
- * id over the current userPackages (the in-memory equivalent of {@link restoreUserPackages}, used by the
- * project-doc boot path). Solo only - a room's packages arrive over the doc.
+ * id over the current userPackages (used by the project-doc boot path). Solo only - a room's packages arrive over the doc.
  */
 export function adoptProjectLibrary(store: EditorStore, pkgs: readonly PartPackage[]): void {
   if (store.collab) return

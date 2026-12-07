@@ -173,40 +173,11 @@ describe('project validation', () => {
     expect(expectErrors(validateProject({ version: 99, scene: { version: SCENE_VERSION, parts: [] }, name: 'x' }))[0]).toContain('saved by a newer version of the app (project format 99')
   })
 
-  it('accepts a v1 doc, marking it migrated and copying referenced library packages onto each scene (no built-ins declared)', () => {
-    const pkg = samplePackage()
-    const res = expectOk(
-      validateProject({
-        version: 1,
-        name: 'Old',
-        activeScene: 0,
-        packages: [pkg, samplePackage('acme.unplaced')],
-        scenes: [
-          {
-            id: 's1',
-            name: 'S1',
-            scene: {
-              version: SCENE_VERSION,
-              parts: [{ id: 'cp_1', type: 'part', packageId: pkg.id, position: [0, 0, 0], rotationY: 0 }],
-            },
-          },
-          { id: 's2', name: 'S2', scene: { version: SCENE_VERSION, parts: [] } },
-        ],
-      }),
-    )
-    expect(res.migratedFromV1).toBe(true)
-    // the scene that references the package embeds it (a host that declared no built-ins keeps copies, see
-    // keepDefinitionsOnce). The empty scene, split off as its own project, embeds nothing
-    expect(res.project.scene.packages?.map((p) => p.id)).toEqual([pkg.id])
-    expect(res.splitOff).toHaveLength(1)
-    expect(res.splitOff![0]!.name).toBe('Old - S2')
-    expect(res.splitOff![0]!.scene.packages).toBeUndefined()
-    // the (un-splittable) v1 library passes through to every project. The editor boot filters bundled ids from it
-    expect(res.project.packages?.map((p) => p.id).sort()).toEqual(['acme.unplaced', 'acme.widget'])
-    expect(res.splitOff![0]!.packages).toBeUndefined() // S2 places no library part, so it carries none
+  it('refuses a v1 doc', () => {
+    expect(expectErrors(validateProject({ version: 1, name: 'Old', activeScene: 0, scenes: [{ id: 's1', name: 'S1', scene: { version: SCENE_VERSION, parts: [] } }] }))).toContain(`version must be ${PROJECT_VERSION}`)
   })
 
-  it("a v2 doc keeps the scene's own packages and does not mark migration", () => {
+  it("a v2 doc keeps the scene's own packages", () => {
     const res = expectOk(
       validateProject({
         version: 2,
@@ -225,7 +196,6 @@ describe('project validation', () => {
         ],
       }),
     )
-    expect(res.migratedFromV1).toBeUndefined()
     expect(res.splitOff).toBeUndefined()
     expect(res.project.version).toBe(PROJECT_VERSION)
     expect(res.project.name).toBe('New')
@@ -589,12 +559,6 @@ describe('every part the project uses is its own copy (format 5, docs/part-sourc
     const theirs: PartPackage = { ...builtIn, name: 'Their thing', origin: { app: partFingerprint(builtIn) } }
     const p = sceneToProject({ version: SCENE_VERSION, parts: [placed('p1', builtIn.id)] as SceneJSON['parts'], packages: [theirs] })
     expect(p.packages?.map((x) => x.name)).toEqual(['Their thing'])
-  })
-
-  it('reads a v1 document: the copies v1 migration puts on a scene go again, the library keeps the part', () => {
-    const p = expectValid(validateProject({ version: 1, name: 'Old', activeScene: 0, packages: [custom], scenes: [{ id: 's1', name: 'S1', scene: { version: SCENE_VERSION, parts: [placed('p2', custom.id)] } }] }))
-    expect(p.scene.packages).toBeUndefined()
-    expect(p.packages?.map((x) => x.id)).toEqual([custom.id])
   })
 
   it('reads past an older document\'s saved assemblies (retired), even a broken one, and says so', () => {

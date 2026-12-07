@@ -46,7 +46,7 @@ import {
 } from './storePrefs'
 import type { ExternalPlcSettings, PlcLinkSettings, UaServerSettings } from './storePrefs'
 import { addPlc, plcSetupOf, removePlc, renamePlc, setPlcLink, setRunsOn } from './storePlcs'
-import { restoreUserPackages as restoreUserPackagesFromStorage, syncUserCatalog } from './storePackages'
+import { syncUserCatalog } from './storePackages'
 import * as library from './storePackages'
 import type { LibraryAreas } from './storePackages'
 import { openingSpecsToRows, removeFromWall, rowsToOpeningSpecs } from '../../core/guards/guardOpeningEdit'
@@ -1203,18 +1203,6 @@ export class EditorStore {
     if (!this.collab) return
     this.room.feed(() => ({ label, time: Date.now(), kind: 'package' }))
     this.room.sendPackage(pkg)
-  }
-
-  /**
-   * Restore in-app authored parts from localStorage at startup: validate each, register it (so render + the
-   * Inspector resolve it and any placed instance picks up its latest version, overriding the possibly-stale
-   * copy a loaded scene embedded), and surface it in the catalog so it stays placeable. Solo only. The
-   * project-doc boot path uses {@link adoptProjectLibrary} instead, seeding from the loaded project's shared
-   * library; this remains for the legacy/no-project fallback. (Body lives in storePackages.ts, with the
-   * rest of the user-package persistence - syncUserCatalog / persistUserPackages.)
-   */
-  restoreUserPackages(): void {
-    restoreUserPackagesFromStorage(this)
   }
 
   /** Register a project's library as the registry and catalog's parts, replacing the last (storePackages.ts). */

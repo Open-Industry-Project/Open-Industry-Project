@@ -2,7 +2,7 @@
 // the authored part library into one document (a ProjectJSON - see src/core/project/project.ts). It is the open
 // document's row in the library (libraryDb.ts), or localStorage `oip-web/project` in a browser without IndexedDB
 // (docs/projects.md "The browser working copy"). The legacy single-scene keys ('oip-web/autosave',
-// 'oip-web/st-program', 'oip-web/user-packages') are still written by the store/StEditor as a transitional fallback,
+// 'oip-web/st-program') are still written by the store/StEditor as a transitional fallback,
 // and a browser that only has those is migrated into a project the first time it boots. Pure of any React/DOM-ref
 // state, mirroring sceneFile.ts.
 
@@ -28,15 +28,12 @@ import { sceneSettings } from '../../core/scene/scenePlcs'
 import { DEFAULT_SIM_HZ, SCENE_VERSION } from '../../core/types'
 import type { SceneJSON, SimRate } from '../../core/types'
 import type { PartPackage } from '../../core/parts/partPackage'
-import { validatePartPackage } from '../../core/parts/partValidate'
-import { upgradeStoredPackage } from '../../core/parts/partUpgrade'
 import type { Controller } from '../../core/controller'
 import { storedDialect } from '../../core/dialect'
 // the committed first-party catalog (via bundledExamples' re-export - bundledPackageData must keep
 // exactly one direct importer, the HMR accept boundary; see bundledExamples.ts)
 import { isZipData, oipBytesToProject, projectToOipBytes } from '../../core/project/projectArchive'
 import { bakePart } from '../parts/bakePart'
-import { bundledPartById } from '../parts/bundledExamples'
 import type { ProjectModule } from '../../core/project/projectModule'
 import { noticeLeftOutOfExport } from './sceneFile'
 // the legacy single-key program buffer, read only by the one-time migration below
@@ -51,7 +48,6 @@ export const PROJECT_KEY = 'oip-web/project'
 // into the unified project doc. Inlined rather than imported from store.ts to avoid an import cycle
 // (store.ts imports this module's assemble/save for its own persistProject()).
 const LEGACY_SCENE_KEY = 'oip-web/autosave'
-const LEGACY_USERPKG_KEY = 'oip-web/user-packages'
 
 const DEFAULT_PROJECT_NAME = 'Untitled Project'
 
@@ -165,31 +161,6 @@ function readLegacyScene(): SceneJSON | null {
   } catch {
     return null
   }
-}
-
-/** Read + validate the legacy in-app authored parts (the pre-project user-packages catalog). */
-function readLegacyUserPackages(): PartPackage[] {
-  const raw = safeGet(LEGACY_USERPKG_KEY)
-  if (!raw) return []
-  try {
-    const arr: unknown = JSON.parse(raw)
-    if (!Array.isArray(arr)) return []
-    return arr.map((p: unknown) => upgradeStoredPackage(p).pkg).filter((p): p is PartPackage => validatePartPackage(p).length === 0)
-  } catch {
-    return []
-  }
-}
-
-/**
- * A library that predates the v2 authored/placed split can't tell an authored fork of a bundled
- * part from a mere placement snapshot of one - and adopting a snapshot as authoritative freezes
- * that part forever (the placed-part-freeze bug). Drop every first-party (bundled) id: the
- * committed catalog re-registers those fresh at App mount, and each scene keeps its own snapshot
- * copy for self-containment. The one-time cost: a genuine pre-v2 in-app fork of a bundled part
- * reverts to the pristine bundle. Genuinely authored ids (not in the catalog) pass through.
- */
-function dropBundledIds(library: readonly PartPackage[]): PartPackage[] {
-  return library.filter((p) => bundledPartById(p.id) === undefined)
 }
 
 // ── where the working copy is ────────────────────────────────────────────────────────────────────────────
@@ -486,7 +457,7 @@ function nameOf(data: unknown): string | null {
 
 /**
  * Load the persisted project for the solo boot path. Prefers the working copy ({@link openWorkingCopy} has read it);
- * when there is none, migrates from the legacy single-scene keys (autosave scene + ST program + user-packages) so a
+ * when there is none, migrates from the legacy single-scene keys (autosave scene + ST program) so a
  * returning user's work upgrades in place. Returns null only when nothing usable is persisted (a first-ever visit, or a
  * refused doc with no legacy scene behind it) - the caller then falls back to a default scene.
  *
@@ -522,29 +493,18 @@ export function loadStoredProject(): LoadedProject | null {
     if (parsed) {
       const result = validateProject(data)
       if (result.ok) {
-        const project = result.project
-        if (result.migratedFromV1) {
-          // v1 library = authored ∪ placement snapshots; keep only what's provably not first-party
-          for (const p of [project, ...(result.splitOff ?? [])]) {
-            const authored = dropBundledIds(p.packages ?? [])
-            if (authored.length > 0) p.packages = authored
-            else delete p.packages
-          }
-        }
-        return split(project, result.splitOff)
+        return split(result.project, result.splitOff)
       }
       unopened = { raw, name: nameOf(data), errors: result.errors }
     }
   }
-  // 2. migrate from the legacy single-scene keys. The legacy user-packages key was polluted the
-  // same way a v1 library was (older builds seeded placement snapshots back into userPackages, and
-  // any authoring action re-persisted them here), so it gets the same bundled-id filter.
+  // 2. migrate from the legacy single-scene keys.
   // Only this document's: every tab and window writes these keys, so another one's would open here under this id.
   const legacyScene = legacyKeyIsMine('scene') ? readLegacyScene() : null
   if (!legacyScene) return null // nothing persisted: first-ever visit
   const program = legacyKeyIsMine('program')
   return split(
-    assembleProject(legacyScene, program ? readStProgram() : '', dropBundledIds(readLegacyUserPackages()), undefined, program ? readStScanMs() : undefined),
+    assembleProject(legacyScene, program ? readStProgram() : '', [], undefined, program ? readStScanMs() : undefined),
   )
 }
 
@@ -918,16 +878,6 @@ export function discardUnopenedProject(store: EditorStore): void {
   store.persistProject()
 }
 
-/** A v1 library mixes authored parts with placement snapshots: keep only what is provably not first-party. */
-export function dropV1Snapshots(result: { project: ProjectJSON; splitOff?: ProjectJSON[]; migratedFromV1?: true }): void {
-  if (!result.migratedFromV1) return
-  for (const p of [result.project, ...(result.splitOff ?? [])]) {
-    const authored = dropBundledIds(p.packages ?? [])
-    if (authored.length > 0) p.packages = authored
-    else delete p.packages
-  }
-}
-
 /**
  * Adopt a freshly validated imported project as the stored project and reboot into it. Shared by the
  * web `.oip` import and the desktop folder open (desktopProjectBridge). Adoption is a write of the working copy +
@@ -936,11 +886,9 @@ export function dropV1Snapshots(result: { project: ProjectJSON; splitOff?: Proje
  * placed parts, replace userPackages, refresh the catalog, and reload the scene/sim - and any missed
  * step leaves the previous project's parts shadowing the imported one's snapshots (the
  * placed-part-freeze family). The reload reuses the one tested boot path (loadStoredProject) instead.
- * A v1 document's library gets the same bundled-id filter that path applies (see dropBundledIds).
- * Without it, saving the migrated doc as v2 would freeze placed parts for imports.
  */
 export async function adoptImportedProject(
-  result: { project: ProjectJSON; splitOff?: ProjectJSON[]; migratedFromV1?: true },
+  result: { project: ProjectJSON; splitOff?: ProjectJSON[] },
   /**
    * `docId`: the library document the project is, when it is already known - a desktop project folder,
    * whose document the shell remembers by path, or one given an id before the reload so its folder can be
@@ -950,7 +898,6 @@ export async function adoptImportedProject(
   opts?: { docId?: string },
 ): Promise<SaveResult> {
   const project = result.project
-  dropV1Snapshots(result)
   // an older multi-scene document's other scenes ride across the reload, and the next boot files them
   if (result.splitOff && result.splitOff.length > 0) {
     const parked = parkSplitOff(result.splitOff)
@@ -999,7 +946,7 @@ function isFolderManifest(data: unknown): boolean {
   return sceneByPath || testByPath
 }
 
-function parseProjectText(text: string): { ok: true; project: ProjectJSON; splitOff?: ProjectJSON[]; migratedFromV1?: true } | { ok: false; message: string } {
+function parseProjectText(text: string): { ok: true; project: ProjectJSON; splitOff?: ProjectJSON[] } | { ok: false; message: string } {
   let data: unknown
   try {
     data = JSON.parse(text)

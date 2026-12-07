@@ -166,7 +166,7 @@ describe('hidden params (ParamSchema.hidden - stored, never an Inspector field)'
 
   it('survives a scene round-trip with its value, so snap-set state is kept', () => {
     const res = validateScene({
-      version: 3,
+      version: SCENE_VERSION,
       packages: [hiddenPkg()],
       parts: [{ id: 'cp_h', type: 'part', packageId: 'acme.deck', position: [0, 1, 0], rotationY: 0, params: { speed: 2, flipped: true } }],
     })
@@ -204,7 +204,7 @@ describe('createSdkPart', () => {
 })
 
 describe('validateScene with embedded custom-part packages', () => {
-  const sceneRaw = (parts: unknown[], packages: unknown[] = [pkg()]) => ({ version: 3, packages, parts })
+  const sceneRaw = (parts: unknown[], packages: unknown[] = [pkg()]) => ({ version: SCENE_VERSION, packages, parts })
 
   it('round-trips a custom part, clamping params to the package schema', () => {
     const res = validateScene(
@@ -250,7 +250,7 @@ describe('validateScene with embedded custom-part packages', () => {
   })
 
   it('omits the packages field for a scene with none', () => {
-    const res = validateScene({ version: 3, parts: [] })
+    const res = validateScene({ version: SCENE_VERSION, parts: [] })
     expect(res.ok).toBe(true)
     if (!res.ok) return
     expect(res.scene.packages).toBeUndefined()

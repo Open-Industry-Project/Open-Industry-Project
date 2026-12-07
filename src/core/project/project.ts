@@ -99,8 +99,7 @@ export interface ProjectJSON extends ProjectMachine {
    * uses or has. That is parts it authored, imported or brought in with a scene, and its own copy of every built-in it
    * places (stamped `origin.app` with the version it was copied at, edited or not). The store's `userPackages`. They
    * adopt as authoritative on load, shadowing the app's built-in of the same id. The only place a project keeps a
-   * definition (v1 stored unstamped placement snapshots here, which froze every placed built-in at a version nothing
-   * could report as out of date; validateProject migrates such docs). Absent when there is nothing.
+   * definition. Absent when there is nothing.
    */
   packages?: PartPackage[]
   /**
@@ -124,14 +123,6 @@ export type ProjectValidationResult =
        * A read-only host (a CLI check) reports them instead.
        */
       splitOff?: ProjectJSON[]
-      /**
-       * Set when the document was a v1 project (library = authored ∪ placement snapshots, scenes
-       * without own packages). The migration copies each scene's referenced packages into that
-       * scene, but it cannot tell an authored fork from a placement snapshot inside the old
-       * library. The editor boot path must filter first-party (bundled) ids out of `packages`
-       * before adopting it, or every previously-placed bundled part stays frozen.
-       */
-      migratedFromV1?: true
       /** what loading changed to make the document valid, each located (scene.parts[3]...); absent when nothing
        *  was. The app applies these silently, so the validate-project CLI is where they are read */
       repairs?: string[]
@@ -283,7 +274,6 @@ function validateMachine(
   library: readonly PartPackage[],
   /** the rate a document from when it was project-wide named at its top; a machine naming none of its own takes it */
   legacyHz: SimRate,
-  fromV1: boolean,
   errors: string[],
   repairs: string[],
 ): ProjectMachine | undefined {
@@ -347,15 +337,9 @@ function validateMachine(
   for (const r of validated.repairs ?? []) repairs.push(`${at}.${r}`)
   if (controller !== undefined && !validated.stProgram) repairs.push(`${at}.controller is ignored: there is no stProgram for it to run`)
   // A format-2 scene's own copies, in their validated form: keepDefinitionsOnce moves them out (a copy of a library
-  // part or a built-in goes, anything else joins the library), so the scene itself keeps none. A v1 scene stored
-  // none, and its library mixes authored parts with placement snapshots; it gets a copy of each library entry its
-  // parts use, which keepDefinitionsOnce drops again wherever the host can tell (its built-ins declared), and which
-  // keeps a host that cannot from losing the definition when the editor later filters the first-party ids out of a
-  // v1 library (projectFile dropBundledIds).
+  // part or a built-in goes, anything else joins the library), so the scene itself keeps none.
   const validatedById = new Map((validated.scene.packages ?? []).map((p) => [p.id, p]))
-  const ownIds = fromV1
-    ? new Set(validated.scene.parts.map((p) => ('packageId' in p ? (p as { packageId?: string }).packageId : undefined)).filter((x): x is string => !!x))
-    : new Set(rawOwn.map((p) => p?.id).filter((x): x is string => typeof x === 'string'))
+  const ownIds = new Set(rawOwn.map((p) => p?.id).filter((x): x is string => typeof x === 'string'))
   const scenePkgs = [...ownIds].map((pid) => validatedById.get(pid)).filter((p): p is PartPackage => !!p)
   return {
     scene: {
@@ -439,10 +423,6 @@ function usedLibraryOnly(project: ProjectJSON): ProjectJSON {
  * A document saved while projects kept saved assemblies (named groups of parts, inserted from the catalog as plain
  * copies) still reads: the assemblies are left out and the repairs say so. Copies already placed are ordinary parts
  * in the scene and stay. Why they were retired: docs/scene-composition.md.
- *
- * Accepts v1 documents (library = authored ∪ placement snapshots, scenes without own packages) and migrates them:
- * each scene gets the library packages its parts reference as `scene.packages`. The result carries `migratedFromV1`
- * so the boot path knows the returned `packages` still holds un-splittable placement snapshots.
  */
 export function validateProject(data: unknown): ProjectValidationResult {
   const errors: string[] = []
@@ -450,8 +430,7 @@ export function validateProject(data: unknown): ProjectValidationResult {
     return { ok: false, errors: ['project must be a JSON object'] }
   }
   const root = data as Record<string, unknown>
-  const fromV1 = root.version === 1
-  const listed = root.version === 1 || root.version === 2 || root.version === 3
+  const listed = root.version === 2 || root.version === 3
   if (!listed && root.version !== 4 && root.version !== 5 && root.version !== 6 && root.version !== PROJECT_VERSION && root.version !== MODULE_PROJECT_VERSION) {
     errors.push(
       typeof root.version === 'number' && root.version > MODULE_PROJECT_VERSION
@@ -502,7 +481,7 @@ export function validateProject(data: unknown): ProjectValidationResult {
     // a format-4 document is its scene: one without it is not a project with nothing in it, it is not one at all
     if (typeof root.scene !== 'object' || root.scene === null || Array.isArray(root.scene)) errors.push('scene must be an object')
     else {
-      const machine = validateMachine(root, 'scene', library, DEFAULT_SIM_HZ, false, errors, repairs)
+      const machine = validateMachine(root, 'scene', library, DEFAULT_SIM_HZ, errors, repairs)
       if (machine) machines.push({ id: '', name, machine })
     }
   } else {
@@ -528,7 +507,7 @@ export function validateProject(data: unknown): ProjectValidationResult {
         seenSceneIds.add(id)
       }
       const sceneName = typeof s.name === 'string' && s.name !== '' ? s.name : `Scene ${i + 1}`
-      const machine = validateMachine(s, `${at} (${sceneName})`, library, legacyHz, fromV1, errors, repairs)
+      const machine = validateMachine(s, `${at} (${sceneName})`, library, legacyHz, errors, repairs)
       if (machine) machines.push({ id: typeof id === 'string' && id !== '' ? id : `scene-${i + 1}`, name: sceneName, machine })
     })
   }
@@ -594,7 +573,6 @@ export function validateProject(data: unknown): ProjectValidationResult {
     ok: true,
     project: projectOf(kept, name, true),
     ...(splitOff.length > 0 ? { splitOff } : {}),
-    ...(fromV1 ? { migratedFromV1: true as const } : {}),
     ...(repairs.length > 0 ? { repairs } : {}),
   }
 }

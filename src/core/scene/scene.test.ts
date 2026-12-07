@@ -266,23 +266,7 @@ describe('validateScene', () => {
     expect(expectValid(res)).toEqual(scene)
   })
 
-  it('migrates a pre-v4 scene: the generic part discriminant "custom" -> "part", version -> current', () => {
-    // v4 names the SDK-part type 'part'; a v1/v2/v3 scene stores 'custom', which is not in PART_DEFS.
-    // validateScene rewrites it (before the known-type check) so older saved/shared scenes still load. Part ids are preserved verbatim; the embedded package still resolves.
-    const pkg = boxPackage()
-    const v3 = {
-      version: 3,
-      parts: [{ id: 'cp_1', type: 'custom', packageId: pkg.id, position: [1, 0.2, 2], rotationY: 0, params: { mass: 12 } }],
-      packages: [pkg],
-    }
-    const scene = expectValid(validateScene(v3))
-    expect(scene.version).toBe(SCENE_VERSION)
-    expect(scene.parts[0]!.type).toBe('part')
-    expect(scene.parts[0]!.id).toBe('cp_1')
-    expect((scene.parts[0] as { packageId: string }).packageId).toBe(pkg.id)
-  })
-
-  it('rejects a v4 scene that still uses the old "custom" discriminant (only pre-v4 migrates)', () => {
+  it('rejects the old "custom" discriminant, and a scene of an older version', () => {
     const pkg = boxPackage()
     const v4 = {
       version: SCENE_VERSION,

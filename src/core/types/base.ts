@@ -6,9 +6,7 @@
 import type { ProgramSpec } from '../parts/partApi'
 import { PALLET_BLOCK_HALF, PALLET_BLOCK_OFFSET, PALLET_DECK_THICKNESS, PALLET_POCKET_HEIGHT, PALLET_SIZE } from '../pallet'
 
-// v4: the generic SDK-part discriminant renamed 'custom' -> 'part' (there are no code built-ins, so an SDK
-// part is the part). See validateScene's migration. v3: conveyor origin moved from the bed centre to the
-// tail. v1: roller_conveyor/box_spawner era; v2: pre-tail-origin.
+// The one scene version validateScene reads: an SDK part is type 'part', and a conveyor's origin is its tail.
 export const SCENE_VERSION = 4
 
 export type PartType =

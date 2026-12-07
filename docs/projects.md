@@ -6,7 +6,7 @@ its manifest, and the same data travels as one `.oip` file.
 
 **A project holds one scene.** Nothing runs or refers across scenes, so several scenes in one project would be a
 bundle of unrelated simulations. Two levels, project and scene, would also mean two "New" buttons with opposite
-effects and two dropdowns. A format 1-3 document can hold several scenes. It still reads, and splits: see
+effects and two dropdowns. A format 2-3 document can hold several scenes. It still reads, and splits: see
 [Splitting an older project](#splitting-an-older-project).
 
 ## What a project is
@@ -27,7 +27,7 @@ ProjectJSON {
 }
 ```
 
-The machine's fields (`scene` through `simHz`) are `ProjectMachine` in the code. A format 1-3 document holds a
+The machine's fields (`scene` through `simHz`) are `ProjectMachine` in the code. A format 2-3 document holds a
 `scenes` list of them, each with an `id` and a `name` of its own, and an `activeScene` index says which was open.
 
 An older document may carry named groups of parts (`assemblies`, and `assemblies/<id>.assembly.json` in a folder).
@@ -133,7 +133,7 @@ The main design choices:
    it. It is part of the machine, like the scan time, and kept with or without a program. It is set in the
    Inspector with nothing selected, and a new project starts at 60. A standalone scene file carries it
    (top-level `simHz`), and opening one takes its rate, 60 when it names none. It is written only when it is not
-   60. A format 1-3 document with a project-wide rate hands it to every scene that names none on load. Live it is
+   60. A format 2-3 document with a project-wide rate hands it to every scene that names none on load. Live it is
    `EditorState.simHz`, kept through `store.setSimHzSink` in a room (the `meta` `simHz` key) and in the project
    doc solo. The demo preview runs at 60 and cannot change it. The run edge and the project test runner read the
    same field, so a test steps the same machine Play does. The reason for the 60-1000 range is in
@@ -437,7 +437,7 @@ Gated by `verify-demo-scene-copy`, `verify-demo-fork-electron` and `verify-tutor
 
 ## Splitting an older project
 
-A format 1-3 document may hold several scenes. Every reader goes through `validateProject`: the working copy, a document
+A format 2-3 document may hold several scenes. Every reader goes through `validateProject`: the working copy, a document
 in the browser's document library, an `.oip`, a folder. `validateProject` keeps the scene that was active as the
 project, under the project's name. It returns every other scene in `splitOff`, each a project of its own named
 "<project> - <scene>" (`splitOffName`), with the tests that named it. A test naming no scene stays with the kept
@@ -505,8 +505,8 @@ row "open in another tab", and it does not delete or rename that row, since the 
 
 **The single-scene keys are a fallback.** The store also writes `oip-web/autosave` and `oip-web/st-program` (the
 scene one throttled). It does not write `oip-web/user-packages`, because a copy of all the project's parts, embedded
-models included, on every change would duplicate what the project doc holds. That key is read only when boot
-builds a project doc from the single-scene keys, and is dropped once the project doc is written. Boot prefers the
+models included, on every change would duplicate what the project doc holds. That key is never read, and is
+dropped once the project doc is written. Boot prefers the
 project doc. If it is absent, boot builds one from the single-scene keys, and if those are absent too it loads a
 default scene. So a fault in the project path loses no data.
 
@@ -549,7 +549,7 @@ is still `data`. Rows written by earlier builds embed their models, and are read
 - Without IndexedDB nothing is hashed, and assets stay embedded as before.
 
 **Workspace state is kept per document.** A remembered camera and a half-finished tutorial run are keyed by
-`documentStore.sceneSlotKey(SCENE_SLOT)`: the document id and the constant `scene-1`, the scene id format 1-3
+`documentStore.sceneSlotKey(SCENE_SLOT)`: the document id and the constant `scene-1`, the scene id format 2-3
 documents use, so state saved for one of those still finds its project. Keyed without the document id, one
 project's camera would open in every other project. A camera saved under the bare `scene-1` key is taken by the
 first document that asks for it (`storePrefs.readViewportState`).

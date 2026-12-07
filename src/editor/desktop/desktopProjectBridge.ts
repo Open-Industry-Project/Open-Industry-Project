@@ -9,7 +9,7 @@ import { defineMessages, t } from '../../core/i18n'
 import { folderFilesToProject, projectToFolderFiles } from '../../core/project/projectFolder'
 import type { ProjectJSON } from '../../core/project/project'
 import { bakePart } from '../parts/bakePart'
-import { adoptImportedProject, dropV1Snapshots } from '../project/projectFile'
+import { adoptImportedProject } from '../project/projectFile'
 import { storeLocalAssets } from '../project/localAssets'
 import {
   clearEntryParams,
@@ -146,7 +146,7 @@ async function adoptFolderProject(
   store: EditorStore,
   root: string,
   docId: string | null,
-  result: { project: ProjectJSON; migratedFromV1?: true },
+  result: { project: ProjectJSON },
 ): Promise<string | null> {
   const api = getOipProjectApi()
   if (!api) return 'Opening a project folder needs the desktop app.'
@@ -318,7 +318,6 @@ export async function openFolderInNewWindow(root: string): Promise<string | null
   }
   const result = folderFilesToProject(read.files, { bakePart })
   if (!result.ok) return `Couldn't open ${root}:\n${result.errors.join('\n')}`
-  dropV1Snapshots(result)
   const id = read.docId ?? mintDocumentId()
   // as adoptFolderProject: the new window's working copy is built from the folder, so the two start agreed
   await api.remember(id, { path: root, name: result.project.name, baseline: null, signature: '', touch: true })

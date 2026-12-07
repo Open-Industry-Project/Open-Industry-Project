@@ -189,7 +189,6 @@ function bootSolo(): void {
     store.setUnopenedProject(unopenedProject())
     keepSplitOff(saved?.splitOff)
     if (saved) store.loadProject(saved.project, { adoptOnly: true })
-    else store.restoreUserPackages() // no project doc: the legacy authored-parts key is all there is
     // The same ephemeral demo view the in-app Demo action opens (store.enterDemoSession): loaded
     // persist:false on both halves, so opening on the demo never overwrites a returning user's saved
     // scene or program, and it occupies no scene slot. The demo is rebuilt from source on every visit to
@@ -217,7 +216,6 @@ function bootSolo(): void {
     store.persistProject()
   } else {
     store.loadScene(blankScene())
-    store.restoreUserPackages()
   }
 }
 

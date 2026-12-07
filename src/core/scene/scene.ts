@@ -10,7 +10,6 @@ import { getPackage, isAuthoritativePackage } from '../parts/partRegistry'
 import { validatePartPackage } from '../parts/partValidate'
 import { upgradeStoredPackage } from '../parts/partUpgrade'
 import type { PartPackage } from '../parts/partPackage'
-import { conveyorCenterOffsetX } from '../parts/partGeometry'
 import { DEFAULT_SIM_HZ, MAX_SIM_HZ, MIN_SIM_HZ, PART_DEFS, SCENE_VERSION, STAIRS_LANDING_DEPTH, WALL_RULE_NUMBERS, WALL_VARIANTS, toSimRate } from '../types'
 import type {
   BuildingPart,
@@ -420,11 +419,8 @@ export function normalizePart(part: PartInstance): PartInstance {
 /**
  * Structural validation of untrusted JSON: unique non-empty ids, known types,
  * finite numbers, params validated per ParamSpec kind (numbers clamped,
- * booleans strict, enums must be a listed option). v1 documents do not migrate:
- * their roller_conveyor/box_spawner types are not built-in types any more (they
- * are SDK parts), so their parts fail the known-type check.
- * Pre-v4 scenes migrate ('custom' -> 'part' rename, conveyor tail-origin shift);
- * version becomes the current SCENE_VERSION. At most one building per scene.
+ * booleans strict, enums must be a listed option). A scene of another version
+ * is refused. At most one building per scene.
  * Unknown extra fields are dropped; the returned scene is a fresh deep copy.
  *
  * `runsAsEmbedded` names the packages whose embedded copy is the one that runs (a project's parts: the project's
@@ -437,16 +433,7 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
     return { ok: false, errors: ['scene must be a JSON object'] }
   }
   const root = data as Record<string, unknown>
-  // pre-v3 scenes store conveyor positions at the bed centre; v3 puts the origin at
-  // the tail (tail-origin convention), so v1/v2 conveyor positions need shifting (see below).
-  const needsOriginMigration = root.version === 1 || root.version === 2
-  // v4 names the generic SDK-part discriminant 'part' (see SCENE_VERSION). A pre-v4 scene (v1/v2/v3) stores
-  // `type:"custom"`, which is not a known type, so it is rewritten to 'part' below, before the known-type check,
-  // and older saved/shared scenes still load.
-  const needsPartRename = root.version === 1 || root.version === 2 || root.version === 3
-  if (root.version !== 1 && root.version !== 2 && root.version !== 3 && root.version !== SCENE_VERSION) {
-    errors.push(`version must be 1, 2, 3, or ${SCENE_VERSION}`)
-  }
+  if (root.version !== SCENE_VERSION) errors.push(`version must be ${SCENE_VERSION}`)
   const rawParts = root.parts
   if (!Array.isArray(rawParts)) {
     errors.push('parts must be an array')
@@ -505,10 +492,7 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
       seenIds.add(id)
     }
 
-    const rawType = part.type
-    // v4 migration: a pre-v4 scene's 'custom' part becomes 'part' (see needsPartRename) before the known-type
-    // check, so older scenes load. A v4 scene already stores 'part'.
-    const type = needsPartRename && rawType === 'custom' ? 'part' : rawType
+    const type = part.type
     if (typeof type !== 'string' || !(type in PART_DEFS)) {
       errors.push(`${at}.type is not a known part type`)
       return
@@ -619,7 +603,6 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
     }
   })
   if (errors.length > 0) return { ok: false, errors }
-  if (needsOriginMigration) migrateConveyorOriginsToTail(parts)
   // a bundled PLC program (optional): accepted only as a string; a malformed value is
   // ignored rather than rejected, matching the lenient drop-unknown-fields handling above
   const stProgram = typeof root.stProgram === 'string' ? root.stProgram : undefined
@@ -680,25 +663,6 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
     ...(stDialect !== undefined ? { stDialect } : {}),
     ...(simHz !== DEFAULT_SIM_HZ ? { simHz } : {}),
     ...(repairs.length > 0 ? { repairs } : {}),
-  }
-}
-
-/**
- * In-place v1/v2 -> v3 migration: pre-v3 stores a straight conveyor's position at the
- * bed centre; v3 anchors it at the tail (origin at the start of
- * segment 0). Shift each position back along the part's local +X by the tail->centre
- * distance so the geometry stays exactly where it was in the world. Curved/turntable
- * conveyors already used an arc-/plate-centre origin, so they're untouched.
- */
-function migrateConveyorOriginsToTail(parts: PartInstance[]): void {
-  for (const part of parts) {
-    const shift = conveyorCenterOffsetX(part)
-    if (shift === 0) continue
-    // forwardXZ(yaw): local +X -> world (cos, -sin); new = old - shift * forwardXZ(yaw)
-    const c = Math.cos(part.rotationY)
-    const s = Math.sin(part.rotationY)
-    part.position[0] -= shift * c
-    part.position[2] += shift * s
   }
 }
 

@@ -52,7 +52,6 @@ class LocalStorageStub {
 }
 
 const LEGACY_SCENE_KEY = 'oip-web/autosave'
-const LEGACY_USERPKG_KEY = 'oip-web/user-packages'
 const ST_PROGRAM_KEY = 'oip-web/st-program'
 
 beforeEach(() => {
@@ -195,34 +194,20 @@ describe('saveStoredProject / loadStoredProject round-trip', () => {
 })
 
 describe('legacy migration', () => {
-  it('migrates the three legacy keys into a project when no project doc exists', () => {
-    // a returning pre-project user: scene autosave + ST program + authored part, no project doc
+  it('migrates the legacy scene and program keys into a project when no project doc exists', () => {
+    // the fallback when there is no project doc: scene autosave + ST program
     const scene: SceneJSON = { ...sampleScene(), packages: [samplePackage()] }
     ls().setItem(LEGACY_SCENE_KEY, serializeScene(scene, 'PROGRAM Legacy\nEND_PROGRAM'))
-    ls().setItem(LEGACY_USERPKG_KEY, JSON.stringify([samplePackage('acme.authored')]))
     ls().setItem(ST_PROGRAM_KEY, 'PROGRAM Legacy\nEND_PROGRAM')
 
     const loaded = loadStoredProject()
     expect(loaded).not.toBeNull()
     expect(loaded!.scene.parts.map((p) => p.id)).toEqual(['rc_1'])
     expect(loaded!.stProgram).toContain('PROGRAM Legacy')
-    // only the authored part becomes library; the scene-embedded snapshot stays on the scene
-    expect(loaded!.library.map((p) => p.id)).toEqual(['acme.authored'])
+    // the scene-embedded copy stays on the scene
+    expect(loaded!.library).toEqual([])
     expect(loaded!.project.scene.packages?.map((p) => p.id)).toEqual(['acme.widget'])
-    // the projected active scene is still self-contained (snapshot + authored merged)
-    expect(loaded!.scene.packages?.map((p) => p.id).sort()).toEqual(['acme.authored', 'acme.widget'])
-  })
-
-  it('drops bundled ids from a polluted legacy user-packages key (placed-part freeze)', () => {
-    // older builds' boot seeded placement snapshots into userPackages, which authoring re-persisted
-    // to the legacy key: a first-party id in there is a frozen snapshot, not an authored part
-    ls().setItem(LEGACY_SCENE_KEY, serializeScene(sampleScene()))
-    ls().setItem(
-      LEGACY_USERPKG_KEY,
-      JSON.stringify([samplePackage('oip.roller-conveyor'), samplePackage('acme.authored')]),
-    )
-    const loaded = loadStoredProject()
-    expect(loaded!.library.map((p) => p.id)).toEqual(['acme.authored'])
+    expect(loaded!.scene.packages?.map((p) => p.id)).toEqual(['acme.widget'])
   })
 
   it('prefers the project doc over the legacy keys when both exist', () => {
@@ -243,60 +228,6 @@ describe('legacy migration', () => {
     expect(unopenedProject()?.errors[0]).toMatch(/^not valid JSON/)
   })
 
-  it('migrates a v1 project doc: bundled snapshots leave the library but stay on their scene', () => {
-    // the placed-part-freeze shape: a v1 library holding a placement snapshot of a first-party part
-    // (frozen at placement day) beside a genuinely authored part
-    const placedSnapshot = { ...samplePackage('oip.roller-conveyor'), name: 'STALE SNAPSHOT' }
-    const v1 = {
-      version: 1,
-      name: 'Old Factory',
-      activeScene: 0,
-      packages: [placedSnapshot, samplePackage('acme.authored')],
-      scenes: [
-        {
-          id: 'scene-1',
-          name: 'Scene 1',
-          scene: {
-            version: SCENE_VERSION,
-            parts: [{ id: 'cp_1', type: 'part', packageId: 'oip.roller-conveyor', position: [0, 0, 0], rotationY: 0 }],
-          },
-        },
-      ],
-    }
-    ls().setItem(PROJECT_KEY, JSON.stringify(v1))
-    const loaded = loadStoredProject()
-    expect(loaded).not.toBeNull()
-    // the snapshot does not adopt as an authored (authoritative) part, so the fresh bundle can take precedence
-    expect(loaded!.library.map((p) => p.id)).toEqual(['acme.authored'])
-    expect(loaded!.project.packages?.map((p) => p.id)).toEqual(['acme.authored'])
-    // but the scene keeps it, so the doc stays self-contained until the bundled catalog registers
-    expect(loaded!.project.scene.packages?.map((p) => p.id)).toEqual(['oip.roller-conveyor'])
-    expect(loaded!.scene.packages?.map((p) => p.id).sort()).toEqual(['acme.authored', 'oip.roller-conveyor'])
-  })
-
-  it('a v1 doc whose library is only placement snapshots migrates to no library at all', () => {
-    const v1 = {
-      version: 1,
-      name: 'P',
-      activeScene: 0,
-      packages: [samplePackage('oip.roller-conveyor')],
-      scenes: [
-        {
-          id: 'scene-1',
-          name: 'Scene 1',
-          scene: {
-            version: SCENE_VERSION,
-            parts: [{ id: 'cp_1', type: 'part', packageId: 'oip.roller-conveyor', position: [0, 0, 0], rotationY: 0 }],
-          },
-        },
-      ],
-    }
-    ls().setItem(PROJECT_KEY, JSON.stringify(v1))
-    const loaded = loadStoredProject()
-    expect(loaded!.library).toEqual([])
-    expect(loaded!.project.packages).toBeUndefined()
-    expect(loaded!.project.scene.packages?.map((p) => p.id)).toEqual(['oip.roller-conveyor'])
-  })
 })
 
 describe('importProjectText (.oip import)', () => {
@@ -393,31 +324,6 @@ describe('importProjectText (.oip import)', () => {
     expect(err).toContain('parts/acme.breaks')
   })
 
-  it('filters bundled ids from an imported v1 library (the boot-path migration, applied at import)', async () => {
-    // Without this, the import would persist the migrated doc as v2 and the boot path would adopt the
-    // placed bundled part's snapshot as an authored (authoritative) part - the placed-part-freeze bug.
-    const v1 = {
-      version: 1,
-      name: 'Old Export',
-      activeScene: 0,
-      packages: [samplePackage('oip.roller-conveyor'), samplePackage('acme.authored')],
-      scenes: [
-        {
-          id: 'scene-1',
-          name: 'Scene 1',
-          scene: {
-            version: SCENE_VERSION,
-            parts: [{ id: 'cp_1', type: 'part', packageId: 'oip.roller-conveyor', position: [0, 0, 0], rotationY: 0 }],
-          },
-        },
-      ],
-    }
-    expect(await importProjectText(soloStore, JSON.stringify(v1))).toBeNull()
-    const stored = JSON.parse(ls().getItem(PROJECT_KEY)!)
-    expect(stored.packages.map((p: { id: string }) => p.id)).toEqual(['acme.authored'])
-    // the scene keeps its snapshot for self-containment
-    expect(stored.scene.packages.map((p: { id: string }) => p.id)).toEqual(['oip.roller-conveyor'])
-  })
 })
 
 // A stored project that validateProject refuses. validateProject is all-or-nothing. If boot fell back to

@@ -918,20 +918,18 @@ describe('EditorStore', () => {
     }
   })
 
-  it('keeps no second copy of the library: a pre-project browser copy restores, then goes once the project doc holds it', () => {
+  it('keeps no second copy of the library: a pre-project browser copy goes once the project doc holds it', () => {
     vi.stubGlobal('localStorage', fakeStorage())
     const id = 'user.legacy-1'
     const v1 = pkg(id, 'definePart({ step() {} })')
     try {
-      // a browser from before project docs: the library is only under the legacy key
+      // a browser from before project docs left a copy under the legacy key, which nothing reads
       localStorage.setItem(USERPKG_KEY, JSON.stringify([v1]))
       const s1 = new EditorStore()
-      s1.restoreUserPackages()
-      expect(s1.getState().userPackages.map((p) => p.id)).toContain(id)
-      expect(localStorage.getItem(USERPKG_KEY)).not.toBeNull() // reading it changes nothing
+      expect(s1.getState().userPackages.map((p) => p.id)).not.toContain(id)
 
       // the next library change writes the project doc, and the legacy copy goes
-      s1.commitPackage('Edit behavior', { ...v1, behavior: 'definePart({ step(ctx) { ctx.setJoint("a", 1) } })' }, { before: v1 })
+      s1.addUserPackage(v1)
       expect(localStorage.getItem(PROJECT_KEY)).not.toBeNull()
       expect(localStorage.getItem(USERPKG_KEY)).toBeNull()
       expect(loadStoredProject()!.project.packages?.map((p) => p.id)).toContain(id)

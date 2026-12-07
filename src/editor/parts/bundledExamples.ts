@@ -153,7 +153,7 @@ export function registerBundledPackages(): void {
  */
 export function loadBundledExamples(store: EditorStore, getData: () => BundledPartData[] = bundledPartData): PartPackage[] {
   // A user copy-on-write shadow (an edited bundled example forked into the library, see store.syncUserCatalog)
-  // must win in the registry. restoreUserPackages already registered it, so don't re-register the pristine
+  // must win in the registry. The project's library already registered it, so don't re-register the pristine
   // bundle over it here (this effect runs after boot's restore). The pristine bundle is still published to the
   // catalog list as the authoring template; the catalog de-dupes by id with the user copy winning.
   const shadowed = new Set(store.getState().userPackages.map((p) => p.id))

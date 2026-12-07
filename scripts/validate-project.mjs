@@ -160,7 +160,6 @@ try {
       console.log(`    "${p.name}" keeps the scene that was active; these become projects of their own:`)
       for (const m of result.splitOff) console.log(`    - "${m.name}" (${m.scene.parts.length} parts${program(m)})`)
     }
-    if (result.migratedFromV1) console.log('  note: v1 document - the app will migrate it on load')
     // Unlisted tests are the one half-truth here: the APP doesn't load them, but test-project globs tests/
     // when the manifest lists none (docs/project-tests.md), so "they do nothing" sent agents chasing a
     // contradiction. Say both.
