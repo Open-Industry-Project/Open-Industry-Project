@@ -73,8 +73,9 @@ const OUTLINE_THICKNESS = 1.0
  * about 3 passes. Same five-value mask encoding + max()-priority as the WebGL twin.
  *
  * The scene render adds an overlay sub-pass the WebGL twin doesn't need (renderLayeredScene says why).
- * Otherwise only the outline stage differs: outlineNode composites `reg.add(act).add(base)` (two
- * OutlineNodes), and this composites `detect().add(base)`, where detect() reads the one mask texture.
+ * The outline stage differs too: outlineNode composites `reg.add(act).add(base)` (two OutlineNodes), and
+ * this composites `detect().add(base)`, where detect() reads the one mask texture.
+ * The composite also adds the floor's reflections (floorReflection.ts), which the WebGL twin does not draw.
  */
 class WebGPUConsolidatedOutline implements ISelectionOutline {
   private readonly renderer: LayeredRenderer
@@ -107,8 +108,9 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
   private readonly uNear = uniform(0.1)
   private readonly uFar = uniform(2000)
   // 1 while the editor camera projects orthographically: the mask's depth linearisation is
-  // projection-specific, and a uniform-driven select keeps the pipeline a single variant
-  // (no rebuild/recompile on the Perspective/Orthogonal toggle)
+  // projection-specific, and a uniform-driven select keeps the mask materials a single variant
+  // (no rebuild/recompile on the Perspective/Orthogonal toggle). The composite does switch on the
+  // toggle where the floor reflects (render): its two pipelines without reflections first compile then.
   private readonly uOrtho = uniform(0)
   private readonly uTexel = uniform(new Vector2(1 / 1, 1 / 1))
   // Selected roots. The per-object membership sets setRenderObjectFunction filters on are rebuilt
