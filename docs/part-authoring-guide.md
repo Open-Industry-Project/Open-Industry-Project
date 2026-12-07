@@ -511,6 +511,26 @@ about its half-length times `tan(step / 2)` - 49 mm for a 1.2 m load at a 13.5 d
 bottom bridging a break has to. Splitting the transition into two or three rows of increasing rise smooths that
 if you want it smooth, but nothing in the sim needs it.
 
+**What surface to give it.** A turning deck's belt is not woven fabric. Declare a `beltTexture` enum param and
+the host swaps the sampled image: `'modular'` is hinged plastic modules, `'slat'` is overlapping slats. Which one
+follows from how tight the turn is. A side-flexing modular belt collapses only so far - below roughly twice the
+belt width of inside radius its modules bind - so it suits horizontal curves and wide spirals. A spiral tower
+turns tighter than that and runs slats, each one piece across the belt, lapping its neighbour so the rows can
+close up at the inside edge and open out at the outside. Both surfaces have cross lines rather than a weave, and
+a loft gives a whole section ring one `u`, so those lines come out radial and fan with the radius exactly as the
+real belt's rows do - no work needed in the part. `'standard'` and `'alternate'` (directional arrows) are the two
+woven fabrics, for a deck that does not turn.
+
+Give `g.sweptPath` a finer `segmentDeg` than its default when you do. The default is `MAX_SEGMENT_DEG`, 10
+degrees, which is sized for collision: it holds the chord inside the arc by 6 mm at a 1.6 m radius, and the deck's
+colliders, guards and footprint are all cut at the same places. A drawn surface needs more than that, because only
+the station rings carry a single `u`. A cross line that falls between two stations is drawn straight between equal
+fractions of a short inner chord and a long outer one, so it leans rather than pointing at the centre, and the
+lean changes from facet to facet. With 31 mm slats on a 10 degree facet that is four and a half lines a facet,
+each leaning differently, and the surface looks irregular. Step fine enough for about one cross line per facet -
+`g.sweptPath(p.rows, 2)` on a 0.8 m radius - and the lines come out radial and even. It costs vertices in the
+drawn mesh only; the collision step does not move.
+
 **Side guards.** Name two boolean params on the handle and the host builds their colliders along the same
 centreline, cut into one box per deck wedge, so a rail that turns and climbs follows the deck instead of boxing in
 the whole helix:

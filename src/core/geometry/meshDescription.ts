@@ -197,17 +197,15 @@ function loftSectionsAlongPath(
   for (let i = 0; i < n; i++) {
     const profile = sectionAt(i)
     if (i === 0 || i === n - 1) ends.push(profile)
-    // v runs along the cross-section perimeter arc-length (not the index j/m), so a wide flat deck gets a
-    // proportionally wide v-band and a texture maps by real distance around the profile, as a belt fabric needs.
+    // v runs along the cross-section perimeter arc-length (not the index j/m), in METRES like u, so a texture
+    // maps by real distance around the profile and comes out square on the deck face. A woven belt hid a wrong
+    // scale here; a modular belt's module rows do not, which is what earned this.
     //
-    // It is then normalized to one tile around the whole perimeter, unlike u, which is metres. So a lofted belt's
-    // weave is `perimeter / BELT_TEX_PERIOD` times coarser ACROSS than the straight belt butted to it (1.6x for a
-    // 0.7 m deck). Laying v out in metres like u would match the density, but the profile is a closed ring whose
-    // last edge interpolates back to v = 0 over one face whatever the scale, so metres would also put a part-tile
-    // jump on that face. Fixing it properly means giving corner 0's two vertices (the ring already splits a sharp
-    // corner into an arriving and a leaving vertex) v = vTotal and v = 0, so the ring closes continuously - then
-    // metres work with no seam. Left alone deliberately: the face it lands on is a deck's 0.08 m side, and the
-    // surface a turning deck wants is a modular or slat belt rather than a woven one anyway.
+    // The profile is a closed ring and its last edge still interpolates back to v = 0 rather than on to vTotal,
+    // so that one face wears a compressed, reversed band. On a deck section it is a 0.08 m side. Closing the ring
+    // means giving corner 0's two vertices v = vTotal and v = 0 (the ring already splits a sharp corner into an
+    // arriving and a leaving vertex, so the pair exists), which also forces a split on a smooth corner 0 and so
+    // changes the vertex count of every round-section loft. Not done for a band on an edge face.
     const vAt: number[] = []
     let perim = 0
     for (let j = 0; j < m; j++) {
@@ -216,7 +214,6 @@ function loftSectionsAlongPath(
       const b = profile[(j + 1) % m]!
       perim += Math.hypot(b[0] - a[0], b[1] - a[1])
     }
-    const vTotal = perim || 1
     const c = path[i]!
     const t = tangentAt(i)
     const w = widths[i]!
@@ -228,7 +225,7 @@ function loftSectionsAlongPath(
       const x = c[0] + up[0] * pu + w[0] * pw, y = c[1] + up[1] * pu + w[1] * pw, z = c[2] + up[2] * pu + w[2] * pw
       for (let k = sharp[j] ? 2 : 1; k > 0; k--) {
         positions.push(x, y, z)
-        uvs.push(u, vAt[j]! / vTotal)
+        uvs.push(u, vAt[j]!)
       }
     }
   }

@@ -48,10 +48,11 @@ definePart({
     // 'alternate' swaps the belt image to a directional-arrows fabric whose arrows scroll along the travel.
     beltTexture: {
       type: 'enum', default: 'standard', label: 'Belt weave',
-      desc: 'Which fabric the belt surface wears. Alternate carries directional arrows that scroll along travel, which is the cheapest way to make flow direction readable in a screenshot.',
+      desc: 'What the belt surface is made of. Arrows carry directional chevrons that scroll along travel, the cheapest way to make flow direction readable in a screenshot. Modular is hinged plastic, which is what a real side-flexing curve runs on: a one-piece fabric cannot turn without stretching across its width.',
       options: [
         { value: 'standard', label: 'Standard' },
         { value: 'alternate', label: 'Arrows (shows flow)' },
+        { value: 'modular', label: 'Modular plastic' },
       ],
     },
     innerGuard: { type: 'boolean', default: true, label: 'Inner guard', group: 'Guards', desc: 'Guard wall along the INNER edge of the curve. A real barrier, so turning it off lets cargo cut the corner and leave the bed.' },

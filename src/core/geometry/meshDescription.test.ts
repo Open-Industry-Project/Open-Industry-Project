@@ -203,13 +203,25 @@ describe("a lofted surface's u is metres along its own path", () => {
     expect(uAt(mesh, ring)).toBeCloseTo(5, 9)
   })
 
-  it('keeps v one tile around the section perimeter, which is NOT the per-metre density u has', () => {
-    // Deliberate, and documented at the baking site: a closed ring's last edge runs back to v = 0 over one face
-    // whatever the scale, so matching u's density needs the ring split open at corner 0 first. The face it lands
-    // on is a deck's 0.08 m side. This pins the current behaviour so the difference is a decision, not a drift.
-    const mesh = sweepProfileAlongPath(SEC, [[0, 0, 0], [4, 0, 0]])
+  it('lays v out in the same metres around the section, so a tile is square on the deck face', () => {
+    // A modular belt's module rows show a wrong across-belt scale that a woven fabric hid: the deck's top face
+    // has to span its own width in v, not a fraction of the perimeter.
+    const mesh = sweepProfileAlongPath(deckSection(0.8, 0.08), [[0, 0, 0], [4, 0, 0]])
     const vs = mesh.uvs.filter((_, i) => i % 2 === 1)
     expect(Math.min(...vs)).toBe(0)
-    expect(Math.max(...vs)).toBeLessThanOrEqual(1)
+    // the section's corners, in perimeter metres: 0, the 0.8 bottom, the 0.08 side, the 0.8 top
+    const corners = [...new Set(vs)].sort((a, b) => a - b)
+    expect(corners).toHaveLength(4)
+    for (const [i, want] of [0, 0.8, 0.88, 1.68].entries()) expect(corners[i]!).toBeCloseTo(want, 9)
+  })
+
+  it('spans the deck face by its own width, whatever the section around it', () => {
+    // the top face is corners 2 and 3 of deckSection, so its v span is the width however thick the slab
+    const spanOf = (w: number, t: number): number => {
+      const vs = [...new Set(sweepProfileAlongPath(deckSection(w, t), [[0, 0, 0], [2, 0, 0]]).uvs.filter((_, i) => i % 2 === 1))].sort((a, b) => a - b)
+      return vs[3]! - vs[2]!
+    }
+    expect(spanOf(0.8, 0.08)).toBeCloseTo(0.8, 9)
+    expect(spanOf(1.4, 0.2)).toBeCloseTo(1.4, 9)
   })
 })

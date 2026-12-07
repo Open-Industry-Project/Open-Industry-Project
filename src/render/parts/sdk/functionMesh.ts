@@ -18,7 +18,7 @@ import type { PartAsset, PartMaterial, PartPackage } from '../../../core/parts/p
 import type { SdkPart } from '../../../core/types'
 import { realizeInstancedTemplate, writeInstanceMatrices } from '../instancedTemplate'
 import { realizeMeshDescription, rewriteMeshDescription } from '../meshDescriptionGeometry'
-import { BELT_TEX_PERIOD, boltMaterial, createBeltSurface, gapFillMaterial, guardMaterial, legMaterial, markTickUniformsAdvanced, railMaterial, rollerMaterial, deckTriplanarMaterial, shadowMesh } from '../common'
+import { BELT_TEX_PERIOD, beltVariantOf, boltMaterial, createBeltSurface, gapFillMaterial, guardMaterial, legMaterial, markTickUniformsAdvanced, railMaterial, rollerMaterial, deckTriplanarMaterial, shadowMesh } from '../common'
 import type { BeltTextureVariant } from '../common'
 import { acquireBeltBankMaterial, beltClockEpoch, releaseBeltBankMaterial, rebaseBeltScroll, rebaseBeltScrollForWrap, writeFabricBankAttributes, writeFabricBankScroll } from '../beltFabricBank'
 import { bumpRepaintEpoch, bumpStructureVersion } from '../structureRev'
@@ -259,11 +259,11 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
         arcRc = (typeof ir === 'number' && ir > 0 ? ir : 0.5) + (typeof w === 'number' && w > 0 ? w : bw) / 2
       }
       // the belt fabric's u is the loop arc length in metres (the geometry bakes it), so tile a constant 1 per
-      // BELT_TEX_PERIOD metres - length-independent, no need to know the belt length here. The 'alternate'
-      // beltTexture weave swaps the sampled image to the directional-arrows fabric (one arrow spans the
-      // width, v-repeat 1) - see BeltSurface.setVariant; nothing else about the tiling/scroll changes.
+      // BELT_TEX_PERIOD metres - length-independent, no need to know the belt length here. The beltTexture param
+      // swaps the sampled image (arrows, plastic modules) - see BeltSurface.setVariant; nothing else about the
+      // tiling/scroll changes.
       if (belt) {
-        belt.setVariant(params.beltTexture === 'alternate' ? 'alternate' : 'standard')
+        belt.setVariant(beltVariantOf(params.beltTexture))
         belt.uv.repeat.set(1 / BELT_TEX_PERIOD, 1)
       }
       lastParams = params
@@ -362,7 +362,7 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
       // Fabric banks (role 'belt' - a straight belt's instanced bed) take the shared bank material keyed by
       // (weave variant, belt colour) instead of the per-part scrolling beltMat, plus the per-instance
       // fabricUv/fabricScroll attributes - that shared identity is what lets beds pool across belts.
-      const bankVariant: BeltTextureVariant = params.beltTexture === 'alternate' ? 'alternate' : 'standard'
+      const bankVariant: BeltTextureVariant = beltVariantOf(params.beltTexture)
       const bankTint = typeof params.beltColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(params.beltColor) ? params.beltColor : '#ffffff'
       for (let i = 0; i < instancedParts.length; i++) {
         const part = instancedParts[i]!
@@ -399,7 +399,7 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
       // beltColour tint (the belt is minted lazily during the mesh realization above, so it can be null earlier).
       let repainted = false
       if (belt) {
-        belt.setVariant(params.beltTexture === 'alternate' ? 'alternate' : 'standard')
+        belt.setVariant(beltVariantOf(params.beltTexture))
         belt.uv.repeat.set(1 / BELT_TEX_PERIOD, 1)
         const tint = params.beltColor
         if (typeof tint === 'string' && /^#[0-9a-fA-F]{6}$/.test(tint)) {
