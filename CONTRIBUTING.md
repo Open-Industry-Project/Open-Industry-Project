@@ -7,6 +7,17 @@ By contributing you agree that your work is licensed under the [MIT License](LIC
 responsible for every line you submit, however it was written, including that you have the right to
 submit it under that license.
 
+## Before You Build
+
+- **Look at what is open first.** Search the issues and pull requests, open and closed, for the same
+  change under another name. If someone has it, comment there instead of opening a second one.
+- **Ask before you build** a new feature, a new dependency, a new part in the catalog or a change to
+  a default (a key binding, a setting, how a tool behaves). Open an issue, and build it once a
+  maintainer agrees. These are the changes most often declined after the work is done. A bug fix
+  needs no issue.
+- **Fix the cause.** When the right fix is in a lower layer than the one where the bug shows, say so
+  on the issue instead of working around it in the caller.
+
 ## Setup
 
 Node 24 or newer is required (CI uses it, and some speed tests fail on Node 22). `.nvmrc` pins
