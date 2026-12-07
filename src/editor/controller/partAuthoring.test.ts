@@ -336,3 +336,33 @@ describe('the id of a new part in a room', () => {
     expect(made('~a1', (e) => saveAsNewPart(e, first), ec)).toBe('user.part-1-2-a1')
   })
 })
+
+describe('the stock drawn on a selected part whose magazine makes its own', () => {
+  const OTHER = 'test.other-product'
+  afterEach(() => {
+    unregisterPackage(ID)
+    unregisterPackage(OTHER)
+  })
+
+  it('is the product the run will make: the one the copy picks, or the param default when it picks none', () => {
+    register()
+    registerPackage({ ...getPackage(ID)!, id: OTHER, name: 'Other product' })
+    const base = getPackage(ID)!
+    if (base.geometry.kind !== 'rig') throw new Error('rig expected')
+    const mag = { name: 'mag', parent: 'hand', shape: { kind: 'frame' }, offset: [0, 0, 0], grip: { zone: { size: [0.1, 0.1, 0.1] } }, array: { copies: 3, step: [0, 0.1, 0], posable: true }, magazine: { part: 'test.not-loaded', partParam: 'product', travel: 0.1, startsFull: true } }
+    registerPackage({
+      ...base,
+      params: { ...base.params, product: { type: 'string', product: true, default: OTHER } },
+      geometry: { ...base.geometry, links: [...base.geometry.links, mag as unknown as (typeof base.geometry.links)[number]] },
+    } as PartPackage)
+    const state = (params: Record<string, unknown>, running = false) => ({ selectedRigNode: null, selectedIds: ['p1'], running, scene: { parts: [{ id: 'p1', type: 'part', packageId: ID, position: [0, 0, 0], rotationY: 0, params }] } }) as unknown as Parameters<typeof selectedGripArea>[0]
+    // the copy sets no product: the run resolves the param default, and so does the preview
+    const shown = selectedGripArea(state({}))
+    expect(shown).toMatchObject({ partId: 'p1', linkName: 'mag', held: { packageId: OTHER } })
+    expect(shown!.held!.copies).toHaveLength(2)
+    expect(selectedGripArea(state({ product: ID }))?.held?.packageId).toBe(ID)
+    // the amount the copy starts with, and nothing during a run, where the real items are there to see
+    expect(selectedGripArea(state({ 'mag.stock': 1 }))?.held?.copies).toHaveLength(0)
+    expect(selectedGripArea(state({}, true))?.held).toBeUndefined()
+  })
+})

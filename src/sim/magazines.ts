@@ -20,13 +20,16 @@
 //
 // Frames. A copy is posed in the frame of the link's parent, turned as the link is turned at rest: its places are
 // the link's offset plus the row's steps turned by the link's rest rotation, and `out` is a direction of the link's
-// own frame. An item made at the start is made in the part's frame: the place, carried through the rest pose of
-// every link above this one, with this placed copy's params and scale.
+// own frame. An item made at the start is made in the part's frame: the place, carried through the pose of every
+// link above this one as it stands this tick (joints, a pose the part's script set, the rig's incline), with this
+// placed copy's params and scale. It is made turned about the vertical as its position is turned. A position that
+// is tilted gets an upright item, which its gripper then holds as it stands.
 
+import { rigInclineRad } from '../core/conveyor/conveyorBeds'
 import { magazineStockKey } from '../core/parts/partPackage'
 import type { MagazineOut, MagazineState, ParamRef, RigGeometry, RigMagazine } from '../core/parts/partPackage'
-import { arrayInstanceDeltas, qApply, resolvedOffset, rigWorldPoses } from '../core/rig/rigPose'
-import type { PosableArraySpec, Quat, RigParams } from '../core/rig/rigPose'
+import { arrayInstanceDeltas, qApply, qMul, resolvedOffset, rigWorldPoses } from '../core/rig/rigPose'
+import type { PosableArraySpec, Quat, RigParams, SubPose } from '../core/rig/rigPose'
 
 type V3 = [number, number, number]
 
@@ -42,8 +45,10 @@ const INTAKE_SETTLE = 0.3
 const INTAKE_GIVE_UP = 0.5
 
 const DEFAULT_SPEED = 0.3
-/** A magazine first stepped later than this into a run was built in the middle of it, s. */
-const LATE_START = 0.1
+/** A magazine first stepped later than this into a run was built in the middle of it, s. One built again while
+ *  the first was still starting (a param edited in the first moments) makes what is missing: its grips report the
+ *  items already made before it makes any, and nothing can have been let out yet. */
+const LATE_START = 2 * START_SETTLE + 0.1
 
 const OUT_DIR: Record<MagazineOut, V3> = {
   down: [0, -1, 0],
@@ -67,9 +72,12 @@ export interface MagazineIo {
   loose(zone: string, product: string): number
   /** the part's joints as they stand (the host's feedback from the tick before), by name */
   joints(): Record<string, number>
-  /** make one item of `product` with its centre at `position`, in the part's own frame. False when the host takes
-   *  no more this tick: the magazine asks again on the next */
-  make(product: string, params: Record<string, number | boolean | string>, position: V3): boolean
+  /** the poses the part's script has set this tick, by link */
+  subPoses(): Record<string, SubPose>
+  /** make one item of `product` with its centre at `position`, in the part's own frame, turned `yaw` about the
+   *  vertical from the part's heading. False when the host takes no more this tick: the magazine asks again on the
+   *  next */
+  make(product: string, params: Record<string, number | boolean | string>, position: V3, yaw: number): boolean
 }
 
 /** A param reference's value, or `fallback` when the param is not a number. */
@@ -122,8 +130,9 @@ export class Magazine {
   /** how many positions, from the first, a magazine that starts full starts with an item in */
   private readonly startWith: number
   private readonly productParams: Record<string, number | boolean | string>
-  /** a place of the parent's frame, in the part's frame with its joints at `joints` */
-  private readonly toPart: (p: V3, joints: Record<string, number>) => V3
+  /** a place of the parent's frame, in the part's frame as the links above stand this tick, and the turn about
+   *  the vertical an item standing in it has */
+  private readonly toPart: (p: V3, io: MagazineIo) => { position: V3; yaw: number }
   /** set at the first step: false for a magazine built in the middle of a run, which makes nothing */
   private makes = true
   private phase: 'idle' | 'out' | 'release' = 'idle'
@@ -170,14 +179,19 @@ export class Magazine {
     this.outletAt = [first[0] + dir[0] * this.travel, first[1] + dir[1] * this.travel, first[2] + dir[2] * this.travel]
     // The links above are posed by the rig's own resolver, with this copy's params, its scale and the joints as
     // they stand. One geometry object for the life of the magazine: the resolver keeps its tables by it
-    const chain: RigGeometry | null = spec.chain && spec.chain.links.length > 0 ? { kind: 'rig', links: spec.chain.links, joints: spec.chain.joints } : null
+    const chain: RigGeometry | null = spec.chain && spec.chain.links.length > 0 ? { kind: 'rig', links: spec.chain.links, joints: spec.chain.joints, ...(spec.chain.inclineParam !== undefined ? { inclineParam: spec.chain.inclineParam } : {}), ...(spec.chain.maxInclineDeg !== undefined ? { maxInclineDeg: spec.chain.maxInclineDeg } : {}) } : null
+    const inclineRad = chain ? rigInclineRad(chain, params) : 0
     const parent = chain ? chain.links[chain.links.length - 1]!.name : ''
     const scale = typeof params.scale === 'number' && params.scale > 0 ? params.scale : 1
-    this.toPart = (p, joints) => {
-      const at = chain ? rigWorldPoses(chain, joints, undefined, scale, params).get(parent) : undefined
-      if (!at) return [p[0] * scale, p[1] * scale, p[2] * scale]
-      const t = qApply(at.quat, [p[0] * scale, p[1] * scale, p[2] * scale])
-      return [at.pos[0] + t[0], at.pos[1] + t[1], at.pos[2] + t[2]]
+    this.toPart = (p, io) => {
+      const at = chain ? rigWorldPoses(chain, io.joints(), io.subPoses(), scale, params, inclineRad).get(parent) : undefined
+      const s: V3 = [p[0] * scale, p[1] * scale, p[2] * scale]
+      const t: V3 = at ? qApply(at.quat, s) : s
+      // the item's turn about the vertical: where its own +X points, seen from above. One whose +X stands
+      // upright has no such turn, and is made as the part is turned
+      const x = qApply(at ? qMul(at.quat, quat) : quat, [1, 0, 0])
+      const yaw = Math.hypot(x[0], x[2]) > 1e-6 ? Math.atan2(-x[2], x[0]) || 0 : 0
+      return { position: at ? [at.pos[0] + t[0], at.pos[1] + t[1], at.pos[2] + t[2]] : [t[0], t[1], t[2]], yaw }
     }
   }
 
@@ -249,7 +263,11 @@ export class Magazine {
       if (this.startPhase === 'make') {
         // as many as the host takes this tick, each where its position stands now, where its copy is closed on it.
         // One the host does not take stays in the list for the next tick
-        while (this.toMake.length > 0 && io.make(this.product, this.productParams, this.toPart(places[this.toMake[0]!]!, io.joints()))) this.toMake.shift()
+        while (this.toMake.length > 0) {
+          const where = this.toPart(places[this.toMake[0]!]!, io)
+          if (!io.make(this.product, this.productParams, where.position, where.yaw)) break
+          this.toMake.shift()
+        }
         if (this.toMake.length === 0) {
           this.startPhase = 'take'
           this.startFor = 0

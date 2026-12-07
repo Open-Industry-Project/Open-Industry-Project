@@ -59,7 +59,9 @@ A part is one portable, deterministic package:
     and let go, and the rest move up. It stands under any link, so under one a joint moves the stored items move
     with it. `startsFull: true` has a run start with an item in every position, made as the run starts and gone
     when it stops, so the scene needs no stock: a placed copy's param `<link>.stock` (the Inspector's Stock
-    section sets it: Fill, Empty, or a click on a position) is how many it starts with instead. Without
+    section sets it: Fill, Empty, or a click on a position) is how many it starts with instead. The items are
+    made where the positions stand as the run starts (joints, a pose the script sets, an inclined rig), each
+    turned about the vertical as its position is; a position that is tilted gets an upright item. Without
     `startsFull` a run starts with the cargo parts standing in the positions, parented to the part (Fill places
     them). `ctx.dispense(link)` asks for one item (requests are counted) and `ctx.magazine(link)` gives `count`,
     `capacity`, `empty`, `full`, `blocked`, `busy`, `dispensed`, `front` and `going`; it is null only for a link

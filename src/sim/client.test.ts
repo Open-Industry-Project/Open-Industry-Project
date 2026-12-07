@@ -211,3 +211,46 @@ describe('hang watchdog', () => {
     }
   })
 })
+
+describe('a magazine request made while stopped (dispense)', () => {
+  const sent = () => FakeWorker.last!.messages.map((m) => (m as { type?: string }).type).filter((t) => t === 'start' || t === 'dispense')
+  const done = (client: { dispose(): void }) => {
+    client.dispose()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+
+  it('follows the start message of a run that starts within three seconds, once', async () => {
+    const { client } = await makeClient()
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      client.dispense('m', 'mag')
+      expect(sent()).toEqual([])
+      now.mockReturnValue(3900)
+      client.start({ parts: [] } as unknown as SceneJSON)
+      expect(sent()).toEqual(['start', 'dispense'])
+      expect(FakeWorker.last!.messages.find((m) => (m as { type?: string }).type === 'dispense')).toEqual({ type: 'dispense', partId: 'm', link: 'mag' })
+      // the next run does not get it again, and a request during a run goes at once
+      client.stop()
+      client.start({ parts: [] } as unknown as SceneJSON)
+      expect(sent()).toEqual(['start', 'dispense', 'start'])
+      client.dispense('m', 'mag')
+      expect(sent()).toEqual(['start', 'dispense', 'start', 'dispense'])
+    } finally {
+      done(client)
+    }
+  })
+
+  it('is dropped when the run starts later than that', async () => {
+    const { client } = await makeClient()
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      client.dispense('m', 'mag')
+      now.mockReturnValue(4100)
+      client.start({ parts: [] } as unknown as SceneJSON)
+      expect(sent()).toEqual(['start'])
+    } finally {
+      done(client)
+    }
+  })
+})

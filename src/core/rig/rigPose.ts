@@ -1267,8 +1267,8 @@ export interface PosableArraySpec {
   quat?: Quat
   /** a magazine link under another link: the links above it, root first, and the joints that move them (with the
    *  joint each follower follows). The magazine poses them with the placed copy's params and the joints as they
-   *  stand, to make its starting items where its positions are */
-  chain?: { links: RigLink[]; joints: RigJoint[] }
+   *  stand, to make its starting items where its positions are. A rig that inclines carries its incline too */
+  chain?: { links: RigLink[]; joints: RigJoint[]; inclineParam?: string; maxInclineDeg?: number }
 }
 
 /** The rig's posable array links (`array.posable`), as the JSON a behavior is created with, or undefined when it has
@@ -1277,6 +1277,8 @@ export function posableArraysJson(geometry: { kind: string; links?: readonly Rig
   if (geometry.kind !== 'rig' || !geometry.links) return undefined
   const byName = new Map(geometry.links.map((l) => [l.name, l]))
   const allJoints = (geometry as { joints?: readonly RigJoint[] }).joints ?? []
+  const { inclineParam, maxInclineDeg } = geometry as { inclineParam?: string; maxInclineDeg?: number }
+  const incline = inclineParam !== undefined ? { inclineParam, ...(maxInclineDeg !== undefined ? { maxInclineDeg } : {}) } : {}
   const restOf = (l: RigLink): Pick<PosableArraySpec, 'quat' | 'chain'> => {
     const links: RigLink[] = []
     for (let up = l.parent !== undefined ? byName.get(l.parent) : undefined, guard = 0; up && guard < 64; up = up.parent !== undefined ? byName.get(up.parent) : undefined, guard++) {
@@ -1295,7 +1297,7 @@ export function posableArraysJson(geometry: { kind: string; links?: readonly Rig
       if (leader && !joints.includes(leader)) joints.push(leader)
     }
     const own = restQuatOf(l)
-    return { ...(own !== IDENTITY_QUAT ? { quat: own } : {}), ...(links.length > 0 ? { chain: { links, joints } } : {}) }
+    return { ...(own !== IDENTITY_QUAT ? { quat: own } : {}), ...(links.length > 0 ? { chain: { links, joints, ...incline } } : {}) }
   }
   const specs: PosableArraySpec[] = geometry.links
     .filter((l) => l.array?.posable === true)

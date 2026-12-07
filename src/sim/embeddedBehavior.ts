@@ -869,10 +869,11 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
             return t ? t.n - (t.held ?? 0) : 0
           },
           joints: () => measuredJoints,
+          subPoses: () => out.subPoses,
           // the host takes a few items a tick from one part: one it does not take is asked for again
-          make: (product, productParams, position) => {
+          make: (product, productParams, position, yaw) => {
             const before = out.spawns.length
-            ctx.spawn({ part: product, params: productParams, offset: [position[0], position[1], position[2]] })
+            ctx.spawn({ part: product, params: productParams, offset: [position[0], position[1], position[2]], ...(yaw !== 0 ? { yaw } : {}) })
             return out.spawns.length > before
           },
         },
