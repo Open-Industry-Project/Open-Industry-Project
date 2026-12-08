@@ -1,9 +1,9 @@
 // The geometry a cargo part's batch is merged from (bakedCargoGeometry): a model's attributes arrive in whatever form
 // its file stores them, and the bake has to give floats in part-local metres for all of them.
 import { describe, expect, it } from 'vitest'
-import { BoxGeometry, BufferAttribute, BufferGeometry, InterleavedBuffer, InterleavedBufferAttribute, Matrix4 } from 'three'
+import { BoxGeometry, BufferAttribute, BufferGeometry, Group, InterleavedBuffer, InterleavedBufferAttribute, Matrix4, Mesh, MeshStandardMaterial } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { bakedCargoGeometry } from './partCargoMesh'
+import { bakedCargoGeometry, cargoPiecesOf } from './partCargoMesh'
 
 const positions = (g: BufferGeometry): number[] => Array.from(g.getAttribute('position').array as Float32Array, (v) => +v.toFixed(4))
 
@@ -63,5 +63,50 @@ describe('bakedCargoGeometry', () => {
     const merged = mergeGeometries([bakedCargoGeometry(quantizedTriangle(), new Matrix4()), bakedCargoGeometry(plain, new Matrix4())], false)
     expect(merged).not.toBeNull()
     expect(merged!.getAttribute('position').count).toBe(6)
+  })
+})
+
+describe('cargoPiecesOf', () => {
+  /** a pack: `jars` jars, each with its own glass and lid material objects, and a body the cargo colour paints */
+  function pack(jars: number, bodyColor: number): Group {
+    const root = new Group()
+    for (let i = 0; i < jars; i++) {
+      const glass = new Mesh(new BoxGeometry(0.1, 0.2, 0.1), new MeshStandardMaterial({ color: 0xaaccdd, transparent: true, opacity: 0.4 }))
+      const lid = new Mesh(new BoxGeometry(0.1, 0.02, 0.1), new MeshStandardMaterial({ color: 0x333333 }))
+      glass.position.x = lid.position.x = i * 0.2
+      root.add(glass, lid)
+    }
+    root.add(new Mesh(new BoxGeometry(1, 0.05, 0.3), new MeshStandardMaterial({ color: bodyColor })))
+    return root
+  }
+
+  it('merges materials that draw the same, however many objects they are', () => {
+    const pieces = cargoPiecesOf(pack(9, 0xffffff), pack(9, 0x000000))
+    // glass, lids and the body: 19 material objects, 3 looks
+    expect(pieces).toHaveLength(3)
+    const tris = (g: BufferGeometry): number => g.getAttribute('position').count / 3
+    expect(pieces.map((p) => tris(p.geometry))).toEqual([9 * 12, 9 * 12, 12])
+    expect(pieces.map((p) => p.tinted)).toEqual([false, false, true])
+  })
+
+  it('keeps a tinted material apart from an untinted one of the same colour', () => {
+    const white = pack(1, 0xffffff)
+    const black = pack(1, 0x000000)
+    // a fixed white label: the same look as the body in the white build, but the colour does not reach it
+    white.add(new Mesh(new BoxGeometry(0.1, 0.1, 0.01), new MeshStandardMaterial({ color: 0xffffff })))
+    black.add(new Mesh(new BoxGeometry(0.1, 0.1, 0.01), new MeshStandardMaterial({ color: 0xffffff })))
+    const pieces = cargoPiecesOf(white, black)
+    expect(pieces).toHaveLength(4)
+    expect(pieces.filter((p) => p.tinted)).toHaveLength(1)
+  })
+
+  it('keeps materials apart that differ in anything drawn', () => {
+    const root = (): Group => {
+      const g = new Group()
+      g.add(new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial({ color: 0x808080, roughness: 0.2 })))
+      g.add(new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial({ color: 0x808080, roughness: 0.9 })))
+      return g
+    }
+    expect(cargoPiecesOf(root(), root())).toHaveLength(2)
   })
 })

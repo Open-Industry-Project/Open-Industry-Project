@@ -1,6 +1,8 @@
 // The instanced-batch geometry of a cargo part with its own body (docs/cargo-bodies.md, core/cargoBody.ts): the part's
-// own visual, built once per shape, baked into part-local space and merged per material, so every body of that shape
-// draws in one instanced mesh per material, as boxes, pallets and totes do.
+// own visual, built once per shape, baked into part-local space and merged per material look, so every body of that
+// shape draws in one instanced mesh per look, as boxes, pallets and totes do. Materials that draw the same merge even
+// when they are separate objects: a pack of nine jars has nine glass materials, and one batch per object made it 33
+// batches, each with its own draw, shadow draw and instance buffers.
 //
 // The visual is built twice, with the part's colour param set white and then black. A material whose colour differs
 // between the two is the one the colour tints: its batch takes each body's colour per instance (instanceColor), and is
@@ -17,8 +19,9 @@ import { getPackage } from '../../core/parts/partRegistry'
 import type { PartInstance } from '../../core/types'
 import type { PartVisual } from './registry'
 import { createCustomVisual } from './sdkPart'
+import { materialLookKey } from '../viewport/instancePool'
 
-/** One material's share of a part's visual, merged: what one instanced batch draws. */
+/** One material look's share of a part's visual, merged: what one instanced batch draws. */
 export interface PartCargoPiece {
   geometry: BufferGeometry
   material: Material
@@ -124,28 +127,49 @@ export function rebuildPartCargoMesh(m: PartCargoMesh): PartCargoMesh {
 }
 
 function piecesFrom(visual: PartVisual, twin: PartVisual): PartCargoMesh {
-  const white = drawn(visual.object)
-  const black = drawn(twin.object)
-  // material -> its geometries, and whether the colour moved it (the same structure: walked in the same order)
-  const byMaterial = new Map<Material, { geos: BufferGeometry[]; tinted: boolean }>()
-  white.forEach(({ mesh, matrix }, i) => {
+  return { pieces: cargoPiecesOf(visual.object, twin.object), visual, twin, rev: revOf(visual), twinRev: revOf(twin) }
+}
+
+/**
+ * The batch pieces of a visual: one per material look, from the visual built white (`root`) and its twin built black
+ * (`twinRoot`), which tells the tinted materials apart.
+ */
+export function cargoPiecesOf(root: Object3D, twinRoot: Object3D): PartCargoPiece[] {
+  const white = drawn(root)
+  const black = drawn(twinRoot)
+  // whether the colour moved each material (the twin has the same structure: walked in the same order)
+  const tintedMaterials = new Set<Material>()
+  white.forEach(({ mesh }, i) => {
     const other = black[i]?.mesh
+    if (!other) return
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    const otherMats = other ? (Array.isArray(other.material) ? other.material : [other.material]) : []
+    const otherMats = Array.isArray(other.material) ? other.material : [other.material]
+    mats.forEach((m, k) => {
+      const om = otherMats[k]
+      if (m && om && colorOf(om) !== colorOf(m)) tintedMaterials.add(m)
+    })
+  })
+  // look -> its geometries and the first material with that look. A tinted material never merges with an untinted
+  // one, even when the white build makes them look the same.
+  const lookOf = new Map<Material, string>()
+  const byLook = new Map<string, { material: Material; geos: BufferGeometry[]; tinted: boolean }>()
+  white.forEach(({ mesh, matrix }) => {
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
     mats.forEach((m, k) => {
       if (!m) return
       // a multi-material mesh draws each material over its own index group
       const grp = Array.isArray(mesh.material) ? mesh.geometry.groups.find((gr) => (gr.materialIndex ?? 0) === k) : undefined
       if (Array.isArray(mesh.material) && !grp) return
-      const entry = byMaterial.get(m) ?? { geos: [], tinted: false }
+      const tinted = tintedMaterials.has(m)
+      let look = lookOf.get(m)
+      if (look === undefined) lookOf.set(m, (look = `${tinted ? 't' : 'u'}|${materialLookKey(m)}`))
+      const entry = byLook.get(look) ?? { material: m, geos: [], tinted }
       entry.geos.push(bakedCargoGeometry(mesh.geometry, matrix, grp))
-      const om = otherMats[k]
-      if (om && colorOf(om) !== colorOf(m)) entry.tinted = true
-      byMaterial.set(m, entry)
+      byLook.set(look, entry)
     })
   })
   const pieces: PartCargoPiece[] = []
-  for (const [material, { geos, tinted }] of byMaterial) {
+  for (const { material, geos, tinted } of byLook.values()) {
     const merged = mergeGeometries(geos, false)
     for (const g of geos) g.dispose() // copies made here, never drawn
     if (!merged) continue
@@ -153,7 +177,7 @@ function piecesFrom(visual: PartVisual, twin: PartVisual): PartCargoMesh {
     merged.computeBoundingSphere()
     pieces.push({ geometry: merged, material: material.clone(), tinted })
   }
-  return { pieces, visual, twin, rev: revOf(visual), twinRev: revOf(twin) }
+  return pieces
 }
 
 /** Has a model loaded into either visual since the pieces were built (the pieces should be rebuilt)? */

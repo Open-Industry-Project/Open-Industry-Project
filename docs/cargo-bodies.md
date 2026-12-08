@@ -36,7 +36,8 @@ duplicate it.
   per run (sim/frameWire.ts). The stopped scene's frame (`buildAuthoredCargoFrame`) carries the same, so a placed drum
   draws as a drum before Run.
 - **Rendering** (render/parts/partCargoMesh.ts): the part's own visual built once per shape, baked into part-local
-  space and merged per material, so every body of that shape draws in one instanced batch per material. The visual is
+  space and merged per material look, so every body of that shape draws in one instanced batch per look (materials that
+  draw the same merge, however many objects they are: nine jars in a pack are one glass batch). The visual is
   built with the colour param white and again black; a material that differs is tinted per body, the rest keep their
   colour. Every attribute is copied out as floats before the bake: a model's can be quantized integers, which a
   matrix baked in place would wrap. A late-loading model moves the visual's structure version, and the batches

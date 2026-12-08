@@ -1071,6 +1071,15 @@ function materialKey(mat: Material | undefined): string {
   return `${mat.constructor?.name}|${graph}|${prog}|tex=${tex}|id=${renderIdentityKey(mat)}|m${m.metalness ?? '-'}|r${m.roughness ?? '-'}|o${mat.opacity}|t${mat.transparent ? 1 : 0}|s${mat.side}`
 }
 
+/**
+ * A key two materials share only when they draw the same: the merge key and the auditor's independent key together.
+ * For a merge made once (a cargo shape's pieces, parts/partCargoMesh.ts), never on the frame path: the deep key walks
+ * every property.
+ */
+export function materialLookKey(mat: Material): string {
+  return `${materialKey(mat)}#${materialDeepKey(mat)}`
+}
+
 // Fields that say nothing about how a material renders: object identity, the dirty counter, and
 // the author-facing name. userData is excluded here because renderIdentityKey already covers it
 // with the nesting rules that keep a per-frame uniform bag out.
