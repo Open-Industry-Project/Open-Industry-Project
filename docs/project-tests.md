@@ -502,7 +502,15 @@ A test runs real physics, so a program that is right on paper can still meet wha
 ## In the app
 
 The editor runs a project's tests in place: run all, red/green per check (`sim.runTests`,
-`TestResultsOverlay.tsx`). The agent's `run_test` uses the same run.
+`TestResultsOverlay.tsx`). The agent's `run_test` uses the same run. Run Project Tests is in the Simulation menu
+on the desktop, the Project menu in a browser, and the command palette.
+
+New Project Test… beside it is where a test starts for a person
+([AddToProjectDialog.tsx](../src/editor/components/AddToProjectDialog.tsx)). Copy prompt puts on the clipboard a
+prompt for an AI assistant that has no connection to the app: the guide's "Writing tests" section and the open
+project's parts, tags, program and test names. The assistant's answer is pasted into the dialog, or a `.json` file
+is dropped on it. The dialog checks it as `save_test` does, warns of an input the program would not receive and of a test it
+would replace, and keeps it in the project.
 
 They run in a worker of their own (`projectTests.worker.ts`), started for the run and ended with it, so the editor
 stays live while a long test steps. The worker gets a copy of the project, with every part the page has registered

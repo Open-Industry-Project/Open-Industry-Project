@@ -10,7 +10,7 @@ import { AgentToolError, assertEditable, str, type AgentTool } from './toolKit'
 const CANNOT_KEEP = 'this editor cannot keep tutorials (it is view-only, or in a shared project, which carries none)'
 
 /** The format in brief, for an agent that has not read the guide: what a tutorial file holds and the two fixed lists. */
-function vocabulary(): Record<string, unknown> {
+export function vocabulary(): Record<string, unknown> {
   return {
     format: TUTORIAL_FORMAT,
     tutorial: `{ format, id, title, summary?, onOpen?, start?: { program }, steps: [...] }. \`start.program\` is the whole program text the lesson begins from; Start and Restart put it back. \`onOpen\` is what the project does with the tutorial when it opens: ${TUTORIAL_ON_OPEN.join(', ')} (offer without it; start begins it at once, for a project that is the lesson).`,
@@ -27,7 +27,9 @@ function vocabulary(): Record<string, unknown> {
  * What the tutorial names that the open project does not have. These are warnings, not refusals: a lesson can name a
  * variable the student is about to write.
  */
-function unknownNames(store: EditorStore, tutorial: ProjectTutorial): string[] {
+export function unknownNames(store: EditorStore, tutorial: ProjectTutorial, reader: 'agent' | 'person' = 'agent'): string[] {
+  // an agent is told which tool keeps a test, and a person is not shown a tool's name
+  const keeps = reader === 'agent' ? ' (save_test keeps one)' : ''
   const s = store.getState()
   const parts = s.scene.parts
   const packages = new Set([...s.userPackages, ...s.bundledPackages].map((p) => p.id))
@@ -70,8 +72,8 @@ function unknownNames(store: EditorStore, tutorial: ProjectTutorial): string[] {
     if (a.when === 'paramValue' && !params.has(a.param)) out.push(`${at}: no part has a parameter '${a.param}'`)
     if (a.when === 'tagValue' && !inProgram(a.tag)) out.push(`${at}: the program does not name '${a.tag}' yet`)
     if (a.when === 'tagSequence') for (const tag of a.tags) if (!inProgram(tag)) out.push(`${at}: the program does not name '${tag}' yet`)
-    if (a.when === 'testsPassed' && a.test !== undefined && !tests.has(a.test)) out.push(`${at}: the project keeps no test named '${a.test}' (save_test keeps one)`)
-    if (a.when === 'testsPassed' && a.test === undefined && tests.size === 0) out.push(`${at}: the project keeps no tests (save_test keeps one)`)
+    if (a.when === 'testsPassed' && a.test !== undefined && !tests.has(a.test)) out.push(`${at}: the project keeps no test named '${a.test}'${keeps}`)
+    if (a.when === 'testsPassed' && a.test === undefined && tests.size === 0) out.push(`${at}: the project keeps no tests${keeps}`)
   })
   return out
 }

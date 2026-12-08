@@ -431,6 +431,10 @@ button.lesson-step-row:disabled {
   /* scrolled into view below the header that stays */
   scroll-margin-top: 40px;
 }
+/* under the list of the project's tutorials: where another one starts */
+.lesson-new {
+  margin-top: 10px;
+}
 /* the step just passed: its tick is drawn large for a moment */
 .lesson-step.just-done .lesson-mark {
   animation: lesson-tick 1.2s ease-out;

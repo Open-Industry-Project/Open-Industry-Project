@@ -11,6 +11,7 @@ import { isReadableTutorial } from '../../core/project/projectTutorial'
 import type { EditorState, EditorStore } from '../store/store'
 import { lessonPanelOnScreen, lessonView, subscribeLesson } from '../tutorial/lessonView'
 import { requestProjectTutorial, savedProjectTutorialRun } from '../tutorial/session'
+import { requestAddToProject } from '../project/addToProject'
 import { TutorialOffer, TutorialQuestion, TutorialStepText } from './TutorialStepText'
 
 const M = defineMessages('lesson', {
@@ -27,6 +28,7 @@ const M = defineMessages('lesson', {
   done: 'Done',
   intro: 'This project comes with a walkthrough. You do each step yourself, and it moves on when you have.',
   none: 'This project has no tutorials.',
+  newTutorial: 'New tutorial…',
   start: 'Start',
   resume: 'Resume',
   needsNewer: 'Needs a newer version of the app',
@@ -118,6 +120,12 @@ export function LessonPanel({ store, state }: LessonPanelProps): ReactElement {
               })}
             </ul>
           </>
+        )}
+        {/* where another one starts (commands.ts file.newTutorial); a room carries no tutorials */}
+        {!state.readOnly && !state.collab && !state.demoSession && (
+          <button className="tut-btn tut-btn-ghost lesson-new" data-testid="lesson-new" onClick={() => requestAddToProject('tutorial')}>
+            {t(M.newTutorial)}
+          </button>
         )}
       </div>
     )

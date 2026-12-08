@@ -3,6 +3,7 @@
 import '../core/lockdownBoot'
 import { moduleKey, type ProjectModule } from '../core/project/projectModule'
 import { lazy, Suspense } from 'react'
+import { AddToProjectHost } from './components/AddToProjectHost'
 import { createRoot } from 'react-dom/client'
 import { blankScene, setNextIdSuffix } from '../core/scene/scene'
 import { DEFAULT_SIM_HZ } from '../core/types'
@@ -567,6 +568,7 @@ function mount(): void {
   createRoot(document.getElementById('root')!).render(
     <AppCrashBoundary store={store}>
       <App store={store} sim={sim} />
+      <AddToProjectHost store={store} />
       {RunLogOverlay && (
         <Suspense fallback={null}>
           <RunLogOverlay store={store} sim={sim} />

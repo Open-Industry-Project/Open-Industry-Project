@@ -176,6 +176,15 @@ that the project does not have, in its fields or in a phrase of its text.
   written with the app open beside the editor.
 - There is no tutorial editor in the app. A tutorial is written as a file in the project folder (desktop, or a
   linked folder in Chrome or Edge), or added to an unzipped `.oip`.
+- New Tutorial… (the File menu, the Project menu in a browser, the command palette, and under the list in the
+  Lesson panel) is where one starts ([AddToProjectDialog.tsx](../src/editor/components/AddToProjectDialog.tsx)). It
+  offers two ways. Where the project has a folder, Create keeps a four-step example under a title, to be changed as
+  a file. Copy prompt puts on the
+  clipboard a prompt for an AI assistant that has no connection to the app: the format's two lists, an example, and
+  the open project's parts, tags, program and test names. The assistant's answer is pasted into the dialog, or a
+  `.json` file is dropped on it. The dialog reads the object out of the answer and checks it as `save_tutorial`
+  does, with the same warnings. It refuses a step that shows a picture or a clip the project does not hold, since
+  pasted text cannot bring a file.
 - A room carries no tutorials, as it carries no tests. The owner's project keeps them.
 
 ## In the code
@@ -195,6 +204,9 @@ that the project does not have, in its fields or in a phrase of its text.
 - [editor/tutorial/lessonCode.ts](../src/editor/tutorial/lessonCode.ts): `projectSteps.ts` and the Lesson panel are
   fetched only for a project that has a tutorial, as one unit. Nothing the first frame waits for may import either
   of them. A run that starts or resumes before they have come keeps its place and shows no step until they do.
+- [editor/project/addToProjectText.ts](../src/editor/project/addToProjectText.ts): the starter tutorial, the
+  reading of a pasted tutorial or test, and the two prompts. It is fetched with the dialog
+  ([AddToProjectHost.tsx](../src/editor/components/AddToProjectHost.tsx)).
 - [editor/dockLayout.ts](../src/editor/dockLayout.ts) `CONDITIONAL_PANELS`: the Lesson panel is kept in the stored
   layout and left out of the one that is drawn (`hideDockPanel`) until the project has a tutorial.
 
