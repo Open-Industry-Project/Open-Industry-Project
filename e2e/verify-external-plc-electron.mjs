@@ -836,7 +836,7 @@ try {
   await logixPlc.retire()
 
   // The same link to a Micro800: the family is the only setting that changes, and the path kept from the Logix
-  // setup is neither shown nor sent (ab_server's Micro800 answers nothing to a request routed through one)
+  // setup is neither shown nor sent (ab_server's Micro800 refuses a request routed through one)
   console.log("--- EtherNet/IP: a Micro800's tags by name ---")
   const m800Port = await freePort()
   logixPlc = await logix(m800Port, true)

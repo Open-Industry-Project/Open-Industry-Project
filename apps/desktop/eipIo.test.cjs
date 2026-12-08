@@ -5,10 +5,9 @@
 // comes back, one that was never there, and a Micro800 (no path) beside the ControlLogix.
 //
 // ab_server is a tag table with no program, so nothing here "scans": a write is read back as it was written. It
-// answers two things differently from a real controller. Both are pinned below, so a library bump that changes them
-// is seen. A missing tag is PLCTAG_ERR_BAD_PARAM; a ControlLogix answers "path destination unknown", which libplctag
-// reports as PLCTAG_ERR_NOT_FOUND, and core/io/eip.ts eipStatusMessage reads both the same. And it does not implement
-// the read-modify-write service, so writing one bit of a DINT (`Count.3`) is PLCTAG_ERR_UNSUPPORTED here.
+// answers one thing differently from a real controller, pinned below so a library bump that changes it is seen. A
+// missing tag is PLCTAG_ERR_BAD_PARAM; a ControlLogix answers "path destination unknown", which libplctag reports as
+// PLCTAG_ERR_NOT_FOUND, and core/io/eip.ts eipStatusMessage reads both the same.
 
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
@@ -115,10 +114,12 @@ async function main() {
     await other.bind([{ name: 'Speed' }])
     assert.deepEqual((await other.exchange([], ['Speed'])).reads, [{ value: 1.25, status: 'ok' }])
 
-    // 3. per-item statuses, not a failed cycle: a tag that was never bound, and ab_server's missing read-modify-write
+    // 3. per-item statuses, not a failed cycle: a tag that was never bound fails beside a write that lands. The write
+    // is one bit of a DINT, which changes that bit and leaves the rest of the word (41 = 0b101001 -> 33 = 0b100001)
     const odd = await plc.exchange([{ name: 'Count.3', value: false }, { name: 'Nope', value: 1 }], ['Eye'])
-    assert.deepEqual(odd.writes, ['PLCTAG_ERR_UNSUPPORTED', 'PLCTAG_ERR_BAD_PARAM'])
+    assert.deepEqual(odd.writes, ['ok', 'PLCTAG_ERR_BAD_PARAM'])
     assert.deepEqual(odd.reads, [{ value: true, status: 'ok' }])
+    assert.deepEqual((await plc.exchange([], ['Count', 'Count.3'])).reads, [{ value: 33, status: 'ok' }, { value: false, status: 'ok' }])
 
     // 4. a cycle is quick: the session runs one every 20 ms
     const t0 = Date.now()
@@ -127,11 +128,20 @@ async function main() {
     console.log(`  a write + two reads: ${perCycle.toFixed(1)} ms per cycle`)
     assert.ok(perCycle < 100, `a cycle took ${perCycle} ms`)
 
-    // 4b. the tag listing. ab_server does not implement it, so here it says so as a status, quickly, and the link
-    // still works. The listing's own layout is checked on bytes built by hand.
+    // 4b. the tag listing: every tag by name with its type, an array's with its dimension bit (0x2000), quickly, and
+    // the link still works. Programs and structures, which ab_server has none of, are checked on bytes built by hand.
+    const byName = (l) => ({ ...l, tags: l.tags?.toSorted((a, b) => a.name.localeCompare(b.name)) })
+    const LISTED = [
+      { name: 'Count', type: 0xc4 },
+      { name: 'Eye', type: 0xc1 },
+      { name: 'Lane', type: 0x20c4 },
+      { name: 'Level', type: 0xc3 },
+      { name: 'Run', type: 0xc1 },
+      { name: 'Speed', type: 0xca },
+    ]
     const t3 = Date.now()
-    assert.deepEqual(await plc.listTags(), { error: '', status: 'PLCTAG_ERR_UNSUPPORTED' })
-    assert.ok(Date.now() - t3 < 1500, `the refused listing took ${Date.now() - t3} ms`)
+    assert.deepEqual(byName(await plc.listTags()), { error: '', status: 'ok', tags: LISTED })
+    assert.ok(Date.now() - t3 < 1500, `the listing took ${Date.now() - t3} ms`)
     assert.equal((await plc.exchange([], ['Eye'])).reads[0].status, 'ok')
     const entry = (name, type) => {
       const b = Buffer.alloc(22 + name.length)
@@ -180,7 +190,7 @@ async function main() {
     assert.deepEqual((await nobody.bind([{ name: 'Eye' }])).tags, [{ status: 'PLCTAG_ERR_TIMEOUT', cip: null }])
     assert.ok(Date.now() - t2 < 1500)
 
-    // 8. a Micro800: no path, the same types and the same cycle. A Logix link aimed at it gets no answer at all
+    // 8. a Micro800: no path, the same types and the same cycle. A Logix link's path is refused there, as a module refuses a wrong one
     const m800Port = await freePort()
     const m800 = await abServer(m800Port, ['--plc=Micro800'])
     try {
@@ -198,11 +208,11 @@ async function main() {
         { value: 1.25, status: 'ok' },
         { value: true, status: 'ok' },
       ])
-      assert.deepEqual(await micro.listTags(), { error: '', status: 'PLCTAG_ERR_UNSUPPORTED' })
+      assert.deepEqual(byName(await micro.listTags()), { error: '', status: 'ok', tags: LISTED })
       assert.match(micro.open({ gateway: `127.0.0.1:${m800Port}`, path: '1,0', family: 'micro800' }).error, /takes no path/)
       const wrong = link()
       wrong.open({ gateway: `127.0.0.1:${m800Port}`, path: '1,0' })
-      assert.deepEqual((await wrong.bind([{ name: 'Eye' }])).tags, [{ status: 'PLCTAG_ERR_TIMEOUT', cip: null }])
+      assert.deepEqual((await wrong.bind([{ name: 'Eye' }])).tags, [{ status: 'PLCTAG_ERR_BAD_PARAM', cip: null }])
     } finally {
       m800.kill()
     }

@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
-const VERSION = '2.7.2'
+const VERSION = '2.7.3'
 const BASE = `https://github.com/libplctag/libplctag/releases/download/v${VERSION}`
 const LICENSE = { url: `https://raw.githubusercontent.com/libplctag/libplctag/v${VERSION}/LICENSE-1.MPL`, sha256: 'fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85' }
 
@@ -27,22 +27,22 @@ const LICENSE = { url: `https://raw.githubusercontent.com/libplctag/libplctag/v$
 const PLATFORMS = {
   'win32-x64': {
     zip: `libplctag_${VERSION}_windows_x64_tools.zip`,
-    sha256: '4efb92b0d192ce50103683102acaf77d074c5b3c1d26dd32f06a4806fe0118b1',
+    sha256: 'a8879975b95bf1d7a7d69510002dc04c3390f1c48fbb64e7b3de1eeb70748f58',
     files: { 'plctag.dll': 'plctag.dll', 'ab_server.exe': 'ab_server.exe' },
   },
   'linux-x64': {
     zip: `libplctag_${VERSION}_ubuntu_x64_tools.zip`,
-    sha256: '809c2279142050df2d70d05872fa3702724162b020aae3d08b12aa2fe4e56f29',
+    sha256: '0914bfec8770a07fbcd3f7ba99d7243311ae0aefe40bc2b00ac6af5c7ebf2597',
     files: { 'libplctag.so': 'libplctag.so', ab_server: 'ab_server' },
   },
   'darwin-arm64': {
     zip: `libplctag_${VERSION}_macos_aarch64_tools.zip`,
-    sha256: '903ea9617fcbfd7c302122b27419babc1835dd95893f1708bbe5e7328665a1f6',
+    sha256: '1cae57cd1d4aa51da301c163c64deea6cc4721606aa4affcd4e8193db45e3a5f',
     files: { 'libplctag.dylib': 'libplctag.dylib', ab_server: 'ab_server' },
   },
   'darwin-x64': {
     zip: `libplctag_${VERSION}_macos_x64_tools.zip`,
-    sha256: '0e57a9b951622072a1e760a5b364bc397926464d0f620d4dbbac6f9084e8ec11',
+    sha256: '825ab4c6120453618498698583e13610b1f8e536ba349c2dd8072a55e02463a7',
     files: { 'libplctag.dylib': 'libplctag.dylib', ab_server: 'ab_server' },
   },
 }

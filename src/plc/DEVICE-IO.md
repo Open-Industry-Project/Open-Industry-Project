@@ -462,21 +462,20 @@ failing as unreachable (timeout, bad gateway ...): the outputs go off, and the t
 later. Like OPC UA, a controller in Program mode still answers, so it is not detected.
 
 **Which failures mean what is read off libplctag's own CIP error table** (`src/libplctag/protocols/ab/error_codes.c`
-in v2.7.2), not guessed. Only statuses no answer can produce (timeout, socket, session) count as "nothing
+in v2.7.3), not guessed. Only statuses no answer can produce (timeout, socket, session) count as "nothing
 answered"; REMOTE_ERR is that table's "Unknown error code" / "Miscellaneous", a reply, so it stays one tag's
-problem. A wrong path does not time out on real hardware the way it does against ab_server: the Ethernet
-module answers it itself ("Link Address Not Valid" -> BAD_PARAM, "Port Not Available" -> BAD_DEVICE), the same
-statuses a missing tag gives. So when every tag fails that way the link reports one thing (check the path, then
+problem. A wrong path does not time out: the Ethernet module answers it itself ("Link Address Not Valid" ->
+BAD_PARAM, "Port Not Available" -> BAD_DEVICE), the same statuses a missing tag gives, and ab_server answers a
+path that is not its own with BAD_PARAM too. So when every tag fails that way the link reports one thing (check the path, then
 the names; `eipNothingAnswered`) instead of calling each tag missing.
 
-**ab_server is not a controller** in two ways the smoke test pins: a missing tag answers BAD_PARAM (a real one
-answers NOT_FOUND; both read "the controller has no tag named ..."), and writing one bit (`Count.3`) is
-UNSUPPORTED there, because it lacks the read-modify-write service a Logix controller has. The smoke test runs the
-same checks against ab_server's Micro800 mode, which also refuses the tag listing. On a real Micro800, libplctag
-2.7.2 sends the same `@tags` request as for Logix (ab_common.c gates it on Logix or Micro800) and normalises the
-reply to the same entry layout, which libplctag's own `list_tags_micro8x0` tool reads; a Micro850 user reported it
-listing reliably from libplctag 2.6.10, after a regression in earlier 2.6 releases. The listing leaves out BOOL
-arrays, which the tag picker drops anyway. The link has not been run against real Logix or Micro800 hardware.
+**ab_server is not a controller** in one way the smoke test pins: a missing tag answers BAD_PARAM (a real one
+answers NOT_FOUND; both read "the controller has no tag named ..."). It writes one bit of a word (`Count.3`) and
+lists its tags, and the smoke test checks both. The smoke test runs the same checks against ab_server's Micro800
+mode, the listing included: libplctag sends a Micro800 the same `@tags` request as a Logix controller and hands
+back the same entry layout. A Micro850 user reported it listing reliably from libplctag 2.6.10, after a regression
+in earlier 2.6 releases. The listing leaves out BOOL arrays, which the tag picker drops anyway. The link has not
+been run against real Logix or Micro800 hardware.
 
 ## By name: ADS to a TwinCAT runtime
 

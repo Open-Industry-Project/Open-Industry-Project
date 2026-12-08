@@ -110,7 +110,7 @@ describe('what a status means', () => {
     expect(eipUnreachable('PLCTAG_ERR_REMOTE_ERR')).toBe(false)
   })
 
-  // what a ControlLogix chassis answers, as libplctag v2.7.2 translates it (src/libplctag/protocols/ab/error_codes.c)
+  // what a ControlLogix chassis answers, as libplctag v2.7.3 translates it (src/libplctag/protocols/ab/error_codes.c)
   describe('when no tag answered', () => {
     const tags = ['Eye', 'Run', 'Speed']
 

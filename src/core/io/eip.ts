@@ -133,7 +133,7 @@ export function fromEipValue(b: Pick<EipBinding, 'cip' | 'bit'>, v: unknown): bo
  * libplctag status names that mean nothing answered: no reply in time, or the socket, session or connection failed.
  * On these the link retries the whole connection; anything else came back from the far end and is about the request.
  *
- * Read off libplctag's own table of CIP errors (src/libplctag/protocols/ab/error_codes.c, v2.7.2): a
+ * Read off libplctag's own table of CIP errors (src/libplctag/protocols/ab/error_codes.c, v2.7.3): a
  * controller's answer is translated there, and a status that only an answer can produce is left out, however it
  * sounds. So REMOTE_ERR is not here: it is that table's "Unknown error code", "Miscellaneous" and "Store operation
  * failure", every one of them a reply. Treating it as silence would cycle the connection forever on one bad tag.

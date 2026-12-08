@@ -263,14 +263,14 @@ own `package.json` and loaded by the main process, not the web bundle:
 | node-opcua-client, node-opcua-server, node-opcua-certificate-manager (and the node-opcua packages they depend on) | MIT |
 | electron-updater | MIT |
 | koffi (the FFI that loads libplctag) | MIT |
-| libplctag 2.7.2 (native library: `plctag.dll` / `libplctag.so`) | MPL-2.0 OR LGPL-2.0-or-later (distributed here under MPL-2.0) |
+| libplctag 2.7.3 (native library: `plctag.dll` / `libplctag.so` / `libplctag.dylib`) | MPL-2.0 OR LGPL-2.0-or-later (distributed here under MPL-2.0) |
 
 libplctag is not an npm package. It is the upstream release binary, shipped
-unmodified: `scripts/fetch-libplctag.mjs` downloads the pinned v2.7.2 release
+unmodified: `scripts/fetch-libplctag.mjs` downloads the pinned v2.7.3 release
 archive for the platform from <https://github.com/libplctag/libplctag/releases>,
 checks it against a pinned SHA-256 before using it, and writes the MPL-2.0 text
 beside it (`apps/desktop/vendor/libplctag/`). Its source code is at
-<https://github.com/libplctag/libplctag/tree/v2.7.2> (tag `v2.7.2`); the generated desktop licenses file names the same tag.
+<https://github.com/libplctag/libplctag/tree/v2.7.3> (tag `v2.7.3`); the generated desktop licenses file names the same tag.
 
 The desktop app carries their complete license texts the same way, generated from the
 shell's production dependency tree before packaging (`scripts/desktop-licenses.mjs`,
