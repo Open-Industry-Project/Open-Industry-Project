@@ -21,7 +21,7 @@ import { saveProject } from './project/saveProject'
 import { copyRoomToProjects } from './project/roomCopy'
 import { ownSharedProject, renameSharedProject, setSpotlight, stopSharing } from './project/sharedProject'
 import { getCollabSnapshot } from '../collab/session'
-import { requestTutorial } from './tutorial/session'
+import { requestProjectTutorial, requestTutorial } from './tutorial/session'
 import { getOipProjectApi, openProjectFromFolder, saveProjectToFolder } from './desktop/desktopProjectBridge'
 import { supportsFolderSync } from './project/projectFolderSync'
 import { canCreateProject, createNewProject, UNTITLED_PROJECT } from './project/newProject'
@@ -223,6 +223,7 @@ const MSG_RELOAD_FAILED_NONE = defineMessage(
 )
 
 const MSG_RUNS_COMPILED = defineMessage('command.runsCompiled', 'The project runs a compiled program, so its program text is not what this would change.')
+const MSG_NO_PROJECT_TUTORIALS = defineMessage('command.help.projectTutorials.none', 'This project has no tutorials. A project can carry its own (tutorials/ in its folder).')
 const MSG_MODULE_NONE = defineMessage('command.plc.removeModule.none', 'The project runs its program text.')
 const MSG_MODULE_HELD = defineMessage('command.plc.removeModule.held', 'The compiled program in this shared project has not been allowed to run here. Whoever put it there can remove it.')
 
@@ -1129,6 +1130,17 @@ const COMMAND_DEFS: readonly Command[] = [
     run: () => requestTutorial(),
   },
   {
+    // The tutorials the open project carries (docs/project-tutorials.md), listed to start one. One item for all of
+    // them, because the native menu and the palette are built from this fixed list. The toolbar's Help menu also
+    // names each one. Not during a demo view: nothing on screen is the project's then.
+    id: 'help.projectTutorials',
+    label: 'Project Tutorials…',
+    group: 'Help',
+    enabled: (ctx) => ctx.state.tutorialCount > 0 && !ctx.state.readOnly && !ctx.state.demoSession,
+    disabledReason: (ctx) => (ctx.state.tutorialCount === 0 ? t(MSG_NO_PROJECT_TUTORIALS) : null),
+    run: () => requestProjectTutorial(),
+  },
+  {
     // The browser's door to the installed app (desktopLink.ts): in a room the app joins the same room; solo the project
     // is handed over and opens there as a copy of its own. Says where to get the app when none opens.
     id: 'help.openInDesktop',
@@ -1443,6 +1455,7 @@ export const DESKTOP_MENU: readonly MenuSection[] = [
     items: [
       { command: 'help.shortcuts' },
       { command: 'help.tutorial' },
+      { command: 'help.projectTutorials' },
       { command: 'help.agentConnections' },
       { separator: true },
       { shell: 'docs' },

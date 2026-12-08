@@ -23,11 +23,10 @@
 // a real folder, so `supportsFolderLink()` is false there and the commands are greyed out. The desktop
 // has its own host (desktopProjectApi.ts), so none of this runs there.
 
-import { folderFilesToProject, PROJECT_MANIFEST, PROJECT_ROOT_FILES, PROJECT_SUBDIRS } from '../../core/project/projectFolder'
+import { folderFilesToProject, isBinaryProjectFile, PROJECT_MANIFEST, PROJECT_ROOT_FILES, PROJECT_SUBDIRS } from '../../core/project/projectFolder'
 import type { ProjectFolderFile } from '../../core/project/projectFolder'
 import type { ProjectJSON } from '../../core/project/project'
 import { hashContents } from '../../core/hash'
-import { isAssetFileInTree } from '../../core/parts/partAssets'
 import type { FolderBaseline, FolderWriteOp, FolderWriteResult } from '../../core/project/folderSync'
 import { bakePart } from '../parts/bakePart'
 import { adoptDocumentInPlace, currentDocumentId, supportsDocumentLibrary } from './documentStore'
@@ -61,7 +60,7 @@ export interface FileLike {
 
 /** A file's contents in the codec's form: an asset file's bytes (core/parts/partAssets.ts), every other file's text. */
 async function contentsOf(path: string, file: { text(): Promise<string>; arrayBuffer?(): Promise<ArrayBuffer> }): Promise<string | Uint8Array> {
-  if (!isAssetFileInTree(path)) return file.text()
+  if (!isBinaryProjectFile(path)) return file.text()
   if (typeof file.arrayBuffer !== 'function') throw new Error(`this folder handle cannot read ${path} as bytes`)
   return new Uint8Array(await file.arrayBuffer())
 }

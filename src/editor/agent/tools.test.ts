@@ -565,6 +565,44 @@ describe('agent tools: run_test', () => {
     expect(r.warnings![0]).toMatch(/^'Start' is a variable of the program but not one of its inputs/)
   })
 
+  it('save_tutorial keeps a lesson in the project, checked as a file is, and says what its steps name that is missing', async () => {
+    const c = ctx()
+    const tutorial = {
+      format: 1,
+      id: 'first-interlock',
+      title: 'A first interlock',
+      start: { program: 'VAR_OUTPUT\n  Run : BOOL;\nEND_VAR\n' },
+      steps: [
+        { title: 'Read it', text: 'This line runs the belt.', spotlight: { place: 'program-text', text: 'Run : BOOL' } },
+        { title: 'Which scan?', text: 'When is Run written?', question: { choices: ['Every scan', 'Once'], answer: 0 } },
+        { title: 'Prove it', text: 'Run the tests.', advance: { when: 'testsPassed', test: 'belt runs' } },
+        { title: 'Look', text: 'This is the belt.', spotlight: { place: 'placed-part', name: 'No such belt' } },
+        { title: 'Find', text: 'Cases leave on [the far belt](part:Far belt).' },
+      ],
+    }
+    const listed = (await ok(c, 'list_tutorials')) as { tutorials: unknown[]; format: { places: Record<string, string>; conditions: Record<string, string[]> } }
+    expect(listed.tutorials).toEqual([])
+    // the format's two lists come with it, so an agent can write one without the docs
+    expect(listed.format.places['program-text']).toMatch(/text/)
+    expect(listed.format.conditions.tagValue).toEqual(['tag', 'equals', 'times?'])
+    expect(await refused(c, 'save_tutorial', { tutorial: { ...tutorial, steps: [{ title: 'x', text: 'y', action: 'click' }] } })).toMatch(/action is not a step field/)
+    const saved = (await ok(c, 'save_tutorial', { tutorial })) as { id: string; tutorials: unknown[]; warnings?: string[] }
+    expect(saved.tutorials).toEqual([{ id: 'first-interlock', title: 'A first interlock' }])
+    // the test it grades by is not kept yet
+    expect(saved.warnings).toEqual([
+      `step 3 "Prove it": the project keeps no test named 'belt runs' (save_test keeps one)`,
+      `step 4 "Look": spotlight names 'No such belt', which is not a placed part's id or name`,
+      `step 5 "Find": the text's "the far belt" names 'Far belt', which is not a placed part's id or name, so pressing it marks nothing`,
+    ])
+    expect(c.store.getState().tutorialCount).toBe(1)
+    // the same id replaces
+    await ok(c, 'save_tutorial', { tutorial: { ...tutorial, title: 'Interlocks' } })
+    expect(((await ok(c, 'list_tutorials')) as { tutorials: { title: string }[] }).tutorials.map((t) => t.title)).toEqual(['Interlocks'])
+    expect(await refused(c, 'delete_tutorial', { id: 'nope' })).toMatch(/has no tutorial 'nope'/)
+    expect(await ok(c, 'delete_tutorial', { id: 'first-interlock' })).toEqual({ tutorials: [] })
+    expect(c.store.getState().tutorialCount).toBe(0)
+  })
+
   it('save_test keeps a named spec in the project; run_test with no spec runs the kept ones', async () => {
     const c = ctx()
     const spec = { name: 'belt runs', duration: 1, checks: [{ tag: 'Run', at: 1, equals: true }] }

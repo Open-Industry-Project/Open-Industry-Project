@@ -353,6 +353,12 @@ export interface IRenderView {
   /** author-mode gizmo placement for a rig node: its world position + its parent's world matrix; null if absent */
   rigLinkGizmo(partId: string, linkName: string): { worldPos: [number, number, number]; parentWorld: number[] } | null
   /**
+   * Where a rig node is seen, in world space: the centre of the box round what the link itself draws. A link's
+   * origin can sit well outside its shape (a pivot under a frame), so a marker goes here. A link that draws nothing
+   * of its own answers with its origin. Null if the link isn't rendered.
+   */
+  rigLinkCentre(partId: string, linkName: string): [number, number, number] | null
+  /**
    * Placement staging (docs/placement-staging.md): tag one scene part id as the live placement
    * preview. The editor stages the part into the scene (a transient scene per pointer-move) and it
    * renders as a normal part, with real shadows and wall occlusion, so the preview is pixel-identical

@@ -47,6 +47,7 @@ import { connectDesktopOpenRequests } from './desktop/desktopProjectBridge'
 import { connectDesktopFileOpens } from './desktop/desktopFileOpen'
 import { importProjectFile } from './project/importProjectFile'
 import { TutorialOverlay } from './components/TutorialOverlay'
+import { useLessonCode } from './tutorial/lessonCode'
 import { PHONE_QUERY } from './demo/phoneDemo'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import { DesktopUpdateToast } from './components/DesktopUpdateToast'
@@ -89,6 +90,7 @@ import {
   clearMaximized,
   clickDockTab,
   defaultDockLayout,
+  hideDockPanel,
   DOCK_SIZES_VERSION,
   dockGridCorners,
   dockSizeVar,
@@ -204,9 +206,7 @@ function readDockSizes(): DockSizes {
   const parsed = readStoredDockSizes()
   const pick = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
   const out = { ...DEFAULT_SIZES }
-  for (const key of Object.keys(DEFAULT_SIZES) as (keyof DockSizes)[]) {
-    out[key] = pick(parsed[key], DEFAULT_SIZES[key])
-  }
+  for (const key of Object.keys(DEFAULT_SIZES) as (keyof DockSizes)[]) out[key] = pick(parsed[key], DEFAULT_SIZES[key])
   return out
 }
 
@@ -382,6 +382,7 @@ function nullView(): IRenderView {
     gripAreaShown: true,
     refreshPackage() {},
     rigLinkGizmo: () => null,
+    rigLinkCentre: () => null,
     rigJointPose: () => null,
     rigJogged: () => false,
     resetRigJog() {},
@@ -508,7 +509,10 @@ export function App({ store, sim }: AppProps) {
   // the bottom dock's height per panel, for those someone has dragged (the rest stand at their defaults)
   const [bottomHeights, setBottomHeights] = useState<BottomHeights>(readBottomHeights)
   // which dock slot (Left / Right / Bottom) holds each panel - reorganizable
-  const [dockLayout, setDockLayout] = useState<DockLayout>(readDockLayout)
+  const [storedLayout, setDockLayout] = useState<DockLayout>(readDockLayout) // what is saved; drawn without the Lesson panel until the project has a tutorial
+  const dockLayout = useMemo(() => (state.tutorialCount > 0 ? storedLayout : hideDockPanel(storedLayout, 'lesson')), [storedLayout, state.tutorialCount])
+  // the Lesson panel is fetched for a project that has a tutorial, and its dock is empty until it has come
+  const lesson = useLessonCode(state.tutorialCount > 0)
   // null = closed; otherwise the tab the dialog opens on (Keyboard from '?' and the Help menu,
   // Preferences from the Settings command)
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)
@@ -565,7 +569,7 @@ export function App({ store, sim }: AppProps) {
     return () => clearTimeout(timer)
   }, [sizes, bottomHeights])
 
-  useEffect(() => saveDockLayout(dockLayout), [dockLayout])
+  useEffect(() => saveDockLayout(storedLayout), [storedLayout])
 
   // ── Document identity ───────────────────────────────────────────────────
   // The app opens straight onto the autosave (main.tsx), so the window title names the open document, as VS Code
@@ -1217,6 +1221,8 @@ export function App({ store, sim }: AppProps) {
         return <HistoryPanel store={store} state={state} />
       case 'problems':
         return <ProblemsPanel store={store} state={state} controller={controller} />
+      case 'lesson':
+        return lesson ? <lesson.LessonPanel store={store} state={state} /> : null
       case 'watch':
         return (
           <Suspense fallback={null}>

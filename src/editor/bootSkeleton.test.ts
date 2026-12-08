@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_BOTTOM_HEIGHT, DOCK_PANEL_TITLES, SLOT_ORDER, buildDockGrid, defaultDockLayout } from './dockLayout'
+import { DEFAULT_BOTTOM_HEIGHT, DOCK_PANEL_TITLES, SLOT_ORDER, buildDockGrid, defaultDockLayout as storedDefaultLayout, hideDockPanel } from './dockLayout'
+
+// What a fresh layout draws at boot: the Lesson panel is left out until the open project has a tutorial (App.tsx).
+const defaultDockLayout = (): ReturnType<typeof storedDefaultLayout> => hideDockPanel(storedDefaultLayout(), 'lesson')
 
 /**
  * The boot skeleton (app/index.html) is static markup that stands in for the real shell until React

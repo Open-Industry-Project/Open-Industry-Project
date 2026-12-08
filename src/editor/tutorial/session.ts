@@ -142,3 +142,75 @@ export function onTutorialRequest(cb: () => void): () => void {
   listeners.add(cb)
   return () => listeners.delete(cb)
 }
+
+// ── A project's own tutorials (docs/project-tutorials.md) ─────────────────────────────────────────
+// A run of one is bound to its project's slot like the tour's, and also names which tutorial it is. One run is
+// remembered at a time. The offer a project makes when it opens is made once per project in this browser.
+
+const PROJECT_RUN_KEY = 'oip-web/project-tutorial-run'
+const PROJECT_OFFERED_KEY = 'oip-web/project-tutorials-offered'
+/** how many projects the offered list remembers; the oldest drop off, and such a project offers once more */
+const MAX_OFFERED = 200
+
+/** where a run of a project's tutorial got to */
+export interface ProjectTutorialRun {
+  /** the project slot the run is in (documentStore.sceneSlotKey) */
+  sceneId: string
+  /** the tutorial's id (core/project/projectTutorial.ts) */
+  tutorial: string
+  /** index into its steps, from 0 */
+  step: number
+}
+
+/** The remembered run, or null. The caller checks that its slot is the open project and its tutorial still exists. */
+export function savedProjectTutorialRun(): ProjectTutorialRun | null {
+  const raw = read(PROJECT_RUN_KEY)
+  if (raw === null) return null
+  try {
+    const v = JSON.parse(raw) as Partial<ProjectTutorialRun> | null
+    if (!v || typeof v.sceneId !== 'string' || v.sceneId === '' || typeof v.tutorial !== 'string' || v.tutorial === '') return null
+    if (!Number.isInteger(v.step) || (v.step as number) < 0) return null
+    return { sceneId: v.sceneId, tutorial: v.tutorial, step: v.step as number }
+  } catch {
+    return null
+  }
+}
+
+export function saveProjectTutorialRun(run: ProjectTutorialRun): void {
+  write(PROJECT_RUN_KEY, JSON.stringify({ sceneId: run.sceneId, tutorial: run.tutorial, step: run.step }))
+}
+
+export function clearProjectTutorialRun(): void {
+  drop(PROJECT_RUN_KEY)
+}
+
+function offeredSlots(): string[] {
+  try {
+    const v = JSON.parse(read(PROJECT_OFFERED_KEY) ?? '[]') as unknown
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/** has this project already offered its tutorials in this browser? */
+export function projectTutorialsOffered(sceneId: string): boolean {
+  return offeredSlots().includes(sceneId)
+}
+
+export function markProjectTutorialsOffered(sceneId: string): void {
+  const kept = offeredSlots().filter((s) => s !== sceneId)
+  write(PROJECT_OFFERED_KEY, JSON.stringify([...kept, sceneId].slice(-MAX_OFFERED)))
+}
+
+const projectListeners = new Set<(tutorial: string | undefined) => void>()
+
+/** ask the mounted overlay to start the project's tutorial `tutorial` (an id), or with none to list them */
+export function requestProjectTutorial(tutorial?: string): void {
+  for (const cb of projectListeners) cb(tutorial)
+}
+
+export function onProjectTutorialRequest(cb: (tutorial: string | undefined) => void): () => void {
+  projectListeners.add(cb)
+  return () => projectListeners.delete(cb)
+}

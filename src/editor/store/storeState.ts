@@ -424,6 +424,8 @@ export interface EditorState {
    *  {@link snapshotProject} captures the live scene as a side effect, so it must not be called for a
    *  question this cheap. The specs themselves travel with the project; only the count is state. */
   testCount: number
+  /** how many tutorials the project carries (core/project/project.ts `tutorials`), a count for the same reason */
+  tutorialCount: number
   /** the linked project folder's name while the app is following one (see projectFolderLink.ts), else
    *  null. Display + enablement only; the handle itself never enters store state. */
   linkedFolder: string | null
@@ -559,6 +561,7 @@ export function initialEditorState(scene: SceneJSON | undefined, stProgram: stri
     demoSession: false,
     projectName: 'Untitled Project',
     testCount: 0,
+    tutorialCount: 0,
     linkedFolder: null,
     folderError: null,
     folderErrorKind: null,

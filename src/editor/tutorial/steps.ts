@@ -136,6 +136,8 @@ export interface TutorialContext {
   /** how long the current step has been on screen, so a gate that waits on the sim can time out
    *  rather than strand the user (the overlay owns the clock; it resets on every step change) */
   msOnStep: number
+  /** what the step's `begin` returned when the step came up, for a gate that waits for a change since then */
+  since?: unknown
 }
 
 export interface TutorialStep {
@@ -165,8 +167,27 @@ export interface TutorialStep {
   placementHint?: (ctx: TutorialContext) => [number, number, number] | null
   /** caption under the placement marker */
   hintLabel?: string
+  /** the marker sits on a placed part and names it: a wider ring, captioned with the part's name as the scene shows it */
+  hintPart?: (ctx: TutorialContext) => string | null
+  /** a short clip shown where a picture would be, as a URL a `<video>` plays */
+  video?: string
+  /** the marker sits on one node of that part, which is smaller than the part: a narrower ring */
+  hintNode?: boolean
   /** run once when the step becomes active (e.g. select a part + prime the Inspector). Idempotent. */
   onEnter?: (ctx: TutorialContext) => void
+  /** read when the step's gate arms; `done` gets the result as `ctx.since` (a count to compare against). Reads only. */
+  begin?: (ctx: TutorialContext) => unknown
+  /** what the gate is still waiting for, as a sentence shown under the step's text. Asked after `done` said no. */
+  waiting?: (ctx: TutorialContext) => string | null
+  /** an app command (commands.ts) the step shows as a button: the one that does what its gate waits for. The
+   *  person presses it. */
+  offer?: string
+  /** a picture shown on the card, as an image URL */
+  image?: string
+  /** finds the thing to spotlight where a selector cannot (a line of the program by its text); tried before `target` */
+  locate?: () => Element | null
+  /** a question the step asks in place of a gate or a button: it moves on when the right choice is picked */
+  question?: { choices: readonly string[]; answer: number; explain?: string }
 }
 
 /**

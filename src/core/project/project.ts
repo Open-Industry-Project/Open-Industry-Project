@@ -21,6 +21,8 @@ import { builtInPackage, hasBuiltInPackages } from '../parts/partRegistry'
 import type { PartPackage } from '../parts/partPackage'
 import { validateTestSpec } from './projectTest'
 import type { TestSpec } from './projectTest'
+import { validateTutorials } from './projectTutorial'
+import type { StoredTutorial, TutorialImage } from './projectTutorial'
 import { validateController } from '../controller'
 import type { Controller } from '../controller'
 import { storedDialect, validateDialect } from '../dialect'
@@ -107,6 +109,13 @@ export interface ProjectJSON extends ProjectMachine {
    * scene. Carried in the document, they state what "working" means for the project wherever it is opened.
    */
   tests?: TestSpec[]
+  /**
+   * The project's tutorials (docs/project-tutorials.md): walkthroughs of a task in this project, as data. One written
+   * in a later format is kept as written and not run (core/project/projectTutorial.ts).
+   */
+  tutorials?: StoredTutorial[]
+  /** the pictures those tutorials' steps show, by file name */
+  tutorialImages?: TutorialImage[]
 }
 
 export type ProjectValidationResult =
@@ -543,7 +552,12 @@ export function validateProject(data: unknown): ProjectValidationResult {
     })
   }
 
-  if (errors.length > 0 || machines.length === 0) return { ok: false, errors: errors.length > 0 ? errors : ['the project has no scene'] }
+  // Tutorials, checked whole like the tests: one dropped for being malformed would be deleted by the next save.
+  const guides = validateTutorials(root.tutorials, root.tutorialImages)
+  if (!guides.ok) errors.push(...guides.errors)
+  else repairs.push(...guides.repairs)
+
+  if (errors.length > 0 || machines.length === 0 || !guides.ok) return { ok: false, errors: errors.length > 0 ? errors : ['the project has no scene'] }
 
   // which listed scene is the project (the one that was active); the rest split off
   let active = 0
@@ -562,6 +576,9 @@ export function validateProject(data: unknown): ProjectValidationResult {
       ...m.machine,
       ...(library.length > 0 ? { packages: library.map((p) => p) } : {}),
       ...(own.length > 0 ? { tests: own } : {}),
+      // a tutorial walks through the scene that was open, so it stays with that one when an older document splits
+      ...(isActive && guides.tutorials.length > 0 ? { tutorials: guides.tutorials } : {}),
+      ...(isActive && guides.images.length > 0 ? { tutorialImages: guides.images } : {}),
     })
   }
   const kept = machines[active]!
@@ -617,6 +634,8 @@ export function serializeProject(
         ...(toSimRate(project.simHz) !== DEFAULT_SIM_HZ ? { simHz: toSimRate(project.simHz) } : {}),
         // last, because a test refers to the scene above it - the document reads top-down
         ...(project.tests && project.tests.length > 0 ? { tests: project.tests } : {}),
+        ...(project.tutorials && project.tutorials.length > 0 ? { tutorials: project.tutorials } : {}),
+        ...(project.tutorialImages && project.tutorialImages.length > 0 ? { tutorialImages: project.tutorialImages } : {}),
       },
       null,
       opts?.pretty === false ? undefined : 2,

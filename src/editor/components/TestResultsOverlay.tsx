@@ -5,6 +5,7 @@ import type { ProjectJSON } from '../../core/project/project'
 import { runProjectTests } from '../project/projectTestsRun'
 import type { ProjectTestRun } from '../project/projectTestsRun'
 import type { TestFactsView } from '../project/testFacts'
+import { noteTestRun, noteTestsFinished } from '../tutorial/observed'
 import { CloseIcon } from './toolbarIcons'
 import { defineMessages, t } from '../../core/i18n'
 
@@ -72,15 +73,28 @@ export function TestResultsOverlay({ project, held, onClose }: TestResultsOverla
       setDone(true)
       return
     }
+    // a tutorial's "the tests passed" condition reads these (tutorial/observed.ts)
+    let allOk = true
+    // the first failure of the run, for a step waiting on the tests to say why it still waits
+    let firstWhy: string | undefined
     runProjectTests(
       project,
       (run) => {
-        if (live) setRuns((prev) => [...prev, run])
+        if (!live) return
+        allOk &&= run.ok
+        const why = run.ok ? undefined : (run.error ?? run.result?.checks.find((c) => !c.ok)?.detail)
+        if (!run.ok && firstWhy === undefined) firstWhy = why === undefined ? run.name : `${run.name}: ${why}`
+        noteTestRun(run.name, run.ok, why)
+        setRuns((prev) => [...prev, run])
       },
       undefined,
       stop.signal,
     )
-      .then(() => live && setDone(true))
+      .then(() => {
+        if (!live) return
+        noteTestsFinished(allOk, firstWhy)
+        setDone(true)
+      })
       .catch((e: unknown) => {
         if (!live) return
         setError(e instanceof Error ? e.message : String(e))

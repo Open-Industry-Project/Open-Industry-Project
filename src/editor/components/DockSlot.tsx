@@ -241,6 +241,8 @@ export function DockSlot({
               `${insertBefore === panel ? ' drop-before' : ''}` +
               `${insertBefore === 'end' && i === panels.length - 1 ? ' drop-after' : ''}`
             }
+            // a tutorial rings the tab of a panel that is not in front (tutorial/projectSteps.ts)
+            data-dock-tab={panel}
             draggable={FINE_POINTER}
             onDragStart={(e) => {
               e.dataTransfer.setData(DND_TYPE, panel)

@@ -39,6 +39,7 @@ describe('versionedAssetUrl', () => {
 const NETWORK_SINK = /\bfetch\(|\bnew Image\(|\.src\s*=[^=]|\bsrc=\{|[lL]oader\.load(?:Async)?\(/
 const FETCHES_NO_APP_ASSET: Record<string, string> = {
   'editor/components/CatalogPlaceButton.tsx': "shelf cards show the part's own data-URL thumbnail",
+  'editor/components/TutorialStepText.tsx': "shows a project tutorial's picture as a data URL of the project's own bytes",
   'editor/components/GetPartsWindow.tsx': "shows a library's pictures from the library's host, each named by its hash",
   'editor/components/inspector/header.tsx': 'renders the url Inspector.tsx headerThumb already versioned',
   'editor/project/openLink.ts': 'downloads the project file a link named, from the address the visitor agreed to',

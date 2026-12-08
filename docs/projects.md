@@ -24,6 +24,7 @@ ProjectJSON {
   simHz?                     // the physics step rate (below)
   packages?: PartPackage[]   // the project's parts: every definition it uses, built-in copies included (format 5)
   tests?: TestSpec[]         // the project's pass/fail criteria (docs/project-tests.md)
+  tutorials?, tutorialImages? // walkthroughs the project carries, and their pictures (docs/project-tutorials.md)
 }
 ```
 
@@ -189,6 +190,8 @@ parts/<id>/manifest.json     each of the project's parts, built-in copies includ
 parts/<id>/behavior.js         layout (manifest without baked fields + the raw script)
 parts/<id>/assets/<sha256>.* its embedded assets as files named by their hash (format 6; see above)
 tests/<name>.test.json       each project test
+tutorials/<id>.tutorial.json each project tutorial (project-tutorials.md)
+tutorials/images/<name>.png  the pictures and short clips (.mp4, .webm) their steps show
 ```
 
 A folder from before format 4 lists `scenes` (`scenes/<id>.scene.json` + `scenes/<id>.st`). It still reads, and
@@ -448,6 +451,9 @@ The tutorial runs in the open project when it is blank (no parts and no program)
 "Tutorial" project and reloads into it (`TutorialOverlay` `beginFreshRun`; a one-shot sessionStorage mark starts
 the tour across the reload). Resuming a run parked in another project opens that project. Where no project can be
 created (a room, a view link, a browser that keeps one project), the tour does not start and says why.
+
+A project's own tutorials are something else: files the project carries, run in that project
+([project-tutorials.md](project-tutorials.md)).
 
 Gated by `verify-demo-scene-copy`, `verify-demo-fork-electron` and `verify-tutorial-scene-binding`.
 

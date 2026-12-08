@@ -15,6 +15,8 @@
 //                                 Unreferenced by the manifest, so it is inert.
 //   tests/<name>.test.json        each project test (docs/project-tests.md), one spec per file so they diff
 //                                 individually; the path shape scripts/test-project.mjs globs
+//   tutorials/<id>.tutorial.json  each project tutorial (docs/project-tutorials.md), named by its id
+//   tutorials/images/<name>.png   the pictures their steps show, as files under their own names
 //
 // A part folder is exactly the parts-workspace format (apps/desktop/partsWorkspace.cjs): a real behavior .js, and a
 // manifest without the behavior-baked fields (`params`, `format`, `interactive`, `snap`;
@@ -47,6 +49,9 @@ import { builtInPackage } from '../parts/partRegistry'
 import type { PartPackage } from '../parts/partPackage'
 import { isAssetFileInTree, joinAssetFiles, PART_ASSETS_DIR, splitAssetFiles } from '../parts/partAssets'
 import type { SplitOptions } from '../parts/partAssets'
+import { base64ToBytes, bytesToBase64 } from '../parts/partAssets'
+import { isTutorialImagePath, tutorialFilePath, tutorialIdOfPath, tutorialImageNames, TUTORIAL_IMAGES_DIR, TUTORIALS_DIR } from './projectTutorial'
+import type { StoredTutorial, TutorialImage } from './projectTutorial'
 
 /** The manifest file marking a folder as a project (the folder-equivalent of a .oip document). */
 export const PROJECT_MANIFEST = 'project.json'
@@ -76,11 +81,20 @@ export interface FolderOptions extends SplitOptions {
 }
 
 /** One file of a spilled project: a folder-relative POSIX path ("parts/conveyor/manifest.json") + its contents: utf-8
- *  text, or bytes for a part's asset file (`parts/<slug>/assets/<sha256>.glb`, core/parts/partAssets.ts
- *  `isAssetFileInTree` says which). */
+ *  text, or bytes for a part's asset file (`parts/<slug>/assets/<sha256>.glb`) or a tutorial's picture
+ *  ({@link isBinaryProjectFile} says which). */
 export interface ProjectFolderFile {
   path: string
   contents: string | Uint8Array
+}
+
+/**
+ * Is `path` a file the format keeps as bytes: a part's asset file, a compiled program, or a tutorial's picture? The
+ * one test a host walking a project folder needs to read a file as bytes, not text. The desktop shell's walk keeps a
+ * copy (apps/desktop/projectFolderIo.cjs), which projectFolder.test.ts pins.
+ */
+export function isBinaryProjectFile(path: string): boolean {
+  return isAssetFileInTree(path) || isTutorialImagePath(path)
 }
 
 /**
@@ -203,6 +217,8 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
     module?: ProjectModule
     simHz?: number
     tests?: { name?: string }[]
+    tutorials?: StoredTutorial[]
+    tutorialImages?: TutorialImage[]
   }
   const files: ProjectFolderFile[] = []
   const testSlug = slugAllocator()
@@ -239,6 +255,19 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
     return path
   })
 
+  // One file per tutorial, named by its id, which the file itself then leaves out. Its pictures are files of their
+  // own, under the names its steps use.
+  const tutorialPaths = (doc.tutorials ?? []).map((tutorial) => {
+    const { id, ...body } = tutorial
+    const path = tutorialFilePath(id)
+    files.push({ path, contents: JSON.stringify(body, null, 2) + '\n' })
+    return path
+  })
+  for (const image of doc.tutorialImages ?? []) {
+    const bytes = base64ToBytes(image.data)
+    if (bytes) files.push({ path: `${TUTORIAL_IMAGES_DIR}/${image.name}`, contents: bytes })
+  }
+
   // The scan time, the controller table, the dialect and the step rate are small structured data, so they sit in the
   // manifest beside the program's path rather than in files of their own (an agent or an organizer edits them
   // as data). serializeProject already left out the defaults, so a plain 60 Hz IEC folder never gains the keys.
@@ -258,6 +287,7 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
     ...(compiled ? { module: compiled.entry } : {}),
     ...(typeof doc.simHz === 'number' ? { simHz: doc.simHz } : {}),
     ...(testPaths.length > 0 ? { tests: testPaths } : {}),
+    ...(tutorialPaths.length > 0 ? { tutorials: tutorialPaths } : {}),
   }
   const guideScene: GuideScene = {
     id: 'scene',
@@ -362,6 +392,9 @@ export function unreferencedProjectFiles(files: readonly ProjectFolderFile[]): s
     assetDirs.push(`${normalizePath(dir)}/${PART_ASSETS_DIR}/`)
   }
   for (const t of Array.isArray(m.tests) ? m.tests : []) ref(t)
+  for (const t of Array.isArray(m.tutorials) ? m.tutorials : []) ref(t)
+  // a picture counts as referenced: which steps name it is in the tutorial files, and one nothing shows does no harm
+  assetDirs.push(`${TUTORIAL_IMAGES_DIR}/`)
 
   const out: string[] = []
   for (const f of files) {
@@ -385,7 +418,7 @@ export function unreferencedProjectFiles(files: readonly ProjectFolderFile[]): s
  * every CLI reads through) keeps a copy, since plain Node cannot import it, and projectFolder.test.ts pins that copy:
  * a directory missing from it makes a manifest ref fail as "file not found".
  */
-export const PROJECT_SUBDIRS = [PROGRAM_DIR, 'scenes', 'parts', 'tests', 'assemblies'] as const
+export const PROJECT_SUBDIRS = [PROGRAM_DIR, 'scenes', 'parts', 'tests', TUTORIALS_DIR, 'assemblies'] as const
 
 /**
  * The files the format keeps at the folder's root: the manifest, and since format 4 the scene and its program. Shared
@@ -464,6 +497,7 @@ export function folderFilesToProject(
   }
   needsList(m.packages, 'packages', 'part folders')
   needsList(m.tests, 'tests', 'test files')
+  needsList(m.tutorials, 'tutorials', 'tutorial files')
 
   // The machine: a format-4 folder's own scene + program, or an older folder's scene list (handed on as a list:
   // validateProject is what splits it).
@@ -545,6 +579,27 @@ export function folderFilesToProject(
   const rawTests = Array.isArray(m.tests) ? m.tests : []
   const tests = rawTests.map((ref: unknown, i: number) => readJson(ref, `tests[${i}]`))
 
+  // Tutorial refs are JSON files named by the tutorial's id, and each picture a step names is a file beside them.
+  // validateProject checks both, as it does for a one-file document.
+  const tutorialImages: TutorialImage[] = []
+  const tutorials = (Array.isArray(m.tutorials) ? m.tutorials : []).map((ref: unknown, i: number) => {
+    const at = `tutorials[${i}]`
+    const raw = readJson(ref, at)
+    if (raw === undefined) return undefined
+    const id = tutorialIdOfPath(String(ref))
+    if (id === null) {
+      errors.push(`${at}: "${String(ref)}" is not a tutorial file path (${TUTORIALS_DIR}/<name>.tutorial.json)`)
+      return undefined
+    }
+    for (const name of tutorialImageNames(raw)) {
+      if (tutorialImages.some((img) => img.name === name)) continue
+      const bytes = byPath.get(`${TUTORIAL_IMAGES_DIR}/${name}`)
+      if (bytes instanceof Uint8Array) tutorialImages.push({ name, data: bytesToBase64(bytes) })
+      else errors.push(`${at}: picture "${TUTORIAL_IMAGES_DIR}/${name}" not found in the folder`)
+    }
+    return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? { ...raw, id } : raw
+  })
+
   // retired saved assemblies: only their refs go on, so validateProject can say they were left out; their files are
   // never read, so one that is missing or broken cannot refuse the folder
   const assemblies = Array.isArray(m.assemblies) ? m.assemblies : []
@@ -564,6 +619,8 @@ export function folderFilesToProject(
       : machine),
     ...(packages.length > 0 ? { packages } : {}),
     ...(tests.length > 0 ? { tests } : {}),
+    ...(tutorials.length > 0 ? { tutorials } : {}),
+    ...(tutorialImages.length > 0 ? { tutorialImages } : {}),
     ...(assemblies.length > 0 ? { assemblies } : {}),
   })
 }

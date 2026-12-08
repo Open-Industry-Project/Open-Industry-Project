@@ -113,7 +113,7 @@ import { ViewBundleState } from './viewBundles'
 import * as viewFrameRouting from './viewFrameRouting'
 import { FrameRoutingState } from './viewFrameRouting'
 import * as viewOutline from './viewOutline'
-import { findLinkGroup, ViewOutlineState } from './viewOutline'
+import { findLinkGroup, linkOwnMeshes, ViewOutlineState } from './viewOutline'
 import * as viewRegistries from './viewRegistries'
 import { ViewRegistries } from './viewRegistries'
 import * as viewPicking from './viewPicking'
@@ -932,6 +932,20 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     const wp = new Vector3().setFromMatrixPosition(g.matrixWorld)
     g.parent.updateWorldMatrix(true, false)
     return { worldPos: [wp.x, wp.y, wp.z], parentWorld: [...g.parent.matrixWorld.elements] }
+  }
+
+  rigLinkCentre(partId: string, linkName: string): [number, number, number] | null {
+    const entry = this.entries.get(partId)
+    if (!entry) return null
+    this.ensureFreshPose(entry)
+    const g = findLinkGroup(entry.visual.object, linkName)
+    if (!g) return null
+    g.updateWorldMatrix(true, true)
+    const box = new Box3()
+    // The bank that draws a banked link also draws its siblings, so its box is not this link's.
+    for (const o of linkOwnMeshes(g)) if (o !== g.userData.drawnBy && (o as { isMesh?: boolean }).isMesh) box.expandByObject(o)
+    const v = box.isEmpty() ? new Vector3().setFromMatrixPosition(g.matrixWorld) : box.getCenter(new Vector3())
+    return [v.x, v.y, v.z]
   }
 
   /** global flow-arrow visibility (the "." toggle); rebuilds nothing, just shows/hides */
