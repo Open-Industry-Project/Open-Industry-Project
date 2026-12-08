@@ -35,6 +35,16 @@ const PLATFORMS = {
     sha256: '809c2279142050df2d70d05872fa3702724162b020aae3d08b12aa2fe4e56f29',
     files: { 'libplctag.so': 'libplctag.so', ab_server: 'ab_server' },
   },
+  'darwin-arm64': {
+    zip: `libplctag_${VERSION}_macos_aarch64_tools.zip`,
+    sha256: '903ea9617fcbfd7c302122b27419babc1835dd95893f1708bbe5e7328665a1f6',
+    files: { 'libplctag.dylib': 'libplctag.dylib', ab_server: 'ab_server' },
+  },
+  'darwin-x64': {
+    zip: `libplctag_${VERSION}_macos_x64_tools.zip`,
+    sha256: '0e57a9b951622072a1e760a5b364bc397926464d0f620d4dbbac6f9084e8ec11',
+    files: { 'libplctag.dylib': 'libplctag.dylib', ab_server: 'ab_server' },
+  },
 }
 
 const dest = fileURLToPath(new URL('../apps/desktop/vendor/libplctag/', import.meta.url))

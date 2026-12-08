@@ -66,6 +66,7 @@
       "!*.test.cjs",
       "vendor/libplctag/plctag.dll",
       "vendor/libplctag/libplctag.so",
+      "vendor/libplctag/libplctag.dylib",
       "vendor/libplctag/LICENSE-MPL-2.0.txt",
       "oip-logo.ico",
       "THIRD_PARTY_LICENSES.desktop.txt"
