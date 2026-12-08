@@ -41,6 +41,7 @@ const FETCHES_NO_APP_ASSET: Record<string, string> = {
   'editor/components/CatalogPlaceButton.tsx': "shelf cards show the part's own data-URL thumbnail",
   'editor/components/GetPartsWindow.tsx': "shows a library's pictures from the library's host, each named by its hash",
   'editor/components/inspector/header.tsx': 'renders the url Inspector.tsx headerThumb already versioned',
+  'editor/project/openLink.ts': 'downloads the project file a link named, from the address the visitor agreed to',
   'editor/publish/github.ts': "talks to GitHub and the sign-in Worker, not to app assets",
   'plc/link/plcLink.ts': 'talks to a PLC bridge, not to app assets',
   'collab/roomAssets.ts': "fetches a room's part assets from the collab server by SHA-256: the name is the content",

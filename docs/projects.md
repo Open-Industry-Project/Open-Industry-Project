@@ -416,6 +416,22 @@ picker. On the demo preview Save keeps a copy first. The app binds Ctrl+S (`core
 `App.tsx`), from text fields too, because otherwise it would reach the browser's own "Save page as". Save never
 downloads a file on its own. **Export Project (.oip)…** is the way to get a file.
 
+## A link that opens a project file
+
+`/app/?open=<address>` downloads a `.oip` and imports it as Project > Import Project does: it opens as a project of
+the visitor's own, and the one they had open is kept under Projects
+([openLink.ts](../src/editor/project/openLink.ts)). A course page, a README or an issue can link to a project this
+way. The address is https, or a path on the app's own site (`?open=/examples/line.oip`).
+
+- The visitor is asked first, with the file's host named, and nothing is downloaded before they agree. A link is
+  web input: anyone can write one.
+- The file's host has to allow the download (CORS). A static host or a repository's raw files do. A host that does
+  not is said so, and the file can still be downloaded and imported by hand.
+- No project is opened from a link where the part sandbox is off, as with a shared project.
+- The file is read up to 64 MB. The download sends no cookies and no referrer.
+- The parameter is taken out of the address bar before anything else, so a reload does not download again.
+- The desktop app does not read the parameter. It opens a file through its own door.
+
 ## The demo and the tutorial
 
 **The demo is a project of its own: the built-in example.** It is listed under Examples in the projects list.
