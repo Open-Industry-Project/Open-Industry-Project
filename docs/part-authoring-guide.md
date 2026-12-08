@@ -1165,6 +1165,10 @@ console.log(JSON.stringify([{ id: 'model', mime: 'model/gltf-binary', data }]))
 
 (`url: "/models/Foo.glb"` instead of `data` is for first-party parts that reuse an app-served file.)
 
+A large model can stay a file beside the manifest: put it in the part folder as `assets/<sha256>.glb`, named by
+the SHA-256 of its bytes, and give the asset `"file": "assets/<sha256>.glb"` instead of `data`. The CLIs and the app
+join it back when they read the folder, and refuse a file whose bytes do not match its name.
+
 ### 3. Carve it into links
 
 Use whole-scene refs (no `node`) and carve with `hideNodes` / `keepNode`. Carved pieces keep identical scale

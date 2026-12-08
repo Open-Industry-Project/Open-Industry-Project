@@ -68,7 +68,8 @@ try {
   const { instantiatePartScript } = await vite.ssrLoadModule('/src/core/parts/partScript.ts')
   const { compileRig } = await vite.ssrLoadModule('/src/core/rig/rigCompile.ts')
   const { hostFactWarnings } = await vite.ssrLoadModule('/src/core/parts/hostFacts.ts')
-  const { PART_CATEGORIES, nearCategory } = await vite.ssrLoadModule('/src/core/parts/partCategory.ts')
+  const { joinAssetFiles } = await vite.ssrLoadModule('/src/core/parts/partAssets.ts')
+  const { PART_CATEGORIES, nearCategory } =await vite.ssrLoadModule('/src/core/parts/partCategory.ts')
   // the categories a part's could be a misspelling of: the standard four, and those the folders checked before it name
   const knownCategories = [...PART_CATEGORIES]
 
@@ -110,8 +111,17 @@ try {
       if (!manifestPath) problem('io', 'no manifest.json (or rig.json) in the folder')
       if (!behaviorPath) problem('io', 'no behavior.js (or behavior.ts) in the folder')
       if (!manifestPath || !behaviorPath) continue
+      // a folder that keeps its models as files (assets/<sha256>.<ext>) is checked as the app reads it: joined
+      const joined = joinAssetFiles(readFileSync(manifestPath, 'utf8'), (path) => {
+        const file = join(target, path)
+        return existsSync(file) ? new Uint8Array(readFileSync(file)) : undefined
+      })
+      if (joined.error) {
+        problem('io', joined.error)
+        continue
+      }
       try {
-        manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+        manifest = JSON.parse(joined.manifestJson)
       } catch (e) {
         problem('io', `${manifestPath} is not valid JSON: ${e.message}`)
         continue
