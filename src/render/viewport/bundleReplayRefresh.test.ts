@@ -3,7 +3,7 @@ import { Group, Mesh, MeshStandardMaterial } from 'three'
 import { NodeFrame } from 'three/webgpu'
 // deep src import: reads a private method's source, so the cast goes through unknown
 import Renderer from 'three/src/renderers/common/Renderer.js'
-import { classifyBundleObject, deriveCamNodes, deriveNodeCover, isCameraSensitiveObject } from './bundleReplayRefresh'
+import { classifyBundleObject, deriveCamNodes, deriveNodeCover, isCameraSensitiveObject, isUnderDirtyNode } from './bundleReplayRefresh'
 
 /** three r185 Renderer.prototype._renderScene, as text - the two source canaries below read it */
 const renderSceneSource = (): string =>
@@ -39,6 +39,28 @@ describe('isCameraSensitiveObject', () => {
     root.userData.viewTick = 'not a function'
     expect(isCameraSensitiveObject(mesh)).toBe(false)
     expect(isCameraSensitiveObject(null)).toBe(false)
+  })
+})
+
+describe('isUnderDirtyNode - a part marked by node refreshes only the draws under what moved', () => {
+  it('finds a draw under a moved node, and stops at the part root', () => {
+    const root = new Group()
+    root.userData.partId = 'p1'
+    const body = new Mesh()
+    const arm = new Group()
+    const tool = new Mesh()
+    root.add(body, arm)
+    arm.add(tool)
+    const moved = new Set<unknown>([arm])
+    expect(isUnderDirtyNode(tool, moved)).toBe(true)
+    expect(isUnderDirtyNode(body, moved)).toBe(false)
+    // a moved node that is itself the draw (an instanced bank whose rows were rewritten)
+    expect(isUnderDirtyNode(body, new Set<unknown>([body]))).toBe(true)
+    // a node of another part above this one never counts
+    const outer = new Group()
+    outer.add(root)
+    expect(isUnderDirtyNode(body, new Set<unknown>([outer]))).toBe(false)
+    expect(isUnderDirtyNode(null, moved)).toBe(false)
   })
 })
 

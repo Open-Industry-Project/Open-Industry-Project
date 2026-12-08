@@ -5,6 +5,7 @@ import type { BoxFrame } from '../../core/frame'
 import { subPoseEq } from '../../core/rig/rigPose'
 import type { SubPose } from '../../core/rig/rigPose'
 import { markBundleDirtyPart } from '../bundleGroups'
+import { bumpPoseRev } from '../parts/poseRev'
 import type { SubPoseMap } from './viewTypes'
 import type { RenderView } from './view'
 
@@ -105,7 +106,7 @@ export function applyBoxFrame(view: FrameRoutingHost, frame: BoxFrame): void {
       }
       obj.position.set(bp.pos[0], bp.pos[1], bp.pos[2])
       obj.rotation.y = bp.yaw
-      obj.userData.poseRev = ((obj.userData.poseRev as number) ?? 0) + 1
+      bumpPoseRev(obj) // the root moved: the whole subtree
     }
     // once per part per run, the first frame it actually moves; resetRunPoses re-pools it on stop
     if (newlyDriven) view.poolRebuild()

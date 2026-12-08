@@ -2,6 +2,7 @@
 // per-frame paths that re-pose only the links a joint or a sub-pose moves.
 
 import { Group } from 'three'
+import type { Object3D } from 'three'
 import { POSE_STRIDE, posedInstanceInto, rigLinkLocalPoseInto, rigPoseBuffer, rigWorldPosesInto } from '../../../core/rig/rigPose'
 import type { InstancePose, RigParams, SubPose } from '../../../core/rig/rigPose'
 import { rigInclineRad } from '../../../core/parts/partGeometry'
@@ -18,7 +19,10 @@ export interface RigPlacementDeps {
   hasLinkBanks: boolean
   /** re-place the link banks after their members moved outside a refresh */
   replaceLinkBanks: () => void
-  bumpPoseRev: () => void
+  /** the link banks' instanced meshes, which replaceLinkBanks writes */
+  linkBankMeshes: () => readonly Object3D[]
+  /** `nodes`: the link groups this change moved, when it moved nothing else (poseRev.ts); none given = the whole rig */
+  bumpPoseRev: (nodes?: readonly Object3D[]) => void
 }
 
 export interface RigPlacement {
@@ -34,7 +38,7 @@ export interface RigPlacement {
 }
 
 export function createRigPlacement(deps: RigPlacementDeps): RigPlacement {
-  const { geo, root, linkGroups, linkByName, hasLinkBanks, replaceLinkBanks, bumpPoseRev } = deps
+  const { geo, root, linkGroups, linkByName, hasLinkBanks, replaceLinkBanks, linkBankMeshes, bumpPoseRev } = deps
   let lastParams: RigParams = {} // the params the last refresh placed with
   // ---- link placement: one resolver --------------------------------------------------------------------------
   // Every link group's pose comes from core's rig FK (rigWorldPosesInto) - the function the sim builds its bodies
@@ -89,6 +93,8 @@ export function createRigPlacement(deps: RigPlacementDeps): RigPlacement {
   const localScratch = new Float64Array(POSE_STRIDE)
   const linkIndex = new Map(geo.links.map((l, i) => [l.name, i]))
   const jointedIdx = geo.joints.map((j) => linkIndex.get(j.link)).filter((i): i is number => i !== undefined)
+  // the groups a joint tick moves: the jointed links' own, their children ride along in the scene graph
+  const jointedGroups = jointedIdx.map((i) => linkGroups.get(geo.links[i]!.name)).filter((g): g is Group => g !== undefined)
   const placeOnly = (indices: Iterable<number>): void => {
     if (aimLinks.length > 0) {
       placeLinks()
@@ -109,8 +115,9 @@ export function createRigPlacement(deps: RigPlacementDeps): RigPlacement {
     // a rig with nothing a joint value can move: nothing to place (and no pose bump)
     if (geo.joints.length === 0 && aimLinks.length === 0) return
     placeOnly(jointedIdx)
-    // repeat-value spam is gated upstream (the view's frame routing); a call that reached here moved links
-    bumpPoseRev()
+    // repeat-value spam is gated upstream (the view's frame routing); a call that reached here moved links.
+    // With an aim link the whole tree was composed again, so any link may have moved.
+    bumpPoseRev(aimLinks.length > 0 ? undefined : jointedGroups)
   }
 
   // An author edit moved a link's rest pose (a node drag, an Inspector field, an undo) without changing the rig's
@@ -152,18 +159,20 @@ export function createRigPlacement(deps: RigPlacementDeps): RigPlacement {
 
   const applySubPoses = (subPoses: Record<string, SubPose>): void => {
     // free-form pose overrides: a subPose overrides the link's rest + joint pose (core's rule); one placeLinks
-    let moved = false
+    const moved: Group[] = []
     for (const name in subPoses) {
       const g = linkGroups.get(name)
       if (!g || !linkByName.has(name)) continue
       unpoolSubtree(name, g)
-      moved = true
+      moved.push(g)
     }
-    if (!moved) return
+    if (moved.length === 0) return
     lastSubPoses = { ...lastSubPoses, ...subPoses }
     placeOnly(Object.keys(subPoses).map((n) => linkIndex.get(n)).filter((i): i is number => i !== undefined))
     if (hasLinkBanks) replaceLinkBanks()
-    bumpPoseRev()
+    // an aim link composes the whole tree, so any link may have moved. A link bank is drawn from its members'
+    // parent, outside the groups named here, and was just written again: its mesh is named with them.
+    bumpPoseRev(aimLinks.length > 0 ? undefined : hasLinkBanks ? [...moved, ...linkBankMeshes()] : moved)
   }
 
   // A link keeps its last subPose (lastSubPoses), and applyJoints({}) only clears joints, so a part moved by

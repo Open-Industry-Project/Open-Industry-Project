@@ -1,6 +1,7 @@
 import type { WebGPURenderer } from 'three/webgpu'
 import {
   bundleCameraMovedThisFrame,
+  bundleDirtyNodesThisFrame,
   bundleDirtyPartsThisFrame,
   bundleSceneActive,
   bundleViewCamera,
@@ -89,6 +90,17 @@ function poolVersions(o: PoolObjectLike): number {
   return v
 }
 const warnedPoolEscapes = new Set<string>()
+
+/** Is a draw's object one of `nodes` or under one? The climb stops at the part's root. */
+export function isUnderDirtyNode(o: Object3DLike | null | undefined, nodes: ReadonlySet<unknown>): boolean {
+  let n = o ?? null
+  while (n) {
+    if (nodes.has(n)) return true
+    if (typeof n.userData?.partId === 'string') return false
+    n = n.parent ?? null
+  }
+  return false
+}
 
 interface BundleLike {
   bundleGroup: object
@@ -560,7 +572,14 @@ export function installBundleReplayRefresh(renderer: WebGPURenderer): void {
           else {
             const merged = new Set<RenderObjectLike>(renderBundleData.__oipAlwaysActive)
             const byPart = renderBundleData.__oipByPart
-            if (byPart) for (const id of dirtyIds) for (const ro of byPart.get(id) ?? []) merged.add(ro)
+            if (byPart) {
+              // a part marked by node refreshes only the draws under the nodes that moved (bundleGroups.ts)
+              const dirtyNodes = bundleDirtyNodesThisFrame()
+              for (const id of dirtyIds) {
+                const nodes = dirtyNodes.get(id)
+                for (const ro of byPart.get(id) ?? []) if (!nodes || isUnderDirtyNode(ro.object, nodes)) merged.add(ro)
+              }
+            }
             if (camMoved) for (const ro of renderBundleData.__oipCamSensitive ?? []) merged.add(ro)
             list = merged
           }

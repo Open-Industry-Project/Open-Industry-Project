@@ -58,7 +58,11 @@ Stock replay leaves them stale because `Bindings._update` gates shared groups be
   camera-sensitive subset (viewTick ancestry) and the deduped shared uniforms groups.
 - **Replay, active frames (part 1):** refresh the always-active bucket plus parts marked dirty this frame.
   The bucket holds only unmarkable mutators, and marks carry the rest (pools via `markPool` and the pool backstop, the matrix walk via poseRev,
-  ticks/viewTicks that report a mutation, syncScene edits). Ticking uniforms (scroll, spin) live in the
+  ticks/viewTicks that report a mutation, syncScene edits). A mark is a whole part, or the nodes of it that moved:
+  a joint or sub-pose change names its link groups (`bumpPoseRev(root, nodes)`), the matrix walk re-bakes only
+  those subtrees, and only the draws under them are refreshed (`markBundleDirtyNodes`). A machine drawn from one
+  large model with a few moving axes would otherwise refresh every mesh it has on every frame it moves.
+  `globalThis.__oipWholePartRefresh = true` puts the whole-part behaviour back for an A/B in one session. Ticking uniforms (scroll, spin) live in the
   shared tick group (parts/tickUniformGroup.ts) and ship as one byte upload (part 1.5).
 - **Replay, camera-only frames:** refresh just the camera-sensitive subset.
 - **Replay, every view-camera frame (part 2; shadow bundles keep stock behaviour):** re-ship the camera into

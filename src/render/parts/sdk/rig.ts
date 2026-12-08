@@ -689,14 +689,14 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
   // probeTick (beam stretch). apply()-driven moves (reflow, refresh, rebuild) are tallied by sdkPart's own
   // bump; a double bump is harmless. The bump goes through poseRev.ts, which also advances the global pose
   // epoch that the view's idle frozen-walk skip checks.
-  const bumpPoseRev = (): void => {
-    bumpVisualPoseRev(root)
+  const bumpPoseRev = (nodes?: readonly Object3D[]): void => {
+    bumpVisualPoseRev(root, nodes)
   }
 
   const { beamVisuals, probeTick } = createRigBeams(geo, root, linkGroups)
   const cameraLinks = createRigCameras(geo, linkGroups)
 
-  const { applyJoints, applyRestPose, applySubPoses: placeSubPoses, resetRunPose: placeRunReset, instancePoseInto, ...placement } = createRigPlacement({ geo, root, linkGroups, linkByName, hasLinkBanks: linkBanks.length > 0, replaceLinkBanks, bumpPoseRev })
+  const { applyJoints, applyRestPose, applySubPoses: placeSubPoses, resetRunPose: placeRunReset, instancePoseInto, ...placement } = createRigPlacement({ geo, root, linkGroups, linkByName, hasLinkBanks: linkBanks.length > 0, replaceLinkBanks, linkBankMeshes: () => linkBanks.map((lb) => lb.mesh), bumpPoseRev })
 
   // squash links: the driving lamp's frame.lamps signal also sets the compression target (0/1), eased toward
   // by the tick (below). The signal is a different link than the squash (the cups squash off the tool's LED).
@@ -731,16 +731,19 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
   }
   const applySubPoses = (subPoses: Record<string, SubPose>): void => {
     placeSubPoses(subPoses)
-    let moved = false
+    // the instanced meshes whose rows were placed again: their draws upload new instance matrices
+    const moved: Object3D[] = []
     for (const name in subPoses) {
       const pa = posedArrays.get(name)
       const poses = subPoses[name]!.instances
       if (!pa || (!poses && !pa.poses)) continue
       pa.poses = poses
       placePosedArray(pa)
-      moved = true
+      const prim = pa.primitive()
+      if (prim) moved.push(prim.mesh)
+      for (const bank of pa.banks()) moved.push(bank)
     }
-    if (moved) bumpPoseRev()
+    if (moved.length > 0) bumpPoseRev(moved)
   }
   const resetRunPose = (): void => {
     placeRunReset()

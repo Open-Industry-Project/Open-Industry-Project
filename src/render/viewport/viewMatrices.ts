@@ -4,9 +4,9 @@
 import type { Group, Object3D } from 'three'
 import { getPackage } from '../../core/parts/partRegistry'
 import type { PartInstance, PartType } from '../../core/types'
-import { markBundleDirtyPart, notifyBundleStructureChanged, wantsBundleLiveSplit } from '../bundleGroups'
+import { markBundleDirtyNodes, markBundleDirtyPart, notifyBundleStructureChanged, wantsBundleLiveSplit } from '../bundleGroups'
 import { visualStructureEpoch } from '../parts/structureRev'
-import { visualPoseEpoch } from '../parts/poseRev'
+import { takeMovedNodes, visualPoseEpoch } from '../parts/poseRev'
 import type { Entry } from './viewTypes'
 import type { RenderView } from './view'
 
@@ -151,6 +151,7 @@ export function syncMatrixFreeze(view: MatrixHost, entry: Entry): void {
     // building, which is never matrix-static), so recompose-from-TRS is safe here.
     obj.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false })
     obj.updateWorldMatrix(true, true)
+    takeMovedNodes(obj) // the whole subtree is baked: nothing is waiting
     entry.bakedPoseRev = (obj.userData.poseRev as number | undefined) ?? 0
     entry.bakedStructRev = (obj.userData.structureVersion as number | undefined) ?? 0
   } else if (!obj.matrixAutoUpdate) {
@@ -178,8 +179,25 @@ export function ensureFreshPose(view: MatrixHost, entry: Entry): void {
   const rev = (obj.userData.poseRev as number | undefined) ?? 0
   const struct = (obj.userData.structureVersion as number | undefined) ?? 0
   if (rev === entry.bakedPoseRev && struct === entry.bakedStructRev) return
+  // The nodes the mutators named, when each one since the last bake named its own (poseRev.ts). A structure change
+  // (a child attached late) is always a whole bake.
+  const movedNodes = takeMovedNodes(obj)
+  // __oipWholePartRefresh is the probes' same-session A/B seam: it bakes and refreshes the whole part, as before
+  const whole = struct !== entry.bakedStructRev || (globalThis as Record<string, unknown>).__oipWholePartRefresh === true
+  const scoped = whole ? null : movedNodes
   entry.bakedPoseRev = rev
   entry.bakedStructRev = struct
+  if (scoped) {
+    // Only these subtrees moved: a jointed machine's frame, guards and bed keep their baked matrices and their
+    // recorded draws are left alone. Each node's parent chain did not move, or is in the list and bakes its
+    // children again, so the order does not matter.
+    markBundleDirtyNodes(entry.part.id, scoped)
+    for (const node of scoped) {
+      node.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false })
+      node.updateWorldMatrix(false, true)
+    }
+    return
+  }
   // activity mark for the bundle replay refresh: this subtree's matrices actually recompose
   // below, so its captured draws need a refresh this frame. Every matrix mutator funnels here
   // (poseRev), so this is the single mark point for all frame-driven motion: rigs, AGVs,

@@ -82,22 +82,50 @@ export function wantsBundleCameraPatch(): boolean {
 // frame that renders it and a part stops being walked the frame after it settles.
 let dirtyPartsAccum = new Set<string>()
 let dirtyPartsFrame: ReadonlySet<string> = new Set()
+// A dirty part whose every mark this frame named the nodes that moved (markBundleDirtyNodes): only the draws under
+// those nodes are refreshed. A part in the dirty set with no entry here is refreshed whole.
+let dirtyNodesAccum = new Map<string, Set<Object3D>>()
+let dirtyNodesFrame: ReadonlyMap<string, ReadonlySet<Object3D>> = new Map()
 
 /** view.syncScene: the parts whose entries updated this sync (pose/params/grid) - cheap, idempotent */
 export function markBundleDirtyParts(ids: Iterable<string>): void {
   if (groups.length === 0) return
-  for (const id of ids) dirtyPartsAccum.add(id)
+  for (const id of ids) {
+    dirtyPartsAccum.add(id)
+    dirtyNodesAccum.delete(id)
+  }
 }
 
 /** single-part variant for the per-frame activity seams (owned walk, tick loop) - no allocation */
 export function markBundleDirtyPart(id: string): void {
   if (groups.length === 0) return
   dirtyPartsAccum.add(id)
+  dirtyNodesAccum.delete(id)
+}
+
+/**
+ * A part of which only these nodes' subtrees changed this frame (the owned walk re-baked just them). A whole-part
+ * mark in the same frame, before or after, wins.
+ */
+export function markBundleDirtyNodes(id: string, nodes: readonly Object3D[]): void {
+  if (groups.length === 0) return
+  let set = dirtyNodesAccum.get(id)
+  if (!set) {
+    if (dirtyPartsAccum.has(id)) return // already marked whole
+    dirtyPartsAccum.add(id)
+    dirtyNodesAccum.set(id, (set = new Set()))
+  }
+  for (const n of nodes) set.add(n)
 }
 
 /** read by bundleReplayRefresh during each bundle render of the current frame */
 export function bundleDirtyPartsThisFrame(): ReadonlySet<string> {
   return dirtyPartsFrame
+}
+
+/** the dirty parts of this frame that are refreshed by node (see markBundleDirtyNodes) */
+export function bundleDirtyNodesThisFrame(): ReadonlyMap<string, ReadonlySet<Object3D>> {
+  return dirtyNodesFrame
 }
 
 /**
@@ -311,6 +339,10 @@ export function flushBundleInvalidation(): void {
   if (dirtyPartsAccum.size > 0 || dirtyPartsFrame.size > 0) {
     dirtyPartsFrame = dirtyPartsAccum
     dirtyPartsAccum = new Set()
+  }
+  if (dirtyNodesAccum.size > 0 || dirtyNodesFrame.size > 0) {
+    dirtyNodesFrame = dirtyNodesAccum
+    dirtyNodesAccum = new Map()
   }
   // census-probe diagnostic (e2e/probes/sim-dirty-census.mjs): the frame's consumed dirty set,
   // so the escape detector can check "changed ⇒ always-bucket ∪ marked" per frame
