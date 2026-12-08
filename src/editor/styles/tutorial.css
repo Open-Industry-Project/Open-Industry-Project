@@ -431,6 +431,11 @@ button.lesson-step-row:disabled {
   /* scrolled into view below the header that stays */
   scroll-margin-top: 40px;
 }
+/* beside a tutorial in the list: remove it from the project */
+.tut-list-row .lesson-remove {
+  display: inline-flex;
+  padding: 6px;
+}
 /* under the list of the project's tutorials: where another one starts */
 .lesson-new {
   margin-top: 10px;

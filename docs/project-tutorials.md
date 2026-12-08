@@ -185,6 +185,8 @@ that the project does not have, in its fields or in a phrase of its text.
   `.json` file is dropped on it. The dialog reads the object out of the answer and checks it as `save_tutorial`
   does, with the same warnings. It refuses a step that shows a picture or a clip the project does not hold, since
   pasted text cannot bring a file.
+- The bin beside a tutorial in the Lesson panel's list removes it from the project, after asking. Keeping or
+  removing a tutorial is not an undo step.
 - A room carries no tutorials, as it carries no tests. The owner's project keeps them.
 
 ## In the code

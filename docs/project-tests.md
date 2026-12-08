@@ -510,7 +510,8 @@ New Project Test… beside it is where a test starts for a person
 prompt for an AI assistant that has no connection to the app: the guide's "Writing tests" section and the open
 project's parts, tags, program and test names. The assistant's answer is pasted into the dialog, or a `.json` file
 is dropped on it. The dialog checks it as `save_test` does, warns of an input the program would not receive and of a test it
-would replace, and keeps it in the project.
+would replace, and keeps it in the project. When a run is over, the bin beside a test's name in the results removes
+that test from the project, after asking. Keeping or removing a test is not an undo step.
 
 They run in a worker of their own (`projectTests.worker.ts`), started for the run and ended with it, so the editor
 stays live while a long test steps. The worker gets a copy of the project, with every part the page has registered

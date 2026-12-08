@@ -1564,7 +1564,7 @@ export function App({ store, sim }: AppProps) {
       {/* the project's own pass/fail criteria, run in-tab (Simulation → Run Project Tests) */}
       {testProject && (
         <Suspense fallback={null}>
-          <TestResultsOverlay project={testProject} held={state.plcModuleHeld} onClose={() => setTestProject(null)} />
+          <TestResultsOverlay project={testProject} held={state.plcModuleHeld} onRemove={state.readOnly ? undefined : (name) => store.deleteProjectTest(name)} onClose={() => setTestProject(null)} />
         </Suspense>
       )}
       {/* every command, searchable - and the only path to the ones with no button (Ctrl+Shift+P) */}

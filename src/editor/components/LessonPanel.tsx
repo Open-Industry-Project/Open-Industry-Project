@@ -13,6 +13,7 @@ import { lessonPanelOnScreen, lessonView, subscribeLesson } from '../tutorial/le
 import { requestProjectTutorial, savedProjectTutorialRun } from '../tutorial/session'
 import { requestAddToProject } from '../project/addToProject'
 import { TutorialOffer, TutorialQuestion, TutorialStepText } from './TutorialStepText'
+import { TrashIcon } from './toolbarIcons'
 
 const M = defineMessages('lesson', {
   stepCount: 'Step {n} of {total}',
@@ -29,6 +30,8 @@ const M = defineMessages('lesson', {
   intro: 'This project comes with a walkthrough. You do each step yourself, and it moves on when you have.',
   none: 'This project has no tutorials.',
   newTutorial: 'New tutorial…',
+  remove: 'Remove this tutorial from the project',
+  removeConfirm: 'Remove the tutorial "{title}" from the project? This cannot be undone.',
   start: 'Start',
   resume: 'Resume',
   needsNewer: 'Needs a newer version of the app',
@@ -94,6 +97,8 @@ export function LessonPanel({ store, state }: LessonPanelProps): ReactElement {
     // (state.tutorialCount is why this re-renders when a tutorial file arrives)
     const tutorials = state.tutorialCount > 0 ? store.projectTutorials() : []
     const ran = savedProjectTutorialRun()
+    // a room carries no tutorials, and the example project keeps none
+    const canAdd = !state.readOnly && !state.collab && !state.demoSession
     return (
       <div className="lesson-panel" ref={root} data-testid="lesson-panel">
         {tutorials.length === 0 ? (
@@ -115,6 +120,20 @@ export function LessonPanel({ store, state }: LessonPanelProps): ReactElement {
                     <button className="tut-btn tut-btn-primary" data-testid="lesson-start" disabled={!readable || state.readOnly} onClick={() => requestProjectTutorial(x.id)}>
                       {t(resumes ? M.resume : M.start)}
                     </button>
+                    {/* keeping one is not an undo step (store.saveProjectTutorial), so removing one asks first */}
+                    {canAdd && (
+                      <button
+                        className="tut-btn tut-btn-ghost lesson-remove"
+                        data-testid="lesson-remove"
+                        title={t(M.remove)}
+                        aria-label={t(M.remove)}
+                        onClick={() => {
+                          if (window.confirm(t(M.removeConfirm, { title: x.title }))) store.deleteProjectTutorial(x.id)
+                        }}
+                      >
+                        <TrashIcon size={14} />
+                      </button>
+                    )}
                   </li>
                 )
               })}
@@ -122,7 +141,7 @@ export function LessonPanel({ store, state }: LessonPanelProps): ReactElement {
           </>
         )}
         {/* where another one starts (commands.ts file.newTutorial); a room carries no tutorials */}
-        {!state.readOnly && !state.collab && !state.demoSession && (
+        {canAdd && (
           <button className="tut-btn tut-btn-ghost lesson-new" data-testid="lesson-new" onClick={() => requestAddToProject('tutorial')}>
             {t(M.newTutorial)}
           </button>
