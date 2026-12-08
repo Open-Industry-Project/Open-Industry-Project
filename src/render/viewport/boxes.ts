@@ -2,7 +2,6 @@ import {
   Box3,
   BufferGeometry,
   Color,
-  DynamicDrawUsage,
   Euler,
   Group,
   InstancedBufferAttribute,
@@ -12,7 +11,7 @@ import {
   SRGBColorSpace,
   Vector3,
 } from 'three'
-import type { Intersection, Material, Raycaster } from 'three'
+import type { BufferAttribute, Intersection, Material, Raycaster } from 'three'
 import type { BoxFrame } from '../../core/frame'
 import { CARGO_KIND_PALLET, CARGO_KIND_PART, CARGO_KIND_TOTE } from '../../core/frame'
 import type { CargoKindName, CargoShapeRef } from '../../core/frame'
@@ -48,6 +47,20 @@ interface BoxMeta {
   partId: string | null
   /** what the body is (frame.shapes), for the pick's product */
   key: string | null
+}
+
+/**
+ * Mark the first `items` values of a per-instance attribute for upload. Only the live rows go to the GPU: a batch's
+ * buffers are sized to the shared capacity, and uploading all of it for every batch on every frame was 2 MB a frame
+ * on a line with a hundred batches. A range still waiting (a frame applied but never drawn) is kept, so a row it
+ * covered is not lost when the next frame has fewer rows.
+ */
+function uploadRows(attr: BufferAttribute, items: number): void {
+  const waiting = attr.updateRanges[0]
+  const count = waiting ? Math.max(waiting.count, items) : items
+  attr.clearUpdateRanges()
+  attr.addUpdateRange(0, count)
+  attr.needsUpdate = true
 }
 
 /** one instance's geometry-local bounds → world AABB under `mat`; false if the geometry has none */
@@ -349,10 +362,16 @@ export class SimBoxes {
     mesh.castShadow = !glass
     mesh.receiveShadow = true
     mesh.frustumCulled = false
-    mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+    // The instance buffers keep the default (static) usage. three's WebGPU renderer uploads a dynamic-usage attribute
+    // on every pass that draws it, changed or not (Attributes.update), which is the whole buffer twice a frame with
+    // the shadow pass. With static usage it uploads when apply() marks rows (uploadRows).
     mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(this.capacity * 3).fill(1), 3)
-    mesh.instanceColor.setUsage(DynamicDrawUsage)
     if (glass) mesh.layers.enable(OVERLAY_LAYER)
+    // An empty batch is hidden (apply), but only after it has drawn once: that first, empty draw builds its pipeline
+    // while the scene is calm (the same rule as CargoDressing.mint).
+    mesh.onAfterRender = () => {
+      mesh.userData.drawnOnce = true
+    }
     ;(glass ? this.glass : this.group).add(mesh)
     return mesh
   }
@@ -460,9 +479,12 @@ export class SimBoxes {
     for (const b of this.batches()) {
       b.mesh.count = b.count
       b.meta.length = b.count
-      b.mesh.instanceMatrix.needsUpdate = true
+      // A batch with no rows draws nothing, so it uploads nothing and leaves the frame: a shape stays here after its
+      // last body is gone, and each one cost a draw, a shadow draw and its buffer updates on every frame.
+      b.mesh.visible = b.count > 0 || b.mesh.userData.drawnOnce !== true
+      if (b.count > 0) uploadRows(b.mesh.instanceMatrix, b.count * 16)
       // tints upload only when a slot's source rgb moved (static for cargo at steady state)
-      if (b.colorDirty && b.mesh.instanceColor) b.mesh.instanceColor.needsUpdate = true
+      if (b.colorDirty && b.mesh.instanceColor) uploadRows(b.mesh.instanceColor, b.count * 3)
       if (b.selDirty) selChannel(b.geometry)!.needsUpdate = true
       // rows repack every frame, so the gate is re-derived every frame with them
       markBatchSelection(b.mesh, b.selected)
@@ -652,6 +674,7 @@ export class SimBoxes {
     this.appliedFrame = null
     for (const b of this.batches()) {
       b.mesh.count = 0
+      b.mesh.visible = b.mesh.userData.drawnOnce !== true
       b.meta.length = 0
       b.mesh.boundingSphere = null
       // no live rows left to outline (the tiers map is untouched - the next apply repacks from it)
