@@ -117,6 +117,7 @@
     },
     "mac": {
       "target": "dmg",
+      "identity": "-",
       "category": "public.app-category.developer-tools",
       "icon": "../../public/icons/pwa-512x512.png"
     },

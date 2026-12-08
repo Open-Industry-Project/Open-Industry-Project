@@ -53,4 +53,6 @@ workflow with `upload` ticked, or `gh workflow run desktop.yml -f upload=true`. 
 the same commit, launches each, and uploads both together. Without `upload` it does everything except the
 upload, so it still signs the Windows build and spends signing quota.
 
-macOS is not built. It needs an Apple Developer ID certificate, notarization and a Mac to build on.
+macOS is not released. On a Mac, `npm run pack` makes an ad-hoc signed `release/mac-<arch>/Open Industry
+Project.app` that runs on that Mac. A release needs an Apple Developer ID certificate and notarization
+([docs/desktop-shell.md](../../docs/desktop-shell.md)).
