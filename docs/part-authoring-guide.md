@@ -781,6 +781,10 @@ behavior reports (`ctx.report`, so a program-commanded speed drives them; else t
 hold still when it stops. Leave `speed` out on a conveyor and it is the conveyor's `speedParam`; a part that
 is not a conveyor must name it (`speed: 'fanSpeed'`) or it is refused when built.
 
+A submesh in `finish: 'belt'` needs no channel. Its fabric moves toward +U at the conveyor's speed, read the same
+way. Lay U out in metres along the travel and V from 0 to 1 across it. A part built on a model whose belt is one
+still strip draws its belt this way, a millimetre proud of the model's.
+
 - `scroll: { tilesPerMeter, speed? }`: the submesh's copy of its material's `albedo` moves along U. Lay U out
   in texture tiles along the direction of travel (`u = metres × tilesPerMeter`); the pattern travels at
   `speed` m/s toward +U. For a chain's links, a belt's weave, a cable carrier.
