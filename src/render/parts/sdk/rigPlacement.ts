@@ -3,7 +3,7 @@
 
 import { Group } from 'three'
 import type { Object3D } from 'three'
-import { POSE_STRIDE, posedInstanceInto, rigLinkLocalPoseInto, rigPoseBuffer, rigWorldPosesInto } from '../../../core/rig/rigPose'
+import { POSE_STRIDE, jointValue, posedInstanceInto, rigLinkLocalPoseInto, rigPoseBuffer, rigWorldPosesInto } from '../../../core/rig/rigPose'
 import type { InstancePose, RigParams, SubPose } from '../../../core/rig/rigPose'
 import { rigInclineRad } from '../../../core/parts/partGeometry'
 import type { PartPackage, RigLink } from '../../../core/parts/partPackage'
@@ -92,9 +92,6 @@ export function createRigPlacement(deps: RigPlacementDeps): RigPlacement {
   // whole tree instead, since an aimed strut's rotation hangs on another link's world position.
   const localScratch = new Float64Array(POSE_STRIDE)
   const linkIndex = new Map(geo.links.map((l, i) => [l.name, i]))
-  const jointedIdx = geo.joints.map((j) => linkIndex.get(j.link)).filter((i): i is number => i !== undefined)
-  // the groups a joint tick moves: the jointed links' own, their children ride along in the scene graph
-  const jointedGroups = jointedIdx.map((i) => linkGroups.get(geo.links[i]!.name)).filter((g): g is Group => g !== undefined)
   const placeOnly = (indices: Iterable<number>): void => {
     if (aimLinks.length > 0) {
       placeLinks()
@@ -109,15 +106,42 @@ export function createRigPlacement(deps: RigPlacementDeps): RigPlacement {
     }
   }
 
+  // The value each joint was last placed at, by its position in geo.joints. NaN is "place it again": the start, and
+  // after anything that placed the links by another path.
+  const placedValue = new Float64Array(geo.joints.length).fill(NaN)
+  const forgetPlacedValues = (): void => { placedValue.fill(NaN) }
+  const jointLinkIdx = geo.joints.map((j) => linkIndex.get(j.link) ?? -1)
+  const changedIdx: number[] = []
+  const changedGroups: Group[] = []
+
   const applyJoints = (values: Record<string, number>): void => {
     // command every declared joint each call; an un-commanded joint returns to rest (position control).
     lastJoints = values
     // a rig with nothing a joint value can move: nothing to place (and no pose bump)
     if (geo.joints.length === 0 && aimLinks.length === 0) return
-    placeOnly(jointedIdx)
-    // repeat-value spam is gated upstream (the view's frame routing); a call that reached here moved links.
-    // With an aim link the whole tree was composed again, so any link may have moved.
-    bumpPoseRev(aimLinks.length > 0 ? undefined : jointedGroups)
+    if (aimLinks.length > 0) {
+      // the whole tree is composed again, so any link may have moved
+      placeLinks()
+      bumpPoseRev()
+      return
+    }
+    // Only a link whose joint value changed is placed and named as moved. A palletizer running one axis of eleven
+    // had every jointed link's draws refreshed each frame.
+    changedIdx.length = 0
+    changedGroups.length = 0
+    for (let k = 0; k < geo.joints.length; k++) {
+      const v = jointValue(geo.joints[k]!, values, geo, lastParams)
+      if (v === placedValue[k]) continue
+      placedValue[k] = v
+      const i = jointLinkIdx[k]!
+      if (i < 0) continue
+      changedIdx.push(i)
+      const grp = linkGroups.get(geo.links[i]!.name)
+      if (grp) changedGroups.push(grp)
+    }
+    if (changedIdx.length === 0) return
+    placeOnly(changedIdx)
+    bumpPoseRev(changedGroups)
   }
 
   // An author edit moved a link's rest pose (a node drag, an Inspector field, an undo) without changing the rig's
@@ -125,6 +149,7 @@ export function createRigPlacement(deps: RigPlacementDeps): RigPlacement {
   // placeLinks resolves from, and the refresh that follows in `apply` lays it out with the params.
   const applyRestPose = (g2: Extract<PartPackage['geometry'], { kind: 'rig' }>): void => {
     poseGeo = g2
+    forgetPlacedValues()
     if (poseBuf.length < g2.links.length * POSE_STRIDE) poseBuf = rigPoseBuffer(g2)
     for (const link of g2.links) linkByName.set(link.name, link)
     placeLinks()
@@ -180,6 +205,7 @@ export function createRigPlacement(deps: RigPlacementDeps): RigPlacement {
   const resetRunPose = (): void => {
     lastJoints = {}
     lastSubPoses = {}
+    forgetPlacedValues()
     placeLinks()
     if (hasLinkBanks) replaceLinkBanks()
     bumpPoseRev()
@@ -188,6 +214,7 @@ export function createRigPlacement(deps: RigPlacementDeps): RigPlacement {
   return {
     place: (params) => {
       lastParams = params
+      forgetPlacedValues()
       placeLinks()
     },
     applyJoints,
