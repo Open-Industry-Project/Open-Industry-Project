@@ -202,7 +202,7 @@ program does not hold through a scan, whose value may be another within one ([co
 Forces). An action that cannot be
 done is answered 409. `run` needs no program: it starts the one the project holds. `speed` sets how many times real time the simulation runs, as the speed button in the toolbar does, running or stopped: one of 0.5, 1, 2, 4 and 8. A program that runs on a connected PLC goes in real time, so the app sets 1 again when such a run starts.
 
-`/v1/program` puts a [controller module](controller-module.md) in the project, as File > Load Compiled Program does:
+`/v1/program` puts a [controller module](controller-module.md) in the project, as PLC > Load Compiled Program does:
 the module's bytes as base64, and its manifest. `name` is what the project calls it, and is `program` when it is left
 out. It names no program, because it replaces whatever is there. It is one undo step, and the PLC panel says what was
 loaded. A module that does not conform is answered 409 with the reason, and the project keeps what it had. The module

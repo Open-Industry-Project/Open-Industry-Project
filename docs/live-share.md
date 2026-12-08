@@ -48,7 +48,7 @@ draws). On a phone each chip shrinks to its dot and a word.
 
 The owner of a shared project (the person who shared it, as the server vouches for it: see below) can ask everyone in
 it to watch their run: Spotlight on the chip beside Play while they run, Spotlight me on their own row of the people
-list, or Simulation > Spotlight Me. Everyone else follows at once, with a chip saying "Watching Robert (spotlight)", and
+list, or Spotlight Me in the command palette. Everyone else follows at once, with a chip saying "Watching Robert (spotlight)", and
 can leave with its ×, which holds until the next spotlight. Someone dragging a part switches when they let go. Stop
 spotlight, on the owner's chip, the list or the palette, lets everyone go back. The spotlight ends when the owner
 leaves. Only the owner can turn it on: an editor holds the edit secret, so the server checks the owner token instead

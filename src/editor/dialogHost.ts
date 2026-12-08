@@ -208,11 +208,17 @@ export function useKeyupEverywhere(handler: (e: KeyboardEvent) => void, capture 
   useKeyEverywhere('keyup', handler, capture)
 }
 
-function useKeyEverywhere(type: 'keydown' | 'keyup', handler: (e: KeyboardEvent) => void, capture: boolean): void {
+/** Hear the keyboard focus move, in every window the app has open. A move is a `focusout` and then a `focusin`. */
+export function useFocusMoveEverywhere(handler: () => void): void {
+  useKeyEverywhere('focusin', handler, true)
+  useKeyEverywhere('focusout', handler, true)
+}
+
+function useKeyEverywhere<K extends 'keydown' | 'keyup' | 'focusin' | 'focusout'>(type: K, handler: (e: WindowEventMap[K]) => void, capture: boolean): void {
   const latest = useRef(handler)
   latest.current = handler
   useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => latest.current(e)
+    const onKey = (e: WindowEventMap[K]): void => latest.current(e)
     let attached: Window[] = []
     const attach = (): void => {
       for (const w of attached) {

@@ -232,7 +232,7 @@ project keeps its own when the room is written back.
 
 A standalone scene file does not carry a module.
 
-File > Load Compiled Program takes the two files, picked together, and Remove Compiled Program takes it out. While one
+PLC > Load Compiled Program takes the two files, picked together, and Remove Compiled Program takes it out. While one
 is there the PLC panel shows it in place of the code. The text can be shown, read-only: `commitProgram` refuses an edit
 of it, and Assign I/O, a tag rename and the agent's program tools are refused with the reason. Importing a program
 replaces the module.

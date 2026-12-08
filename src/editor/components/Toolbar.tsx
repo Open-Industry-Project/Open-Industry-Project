@@ -371,6 +371,8 @@ export function Toolbar({ store, state, controller }: ToolbarProps) {
             title={t(M.menuTitle)}
             aria-label={t(M.menu)}
             aria-haspopup="menu"
+            // the press must not take the focus: the Edit items act on the text field that has it (menuTextEdit.ts)
+            onMouseDown={(e) => e.preventDefault()}
             onClick={openAppMenu}
           >
             <img className="toolbar-logo" src="/oip-icon.svg" alt="" aria-hidden="true" />

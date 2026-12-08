@@ -393,7 +393,8 @@ contextBridge.exposeInMainWorld('oipMenu', {
 
   /**
    * {commandId: enabled} - main flips the matching menu items, so the native menu greys exactly when
-   * the on-screen buttons do. Sent whenever the editor's state changes what's allowed.
+   * the on-screen buttons do. Sent whenever the editor's state changes what's allowed. A `checked:<id>` key
+   * sets a toggle item's tick instead.
    * @param {Record<string, boolean>} enabled
    */
   setMenuEnabled: (enabled) => ipcRenderer.send('menu:enabled', enabled),
@@ -404,6 +405,13 @@ contextBridge.exposeInMainWorld('oipMenu', {
    * @param {number} x @param {number} y viewport-relative CSS px; main scales them by the zoom factor.
    */
   showAppMenu: (x, y) => ipcRenderer.send('menu:popup', { x, y }),
+
+  /**
+   * Edit the text that has the focus: a clicked Edit item while the caret is in a text field
+   * (src/editor/desktop/menuTextEdit.ts). Main does it, on whichever window holds the focus.
+   * @param {'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'delete' | 'selectAll'} edit
+   */
+  textEdit: (edit) => ipcRenderer.send('menu:textEdit', edit),
 
   /**
    * Paint a popped-out panel's caption strip (main.cjs popoutTitleBar) in its header row's colours, scrim and theme

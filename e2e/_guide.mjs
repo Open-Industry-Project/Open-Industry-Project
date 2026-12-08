@@ -135,7 +135,7 @@ export async function wire(page, row, { expect, says, partIds }) {
   expect(stored, `${row.part}: "${row.field}" holds ${row.address}`)
 }
 
-/** Simulation > Controller Properties…, through the command palette (the native menu is out of a script's reach). */
+/** PLC > Controller Properties…, through the command palette (the native menu is out of a script's reach). */
 export async function openExternalPlc(page, { expect, says }) {
   // the palette's chord is the app's, and a focused code editor keeps it (a reader in the PLC panel's editor reaches
   // for the menu instead): leave any text field first

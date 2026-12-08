@@ -321,7 +321,7 @@ against each other byte for byte.
 PLC's configuration, and its I/O mapping page shows them; the ranges a device maps are that configuration's.
 
 **In the app** (desktop only, like the server): Controller Properties' "The simulator polls the PLC" choice
-(double-click the Controller node at the top of the PLC panel's organizer, or Simulation > External PLC...). You
+(double-click the Controller node at the top of the PLC panel's organizer, or PLC > Controller Properties…). You
 give the PLC's address and port, and where its server device sits in the image: "Holding register 0 is %IW..." and
 "Input register 0 is %QW...", the two addresses the device's own I/O mapping page shows, both 0 when it is the PLC's
 only I/O. On Play the desktop shell connects out (`plcio:connect`, apps/desktop/plcIo.cjs) and
@@ -816,7 +816,7 @@ nothing drives them.
 
 Where a person meets it:
 
-- **Simulation > Controller Properties…** lists the controllers in one section, the default first
+- **PLC > Controller Properties…** lists the controllers in one section, the default first
   with its name, each with what runs it: This simulator or An external PLC. A simulated one lists the program
   instances it runs. A new one gets the first port after the default link's that no link uses, since two links serving on
   one port cannot both listen, and a clash is said on both links. Each folds to its status line, with one
@@ -903,7 +903,7 @@ image is loaded before the first scan), so only a real PLC shows it. The openplc
 
 A part's PLC tag holds either a program name (`Eye`) or an I/O point (`%IX100.0`), and only the second travels
 to a controller outside the simulator. **Assign I/O** (right-click Top-level code in the PLC panel's organizer, the
-Simulation menu, or the command palette) moves a scene
+PLC menu, or the command palette) moves a scene
 from one to the other in a single edit ([`ioAssign.ts`](ioAssign.ts) plans and rewrites the program,
 [`editor/program/ioAssign.ts`](../editor/program/ioAssign.ts) rewires the parts): each tag a part is wired to by name gets an
 address, the program declares it there as a located variable (`Eye AT %IX100.0 : BOOL`), and every part wired

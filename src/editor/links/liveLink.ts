@@ -77,7 +77,7 @@ export interface LiveChanges {
   holds(name: string): boolean
   /** `speed`: for the action `speed`, how many times real time */
   control(action: string, speed?: number): string | null
-  /** put a compiled program in the project, as File > Load Compiled Program does */
+  /** put a compiled program in the project, as PLC > Load Compiled Program does */
   load(name: string, wasm: Uint8Array<ArrayBuffer>, manifest: unknown): Promise<string | null>
 }
 

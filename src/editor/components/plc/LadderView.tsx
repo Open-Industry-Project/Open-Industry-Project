@@ -801,8 +801,10 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
     const edit = resolveKeyAction(e, 'editor')
     if (edit === 'edit.undo') onUndo()
     else if (edit === 'edit.redo') onRedo()
-    else if (act === 'ladder.zoomIn' || act === 'ladder.zoomOut') stepZoom(zoomNow.current * (act === 'ladder.zoomIn' ? ZOOM_STEP : 1 / ZOOM_STEP))
-    else if (act === 'ladder.zoomReset') stepZoom(1)
+    else if (act === 'ladder.zoomIn' || act === 'ladder.zoomOut' || act === 'ladder.zoomReset') {
+      e.preventDefault() // (the page's own zoom: a browser's, and the desktop menu's View > Zoom on the same chords)
+      stepZoom(act === 'ladder.zoomReset' ? 1 : zoomNow.current * (act === 'ladder.zoomIn' ? ZOOM_STEP : 1 / ZOOM_STEP))
+    }
     else if (act === 'ladder.toggleBit') toggle()
     else if (act === 'ladder.insertBox') {
       e.preventDefault() // (a browser's own Ctrl+B)
