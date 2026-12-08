@@ -117,6 +117,10 @@
   padding: 3px 8px;
 }
 
+.app.phone .live-chip.idle:not(.on) {
+  padding: 0;
+}
+
 /* watching or waiting shows an eye there, not a dot as well */
 .app.phone .live-chip.watching::before,
 .app.phone .live-chip.waiting::before {

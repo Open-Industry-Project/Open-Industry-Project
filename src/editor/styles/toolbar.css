@@ -637,10 +637,17 @@ button:disabled {
 }
 
 
-/* the owner running with nobody watching yet: only the Spotlight button shows */
+/* the owner running with nobody watching yet: only the Spotlight button shows, so the chip draws no pill of its
+   own around it and the button takes the chip's size */
 .live-chip.idle:not(.on) {
   background: transparent;
-  padding: 3px 4px;
+  border-color: transparent;
+  padding: 0;
+}
+
+.live-chip.idle:not(.on) .live-chip-action {
+  margin: -1px;
+  padding: 3px 10px;
 }
 
 .live-chip.on::before,
