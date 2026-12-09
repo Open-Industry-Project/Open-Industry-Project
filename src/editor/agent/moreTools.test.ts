@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentImageResult, callAgentTool, type AgentController, type AgentToolContext } from './tools'
 import { EditorStore } from '../store/store'
-import { getPackage, registerPackage, unregisterPackage } from '../../core/parts/partRegistry'
+import { getPackage, onPackagesChanged, registerPackage, registryRevision, unregisterPackage } from '../../core/parts/partRegistry'
 import { PACKAGE_FORMAT, type PartPackage } from '../../core/parts/partPackage'
 import { CARGO_KIND_BOX } from '../../core/frame'
 import type { BoxFrame } from '../../core/frame'
@@ -134,6 +134,24 @@ describe('agent tools: part definitions', () => {
     const draft = (await ok(c, 'check_part', { id: 'agent.lift', links: [{ name: 'post', shape: null }] })) as { ok: boolean }
     expect(draft.ok).toBe(false)
     expect(getPackage('agent.lift')).toBe(now)
+  })
+
+  it('check_part says what the check-part CLI would of a draft that bakes, and leaves the registry alone', async () => {
+    const c = ctx()
+    const heard = vi.fn()
+    const off = onPackagesChanged(heard)
+    const rev = registryRevision()
+    const turned = (await ok(c, 'check_part', { id: 'agent.lift', links: [{ name: 'body', rotation: [0, 90, 0] }] })) as { ok: boolean; warnings?: string[] }
+    expect(turned.ok).toBe(true)
+    expect(turned.warnings).toEqual([expect.stringContaining('link "body": rotation [0, 90, 0] turns more than a full turn; rotation is in radians')])
+    // a draft with no id is in no registry, and is still measured
+    const geometry = { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [2, 1, 1] }, offset: [0, 0.5, 0] }], joints: [] }
+    const fresh = (await ok(c, 'check_part', { manifest: { geometry }, behavior: 'definePart({ step(ctx) {} })' })) as Record<string, unknown>
+    expect(fresh).toMatchObject({ ok: true, footprint: { length: 2, width: 1, bottom: 0, top: 1 }, measured: { model: { x: [-1, 1], y: [0, 1], z: [-0.5, 0.5] } } })
+    expect(fresh.warnings).toBeUndefined()
+    off()
+    expect(heard).not.toHaveBeenCalled()
+    expect(registryRevision()).toBe(rev)
   })
 
   it('check_part reports a misspelt manifest field and a script error, and keeps nothing', async () => {

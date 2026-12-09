@@ -58,6 +58,8 @@ carrier number instead of repeating the part's geometry.
 - Run `check_part` on every draft. It reports a misspelt manifest field that the bake would silently ignore, a
   script that breaks the determinism rules (no `Math.random`, `Date`, timers), broken rig or snap references, and
   a `ctx.sense` or `ctx.zone` naming a beam or zone the rig lacks (the host would read it as clear or empty).
+  A draft that bakes also comes back with `warnings` and `notes`, over MCP and the CLI alike: a footprint that does
+  not follow a param, a model outside its bounds, a solid in a conveying lane. Read them and fix each, or know why not.
 - Read and change a large part by its pieces. `get_part_source` outlines one (a conveyor's script is 50 to 100
   thousand characters): read the script with `part: 'behavior'` and `lines`, and change it with
   `edit_part_definition`'s `behaviorEdits` and `links` / `joints`, not by sending the whole script or rig back.

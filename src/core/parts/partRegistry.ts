@@ -167,3 +167,21 @@ export function hasBuiltInPackages(): boolean {
 export function builtInPackage(id: string): PartPackage | undefined {
   return builtIns.get(id)
 }
+
+let probeCount = 0
+
+/**
+ * Run `fn` with a copy of `pkg` registered under an id of its own, then remove it. For a check that must read a draft
+ * through the registry (a footprint, a bed) without the draft being the part the scene runs: no subscriber is told
+ * and the registry revision does not move, so the view, a run and the derived-scene caches are left alone. The id is
+ * never used twice, so nothing cached under it is read again.
+ */
+export function withProbePackage<T>(pkg: PartPackage, fn: (probe: PartPackage) => T): T {
+  const probe: PartPackage = { ...pkg, id: `__probe.${++probeCount}` }
+  packages.set(probe.id, probe)
+  try {
+    return fn(probe)
+  } finally {
+    packages.delete(probe.id)
+  }
+}

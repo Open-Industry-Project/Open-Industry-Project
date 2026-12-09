@@ -7,6 +7,8 @@
 import { getPackage, hasPackage, registerPackage } from '../../core/parts/partRegistry'
 import { manifestOfPackage, type PackageManifest, type PartPackage, type PartPackageGeometry, type RigJoint, type RigLink } from '../../core/parts/partPackage'
 import { partFootprint } from '../../core/parts/partGeometry'
+import { partAdvice } from '../../core/parts/partAdvice'
+import { base64ToBytes } from '../../core/parts/partAssets'
 import { drawnElsewhere, emptyBox, growBox, meshLinkBox, parseGlb } from '../../core/glbBox'
 import { qApply, rigWorldPoses, type RigParams } from '../../core/rig/rigPose'
 import { createSdkPart, partIdSuffix } from '../../core/scene/scene'
@@ -14,6 +16,7 @@ import { checkManifestAgainst, type SchemaProblem } from '../../core/manifestSch
 import { stepUpAxisGuess, type StepUpAxis } from '../../core/stepToGlb'
 import { validatePart, type PartDiagnostic } from '../../sim/validatePart'
 import { setLinkMesh } from '../controller/partAuthoring'
+import { shippedAssetBytes, warmShippedAssets } from '../parts/shippedAssetCache'
 import { partSourceInFolder } from '../project/projectFolderSync'
 import type { SdkPart } from '../../core/types'
 import {
@@ -73,6 +76,25 @@ async function checkDraft(manifest: PackageManifest, behavior: string): Promise<
     // the bake reads a manifest of the schema's shape, and throws on one that is not (a link with no shape)
     const message = `the manifest could not be built${problems.length > 0 ? ' (see the schema problems)' : ''}: ${e instanceof Error ? e.message : String(e)}`
     return { pkg: null, schema: problems, diagnostics: [{ kind: 'package', message }] }
+  }
+}
+
+/**
+ * What core's partAdvice says of a part that bakes, as check-part prints it: the mistakes that load and then do
+ * nothing, each with its fix, and where the model and colliders sit against the footprint. A model the app ships is
+ * fetched first (shippedAssetCache.ts), since the measure reads its bytes; one that cannot be read is left out of it.
+ */
+async function adviceOf(pkg: PartPackage, withFootprint = false): Promise<Record<string, unknown>> {
+  await warmShippedAssets([pkg])
+  const a = partAdvice(pkg, (asset) => (asset.data !== undefined ? base64ToBytes(asset.data) : (asset.sha256 !== undefined ? shippedAssetBytes(asset.sha256) : undefined) ?? null))
+  // a draft is not registered, so its footprint comes from the advice, in footprintOf's shape
+  const f = withFootprint ? a.footprint : undefined
+  const mid = (r: [number, number]): number => round((r[0] + r[1]) / 2)
+  return {
+    ...(f ? { footprint: { length: round(f.x[1] - f.x[0]), width: round(f.z[1] - f.z[0]), bottom: f.y[0], top: f.y[1], ...(mid(f.x) ? { centreX: mid(f.x) } : {}), ...(mid(f.z) ? { centreZ: mid(f.z) } : {}) } } : {}),
+    ...(a.warnings.length > 0 ? { warnings: a.warnings } : {}),
+    ...(a.notes.length > 0 ? { notes: a.notes.map((n) => n.text) } : {}),
+    ...(a.measured ? { measured: a.measured } : {}),
   }
 }
 
@@ -470,7 +492,10 @@ export const checkPart: AgentTool = {
     'rig, params and snap references are checked). Give `id` to start from an existing part and override its ' +
     '`behavior` and/or `manifest` fields, or change it by its pieces as edit_part_definition does (`behaviorEdits`, ' +
     '`links`, `joints`); or give a whole new `manifest` and `behavior`. Returns the problems with line numbers, and ' +
-    'on success the names of the params the script declares (get_package has each in full).',
+    'on success the names of the params the script declares (get_package has each in full), the `footprint` placement ' +
+    'and snapping will read, and what the check-part CLI would say of it: `warnings` (a mistake that loads and then ' +
+    'does nothing or the wrong thing, each with its fix), `notes` (a choice with another way), and `measured` (where ' +
+    'the model and the colliders sit at rest, to hold against the footprint). Advice never refuses a part.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -495,7 +520,7 @@ export const checkPart: AgentTool = {
       ok: c.pkg !== null && c.schema.length === 0,
       ...(c.schema.length > 0 ? { schema: c.schema } : {}),
       ...(c.diagnostics.length > 0 ? { diagnostics: c.diagnostics } : {}),
-      ...(c.pkg ? { params: Object.keys(c.pkg.params) } : {}),
+      ...(c.pkg ? { params: Object.keys(c.pkg.params), ...(await adviceOf(c.pkg, true)) } : {}),
     }
   },
 }
@@ -545,7 +570,7 @@ export const createPart: AgentTool = {
     const pkg = refuseUnlessClean(await checkDraft(manifest, optStr(args, 'behavior') ?? BLANK_BEHAVIOR), `'${name}'`)
     registerPackage(pkg, true)
     ctx.store.addUserPackage(pkg)
-    return { id: pkg.id, name: pkg.name, params: Object.keys(pkg.params), footprint: footprintOf(pkg) }
+    return { id: pkg.id, name: pkg.name, params: Object.keys(pkg.params), footprint: footprintOf(pkg), ...(await adviceOf(pkg)) }
   },
 }
 
@@ -584,6 +609,7 @@ export const editPartDefinition: AgentTool = {
       params: Object.keys(next.params),
       footprint: footprintOf(next),
       placed: ctx.store.getState().scene.parts.filter((p) => p.type === 'part' && (p as SdkPart).packageId === next.id).length,
+      ...(await adviceOf(next)),
       ...(wasLibrary ? {} : { note: "this project now has its own version of this part" }),
       ...(source
         ? {
