@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { laneObstructions, straightBedMisfit } from './rigDecks'
+import { laneObstructions, portsOffDeck, straightBedMisfit } from './rigDecks'
 import type { RigGeometry, RigJoint, RigLink } from '../parts/partPackage'
 
 // a deck 2 m long and 0.6 m wide with its top at y = 0.4
@@ -78,5 +78,27 @@ describe('straightBedMisfit', () => {
     const row: RigGeometry = { kind: 'rig', links: [box('a', [1, 0.1, 0.6], [-0.5, -0.05, 0], { conveys: true }), box('b', [1, 0.1, 0.6], [0.5, -0.05, 0], { conveys: true })], joints: [] }
     expect(straightBedMisfit(row, {}, 2)).toBeNull()
     expect(straightBedMisfit(row, {}, 3)).toMatchObject({ offCentre: false, wrongLength: true, length: 2 })
+  })
+})
+
+describe('portsOffDeck', () => {
+  // the shared deck: x -1..1, z -0.3..0.3, top at y = 0.4
+  it('passes a port on the deck edge, at its top', () => {
+    expect(portsOffDeck(rig([]), {}, [{ name: 'side', at: [0, 0.4, -0.3] }, { name: 'near', at: [0.5, 0.43, -0.31] }])).toEqual([])
+  })
+
+  it('reports a port away from the deck in plan, and one off its top', () => {
+    const off = portsOffDeck(rig([]), {}, [{ name: 'far', at: [0, 0.4, -0.5] }, { name: 'high', at: [0, 0.6, -0.3] }])
+    expect(off.map((o) => o.port)).toEqual(['far', 'high'])
+    expect(off[0]).toMatchObject({ deck: 'deck' })
+    expect(off[0]?.gap).toBeCloseTo(0.2)
+    expect(off[1]?.rise).toBeCloseTo(0.2)
+  })
+
+  it('takes a deck a joint lifts in plan only, and says nothing of a rig with no conveying box', () => {
+    const lifted = box('bank', [0.4, 0.05, 1], [0, 0.1, 0], { conveys: true })
+    const joints: RigJoint[] = [{ name: 'lift', link: 'bank', type: 'prismatic', axis: [0, 1, 0], min: 0, max: 0.3 }]
+    expect(portsOffDeck(rig([lifted], joints), {}, [{ name: 'side', at: [0, 0.4, -0.5] }])).toEqual([])
+    expect(portsOffDeck({ kind: 'rig', links: [box('body', [1, 1, 1], [0, 0, 0])], joints: [] }, {}, [{ name: 'side', at: [5, 5, 5] }])).toEqual([])
   })
 })

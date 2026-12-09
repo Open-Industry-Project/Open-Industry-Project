@@ -1390,7 +1390,8 @@ ports: [{ name: 'side', at: [0, 0, -0.5], out: [0, -1], flow: 'out', width: 0.5,
 carry cargo the wrong way is not offered the seat. `frame` is how far outside the point the neighbour's end stops.
 A conveyor end brought near the port seats on it, centred and square, ahead of the flank. `npm run catalog -- <id>`
 lists a part's ports, and `npm run snap-part -- <conveyor> --onto <part> --port side` seats on one by name.
-`oip.chain-transfer` is the example.
+`oip.chain-transfer` is the example. `check-part` warns when no conveying deck reaches a port, since a conveyor
+seated there would stand where cargo does not arrive.
 
 `check-part` also warns about a fixed solid that stands up through a deck inside its lane. A machine body boxed a
 few millimetres taller than its belt stops every load, and the run only shows a jam. Lower the box to the deck's

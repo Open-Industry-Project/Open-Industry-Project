@@ -88,7 +88,7 @@ describe('agent tools: the list', () => {
 
   it('an argument the tool does not take is refused by name, not dropped', async () => {
     const c = ctx()
-    expect(await refused(c, 'add_part', { package: 'agent.belt', position: [0, 0, 0], rotation: 1.57 })).toBe("'add_part' takes no argument 'rotation' (it takes: package, position, rotationY, rotationX, rotationZ, name, parent, params, onto)")
+    expect(await refused(c, 'add_part', { package: 'agent.belt', position: [0, 0, 0], rotation: 1.57 })).toBe("'add_part' takes no argument 'rotation' (it takes: package, position, rotationY, rotationX, rotationZ, name, parent, params, onto, port)")
     expect(c.store.getState().scene.parts).toHaveLength(0)
     expect(await refused(c, 'get_guide', { verbose: true })).toMatch(/it takes: none/)
   })
@@ -284,7 +284,7 @@ describe('agent tools: snap_part seats a part through the real snap engine', () 
   // real catalog parts, built as the app builds its bundle (snapGolden.test.ts does the same)
   const behaviors = bundledBehaviors()
   const real = bundledManifests()
-    .filter((m) => ['oip.belt-conveyor', 'oip.diffuse-sensor', 'oip.box'].includes(m.id))
+    .filter((m) => ['oip.belt-conveyor', 'oip.diffuse-sensor', 'oip.box', 'oip.roller-conveyor', 'oip.chain-transfer'].includes(m.id))
     .map((m) => buildPackage(m, behaviors.get(m.id)!))
   beforeEach(() => real.forEach((p) => registerPackage(p)))
   afterEach(() => real.forEach((p) => unregisterPackage(p.id)))
@@ -294,6 +294,27 @@ describe('agent tools: snap_part seats a part through the real snap engine', () 
     store.setBundledPackages(real)
     return { store, controller: null }
   }
+
+  it("joins a conveyor's end to a host's port by name, from anywhere, and names the ports when the name is wrong", async () => {
+    const c = lineCtx()
+    const xfer = ((await ok(c, 'add_part', { package: 'oip.chain-transfer', position: [0, 0.8, 0] })) as { id: string }).id
+    const frame = ((await ok(c, 'get_package', { id: 'oip.chain-transfer' })) as { frame: { ports: { name: string }[] } }).frame
+    expect(frame.ports.map((p) => p.name)).toEqual(['side'])
+    // placed far from the transfer, across the room: the name is the join
+    const lane = ((await ok(c, 'add_part', { package: 'oip.roller-conveyor', position: [9, 0.8, 7], params: { length: 2 } })) as { id: string }).id
+    const r = (await ok(c, 'snap_part', { id: lane, onto: xfer, port: 'side' })) as { join: string; position: number[]; rotationY: number }
+    expect(r.join).toBe('back -> port:side')
+    expect(r.position[0]).toBeCloseTo(0, 3)
+    expect(r.position[2]).toBeLessThan(-1.9)
+    expect(Math.abs(Math.cos(r.rotationY))).toBeLessThan(1e-3)
+    expect(await refused(c, 'snap_part', { id: lane, onto: xfer, port: 'left' })).toMatch(/has no port 'left' .its ports: side/)
+    // add_part with onto and port lands on the same seat in one step
+    c.store.undo()
+    c.store.undo()
+    const r2 = (await ok(c, 'add_part', { package: 'oip.roller-conveyor', params: { length: 2 }, onto: xfer, port: 'side' })) as { position: number[] }
+    expect(r2.position.map((v) => +v.toFixed(3))).toEqual(r.position.map((v) => +v.toFixed(3)))
+    expect(await refused(c, 'add_part', { package: 'oip.box', onto: xfer, port: 'side' })).toMatch(/no end of .* fits port 'side'/)
+  })
 
   it('puts a photo eye on the belt guard, fits its range across the belt, as one undo step', async () => {
     const c = lineCtx()

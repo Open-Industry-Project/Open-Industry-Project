@@ -72,7 +72,8 @@ try {
   const { instantiatePartScript } = await vite.ssrLoadModule('/src/core/parts/partScript.ts')
   const { compileRig } = await vite.ssrLoadModule('/src/core/rig/rigCompile.ts')
   const { hostFactWarnings } = await vite.ssrLoadModule('/src/core/parts/hostFacts.ts')
-  const { laneObstructions, restDecks, straightBedMisfit } = await vite.ssrLoadModule('/src/core/rig/rigDecks.ts')
+  const { laneObstructions, portsOffDeck, restDecks, straightBedMisfit } = await vite.ssrLoadModule('/src/core/rig/rigDecks.ts')
+  const { partLocalPorts } = await vite.ssrLoadModule('/src/core/parts/partPorts.ts')
   const { joinAssetFiles } = await vite.ssrLoadModule('/src/core/parts/partAssets.ts')
   const { PART_CATEGORIES, nearCategory } =await vite.ssrLoadModule('/src/core/parts/partCategory.ts')
   // the categories a part's could be a misspelling of: the standard four, and those the folders checked before it name
@@ -352,6 +353,11 @@ try {
           if (m?.wrongLength) report.warnings.push(`the conveying decks are ${round(m.length)} m long but the straight bed is ${round(fp.x[1] - fp.x[0])} m: another conveyor would butt an end the decks do not have. Set the length param's default (and min and max, when the model fixes it) to ${round(m.length)}`)
         } else if (!pkg.conveyor?.bed && restDecks(geo, defaults).length > 0) {
           report.summary.noBed = true
+        }
+        // A port is where a neighbour's end is seated, so a deck has to carry cargo to it.
+        for (const o of portsOffDeck(geo, defaults, partLocalPorts(createSdkPart(pkg, 'check-part-probe', [0, 0, 0])).map((p) => ({ name: p.name, at: [p.x, p.y, p.z] })))) {
+          const where = o.gap > 0.02 ? `${round(o.gap)} m from the edge of` : `${round(Math.abs(o.rise))} m ${o.rise > 0 ? 'above' : 'below'} the top of`
+          report.warnings.push(`port "${o.port}" is ${where} the nearest conveying link "${o.deck}": a conveyor seated on the port stands where cargo does not arrive. Move the port's "at" to the deck's edge, on its top.`)
         }
       } catch (e) {
         report.warnings.push(`could not check the conveying lanes: ${e.message}`)

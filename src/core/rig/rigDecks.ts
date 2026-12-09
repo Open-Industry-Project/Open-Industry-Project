@@ -87,6 +87,49 @@ export function restDecks(geo: RigGeometry, params: RigParams, poses = rigWorldP
   return decks
 }
 
+export interface PortOffDeck {
+  /** the port's name */
+  port: string
+  /** the conveying link nearest the port */
+  deck: string
+  /** how far the port is from that link's edge in plan (m); 0 when it is over the link */
+  gap: number
+  /** the port's height above the link's top (m, negative below) */
+  rise: number
+}
+
+/**
+ * The ports cargo cannot reach: each point more than 2 cm in plan, or 5 cm in height, from every level conveying
+ * box of the rig at rest. A link a joint moves counts in plan only, since its height is the joint's. Empty when the
+ * rig has no conveying box, because its surface is then made some other way.
+ */
+export function portsOffDeck(geo: RigGeometry, params: RigParams, ports: readonly { name: string; at: readonly [number, number, number] }[]): PortOffDeck[] {
+  const poses = rigWorldPoses(geo, {}, undefined, 1, params)
+  const moves = movedBy(geo)
+  const decks: { name: string; box: Box; moved: boolean }[] = []
+  for (const l of geo.links) {
+    const pose = poses.get(l.name)
+    if (!l.conveys || l.array || l.shape.kind !== 'box' || !pose) continue
+    if (qApply(pose.quat, [0, 1, 0])[1] < 0.999) continue
+    decks.push({ name: l.name, box: worldBox(linkHalfExtents(l, params), pose), moved: moves(l) })
+  }
+  const off: PortOffDeck[] = []
+  if (decks.length === 0) return off
+  for (const p of ports) {
+    const [x, y, z] = p.at
+    let best: PortOffDeck | null = null
+    let reached = false
+    for (const d of decks) {
+      const gap = Math.hypot(Math.max(d.box.min[0] - x, 0, x - d.box.max[0]), Math.max(d.box.min[2] - z, 0, z - d.box.max[2]))
+      const rise = d.moved ? 0 : y - d.box.max[1]
+      if (gap <= 0.02 && Math.abs(rise) <= 0.05) reached = true
+      if (best === null || gap + Math.abs(rise) < best.gap + Math.abs(best.rise)) best = { port: p.name, deck: d.name, gap, rise }
+    }
+    if (!reached && best) off.push(best)
+  }
+  return off
+}
+
 export interface BedMisfit {
   /** what to add to every top-level link's offset so the decks sit where the bed is (m) */
   shift: Vec3

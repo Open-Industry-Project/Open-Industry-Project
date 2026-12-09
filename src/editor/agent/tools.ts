@@ -18,6 +18,8 @@ import { subtreeIds } from '../../core/scene/hierarchy'
 import { uniqueSiblingName } from '../../core/parts/partDisplayName'
 import { partFootprint, toWorldXZ } from '../../core/parts/partGeometry'
 import { findSnap } from '../../core/snap/snapFeatures'
+import { joinPort } from '../../core/snap/snapConveyor'
+import { partLocalPorts } from '../../core/parts/partPorts'
 import { commitSnap, snapAttaches } from '../../core/snap/snapCommit'
 import { getPackage } from '../../core/parts/partRegistry'
 import { createSdkPart, defaultBuilding, nextId } from '../../core/scene/scene'
@@ -325,6 +327,7 @@ const addPart: AgentTool = {
       parent: { type: 'string', description: 'id of a part to soft-parent under' },
       params: { type: 'object', description: 'param values to set, by key' },
       onto: { type: 'string', description: 'id of a host part to seat it on, as snap_part does' },
+      port: { type: 'string', description: "with onto: the host's port to join a conveyor's end to, by name (get_package lists a part's ports)" },
     },
     required: ['package'],
     additionalProperties: false,
@@ -358,7 +361,7 @@ const addPart: AgentTool = {
     // a scene carries the packages it places (self-contained save and share), as the viewport's drop does
     const packages = scene.packages ?? []
     // seated on a host in the same step: the drop a person makes, where add_part then snap_part was two steps
-    const seated = host ? seat([...scene.parts, placed], placed, host, position, placed.rotationY) : null
+    const seated = host ? seat([...scene.parts, placed], placed, host, position, placed.rotationY, optStr(args, 'port')) : null
     const next: SceneJSON = {
       ...scene,
       parts: seated ? seated.parts : [...scene.parts, placed],
@@ -481,12 +484,21 @@ function seat(
   host: PartInstance | null,
   position: [number, number, number],
   rotationY: number,
+  port?: string,
 ): { parts: PartInstance[]; report: Record<string, unknown>; targetName: string } {
   // everything but the part and what hangs under it: a part never seats on its own child
   const own = new Set(subtreeIds(parts, [part.id]))
   const others = host ? [host] : parts.filter((p) => !own.has(p.id))
   const moving = { ...part, position, rotationY } as PartInstance
-  const c = findSnap(moving, { position, rotationY }, others)
+  if (port !== undefined) {
+    if (!host) throw new AgentToolError("'port' names a port of the host: give 'onto'")
+    const names = partLocalPorts(host).map((p) => p.name)
+    if (!names.includes(port)) throw new AgentToolError(`'${host.id}' has no port '${port}'${names.length ? ` (its ports: ${names.join(', ')})` : ' (it declares no ports)'}`)
+  }
+  // a named port is joined from wherever the part stands; nothing is searched
+  const named = port !== undefined && host ? joinPort(moving, { position, rotationY }, host, port) : null
+  if (port !== undefined && !named) throw new AgentToolError(`no end of '${part.id}' fits port '${port}' of '${host!.id}': only a conveyor's end joins a port, and the port's flow must take it`)
+  const c = named ? { ...named, via: 'conveyor' } : findSnap(moving, { position, rotationY }, others)
   if (!c) {
     // usually a facing gate fails: say which quarter turn would seat it from the same spot (npm run snap-part)
     const turn = [1, 2, 3].map((k) => rotationY + (k * Math.PI) / 2).find((r) => findSnap({ ...moving, rotationY: r } as PartInstance, { position, rotationY: r }, others))
@@ -529,6 +541,7 @@ const snapPart: AgentTool = {
       onto: { type: 'string', description: 'the host part id; default: any part in the scene' },
       near: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
       rotationY: { type: 'number', description: 'radians; default the part\'s own. A mount that faces a side may need a quarter turn' },
+      port: { type: 'string', description: "with onto: the host's port to join a conveyor's end to, by name, from wherever the part stands (get_package lists a part's ports)" },
     },
     required: ['id'],
     additionalProperties: false,
@@ -542,7 +555,7 @@ const snapPart: AgentTool = {
     if (host?.id === part.id) throw new AgentToolError('a part cannot snap onto itself')
     const position = optVec3(args, 'near') ?? (host ? topCentre(host) : part.position)
     const rotationY = optNum(args, 'rotationY') ?? part.rotationY
-    const seated = seat(scene.parts, part, host, position, rotationY)
+    const seated = seat(scene.parts, part, host, position, rotationY, optStr(args, 'port'))
     store.commit(`${AGENT_LABEL}: snap ${part.name ?? part.id} onto ${seated.targetName}`, { ...scene, parts: seated.parts })
     return seated.report
   },
