@@ -6,6 +6,9 @@
 // On the web (no window.oipMenu) getOipMenuApi() returns null and none of it is wired.
 
 
+/** A text edit the shell can do to the focused field: a webContents method of the same name. */
+export type TextEdit = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'delete' | 'selectAll'
+
 /** The surface preload.cjs exposes on window. Kept in sync with apps/desktop/preload.cjs by hand. */
 export interface OipMenuApi {
   /** Subscribe to native-menu commands - the payload is a command id (editor/commands.ts). */
@@ -24,6 +27,8 @@ export interface OipMenuApi {
    * and a missing menu button is better than a TypeError in the toolbar.
    */
   showAppMenu?(x: number, y: number): void
+  /** Edit the text that has the focus, in whichever window it is (menuTextEdit.ts). Optional for the same reason. */
+  textEdit?(edit: TextEdit): void
   /** Paint a popped-out panel's caption strip (#rrggbb), naming the popup by its window name (components/popoutStrip.ts).
    *  Optional for the same reason as showAppMenu. */
   setPopoutStrip?(name: string, color: string, symbol: string): void

@@ -3,6 +3,7 @@
 import '../core/lockdownBoot'
 import { moduleKey, type ProjectModule } from '../core/project/projectModule'
 import { lazy, Suspense } from 'react'
+import { AddToProjectHost } from './components/AddToProjectHost'
 import { createRoot } from 'react-dom/client'
 import { blankScene, setNextIdSuffix } from '../core/scene/scene'
 import { DEFAULT_SIM_HZ } from '../core/types'
@@ -567,6 +568,7 @@ function mount(): void {
   createRoot(document.getElementById('root')!).render(
     <AppCrashBoundary store={store}>
       <App store={store} sim={sim} />
+      <AddToProjectHost store={store} />
       {RunLogOverlay && (
         <Suspense fallback={null}>
           <RunLogOverlay store={store} sim={sim} />
@@ -649,8 +651,8 @@ async function installXREmulator(): Promise<void> {
 const xremu = installXREmulator()
 
 /** `viewOnly`: the project opens view only. Set once it is loaded: before, the store would refuse the load, and the
- *  boot would save the empty scene in its place. */
-function startSolo(viewOnly = false): void {
+ *  boot would save the empty scene in its place. Resolves when the project is in the store. */
+function startSolo(viewOnly = false): Promise<void> {
   // Share from this tab enters the room it mints without a reload (Toolbar copyShareLink, toggleLive). The solo saves
   // stand down by themselves once the store is in collab mode (store persist, the library, the folder sync).
   registerRoomEntry(async (roomUrl, seed) => {
@@ -681,11 +683,12 @@ function startSolo(viewOnly = false): void {
     void xremu.then(mount).catch((e: unknown) => console.error('[oip] the editor failed to mount', e))
   }
   // the working copy is the open document's library row, read before the boot (projectFile.openWorkingCopy)
-  void openWorkingCopy()
+  const booted = openWorkingCopy()
     .catch(() => {})
     .then(boot)
     .catch((e: unknown) => console.error('[oip] the editor failed to boot', e))
   keepWorkingCopySmall()
+  return booted
 }
 
 /**
@@ -745,7 +748,7 @@ function openWithoutSandbox(): void {
   for (const p of ['room', 'view', 'server']) url.searchParams.delete(p)
   history.replaceState(history.state, '', url)
   const mine = sharedProjectOf(currentDocumentId()) !== null
-  startSolo(mine)
+  void startSolo(mine)
   store.showSaveNotice(
     'Shared projects do not open here',
     `Other people's parts run in a sandbox, which could not start in this browser.${mine ? ' Your shared project is shown as it was last saved here, view only.' : ''} Update the browser or use another one.`,
@@ -776,7 +779,7 @@ else if (room) {
     url.searchParams.delete('view')
     url.searchParams.delete('server')
     history.replaceState(history.state, '', url)
-    startSolo()
+    void startSolo()
     store.showSaveNotice(
       'Share link not recognized',
       'This link does not name a shared project, so the editor opened on its own. Ask whoever sent it for a new link from Share.',
@@ -785,7 +788,22 @@ else if (room) {
     )
   }).catch((e: unknown) => console.error('[oip] opening the shared project failed', e))
 } else {
-  startSolo()
+  const booted = startSolo()
+  // A link that names a project file (project/openLink.ts): asked about and imported once the open project is in the
+  // store, since the import files that one first. The desktop app takes files through its own door (desktopFileOpen.ts).
+  // The module is loaded only for a visit that has the parameter ('open' is its OPEN_LINK_PARAM): no other visit
+  // waits for it.
+  const linked = DESKTOP_SHELL ? null : params.get('open')
+  if (linked !== null) {
+    const link = import('./project/openLink').then((m) => {
+      m.forgetOpenParam()
+      return m
+    })
+    void booted
+      .then(() => link)
+      .then((m) => m.openLinkedProject(store, linked))
+      .catch((e: unknown) => console.warn('[oip] opening the linked project failed', e))
+  }
   // sent back from a room its owner closed (bootRoom leaveClosed)
   if (params.has('closed')) {
     const url = new URL(location.href)

@@ -25,6 +25,7 @@ import { ProblemsPanel } from './components/ProblemsPanel'
 import { Inspector } from './components/Inspector'
 import { PopoutWindow } from './components/PopoutWindow'
 import { inDialogOrMenu, keyBelongsToTarget, useKeydownEverywhere, useKeyupEverywhere } from './dialogHost'
+import { useDesktopMenu } from './desktop/useDesktopMenu'
 import { PresenceOverlay } from './components/PresenceOverlay'
 import { PresentOverlay } from './components/PresentOverlay'
 import { ModelLoadingIndicator } from './components/ModelLoadingIndicator'
@@ -47,6 +48,7 @@ import { connectDesktopOpenRequests } from './desktop/desktopProjectBridge'
 import { connectDesktopFileOpens } from './desktop/desktopFileOpen'
 import { importProjectFile } from './project/importProjectFile'
 import { TutorialOverlay } from './components/TutorialOverlay'
+import { useLessonCode } from './tutorial/lessonCode'
 import { PHONE_QUERY } from './demo/phoneDemo'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import { DesktopUpdateToast } from './components/DesktopUpdateToast'
@@ -73,7 +75,7 @@ import { ViewportToolbar } from './components/ViewportToolbar'
 import { GuardOpeningsBanner } from './components/GuardOpeningsBanner'
 import { EditorController } from './controller'
 import { connectDesktopAgent } from './agent/desktopAgent'
-import { connectLiveLink } from './links/liveLink'
+import { connectLiveLink, liveCameras } from './links/liveLink'
 import type { AgentSession } from './agent/agentSession'
 import { discardUnopenedProject, downloadProject, downloadUnopenedProject, savedWorkingCopyText } from './project/projectFile'
 import { DEMO_SCENE_NAME } from './demo/demoScenes'
@@ -89,6 +91,7 @@ import {
   clearMaximized,
   clickDockTab,
   defaultDockLayout,
+  hideDockPanel,
   DOCK_SIZES_VERSION,
   dockGridCorners,
   dockSizeVar,
@@ -119,8 +122,8 @@ import {
   type DockSide,
   type DockSlotId,
 } from './dockLayout'
-import { DESKTOP_MAC, DESKTOP_SHELL, getDesktopUpdate, getOipMenuApi } from './desktop/desktopMenuBridge'
-import { commandEnabled, desktopMenuModel, menuEnablement, runCommand, runMenuCommand, setCommandCtx, type CommandUi } from './commands'
+import { DESKTOP_MAC, DESKTOP_SHELL, getDesktopUpdate } from './desktop/desktopMenuBridge'
+import { commandEnabled, runCommand, setCommandCtx, type CommandUi } from './commands'
 import type { EditorStore } from './store/store'
 import type { ProjectJSON } from '../core/project/project'
 import { RestoreIcon } from './components/toolbarIcons'
@@ -133,7 +136,7 @@ import { defineMessages, t } from '../core/i18n'
 // The import lives in behaviorEditorChunk so the </> / Edit-script triggers can preload it on hover.
 const BehaviorEditor = lazy(importBehaviorEditor)
 // Lazy for the same reason as the panels' own chunks: Controller Properties is a dialog opened on demand (the
-// organizer's Controller node, the toolbar's link status, Simulation > Controller Properties…), never before the first frame
+// organizer's Controller node, the toolbar's link status, PLC > Controller Properties…), never before the first frame
 const ControllerDialog = lazy(() => import('./components/plc/ControllerDialog').then((m) => ({ default: m.ControllerDialog })))
 const AssignControllerDialog = lazy(() => import('./components/plc/AssignControllerDialog').then((m) => ({ default: m.AssignControllerDialog })))
 // Settings and the test results are opened on demand too; lazy, they kept the eager-JS budget (scripts/lib/eager-js.mjs)
@@ -204,9 +207,7 @@ function readDockSizes(): DockSizes {
   const parsed = readStoredDockSizes()
   const pick = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
   const out = { ...DEFAULT_SIZES }
-  for (const key of Object.keys(DEFAULT_SIZES) as (keyof DockSizes)[]) {
-    out[key] = pick(parsed[key], DEFAULT_SIZES[key])
-  }
+  for (const key of Object.keys(DEFAULT_SIZES) as (keyof DockSizes)[]) out[key] = pick(parsed[key], DEFAULT_SIZES[key])
   return out
 }
 
@@ -382,6 +383,7 @@ function nullView(): IRenderView {
     gripAreaShown: true,
     refreshPackage() {},
     rigLinkGizmo: () => null,
+    rigLinkCentre: () => null,
     rigJointPose: () => null,
     rigJogged: () => false,
     resetRigJog() {},
@@ -448,6 +450,7 @@ function nullView(): IRenderView {
     setPilotAvatars() {},
     showRotationFeedback() {},
     getStats: () => ({ drawCalls: 0, drawPath: null, triangles: 0, cpuMs: 0, cpuTotalMs: 0, frames: 0, gpuMs: null, gpuTotalMs: null, gpuFrames: 0, refreshMs: null, missedFrames: 0, backend: 'WebGL', matrixLiveParts: 0, textures: 0, geometries: 0 }),
+    cameraFeeds: { list: () => [], capture: () => Promise.resolve(null) },
     dispose() {},
   }
 }
@@ -507,7 +510,10 @@ export function App({ store, sim }: AppProps) {
   // the bottom dock's height per panel, for those someone has dragged (the rest stand at their defaults)
   const [bottomHeights, setBottomHeights] = useState<BottomHeights>(readBottomHeights)
   // which dock slot (Left / Right / Bottom) holds each panel - reorganizable
-  const [dockLayout, setDockLayout] = useState<DockLayout>(readDockLayout)
+  const [storedLayout, setDockLayout] = useState<DockLayout>(readDockLayout) // what is saved; drawn without the Lesson panel until the project has a tutorial
+  const dockLayout = useMemo(() => (state.tutorialCount > 0 ? storedLayout : hideDockPanel(storedLayout, 'lesson')), [storedLayout, state.tutorialCount])
+  // the Lesson panel is fetched for a project that has a tutorial, and its dock is empty until it has come
+  const lesson = useLessonCode(state.tutorialCount > 0)
   // null = closed; otherwise the tab the dialog opens on (Keyboard from '?' and the Help menu,
   // Preferences from the Settings command)
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)
@@ -564,7 +570,7 @@ export function App({ store, sim }: AppProps) {
     return () => clearTimeout(timer)
   }, [sizes, bottomHeights])
 
-  useEffect(() => saveDockLayout(dockLayout), [dockLayout])
+  useEffect(() => saveDockLayout(storedLayout), [storedLayout])
 
   // ── Document identity ───────────────────────────────────────────────────
   // The app opens straight onto the autosave (main.tsx), so the window title names the open document, as VS Code
@@ -617,31 +623,7 @@ export function App({ store, sim }: AppProps) {
   // this exact state, and the menu enablement pushed below has to describe the frame the user sees.
   setCommandCtx({ store, controller, state, ui: commandUi })
 
-  // The native menu dispatches by command id; unknown or disabled ids are dropped by runCommand, so a
-  // menu item whose enabled flag is one IPC hop stale can't do what the on-screen button refuses to.
-  useEffect(() => {
-    const api = getOipMenuApi()
-    if (!api) return
-    return api.onCommand((id) => runMenuCommand(id))
-  }, [])
-
-  // The menu structure is data in commands.ts, so main renders it instead of holding a second copy of
-  // every label. It is sent once. After that only the {id: enabled} map is sent, and only when it changes,
-  // because this effect runs on each render, which for a scene edit means every commit.
-  const sentEnablement = useRef('')
-  useEffect(() => {
-    getOipMenuApi()?.setMenu?.(desktopMenuModel())
-    sentEnablement.current = ''
-  }, [])
-  useEffect(() => {
-    const api = getOipMenuApi()
-    if (!api?.setMenuEnabled) return
-    const map = menuEnablement()
-    const key = JSON.stringify(map)
-    if (key === sentEnablement.current) return
-    sentEnablement.current = key
-    api.setMenuEnabled(map)
-  })
+  useDesktopMenu()
 
   // Ctrl+Shift+P opens the palette - the web's only path to the commands that have no button. Capture
   // phase and its own listener, like the shortcuts overlay above it, so it works with focus anywhere
@@ -969,7 +951,7 @@ export function App({ store, sim }: AppProps) {
       const pkgSource = connectDesktopPackages(store)
       // Desktop only: serve the agent tools to the shell's MCP server (agent/desktopAgent.ts, docs/agent-tools.md)
       const stopAgent = connectDesktopAgent(store, ctrl, setAgentSession)
-      const stopLiveLink = connectLiveLink(() => ctrl.liveSource(), ctrl.liveChanges())
+      const stopLiveLink = connectLiveLink(() => ctrl.liveSource(), ctrl.liveChanges(), liveCameras(v.cameraFeeds, () => ctrl.liveSource().state.time))
       if (import.meta.env.DEV || new URLSearchParams(location.search).has('hook')) {
         const hook = (window.__oip ??= {})
         Object.assign(hook, {
@@ -1216,6 +1198,8 @@ export function App({ store, sim }: AppProps) {
         return <HistoryPanel store={store} state={state} />
       case 'problems':
         return <ProblemsPanel store={store} state={state} controller={controller} />
+      case 'lesson':
+        return lesson ? <lesson.LessonPanel store={store} state={state} /> : null
       case 'watch':
         return (
           <Suspense fallback={null}>
@@ -1580,12 +1564,12 @@ export function App({ store, sim }: AppProps) {
       {/* the project's own pass/fail criteria, run in-tab (Simulation → Run Project Tests) */}
       {testProject && (
         <Suspense fallback={null}>
-          <TestResultsOverlay project={testProject} held={state.plcModuleHeld} onClose={() => setTestProject(null)} />
+          <TestResultsOverlay project={testProject} held={state.plcModuleHeld} onRemove={state.readOnly ? undefined : (name) => store.deleteProjectTest(name)} onClose={() => setTestProject(null)} />
         </Suspense>
       )}
       {/* every command, searchable - and the only path to the ones with no button (Ctrl+Shift+P) */}
       {paletteOpen && <CommandPalette store={store} state={state} controller={controller} onClose={() => setPaletteOpen(false)} />}
-      {/* where the program and the PLCs run (Simulation > Controller Properties…), and which one parts' tags go to (Assign to Controller…) */}
+      {/* where the program and the PLCs run (PLC > Controller Properties…), and which one parts' tags go to (Assign to Controller…) */}
       <Suspense fallback={null}>
         {controllerPropsOpen && controller && <ControllerDialog store={store} state={state} controller={controller} onClose={() => setControllerPropsOpen(false)} />}
         {assignControllerOpen && <AssignControllerDialog store={store} state={state} onClose={() => setAssignControllerOpen(false)} />}

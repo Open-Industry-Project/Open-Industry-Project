@@ -69,7 +69,7 @@ try {
   const labels = (sectionLabel) => (section(sectionLabel)?.items ?? []).map((i) => i.label)
 
   // ── 1. built from the registry ──────────────────────────────────────────────────────────────────
-  check("the menu has the app sections", ['File', 'Edit', 'Simulation', 'View', 'Help'].every((l) => !!section(l)), menu.map((s) => s.label).join(' · '))
+  check("the menu has the app sections", ['File', 'Edit', 'Simulation', 'PLC', 'View', 'Window', 'Help'].every((l) => !!section(l)), menu.map((s) => s.label).join(' · '))
   check("File carries the registry file commands", ['New Project…', 'Import Project…', 'Open Demo', 'Save', 'Export Project (.oip)…'].every((l) => labels('File').includes(l)), labels('File').join(' · '))
   // a project holds one scene: the registry has no scene-list add / rename / delete, so neither must the
   // menu main renders from it
@@ -125,6 +125,49 @@ try {
   await page.waitForTimeout(600)
   const afterUndo = await page.evaluate(() => window.__oip.store.getState().scene.parts.length)
   check('Ctrl+Z undoes exactly once (no double-fire from the menu)', afterUndo === grew - 1, `${grew} parts, then ${afterUndo}`)
+
+  // ── 3a. a toggle's tick and the current speed's mark follow the editor ───────────────────────────
+  const checked = (id) => app.evaluate(({ Menu }, id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.checked ?? null, id)
+  const gridWas = await page.evaluate(() => window.__oip.store.getState().showGrid)
+  check('Show Grid is ticked as the grid is shown', (await checked('view.grid')) === gridWas, `grid=${gridWas} tick=${await checked('view.grid')}`)
+  await page.evaluate(() => window.__oip.store.toggleGrid())
+  await page.waitForTimeout(400)
+  check('and the tick follows a toggle made elsewhere', (await checked('view.grid')) === !gridWas, `tick=${await checked('view.grid')}`)
+  await page.evaluate(() => window.__oip.store.toggleGrid())
+  check('the speed in use carries the mark', (await checked('sim.speed1')) === true && (await checked('sim.speed2')) === false, `1x=${await checked('sim.speed1')} 2x=${await checked('sim.speed2')}`)
+  await page.evaluate(() => window.__oip.store.setTimeScale(2))
+  await page.waitForTimeout(400)
+  check('and the mark moves with the speed', (await checked('sim.speed1')) === false && (await checked('sim.speed2')) === true, `1x=${await checked('sim.speed1')} 2x=${await checked('sim.speed2')}`)
+  await page.evaluate(() => window.__oip.store.setTimeScale(1))
+
+  // ── 3b. with the caret in a text field, a clicked Edit item edits the text ──────────────────────
+  // The scene's Delete would remove the selected part, and Cut is greyed with no part selected.
+  const clickItem = (id) =>
+    app.evaluate(({ BrowserWindow, Menu }, id) => {
+      const w = BrowserWindow.getAllWindows()[0]
+      Menu.getApplicationMenu()?.getMenuItemById(id)?.click({ triggeredByAccelerator: false }, w, w.webContents)
+    }, id)
+  const field = page.locator('input[type="search"], input[type="text"], input:not([type])').first()
+  await field.click()
+  await page.keyboard.type('abc')
+  await page.evaluate(() => window.__oip.store.selectMany([]))
+  await page.waitForTimeout(400)
+  menu = await readMenu(app)
+  check('Cut is offered for text with no part selected', item('Edit', 'edit.cut')?.enabled === true, `enabled=${item('Edit', 'edit.cut')?.enabled}`)
+  await page.evaluate(() => {
+    const s = window.__oip.store
+    s.selectMany([s.getState().scene.parts[0].id])
+  })
+  const partsBefore = await page.evaluate(() => window.__oip.store.getState().scene.parts.length)
+  await clickItem('edit.selectAll')
+  await page.waitForTimeout(300)
+  const picked = await page.evaluate(() => ({ parts: window.__oip.store.getState().selectedIds.length, text: `${document.activeElement.selectionStart}-${document.activeElement.selectionEnd}` }))
+  check('Select All selects the text, not the parts', picked.parts === 1 && picked.text === '0-3', JSON.stringify(picked))
+  await clickItem('edit.delete')
+  await page.waitForTimeout(300)
+  const afterDelete = await page.evaluate(() => ({ parts: window.__oip.store.getState().scene.parts.length, text: document.activeElement.value }))
+  check('Delete deletes the text, not the part', afterDelete.parts === partsBefore && afterDelete.text === '', JSON.stringify(afterDelete))
+  await page.evaluate(() => document.activeElement.blur())
 
   // ── 4. the menu still does things: dispatch by id reaches the command ────────────────────────────
   // Probed on demoSession: the demo is the built-in example, which becomes a project of its own only once it is

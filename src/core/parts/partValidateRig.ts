@@ -3,6 +3,7 @@
 import type { Finish } from './partApi'
 import { RETIRED_SHAPE_KINDS } from './partUpgrade'
 import type { PackageProblem, Vec3Tuple, Vec4Tuple } from './partPackage'
+import { CAMERA_FAR_MAX, CAMERA_LIMITS, CAMERA_NEAR, CAMERA_PARAMS } from './partCamera'
 
 export function isFiniteNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v)
@@ -368,6 +369,8 @@ export function validateRig(g: { links?: unknown; joints?: unknown; posable?: un
       if (beam.rangeParam !== undefined && (typeof beam.rangeParam !== 'string' || beam.rangeParam === '')) add(`${at}.beam.rangeParam`, 'beam.rangeParam must be a non-empty param name')
       if (beam.showParam !== undefined && (typeof beam.showParam !== 'string' || beam.showParam === '')) add(`${at}.beam.showParam`, 'beam.showParam must be a non-empty param name')
     }
+    const camera = (l as { camera?: unknown }).camera
+    if (camera !== undefined) validateCamera(camera, `${at}.camera`, add)
     const zone = (l as { zone?: unknown }).zone as { size?: unknown; sizeParams?: unknown } | undefined
     if (zone !== undefined) {
       if (!isVec3(zone.size) || zone.size.some((n) => n <= 0)) add(`${at}.zone.size`, 'zone.size must be 3 positive numbers')
@@ -546,4 +549,21 @@ export function validateRig(g: { links?: unknown; joints?: unknown; posable?: un
   })
   const tool = (g as { tool?: unknown }).tool
   if (tool !== undefined && (typeof tool !== 'string' || !names.has(tool))) add('geometry.tool', `tool must name a link of this rig (got ${JSON.stringify(tool)})`)
+}
+
+/** A link's `camera` block (RigLink.camera): each value a finite number inside its limits, each param name non-empty. */
+function validateCamera(camera: unknown, at: string, add: (field: string, message: string) => void): void {
+  if (typeof camera !== 'object' || camera === null || Array.isArray(camera)) return add(at, 'camera must be an object: { fovDeg, width, height, fps }')
+  const c = camera as Record<string, unknown>
+  for (const key of Object.keys(CAMERA_LIMITS) as (keyof typeof CAMERA_LIMITS)[]) {
+    const [lo, hi] = CAMERA_LIMITS[key]
+    const v = c[key]
+    if (!isFiniteNum(v) || v < lo || v > hi) add(`${at}.${key}`, `camera.${key} must be a number from ${lo} to ${hi}`)
+  }
+  if (c.near !== undefined && (!isFiniteNum(c.near) || c.near <= 0)) add(`${at}.near`, 'camera.near must be > 0 (metres)')
+  if (c.far !== undefined && (!isFiniteNum(c.far) || c.far <= (isFiniteNum(c.near) ? c.near : CAMERA_NEAR) || c.far > CAMERA_FAR_MAX)) add(`${at}.far`, `camera.far must be further than camera.near, and at most ${CAMERA_FAR_MAX} m`)
+  for (const key of Object.values(CAMERA_PARAMS)) {
+    const v = c[key]
+    if (v !== undefined && (typeof v !== 'string' || v === '')) add(`${at}.${key}`, `camera.${key} must be a non-empty param name`)
+  }
 }

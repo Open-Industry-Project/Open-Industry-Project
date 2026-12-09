@@ -665,6 +665,7 @@ Every field is data the host reads; no field changes what another means.
 | Sensing and cargo | |
 |---|---|
 | `beam` | a sensor ray the behavior reads with `ctx.sense`. Cast from where its link stood at the end of the last step, so an eye on a moving link moves with it ([stretch-wrapper](../examples/parts/stretch-wrapper/)'s carriage eye). It sees cargo, the walking pilot, and a box the pilot carries. Length is the static `range`, or the `number` param named in `rangeParam` (what it senses and draws; a mount's `fitRangeParam` usually names the same one). `showParam` names a boolean that hides the drawn line. The host reads no param by its name: a param called `maxRange` does nothing until a beam names it. `axis` is the link-local direction (default +Z); `tint: 'hit'` colours a blocked beam with the cargo's tint instead of red (the colour sensor) |
+| `camera` | a camera looking along the link's local +Z (local +Y up in the picture): `{ fovDeg, width, height, fps, near?, far? }`, each of the first four with an optional `*Param` naming a `number` param that sets it. The host renders the scene from there, without the editor's overlays, only while a program outside the app asks for pictures over the live link ([live-link.md](live-link.md), "Cameras"). The behavior cannot read it: a vision program finds what it finds outside the app and writes its result to the PLC (MQTT, OPC UA or the live link). Render-only. See [vision-camera](../examples/parts/vision-camera/) |
 | `zone` | a cargo volume for `ctx.zone` / `ctx.despawn`. Never counts the pilot or a box the pilot carries |
 | `loadCell` | this box link is a weighing platform, read with `ctx.weight` in kg. The host measures the force from the physics: each body resting on the link and everything stacked on it, at its own mass and with its vertical acceleration, so a landing or a lift starting reads high for a moment. A load on the link alone counts in full, even hanging past its edge; one that also rests on something else (a case crossing onto it, a pallet bridging two scales) is shared by where its centre of gravity falls between the two. Works on a `conveys` deck (a weigh belt) or a plain solid box (a platform scale) |
 | `grip` | a gripper link's pickup volume: `{ zone: { size, offset?, sizeParams? } }` (an oriented box in the link's frame) or `{ radius, radiusParams? }` (a reach past the link's extents; default 0.2 m). Any link can be commanded to grip; this sizes what it takes. Add `forks: { spread \| spreadParam, bladeWidth, bladeThickness }` for a fork gripper whose blades run along the link's +X; taking a pallet through a face its blades don't fit is reported on the part ([agv](../examples/parts/agv/)) |
@@ -806,6 +807,10 @@ Two animation channels work on any rig `geometry()` submesh. They run while the 
 behavior reports (`ctx.report`, so a program-commanded speed drives them; else the param of that name), and
 hold still when it stops. Leave `speed` out on a conveyor and it is the conveyor's `speedParam`; a part that
 is not a conveyor must name it (`speed: 'fanSpeed'`) or it is refused when built.
+
+A submesh in `finish: 'belt'` needs no channel. Its fabric moves toward +U at the conveyor's speed, read the same
+way. Lay U out in metres along the travel and V from 0 to 1 across it. A part built on a model whose belt is one
+still strip draws its belt this way, a millimetre proud of the model's.
 
 - `scroll: { tilesPerMeter, speed? }`: the submesh's copy of its material's `albedo` moves along U. Lay U out
   in texture tiles along the direction of travel (`u = metres × tilesPerMeter`); the pattern travels at
@@ -1190,6 +1195,10 @@ console.log(JSON.stringify([{ id: 'model', mime: 'model/gltf-binary', data }]))
 ```
 
 (`url: "/models/Foo.glb"` instead of `data` is for first-party parts that reuse an app-served file.)
+
+A large model can stay a file beside the manifest: put it in the part folder as `assets/<sha256>.glb`, named by
+the SHA-256 of its bytes, and give the asset `"file": "assets/<sha256>.glb"` instead of `data`. The CLIs and the app
+join it back when they read the folder, and refuse a file whose bytes do not match its name.
 
 ### 3. Carve it into links
 

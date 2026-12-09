@@ -19,6 +19,7 @@ import type { ProjectJSON } from '../../core/project/project'
 import { missingLibraryCopies } from '../../core/project/project'
 import { warmShippedAssets } from '../parts/shippedAssetCache'
 import type { TestSpec } from '../../core/project/projectTest'
+import type { ProjectTutorial, StoredTutorial } from '../../core/project/projectTutorial'
 import { clampScanMs, DEFAULT_SCAN_MS, readStProgram, readStScanMs, saveStProgram, saveStScanMs } from '../program/stProgram'
 import { sameController } from '../../core/controller'
 import type { Controller } from '../../core/controller'
@@ -92,6 +93,7 @@ export { documentSceneOf } from './storeDocument'
 
 /** projectTests() with no project: one shared array, so a memo on it holds while no tests are kept */
 const NO_TESTS: readonly TestSpec[] = Object.freeze([])
+const NO_TUTORIALS: readonly StoredTutorial[] = Object.freeze([])
 
 export class EditorStore {
   private state: EditorState
@@ -1818,6 +1820,7 @@ export class EditorStore {
         this.setState({
           projectName: forkedAs,
           testCount: 0,
+          tutorialCount: 0,
           demoSession: false,
           demoForkNotice: this.projectForkNotice(forkedAs, (this.demoForkLeft = project.name)),
         })
@@ -2006,7 +2009,7 @@ export class EditorStore {
     this.project = project
     // published before the adoptOnly bail: a peek adopts ownership of the document, so its tests are
     // the ones "Run Project Tests" would run even while the demo is what's on screen
-    this.setState({ testCount: project.tests?.length ?? 0, projectName: project.name })
+    this.setState({ testCount: project.tests?.length ?? 0, tutorialCount: project.tutorials?.length ?? 0, projectName: project.name })
     if (!opts?.adoptOnly) this.adoptProjectLibrary(project.packages ?? [])
     if (opts?.adoptOnly) return
     this.applyProject()
@@ -2038,7 +2041,7 @@ export class EditorStore {
     // through here - the folder sync read it - with no second watcher on parts/ (adoptProjectLibrary replaces)
     this.adoptProjectLibrary(project.packages ?? [])
     this.captureLiveScene() // the live scene, edits made here and all, into the new copy
-    this.setState({ projectName: project.name, testCount: project.tests?.length ?? 0 })
+    this.setState({ projectName: project.name, testCount: project.tests?.length ?? 0, tutorialCount: project.tutorials?.length ?? 0 })
     this.persistProject()
   }
 
@@ -2281,6 +2284,46 @@ export class EditorStore {
    *  array after every save or delete, so a memo can depend on it. */
   projectTests(): readonly TestSpec[] {
     return this.project?.tests ?? NO_TESTS
+  }
+
+  /** The tutorials the project carries (docs/project-tutorials.md), read as {@link projectTests} is. */
+  projectTutorials(): readonly StoredTutorial[] {
+    return this.project?.tutorials ?? NO_TUTORIALS
+  }
+
+  /**
+   * Keep a tutorial in the project, in place of the one of the same id. Like a kept test it is project structure:
+   * kept at once and not an undo step. The tutorial is taken as validated (validateTutorial). False when it was not
+   * kept: a view-only editor, or a room, which carries no tutorials.
+   */
+  saveProjectTutorial(tutorial: ProjectTutorial): boolean {
+    if (this.readOnly || this.collab) return false
+    const project = this.ensureProject()
+    const list = project.tutorials ?? []
+    // (some file systems do not tell two names apart by case, and the id names the file)
+    const at = list.findIndex((t) => t.id.toLowerCase() === tutorial.id.toLowerCase())
+    project.tutorials = at < 0 ? [...list, tutorial] : list.map((t, i) => (i === at ? tutorial : t))
+    this.setState({ tutorialCount: project.tutorials.length })
+    this.persistProject()
+    return true
+  }
+
+  /** Drop the tutorial `id`, as {@link saveProjectTutorial} keeps one. False when not kept. */
+  deleteProjectTutorial(id: string): boolean {
+    if (this.readOnly || this.collab) return false
+    const project = this.ensureProject()
+    const kept = (project.tutorials ?? []).filter((t) => t.id !== id)
+    if (kept.length === (project.tutorials ?? []).length) return false
+    project.tutorials = kept
+    // a picture no remaining step shows is left out the next time the project is read (validateTutorials)
+    this.setState({ tutorialCount: kept.length })
+    this.persistProject()
+    return true
+  }
+
+  /** A tutorial picture's bytes as base64, by its file name, or null when the project has none of that name. */
+  projectTutorialImage(name: string): string | null {
+    return this.project?.tutorialImages?.find((i) => i.name === name)?.data ?? null
   }
 
   /** Drop the kept test named `name`, as {@link saveProjectTest} keeps one: not an undo step. False when not kept. */

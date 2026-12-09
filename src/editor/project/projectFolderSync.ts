@@ -185,6 +185,7 @@ export function noteForUnreferenced(paths: readonly string[]): string | null {
   if (paths.some((p) => p.startsWith('parts/'))) hints.push('a part folder (parts/<id>) in "packages"')
   if (paths.some((p) => p.startsWith(`${PROGRAM_DIR}/`) || p === PROGRAM_FILE)) hints.push('a program file in "program"')
   if (paths.some((p) => p.startsWith('tests/'))) hints.push('a test in "tests"')
+  if (paths.some((p) => p.startsWith('tutorials/'))) hints.push('a tutorial in "tutorials"')
   const head = `Ignored ${paths.length} file${paths.length === 1 ? '' : 's'} this project does not reference: ${shown}${rest}.`
   return hints.length > 0 ? `${head} To use one, list it in ${PROJECT_MANIFEST}: ${hints.join(', ')}.` : head
 }

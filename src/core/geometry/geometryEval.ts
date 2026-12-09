@@ -183,6 +183,16 @@ export function geometryLampNames(source: string, schema?: ParamSchema): string[
  *  params? The host builds its per-frame hook up front from this (the channels themselves arrive with the first
  *  refresh). */
 export function geometryAnimates(source: string, schema?: ParamSchema): boolean {
+  return typeMotion(source, schema).animates
+}
+
+/** does the part's geometry() draw a submesh in the belt finish, at its default params? A rig moves that fabric at the
+ *  conveyor's speed, so it builds its per-frame hook for one too. */
+export function geometryDrawsBelt(source: string, schema?: ParamSchema): boolean {
+  return typeMotion(source, schema).belt
+}
+
+function typeMotion(source: string, schema: ParamSchema | undefined): TypeMotion {
   // A property of the part type (its script and schema), asked once per placed instance as each rig builds. Memoized
   // because evaluating geometry() is the costly part (re-showing the demo's 319 parts spent ~125 ms on it alone).
   // Keyed by the schema object, which a package keeps for its lifetime; an edited package brings a new one.
@@ -195,11 +205,16 @@ export function geometryAnimates(source: string, schema?: ParamSchema): boolean 
   const key = schema ?? NO_SCHEMA
   const hit = bySchema.get(key)
   if (hit !== undefined) return hit
-  const animates = typeMeshParts(source, schema).some((p) => !!p.scroll || !!p.spin || !!p.squash)
-  bySchema.set(key, animates)
-  return animates
+  const parts = typeMeshParts(source, schema)
+  const motion: TypeMotion = { animates: parts.some((p) => !!p.scroll || !!p.spin || !!p.squash), belt: parts.some((p) => p.finish === 'belt') }
+  bySchema.set(key, motion)
+  return motion
 }
-const animatesMemo = new Map<string, WeakMap<object, boolean>>()
+interface TypeMotion {
+  animates: boolean
+  belt: boolean
+}
+const animatesMemo = new Map<string, WeakMap<object, TypeMotion>>()
 const ANIMATES_MEMO_MAX = 256
 const NO_SCHEMA = {}
 

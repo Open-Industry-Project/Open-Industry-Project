@@ -355,7 +355,7 @@ try {
     Menu.getApplicationMenu().getMenuItemById('plc.loadModule').click({}, w, w.webContents)
   })
   await (await chooser).setFiles([at.wasm, at.json])
-  check('File > Load Compiled Program loads the two files', !!(await until(async () => (await page.evaluate(() => window.__oip.store.getState().plcModule?.name)) === 'built')))
+  check('PLC > Load Compiled Program loads the two files', !!(await until(async () => (await page.evaluate(() => window.__oip.store.getState().plcModule?.name)) === 'built')))
   await sleep(1200)
   const runsNow = (await get('/v1/hello', token)).body.program.id
   const two = build(2)

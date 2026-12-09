@@ -1,7 +1,7 @@
 // Main process of the desktop app: loads the oip-web editor in an Electron window and gives it the native
 // surfaces the browser lacks (project folders, the parts shelf, file associations, deep links, the native menu,
 // the agent door). Physics runs in the renderer as WASM, the same as in the browser.
-const { app, BrowserWindow, Menu, dialog, ipcMain: electronIpcMain, nativeTheme, protocol, session, shell, screen } = require('electron')
+const { app, BrowserWindow, Menu, dialog, ipcMain: electronIpcMain, nativeTheme, protocol, session, shell, screen, webContents } = require('electron')
 const { basename, dirname, join, resolve } = require('node:path')
 const { existsSync, mkdirSync, realpathSync, writeFileSync, readFileSync } = require('node:fs')
 const { spawn } = require('node:child_process')
@@ -1039,6 +1039,15 @@ function registerIpc() {
     applyEnabled(map)
   })
 
+  // A clicked Edit item while the caret is in a text field: the edit goes to the text. A popped-out panel is a
+  // webContents of its own, so the one with the focus is asked, not the sender.
+  ipcMain.on('menu:textEdit', (event, edit) => {
+    if (!TEXT_EDITS.has(edit)) return
+    const focused = webContents.getFocusedWebContents()
+    const target = focused && !focused.isDestroyed() ? focused : event.sender
+    target[edit]()
+  })
+
   // The toolbar's menu button (Windows/Linux, where titleBar() hid the menu bar): pop the application
   // menu itself, so the pointer path and the Alt path show the one menu buildMenu() defines.
   ipcMain.on('menu:popup', (event, pos) => {
@@ -1185,7 +1194,7 @@ function shellMenuItem(kind, win) {
     case 'quit':
       return isMac ? { role: 'close' } : { role: 'quit' }
     case 'docs':
-      return { label: 'Documentation', click: () => shell.openExternal('https://www.openindustryproject.org') }
+      return { label: 'Documentation', click: () => shell.openExternal('https://github.com/Open-Industry-Project/Open-Industry-Project/tree/main/docs') }
     case 'github':
       return {
         label: 'View on GitHub',
@@ -1225,6 +1234,11 @@ const MENU_ROLES = new Set([
   'zoom',
   'front',
 ])
+// Roles an installed app leaves out: a reload drops the run and any unsaved panel state, and Ctrl+R is one slip
+// away from it. Toggle Developer Tools stays, since a bug report needs the console.
+const DEV_ROLES = new Set(['reload', 'forceReload'])
+// The text edits a menu item may ask for (menu:textEdit): webContents methods of the same names.
+const TEXT_EDITS = new Set(['undo', 'redo', 'cut', 'copy', 'paste', 'delete', 'selectAll'])
 // Roles only macOS draws; elsewhere Electron would show a dead item. Dropped there (Electron then
 // collapses the separators left dangling).
 const MAC_ONLY_ROLES = new Set(['zoom', 'front'])
@@ -1237,15 +1251,21 @@ function menuItemFromModel(item, win) {
   if (item.type === 'separator') return { type: 'separator' }
   if (item.type === 'role') {
     if (!MENU_ROLES.has(item.role) || (MAC_ONLY_ROLES.has(item.role) && !isMac)) return null
+    if (packaged && DEV_ROLES.has(item.role)) return null
     // an accelerator on a role REPLACES the role's own: Close is moved off Ctrl+W
     return { role: item.role, ...(item.label ? { label: item.label } : {}), ...(item.accelerator ? { accelerator: item.accelerator } : {}) }
   }
   if (item.type === 'shell') return shellMenuItem(item.id, win)
+  if (item.type === 'submenu') {
+    const submenu = (Array.isArray(item.items) ? item.items : []).map((i) => menuItemFromModel(i, win)).filter(Boolean)
+    return submenu.length ? { label: String(item.label ?? ''), submenu } : null
+  }
   if (item.type !== 'command' || typeof item.id !== 'string' || typeof item.label !== 'string') return null
   return {
     id: item.id, // so menu:enabled can find it again
     label: item.label,
     enabled: item.enabled !== false,
+    ...(item.check === 'checkbox' || item.check === 'radio' ? { type: item.check, checked: item.checked === true } : {}),
     // `register` marks the accelerators the MENU owns (Ctrl+N, F5…). The rest are the app's own
     // keydown bindings, shown as a hint only - registering those would fire the command twice.
     ...(item.accelerator
@@ -1253,7 +1273,11 @@ function menuItemFromModel(item, win) {
       : {}),
     // to the window that RUNS the app: with a panel popped out, the focused window is only its canvas
     // ...and HOW it was asked for (the accelerator or the item clicked)
-    click: (_i, w, event) => sendCommand(appWindow(w, win), item.id, event?.triggeredByAccelerator === true),
+    click: (_i, w, event) => {
+      // Electron flips a toggle's mark on the click; the mark is the app's to set, and it may refuse the command
+      if (item.check) applyEnabled(lastEnabled)
+      sendCommand(appWindow(w, win), item.id, event?.triggeredByAccelerator === true)
+    },
   }
 }
 
@@ -1305,7 +1329,7 @@ const BOOTSTRAP_MENU = [
 // The last model the renderer sent, so a second window (or macOS re-activate) rebuilds the real menu
 // instead of dropping back to the bootstrap one.
 let menuModel = BOOTSTRAP_MENU
-// The latest {commandId: enabled} the focused window pushed. A rebuild (Open Recent changing) starts from the
+// The latest {commandId: enabled} the focused window pushed (and {'checked:<id>': on} for its toggles). A rebuild (Open Recent changing) starts from the
 // model's snapshot, which is as old as the model, so the live flags are put back on top of it.
 let lastEnabled = {}
 /** Every window's latest {commandId: enabled}, by webContents id, and the window whose the menu shows. */
@@ -1315,9 +1339,14 @@ let menuWindowId = null
 function applyEnabled(map) {
   const menu = Menu.getApplicationMenu()
   if (!menu) return
-  for (const [id, on] of Object.entries(map)) {
-    const item = menu.getMenuItemById(id)
-    if (item) item.enabled = !!on
+  // `<id>` is an item's enablement, `checked:<id>` a toggle's tick or radio mark
+  for (const [key, on] of Object.entries(map)) {
+    const checked = key.startsWith('checked:')
+    const item = menu.getMenuItemById(checked ? key.slice(8) : key)
+    if (!item) continue
+    if (!checked) item.enabled = !!on
+    // a radio item's setter ignores the value: it marks that item and clears the rest of its group
+    else if (item.type !== 'radio' || on) item.checked = !!on
   }
 }
 
@@ -1665,7 +1694,7 @@ const LIVE_CHANGES = {
   write: ['Let those programs change values?', 'Each can then write a value of your PLC program while the simulation runs, as you can in the Watch panel.'],
   force: ['Let those programs force values?', 'Each can then hold a value of your PLC program, whatever the program or the machine sets it to, and release any force.'],
   control: ['Let those programs run and stop the simulation?', 'Each can then run, pause, stop and reload the simulation. Stop ends the run you have open.'],
-  load: ['Let those programs load a compiled program?', 'Each can then put a compiled program (WebAssembly) in your project in place of the one it has, as File > Load Compiled Program does. It runs on Play or Reload, on a worker of its own. Undo takes it back.'],
+  load: ['Let those programs load a compiled program?', 'Each can then put a compiled program (WebAssembly) in your project in place of the one it has, as PLC > Load Compiled Program does. It runs on Play or Reload, on a worker of its own. Undo takes it back.'],
 }
 
 /** what a client that asks for each is asking to do */

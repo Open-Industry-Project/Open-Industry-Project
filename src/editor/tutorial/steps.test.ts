@@ -5,6 +5,7 @@ import type { PartPackage } from '../../core/parts/partPackage'
 import type { PartInstance, SceneJSON } from '../../core/types'
 import { DOCK_PANEL_TITLES } from '../dockLayout'
 import { keyHint, withKeys } from '../keyHint'
+import { isCodeParagraph, listOf } from './stepText'
 import { INTERLOCK_LOGIC, INTERLOCK_PROGRAM, STOP_LINE, TUTORIAL_STEPS, type TutorialContext } from './steps'
 import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
 
@@ -196,11 +197,34 @@ describe('tutorial has the user change the running program', () => {
     expect(TUTORIAL_STEPS[i + 1]!.id).toBe('done')
   })
 
+  it('shows the interlock as code, whole', () => {
+    expect(isCodeParagraph(INTERLOCK_LOGIC)).toBe(true)
+    for (const para of INTERLOCK_PROGRAM.trim().split('\n\n')) expect(isCodeParagraph(para)).toBe(true)
+  })
+
+  it('reads a paragraph as a list only when every line of it is an item', () => {
+    expect(listOf('1. Stop the rollers.\n2. Raise the lift.')).toEqual({ start: 1, items: ['Stop the rollers.', 'Raise the lift.'] })
+    expect(listOf('3. Lower the lift.')).toEqual({ start: 3, items: ['Lower the lift.'] })
+    expect(listOf('- one\n- two')).toEqual({ start: null, items: ['one', 'two'] })
+    expect(listOf('Do this:\n1. Stop.')).toBeNull()
+    expect(listOf('2.5 m of belt')).toBeNull()
+    expect(listOf('')).toBeNull()
+  })
+
+  it('reads a paragraph as code only when every line of it is', () => {
+    expect(isCodeParagraph('VAR\n  Edge : R_TRIG;\n  Cases : INT;\nEND_VAR')).toBe(true)
+    expect(isCodeParagraph('Step : INT;\nClear : TON;')).toBe(true)
+    expect(isCodeParagraph('CASE Step OF\n  0:\n    IF Edge.Q THEN\n      Step := 1;\n    END_IF;\nEND_CASE;')).toBe(true)
+    // a sentence that quotes a statement, and one that ends in a colon
+    expect(isCodeParagraph('In the PLC tab, add this above the line Run := TRUE; then press Continue.')).toBe(false)
+    expect(isCodeParagraph('Suppose you counted cases like this:')).toBe(false)
+    expect(isCodeParagraph('')).toBe(false)
+  })
+
   it('points at a line the program holds exactly once, shown as its own code block', () => {
     expect(INTERLOCK_PROGRAM.split(STOP_LINE)).toHaveLength(2)
-    // the overlay renders a paragraph as code when it matches this (TutorialOverlay), so the prose around the line
-    // must not, or it turns monospace too
-    const code = step.body.split('\n\n').filter((p) => /VAR_|:=|END_IF/.test(p))
+    // the prose around the line must not read as code, or it turns monospace too
+    const code = step.body.split('\n\n').filter(isCodeParagraph)
     expect(code).toEqual([STOP_LINE])
   })
 

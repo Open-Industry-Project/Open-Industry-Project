@@ -2,7 +2,7 @@
 // two presentations: unzipped for git/VS Code/agents (core/project/projectFolder.ts), zipped for handing to
 // someone. Zipping the folder by hand and exporting from the app produce the same kind of artifact.
 // A part's asset files (parts/<slug>/assets/<sha256>.glb, core/parts/partAssets.ts) are ordinary entries, read
-// back as bytes; every other entry is utf-8 text.
+// back as bytes, as is a tutorial's picture; every other entry is utf-8 text.
 //
 // Import must keep accepting the legacy .oip form (the flat serializeProject JSON document), so the
 // caller sniffs with {@link isZipData} and routes to this codec or the JSON path. Export always zips.
@@ -13,8 +13,7 @@
 
 import type { Zippable } from 'fflate'
 import type { ProjectJSON, ProjectValidationResult } from './project'
-import { folderFilesToProject, projectToFolderFiles } from './projectFolder'
-import { isAssetFileInTree } from '../parts/partAssets'
+import { folderFilesToProject, isBinaryProjectFile, projectToFolderFiles } from './projectFolder'
 import type { FolderOptions, PartBaker, ProjectFolderFile } from './projectFolder'
 
 /** Zip magic ('PK'). A JSON document can never start with it, so two bytes decide the format. */
@@ -52,7 +51,7 @@ export async function oipBytesToProject(bytes: Uint8Array, opts?: { bakePart?: P
   const files: ProjectFolderFile[] = []
   for (const [path, data] of Object.entries(entries)) {
     if (path.endsWith('/')) continue // directory entries carry no content
-    files.push({ path, contents: isAssetFileInTree(path) ? data : strFromU8(data) })
+    files.push({ path, contents: isBinaryProjectFile(path) ? data : strFromU8(data) })
   }
   return folderFilesToProject(files, opts)
 }

@@ -15,6 +15,7 @@ import {
   dockGridCorners,
   dockSizeVar,
   floatDockPanel,
+  hideDockPanel,
   isColumnCollapsed,
   isFloating,
   isPoppedOut,
@@ -170,7 +171,8 @@ describe('side column fold (a rail of vertical tabs)', () => {
     const folded = clickSideDockTab(defaultDockLayout(), 'inspector')
     expect(folded.collapsedColumns).toEqual(['right'])
     expect(moveDockPanel(folded, 'history', 'rightBottom').collapsedColumns).toEqual([])
-    expect(moveDockPanel(folded, 'inspector', 'leftTop').collapsedColumns).toEqual([])
+    // the Lesson panel is still stored in that column, so it empties in the layout that is drawn without it
+    expect(hideDockPanel(moveDockPanel(folded, 'inspector', 'leftTop'), 'lesson').collapsedColumns).toEqual([])
   })
 
   it('reveal opens the folded column', () => {
@@ -266,7 +268,8 @@ describe('the PLC editor docks by default', () => {
     const arranged = { ...v1Default, leftTop: ['tree'], rightBottom: ['history'], active: { ...v1Default.active, bottom: 'problems' } }
     const out = normalizeDockLayout(migrateDockLayout(JSON.parse(JSON.stringify(arranged))))
     expect(out.leftTop).toEqual(['tree'])
-    expect(out.rightBottom).toEqual(['history'])
+    // (the Lesson panel, new since, joins the slot it docks in by default)
+    expect(out.rightBottom).toEqual(['history', 'lesson'])
     expect(out.active.bottom).toBe('problems')
   })
 
@@ -274,7 +277,7 @@ describe('the PLC editor docks by default', () => {
     const docked = { ...v1Default, floating: [], rightBottom: ['st'] }
     // the only change is the untouched strip it left behind, which takes today's order
     expect(migrateDockLayout(docked)).toEqual({ ...docked, bottom: ['catalog', 'problems'] })
-    expect(normalizeDockLayout(migrateDockLayout(docked)).rightBottom).toEqual(['st'])
+    expect(normalizeDockLayout(migrateDockLayout(docked)).rightBottom).toEqual(['st', 'lesson'])
   })
 
   it('honours a floating PLC editor stamped v2: that one was chosen', () => {
@@ -471,7 +474,7 @@ describe('buildDockGrid / the bottom dock stops at the right columns', () => {
   })
 
   it('spans the whole width when nothing is docked on the right', () => {
-    const l = normalizeDockLayout({ ...defaultDockLayout(), rightTop: [], leftBottom: ['inspector'] })
+    const l = hideDockPanel(normalizeDockLayout({ ...defaultDockLayout(), rightTop: [], leftBottom: ['inspector'] }), 'lesson')
     expect(rowsOf(buildDockGrid(l, SIZES)).at(-1)).toEqual(['bottom', 'bottom', 'bottom'])
   })
 
@@ -766,5 +769,37 @@ describe('pop out to an OS window', () => {
     const docked = moveDockPanel(defaultDockLayout(), 'st', 'leftTop2')
     const grid = buildDockGrid(popoutDockPanel(docked, 'st'), SIZES)
     expect(grid.gridTemplateAreas).not.toContain('leftB')
+  })
+})
+
+describe('a panel that is there only while it has something to show (the Lesson panel)', () => {
+  it('is stored in the layout, under the Inspector by default', () => {
+    expect(locate(defaultDockLayout(), 'lesson')).toBe('rightBottom')
+    // a layout stored before the panel existed gets it there too
+    const { rightBottom: _gone, ...before } = defaultDockLayout()
+    expect(normalizeDockLayout(before).rightBottom).toEqual(['lesson'])
+  })
+
+  it('is left out of the layout that is drawn, and its slot closes', () => {
+    const drawn = hideDockPanel(defaultDockLayout(), 'lesson')
+    expect(drawn.rightBottom).toEqual([])
+    expect(drawn.active.rightBottom).toBe(null)
+    expect(drawn.rightTop).toEqual(['inspector'])
+  })
+
+  it('hands the front tab to a neighbour where it shared a slot, and gives up being maximized', () => {
+    const shared = activateDockPanel(moveDockPanel(defaultDockLayout(), 'lesson', 'leftTop'), 'lesson')
+    expect(shared.active.leftTop).toBe('lesson')
+    const drawn = hideDockPanel({ ...shared, maximized: 'lesson' }, 'lesson')
+    expect(drawn.leftTop).toEqual(['tree', 'history'])
+    expect(drawn.active.leftTop).toBe('tree')
+    expect(drawn.maximized).toBe(null)
+  })
+
+  it('unfolds a column it was alone in', () => {
+    const alone = moveDockPanel(defaultDockLayout(), 'lesson', 'leftTop2')
+    const folded = clickSideDockTab(alone, 'lesson')
+    expect(folded.collapsedColumns).toEqual(['left2'])
+    expect(hideDockPanel(folded, 'lesson').collapsedColumns).toEqual([])
   })
 })

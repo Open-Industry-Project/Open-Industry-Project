@@ -376,6 +376,7 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       '|---|---|',
       '| Write or edit the ST program | `set_program` (the whole text), or `list_pous` / `get_pou` / `set_pou` one POU at a time; `check_program` without keeping it |',
       '| Write, keep and run tests | `run_test` (a spec, or every kept test), `save_test`, `list_tests` |',
+      '| Write a lesson for a student | `list_tutorials` (the format, its places and conditions), `save_tutorial`, `delete_tutorial`; grade it with a kept test |',
       '| Place, move and retune parts | `list_catalog`, `get_package`, `add_part`, `snap_part`, `update_part`, `duplicate_parts`, `delete_parts` |',
       '| Wire parts to the program | a part\'s tag params (`update_part`), `rename_tag`, `assign_io` |',
       '| A part type the catalog lacks | `get_part_sdk`, `check_part`, `create_part`, `edit_part_definition` |',

@@ -31,7 +31,7 @@ const M = defineMessages('settings', {
   liveControl: 'Let them run and stop',
   liveControlHint: 'run, pause, stop and reload the simulation',
   liveLoad: 'Let them load a program',
-  liveLoadHint: 'put a compiled program in the project, as File > Load Compiled Program does',
+  liveLoadHint: 'put a compiled program in the project, as PLC > Load Compiled Program does',
   liveLinkCouldNotStart: 'The live link could not start: {error}',
   liveLinkNotStarted: 'off this time: {error}. Turn it on to try again.',
   agentConnections: 'Agent connections',

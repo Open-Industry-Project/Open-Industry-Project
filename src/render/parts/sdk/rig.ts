@@ -43,6 +43,7 @@ import { createRigPlacement } from './rigPlacement'
 import { placePosedArray } from './rigArrayPose'
 import type { PosedArray } from './rigArrayPose'
 import { createRigBeams } from './rigBeams'
+import { createRigCameras, refreshRigCameras } from './rigCameras'
 import { addLabelPlane, paintLabelPlates } from './rigLabels'
 import type { RigLabel } from './rigLabels'
 import { layoutArrayLink, layoutDeckCut, layoutGuardSplit, layoutLegs, releaseGuardSplit } from './rigLayout'
@@ -693,6 +694,7 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
   }
 
   const { beamVisuals, probeTick } = createRigBeams(geo, root, linkGroups)
+  const cameraLinks = createRigCameras(geo, linkGroups)
 
   const { applyJoints, applyRestPose, applySubPoses: placeSubPoses, resetRunPose: placeRunReset, instancePoseInto, ...placement } = createRigPlacement({ geo, root, linkGroups, linkByName, hasLinkBanks: linkBanks.length > 0, replaceLinkBanks, bumpPoseRev })
 
@@ -853,8 +855,9 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
       // cache the beam draw params + paint idle param-bound lamps (also before the early-out - a static
       // sensor/beacon rig has no param-driven links). Default-resolved, so a sparse instance (all defaults)
       // still shows the beam at its range param's default / its default-lit lamps.
-      if (beamVisuals.length > 0 || lampParamOf.size > 0 || colorParamMats.length > 0 || showParamLinks.length > 0) {
+      if (beamVisuals.length > 0 || cameraLinks.length > 0 || lampParamOf.size > 0 || colorParamMats.length > 0 || showParamLinks.length > 0) {
         const rp = resolvePartParams(paramSpecs, p.params as Record<string, ParamValue>)
+        refreshRigCameras(cameraLinks, rp)
         if (beamVisuals.length > 0) {
           for (const bv of beamVisuals) {
             const v = bv.rangeParam !== undefined ? rp[bv.rangeParam] : undefined
@@ -1033,6 +1036,7 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
     // speed: a chain transfer's deck runs across its chains while raised, so frame.conveyorSpeeds reads 0 exactly then
     ...(procTick ? { applyValues: proc.applyValues } : {}),
     ...(probeTick ? { probeTick } : {}),
+    ...(cameraLinks.length > 0 ? { cameras: cameraLinks.map((c) => c.group) } : {}),
     ...(gizmo ? { gizmo: gizmo.api, applyIdlePose } : {}),
     dispose: () => {
       for (const m of allMaterials) m.dispose() // textures are module-cached/shared, like meshCache - not disposed

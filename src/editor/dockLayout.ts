@@ -13,7 +13,7 @@
 
 import { defineMessages, t } from '../core/i18n'
 
-export type DockPanelId = 'tree' | 'inspector' | 'catalog' | 'st' | 'history' | 'problems' | 'watch'
+export type DockPanelId = 'tree' | 'inspector' | 'catalog' | 'st' | 'history' | 'problems' | 'watch' | 'lesson'
 export type DockSlotId =
   | 'leftTop'
   | 'leftBottom'
@@ -49,7 +49,14 @@ const COLUMN_IDS: DockColumnId[] = ['left', 'left2', 'right', 'right2']
 export type DockLocation = DockSlotId | 'floating' | 'popout'
 
 /** every movable panel */
-export const ALL_PANELS: DockPanelId[] = ['tree', 'inspector', 'catalog', 'st', 'history', 'problems', 'watch']
+export const ALL_PANELS: DockPanelId[] = ['tree', 'inspector', 'catalog', 'st', 'history', 'problems', 'watch', 'lesson']
+
+/**
+ * Panels that are there only while they have something to show. The Lesson panel holds a project's tutorials, and
+ * most projects have none, so App leaves it out of the layout it draws (`hideDockPanel`) until the open project
+ * has one. Where the person docked it is kept in the stored layout all the while.
+ */
+export const CONDITIONAL_PANELS: DockPanelId[] = ['lesson']
 
 /** panels that can be detached into a floating window (only the PLC editor) */
 export const FLOATABLE_PANELS: DockPanelId[] = ['st']
@@ -95,6 +102,7 @@ export const DOCK_PANEL_TITLES: Record<DockPanelId, string> = {
   history: 'History',
   problems: 'Problems',
   watch: 'Watch',
+  lesson: 'Lesson',
 }
 
 // The ids are `dock.panel.<panel>`: the boot skeleton's inline script finds the cached translations by that prefix.
@@ -152,6 +160,9 @@ const DEFAULT_LOCATION: Record<DockPanelId, DockSlotId | 'floating'> = {
   history: 'leftTop',
   problems: 'bottom',
   watch: 'bottom',
+  // Under the Inspector. That column runs the window's full height beside the bottom dock, so a tall PLC editor
+  // takes nothing from the lesson. Under the Scene tree it was left about 200px, with the step's button out of sight.
+  lesson: 'rightBottom',
 }
 
 export type DockLayout = Record<DockSlotId, DockPanelId[]> & {
@@ -225,7 +236,7 @@ export function defaultDockLayout(): DockLayout {
     leftTop2: [],
     leftBottom2: [],
     rightTop: ['inspector'],
-    rightBottom: [],
+    rightBottom: ['lesson'],
     rightTop2: [],
     rightBottom2: [],
     bottom: ['catalog', 'st', 'problems', 'watch'],
@@ -237,7 +248,7 @@ export function defaultDockLayout(): DockLayout {
       leftTop2: null,
       leftBottom2: null,
       rightTop: 'inspector',
-      rightBottom: null,
+      rightBottom: 'lesson',
       rightTop2: null,
       rightBottom2: null,
       bottom: 'catalog',
@@ -246,6 +257,27 @@ export function defaultDockLayout(): DockLayout {
     collapsedColumns: [],
     maximized: null,
   }
+}
+
+/**
+ * The same layout without `panel`, for drawing: its slot's front tab falls to a neighbour, and a slot or column it
+ * was alone in closes. Not for storing, since normalizing the result would put the panel back at its default place.
+ */
+export function hideDockPanel(layout: DockLayout, panel: DockPanelId): DockLayout {
+  const where = locate(layout, panel)
+  if (where === 'floating') return { ...layout, floating: layout.floating.filter((p) => p !== panel) }
+  if (where === 'popout') return { ...layout, popout: layout.popout.filter((p) => p !== panel) }
+  const rest = layout[where].filter((p) => p !== panel)
+  const next: DockLayout = {
+    ...layout,
+    [where]: rest,
+    active: { ...layout.active, [where]: layout.active[where] === panel ? (rest[0] ?? null) : layout.active[where] },
+    maximized: layout.maximized === panel ? null : layout.maximized,
+  }
+  const column = columnOf(where)
+  if (column && !columnOccupied(next, column)) next.collapsedColumns = next.collapsedColumns.filter((c) => c !== column)
+  if (where === 'bottom' && rest.length === 0) next.bottomCollapsed = false
+  return next
 }
 
 /** the side column a slot belongs to, or null for the bottom dock */
@@ -714,6 +746,7 @@ export const DEFAULT_BOTTOM_HEIGHT: Record<DockPanelId, number | { share: number
   tree: 230,
   inspector: 230,
   history: 230,
+  lesson: 230,
 }
 
 /** The bottom dock's track for the panel in front, as a CSS length: its own height if it has one, else its default. */

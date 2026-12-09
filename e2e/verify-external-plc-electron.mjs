@@ -524,16 +524,32 @@ try {
   await page.waitForSelector('[data-testid="present-value"]', { timeout: 5000 }).catch(() => {})
   const shown = await page.locator('[data-testid="present-value"]').allInnerTexts()
   expect(shown.length === 1 && /%IX100\.0\s*BOOL\s+TRUE/.test(shown[0] ?? ''), `Present lists it beside the scene, live, with its type (${JSON.stringify(shown)})`)
-  // the window's caption buttons stay over Present's top edge, so the list starts below their strip
-  const clear = await page.evaluate(() => {
-    const probe = document.createElement('div')
-    probe.style.cssText = 'position:fixed;top:0;height:env(titlebar-area-height, 0px)'
-    document.body.append(probe)
-    const strip = probe.getBoundingClientRect().height
-    probe.remove()
-    return { strip, top: document.querySelector('[data-testid="present-values"]').getBoundingClientRect().top }
-  })
-  expect(clear.strip > 0 && clear.top >= clear.strip, `the list clears the window's caption buttons (${JSON.stringify(clear)})`)
+  // the window's caption buttons stay over Present's top edge, so the list keeps clear of them
+  if (process.platform === 'darwin') {
+    // macOS draws the traffic lights over the window's top left (hiddenInset), about 78 x 32 px, and reports no strip.
+    // The list is measured in that corner's layout. Dragging it there needs real pointer capture, which neither
+    // synthetic events nor this window's Playwright mouse give, so the corner class is swapped for one synchronous
+    // layout and put back before React renders again.
+    const clear = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="present-values"]')
+      const was = el.className
+      el.className = was.replace(/\bcorner-\w+/, 'corner-tl')
+      const box = el.getBoundingClientRect()
+      el.className = was
+      return { left: box.left, top: box.top }
+    })
+    expect(clear.top >= 32, `the list in the top left clears the traffic lights (${JSON.stringify(clear)})`)
+  } else {
+    const clear = await page.evaluate(() => {
+      const probe = document.createElement('div')
+      probe.style.cssText = 'position:fixed;top:0;height:env(titlebar-area-height, 0px)'
+      document.body.append(probe)
+      const strip = probe.getBoundingClientRect().height
+      probe.remove()
+      return { strip, top: document.querySelector('[data-testid="present-values"]').getBoundingClientRect().top }
+    })
+    expect(clear.strip > 0 && clear.top >= clear.strip, `the list clears the window's caption buttons (${JSON.stringify(clear)})`)
+  }
   await page.evaluate(() => window.__oip.store.setState({ presenting: false }))
   // the PLC panel back in front of Watch, where the checks below find its organizer
   await page.evaluate(() => window.__oip.store.revealPanel('st'))
@@ -820,7 +836,7 @@ try {
   await logixPlc.retire()
 
   // The same link to a Micro800: the family is the only setting that changes, and the path kept from the Logix
-  // setup is neither shown nor sent (ab_server's Micro800 answers nothing to a request routed through one)
+  // setup is neither shown nor sent (ab_server's Micro800 refuses a request routed through one)
   console.log("--- EtherNet/IP: a Micro800's tags by name ---")
   const m800Port = await freePort()
   logixPlc = await logix(m800Port, true)

@@ -1,25 +1,35 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactElement } from 'react'
 import { keymapRev, subscribeKeymap } from '../../core/keymap'
 import type { IRenderView } from '../../render/api'
-import { withKeys } from '../keyHint'
 import type { EditorController } from '../controller'
 import type { EditorState, EditorStore } from '../store/store'
 import { isOtherDocumentSlot, SCENE_SLOT, sceneSlotKey, slotDocumentId } from '../project/documentStore'
 import { canCreateProject, createNewProject, openProjectById } from '../project/newProject'
 import { leaveDemo } from '../project/sceneFile'
 import {
+  clearProjectTutorialRun,
   clearTutorialProgress,
   consumeTourOnBoot,
+  markProjectTutorialsOffered,
   markTourOnBoot,
   markTutorialDone,
+  onProjectTutorialRequest,
   onTutorialRequest,
+  projectTutorialsOffered,
+  saveProjectTutorialRun,
   saveTutorialProgress,
+  savedProjectTutorialRun,
   savedTutorialProgress,
   sceneHasWork,
   tutorialDone,
 } from '../tutorial/session'
+import { lessonCode, loadLessonCode, subscribeLessonCode } from '../tutorial/lessonCode'
+import { onPointAtPart, type PointedPart } from '../tutorial/pointAt'
+import { isReadableTutorial, runnableTutorials } from '../../core/project/projectTutorial'
 import { TUTORIAL_STEPS, type TutorialContext, type TutorialStep } from '../tutorial/steps'
+import { lessonPanelShown, publishLesson, subscribeLesson, type LessonView } from '../tutorial/lessonView'
+import { TutorialOffer, TutorialQuestion, TutorialStepText } from './TutorialStepText'
 import { CloseIcon } from './toolbarIcons'
 import { defineMessages, t } from '../../core/i18n'
 import { tNodes } from '../i18nNodes'
@@ -30,6 +40,7 @@ const M = defineMessages('tutorial', {
     'It builds a line of its own and writes its own program, so it will not start over this one. Clear the layout and program (Project menu), or export this project first.',
   placeHere: 'Place here',
   stepCount: 'Step {n} of {total}',
+  stepPassed: 'Step {n} done',
   exit: 'Exit tutorial',
   paused: 'Tutorial paused',
   waiting: 'Your tutorial is waiting in the {project} project. It stays there, so it cannot touch this one.',
@@ -38,7 +49,20 @@ const M = defineMessages('tutorial', {
   skip: 'Skip tour',
   back: 'Back',
   next: 'Next',
+  projectTitle: 'Tutorials in this project',
+  projectIntro: 'This project comes with a walkthrough. You do each step yourself, and it moves on when you have.',
+  projectLater: 'You can start one later from the Help menu.',
+  start: 'Start',
+  resume: 'Resume',
+  notNow: 'Not now',
+  needsNewer: 'Needs a newer version of the app',
+  startLabel: 'Start lesson',
+  startedTitle: 'The lesson loaded its starting program',
+  started: 'Undo brings back the program you had.',
 })
+
+/** a project tutorial's steps while the code that makes them has not come: the run waits and shows nothing */
+const STEPS_PENDING: TutorialStep[] = []
 
 interface TutorialOverlayProps {
   store: EditorStore
@@ -70,8 +94,8 @@ function sameRect(a: Rect | null, b: Rect | null): boolean {
 
 /** resolve a step's spotlight to the first selector currently present in the DOM */
 function resolveTarget(step: TutorialStep): Rect | null {
-  for (const sel of step.target ?? []) {
-    const el = document.querySelector(sel)
+  const found = step.locate?.() ?? null
+  for (const el of [found, ...(step.target ?? []).map((sel) => document.querySelector(sel))]) {
     if (el) {
       const r = el.getBoundingClientRect()
       if (r.width > 0 && r.height > 0) {
@@ -111,41 +135,72 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
   // Furthest step reached this run. `index < maxIndex` means the user pressed Back and is
   // re-reading a step they already completed - see `reviewing` below.
   const [maxIndex, setMaxIndex] = useState(0)
+  /** the number of the step just passed, while the card says so */
+  const [passed, setPassed] = useState<number | null>(null)
+  const reachedBefore = useRef(0)
   const [rect, setRect] = useState<Rect | null>(null)
+  // what the current step's gate says it is still waiting for
+  const [waiting, setWaiting] = useState<string | null>(null)
   // a placement marker: an on-screen ring (`edge:false`) or, when its world point is off the
   // screen / behind the camera, an arrow at the screen edge pointing toward it (`edge:true`)
   const [hint, setHint] = useState<{ x: number; y: number; label: string; edge: boolean; angle: number } | null>(null)
-  const step = TUTORIAL_STEPS[index]
-  // step bodies name keys as {key:…} tokens (withKeys, below), so a rebinding has to re-render the card
+  /** the placed part a phrase of the step's text was pressed to show; its marker stands in for the step's own */
+  const [pointed, setPointed] = useState<PointedPart | null>(null)
+  /** the project's tutorial this run walks through, by id; null for the app's own tour */
+  const [runId, setRunId] = useState<string | null>(null)
+  /** the list of the project's tutorials is up: the offer a project makes when it opens, and Help's way in */
+  const [chooser, setChooser] = useState(false)
+  // Read from the project on every render, so a tutorial file edited in the project's folder shows on the card
+  // without a restart. The array is the project's own and changes only when the project does.
+  const projectTutorials = store.projectTutorials()
+  const run = useMemo(() => (runId === null ? null : (runnableTutorials(projectTutorials).find((x) => x.id === runId) ?? null)), [runId, projectTutorials])
+  // What turns a tutorial into steps is fetched for a project that has one (lessonCode.ts; App asks for it). A run
+  // that starts or resumes before it has come keeps its place and has no step to show until it does.
+  const code = useSyncExternalStore(subscribeLessonCode, lessonCode)
+  const steps = useMemo(
+    () => (run ? (code ? code.stepsOfTutorial(run, (name) => store.projectTutorialImage(name)) : STEPS_PENDING) : TUTORIAL_STEPS),
+    [run, store, code],
+  )
+  const step = steps[index]
+  // the clips of a project that is no longer the open one are let go (the list is a new one when the project is)
+  useEffect(() => code?.releaseClips((name) => store.projectTutorialImage(name)), [projectTutorials, store, code])
+  // step bodies name keys as {key:…} tokens (TutorialStepText), so a rebinding has to re-render the card
   useSyncExternalStore(subscribeKeymap, keymapRev)
 
   const finish = useCallback(() => {
     setActive(false)
     setSceneId(null)
-    markTutorialDone()
-  }, [])
+    // a project's tutorial ends without retiring the app's own tour, which the person may not have seen
+    if (runId !== null) clearProjectTutorialRun()
+    else markTutorialDone()
+    setRunId(null)
+  }, [runId])
 
   // Persist as we go, so a reload (or a stray navigation) mid-tour resumes here instead of
   // dropping the user with the work half-done and no card, and record which scene "here" is in,
   // so the resume can only ever re-enter the tour's own work (session.ts).
   const remember = useCallback(
     (step: number) => {
+      if (runId !== null) {
+        if (sceneId) saveProjectTutorialRun({ sceneId, tutorial: runId, step })
+        return
+      }
       if (sceneId) saveTutorialProgress({ sceneId, step })
       else clearTutorialProgress() // an unbound run (a demo view) has no slot to resume into
     },
-    [sceneId],
+    [sceneId, runId],
   )
 
   const advance = useCallback(() => {
     setIndex((i) => {
-      if (i >= TUTORIAL_STEPS.length - 1) {
+      if (i >= steps.length - 1) {
         finish()
         return i
       }
       remember(i + 1)
       return i + 1
     })
-  }, [finish, remember])
+  }, [finish, remember, steps])
 
   /**
    * Step back to re-read the previous card. Navigation only: it never touches the scene.
@@ -164,7 +219,7 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
     })
   }, [remember])
 
-  const startTour = useCallback((at: number, boundTo: string | null) => {
+  const startTour = useCallback((at: number, boundTo: string | null, tutorial: string | null = null) => {
     // A view-only link blocks placing and committing (store.readOnly), so the tour would open and
     // then dead-end on its first build step: the card says "click the Roller Conveyor" and the
     // click does nothing. The toolbar button and the palette command already refuse through their
@@ -174,9 +229,50 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
     setIndex(at)
     // a fresh start/resume re-bases the high-water mark, or the whole run would open in review mode
     setMaxIndex(at)
+    reachedBefore.current = at
+    setPassed(null)
     setSceneId(boundTo)
+    setRunId(tutorial)
+    setChooser(false)
     setActive(true)
   }, [store])
+
+  /**
+   * Put the program back to the one the tutorial starts from, if it carries one and the program differs. One undo
+   * step, and a notice says so. Only Start and Restart call this, which the person presses: no step does.
+   */
+  const loadStartProgram = useCallback(
+    (program: string | undefined) => {
+      if (program === undefined || store.getState().stProgram === program) return
+      store.commitProgram(t(M.startLabel), { source: program })
+      store.showSaveNotice(t(M.startedTitle), t(M.started))
+    },
+    [store],
+  )
+
+  /**
+   * Start one of the project's tutorials, in the project it belongs to. It resumes where a remembered run of the
+   * same tutorial stopped. A tutorial only reads the app's state, so unlike the tour it needs no project of its own.
+   */
+  const startProjectTutorial = useCallback(
+    (id: string) => {
+      const s = store.getState()
+      const slot = activeSceneId(s)
+      const tutorial = runnableTutorials(store.projectTutorials()).find((x) => x.id === id)
+      if (!tutorial || slot === null || s.readOnly) return
+      // asked for again here, so a fetch that failed when the project opened is tried once more on the person's press
+      void loadLessonCode()
+      const saved = savedProjectTutorialRun()
+      const at = saved && saved.sceneId === slot && saved.tutorial === id && saved.step < tutorial.steps.length ? saved.step : 0
+      saveProjectTutorialRun({ sceneId: slot, tutorial: id, step: at })
+      // a run from the top starts from the tutorial's own program; a resumed one keeps the person's work
+      if (at === 0) loadStartProgram(tutorial.start?.program)
+      startTour(at, slot, id)
+      // the person asked for the lesson, so its panel comes to the front of wherever they docked it
+      store.revealPanel('lesson')
+    },
+    [startTour, store, loadStartProgram],
+  )
 
   /**
    * Start a run from the top, in a project the tour is allowed to drive.
@@ -223,6 +319,18 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
   useEffect(() => {
     setMaxIndex((m) => (index > m ? index : m))
   }, [index])
+
+  // The card says for a moment that the step before was passed, as the Lesson panel's tick does: the card shows
+  // the next step at once, so nothing else on it tells the person that what they did was what moved it on. Only a
+  // move of one step forward counts. A start or a resume sets `reachedBefore` itself (startTour).
+  useEffect(() => {
+    const was = reachedBefore.current
+    reachedBefore.current = maxIndex
+    if (maxIndex !== was + 1) return
+    setPassed(maxIndex)
+    const timer = window.setTimeout(() => setPassed(null), 1500)
+    return () => window.clearTimeout(timer)
+  }, [maxIndex])
 
   // Re-reading an already-completed step: its gate is satisfied by definition, so leaving the gate
   // armed would bounce the user straight forward again and make Back look broken. Suppress the
@@ -278,6 +386,16 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
       beginFreshRun()
       return
     }
+    // a run of one of this project's own tutorials: resumed here, in its project, or left for when that one is open
+    const ran = savedProjectTutorialRun()
+    if (ran && ran.sceneId === sceneSlotKey(SCENE_SLOT) && !store.getState().demoSession) {
+      const tutorial = runnableTutorials(store.projectTutorials()).find((x) => x.id === ran.tutorial)
+      if (tutorial && ran.step < tutorial.steps.length) {
+        startTour(ran.step, ran.sceneId, tutorial.id)
+        return
+      }
+      clearProjectTutorialRun() // the tutorial is gone from the project, or shorter than the run got
+    }
     const saved = savedTutorialProgress()
     if (saved && saved.step < TUTORIAL_STEPS.length) {
       // Resume only into the scene the run was building in. Gone (the tab was deleted) means there
@@ -292,12 +410,58 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
     }
     if (tutorialDone()) return
     if (sceneHasWork(store.getState())) return
+    // a project that brings tutorials offers those (below), not a tour that builds a line of its own in it
+    if (runnableTutorials(store.projectTutorials()).length > 0) return
     // The offer is made once. Retiring it as it is shown means walking past the card (placing a part, a new
     // project, a reload) counts as a decline, so it does not re-offer on every blank project. Start still runs
     // the tour: progress is saved and resumed whatever the done flag says.
     markTutorialDone()
     startTour(0, activeSceneId(store.getState()))
   }, [beginFreshRun, startTour, store])
+
+  // A project that carries tutorials offers them when it opens, once per project in this browser. It also covers a
+  // project that arrives without a reload (a folder linked in place) and a tutorial added to the open one's folder.
+  // Not over a run that is about to resume, a demo view, or a view-only link.
+  const slotNow = activeSceneId(state)
+  useEffect(() => {
+    if (active || state.readOnly || slotNow === null || state.tutorialCount === 0) return
+    if (runnableTutorials(store.projectTutorials()).length === 0) return
+    if (projectTutorialsOffered(slotNow)) return
+    if (savedProjectTutorialRun()?.sceneId === slotNow || savedTutorialProgress()?.sceneId === slotNow) return
+    markProjectTutorialsOffered(slotNow)
+    const runnable = runnableTutorials(store.projectTutorials())
+    // A tutorial that starts on open starts only where that writes nothing: Start puts the starting program back,
+    // and an edit is made on the person's press. With a different program open it is offered instead.
+    const auto = runnable.find((x) => x.onOpen === 'start')
+    if (auto && (auto.start === undefined || auto.start.program === store.getState().stProgram)) {
+      startProjectTutorial(auto.id)
+      return
+    }
+    if (runnable.every((x) => x.onOpen === 'quiet')) return
+    setChooser(true)
+  }, [active, slotNow, state.readOnly, state.tutorialCount, store, startProjectTutorial])
+
+  // Help's way in (commands.ts help.projectTutorials, the toolbar's Help menu): one tutorial by id, or the list.
+  useEffect(
+    () =>
+      onProjectTutorialRequest((id) => {
+        if (id === undefined) setChooser(true)
+        else startProjectTutorial(id)
+      }),
+    [startProjectTutorial],
+  )
+
+  // The run's tutorial left the project (its file was removed), or lost the step the run was on (it was edited
+  // shorter): end the run, or show its last step.
+  useEffect(() => {
+    if (!active || runId === null) return
+    if (run === null) {
+      setActive(false)
+      setSceneId(null)
+      setRunId(null)
+      clearProjectTutorialRun()
+    } else if (steps !== STEPS_PENDING && index >= steps.length) setIndex(steps.length - 1)
+  }, [active, runId, run, index, steps])
 
   // Toolbar entry point: resume a half-finished run, else start a fresh one (`beginFreshRun`, which
   // owns the "not over their line" rule). Without this, "Skip" on the welcome would retire the tour
@@ -401,13 +565,16 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
     // conveyor") would call advance() once per notification and skip several steps in a
     // single burst, since this effect's closure isn't refreshed until React re-renders.
     let advanced = false
+    setWaiting(null)
+    // what a counting gate compares against (a project tutorial's "a part was placed since this step came up")
+    const since = step.begin?.({ state: store.getState(), store, controller, msOnStep: 0 })
     const check = (): void => {
       if (advanced) return
-      const ctx: TutorialContext = { state: store.getState(), store, controller, msOnStep: Date.now() - enteredAt }
+      const ctx: TutorialContext = { state: store.getState(), store, controller, msOnStep: Date.now() - enteredAt, since }
       if (step.done?.(ctx)) {
         advanced = true
         advance()
-      }
+      } else if (step.waiting) setWaiting(step.waiting(ctx))
     }
     check()
     const unScene = store.subscribeView(check)
@@ -466,15 +633,41 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
     return () => cancelAnimationFrame(raf)
   }, [active, away, index, step])
 
+  // A phrase of the step's text that names a placed part: the part is marked while the pointer is on the phrase.
+  // Pressed, the mark stays a few seconds and a part out of view is framed first. A name no part has marks nothing.
+  useEffect(() => {
+    if (!active || away || !view || !controller || !code) return
+    return onPointAtPart((asked) => {
+      if (asked === null) {
+        // the pointer left: a mark that was pressed for runs out its time
+        setPointed((p) => (p && !p.held ? null : p))
+        return
+      }
+      const ctx = { state: store.getState(), store, controller, msOnStep: 0 }
+      const part = code.placedPartNamed(ctx, asked.name)
+      const at = code.partPoint(asked.name, asked.node)(ctx)
+      if (!part || !at) return
+      if (asked.held && !view.worldToScreen(at[0], at[1], at[2]).visible) view.focusOn([part.id])
+      // a new object each time, so pressing the same phrase again restarts the clock below
+      setPointed({ ...asked })
+    })
+  }, [active, away, view, controller, store, code])
+  useEffect(() => {
+    if (pointed === null || !pointed.held) return
+    const timer = window.setTimeout(() => setPointed(null), 5000)
+    return () => window.clearTimeout(timer)
+  }, [pointed])
+  useEffect(() => setPointed(null), [index, active])
+
   // Placement marker: project a step's world "drop it here" point to screen each frame so
   // it tracks the camera. Cleared when the point is off-screen or the step defines none.
   useEffect(() => {
-    if (!active || away || !step?.placementHint || !view || !controller) {
+    const hintFn = pointed && code ? code.partPoint(pointed.name, pointed.node) : step?.placementHint
+    if (!active || away || !step || !hintFn || !view || !controller) {
       setHint(null)
       return
     }
-    const hintFn = step.placementHint
-    const label = step.hintLabel ?? t(M.placeHere)
+    const fixedLabel = step.hintLabel ?? t(M.placeHere)
     let raf = 0
     const same = (
       a: { x: number; y: number; label: string; edge: boolean; angle: number } | null,
@@ -482,7 +675,9 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
     ): boolean =>
       !!a && a.edge === b.edge && a.label === b.label && Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.angle - b.angle) < 0.01
     const loop = (): void => {
-      const world = hintFn({ state: store.getState(), store, controller, msOnStep: 0 })
+      const ctx = { state: store.getState(), store, controller, msOnStep: 0 }
+      const world = hintFn(ctx)
+      const label = pointed ? pointed.label : step.hintPart ? (step.hintPart(ctx) ?? '') : fixedLabel
       if (!world) {
         setHint((prev) => (prev === null ? prev : null))
         raf = requestAnimationFrame(loop)
@@ -522,11 +717,79 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
     }
     raf = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(raf)
-  }, [active, away, index, step, view, controller, store])
-
-  if (!active || !step) return null
+  }, [active, away, index, step, view, controller, store, pointed, code])
 
   const cardW = 320
+
+  // A project's tutorial is read in the Lesson panel while one is on screen (tutorial/lessonView.ts): the panel
+  // covers nothing, where a card sits over the scene or the field it points at. This overlay keeps the ring.
+  const inPanel = useSyncExternalStore(subscribeLesson, lessonPanelShown) && runId !== null
+  const showStep = useCallback(
+    (i: number) => {
+      if (i < 0 || i > maxIndex || i >= steps.length) return
+      remember(i)
+      setIndex(i)
+    },
+    [maxIndex, steps, remember],
+  )
+  const restart = useCallback(() => {
+    loadStartProgram(run?.start?.program)
+    remember(0)
+    setIndex(0)
+    setMaxIndex(0)
+  }, [run, remember, loadStartProgram])
+  const lesson = useMemo<LessonView | null>(() => {
+    if (!active || away || run === null || !step) return null
+    return { id: run.id, title: run.title, steps, index, reached: maxIndex, waiting: reviewing ? null : waiting, cta: advance, next: advance, back: goBack, show: showStep, restart, hasStart: run.start !== undefined, end: finish }
+  }, [active, away, run, step, steps, index, maxIndex, reviewing, waiting, advance, goBack, showStep, restart, finish])
+  useEffect(() => {
+    publishLesson(lesson)
+    return () => publishLesson(null)
+  }, [lesson])
+
+  // The project's tutorials, listed: the offer made when the project opens, and what Help > Project Tutorials shows.
+  if (!active && chooser) {
+    const ran = savedProjectTutorialRun()
+    return (
+      <div className="tut-root">
+        <div className="tut-card tut-chooser" data-testid="project-tutorials" style={{ width: 360, left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }}>
+          <div className="tut-card-head">
+            <h3 className="tut-title">{t(M.projectTitle)}</h3>
+            <button className="tut-close" title={t(M.notNow)} onClick={() => setChooser(false)}>
+              <CloseIcon />
+            </button>
+          </div>
+          <p className="tut-body">{t(M.projectIntro)}</p>
+          <ul className="tut-list">
+            {projectTutorials.map((x) => {
+              const readable = isReadableTutorial(x)
+              const resumes = ran !== null && ran.tutorial === x.id && ran.sceneId === slotNow && ran.step > 0
+              return (
+                <li key={x.id} className="tut-list-row">
+                  <div className="tut-list-text">
+                    <span className="tut-list-title">{x.title}</span>
+                    {readable && x.summary && <span className="tut-list-summary">{x.summary}</span>}
+                    {!readable && <span className="tut-list-summary">{t(M.needsNewer)}</span>}
+                  </div>
+                  <button className="tut-btn tut-btn-primary" data-testid="project-tutorial-start" disabled={!readable || state.readOnly} onClick={() => startProjectTutorial(x.id)}>
+                    {t(resumes ? M.resume : M.start)}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          <p className="tut-body tut-list-note">{t(M.projectLater)}</p>
+          <div className="tut-card-foot">
+            <button className="tut-btn tut-btn-ghost" onClick={() => setChooser(false)}>
+              {t(M.notNow)}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (!active || !step) return null
 
   // Parked in another tab: no spotlight, no backdrop, no gate - just the way back. Anchored at the
   // bottom so it stays clear of the scene the user came here to work on, and it can be dismissed
@@ -540,7 +803,7 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
       <div className="tut-root">
         <div className="tut-card" style={{ width: cardW, left: '50%', bottom: 28, transform: 'translateX(-50%)' }}>
           <div className="tut-card-head">
-            <span className="tut-step-count">{t(M.stepCount, { n: index + 1, total: TUTORIAL_STEPS.length })}</span>
+            <span className="tut-step-count">{t(M.stepCount, { n: index + 1, total: steps.length })}</span>
             <button className="tut-close" title={t(M.exit)} onClick={finish}>
               <CloseIcon />
             </button>
@@ -575,7 +838,7 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
   let cardStyle: React.CSSProperties
   if (rect) {
     // a typical card's height: enough to decide which side has room, not a layout constant
-    const cardH = 180
+    const cardH = step.image || step.video ? 360 : 180
     const below = rect.y + rect.h + 12
     // going above, clear the target's whole dock (not just the control) so the card doesn't sit on
     // the panel's own tabs/header - which is where the step's next instruction usually points.
@@ -605,14 +868,15 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
   }
 
   const stepNo = index + 1
-  const total = TUTORIAL_STEPS.length
+  const total = steps.length
 
   return (
-    <div className="tut-root">
+    <div className="tut-root" data-tutorial-run={runId ?? undefined} data-tutorial-step={index}>
       {rect ? (
         <div
           // `dim: false` keeps the ring and drops the surround (see TutorialStep.dim)
-          className={`tut-spotlight${step.dim === false ? ' tut-spotlight-clear' : ''}`}
+          // and so does a step read in the Lesson panel, which the surround would grey out
+          className={`tut-spotlight${step.dim === false || inPanel ? ' tut-spotlight-clear' : ''}`}
           // the surround is a box-shadow, invisible to a hit test: the desktop caption strip reads it from here
           data-strip-dim="shadow"
           style={{ left: rect.x - 6, top: rect.y - 6, width: rect.w + 12, height: rect.h + 12 }}
@@ -622,7 +886,7 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
         // the scene ("The box runs off", the closing run behind the Done card), which a backdrop
         // would grey out.
         // (pointer-events: none hides it from the caption strip's hit test, hence the attribute)
-        step.dim !== false && <div className="tut-dim" data-strip-dim="fill" />
+        step.dim !== false && !inPanel && <div className="tut-dim" data-strip-dim="fill" />
       )}
       {hint &&
         (hint.edge ? (
@@ -632,49 +896,45 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
             style={{ left: hint.x, top: hint.y, transform: `translate(-50%, -50%) rotate(${hint.angle}rad)` }}
           />
         ) : (
-          <div className="tut-place-marker" style={{ left: hint.x, top: hint.y }}>
+          <div
+            className={`tut-place-marker${pointed || step.hintPart ? ' tut-on-part' : ''}${(pointed ? pointed.node !== undefined : step.hintNode) ? ' tut-on-node' : ''}`}
+            data-testid={pointed ? 'tutorial-pointed' : undefined}
+            style={{ left: hint.x, top: hint.y }}
+          >
             <span className="tut-place-ring" />
-            <span className="tut-place-label">{hint.label}</span>
+            {hint.label !== '' && <span className="tut-place-label">{hint.label}</span>}
           </div>
         ))}
-      <div className="tut-card" style={{ width: cardW, ...cardStyle }}>
+      {!inPanel && <div className="tut-card" style={{ width: cardW, ...cardStyle }}>
         <div className="tut-card-head">
-          <span className="tut-step-count">{t(M.stepCount, { n: stepNo, total })}</span>
+          <span className="tut-step-count">
+            {t(M.stepCount, { n: stepNo, total })}
+            {passed !== null && (
+              <span className="tut-passed" role="status" data-testid="tutorial-step-passed">
+                {/* i18n-ok: a tick mark */}
+                <span className="tut-passed-tick">✓</span>
+                {t(M.stepPassed, { n: passed })}
+              </span>
+            )}
+          </span>
           <button className="tut-close" title={t(M.exit)} onClick={finish}>
             <CloseIcon />
           </button>
         </div>
         <h3 className="tut-title">{step.title}</h3>
-        {withKeys(step.body).split('\n\n').map((para, i) =>
-          // a code block (ST snippet) renders monospace with its line breaks preserved
-          /VAR_|:=|END_IF/.test(para) ? (
-            <pre key={i} className="tut-code">
-              {para}
-            </pre>
-          ) : (
-            <p key={i} className="tut-body">
-              {/* **word** marks a literal the user types (e.g. a PLC tag), shown as a chip */}
-              {para.split(/\*\*(.+?)\*\*/).map((seg, j) =>
-                j % 2 === 1 ? (
-                  <span key={j} className="tut-kbd">
-                    {seg}
-                  </span>
-                ) : (
-                  seg
-                ),
-              )}
-            </p>
-          ),
-        )}
+        <TutorialStepText body={step.body} image={step.image} video={step.video} />
+        {step.question && !reviewing && <TutorialQuestion key={step.id} question={step.question} onRight={advance} />}
+        {!reviewing && waiting !== null && <p className="lesson-waiting" data-testid="tutorial-waiting">{waiting}</p>}
         <div className="tut-card-foot">
           <button className="tut-btn tut-btn-ghost tut-skip" onClick={finish}>
-            {t(M.skip)}
+            {t(runId !== null ? M.end : M.skip)}
           </button>
           {index > 0 && (
             <button className="tut-btn tut-btn-ghost" onClick={goBack}>
               {t(M.back)}
             </button>
           )}
+          {!reviewing && step.offer && <TutorialOffer command={step.offer} />}
           {reviewing ? (
             // Replaces the step's own CTA while re-reading. Those CTAs perform setup
             // (the sensor-tag-and-write-program button), and re-running one would clobber edits the
@@ -685,13 +945,13 @@ export function TutorialOverlay({ store, state, controller, view }: TutorialOver
             </button>
           ) : (
             step.cta && (
-              <button className="tut-btn tut-btn-primary" onClick={onCta}>
+              <button className="tut-btn tut-btn-primary" data-testid="tutorial-cta" onClick={onCta}>
                 {step.cta}
               </button>
             )
           )}
         </div>
-      </div>
+      </div>}
     </div>
   )
 }

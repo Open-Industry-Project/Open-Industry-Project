@@ -5,8 +5,10 @@ import type { ProjectJSON } from '../../core/project/project'
 import { runProjectTests } from '../project/projectTestsRun'
 import type { ProjectTestRun } from '../project/projectTestsRun'
 import type { TestFactsView } from '../project/testFacts'
+import { noteTestRun, noteTestsFinished } from '../tutorial/observed'
 import { CloseIcon } from './toolbarIcons'
 import { defineMessages, t } from '../../core/i18n'
+import { TrashIcon } from './toolbarIcons'
 
 const M = defineMessages('testResults', {
   notAllowed: 'The compiled program “{name}” has not been allowed to run here, so nothing was tested.',
@@ -19,6 +21,8 @@ const M = defineMessages('testResults', {
   someFailed: '{failed} of {count} tests failed.',
   title: 'Project tests',
   close: 'Close',
+  remove: 'Remove this test from the project',
+  removeConfirm: 'Remove the test "{name}" from the project? This cannot be undone.',
   factsTitle: 'What physically happened to the cargo during the run. Facts never fail a test.',
   flowFacts: 'Flow facts: {summary}',
   beforeFailureNone: 'Physical facts before the failure ({until}): none',
@@ -37,10 +41,13 @@ interface TestResultsOverlayProps {
   /** the room's compiled program, when it has not been allowed to run here */
   held?: HeldModule | null
   project: ProjectJSON
+  /** Remove a kept test from the project, by name. True when it was removed. Absent where the project is view-only. */
+  onRemove?: (name: string) => boolean
   onClose: () => void
 }
 
-export function TestResultsOverlay({ project, held, onClose }: TestResultsOverlayProps): ReactElement {
+export function TestResultsOverlay({ project, held, onRemove, onClose }: TestResultsOverlayProps): ReactElement {
+  const [removed, setRemoved] = useState<readonly string[]>([])
   const [runs, setRuns] = useState<ProjectTestRun[]>([])
   const [done, setDone] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -72,15 +79,28 @@ export function TestResultsOverlay({ project, held, onClose }: TestResultsOverla
       setDone(true)
       return
     }
+    // a tutorial's "the tests passed" condition reads these (tutorial/observed.ts)
+    let allOk = true
+    // the first failure of the run, for a step waiting on the tests to say why it still waits
+    let firstWhy: string | undefined
     runProjectTests(
       project,
       (run) => {
-        if (live) setRuns((prev) => [...prev, run])
+        if (!live) return
+        allOk &&= run.ok
+        const why = run.ok ? undefined : (run.error ?? run.result?.checks.find((c) => !c.ok)?.detail)
+        if (!run.ok && firstWhy === undefined) firstWhy = why === undefined ? run.name : `${run.name}: ${why}`
+        noteTestRun(run.name, run.ok, why)
+        setRuns((prev) => [...prev, run])
       },
       undefined,
       stop.signal,
     )
-      .then(() => live && setDone(true))
+      .then(() => {
+        if (!live) return
+        noteTestsFinished(allOk, firstWhy)
+        setDone(true)
+      })
       .catch((e: unknown) => {
         if (!live) return
         setError(e instanceof Error ? e.message : String(e))
@@ -120,12 +140,26 @@ export function TestResultsOverlay({ project, held, onClose }: TestResultsOverla
         {error !== null && <p className="test-run-error">{error}</p>}
         <div className="test-run-list">
           {runs.map((run, i) => (
-            <section className="test-run-row" key={`${run.name}-${i}`} data-ok={run.ok}>
+            <section className="test-run-row" key={`${run.name}-${i}`} data-ok={run.ok} data-removed={removed.includes(run.name) || undefined}>
               <h3 className="test-run-name">
                 <span className="test-run-mark" aria-hidden="true">
                   {run.ok ? '✓' : '✗'}
                 </span>
                 {run.name}
+                {/* once the run is over: a test is kept outside undo, so removing one asks first */}
+                {done && onRemove && !removed.includes(run.name) && (
+                  <button
+                    className="test-run-remove"
+                    data-testid="test-remove"
+                    title={t(M.remove)}
+                    aria-label={t(M.remove)}
+                    onClick={() => {
+                      if (window.confirm(t(M.removeConfirm, { name: run.name })) && onRemove(run.name)) setRemoved((names) => [...names, run.name])
+                    }}
+                  >
+                    <TrashIcon size={13} />
+                  </button>
+                )}
               </h3>
               {run.error !== undefined ? (
                 <p className="test-run-error">{run.error}</p>

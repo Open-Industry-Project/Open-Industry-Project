@@ -72,6 +72,7 @@ import type { GpuTextureAuditResult } from './gpuTextureAudit'
 import { TransformGizmo } from './gizmo'
 import { ResizeHandles } from './handles'
 import { RigGizmoOverlay } from './rigGizmoOverlay'
+import { CameraFeeds } from './cameraFeeds'
 import { GripAreaOverlay, type GripAreaView } from './gripAreaOverlay'
 import { OrbitGizmo } from './orbitGizmo'
 import * as robotGizmoDrag from './robotGizmoDrag'
@@ -82,7 +83,8 @@ import type { ISelectionOutline } from './outline'
 import { OutlineMaskMergeManager, wantsOutlineMaskMerge } from './outlineMaskMerge'
 import type { OutlineMaskMergeSurface } from './outlineMaskMerge'
 import { ViewXR } from './xr'
-import { renderQuality, createAdaptiveQuality } from '../quality'
+import { floorReflectionsPref, renderQuality, createAdaptiveQuality } from '../quality'
+import { hasUrlFlag } from '../urlFlags'
 import { HitchCounter } from './frameHitch'
 import { FrameMeter } from './frameMeter'
 import type { AdaptiveQuality } from '../quality'
@@ -111,7 +113,7 @@ import { ViewBundleState } from './viewBundles'
 import * as viewFrameRouting from './viewFrameRouting'
 import { FrameRoutingState } from './viewFrameRouting'
 import * as viewOutline from './viewOutline'
-import { findLinkGroup, ViewOutlineState } from './viewOutline'
+import { findLinkGroup, linkOwnMeshes, ViewOutlineState } from './viewOutline'
 import * as viewRegistries from './viewRegistries'
 import { ViewRegistries } from './viewRegistries'
 import * as viewPicking from './viewPicking'
@@ -190,6 +192,17 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
   readonly rigGizmoOverlay = new RigGizmoOverlay()
   /** internal - the grip area of the rig node selected in the Part Editor, drawn (gripAreaOverlay.ts) */
   readonly gripArea = new GripAreaOverlay()
+  /** the pictures the parts' camera links take, for the live link (cameraFeeds.ts) */
+  readonly cameraFeeds = new CameraFeeds({
+    // read on each draw: the renderer is made in the constructor, after the fields
+    renderer: () => this.renderer,
+    scene: () => this.scene,
+    cameras: () => {
+      this.refreshTickRegistries()
+      return this.registries.cameraRefs.map((r) => ({ partId: r.entry.part.id, group: r.group }))
+    },
+    hiddenRoots: () => viewRegistries.cameraHiddenRoots(this),
+  })
   /** internal - for viewport modules */
   readonly entries = new Map<string, Entry>()
   readonly seen = new Set<string>()
@@ -648,6 +661,19 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
         stop()
       }, 2000)
     }).catch((e: unknown) => console.warn('the floor lamp map module did not load', e))
+    // The building's shell for its floor to reflect (floorProbe.ts). Under the same conditions as the
+    // screen-space reflections, which it completes (consolidatedOutlineNode.ts).
+    if (!(this.renderer instanceof WebGLRenderer) && !renderQuality.singlePass && floorReflectionsPref() && !hasUrlFlag('nofloorreflect')) {
+      const renderer = this.renderer
+      void import('../floorProbe').then(({ watchFloorProbe }) => {
+        const stop = watchFloorProbe(renderer, this.scene)
+        const poll = setInterval(() => {
+          if (!this.disposed) return
+          clearInterval(poll)
+          stop()
+        }, 2000)
+      }).catch((e: unknown) => console.warn('the building reflection module did not load', e))
+    }
     if (!(this.renderer instanceof WebGLRenderer)) viewWarm.startStagedPrewarm(this, this.renderer)
 
     // VR walkthrough (WebGL only). While a session presents, the session's rAF drives
@@ -906,6 +932,20 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     const wp = new Vector3().setFromMatrixPosition(g.matrixWorld)
     g.parent.updateWorldMatrix(true, false)
     return { worldPos: [wp.x, wp.y, wp.z], parentWorld: [...g.parent.matrixWorld.elements] }
+  }
+
+  rigLinkCentre(partId: string, linkName: string): [number, number, number] | null {
+    const entry = this.entries.get(partId)
+    if (!entry) return null
+    this.ensureFreshPose(entry)
+    const g = findLinkGroup(entry.visual.object, linkName)
+    if (!g) return null
+    g.updateWorldMatrix(true, true)
+    const box = new Box3()
+    // The bank that draws a banked link also draws its siblings, so its box is not this link's.
+    for (const o of linkOwnMeshes(g)) if (o !== g.userData.drawnBy && (o as { isMesh?: boolean }).isMesh) box.expandByObject(o)
+    const v = box.isEmpty() ? new Vector3().setFromMatrixPosition(g.matrixWorld) : box.getCenter(new Vector3())
+    return [v.x, v.y, v.z]
   }
 
   /** global flow-arrow visibility (the "." toggle); rebuilds nothing, just shows/hides */
@@ -1952,6 +1992,7 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     this.warm.revealWaiters = []
     releaseBundleGroup(this.partsGroup) // forget the bundle registration (a remount re-creates it)
     this.xr?.dispose() // ends any live session; its resumeLoop no-ops once disposed
+    this.cameraFeeds.dispose()
     cancelAnimationFrame(this.rafId)
     this.resizeObserver.disconnect()
     this.walk.dispose() // the peer avatars + their capsule

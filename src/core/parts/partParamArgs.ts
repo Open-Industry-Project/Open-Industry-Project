@@ -4,7 +4,8 @@
 // `k=v` pairs separated by commas; a value is read as JSON when it parses (`0.8`, `true`, `[[3,0]]`, `"a,b"`) and
 // as a plain string otherwise (`runTag=Belt1Run`), and commas inside brackets or quotes belong to the value. A piece
 // with no `=` after a bare-string value continues it, so a colour list needs no quotes (`boxColors=#e33,#3e3,width=1`
-// is boxColors "#e33,#3e3" and width 1). A JSON object (`{"width":0.8}`) is accepted as is. A list spelled another
+// is boxColors "#e33,#3e3" and width 1). The same holds after a bare number or true/false, so a list of them is
+// one string (`mixValues=false,false,true` is "false,false,true"). A JSON object (`{"width":0.8}`) is accepted as is. A list spelled another
 // way (`boxColors=["#e33","#3e3"]`, `boxColors="#e33","#3e3"`) is refused with the whole line rewritten in the form
 // that parses, ready to paste (formatParamArgs), since commas inside comma-separated values are easy to quote wrong.
 //
@@ -44,6 +45,7 @@ export function parseParamArgs(text: string): ParamArgs {
 function parsePairs(t: string, lenient: boolean): ParamArgs {
   const out: ParamArgs = {}
   let lastBare: string | null = null // the key whose value is a bare (non-JSON) string, which a `,piece` continues
+  let lastBareRaw: string | null = null // that value as written, while it is still a number or true/false
   let lastQuoted: string | null = null // the key whose value is a quoted JSON string (only `lenient` continues one)
   for (const piece of splitTopLevel(t)) {
     const eq = piece.indexOf('=')
@@ -72,17 +74,26 @@ function parsePairs(t: string, lenient: boolean): ParamArgs {
           /* kept as written */
         }
       }
-      out[into] = `${out[into] as string},${more}`
+      // a list that began with a number or true/false is text from here on, as it was written
+      const sofar = into === lastBare && lastBareRaw !== null ? lastBareRaw : (out[into] as string)
+      lastBareRaw = null
+      out[into] = `${sofar},${more}`
       continue
     }
     const key = piece.slice(0, eq).trim()
     const raw = piece.slice(eq + 1).trim()
     let value: unknown = raw
     lastBare = null
+    lastBareRaw = null
     lastQuoted = null
     try {
       value = JSON.parse(raw)
       if (typeof value === 'string') lastQuoted = key
+      else if (value === null || typeof value !== 'object') {
+        // an unquoted number, true, false or null: a `,piece` after it makes the value a list
+        lastBare = key
+        lastBareRaw = raw
+      }
     } catch {
       // not JSON: a bare string (a tag name, a colour, an enum value)
       lastBare = key

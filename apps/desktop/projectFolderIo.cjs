@@ -19,7 +19,7 @@ const MANIFEST = 'project.json'
 // the root files and subfolders (src/core/project/projectFolder.ts PROJECT_ROOT_FILES / PROJECT_SUBDIRS - keep in sync;
 // projectFolder.test.ts pins this copy)
 const ROOT_FILES = [MANIFEST, 'scene.json', 'program.st']
-const SUBDIRS = ['plc', 'scenes', 'parts', 'tests', 'assemblies']
+const SUBDIRS = ['plc', 'scenes', 'parts', 'tests', 'tutorials', 'assemblies']
 const TEXT_EXTENSIONS = ['.json', '.st', '.ld', '.js']
 const MAX_DEPTH = 3 // parts/ may later hold per-part folders; a runaway symlink loop must not
 
@@ -27,9 +27,10 @@ function isTextFile(name) {
   return TEXT_EXTENSIONS.some((ext) => name.toLowerCase().endsWith(ext))
 }
 
-/** A part's asset file: `<part>/assets/<sha256>.<ext>` (src/core/parts/partAssets.ts isAssetFileInTree - keep in sync). */
+/** A file read as bytes: a part's asset file `<part>/assets/<sha256>.<ext>`, or a tutorial's picture or clip
+ *  (src/core/project/projectFolder.ts isBinaryProjectFile - keep in sync; projectFolder.test.ts pins this copy). */
 function isAssetFile(rel) {
-  return /(^|\/)assets\/[0-9a-f]{64}\.[a-z0-9]+$/.test(rel)
+  return /(^|\/)assets\/[0-9a-f]{64}\.[a-z0-9]+$/.test(rel) || /^tutorials\/images\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}\.(png|jpg|jpeg|webp|gif|mp4|webm)$/.test(rel)
 }
 
 /** A file's contents in the codec's form: an asset file's bytes, every other file's text. */

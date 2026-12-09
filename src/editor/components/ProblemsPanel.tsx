@@ -29,6 +29,7 @@ import type { EditorController } from '../controller'
 import type { EditorState, EditorStore } from '../store/store'
 import { collectProblems, factsAskOf, type Problem, type ProblemsInput, type ProblemsReport } from '../problems'
 import { factsFor } from '../program/programWorkerClient'
+import { noteProblems } from '../tutorial/observed'
 import { defineMessages, t } from '../../core/i18n'
 
 const M = defineMessages('problems', {
@@ -141,7 +142,11 @@ export function ProblemsPanel({ store, state, controller }: ProblemsPanelProps) 
       (known) => {
         // (an ask that went stale resolves empty: by then this effect has been replaced, and `live` says so)
         // the table the program runs from: its own, or the default one (plc/controller.ts)
-        if (live) setReport(collectProblems({ ...input, controller: known.table }, known.facts))
+        if (!live) return
+        const next = collectProblems({ ...input, controller: known.table }, known.facts)
+        // a tutorial's "no problems" condition reads what this panel shows (tutorial/observed.ts)
+        noteProblems(input.parts, input.stProgram, next.errors, next.warnings)
+        setReport(next)
       },
       (e: unknown) => console.warn('[oip] checking the program failed', e),
     )

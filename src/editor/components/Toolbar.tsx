@@ -40,6 +40,8 @@ import {
   VRIcon,
 } from './toolbarIcons'
 import { defineMessages, t, type MessageId } from '../../core/i18n'
+import { runnableTutorials } from '../../core/project/projectTutorial'
+import { requestProjectTutorial } from '../tutorial/session'
 import { displayedValues } from '../program/displayValues'
 
 const M = defineMessages('toolbar', {
@@ -135,6 +137,7 @@ const M = defineMessages('toolbar', {
   helpTitle: 'Help: keyboard shortcuts, the tutorial, and the project on GitHub',
   help: 'Help',
   tutorialTitle: 'Opens in a project of its own. The one you are in is kept',
+  projectTutorial: 'Tutorial: {title}',
   openDesktopRoom: 'Opens this shared project in the desktop app',
   openDesktopCopy: 'Opens a copy of this project in the desktop app; this browser keeps its own',
   github: 'Open Industry Project on GitHub',
@@ -368,6 +371,8 @@ export function Toolbar({ store, state, controller }: ToolbarProps) {
             title={t(M.menuTitle)}
             aria-label={t(M.menu)}
             aria-haspopup="menu"
+            // the press must not take the focus: the Edit items act on the text field that has it (menuTextEdit.ts)
+            onMouseDown={(e) => e.preventDefault()}
             onClick={openAppMenu}
           >
             <img className="toolbar-logo" src="/oip-icon.svg" alt="" aria-hidden="true" />
@@ -744,6 +749,25 @@ export function Toolbar({ store, state, controller }: ToolbarProps) {
                   <span className="help-item-label">{tutorialCmd.label}</span>
                 </button>
               )}
+              {/* the tutorials the open project carries, each by its own title (docs/project-tutorials.md) */}
+              {!state.readOnly &&
+                !state.demoSession &&
+                state.tutorialCount > 0 &&
+                runnableTutorials(store.projectTutorials()).map((x) => (
+                  <button
+                    key={x.id}
+                    className="help-item"
+                    role="menuitem"
+                    data-testid="help-project-tutorial"
+                    title={x.summary}
+                    onClick={() => {
+                      closeHelp()
+                      requestProjectTutorial(x.id)
+                    }}
+                  >
+                    <span className="help-item-label">{t(M.projectTutorial, { title: x.title })}</span>
+                  </button>
+                ))}
               {/* the browser's way into the installed app (desktopLink.ts); in a room it opens that room */}
               {!DESKTOP_SHELL && (
                 <button

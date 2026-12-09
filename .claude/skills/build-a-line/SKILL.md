@@ -43,6 +43,8 @@ pose or param skips both.
   volume, and its origin is not always its centre: a belt's origin is its tail, a roller conveyor's is its centre.
 - Set sizes through the params the catalog lists. A belt has no `length`; it is shaped by `segments`. A param
   that does not exist changes nothing and reports nothing.
+- A spawner drops each item with its centre 0.2 m below the spawner's origin. Place the spawner so that point is
+  above the belt: an item that appears inside the belt falls through it.
 - A spawner over a belt the program starts and stops must be held with it (`conveyorId` + `keepSpacing`), or
   boxes stack on the stopped belt. `check-layout --strict` catches it.
 

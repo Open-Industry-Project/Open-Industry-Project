@@ -4,6 +4,7 @@ import type { PartInstance, SceneJSON } from '../core/types'
 import type { DisplayUnits } from '../core/units'
 import type { SubPose } from '../core/rig/rigPose'
 import type { SweepResizeHandle } from '../core/conveyor/sweepGizmo'
+import type { CameraFeeds } from './viewport/cameraFeeds'
 
 export interface RenderStats {
   drawCalls: number
@@ -351,6 +352,12 @@ export interface IRenderView {
   refreshPackage(id: string): void
   /** author-mode gizmo placement for a rig node: its world position + its parent's world matrix; null if absent */
   rigLinkGizmo(partId: string, linkName: string): { worldPos: [number, number, number]; parentWorld: number[] } | null
+  /**
+   * Where a rig node is seen, in world space: the centre of the box round what the link itself draws. A link's
+   * origin can sit well outside its shape (a pivot under a frame), so a marker goes here. A link that draws nothing
+   * of its own answers with its origin. Null if the link isn't rendered.
+   */
+  rigLinkCentre(partId: string, linkName: string): [number, number, number] | null
   /**
    * Placement staging (docs/placement-staging.md): tag one scene part id as the live placement
    * preview. The editor stages the part into the scene (a transient scene per pointer-move) and it
@@ -709,5 +716,7 @@ export interface IRenderView {
   showRotationFeedback(angleRad: number | null): void
 
   getStats(): RenderStats
+  /** the parts' camera links: list them, and take a picture from one (cameraFeeds.ts, docs/live-link.md "Cameras") */
+  readonly cameraFeeds: Pick<CameraFeeds, 'list' | 'capture'>
   dispose(): void
 }

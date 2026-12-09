@@ -321,7 +321,7 @@ against each other byte for byte.
 PLC's configuration, and its I/O mapping page shows them; the ranges a device maps are that configuration's.
 
 **In the app** (desktop only, like the server): Controller Properties' "The simulator polls the PLC" choice
-(double-click the Controller node at the top of the PLC panel's organizer, or Simulation > External PLC...). You
+(double-click the Controller node at the top of the PLC panel's organizer, or PLC > Controller Properties…). You
 give the PLC's address and port, and where its server device sits in the image: "Holding register 0 is %IW..." and
 "Input register 0 is %QW...", the two addresses the device's own I/O mapping page shows, both 0 when it is the PLC's
 only I/O. On Play the desktop shell connects out (`plcio:connect`, apps/desktop/plcIo.cjs) and
@@ -462,21 +462,20 @@ failing as unreachable (timeout, bad gateway ...): the outputs go off, and the t
 later. Like OPC UA, a controller in Program mode still answers, so it is not detected.
 
 **Which failures mean what is read off libplctag's own CIP error table** (`src/libplctag/protocols/ab/error_codes.c`
-in v2.7.2), not guessed. Only statuses no answer can produce (timeout, socket, session) count as "nothing
+in v2.7.3), not guessed. Only statuses no answer can produce (timeout, socket, session) count as "nothing
 answered"; REMOTE_ERR is that table's "Unknown error code" / "Miscellaneous", a reply, so it stays one tag's
-problem. A wrong path does not time out on real hardware the way it does against ab_server: the Ethernet
-module answers it itself ("Link Address Not Valid" -> BAD_PARAM, "Port Not Available" -> BAD_DEVICE), the same
-statuses a missing tag gives. So when every tag fails that way the link reports one thing (check the path, then
+problem. A wrong path does not time out: the Ethernet module answers it itself ("Link Address Not Valid" ->
+BAD_PARAM, "Port Not Available" -> BAD_DEVICE), the same statuses a missing tag gives, and ab_server answers a
+path that is not its own with BAD_PARAM too. So when every tag fails that way the link reports one thing (check the path, then
 the names; `eipNothingAnswered`) instead of calling each tag missing.
 
-**ab_server is not a controller** in two ways the smoke test pins: a missing tag answers BAD_PARAM (a real one
-answers NOT_FOUND; both read "the controller has no tag named ..."), and writing one bit (`Count.3`) is
-UNSUPPORTED there, because it lacks the read-modify-write service a Logix controller has. The smoke test runs the
-same checks against ab_server's Micro800 mode, which also refuses the tag listing. On a real Micro800, libplctag
-2.7.2 sends the same `@tags` request as for Logix (ab_common.c gates it on Logix or Micro800) and normalises the
-reply to the same entry layout, which libplctag's own `list_tags_micro8x0` tool reads; a Micro850 user reported it
-listing reliably from libplctag 2.6.10, after a regression in earlier 2.6 releases. The listing leaves out BOOL
-arrays, which the tag picker drops anyway. The link has not been run against real Logix or Micro800 hardware.
+**ab_server is not a controller** in one way the smoke test pins: a missing tag answers BAD_PARAM (a real one
+answers NOT_FOUND; both read "the controller has no tag named ..."). It writes one bit of a word (`Count.3`) and
+lists its tags, and the smoke test checks both. The smoke test runs the same checks against ab_server's Micro800
+mode, the listing included: libplctag sends a Micro800 the same `@tags` request as a Logix controller and hands
+back the same entry layout. A Micro850 user reported it listing reliably from libplctag 2.6.10, after a regression
+in earlier 2.6 releases. The listing leaves out BOOL arrays, which the tag picker drops anyway. The link has not
+been run against real Logix or Micro800 hardware.
 
 ## By name: ADS to a TwinCAT runtime
 
@@ -816,7 +815,7 @@ nothing drives them.
 
 Where a person meets it:
 
-- **Simulation > Controller Properties…** lists the controllers in one section, the default first
+- **PLC > Controller Properties…** lists the controllers in one section, the default first
   with its name, each with what runs it: This simulator or An external PLC. A simulated one lists the program
   instances it runs. A new one gets the first port after the default link's that no link uses, since two links serving on
   one port cannot both listen, and a clash is said on both links. Each folds to its status line, with one
@@ -903,7 +902,7 @@ image is loaded before the first scan), so only a real PLC shows it. The openplc
 
 A part's PLC tag holds either a program name (`Eye`) or an I/O point (`%IX100.0`), and only the second travels
 to a controller outside the simulator. **Assign I/O** (right-click Top-level code in the PLC panel's organizer, the
-Simulation menu, or the command palette) moves a scene
+PLC menu, or the command palette) moves a scene
 from one to the other in a single edit ([`ioAssign.ts`](ioAssign.ts) plans and rewrites the program,
 [`editor/program/ioAssign.ts`](../editor/program/ioAssign.ts) rewires the parts): each tag a part is wired to by name gets an
 address, the program declares it there as a located variable (`Eye AT %IX100.0 : BOOL`), and every part wired

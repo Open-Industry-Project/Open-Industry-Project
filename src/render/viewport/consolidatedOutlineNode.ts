@@ -73,8 +73,9 @@ const OUTLINE_THICKNESS = 1.0
  * about 3 passes. Same five-value mask encoding + max()-priority as the WebGL twin.
  *
  * The scene render adds an overlay sub-pass the WebGL twin doesn't need (renderLayeredScene says why).
- * Otherwise only the outline stage differs: outlineNode composites `reg.add(act).add(base)` (two
- * OutlineNodes), and this composites `detect().add(base)`, where detect() reads the one mask texture.
+ * The outline stage differs too: outlineNode composites `reg.add(act).add(base)` (two OutlineNodes), and
+ * this composites `detect().add(base)`, where detect() reads the one mask texture.
+ * The composite also adds the floor's reflections (floorReflection.ts), which the WebGL twin does not draw.
  */
 class WebGPUConsolidatedOutline implements ISelectionOutline {
   private readonly renderer: LayeredRenderer
@@ -91,8 +92,6 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
   private composeWarmPending = true
   /** the floor's reflections, and the two composites with them added; null where they are off */
   private readonly floorReflection: FloorReflection | null = null
-  /** the scene's colour before the overlays are drawn over it, which is what the floor reflects */
-  private readonly reflectSource: RenderTarget | null = null
   private readonly pipelineReflect: RenderPipeline | null = null
   private readonly pipelineBareReflect: RenderPipeline | null = null
   private readonly maskRegular: MeshBasicNodeMaterial
@@ -107,8 +106,9 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
   private readonly uNear = uniform(0.1)
   private readonly uFar = uniform(2000)
   // 1 while the editor camera projects orthographically: the mask's depth linearisation is
-  // projection-specific, and a uniform-driven select keeps the pipeline a single variant
-  // (no rebuild/recompile on the Perspective/Orthogonal toggle)
+  // projection-specific, and a uniform-driven select keeps the mask materials a single variant
+  // (no rebuild/recompile on the Perspective/Orthogonal toggle). The composite does switch on the
+  // toggle where the floor reflects (render): its two pipelines without reflections first compile then.
   private readonly uOrtho = uniform(0)
   private readonly uTexel = uniform(new Vector2(1 / 1, 1 / 1))
   // Selected roots. The per-object membership sets setRenderObjectFunction filters on are rebuilt
@@ -178,12 +178,7 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
     // The floor's reflections (floorReflection.ts). Not on the mobile tier: the march reads depth once per pixel
     // of ray length. Settings > Graphics > Floor reflections turns them off, and `?nofloorreflect` for one load.
     if (!renderQuality.singlePass && floorReflectionsPref() && !hasUrlFlag('nofloorreflect')) {
-      this.reflectSource = new RenderTarget(1, 1, {
-        type: HalfFloatType,
-        depthBuffer: false,
-        colorSpace: ColorManagement.workingColorSpace as ColorSpace,
-      })
-      this.floorReflection = createFloorReflection(this.reflectSource.texture, this.sceneRT.depthTexture, camera, scene)
+      this.floorReflection = createFloorReflection(this.sceneRT, camera, scene)
       const reflected = vec4(this.floorReflection.node, 0)
       this.pipelineReflect = new RenderPipeline(renderer, this.detect().add(base).add(reflected))
       this.pipelineBareReflect = new RenderPipeline(renderer, base.add(reflected))
@@ -349,7 +344,7 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
   private syncSize(): void {
     const size = this.renderer.getDrawingBufferSize(new Vector2())
     this.sceneRT.setSize(size.x, size.y)
-    this.reflectSource?.setSize(size.x, size.y)
+    this.floorReflection?.setSize(size.x, size.y)
     this.maskRT.setSize(size.x, size.y)
     this.uTexel.value.set(1 / size.x, 1 / size.y)
   }
@@ -534,7 +529,10 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
       setBundlesActive(false)
       // The floor reflects the scene as it is here, before the overlays. The overlays write no depth, so a
       // reflection read after them showed a flow arrow painted on the belt under it.
-      if (reflect) renderer.copyTextureToTexture(this.sceneRT.texture, this.reflectSource!.texture)
+      if (reflect) {
+        this.floorReflection!.capture(renderer)
+        renderer.setRenderTarget(this.sceneRT)
+      }
       scene.matrixWorldAutoUpdate = false
       scene.background = null
       if (overlays.length > 0) {
@@ -580,7 +578,6 @@ class WebGPUConsolidatedOutline implements ISelectionOutline {
     this.maskPool.dispose()
     this.maskMerge?.dispose()
     this.sceneRT.dispose()
-    this.reflectSource?.dispose()
     this.maskRT.dispose()
   }
 }

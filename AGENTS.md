@@ -157,6 +157,12 @@ eslint enforces both.
   the running program's values for another program on this computer, on unless Settings > Live link turns it off, and a program connects only once the person allows it;
   writing, forcing and run/stop are a permission each. [docs/live-link.md](docs/live-link.md) is the app's own interface: a client conforms to it, and nothing of any
   client's is in the tree. Gated by `verify-live-link-electron.mjs` and `node --test apps/desktop/liveLink.test.cjs`.
+- **A project's tutorials are data only** ([docs/project-tutorials.md](docs/project-tutorials.md)): a step names a
+  place and a condition from the fixed lists in [projectTutorial.ts](src/core/project/projectTutorial.ts). Never give
+  the format a selector, a script or an action, and never make a step act for the person. A step's `view` frames the
+  camera and is the one exception: no step may edit the document or operate the run. Start and Restart, which the
+  person presses, put the tutorial's `start.program` back as one undo step. A new place or condition
+  is an entry in the core list and one in [projectSteps.ts](src/editor/tutorial/projectSteps.ts).
 - **The PLC panel is [PlcPanel.tsx](src/editor/components/plc/PlcPanel.tsx)**: it owns the program file and the window
   (text editor, status lines, file menu, the organizer column with `PlcOrganizer` / `LadderView` / `LadderVariables`,
   and the controller's faults). It pops out only from the pop-out button in its header, and a dialog opened from the

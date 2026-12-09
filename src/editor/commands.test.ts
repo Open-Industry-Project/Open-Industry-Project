@@ -5,8 +5,9 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_KEYMAP } from '../core/keymap'
-import { acceleratorFor, COMMANDS, commandChord, commandDisabledReason, commandEnabled, commandEnabledOn, DESKTOP_MENU, desktopMenuModel, getCommand, menuEnablement, runCommand, runCommandOn, runMenuCommand, setCommandCtx, SIM_SPEEDS } from './commands'
-import type { CommandCtx } from './commands'
+import { acceleratorFor, COMMANDS, commandChord, commandDisabledReason, commandEnabled, commandEnabledOn, DESKTOP_MENU, desktopMenuModel, getCommand, menuChecked, menuCommandIds, menuEnablement, runCommand, runCommandOn, runMenuCommand, setCommandCtx, SIM_SPEEDS } from './commands'
+import type { CommandCtx, MenuModelItem } from './commands'
+import { DOCK_PANEL_TITLES } from './dockLayout'
 import { parkSplitOff, readParkedSplitOff } from './project/projectFile'
 import { PROJECT_VERSION } from '../core/project/project'
 import type { ProjectJSON } from '../core/project/project'
@@ -56,24 +57,24 @@ describe('command registry', () => {
   })
 })
 
+/** every item of the model main renders, a submenu's own included */
+const modelItems = (items: MenuModelItem[] = desktopMenuModel().flatMap((s) => s.items ?? [])): MenuModelItem[] =>
+  items.flatMap((i) => [i, ...modelItems(i.items ?? [])])
+
 describe('desktop menu', () => {
   it('only references commands that exist', () => {
-    for (const section of DESKTOP_MENU) {
-      for (const node of section.items ?? []) {
-        if ('command' in node) expect(getCommand(node.command), `menu names unknown command ${node.command}`).toBeDefined()
-      }
-    }
+    for (const id of menuCommandIds()) expect(getCommand(id), `menu names unknown command ${id}`).toBeDefined()
   })
 
   it('resolves labels and chord hints into the model main renders', () => {
     const model = desktopMenuModel()
     const file = model.find((s) => s.label === 'File')
     expect(file?.items?.some((i) => i.type === 'command' && i.label === 'New Project…')).toBe(true)
-    const undo = model.flatMap((s) => s.items ?? []).find((i) => i.id === 'edit.undo')
+    const undo = modelItems().find((i) => i.id === 'edit.undo')
     // Ctrl+Z shows in the menu but must NOT be registered there: the app's own keydown binds it
     expect(undo?.accelerator).toBe('CmdOrCtrl+Z')
     expect(undo?.register).toBe(false)
-    const run = model.flatMap((s) => s.items ?? []).find((i) => i.id === 'sim.run')
+    const run = modelItems().find((i) => i.id === 'sim.run')
     expect(run?.accelerator).toBe('F5')
     expect(run?.register).toBe(true)
   })
@@ -96,7 +97,7 @@ describe('desktop menu', () => {
   // Two menu items registering one chord is Electron's choice of which fires, i.e. a coin toss per build.
   it('gives each registered chord to exactly one item', () => {
     const owners = new Map<string, string>()
-    for (const item of desktopMenuModel().flatMap((s) => s.items ?? [])) {
+    for (const item of modelItems()) {
       if (item.type !== 'command' || !item.accelerator || !item.register) continue
       expect(owners.get(item.accelerator), `${item.accelerator} claimed by ${owners.get(item.accelerator)} and ${item.id}`).toBeUndefined()
       owners.set(item.accelerator, item.id ?? '')
@@ -107,7 +108,7 @@ describe('desktop menu', () => {
   // the browser (where it would open the browser's own "Save page as"). The app binds it (App.tsx), so the menu shows the chord without registering it - registering it there too
   // would fire Save twice.
   it('puts Ctrl+S on Save, bound by the app, and leaves the exports without a chord', () => {
-    const items = desktopMenuModel().flatMap((s) => s.items ?? [])
+    const items = modelItems()
     const save = items.find((i) => i.id === 'file.save')
     expect(save?.label).toBe('Save')
     expect(save?.accelerator).toBe('CmdOrCtrl+S')
@@ -124,7 +125,7 @@ describe('desktop menu', () => {
   // leave out.
   it('has one export, which asks only when there is something to leave out', () => {
     expect(getCommand('file.exportScene')).toBeUndefined()
-    expect(desktopMenuModel().flatMap((s) => s.items ?? []).some((i) => i.id === 'file.exportScene')).toBe(false)
+    expect(modelItems().some((i) => i.id === 'file.exportScene')).toBe(false)
     const exp = getCommand('file.exportProject')!
     const project = (extra: Partial<ProjectJSON>): ProjectJSON => ({ version: PROJECT_VERSION, name: 'P', scene: { version: SCENE_VERSION, parts: [] }, ...extra })
     let asked = 0
@@ -155,7 +156,7 @@ describe('desktop menu', () => {
   // in sync: a rung added to SIM_SPEEDS must reach the menu.
   it('offers every speed rung, not just a cycle', () => {
     const sim = DESKTOP_MENU.find((s) => s.label === 'Simulation')
-    const listed = (sim?.items ?? []).flatMap((n) => ('command' in n ? [n.command] : []))
+    const listed = menuCommandIds(sim?.items ?? [])
     for (const v of SIM_SPEEDS) {
       const id = `sim.speed${String(v).replace('.', '_')}`
       expect(getCommand(id), `no command for ${v}x`).toBeDefined()
@@ -164,8 +165,65 @@ describe('desktop menu', () => {
     }
   })
 
+  // main greys an item by its id (Menu.getMenuItemById), which finds the first one only: a command listed twice
+  // would leave its second item's enablement as it was when the menu was built.
+  it('lists a command once', () => {
+    const shown = menuCommandIds()
+    expect(shown.filter((id, i) => shown.indexOf(id) !== i)).toEqual([])
+  })
+
+  // The program's own commands are one menu, so File is the project's and Simulation the run's.
+  it('keeps the PLC program commands in the PLC menu', () => {
+    const listed = (label: string): string[] => menuCommandIds(DESKTOP_MENU.find((s) => s.label === label)?.items ?? [])
+    expect(listed('PLC')).toEqual([
+      'sim.externalPlc',
+      'file.importPlc',
+      'file.exportPlcSt',
+      'file.exportPlcXml',
+      'plc.loadModule',
+      'plc.removeModule',
+      'sim.assignIo',
+      'edit.assignController',
+      'file.importIoList',
+      'file.exportIoList',
+    ])
+    expect(listed('File').filter((id) => /Plc|plc\.|IoList/.test(id))).toEqual([])
+  })
+
+  it('offers every dock panel from the Window menu, under its tab label', () => {
+    const win = desktopMenuModel().find((s) => s.label === 'Window')
+    const labels = (win?.items ?? []).filter((i) => i.type === 'command').map((i) => i.label)
+    expect(labels).toEqual([...Object.values(DOCK_PANEL_TITLES), 'Reset Panel Layout'])
+  })
+
+  // A toggle with no mark reads the same on and off, and a listed speed does not say which one is in use.
+  it('ticks the toggles that are on, and marks the speed in use', () => {
+    setCommandCtx({ state: { timeScale: 2, showGrid: true, flowArrows: false, running: true, paused: true, scene: { parts: [] } }, controller: {} } as unknown as CommandCtx)
+    try {
+      const marks = menuChecked()
+      expect(marks['view.grid']).toBe(true)
+      expect(marks['view.flowArrows']).toBe(false)
+      expect(marks['sim.pause']).toBe(true)
+      expect(SIM_SPEEDS.filter((v) => marks[`sim.speed${String(v).replace('.', '_')}`])).toEqual([2])
+    } finally {
+      setCommandCtx(null)
+    }
+    // the model says how main draws each mark; with no editor mounted nothing is on
+    const items = modelItems()
+    expect(items.find((i) => i.id === 'sim.speed2')).toMatchObject({ check: 'radio', checked: false })
+    expect(items.find((i) => i.id === 'view.grid')).toMatchObject({ check: 'checkbox', checked: false })
+    expect(items.find((i) => i.id === 'edit.undo')?.check).toBeUndefined()
+  })
+
+  // Six axis views and five speeds listed flat made View and Simulation the two longest menus.
+  it('keeps the speeds and the axis views one level down, each set under a heading', () => {
+    const subs = modelItems().filter((i) => i.type === 'submenu')
+    expect(subs.map((s) => s.label)).toEqual(['Speed', 'Camera View'])
+    expect(subs.map((s) => s.items?.length)).toEqual([SIM_SPEEDS.length, 6])
+  })
+
   it('reports enablement for every command it shows', () => {
-    const shown = DESKTOP_MENU.flatMap((s) => s.items ?? []).flatMap((n) => ('command' in n ? [n.command] : []))
+    const shown = menuCommandIds()
     expect(Object.keys(menuEnablement()).sort()).toEqual([...new Set(shown)].sort())
   })
 })
@@ -295,7 +353,7 @@ describe('projects list', () => {
   // below it acts on whichever document the answer was.
   it('sits under New Project at the head of the File menu', () => {
     const file = DESKTOP_MENU.find((s) => s.label === 'File')
-    const commands = (file?.items ?? []).flatMap((n) => ('command' in n ? [n.command] : []))
+    const commands = menuCommandIds(file?.items ?? [])
     expect(commands.slice(0, 2)).toEqual(['file.newProject', 'file.projects'])
   })
 })
@@ -331,8 +389,7 @@ describe('import project', () => {
 
   // Beside the export, so the round trip reads as a pair in every menu that renders this list.
   it('sits right above Export Project in the File menu, as in the project menu', () => {
-    const items = (DESKTOP_MENU.find((sec) => sec.label === 'File')?.items ?? []).filter((n) => 'command' in n)
-    const ids = items.map((n) => ('command' in n ? n.command : ''))
+    const ids = menuCommandIds(DESKTOP_MENU.find((sec) => sec.label === 'File')?.items ?? [])
     expect(ids).toContain('file.importProject')
     expect(ids.indexOf('file.exportProject')).toBe(ids.indexOf('file.importProject') + 1)
   })
@@ -430,7 +487,7 @@ describe('reload PLC program', () => {
 
   it('sits in the Simulation menu beside the transport, with no chord of its own', () => {
     const sim = DESKTOP_MENU.find((s) => s.label === 'Simulation')
-    const listed = (sim?.items ?? []).flatMap((n) => ('command' in n ? [n.command] : []))
+    const listed = menuCommandIds(sim?.items ?? [])
     expect(listed.indexOf('sim.reloadProgram')).toBe(listed.indexOf('sim.stop') + 1)
     // Ctrl/Cmd-Enter belongs to the code editor (StCodeEditor), not to the app or the menu
     expect(reload.accelerator).toBeUndefined()
@@ -553,7 +610,7 @@ describe('one scene per project', () => {
     const st = state(s)
     return { state: st, store: { getState: () => st } } as unknown as CommandCtx
   }
-  const menuCommands = (): string[] => DESKTOP_MENU.flatMap((sec) => sec.items ?? []).flatMap((n) => ('command' in n ? [n.command] : []))
+  const menuCommands = (): string[] => menuCommandIds()
 
   afterEach(() => {
     vi.unstubAllGlobals()

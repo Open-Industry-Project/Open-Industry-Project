@@ -67,6 +67,7 @@ import { installLibraryPart, listLibraryParts } from './libraryTools'
 import { installShelfPart, listShelfParts, putPartOnShelf } from './shelfTools'
 import { checkProgram, getPou, listPous, setPou, traceTags } from './programTools'
 import { CARGO_LIST_MAX, captureView, deleteTest, duplicatePartsTool, getCargo, undoTool } from './viewTools'
+import { deleteTutorial, listTutorials, saveTutorial } from './tutorialTools'
 import { pauseTool, resumeTool, stepTool } from './simTools'
 import { getContext, syncFolder } from './contextTools'
 import { assignControllerTool, listControllers, runInstanceOnTool, setControllerTool } from './controllerTools'
@@ -152,10 +153,13 @@ const getGuide: AgentTool = {
     'placed, what the ST dialect allows, the test spec format, and which tool does what. Derived from the open ' +
     "document, like the AGENTS.md a saved project folder carries, but written for these tools. Read it first.",
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  run: ({ store }) => {
-    const guide = projectToFolderFiles(store.snapshotProject(), { ...FOLDER_OPTIONS, guideDoor: 'tools' }).find((f) => f.path === AGENT_GUIDE)
-    return guide?.contents ?? ''
-  },
+  run: ({ store }) => projectGuide(store),
+}
+
+/** The guide for the open project, as get_guide gives it. The Add to Project dialog quotes sections of it in a prompt. */
+export function projectGuide(store: EditorStore): string {
+  const guide = projectToFolderFiles(store.snapshotProject(), { ...FOLDER_OPTIONS, guideDoor: 'tools' }).find((f) => f.path === AGENT_GUIDE)
+  return typeof guide?.contents === 'string' ? guide.contents : ''
 }
 
 /** get_scene lists at most this many parts: a large scene came to 79k characters, more than a client takes in one result */
@@ -1017,7 +1021,7 @@ const listTests: AgentTool = {
  * a plain VAR belongs to the program's own scan, so the value is dropped without a word and the test fails for a
  * reason it never names. (A live set_tag does reach it, which makes the difference all the harder to see.)
  */
-function unreachableInputs(store: EditorStore, inputs: readonly { tag: string }[]): string[] {
+export function unreachableInputs(store: EditorStore, inputs: readonly { tag: string }[]): string[] {
   const s = store.getState()
   if (inputs.length === 0 || s.stProgram === '' || !isKnownDialect(s.stDialect)) return []
   let plc: LocalPlcLink
@@ -1093,6 +1097,9 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   saveTest,
   listTests,
   deleteTest,
+  listTutorials,
+  saveTutorial,
+  deleteTutorial,
   undoTool,
 ]
 
@@ -1127,6 +1134,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'get_cargo',
   'run_test',
   'list_tests',
+  'list_tutorials',
 ])
 
 /**

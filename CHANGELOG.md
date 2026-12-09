@@ -9,7 +9,7 @@ change can land in any release (see the README's
 The first public source release. The [README](README.md#features) lists what it includes. It also includes:
 
 - A desktop app for Windows (a signed installer) and Linux (a `.deb` and an AppImage).
-- Magazines: a node of a part can be a magazine (a rig link with `magazine`, Part SDK level 26). It stores real
+- Magazines: a node of a part can be a magazine (a rig link with `magazine`, Part SDK level 27). It stores real
   cargo, one item per position, and lets it out one at a time, down or out of one of its four sides. The app runs
   it, so a part needs no code to have one, and it stands under any node: under a node a joint moves (a shaft on a
   lifting unit) the stored items move with it. In the part editor, a node's **Magazine** section adds one and sets

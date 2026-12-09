@@ -21,7 +21,8 @@ import { saveProject } from './project/saveProject'
 import { copyRoomToProjects } from './project/roomCopy'
 import { ownSharedProject, renameSharedProject, setSpotlight, stopSharing } from './project/sharedProject'
 import { getCollabSnapshot } from '../collab/session'
-import { requestTutorial } from './tutorial/session'
+import { requestProjectTutorial, requestTutorial } from './tutorial/session'
+import { requestAddToProject } from './project/addToProject'
 import { getOipProjectApi, openProjectFromFolder, saveProjectToFolder } from './desktop/desktopProjectBridge'
 import { supportsFolderSync } from './project/projectFolderSync'
 import { canCreateProject, createNewProject, UNTITLED_PROJECT } from './project/newProject'
@@ -137,9 +138,14 @@ export interface Command {
    * agent workflow appears broken, when in fact there is another way in (.oip export).
    */
   disabledReason?(ctx: CommandCtx): string | null
+  /** Whether what this command turns on is on now. The native menu ticks the item; absent means it is no toggle. */
+  checked?(ctx: CommandCtx): boolean
+  /** with {@link checked}: one choice of several listed together (the speeds), so the menu marks it as a radio item */
+  radio?: boolean
   run(ctx: CommandCtx): void
 }
 
+import { DOCK_PANEL_TITLES, type DockPanelId } from './dockLayout'
 import { SIM_SPEEDS, type SimSpeed } from './simSpeeds'
 export { SIM_SPEEDS, type SimSpeed }
 
@@ -223,6 +229,9 @@ const MSG_RELOAD_FAILED_NONE = defineMessage(
 )
 
 const MSG_RUNS_COMPILED = defineMessage('command.runsCompiled', 'The project runs a compiled program, so its program text is not what this would change.')
+const MSG_NO_PROJECT_TUTORIALS = defineMessage('command.help.projectTutorials.none', 'This project has no tutorials. New Tutorial adds one.')
+const MSG_EXAMPLE_KEEPS_NONE = defineMessage('command.addToProject.example', 'The example project keeps none. Open a project of your own first.')
+const MSG_NO_PROJECT_TESTS = defineMessage('command.sim.runTests.none', 'This project has no tests. New Project Test adds one.')
 const MSG_MODULE_NONE = defineMessage('command.plc.removeModule.none', 'The project runs its program text.')
 const MSG_MODULE_HELD = defineMessage('command.plc.removeModule.held', 'The compiled program in this shared project has not been allowed to run here. Whoever put it there can remove it.')
 
@@ -281,6 +290,18 @@ const shelvablePart = (ctx: CommandCtx): PartPackage | undefined => {
   const copy = id === null ? undefined : ctx.state.userPackages.find((p) => p.id === id)
   return copy && !sameAsBuiltIn(copy, ctx.state.bundledPackages.find((b) => b.id === copy.id)) ? copy : undefined
 }
+
+/** a command per dock panel that brings it forward, under the panel's tab label; in DOCK_PANEL_TITLES' order */
+const PANEL_COMMANDS: readonly (readonly [id: string, panel: DockPanelId])[] = [
+  ['view.scene', 'tree'],
+  ['view.inspector', 'inspector'],
+  ['view.parts', 'catalog'],
+  ['view.plc', 'st'],
+  ['view.history', 'history'],
+  ['view.problems', 'problems'],
+  ['view.watch', 'watch'],
+  ['view.lesson', 'lesson'],
+]
 
 /** an axis view's command, under its keymap action's id and chord */
 const axisView = (id: AxisViewId, label: string): Command => ({
@@ -693,6 +714,7 @@ const COMMAND_DEFS: readonly Command[] = [
     group: 'Edit',
     keys: 'edit.sideGuards',
     enabled: (ctx) => !ctx.state.readOnly && (ctx.state.sideGuardMode || guardOpeningsTarget(ctx.state) !== null),
+    checked: (ctx) => ctx.state.sideGuardMode,
     disabledReason: (ctx) => (ctx.state.readOnly ? null : t(MSG_GUARD_OPENINGS_NO_TARGET)),
     run: ({ store }) => void store.toggleSideGuardMode(),
   },
@@ -719,6 +741,22 @@ const COMMAND_DEFS: readonly Command[] = [
     },
     run: (ctx) => {
       const part = targetPart(ctx)
+      if (!part) return
+      if (ctx.controller) ctx.controller.openPartScene(part.id)
+      else ctx.store.enterPartFocus(part.id)
+    },
+  },
+  {
+    // Open and Close as one item, for the native menu: a label there is fixed, so the pair would show one always grey
+    id: 'edit.partEditor',
+    label: 'Part Editor',
+    group: 'Edit', keys: 'part.editor',
+    enabled: (ctx) => ctx.state.focusedPartId !== null || targetPart(ctx) !== null,
+    checked: (ctx) => ctx.state.focusedPartId !== null,
+    run: (ctx) => {
+      const open = ctx.state.focusedPartId !== null
+      const part = open ? null : targetPart(ctx)
+      if (open) return ctx.controller ? ctx.controller.closePartScene() : ctx.store.exitPartFocus()
       if (!part) return
       if (ctx.controller) ctx.controller.openPartScene(part.id)
       else ctx.store.enterPartFocus(part.id)
@@ -835,6 +873,7 @@ const COMMAND_DEFS: readonly Command[] = [
     accelerator: 'F6',
     webKeys: 'sim.playPause',
     enabled: (ctx) => !!ctx.controller && ctx.state.running,
+    checked: (ctx) => ctx.state.running && ctx.state.paused,
     run: ({ controller }) => controller?.togglePause(),
   },
   {
@@ -900,7 +939,18 @@ const COMMAND_DEFS: readonly Command[] = [
     label: 'Run Project Tests',
     group: 'Simulation',
     enabled: (ctx) => ctx.state.testCount > 0,
+    disabledReason: (ctx) => (ctx.state.testCount === 0 ? t(MSG_NO_PROJECT_TESTS) : null),
     run: ({ ui }) => ui.runTests(),
+  },
+  {
+    // Where a test starts for a person: the prompt an assistant writes one from, and a place to paste its answer
+    // (components/AddToProjectDialog.tsx). A room's guest keeps no tests, and the dialog says so.
+    id: 'sim.newTest',
+    label: 'New Project Test…',
+    group: 'Simulation',
+    enabled: (ctx) => !ctx.state.readOnly && !ctx.state.demoSession,
+    disabledReason: (ctx) => (ctx.state.demoSession ? t(MSG_EXAMPLE_KEEPS_NONE) : null),
+    run: () => requestAddToProject('test'),
   },
   {
     // Wiring a part to a PLC's I/O point is what handing the line to a real controller takes, and doing it by
@@ -937,6 +987,7 @@ const COMMAND_DEFS: readonly Command[] = [
     label: 'Pilot Mode',
     group: 'Simulation',
     keys: 'pilot.enter',
+    checked: (ctx) => ctx.state.mode === 'pilot',
     run: ({ store, state }) => (state.mode === 'pilot' ? store.exitPilot() : store.enterPilot()),
   },
   {
@@ -963,6 +1014,8 @@ const COMMAND_DEFS: readonly Command[] = [
       label: `Speed: ${v}×${SPEED_NOTE[v] ?? ''}`,
       group: 'Simulation',
       enabled: (ctx) => !!ctx.controller,
+      checked: (ctx) => ctx.state.timeScale === v,
+      radio: true,
       run: ({ controller }) => controller?.setTimeScale(v),
     }),
   ),
@@ -983,6 +1036,7 @@ const COMMAND_DEFS: readonly Command[] = [
     label: 'Distraction Free Mode',
     group: 'View',
     keys: 'view.distractionFree',
+    checked: (ctx) => ctx.state.distractionFree,
     run: ({ store }) => store.toggleDistractionFree(),
   },
   {
@@ -1000,6 +1054,7 @@ const COMMAND_DEFS: readonly Command[] = [
     label: 'Show Annotations',
     group: 'View',
     enabled: (ctx) => ctx.state.scene.parts.some((p) => p.type === 'annotation'),
+    checked: (ctx) => ctx.state.showNotes,
     run: ({ store }) => store.toggleShowNotes(),
   },
   // The viewport toolbar's display toggles and the Settings read-out, here so a palette search finds them
@@ -1007,6 +1062,7 @@ const COMMAND_DEFS: readonly Command[] = [
     id: 'view.grid',
     label: 'Show Grid',
     group: 'View',
+    checked: (ctx) => ctx.state.showGrid,
     run: ({ store }) => store.toggleGrid(),
   },
   {
@@ -1014,12 +1070,14 @@ const COMMAND_DEFS: readonly Command[] = [
     label: 'Show Flow Arrows',
     group: 'View',
     keys: 'view.flowArrows',
+    checked: (ctx) => ctx.state.flowArrows,
     run: ({ store }) => store.toggleFlowArrows(),
   },
   {
     id: 'view.stats',
     label: 'Show Performance Read-out',
     group: 'View',
+    checked: (ctx) => ctx.state.showStats,
     run: ({ store }) => store.toggleShowStats(),
   },
   {
@@ -1056,28 +1114,17 @@ const COMMAND_DEFS: readonly Command[] = [
     keys: 'ui.commands',
     run: ({ ui }) => ui.showCommandPalette(),
   },
-  {
-    // The PLC, Controller and Problems docks start as background tabs behind the Parts catalog, so
-    // without these they are discoverable only by noticing a tab you were not looking for. No chord:
-    // each is opened now and then, and the bottom dock's tab strip is the fast path once you
-    // know it is there. Listed in the strip's order.
-    id: 'view.plc',
-    label: 'PLC',
-    group: 'View',
-    run: ({ store }) => store.revealPanel('st'),
-  },
-  {
-    id: 'view.problems',
-    label: 'Problems',
-    group: 'View',
-    run: ({ store }) => store.revealPanel('problems'),
-  },
-  {
-    id: 'view.watch',
-    label: 'Watch',
-    group: 'View',
-    run: ({ store }) => store.revealPanel('watch'),
-  },
+  // A panel that starts as a background tab, or whose dock is collapsed, is otherwise found only by noticing a tab
+  // you were not looking for. No chord: each is opened now and then, and the tab strip is the fast path once you
+  // know it is there.
+  ...PANEL_COMMANDS.map(
+    ([id, panel]): Command => ({
+      id,
+      label: DOCK_PANEL_TITLES[panel],
+      group: 'View',
+      run: ({ store }) => store.revealPanel(panel),
+    }),
+  ),
   {
     // The preferences half of the same dialog the ? chord opens on its keyboard tab. No chord of its
     // own: it is opened rarely, and every OS puts it in a menu rather than on a key.
@@ -1129,6 +1176,27 @@ const COMMAND_DEFS: readonly Command[] = [
     run: () => requestTutorial(),
   },
   {
+    // Where a tutorial starts: an example to change, or one an assistant writes (components/AddToProjectDialog.tsx).
+    // Not in a room, which carries no tutorials.
+    id: 'file.newTutorial',
+    label: 'New Tutorial…',
+    group: 'File',
+    enabled: (ctx) => !ctx.state.readOnly && !ctx.state.demoSession && !ctx.state.collab,
+    disabledReason: (ctx) => (ctx.state.demoSession ? t(MSG_EXAMPLE_KEEPS_NONE) : null),
+    run: () => requestAddToProject('tutorial'),
+  },
+  {
+    // The tutorials the open project carries (docs/project-tutorials.md), listed to start one. One item for all of
+    // them, because the native menu and the palette are built from this fixed list. The toolbar's Help menu also
+    // names each one. Not during a demo view: nothing on screen is the project's then.
+    id: 'help.projectTutorials',
+    label: 'Project Tutorials…',
+    group: 'Help',
+    enabled: (ctx) => ctx.state.tutorialCount > 0 && !ctx.state.readOnly && !ctx.state.demoSession,
+    disabledReason: (ctx) => (ctx.state.tutorialCount === 0 ? t(MSG_NO_PROJECT_TUTORIALS) : null),
+    run: () => requestProjectTutorial(),
+  },
+  {
     // The browser's door to the installed app (desktopLink.ts): in a room the app joins the same room; solo the project
     // is handed over and opens there as a copy of its own. Says where to get the app when none opens.
     id: 'help.openInDesktop',
@@ -1178,7 +1246,7 @@ export const COMMANDS: readonly Command[] = COMMAND_DEFS.map(localizeCommand)
 // message each, because they name the same thing on two surfaces. 'Window' carries no commands of its
 // own (Electron owns that submenu) but still needs its title translated.
 const GROUP_MESSAGES: Readonly<Record<string, MessageId>> = Object.fromEntries(
-  (['File', 'Edit', 'Simulation', 'View', 'Window', 'Help'] as const).map((g) => [
+  (['File', 'Edit', 'Simulation', 'PLC', 'View', 'Window', 'Help'] as const).map((g) => [
     g,
     defineMessage(`menu.section.${g}`, g),
   ]),
@@ -1318,6 +1386,19 @@ export type MenuNode =
   | { separator: true }
   | { role: string; label?: string; accelerator?: string }
   | { shell: 'recent' | 'quit' | 'docs' | 'github' | 'issues' | 'updates' | 'licenses' | 'about' }
+  /** one level of nesting, for a set of siblings (the speeds, the axis views) that would crowd its menu */
+  | { submenu: keyof typeof SUBMENU_LABELS; items: MenuNode[] }
+
+// A submenu's heading: the one menu text that is no command's label.
+const SUBMENU_LABELS = {
+  speed: defineMessage('menu.submenu.speed', 'Speed'),
+  cameraView: defineMessage('menu.submenu.cameraView', 'Camera View'),
+}
+
+/** The commands a menu's items name, a submenu's included; with no argument, the whole desktop menu's. */
+export function menuCommandIds(items: readonly MenuNode[] = DESKTOP_MENU.flatMap((s) => s.items ?? [])): string[] {
+  return items.flatMap((n) => ('command' in n ? [n.command] : 'submenu' in n ? menuCommandIds(n.items) : []))
+}
 
 export interface MenuSection {
   label: string
@@ -1333,32 +1414,32 @@ export const DESKTOP_MENU: readonly MenuSection[] = [
   {
     label: 'File',
     items: [
-      // the project's own block, then its file round trip, in the project menu's order (ProjectMenu.tsx), so the two
-      // surfaces read alike; the PLC program's commands are a block of their own, not mixed in with the project's
+      // One block per question: which project, where it is kept, its file round trip, what it holds beside its
+      // line, what it can take in. The PLC program's commands are the PLC menu's.
       { command: 'file.newProject' },
       { command: 'file.projects' },
-      { command: 'file.renameProject' },
+      { command: 'file.openProject' },
+      // main renders this one: it owns the list (apps/desktop/folderRegistry.cjs)
+      { shell: 'recent' },
+      { separator: true },
       { command: 'file.save' },
+      { command: 'file.saveProject' },
+      { command: 'file.renameProject' },
+      { command: 'file.showProjectFolder' },
+      { command: 'file.unlinkFolder' },
       { separator: true },
       { command: 'file.importProject' },
       { command: 'file.exportProject' },
       { command: 'file.copyRoom' },
+      { command: 'file.stopSharing' },
       { separator: true },
-      { command: 'file.openDemo' },
-      { separator: true },
-      { command: 'file.importPlc' },
-      { command: 'file.exportPlcSt' },
-      { command: 'file.exportPlcXml' },
-      { command: 'plc.loadModule' },
-      { command: 'plc.removeModule' },
-      { separator: true },
-      { command: 'file.openProject' },
-      // main renders this one: it owns the list (apps/desktop/folderRegistry.cjs)
-      { shell: 'recent' },
-      { command: 'file.saveProject' },
-      { command: 'file.showProjectFolder' },
+      { command: 'file.newTutorial' },
+      { command: 'sim.newTest' },
       { separator: true },
       { command: 'file.getParts' },
+      { command: 'file.openDemo' },
+      { separator: true },
+      { command: 'view.settings' },
       { separator: true },
       { shell: 'quit' },
     ],
@@ -1379,6 +1460,9 @@ export const DESKTOP_MENU: readonly MenuSection[] = [
       { separator: true },
       { command: 'edit.selectAll' },
       { command: 'edit.guardOpenings' },
+      { separator: true },
+      { command: 'edit.partEditor' },
+      { command: 'part.editBehavior' },
     ],
   },
   {
@@ -1389,37 +1473,74 @@ export const DESKTOP_MENU: readonly MenuSection[] = [
       { command: 'sim.step' },
       { command: 'sim.stop' },
       { command: 'sim.reloadProgram' },
-      { command: 'sim.externalPlc' },
       { separator: true },
       { command: 'sim.pilot' },
       { separator: true },
+      { command: 'sim.runTests' },
+      { command: 'sim.checkLayout' },
+      { separator: true },
       // Listed, not cycled: a menu that changes a setting without showing which one is current is a
       // menu you have to click and then go look at the toolbar to read. The rungs carry their own
-      // values instead. (No radio tick: the model is pushed once at startup and only {id: enabled}
-      // moves after, so a checked flag here would be stale the moment the speed changed.)
-      ...SIM_SPEEDS.map((v) => ({ command: speedCommandId(v) })),
+      // values, and the current one a radio mark (menuChecked).
+      { submenu: 'speed', items: SIM_SPEEDS.map((v) => ({ command: speedCommandId(v) })) },
     ],
   },
   {
+    // Where the program runs, the program's own files, then the I/O that ties it to the line
+    label: 'PLC',
+    items: [
+      { command: 'sim.externalPlc' },
+      { separator: true },
+      { command: 'file.importPlc' },
+      { command: 'file.exportPlcSt' },
+      { command: 'file.exportPlcXml' },
+      { separator: true },
+      { command: 'plc.loadModule' },
+      { command: 'plc.removeModule' },
+      { separator: true },
+      { command: 'sim.assignIo' },
+      { command: 'edit.assignController' },
+      { command: 'file.importIoList' },
+      { command: 'file.exportIoList' },
+    ],
+  },
+  {
+    // The camera, what the viewport draws, then the window. The panels are the Window menu's.
     label: 'View',
     items: [
       { command: 'view.commandPalette' },
-      { command: 'view.plc' },
-      { command: 'view.problems' },
-      { command: 'view.watch' },
-      { command: 'view.settings' },
-      { command: 'view.distractionFree' },
-      { command: 'view.resetLayout' },
       { separator: true },
-      { role: 'reload' },
-      { role: 'forceReload' },
-      { role: 'toggleDevTools' },
+      { command: 'view.resetCamera' },
+      { command: 'view.projection' },
+      {
+        submenu: 'cameraView',
+        items: [
+          { command: 'view.front' },
+          { command: 'view.rear' },
+          { command: 'view.right' },
+          { command: 'view.left' },
+          { command: 'view.top' },
+          { command: 'view.bottom' },
+        ],
+      },
+      { separator: true },
+      { command: 'view.grid' },
+      { command: 'view.flowArrows' },
+      { command: 'view.annotations' },
+      { command: 'view.stats' },
+      { separator: true },
+      { command: 'view.present' },
+      { command: 'view.distractionFree' },
+      { role: 'togglefullscreen' },
       { separator: true },
       { role: 'resetZoom' },
       { role: 'zoomIn' },
       { role: 'zoomOut' },
       { separator: true },
-      { role: 'togglefullscreen' },
+      // main leaves the two reloads out of an installed app (apps/desktop/main.cjs DEV_ROLES)
+      { role: 'reload' },
+      { role: 'forceReload' },
+      { role: 'toggleDevTools' },
     ],
   },
   {
@@ -1435,6 +1556,10 @@ export const DESKTOP_MENU: readonly MenuSection[] = [
       { separator: true },
       { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' },
       { separator: true },
+      // every dock panel
+      ...PANEL_COMMANDS.map(([id]) => ({ command: id })),
+      { command: 'view.resetLayout' },
+      { separator: true },
       { role: 'front' },
     ],
   },
@@ -1443,6 +1568,7 @@ export const DESKTOP_MENU: readonly MenuSection[] = [
     items: [
       { command: 'help.shortcuts' },
       { command: 'help.tutorial' },
+      { command: 'help.projectTutorials' },
       { command: 'help.agentConnections' },
       { separator: true },
       { shell: 'docs' },
@@ -1457,7 +1583,9 @@ export const DESKTOP_MENU: readonly MenuSection[] = [
 
 /** One menu item as main needs it: what to draw, what to send back, and who owns the chord. */
 export interface MenuModelItem {
-  type: 'command' | 'separator' | 'role' | 'shell'
+  type: 'command' | 'separator' | 'role' | 'shell' | 'submenu'
+  /** a submenu's own items */
+  items?: MenuModelItem[]
   id?: string
   label?: string
   role?: string
@@ -1465,6 +1593,9 @@ export interface MenuModelItem {
   /** false → main displays the accelerator but must NOT register it (the app's keydown owns that key) */
   register?: boolean
   enabled?: boolean
+  /** a toggle: how main draws its mark, and whether it is on now. Later changes ride {@link menuChecked}. */
+  check?: 'checkbox' | 'radio'
+  checked?: boolean
 }
 
 export interface MenuModelSection {
@@ -1482,35 +1613,43 @@ export function desktopMenuModel(): MenuModelSection[] {
   return DESKTOP_MENU.map((section) => ({
     label: groupLabel(section.label),
     ...(section.role ? { role: section.role } : {}),
-    ...(section.items
-      ? {
-          items: section.items.map((node): MenuModelItem => {
-            if ('separator' in node) return { type: 'separator' }
-            if ('role' in node) return { type: 'role', role: node.role, ...(node.label ? { label: node.label } : {}), ...(node.accelerator ? { accelerator: node.accelerator } : {}) }
-            if ('shell' in node) return { type: 'shell', id: node.shell }
-            const cmd = BY_ID.get(node.command)
-            if (!cmd) return { type: 'separator' } // commands.test.ts makes this unreachable
-            const accelerator = cmd.accelerator ?? (cmd.keys ? acceleratorFor(cmd.keys) : null)
-            return {
-              type: 'command',
-              id: cmd.id,
-              label: cmd.label,
-              ...(accelerator ? { accelerator, register: !!cmd.accelerator } : {}),
-              enabled: commandEnabled(cmd.id),
-            }
-          }),
-        }
-      : {}),
+    ...(section.items ? { items: section.items.map(menuModelItem) } : {}),
   }))
+}
+
+function menuModelItem(node: MenuNode): MenuModelItem {
+  if ('separator' in node) return { type: 'separator' }
+  if ('role' in node) return { type: 'role', role: node.role, ...(node.label ? { label: node.label } : {}), ...(node.accelerator ? { accelerator: node.accelerator } : {}) }
+  if ('shell' in node) return { type: 'shell', id: node.shell }
+  if ('submenu' in node) return { type: 'submenu', label: t(SUBMENU_LABELS[node.submenu]), items: node.items.map(menuModelItem) }
+  const cmd = BY_ID.get(node.command)
+  if (!cmd) return { type: 'separator' } // commands.test.ts makes this unreachable
+  const accelerator = cmd.accelerator ?? (cmd.keys ? acceleratorFor(cmd.keys) : null)
+  return {
+    type: 'command',
+    id: cmd.id,
+    label: cmd.label,
+    ...(accelerator ? { accelerator, register: !!cmd.accelerator } : {}),
+    enabled: commandEnabled(cmd.id),
+    ...(cmd.checked ? { check: cmd.radio ? ('radio' as const) : ('checkbox' as const), checked: commandChecked(cmd) } : {}),
+  }
+}
+
+const commandChecked = (cmd: Command): boolean => (live && cmd.checked ? cmd.checked(live) : false)
+
+/** {id: checked} for every toggle the desktop menu shows: the ticks and the radio marks main keeps current. */
+export function menuChecked(): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  for (const id of menuCommandIds()) {
+    const cmd = BY_ID.get(id)
+    if (cmd?.checked) out[cmd.id] = commandChecked(cmd)
+  }
+  return out
 }
 
 /** {id: enabled} for every command the desktop menu shows - the payload main flips its items with. */
 export function menuEnablement(): Record<string, boolean> {
   const out: Record<string, boolean> = {}
-  for (const section of DESKTOP_MENU) {
-    for (const node of section.items ?? []) {
-      if ('command' in node) out[node.command] = commandEnabled(node.command)
-    }
-  }
+  for (const id of menuCommandIds()) out[id] = commandEnabled(id)
   return out
 }

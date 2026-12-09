@@ -249,8 +249,13 @@ To try a package locally on Windows, build it in WSL (Ubuntu 24.04 with WSLg run
 `dist/` and `public/icons/` into WSL's own filesystem, run `npm ci` there, and run electron-builder. WSL's kernel
 has AppArmor off, so it cannot show the Ubuntu sandbox refusal. CI can.
 
-macOS has a `mac` block in `build` but is not built. macOS will not open an unsigned, un-notarized app, so it
-needs an Apple Developer ID certificate, notarization and a Mac to build on.
+macOS is built only locally, on a Mac: `npm run pack` makes `release/mac-<arch>/Open Industry Project.app`, and
+`node scripts/desktop-smoke.mjs "<app>/Contents/MacOS/Open Industry Project"` checks that it starts. The `mac` block
+signs it ad-hoc (`identity: "-"`). Writing the Electron fuses breaks the signature the linker gave the binaries, and
+an Apple Silicon Mac kills a binary whose signature does not verify before it opens a window, so a build with no
+signature at all does not start. An ad-hoc signature runs on the Mac that built it. Another Mac refuses a download
+that is not signed with an Apple Developer ID certificate and notarized, so a release needs both, and neither the
+release script nor the Desktop workflow builds macOS yet.
 
 ## Which pages may reach the main process
 

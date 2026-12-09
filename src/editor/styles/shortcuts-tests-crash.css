@@ -138,6 +138,24 @@
 
 /* scoped to the direct child so a failing test's passing checks stay green -
    a blanket `.test-run-row[data-ok='false'] .test-run-mark` would redden them all */
+/* remove a test from the project: at the end of its name's line, and the row is dimmed once it is gone */
+.test-run-remove {
+  margin-left: auto;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.test-run-remove:hover {
+  color: var(--text);
+}
+
+.test-run-row[data-removed] {
+  opacity: 0.45;
+}
+
 .test-run-row[data-ok='true'] > .test-run-name > .test-run-mark,
 .test-run-check[data-ok='true'] > .test-run-mark,
 [data-test-run-summary][data-state='pass'] {

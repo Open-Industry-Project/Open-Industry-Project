@@ -98,6 +98,16 @@
   font-size: 13px;
   line-height: 1.5;
 }
+.tut-items {
+  margin: 0 0 8px;
+  padding-left: 22px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.tut-items li {
+  margin-bottom: 4px;
+}
 
 /* a literal value the user types (e.g. a PLC tag), highlighted inline in a step body */
 .tut-kbd {
@@ -106,6 +116,27 @@
   background: var(--accent, #4ea1ff);
   color: #051322;
   font: 600 12px/1.5 ui-monospace, 'Cascadia Code', 'Consolas', monospace;
+}
+
+/* a clip in a picture's place: the browser's own controls, on a dark ground while it loads */
+.tut-video {
+  /* behind a clip while it loads: black in both themes, as a player is */
+  background: light-dark(#000, #000);
+}
+
+/* a phrase that names a placed part: pressing it marks the part in the viewport */
+.tut-ref {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent, #4ea1ff);
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.tut-ref:hover {
+  text-decoration-style: solid;
 }
 
 /* an ST code snippet shown in a step body (the interlock the user types) */
@@ -179,6 +210,20 @@
   box-shadow: 0 0 0 4px rgba(74, 143, 231, 0.22);
   animation: tut-place-pulse 1.4s ease-in-out infinite;
 }
+/* A marker on a placed part: wide enough to read as "this machine", with a light edge so it shows on any colour. */
+.tut-place-marker.tut-on-part .tut-place-ring {
+  width: 64px;
+  height: 64px;
+  border-width: 3px;
+  /* the light edge is drawn over the 3D scene, which is the same in both themes */
+  box-shadow:
+    0 0 0 1.5px light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.85)),
+    0 0 0 8px rgba(74, 143, 231, 0.28);
+}
+.tut-place-marker.tut-on-part.tut-on-node .tut-place-ring {
+  width: 40px;
+  height: 40px;
+}
 .tut-place-label {
   position: absolute;
   bottom: calc(100% + 10px);
@@ -228,3 +273,298 @@
   }
 }
 
+/* a picture on a step's card (a project's tutorial, docs/project-tutorials.md) */
+.tut-image {
+  display: block;
+  max-width: 100%;
+  max-height: 180px;
+  margin: 0 auto 8px;
+  border-radius: 6px;
+  border: 1px solid var(--panel-edge);
+  object-fit: contain;
+}
+
+/* the list of a project's tutorials: the offer when the project opens, and Help > Project Tutorials */
+.tut-chooser .tut-title {
+  margin: 0;
+}
+.tut-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tut-list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--panel-edge);
+  border-radius: 6px;
+}
+.tut-list-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.tut-list-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.tut-list-summary,
+.tut-list-note {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.tut-list-row .tut-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The Lesson panel (components/LessonPanel.tsx): a project's tutorial read in a dock. */
+.lesson-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px 10px;
+  box-sizing: border-box;
+}
+.lesson-note {
+  margin: 4px 0 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.5;
+}
+/* the title and the step arrows stay in sight however far the steps are scrolled */
+.lesson-head {
+  position: sticky;
+  top: -8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -8px -10px 6px;
+  padding: 8px 10px 6px;
+  background: var(--panel);
+}
+.lesson-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+/* previous step, the count, next step */
+.lesson-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.lesson-nav-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--panel-edge);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 18px;
+  cursor: pointer;
+}
+.lesson-nav-btn:hover:not(:disabled) {
+  background: var(--bg);
+}
+.lesson-nav-btn:disabled {
+  color: var(--text-dim);
+  opacity: 0.5;
+  cursor: default;
+}
+.lesson-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.lesson-step-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+button.lesson-step-row {
+  cursor: pointer;
+}
+button.lesson-step-row:hover:not(:disabled) {
+  background: var(--panel-edge);
+}
+button.lesson-step-row:disabled {
+  color: var(--text-dim);
+  cursor: default;
+}
+.lesson-mark {
+  flex: none;
+  width: 18px;
+  color: var(--text-dim);
+  font-size: 12px;
+  text-align: center;
+}
+.lesson-step.done .lesson-mark {
+  color: var(--accent);
+  font-weight: 600;
+}
+.lesson-step.current {
+  margin: 4px 0;
+  padding: 4px 4px 8px;
+  /* scrolled into view below the header that stays */
+  scroll-margin-top: 40px;
+}
+/* beside a tutorial in the list: remove it from the project */
+.tut-list-row .lesson-remove {
+  display: inline-flex;
+  padding: 6px;
+}
+/* under the list of the project's tutorials: where another one starts */
+.lesson-new {
+  margin-top: 10px;
+}
+/* the step just passed: its tick is drawn large for a moment */
+.lesson-step.just-done .lesson-mark {
+  animation: lesson-tick 1.2s ease-out;
+}
+.lesson-step.just-done .lesson-step-row {
+  animation: lesson-passed 1.5s ease-out;
+}
+@keyframes lesson-tick {
+  0% {
+    transform: scale(0.4);
+  }
+  30% {
+    transform: scale(1.9);
+    color: #3fb950;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes lesson-passed {
+  0% {
+    background: rgba(63, 185, 80, 0.22);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lesson-step.just-done .lesson-mark,
+  .lesson-step.just-done .lesson-step-row,
+  .tut-passed-tick {
+    animation: none;
+  }
+}
+/* the floating card's word that the step before was passed */
+.tut-passed {
+  margin-left: 10px;
+  color: #3fb950;
+  white-space: nowrap;
+}
+.tut-passed-tick {
+  display: inline-block;
+  margin-right: 4px;
+  animation: lesson-tick 1.2s ease-out;
+}
+/* no outline here: the only ring on screen is the one that points at what to press */
+.lesson-step.current .lesson-mark {
+  color: var(--accent);
+  font-weight: 600;
+}
+.lesson-step.current .lesson-step-row {
+  padding: 0;
+}
+.lesson-step.current .tut-title {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.lesson-body {
+  padding: 0 4px 0 26px;
+}
+.lesson-waiting {
+  margin: 0 0 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+/* the step's buttons stay in sight however long its text is and however short the panel */
+.lesson-foot {
+  position: sticky;
+  bottom: -10px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 -4px 0 -26px;
+  padding: 6px 4px 6px 26px;
+  background: var(--panel);
+}
+/* a question's choices are what the person presses, so Back does not sit over them */
+.lesson-foot.in-flow {
+  position: static;
+}
+.lesson-foot:empty {
+  display: none;
+}
+.lesson-end {
+  display: flex;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+/* a step's question (TutorialStepText.tsx TutorialQuestion): the choices as a column of buttons */
+.tut-question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.tut-choice {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.tut-choice:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.tut-choice.right {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+.tut-choice.wrong {
+  border-color: var(--danger);
+}
+.tut-answer {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.tut-answer.wrong {
+  color: var(--danger);
+}
+.lesson-end {
+  gap: 8px;
+}

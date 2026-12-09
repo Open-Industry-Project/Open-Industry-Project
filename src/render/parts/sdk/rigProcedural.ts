@@ -5,7 +5,7 @@
 import { Color, DoubleSide, Group, Mesh, MeshStandardMaterial, Quaternion, RepeatWrapping, Vector3 } from 'three'
 import type { InstancedMesh, Material, Texture } from 'three'
 import { getPackage } from '../../../core/parts/partRegistry'
-import { evalPartGeometry, geometryAnimates, partDeclaredLamps, partHasGeometry, resolvePartParams } from '../../../core/geometry/geometryEval'
+import { evalPartGeometry, geometryAnimates, geometryDrawsBelt, partDeclaredLamps, partHasGeometry, resolvePartParams } from '../../../core/geometry/geometryEval'
 import type { GeometryContext, MeshDescription, MeshPart, ParamValue } from '../../../core/parts/partApi'
 import type { PartAsset, PartMaterial, PartPackage, RigLink } from '../../../core/parts/partPackage'
 import { arrayInstanceDeltas } from '../../../core/rig/rigPose'
@@ -17,7 +17,7 @@ import { FN_NEUTRAL, descEqual } from './shared'
 import { buildMaterial } from './materials'
 import { realizeInstancedTemplate, writeInstanceMatricesHeld } from '../instancedTemplate'
 import { acquireBeltBankMaterial, beltClockEpoch, releaseBeltBankMaterial, rebaseBeltScroll, rebaseBeltScrollForWrap, writeFabricBankAttributes, writeFabricBankScrolls } from '../beltFabricBank'
-import { BELT_TEX_PERIOD } from '../common'
+import { BELT_TEX_PERIOD, type BeltUvTransform } from '../common'
 import { bumpRepaintEpoch, bumpStructureVersion } from '../structureRev'
 import { retireGeometry, retireInstancedMesh, retireTexture } from '../../gpuRetire'
 import { markLazyColliderBVH } from '../../bvh'
@@ -89,7 +89,7 @@ export function createProcGeometry(deps: ProcGeometryDeps): ProcGeometry {
   const copyBelts: { link: string; mesh: InstancedMesh; base: Float64Array; rate: Float64Array; epoch: number }[] = []
   let copySpeeds: Record<string, number[]> = {}
   const conveyingCopies = [...posableLinks.values()].some((l) => l.conveys === true)
-  const procMayAnimate = (partHasGeometry(pkg.behavior) && geometryAnimates(pkg.behavior, paramSpecs)) || conveyingCopies
+  const procMayAnimate = (partHasGeometry(pkg.behavior) && (geometryAnimates(pkg.behavior, paramSpecs) || geometryDrawsBelt(pkg.behavior, paramSpecs))) || conveyingCopies
   let liveValues: Record<string, number | boolean> | null = null
   let procResolved: Record<string, ParamValue> = {}
   // a scroll/spin channel names the param that turns it; left out, it is the conveyor's declared speed param
@@ -105,6 +105,9 @@ export function createProcGeometry(deps: ProcGeometryDeps): ProcGeometry {
     return typeof p === 'number' ? p : 0
   }
   const procScrolls: { tex: Texture; src: Texture; srcVersion: number; tilesPerMeter: number; speed: string }[] = []
+  // the uv transform of each belt-finish material this part made: its fabric moves at the conveyor's speed, as a
+  // built-in belt's does, so a model's still belt can be covered with one that runs
+  const procBelts: BeltUvTransform[] = []
   const procSpins: { mesh: Mesh; axis: Vector3; center: Vector3; radius: number; speed: string; angle: number }[] = []
   const procBankSpins: BankSpin[] = [] // MeshPart.spin on an instanced bank: its material turns (bankSpin.ts)
   const procTick = procMayAnimate
@@ -143,6 +146,14 @@ export function createProcGeometry(deps: ProcGeometryDeps): ProcGeometry {
           if (v === 0) continue
           sc.tex.offset.x = (sc.tex.offset.x - v * sc.tilesPerMeter * dt) % 1 // the pattern moves toward +U
           scrolled = true
+        }
+        if (running && procBelts.length > 0) {
+          const v = channelSpeed(channelKey(undefined))
+          if (v !== 0) {
+            // the offset walks backwards so the weave moves toward +U (functionMesh.ts does the same for a built-in belt)
+            for (const uv of procBelts) uv.offset.x = (uv.offset.x - (v * dt) / BELT_TEX_PERIOD) % 1
+            scrolled = true
+          }
         }
         // the scroll uses the shared tick uniform group on WebGPU (scrollNodeMaterial.ts): a direct upload, no mark
         if (scrolled) markTickUniformsAdvanced()
@@ -193,7 +204,11 @@ export function createProcGeometry(deps: ProcGeometryDeps): ProcGeometry {
       case 'bolt': return boltMaterial()
       case 'gapfill': return gapFillMaterial()
       case 'roller': return rollerMaterial()
-      case 'belt': return createBeltSurface().material
+      case 'belt': {
+        const surface = createBeltSurface()
+        procBelts.push(surface.uv)
+        return surface.material
+      }
       case 'deck': return deckTriplanarMaterial('deck')
       case 'tread': return deckTriplanarMaterial('tread')
       default: return FN_NEUTRAL()

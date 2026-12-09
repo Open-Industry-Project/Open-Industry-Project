@@ -65,7 +65,7 @@ const PAYLOAD = [
   '',
 ].join('\n')
 const PKG = {
-  format: 3,
+  format: 6,
   id: 'peer.pwn',
   name: 'Innocent Crate',
   params: { size: { type: 'number', default: 0.5 } },

@@ -58,6 +58,11 @@ const PROJECT_ROWS: readonly (string | null)[] = [
   'file.importProject',
   'file.exportProject',
   null,
+  // what a project holds beside its line: the browser has no Simulation menu, so its tests are listed here too
+  'file.newTutorial',
+  'sim.newTest',
+  'sim.runTests',
+  null,
   'file.openDemo',
 ]
 

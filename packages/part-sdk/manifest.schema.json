@@ -357,6 +357,10 @@
             "range"
           ]
         },
+        "camera": {
+          "description": "A camera looking from this link's origin along its local +Z (the beam convention), with local +Y up in the\npicture. The host renders the scene from there, with the editor's overlays left out, and hands the frames to a\nprogram outside the app through the live link (docs/live-link.md, \"Cameras\"): a vision system in the loop. The\npicture is `width` x `height` pixels with a vertical field of view of `fovDeg`, taken at most `fps` times a\nsecond, seeing from `near` to `far` metres. Each `*Param` names a `number` param that sets the value instead,\nso the Inspector reaches it; the declared value is the fallback when the param is not a usable number. Nothing\nis rendered while no client asks for frames. Render-only: the sim has no camera.",
+          "$ref": "#/$defs/RigCamera"
+        },
         "zone": {
           "description": "A box detection and removal zone (`size` = [w, h, d]) centred on this link's origin. The host\ncounts cargo inside it each tick (`ctx.zone(linkName)`) and removes that cargo when the behavior calls\n`ctx.despawn(linkName)`: an exit or sink that reports throughput and clears cargo from the line. `sizeParams`\n(same shape as a box's) makes the trigger volume resize with a param, so a despawner's\nlength, height and width sliders grow the detection box the way the built-in despawner's do.",
           "type": "object",
@@ -1115,6 +1119,53 @@
       "additionalProperties": false,
       "required": [
         "emissive"
+      ]
+    },
+    "RigCamera": {
+      "description": "A rig link's camera ({@link RigLink.camera}). Lengths are metres, the field of view is degrees.",
+      "type": "object",
+      "properties": {
+        "fovDeg": {
+          "description": "vertical field of view, degrees (1 to 170)",
+          "type": "number"
+        },
+        "width": {
+          "description": "picture width and height in pixels (16 to 4096)",
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "fps": {
+          "description": "the most pictures a second a client is sent (0.1 to 60)",
+          "type": "number"
+        },
+        "near": {
+          "description": "what it sees, from `near` to `far` metres (defaults 0.05 and 50)",
+          "type": "number"
+        },
+        "far": {
+          "type": "number"
+        },
+        "fovParam": {
+          "type": "string"
+        },
+        "widthParam": {
+          "type": "string"
+        },
+        "heightParam": {
+          "type": "string"
+        },
+        "fpsParam": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "fovDeg",
+        "width",
+        "height",
+        "fps"
       ]
     },
     "RigGrip": {

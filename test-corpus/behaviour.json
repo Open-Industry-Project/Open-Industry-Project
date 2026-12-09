@@ -34,6 +34,7 @@
   "oip.box-spawner/19317-21m7wzo2mui.json": "b42afd1779913e80",
   "oip.box-spawner/19688-27ut3lj5858.json": "b42afd1779913e80",
   "oip.box-spawner/20911-28a4aq9mgf9.json": "b42afd1779913e80",
+  "oip.box-spawner/21167-3r2q24nuje.json": "b42afd1779913e80",
   "oip.box/2813-q26lyw6407.json": "9711d80f96d0511c",
   "oip.box/2815-2i2hinyb9t.json": "9711d80f96d0511c",
   "oip.chain-transfer/22122-24m1hs9uzwy.json": "e5e9de74f839544f",
@@ -226,5 +227,7 @@
   "oip.turntable-conveyor/67499-1kmaclveou4.json": "97670415ea476aa0",
   "oip.unit-load/5564-ierzzzctah.json": "621403b850d07797",
   "oip.unit-load/5571-1u8x9frwxb.json": "621403b850d07797",
-  "oip.unit-load/5572-hoo3p912t9.json": "621403b850d07797"
+  "oip.unit-load/5572-hoo3p912t9.json": "621403b850d07797",
+  "oip.vision-camera/5594-re1l4asdrh.json": "f1ce0ddfbb87e9e0",
+  "oip.vision-camera/5756-c21gg3y5ek.json": "f1ce0ddfbb87e9e0"
 }
