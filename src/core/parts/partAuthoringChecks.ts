@@ -445,3 +445,40 @@ export function unknownSensingNames(source: string, geometry: PartPackageGeometr
   }
   return out
 }
+
+/** A tag call whose kind is not the kind its tag param declares, where the script makes it. */
+export interface TagKindMismatch {
+  /** the ctx member called, e.g. `readNumber` */
+  call: string
+  param: string
+  stType: string
+  /** 1-based */
+  line: number
+  /** 1-based */
+  column: number
+}
+
+const TEXT_TAG_CALLS = ['readText', 'writeText']
+const VALUE_TAG_CALLS = ['readTag', 'readNumber', 'writeTag', 'writeNumber', 'rising', 'falling']
+
+/**
+ * Every `ctx.readText(ctx.params.<tag>)` or `ctx.writeText(...)` on a tag param that is not a `STRING`, and every bit
+ * or number call (`readTag`, `readNumber`, `writeTag`, `writeNumber`, `rising`, `falling`) on one that is. Neither
+ * throws: a text read of a number gives `''`, a number read of a text gives 0, and a write of the wrong kind reaches a
+ * variable of the other kind. Lexical, like {@link undeclaredParamReads}: only a call on `ctx` whose first argument is
+ * `ctx.params.<name>` written out is seen.
+ */
+export function tagKindMismatches(source: string, params: ParamSchema): TagKindMismatch[] {
+  const code = blankNonCode(source)
+  const out: TagKindMismatch[] = []
+  const calls = new RegExp(String.raw`\bctx\s*\.\s*(${[...TEXT_TAG_CALLS, ...VALUE_TAG_CALLS].join('|')})\s*\(\s*ctx\s*\.\s*params\s*\.\s*([A-Za-z_$][\w$]*)\s*[,)]`, 'g')
+  for (const m of code.matchAll(calls)) {
+    const call = m[1]!
+    const spec = Object.prototype.hasOwnProperty.call(params, m[2]!) ? params[m[2]!] : undefined
+    if (!spec || spec.type !== 'tag' || spec.stType === undefined) continue
+    if (TEXT_TAG_CALLS.includes(call) === (spec.stType === 'STRING')) continue
+    const before = source.slice(0, m.index)
+    out.push({ call, param: m[2]!, stType: spec.stType, line: before.split('\n').length, column: m.index - before.lastIndexOf('\n') })
+  }
+  return out
+}

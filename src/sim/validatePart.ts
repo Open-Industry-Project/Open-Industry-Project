@@ -16,7 +16,7 @@ import { posableArraysJson } from '../core/rig/rigPose'
 import { checkDeterminism } from '../core/determinism'
 import type { ParamSchema } from '../core/parts/partApi'
 import type { PartPackage } from '../core/parts/partPackage'
-import { checkGeometryRefs, checkParamSpecs, undeclaredParamReads, unknownSensingNames } from '../core/parts/partAuthoringChecks'
+import { checkGeometryRefs, checkParamSpecs, tagKindMismatches, undeclaredParamReads, unknownSensingNames } from '../core/parts/partAuthoringChecks'
 import { evalPartGeometry, geometryLampNames, resolvePartParams } from '../core/geometry/geometryEval'
 import { PACKAGE_FORMAT, rigLampNames, rigJointsJson } from '../core/parts/partPackage'
 import { ROBOT_PARAMS } from '../core/robot/robotController'
@@ -230,6 +230,16 @@ export function validatePart(manifest: PackageManifest, behaviorSource: string):
     diagnostics.push({
       kind: 'package',
       message: `ctx.params.${r.name} is not a param of this part, so it reads undefined${r.near ? ` (did you mean "${r.near}"?)` : declared.length > 0 ? ` (its params: ${declared.join(', ')})` : ' (it declares none)'}`,
+      line: r.line,
+      column: r.column,
+    })
+  }
+  // A text call on a tag param that carries a bit or a number, or the other way round, reads nothing and throws nothing.
+  for (const r of tagKindMismatches(behaviorSource, params)) {
+    const text = r.stType === 'STRING'
+    diagnostics.push({
+      kind: 'package',
+      message: `ctx.${r.call}(ctx.params.${r.param}): the param declares stType '${r.stType}', which ${text ? 'carries text: use ctx.readText / ctx.writeText' : "carries no text: declare stType: 'STRING', or use the bit and number calls"}`,
       line: r.line,
       column: r.column,
     })

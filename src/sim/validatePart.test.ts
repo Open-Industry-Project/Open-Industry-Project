@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PackageManifest } from './buildPackage'
 import { validatePart } from './validatePart'
-import { undeclaredParamReads, unknownSensingNames } from '../core/parts/partAuthoringChecks'
+import { tagKindMismatches, undeclaredParamReads, unknownSensingNames } from '../core/parts/partAuthoringChecks'
 import { partFingerprint, storedPackageHash } from '../core/parts/partOrigin'
 import { manifestOfPackage } from '../core/parts/partPackage'
 import { newerSdkLevel, PART_SDK_LEVEL } from '../core/parts/partSdk'
@@ -75,6 +75,21 @@ describe('a beam or zone the script names but the rig lacks', () => {
     expect(unknownSensingNames("ctx.despawn('lens')", eye.geometry).map((r) => r.known)).toEqual([['mouth']])
     expect(unknownSensingNames("ctx.sense('e' + i)\n// ctx.sense('gone')\nctx.zoneAge('mouth', {})\nctx.sense(`e${i}`)", eye.geometry)).toEqual([])
     expect(unknownSensingNames("ctx.sense('gone')", { kind: 'function' } as unknown as PackageManifest['geometry'])).toEqual([])
+  })
+
+  it('finds a text call on a tag param that is not text, and a bit or number call on one that is', () => {
+    const params = {
+      labelTag: { type: 'tag', dir: 'out', stType: 'STRING', default: '' },
+      codeTag: { type: 'tag', dir: 'out', stType: 'DINT', default: '' },
+    } as const
+    const source = [
+      'ctx.writeText(ctx.params.labelTag, text)',
+      'ctx.writeNumber(ctx.params.codeTag, 3)',
+      'ctx.writeText(ctx.params.codeTag, text)',
+      'const n = ctx.readNumber(ctx.params.labelTag)',
+      '// ctx.readTag(ctx.params.labelTag)',
+    ].join('\n')
+    expect(tagKindMismatches(source, params).map((r) => [r.call, r.param, r.line])).toEqual([['writeText', 'codeTag', 3], ['readNumber', 'labelTag', 4]])
   })
 })
 
