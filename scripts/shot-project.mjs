@@ -9,7 +9,7 @@
 //
 // --at adds a set at each sim time: the project is played in the editor, held, and stepped to that time with the
 // program scanning, so a picture shows the cargo and the machines where a test at that time finds them
-// (`iso-t12.5.png`). --test presses that test's `inputs` on the way, which is how a line that waits for Start is
+// (`iso-t12.5.png`). --test holds that test's `inputs` on the way, which is how a line that waits for Start is
 // seen running. Times run in order in one run; a time past the test's duration is still stepped to.
 //
 // How, all existing machinery:
@@ -299,8 +299,15 @@ try {
       for (; next < inputs.length && inputs[next].at <= t; next++) {
         const input = inputs[next]
         await stepTo(input.at)
-        // a tag is written by its watch key: a program instance's variable answers to its bare name through the aliases
-        const refused = await page.evaluate(([tag, value]) => { const c = window.__oip.controller; return c.writePlcValue(c.plcAliases.get(tag) ?? tag, String(value)) }, [input.tag, input.value])
+        // An input stands until a later one for the same tag, as in test-project, so it is held and not written once:
+        // a part wired to the tag (a push button at rest) would write over a single write on its next step.
+        // a tag is held by its watch key: a program instance's variable answers to its bare name through the aliases
+        const refused = await page.evaluate(([tag, value]) => {
+          const c = window.__oip.controller
+          const key = c.plcAliases.get(tag) ?? tag
+          // a value a force cannot hold (text) is still written once
+          return c.forcePlcValue(key, String(value)) && c.writePlcValue(key, String(value))
+        }, [input.tag, input.value])
         if (refused) notes.push(`input ${input.tag}=${input.value} at ${input.at}s was not written: ${refused}`)
       }
       const reached = await stepTo(t)
@@ -308,7 +315,10 @@ try {
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
       await shoot(box, `-t${t}`)
     }
-    await page.evaluate(() => window.__oip.controller.stop())
+    await page.evaluate(() => {
+      window.__oip.controller.releasePlcForces()
+      window.__oip.controller.stop()
+    })
   }
 } catch (e) {
   failed = true

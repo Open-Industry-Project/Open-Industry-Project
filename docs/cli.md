@@ -30,10 +30,13 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
 - **`npm run shot-project -- <project-folder> [--at t,...] [--test <file-or-name>] [--parts id,...] [--focus x,y,z,r] [--views iso,top,front,side]`** -
   PNG views of a project's scene through the real renderer, framed on its parts (a building is left out of the
   frame). `--at` adds a set at each sim time: the project is played, held and stepped to that time, so the cargo and
-  the machines are where a test at that time finds them. `--test` presses that test's `inputs` on the way, for a
-  line that waits for Start. `--parts` frames only those parts and `--focus` a sphere round a world point. Writes
+  the machines are where a test at that time finds them. `--test` applies that test's `inputs` on the way, for a
+  line that waits for Start. Each input stands until the test's next one for that tag, as in `test-project`, so a
+  part wired to the same tag (a push button at rest) does not write over it. `--parts` frames only those parts and `--focus` a sphere round a world point. Writes
   into `<project-folder>/shots/` unless `--out` names a folder. Exit 1 = render or run problem, 3 = the project
   does not load.
+  Both shot commands start the editor's dev server, and Vite runs one per checkout. While `npm run dev` is up, point
+  them at it: `OIP_SHARED_PORT=5173 npm run shot-part -- ...`.
 - **`npm run build-part-sdk`** - regenerates `packages/part-sdk` from src/core, refusing output that doesn't compile;
   `-- --check` is the CI gate. It also fails when the SDK's surface changed without a raise of `PART_SDK_LEVEL`
   (src/core/parts/partSdk.ts; the levels are recorded in `packages/part-sdk/levels.json`, docs/part-sources.md).
