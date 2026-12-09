@@ -199,6 +199,23 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
     expect(ys(world, false)).toHaveLength(1)
   })
 
+  it('that starts full with its grip zone off the node makes its stock in the zones, where its grips take it', () => {
+    clearPackages()
+    // the node stands at the underside of the stack, 0.3 m to the side of it, and the zone centre is each position
+    const off = { ...machine, id: 'acme.off', geometry: { ...machine.geometry, links: (machine.geometry as { links: { name: string }[] }).links.map((l) => (l.name === 'mag' ? { ...l, offset: [-0.3, 0, 0], grip: { zone: { size: [0.18, 0.09, 0.12], offset: [0.3, P / 2, 0] } }, array: { copies: 3, step: [0, P, 0], posable: true }, magazine: { part: 'oip.box', out: 'down', travel: P + 0.01, startsFull: true } } : l)) } } as PackageManifest
+    const box = loadExample('box')
+    const packages = [buildPackage(off, "definePart({ joints: ['lift'], step() {} })"), buildPackage(box.manifest, box.behavior)]
+    for (const pkg of packages) registerPackage(pkg)
+    const parts: PartInstance[] = [{ id: 'm', type: 'part', packageId: 'acme.off', position: [0.4, MACHINE_Y, -0.2], rotationY: 0, params: {} }]
+    const res = validateScene({ version: SCENE_VERSION, packages, parts })
+    if (!res.ok) throw new Error(res.errors.join('; '))
+    world = new SimWorld(Jolt, res.scene)
+    runFor(world, 1.5)
+    const held = ys(world, true)
+    expect(held).toHaveLength(3)
+    for (let i = 0; i < 3; i++) expect(held[i]! - MACHINE_Y).toBeCloseTo(P * (i + 0.5), 2)
+  })
+
   it('that starts full takes its starting amount from the placed copy: Empty and Fill set a number, and place no parts', () => {
     clearPackages()
     const full = { ...machine, id: 'acme.full', geometry: { ...machine.geometry, links: (machine.geometry as { links: { name: string }[] }).links.map((l) => (l.name === 'mag' ? { ...l, array: { copies: 3, step: [0, P, 0], posable: true }, magazine: { part: 'oip.box', out: 'down', travel: P + 0.01, startsFull: true } } : l)) } } as PackageManifest

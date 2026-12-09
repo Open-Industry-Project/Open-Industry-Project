@@ -887,8 +887,6 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
   }
 }
 
-/** The joint/gripper names a part declared (definePart({ joints, grippers })) - for buildPackage to
- *  cross-check them against the rig geometry, making the typed-bag's "typo = error" promise true at build. */
 /** Ask the magazine link `link` of an instance for one item, as its behavior's `ctx.dispense(link)` would. */
 export function requestDispense(handle: number, link: string): boolean {
   let asked = false
@@ -900,6 +898,8 @@ export function requestDispense(handle: number, link: string): boolean {
   return asked
 }
 
+/** The joint/gripper names a part declared (definePart({ joints, grippers })) - for buildPackage to
+ *  cross-check them against the rig geometry, making the typed-bag's "typo = error" promise true at build. */
 export function declarations(handle: number): { joints: string[]; grippers: string[]; lamps: string[]; servos: string[]; interactive: boolean; hasStep: boolean; hasBoth?: boolean; hasInit: boolean; useParam?: string; snap?: SnapSpec; unit?: UnitLoadDecl; robot?: RobotDecl } {
   const inst = instances.get(handle)
   if (!inst) {

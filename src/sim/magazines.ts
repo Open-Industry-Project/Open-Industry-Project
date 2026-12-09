@@ -112,6 +112,8 @@ export class Magazine {
   readonly product: string
   private readonly decl: RigMagazine
   private readonly places: V3[]
+  /** from a position to where an item stands in it: the centre of the grip zone, in the parent's frame */
+  private readonly itemAt: V3
   /** the link's rest rotation: every copy keeps it */
   private readonly quat: Quat
   private readonly outletAt: V3
@@ -157,6 +159,7 @@ export class Magazine {
     const quat: Quat = spec.quat ?? [0, 0, 0, 1]
     this.quat = quat
     const base = resolvedOffset(spec.offset ?? [0, 0, 0], spec.offsetParams, params)
+    this.itemAt = spec.gripOffset ? qApply(quat, spec.gripOffset) : [0, 0, 0]
     const deltas = arrayInstanceDeltas(spec.array, params, undefined, spec.showParam)
     this.places = deltas.map((d): V3 => {
       const t = qApply(quat, d)
@@ -264,7 +267,8 @@ export class Magazine {
         // as many as the host takes this tick, each where its position stands now, where its copy is closed on it.
         // One the host does not take stays in the list for the next tick
         while (this.toMake.length > 0) {
-          const where = this.toPart(places[this.toMake[0]!]!, io)
+          const p = places[this.toMake[0]!]!
+          const where = this.toPart([p[0] + this.itemAt[0], p[1] + this.itemAt[1], p[2] + this.itemAt[2]], io)
           if (!io.make(this.product, this.productParams, where.position, where.yaw)) break
           this.toMake.shift()
         }

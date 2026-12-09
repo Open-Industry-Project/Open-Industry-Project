@@ -1265,6 +1265,9 @@ export interface PosableArraySpec {
   offsetParams?: SizeParamRef[]
   /** a magazine link: its rest rotation, which its copies keep */
   quat?: Quat
+  /** a magazine link: the centre of its grip zone in the link's frame, when not the link's origin. An item
+   *  stands there in a copy, so a starting item is made there */
+  gripOffset?: Vec3Tuple
   /** a magazine link under another link: the links above it, root first, and the joints that move them (with the
    *  joint each follower follows). The magazine poses them with the placed copy's params and the joints as they
    *  stand, to make its starting items where its positions are. A rig that inclines carries its incline too */
@@ -1279,7 +1282,7 @@ export function posableArraysJson(geometry: { kind: string; links?: readonly Rig
   const allJoints = (geometry as { joints?: readonly RigJoint[] }).joints ?? []
   const { inclineParam, maxInclineDeg } = geometry as { inclineParam?: string; maxInclineDeg?: number }
   const incline = inclineParam !== undefined ? { inclineParam, ...(maxInclineDeg !== undefined ? { maxInclineDeg } : {}) } : {}
-  const restOf = (l: RigLink): Pick<PosableArraySpec, 'quat' | 'chain'> => {
+  const restOf = (l: RigLink): Pick<PosableArraySpec, 'quat' | 'gripOffset' | 'chain'> => {
     const links: RigLink[] = []
     for (let up = l.parent !== undefined ? byName.get(l.parent) : undefined, guard = 0; up && guard < 64; up = up.parent !== undefined ? byName.get(up.parent) : undefined, guard++) {
       // what poses the link, without what it holds or stores
@@ -1297,7 +1300,9 @@ export function posableArraysJson(geometry: { kind: string; links?: readonly Rig
       if (leader && !joints.includes(leader)) joints.push(leader)
     }
     const own = restQuatOf(l)
-    return { ...(own !== IDENTITY_QUAT ? { quat: own } : {}), ...(links.length > 0 ? { chain: { links, joints, ...incline } } : {}) }
+    const o = l.grip?.zone?.offset
+    const gripOffset = o && (o[0] !== 0 || o[1] !== 0 || o[2] !== 0) ? { gripOffset: [o[0], o[1], o[2]] as Vec3Tuple } : {}
+    return { ...(own !== IDENTITY_QUAT ? { quat: own } : {}), ...gripOffset, ...(links.length > 0 ? { chain: { links, joints, ...incline } } : {}) }
   }
   const specs: PosableArraySpec[] = geometry.links
     .filter((l) => l.array?.posable === true)

@@ -1,7 +1,8 @@
 // The magazine's own rules, stepped against a host that only keeps which positions have an item (magazines.ts).
 // magazineNode.test.ts runs the same class in a world with real cargo.
 import { describe, expect, it } from 'vitest'
-import type { RigMagazine } from '../core/parts/partPackage'
+import type { RigLink, RigMagazine } from '../core/parts/partPackage'
+import { posableArraysJson } from '../core/rig/rigPose'
 import type { PosableArraySpec, RigParams, SubPose } from '../core/rig/rigPose'
 import { Magazine, type MagazineIo } from './magazines'
 
@@ -158,6 +159,22 @@ describe('a magazine', () => {
     const straight = host([])
     run(magazine({ startsFull: true }), straight.io, 1)
     expect(straight.made.map((m) => m.yaw)).toEqual([0, 0, 0])
+  })
+
+  it('whose grip zone is off the node makes its starting items at the zone centre, where Fill and the preview put them', () => {
+    const h = host([])
+    run(magazine({ startsFull: true }, { gripOffset: [0.3, 0, 0] }), h.io, 1)
+    expect(h.made.map((m) => m.position.map((v) => Math.round(v * 1000) / 1000))).toEqual([[0.3, 0, 0], [0.3, P, 0], [0.3, 2 * P, 0]])
+    // the offset is in the node's frame: a node turned a quarter turn about the vertical carries it round
+    const r = Math.SQRT1_2
+    const turned = host([])
+    run(magazine({ startsFull: true }, { gripOffset: [0.3, 0, 0], quat: [0, r, 0, r] }), turned.io, 1)
+    expect(turned.made[0]!.position[0]).toBeCloseTo(0, 6)
+    expect(turned.made[0]!.position[2]).toBeCloseTo(-0.3, 6)
+    // and the rig hands it to the magazine
+    const link = { name: 'mag', shape: { kind: 'frame' }, offset: [0, 0, 0], grip: { zone: { size: [0.1, 0.1, 0.1], offset: [0.3, 0, 0] } }, array: { copies: 3, step: [0, P, 0], posable: true }, magazine: { part: 'oip.box', travel: 0.2 } }
+    const specs = JSON.parse(posableArraysJson({ kind: 'rig', links: [link] as unknown as RigLink[] })!) as PosableArraySpec[]
+    expect(specs[0]!.gripOffset).toEqual([0.3, 0, 0])
   })
 
   it('built again while the first was still starting makes what is missing, and built again later makes nothing', () => {
