@@ -178,8 +178,9 @@ export function heldProduct(part: SdkPart, pkg: PartPackage, holds: HoldsDecl): 
     }
   }
   for (const [itemParam, mine] of Object.entries(holds.params ?? {})) {
-    const v = own[mine] ?? pkg.params[mine]?.default
-    if (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') params = { ...params, [itemParam]: v }
+    // any value, a list too: a holder may hand its items a list param
+    const v = part.params[mine] ?? pkg.params[mine]?.default
+    if (v !== undefined) params = { ...params, [itemParam]: v }
   }
   return { id, params }
 }

@@ -132,6 +132,17 @@ describe('holds (stored stock is authored cargo at the gripper positions)', () =
     for (const it of items) expect(it.params.load).toBe(2)
   })
 
+  it('Fill hands on a list param too', () => {
+    clearPackages()
+    const base = holder({ part: TOTE, positions: ['s0', 's1', 's2'], limitParam: 'capacity', params: { rows: 'rows' } })
+    registerPackage({ ...base, params: { ...base.params, rows: { type: 'numberList', default: [[0.1], [0.2]] } } })
+    registerPackage(tote)
+    const part = { ...placed(0, 1), params: { capacity: 1, rows: [[0.3], [0.4]] } }
+    const items = fillHolds(sceneWith(part), 'h1')!.parts.filter((p) => p.parent === 'h1') as SdkPart[]
+    expect(items).toHaveLength(1)
+    expect(items[0]!.params.rows).toEqual([[0.3], [0.4]])
+  })
+
   describe('a holder that stores the product a param picks (holds.partParam), sized to it (holds.fit)', () => {
     const BIN = 'acme.bin'
     const bin: PartPackage = {
