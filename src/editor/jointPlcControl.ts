@@ -405,8 +405,9 @@ export function jointPlcBehavior(rawPartName: string, config: JointPlcConfig, jo
     `// control, a joint's limits, a grip area or a magazine there writes this script again. Once you edit it here,`,
     `// the Part Editor leaves it alone, and asks before a PLC control replaces it.`,
     `${CONFIG_PREFIX}${JSON.stringify(live)}`,
-    // a line break in the kept script is escaped by the JSON, so it stays one line
-    ...(previous ? [`${PREVIOUS_PREFIX}${JSON.stringify(previous)}`] : []),
+    // a line break in the kept script is escaped by the JSON, so it stays one line. U+2028 and U+2029 end a line
+    // in a script too, and JSON leaves them as they are
+    ...(previous ? [`${PREVIOUS_PREFIX}${JSON.stringify(previous).replace(/[\u2028\u2029]/g, (c) => (c === '\u2028' ? '\\u2028' : '\\u2029'))}`] : []),
     ``,
     ...helpers,
     `definePart({`,

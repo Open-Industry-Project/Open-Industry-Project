@@ -3,7 +3,7 @@ import type { RigJoint, RigLink } from '../core/parts/partPackage'
 import type { PackageManifest } from '../sim/buildPackage'
 import { validatePart } from '../sim/validatePart'
 import { create, destroy, step } from '../sim/embeddedBehavior'
-import { canGripTag, canMagazineTag, canSpin, canTwoPositions, gripConfigKey, isReplaceableBehavior, jointPlcBehavior, jointPlcKeys, magazineConfigKey, magazineTagOf, readJointPlcConfig } from './jointPlcControl'
+import { canGripTag, canMagazineTag, canSpin, canTwoPositions, gripConfigKey, isReplaceableBehavior, jointPlcBehavior, jointPlcKeys, magazineConfigKey, magazineTagOf, nextPanelScript, readJointPlcConfig, readPreviousScript } from './jointPlcControl'
 
 const feed: RigJoint = { name: 'feed', link: 'head', type: 'prismatic', axis: [0, -1, 0], min: 0, max: 0.05 }
 const arm: RigJoint = { name: 'Motors-joint', link: 'Motors', type: 'revolute', axis: [0, 1, 0], min: -1, max: 1 }
@@ -84,6 +84,14 @@ describe('jointPlcControl', () => {
     const source = jointPlcBehavior('Drill\nctx.boom()', { feed: { mode: 'twoPositions', time: 1 } }, [feed])
     expect(validatePart(manifest([feed]), source).diagnostics).toEqual([])
     expect(source.split('\n').some((l) => l.startsWith('ctx.boom'))).toBe(false)
+  })
+
+  it('keeps a replaced script that has a U+2028 or U+2029 in it on one line', () => {
+    const own = "definePart({ params: {}, step(ctx) { ctx.setJoint('feed', 0.01) } }) // a\u2028b\u2029c"
+    const written = nextPanelScript(own, 'Drill', { feed: { mode: 'twoPositions', time: 1 } }, [feed])
+    expect(/[\u2028\u2029]/.test(written)).toBe(false)
+    expect(readPreviousScript(written)).toBe(own)
+    expect(validatePart(manifest([feed]), written).ok).toBe(true)
   })
 
   it('treats only the template and its own scripts as replaceable', () => {

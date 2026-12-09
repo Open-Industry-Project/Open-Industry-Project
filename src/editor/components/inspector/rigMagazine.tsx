@@ -9,7 +9,7 @@ import { productSize } from '../../../core/heldStock'
 import { isCargoPackage, MAGAZINE_OUTS } from '../../../core/parts/partPackage'
 import type { MagazineOut, RigLink, RigMagazine } from '../../../core/parts/partPackage'
 import { getPackage, listPackages } from '../../../core/parts/partRegistry'
-import { DEFAULT_MAGAZINE_CAPACITY, MAX_MAGAZINE_CAPACITY, type MagazineTag } from '../../jointPlcControl'
+import { DEFAULT_MAGAZINE_CAPACITY, isHandEditedPanelScript, MAX_MAGAZINE_CAPACITY, type MagazineTag } from '../../jointPlcControl'
 import type { EditorController } from '../../controller'
 import { BoolRow, Fold, NumberField } from './fields'
 import { defineMessages, t } from '../../../core/i18n'
@@ -65,6 +65,7 @@ const M = defineMessages('inspector.rigMagazine', {
   plcExample: 'Example, with the fields set to MagDispense and MagEmpty. One item comes out each time Start goes TRUE, unless the magazine is empty:',
   plcAlso: 'Stored product, Capacity and the starting amount (Stock) are also set on the placed part.',
   plcReplace: 'This part has its own behavior script. Dispense tag writes a new one in its place, and placed copies lose the values and tag names of its params. Setting PLC control back to None brings your script back, but not those values. Continue?',
+  plcReplaceEdited: 'You have edited the script the Part Editor wrote for this part. Changing PLC control writes it again without your edits. Undo brings them back. Continue?',
   codeHint: 'Without PLC control, the behavior asks for an item with these lines. Replace true with your condition:',
   remove: 'Remove magazine',
 })
@@ -138,7 +139,7 @@ export function MagazineSection({
     })
   }
   const setPlc = (capacity: number | null): void => {
-    controller?.rig.setMagazinePlcControl(part.packageId, link.name, capacity, () => window.confirm(t(M.plcReplace)))
+    controller?.rig.setMagazinePlcControl(part.packageId, link.name, capacity, () => window.confirm(t(isHandEditedPanelScript(getPackage(part.packageId)?.behavior ?? '') ? M.plcReplaceEdited : M.plcReplace)))
   }
   const countParam = link.array?.count ?? ''
   // the amount: a fixed number on the node, or a param of the part (the panel's script declares it, or the author's)
