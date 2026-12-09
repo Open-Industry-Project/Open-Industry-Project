@@ -62,10 +62,12 @@ function settingsOf(json) {
 function palette(csv) {
   return (csv || '').split(',').map((c) => c.trim()).filter((c) => c.length >= 6).map(hexRgb)
 }
-// parse a comma-separated value list: numbers as numbers, true / false as booleans, anything else as text
+// parse a comma-separated value list: numbers as numbers, true / false as booleans, anything else as text. Digits with
+// a leading zero (a barcode, a postcode: 0012345) stay text, since the number would drop the zeros
 function valueList(csv) {
   return (csv || '').split(',').map((c) => c.trim()).filter((c) => c !== '').map((c) => {
     if (c === 'true' || c === 'false') return c === 'true'
+    if (/^[+-]?0[0-9]/.test(c)) return c
     const n = Number(c)
     return Number.isFinite(n) ? n : c
   })
@@ -81,7 +83,7 @@ definePart({
     boxColor: { type: 'color', default: '#ffffff', label: 'Box color', group: 'Box', visibleWhen: { param: 'product', is: 'oip.box' }, desc: 'Tint for every spawned box. Ignored once the cycle list below is non-empty.' },
     boxColors: { type: 'color', list: true, default: '', label: 'Colors (cycle)', desc: 'Colors handed out one per item, in order, overriding the colour of the product (or the Box color). Useful for telling sorted lanes apart at a glance. Leave empty to use the single colour.' },
     mixAttribute: { type: 'string', default: '', label: 'Vary attribute', desc: 'A product attribute each item starts with, from the values below: a label code, a destination. A scanner reads it, and a program routes by it. Empty for none.' },
-    mixValues: { type: 'string', default: '', label: 'Values (cycle)', desc: 'The values handed out one per item, comma-separated, in order: "1, 2, 2, 3". Numbers stay numbers, true and false are booleans, anything else is text. They advance with the colour cycle, so item n takes value n and colour n.' },
+    mixValues: { type: 'string', default: '', label: 'Values (cycle)', desc: 'The values handed out one per item, comma-separated, in order: "1, 2, 2, 3". Numbers stay numbers, true and false are booleans, anything else is text. Digits with a leading zero (0012345) stay text, as a label prints them. They advance with the colour cycle, so item n takes value n and colour n.' },
     randomColors: { type: 'boolean', default: false, label: 'Random order', desc: 'Give each item a colour and a value drawn at random from the cycle lists instead of walking them in order.' },
     length: { type: 'number', default: 0.6, min: 0.1, step: 0.05, label: 'Box length (m)', group: 'Box', visibleWhen: { param: 'product', is: 'oip.box' }, desc: 'Extent along local X of each spawned box. Ignored while Random size is on.' },
     width: { type: 'number', default: 0.4, min: 0.1, step: 0.05, label: 'Box width (m)', group: 'Box', visibleWhen: { param: 'product', is: 'oip.box' }, desc: 'Extent along local Z of each spawned box. Ignored while Random size is on.' },

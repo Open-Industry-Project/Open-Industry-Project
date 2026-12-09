@@ -43,7 +43,7 @@ function world(mix: Record<string, string | boolean>): SimWorld {
       { id: 'deck', type: 'part', packageId: 'acme.deck', position: [0, DECK_Y, 0], rotationY: 0, params: {} },
       { id: 'feed', type: 'part', packageId: 'oip.box-spawner', position: [-5, DECK_Y + 0.7, 0], rotationY: 0, params: { boxesPerMinute: 20, ...mix } },
       // its local Z (travel) turned onto the deck's +x
-      { id: 'scan', type: 'part', packageId: 'oip.barcode-scanner', position: [1, 0, 0], rotationY: Math.PI / 2, params: { width: 1.6, surfaceHeight: DECK_Y, readTag: 'Read', countTag: 'Count', codeTag: 'Code' } },
+      { id: 'scan', type: 'part', packageId: 'oip.barcode-scanner', position: [1, 0, 0], rotationY: Math.PI / 2, params: { width: 1.6, surfaceHeight: DECK_Y, readTag: 'Read', countTag: 'Count', codeTag: 'Code', labelTag: 'Label' } },
     ],
   })
   if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
@@ -66,6 +66,21 @@ function codesRead(w: SimWorld, seconds: number): number[] {
 }
 
 describe('a mixed stream read by code (spawner marks, scanner code tag)', () => {
+  it('reads a label as it is printed onto the label tag: letters, and digits with their leading zeros', () => {
+    const w = world({ mixAttribute: 'code', mixValues: 'A-100, 0012345, 7' })
+    const seen: [unknown, unknown][] = []
+    let was = false
+    for (let i = 0; i < 20 * 60 && seen.length < 3; i++) {
+      w.step()
+      const read = tag(w, 'Read') === true
+      if (read && !was) seen.push([tag(w, 'Label'), tag(w, 'Code')])
+      was = read
+    }
+    // (text that is not digits has no code; digits in text are the number they spell)
+    expect(seen).toEqual([['A-100', 0], ['0012345', 12345], ['7', 7]])
+    w.dispose()
+  })
+
   it('reads each case once, in the order the spawner coded them', () => {
     const w = world({ mixAttribute: 'code', mixValues: '7, 9, 9' })
     const codes = codesRead(w, 20)
