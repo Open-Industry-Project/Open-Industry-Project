@@ -175,7 +175,8 @@ function servingPlc() {
 
 /**
  * A PLC's OPC UA server: a Main object holding Main.Eye and Main.Run, Booleans, with the scan
- * `Run := NOT Eye` run whenever the simulator writes the eye (unless `force` holds Run on). node-opcua's
+ * `Run := NOT Eye` run whenever the simulator writes the eye (unless `force` holds Run on). Beside them three Strings
+ * for a part's text tags: Label and Echo, which the simulator writes, and Recipe, which the PLC sets. node-opcua's
  * server, from the desktop shell's own dependencies; unsecured, like the link.
  */
 async function uaPlc(port, pkiRoot, { discovery = false } = {}) {
@@ -203,8 +204,23 @@ async function uaPlc(port, pkiRoot, { discovery = false } = {}) {
     state.eye = dv.value.value === true
     scan()
   })
+  const text = (browseName, value) => ns.addVariable({ componentOf: main, browseName, dataType: 'String', value: { dataType: 'String', value } })
+  const label = text('Label', '')
+  const recipe = text('Recipe', 'A-100')
+  const echo = text('Echo', '')
+  /** every text the simulator wrote to Label */
+  const labels = new Set()
+  label.on('value_changed', (dv) => labels.add(dv.value.value))
   await server.start()
-  return { server, state, scan, sessions: () => server.currentSessionCount }
+  return {
+    server,
+    state,
+    scan,
+    sessions: () => server.currentSessionCount,
+    labels,
+    echo: () => echo.readValue().value.value,
+    setRecipe: (value) => recipe.setValueFromSource({ dataType: 'String', value }),
+  }
 }
 
 /**
@@ -381,6 +397,45 @@ async function loadScene(page, tags = { eye: '%IX100.0', run: '%qx100.0' }) {
     st.setState({ selectedIds: [] })
     return error ?? true
   }, tags)
+}
+
+/**
+ * A scene whose tags carry text: a spawner hands each box a label, the barcode scanner reads it onto its label tag, and
+ * a part made here reads the Recipe tag as text and writes it to the Echo tag. A rig, since the part needs no look.
+ */
+async function loadTextScene(page) {
+  return page.evaluate(() => {
+    const st = window.__oip.store
+    const pkgs = st.getState().bundledPackages
+    const need = ['oip.belt-conveyor', 'oip.box', 'oip.box-spawner', 'oip.barcode-scanner'].map((id) => pkgs.find((p) => p.id === id))
+    if (need.some((p) => !p)) return 'a bundled package is missing'
+    const echo = {
+      format: 6,
+      id: 'test.recipe-echo',
+      name: 'recipe echo',
+      params: {
+        recipeTag: { type: 'tag', dir: 'in', stType: 'STRING', default: '' },
+        echoTag: { type: 'tag', dir: 'out', stType: 'STRING', default: '' },
+      },
+      behavior: 'definePart({ step(ctx) { ctx.writeText(ctx.params.echoTag, ctx.readText(ctx.params.recipeTag)) } })',
+      geometry: { kind: 'rig', links: [{ name: 'base', shape: { kind: 'box', size: [0.2, 0.2, 0.2] }, offset: [0, 0.1, 0] }], joints: [] },
+    }
+    const error = window.__oip.loadSceneText(JSON.stringify({
+      version: st.getState().scene.version,
+      parts: [
+        { id: 'belt', type: 'part', packageId: 'oip.belt-conveyor', position: [0, 0.8, 0], rotationY: 0,
+          params: { shapePreset: 'custom', segments: [[5, 0]], width: 0.8, standHeight: 0.8, speed: 0.6 } },
+        { id: 'feed', type: 'part', packageId: 'oip.box-spawner', position: [0.6, 1.5, 0], rotationY: 0,
+          params: { boxesPerMinute: 20, mixAttribute: 'code', mixValues: 'A-100, 0012345, B-200' } },
+        { id: 'scan', type: 'part', packageId: 'oip.barcode-scanner', position: [3, 0, 0], rotationY: Math.PI / 2,
+          params: { width: 1.2, surfaceHeight: 0.8, labelTag: 'Label' } },
+        { id: 'echo', type: 'part', packageId: 'test.recipe-echo', position: [0, 0, 2], rotationY: 0, params: { recipeTag: 'Recipe', echoTag: 'Echo' } },
+      ],
+      packages: [...need, echo],
+    }))
+    st.setState({ selectedIds: [] })
+    return error ?? (st.getState().scene.parts.some((p) => p.id === 'echo') ? true : 'the echo part was dropped')
+  })
 }
 
 const boxX = (page) => page.evaluate(() => window.__oip.controller.livePosition('box')?.[0] ?? null)
@@ -778,6 +833,39 @@ try {
   expect((await browseFrom.inputValue()) === 'main', `a field that is not a path snaps back (${await browseFrom.inputValue()})`)
   await setBrowseFrom('')
   expect(JSON.stringify(await page.evaluate(() => window.__oip.store.getState().externalPlc.opcUaBrowseFrom)) === '[]', 'and an empty field browses Objects again')
+
+  // Text: a part's STRING tag travels to and from a String node. The scanner's label is written to the PLC, and a
+  // String the PLC sets is read by a part, which writes it back to another node.
+  console.log('--- OPC UA: text on a String node ---')
+  const within = async (ok, ms) => {
+    const until = Date.now() + ms
+    while (Date.now() < until) {
+      if (ok()) return true
+      await sleep(100)
+    }
+    return ok()
+  }
+  const textScene = await loadTextScene(page)
+  expect(textScene === true, `the scene opens with its text tags (${textScene})`)
+  await page.evaluate((p) => window.__oip.store.setExternalPlc({ enabled: true, mode: 'opcua', opcUaEndpoint: `opc.tcp://127.0.0.1:${p}` }), uaPort)
+  await page.evaluate(() => window.__oip.controller.run())
+  const textUp = await page.waitForFunction(() => window.__oip.controller.externalPlcStatus.state === 'polling', null, { timeout: 20000, polling: 100 }).then(() => true, () => false)
+  const textStatus = await page.evaluate(() => {
+    const { state, error, points, problems } = window.__oip.controller.externalPlcStatus
+    return { state, error, points, problems }
+  })
+  expect(textUp, `Play binds the text tags (${textStatus.state}${textStatus.error ? `: ${textStatus.error}` : ''})`)
+  expect(textStatus.problems.length === 0, `no text tag is refused (${JSON.stringify(textStatus.problems)})`)
+  expect(['Label', 'Recipe', 'Echo'].every((t) => textStatus.points.some((p) => new RegExp(`^${t}\\s+Main\\.${t}\\s+String$`).test(p))), `each is found on a String node (${JSON.stringify(textStatus.points)})`)
+  expect(await within(() => ua.echo() === 'A-100', 15000), `a part reads the PLC's String as text and writes it back (${JSON.stringify(ua.echo())})`)
+  ua.setRecipe('B-7 with spaces')
+  expect(await within(() => ua.echo() === 'B-7 with spaces', 10000), `and follows it when the PLC changes it (${JSON.stringify(ua.echo())})`)
+  ua.setRecipe(null)
+  expect(await within(() => ua.echo() === '', 10000), `a String the PLC left null reads as empty (${JSON.stringify(ua.echo())})`)
+  const labelled = await within(() => ['A-100', '0012345', 'B-200'].every((l) => ua.labels.has(l)), 45000)
+  expect(labelled, `the scanner's labels reach the PLC as printed, digits with their leading zeros (${[...ua.labels].map((l) => JSON.stringify(l)).join(' ')})`)
+  await page.evaluate(() => window.__oip.controller.stop())
+  await page.waitForFunction(() => window.__oip.controller.externalPlcStatus.state === 'off', null, { timeout: 5000, polling: 100 })
 
   // EtherNet/IP: the same belt and eye on a Logix controller, by its tag names, through libplctag in the shell. The
   // controller is libplctag's own simulator (ab_server) holding Eye and Run, and this script runs its scan.
