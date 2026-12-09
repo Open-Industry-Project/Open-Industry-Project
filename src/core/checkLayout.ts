@@ -47,7 +47,7 @@ import { commsOn } from './conveyor/conveyorDirection'
 import { INTERIOR_COLUMN_SIZE, interiorColumnHeight, interiorColumns } from './building/buildingColumns'
 import { cargoView } from './frame'
 import { isOutputEnd, snapConveyor } from './snap/snapConveyor'
-import { MATED_MOVE, MATED_TURN } from './flow/lineGraph'
+import { dropTarget, MATED_MOVE, MATED_TURN } from './flow/lineGraph'
 import type { PartInstance } from './types'
 
 /**
@@ -494,37 +494,6 @@ function paramOf(part: PartInstance, key: string): unknown {
 function runTagOf(part: PartInstance): string {
   const t = paramOf(part, 'runTag')
   return typeof t === 'string' && commsOn(part) ? t.trim() : ''
-}
-
-/** how far above a belt's top a feed may sit and still be dropping onto it (m) */
-const DROP_REACH = 3
-
-/**
- * The conveyor a feed drops onto: the highest conveyor-like part whose footprint (tested in its own frame) holds the
- * feed's XZ and whose top is at or below the feed. A box falls straight down from the feed's pose (the spawner's
- * spawn offset is vertical only).
- */
-function dropTarget(feed: PartInstance, parts: readonly PartInstance[]): PartInstance | null {
-  const [fx, fy, fz] = feed.position
-  let best: PartInstance | null = null
-  let bestTop = -Infinity
-  for (const c of parts) {
-    // isConveyorLike is the snap engine's set, which leaves out a flex conveyor; a declared `conveyor` block covers it
-    if (c === feed || c.type !== 'part' || !(isConveyorLike(c) || getPackage(c.packageId)?.conveyor)) continue
-    let fp: ReturnType<typeof partFootprint>
-    try {
-      fp = partFootprint(c)
-    } catch {
-      continue
-    }
-    const l = toLocalXZ(c, fx, fz)
-    if (Math.abs(l.x - (fp.cx ?? 0)) > fp.hx || Math.abs(l.z - (fp.cz ?? 0)) > fp.hz) continue
-    const top = c.position[1] + fp.y1
-    if (top > fy + 0.05 || fy - top > DROP_REACH || top <= bestTop) continue
-    best = c
-    bestTop = top
-  }
-  return best
 }
 
 /**

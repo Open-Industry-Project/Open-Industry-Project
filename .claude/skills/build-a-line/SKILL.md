@@ -49,7 +49,8 @@ a hand-written pose or param skips them.
 - A part that mates with nothing (a robot beside the line, a spawner over a belt, a sink) is placed by
   coordinates, measured off the parts it serves (`catalog -- <id>` gives a part's extents and origin).
 - After seating a run, read the line's graph (`get_line`, `check-layout --graph`): each join you meant should be
-  there, in the direction cargo travels, and the parts nothing feeds should be the ones a spawner or a robot feeds.
+  there, in the direction cargo travels, with each spawner on its conveyor (`feeds`) and each sink on its lane
+  (`sinks`). The parts nothing feeds, and those that feed nothing, should be only the ones a robot or a person serves.
 - `check-layout --strict` holds either way: it fails on a device with no host and on a conveyor end that stands
   just short of mating another. Run it after every placement.
 - A machine made from a model snaps like a conveyor once its part declares a bed. If `snap-part` answers "no snap"

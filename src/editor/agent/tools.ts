@@ -180,8 +180,11 @@ const getLine: AgentTool = {
     'The line as a graph, read from where the parts stand: which conveying part hands cargo to which. Each join has ' +
     '`from`, `to` (the way cargo travels), where they meet, and a kind: end (end to end), merge (a discharging end ' +
     "onto another's flank), divert (a receiving end at another's flank), port (an end on a part's named port) or " +
-    'carries (a conveyor and the transfer seated in its bed). `starts` are the parts nothing feeds (where a feed ' +
-    'belongs) and `ends` those that feed nothing (where a sink belongs). `dead` lists mated ends that cannot pass ' +
+    'carries (a conveyor and the transfer seated in its bed), feeds (a part that makes cargo and the conveying part ' +
+    'it drops onto) or sinks (a conveying part and the part that removes its cargo). A node with `role` feed or sink ' +
+    'is one of those two. `starts` are the conveying parts nothing hands cargo to, not even a feed, and `ends` those ' +
+    'that hand it to nothing, not even a sink: each is loaded or emptied some other way (a robot, a person) or is ' +
+    'missing its feed or sink. `dead` lists mated ends that cannot pass ' +
     'cargo. Only seated parts are joined: a conveyor placed by coordinates a little off its neighbour is not in a join ' +
     '(get_problems reports it). It says what the layout offers, not what the program does.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },

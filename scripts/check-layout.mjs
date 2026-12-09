@@ -16,7 +16,7 @@
 // project (src/core/parts/productCheck.ts): the run would make nothing there and report nothing.
 //
 // --graph also prints the line as a graph (src/core/flow/lineGraph.ts): which conveying part hands cargo to which, by
-// what kind of join, and the parts nothing feeds or that feed nothing. --json always carries it, as `graph`.
+// what kind of join, with each feed and each sink on the part it serves, and the parts nothing feeds or that feed nothing. --json always carries it, as `graph`.
 
 import { readFileSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'

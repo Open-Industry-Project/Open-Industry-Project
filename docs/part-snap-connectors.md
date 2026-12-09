@@ -94,7 +94,16 @@ stand. It stores nothing. For each conveyor and each neighbour it asks the snap 
 from its own pose; an answer that leaves it where it is means the two are mated, and the join label says which end
 met which socket. Direction comes from the end (a conveyor discharges at one end) and from a port's `flow`. A ported
 part standing in a conveyor's bed (a transfer) is joined to that conveyor as `carries`, and a lane on its port is
-not also listed as a divert off the host. `check-layout --graph` prints it and the agent door serves it as
+not also listed as a divert off the host.
+
+A feed and a sink are nodes too, with a `role`. Which part is one is read from its script: a part that calls
+`ctx.spawn` is a feed, and one that calls `ctx.despawn` and never spawns is a sink. A feed is joined (`feeds`) to the
+conveying part it stands over, by the rule `check-layout` uses for a feed over a driven belt. A sink is joined
+(`sinks`) to each conveying part its volume comes within 0.15 m of; the volume is the rig's zones sized by the part's
+params, because a rig's declared bounds do not follow them. `starts` and `ends` list the conveying parts left with
+no source or no destination. They are facts and never findings: a lane a robot loads has no feed on purpose.
+
+`check-layout --graph` prints it and the agent door serves it as
 `get_line`. It says what the layout offers, not what the program does.
 
 ## Conveyor to conveyor

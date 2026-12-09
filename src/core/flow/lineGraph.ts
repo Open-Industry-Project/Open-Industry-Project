@@ -6,10 +6,18 @@
 // own rule (a conveyor discharges at one end) and a port's `flow`. So the graph agrees with the guards and seams
 // the same scene derives, and a part placed by coordinates is in it only when the coordinates are a seat.
 //
+// A feed and a sink are in it too. Which part is one is read from its script: a part that calls `ctx.spawn` makes
+// cargo and one that calls `ctx.despawn` removes it. A feed is joined to the conveying part it stands over, and a
+// sink to each conveying part its volume reaches.
+//
 // It is a set of facts for a reader that wants the line's shape (an agent, check-layout, a guide). It says what the
 // geometry offers, not what the program does: a divert is listed whether or not anything pushes cargo down it.
 
-import { isConveyorLike, partFootprint, toLocalXZ } from '../parts/partGeometry'
+import { blankNonCode } from '../determinism'
+import { isConveyorLike, partFootprint, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
+import type { PartPackage } from '../parts/partPackage'
+import { getPackage } from '../parts/partRegistry'
+import { qApply, resolvedBoxSize, rigWorldPoses, type RigParams } from '../rig/rigPose'
 import { partLocalPorts, partPortsOf } from '../parts/partPorts'
 import { isOutputEnd, snapConveyor, snapPorts } from '../snap/snapConveyor'
 import type { SnapCandidate } from '../snap/snapFeatures'
@@ -31,6 +39,8 @@ export interface LineNode {
   id: string
   name?: string
   packageId: string
+  /** `feed`: it makes cargo. `sink`: it removes cargo. Absent on a part that conveys. */
+  role?: 'feed' | 'sink'
   /** the ports the part declares, by name */
   ports?: string[]
 }
@@ -41,8 +51,10 @@ export interface LineNode {
  * - `divert`: a receiving end at another's flank, which takes what is pushed or turned off that conveyor
  * - `port`: an end on a part's named port
  * - `carries`: a conveyor and the ported part seated in its bed (a transfer), which takes cargo off it or puts it on
+ * - `feeds`: a feed and the conveying part it drops onto
+ * - `sinks`: a conveying part and the sink whose volume reaches it
  */
-export type LineJoinKind = 'end' | 'merge' | 'divert' | 'port' | 'carries'
+export type LineJoinKind = 'end' | 'merge' | 'divert' | 'port' | 'carries' | 'feeds' | 'sinks'
 
 export interface LineJoin {
   /** cargo travels from this part */
@@ -68,16 +80,21 @@ export interface LineGraph {
   nodes: LineNode[]
   joins: LineJoin[]
   dead: LineDeadJoin[]
-  /** nodes nothing hands cargo to: where a feed belongs */
+  /** conveying parts nothing hands cargo to: no neighbour and no feed. Something else loads them (a robot, a
+   *  person), or a feed is missing. */
   starts: string[]
-  /** nodes that hand cargo to nothing: where a sink belongs */
+  /** conveying parts that hand cargo to nothing: no neighbour and no sink */
   ends: string[]
 }
 
 interface Placed {
   part: PartInstance
+  /** it has a bed the snap engine joins */
   conveyor: boolean
   ported: boolean
+  /** it carries cargo: a bed, a port, or a declared `conveyor` the snap engine does not join (a flex conveyor) */
+  conveys: boolean
+  role?: 'feed' | 'sink'
   x: number
   z: number
   /** plan radius about the origin that holds the footprint (m) */
@@ -87,12 +104,15 @@ interface Placed {
 function placed(part: PartInstance): Placed | null {
   if (part.type !== 'part') return null
   try {
+    const pkg = getPackage(part.packageId)
     const conveyor = isConveyorLike(part)
     const ported = partLocalPorts(part).length > 0
-    if (!conveyor && !ported) return null
+    const conveys = conveyor || ported || pkg?.conveyor !== undefined
+    const role = conveys || !pkg ? undefined : cargoRoleOf(pkg)
+    if (!conveys && !role) return null
     const fp = partFootprint(part)
     const r = fp ? Math.hypot(Math.abs(fp.cx ?? 0) + fp.hx, Math.abs(fp.cz ?? 0) + fp.hz) : 0
-    return { part, conveyor, ported, x: part.position[0], z: part.position[2], r }
+    return { part, conveyor, ported, conveys, ...(role ? { role } : {}), x: part.position[0], z: part.position[2], r }
   } catch {
     // a part whose package does not resolve is not in the graph
     return null
@@ -105,6 +125,132 @@ function standsIn(part: PartInstance, host: PartInstance): boolean {
   if (!fp || Math.abs(part.position[1] - host.position[1]) > 0.2) return false
   const l = toLocalXZ(host, part.position[0], part.position[2])
   return Math.abs(l.x - (fp.cx ?? 0)) <= fp.hx && Math.abs(l.z - (fp.cz ?? 0)) <= fp.hz
+}
+
+const ROLES = new WeakMap<PartPackage, 'feed' | 'sink' | null>()
+
+/**
+ * What a part does to the cargo of a line, read from its script: `feed` when it calls `ctx.spawn`, `sink` when it
+ * calls `ctx.despawn` and never spawns. Comments and strings are not read. A part that does both (it swaps one
+ * product for another) is a feed.
+ */
+export function cargoRoleOf(pkg: PartPackage): 'feed' | 'sink' | undefined {
+  let role = ROLES.get(pkg)
+  if (role === undefined) {
+    const code = blankNonCode(pkg.behavior ?? '')
+    role = /\bctx\s*\.\s*spawn\s*\(/.test(code) ? 'feed' : /\bctx\s*\.\s*despawn\s*\(/.test(code) ? 'sink' : null
+    ROLES.set(pkg, role)
+  }
+  return role ?? undefined
+}
+
+/** how far above a conveying part's top a feed may sit and still be dropping onto it (m) */
+const DROP_REACH = 3
+
+/**
+ * The conveying part a feed drops onto: the highest one whose footprint its origin stands over, with its top at or
+ * below the feed and within DROP_REACH of it.
+ */
+export function dropTarget(feed: PartInstance, parts: readonly PartInstance[]): PartInstance | null {
+  const [fx, fy, fz] = feed.position
+  let best: PartInstance | null = null
+  let bestTop = -Infinity
+  for (const c of parts) {
+    // isConveyorLike is the snap engine's set, which leaves out a flex conveyor; a declared `conveyor` block covers it
+    if (c === feed || c.type !== 'part' || !(isConveyorLike(c) || getPackage(c.packageId)?.conveyor)) continue
+    let fp: ReturnType<typeof partFootprint>
+    try {
+      fp = partFootprint(c)
+    } catch {
+      continue
+    }
+    const l = toLocalXZ(c, fx, fz)
+    if (Math.abs(l.x - (fp.cx ?? 0)) > fp.hx || Math.abs(l.z - (fp.cz ?? 0)) > fp.hz) continue
+    const top = c.position[1] + fp.y1
+    if (top > fy + 0.05 || fy - top > DROP_REACH || top <= bestTop) continue
+    best = c
+    bestTop = top
+  }
+  return best
+}
+
+interface WorldBox {
+  x0: number
+  x1: number
+  z0: number
+  z1: number
+  y0: number
+  y1: number
+}
+
+/** the world box around points given in a part's frame */
+function boxAround(part: PartInstance, local: readonly (readonly [number, number, number])[]): WorldBox {
+  const box: WorldBox = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity, y0: Infinity, y1: -Infinity }
+  for (const [lx, ly, lz] of local) {
+    const w = toWorldXZ(part, lx, lz)
+    box.x0 = Math.min(box.x0, w.x)
+    box.x1 = Math.max(box.x1, w.x)
+    box.z0 = Math.min(box.z0, w.z)
+    box.z1 = Math.max(box.z1, w.z)
+    box.y0 = Math.min(box.y0, part.position[1] + ly)
+    box.y1 = Math.max(box.y1, part.position[1] + ly)
+  }
+  return box
+}
+
+/** a part's footprint as a world box */
+function footprintBox(part: PartInstance): WorldBox | null {
+  let fp: ReturnType<typeof partFootprint>
+  try {
+    fp = partFootprint(part)
+  } catch {
+    return null
+  }
+  const cx = fp.cx ?? 0
+  const cz = fp.cz ?? 0
+  return boxAround(part, [
+    [cx - fp.hx, fp.y0, cz - fp.hz],
+    [cx + fp.hx, fp.y0, cz - fp.hz],
+    [cx - fp.hx, fp.y1, cz + fp.hz],
+    [cx + fp.hx, fp.y1, cz + fp.hz],
+  ])
+}
+
+/**
+ * The volumes a sink removes cargo from: each zone of its rig at rest, sized by the part's params. A footprint is
+ * not used when the rig has a zone, because a rig's declared bounds do not follow its params. A sink with no zone
+ * answers its footprint.
+ */
+function sinkBoxes(part: PartInstance): WorldBox[] {
+  const geo = part.type === 'part' ? getPackage(part.packageId)?.geometry : undefined
+  const boxes: WorldBox[] = []
+  if (geo?.kind === 'rig') {
+    const params = part.params as RigParams
+    const poses = rigWorldPoses(geo, {}, undefined, 1, params)
+    for (const l of geo.links) {
+      const pose = poses.get(l.name)
+      if (!l.zone || !pose) continue
+      const size = resolvedBoxSize(l.zone.size, l.zone.sizeParams, params)
+      const corners: [number, number, number][] = []
+      for (let i = 0; i < 8; i++) {
+        const c = qApply(pose.quat, [((i & 1 ? 1 : -1) * size[0]) / 2, ((i & 2 ? 1 : -1) * size[1]) / 2, ((i & 4 ? 1 : -1) * size[2]) / 2])
+        corners.push([c[0] + pose.pos[0], c[1] + pose.pos[1], c[2] + pose.pos[2]])
+      }
+      boxes.push(boxAround(part, corners))
+    }
+  }
+  if (boxes.length > 0) return boxes
+  const fp = footprintBox(part)
+  return fp ? [fp] : []
+}
+
+/** a sink's volume reaches a conveying part when their boxes are within this distance in plan and in height (m) */
+const SINK_REACH = 0.15
+
+const apart = (a0: number, a1: number, b0: number, b1: number): number => Math.max(a0 - b1, b0 - a1, 0)
+
+function reaches(a: WorldBox, b: WorldBox): boolean {
+  return Math.hypot(apart(a.x0, a.x1, b.x0, b.x1), apart(a.z0, a.z1, b.z0, b.z1)) <= SINK_REACH && apart(a.y0, a.y1, b.y0, b.y1) <= SINK_REACH
 }
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000 || 0
@@ -192,6 +338,23 @@ export function lineGraph(parts: readonly PartInstance[]): LineGraph {
     if (flows.has('in')) add({ from: n.part.id, to: host.part.id, kind: 'carries', at })
   }
 
+  // a feed and the conveying part it drops onto; a sink and each conveying part its volume reaches
+  const conveying = all.filter((n) => n.conveys)
+  for (const n of all) {
+    const at: [number, number, number] = [r3(n.part.position[0]), r3(n.part.position[1]), r3(n.part.position[2])]
+    if (n.role === 'feed') {
+      const onto = dropTarget(n.part, conveying.map((c) => c.part))
+      if (onto) add({ from: n.part.id, to: onto.id, kind: 'feeds', at })
+    } else if (n.role === 'sink') {
+      const boxes = sinkBoxes(n.part)
+      for (const c of conveying) {
+        const other = footprintBox(c.part)
+        if (!other || !boxes.some((box) => reaches(box, other))) continue
+        add({ from: c.part.id, to: n.part.id, kind: 'sinks', at })
+      }
+    }
+  }
+
   const list = [...joins.values()].sort((x, y) => x.from.localeCompare(y.from) || x.to.localeCompare(y.to) || x.kind.localeCompare(y.kind))
   const fed = new Set(list.map((j) => j.to))
   const feeds = new Set(list.map((j) => j.from))
@@ -199,26 +362,29 @@ export function lineGraph(parts: readonly PartInstance[]): LineGraph {
     .map((n): LineNode => {
       const p = n.part as PartInstance & { packageId: string }
       const ports = partLocalPorts(p).map((q) => q.name)
-      return { id: p.id, ...(typeof p.name === 'string' && p.name !== '' ? { name: p.name } : {}), packageId: p.packageId, ...(ports.length > 0 ? { ports } : {}) }
+      return { id: p.id, ...(typeof p.name === 'string' && p.name !== '' ? { name: p.name } : {}), packageId: p.packageId, ...(n.role ? { role: n.role } : {}), ...(ports.length > 0 ? { ports } : {}) }
     })
     .sort((x, y) => x.id.localeCompare(y.id))
   return {
     nodes,
     joins: list,
     dead: [...dead.values()].sort((x, y) => x.a.localeCompare(y.a) || x.b.localeCompare(y.b)),
-    starts: nodes.filter((n) => !fed.has(n.id)).map((n) => n.id),
-    ends: nodes.filter((n) => !feeds.has(n.id)).map((n) => n.id),
+    starts: nodes.filter((n) => !n.role && !fed.has(n.id)).map((n) => n.id),
+    ends: nodes.filter((n) => !n.role && !feeds.has(n.id)).map((n) => n.id),
   }
 }
 
 /** The graph as lines of text, one join a line. */
 export function formatLineGraph(g: LineGraph): string[] {
-  const out = [`line: ${g.nodes.length} conveying part(s), ${g.joins.length} join(s)`]
+  const count = (role: 'feed' | 'sink'): number => g.nodes.filter((n) => n.role === role).length
+  const out = [`line: ${g.nodes.filter((n) => !n.role).length} conveying part(s), ${count('feed')} feed(s), ${count('sink')} sink(s), ${g.joins.length} join(s)`]
   for (const j of g.joins) out.push(`  ${j.from} -> ${j.to}  ${j.kind}${j.port ? ` ${j.port}` : ''}  at (${j.at.join(', ')})`)
   for (const d of g.dead) out.push(`  ${d.a} | ${d.b}  ${d.why === 'headOn' ? 'both discharge here' : 'both receive here'}  at (${d.at.join(', ')})`)
   if (g.nodes.length > 0) {
     out.push(`  nothing feeds: ${g.starts.join(', ') || '(none)'}`)
     out.push(`  feeds nothing: ${g.ends.join(', ') || '(none)'}`)
+    const loose = g.nodes.filter((n) => n.role && !g.joins.some((j) => j.from === n.id || j.to === n.id)).map((n) => n.id)
+    if (loose.length > 0) out.push(`  at no conveying part: ${loose.join(', ')}`)
   }
   return out
 }

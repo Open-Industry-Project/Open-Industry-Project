@@ -26,6 +26,8 @@ function loadPkg(dir: string): PartPackage {
 const ROLLER = loadPkg('roller-conveyor')
 const TRANSFER = loadPkg('chain-transfer')
 const BOX = loadPkg('box')
+const SPAWNER = loadPkg('box-spawner')
+const DESPAWNER = loadPkg('despawner')
 
 const DECK = 0.75
 function roller(id: string, at: [number, number, number], rotationY: number, length: number): SdkPart {
@@ -85,6 +87,26 @@ describe('lineGraph', () => {
     expect(g.dead.map((d) => `${d.a} ${d.b} ${d.why}`)).toEqual(['a b headOn'])
     const found = checkLayout(parts).filter((f) => f.kind === 'headOn')
     expect(found.map((f) => `${f.partId} ${f.severity}`)).toEqual(['a warning'])
+  })
+
+  it('joins a feed to the conveyor it stands over and a sink to the one its volume reaches', () => {
+    let parts: PartInstance[] = [roller('a', [0, DECK, 0], 0, 2), roller('b', [2.05, DECK, 0], 0, 2), roller('far', [0, DECK, 5], 0, 2)]
+    parts = seat(parts, 'b')
+    const feed = createSdkPart(SPAWNER, 'feed', [-0.6, DECK + 0.5, 0], 0)
+    // a 0.4 m mouth just past b's front end. Its declared bounds are 2 m and would reach nothing they should not
+    // here, so the second sink stands 0.6 m from `far`: inside those bounds, outside its volume.
+    const sink = createSdkPart(DESPAWNER, 'sink', [3.25, DECK - 0.3, 0], 0)
+    const loose = createSdkPart(DESPAWNER, 'loose', [0, DECK - 0.3, 5.9 + 0.2], 0)
+    for (const s of [sink, loose]) Object.assign(s.params, { length: 0.4, width: 0.4, height: 0.6 })
+    parts = [...parts, feed, sink, loose]
+    const g = lineGraph(parts)
+    expect(edges(parts)).toEqual(['a -> b end', 'b -> sink sinks', 'feed -> a feeds'])
+    expect(g.nodes.filter((n) => n.role).map((n) => `${n.id} ${n.role}`)).toEqual(['feed feed', 'loose sink', 'sink sink'])
+    expect(g.starts).toEqual(['far'])
+    expect(g.ends).toEqual(['far'])
+    const text = formatLineGraph(g)
+    expect(text[0]).toBe('line: 3 conveying part(s), 1 feed(s), 2 sink(s), 3 join(s)')
+    expect(text.at(-1)).toBe('  at no conveying part: loose')
   })
 
   it('leaves out a conveyor that stands apart, and a part that conveys nothing', () => {
