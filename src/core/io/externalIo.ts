@@ -121,6 +121,11 @@ export function addressForModbusPoint(area: ModbusArea, address: number, words: 
   return words === 2 ? `%${letter}D${address / 2}` : `%${letter}W${address}`
 }
 
+/** Why a link that carries a bit or a number an address leaves a text tag out. */
+export const TEXT_TAG_NO_ADDRESS = 'the parts carry text, and an address carries a bit or a number, so it is left out. Text travels by name: to a STRING variable of a program that runs in the app, or over OPC UA'
+/** Whether the parts on a tag carry text. */
+export const carriesText = (entry: string | TagSignal): boolean => typeof entry !== 'string' && entry.type === 'STRING'
+
 /** A tag as the wiring check knows it: its name, and what the parts on it carry. */
 export interface TagSignal {
   name: string
@@ -151,6 +156,10 @@ export function modbusServerFromTags(
     const tag = canonicalAddress(raw) ?? raw
     if (seen.has(tag)) continue
     seen.add(tag)
+    if (carriesText(entry)) {
+      problems.push({ tag, message: TEXT_TAG_NO_ADDRESS })
+      continue
+    }
     const point = modbusPointFor(tag)
     if ('error' in point) {
       problems.push({ tag, message: point.error })
@@ -278,6 +287,10 @@ export function modbusClientFromTags(
     const tag = canonicalAddress(raw) ?? raw
     if (seen.has(tag)) continue
     seen.add(tag)
+    if (carriesText(entry)) {
+      problems.push({ tag, message: TEXT_TAG_NO_ADDRESS })
+      continue
+    }
     const point = registerImagePointFor(tag, base)
     if ('error' in point) {
       problems.push({ tag, message: point.error })

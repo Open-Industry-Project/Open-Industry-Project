@@ -27,7 +27,7 @@
 // accumulated timer STS/STC/STN and other tools SS/SC/SN: both spell the same devices here.
 
 import type { TagSignal } from './externalIo'
-import { registerWords } from './externalIo'
+import { carriesText, registerWords, TEXT_TAG_NO_ADDRESS } from './externalIo'
 
 export type SlmpDevice =
   | 'X'
@@ -219,6 +219,10 @@ export function slmpClientFromTags(
     const tag = raw.trim()
     if (seen.has(tag)) continue
     seen.add(tag)
+    if (carriesText(entry)) {
+      problems.push({ tag, message: TEXT_TAG_NO_ADDRESS })
+      continue
+    }
     const point = slmpPointFor(tag)
     if ('error' in point) {
       problems.push({ tag, message: point.error })

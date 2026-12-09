@@ -21,6 +21,7 @@
 
 import { canonicalAddress, looksLikeAddress, parseDirectAddress, sizeWord } from './iecAddress'
 import type { TagSignal } from './externalIo'
+import { carriesText, TEXT_TAG_NO_ADDRESS } from './externalIo'
 
 export type S7Area = 'I' | 'Q' | 'M' | 'DB'
 /** bit, byte, word (2 bytes), double word (4 bytes) */
@@ -149,6 +150,10 @@ export function s7ClientFromTags(
       tag = canonicalAddress(raw) ?? raw
       if (seen.has(tag)) continue
       seen.add(tag)
+      if (carriesText(entry)) {
+        problems.push({ tag, message: TEXT_TAG_NO_ADDRESS })
+        continue
+      }
       const point = s7PointFor(tag)
       if ('error' in point) {
         problems.push({ tag, message: point.error })
@@ -161,6 +166,10 @@ export function s7ClientFromTags(
       tag = raw
       if (seen.has(tag)) continue
       seen.add(tag)
+      if (carriesText(entry)) {
+        problems.push({ tag, message: TEXT_TAG_NO_ADDRESS })
+        continue
+      }
       const point = s7DbPointFor(raw)
       if ('error' in point) {
         problems.push({ tag, message: point.error })
