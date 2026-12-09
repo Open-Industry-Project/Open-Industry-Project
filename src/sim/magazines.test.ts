@@ -177,6 +177,15 @@ describe('a magazine', () => {
     expect(specs[0]!.gripOffset).toEqual([0.3, 0, 0])
   })
 
+  it('with no positions is at rest from the start, so a part called only on a change can wait', () => {
+    const m = magazine({}, { showParam: 'on' }, { on: false })
+    const h = host([])
+    expect(m.settled).toBe(true)
+    run(m, h.io, 0.5)
+    expect(m.settled).toBe(true)
+    expect(m.state()).toMatchObject({ count: 0, capacity: 0, empty: false })
+  })
+
   it('built again while the first was still starting makes what is missing, and built again later makes nothing', () => {
     // the first one made an item in position 0 before a param edit replaced it, 0.3 s into the run
     const early = host([0])

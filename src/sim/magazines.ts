@@ -205,6 +205,8 @@ export class Magazine {
 
   /** Nothing is moving or waiting: a part that is only called when its inputs change need not be called for this. */
   get settled(): boolean {
+    // no positions (its link is switched off): nothing will happen, so a reactive part is not kept awake for it
+    if (this.places.length === 0) return true
     if (!this.started || this.phase !== 'idle' || this.pending > 0 || this.taking >= 0 || this.intakeFor > 0 || this.wait > 0) return false
     for (let j = 0; j < this.queue.length; j++) if (!same(this.at[this.queue[j]!]!, this.places[j]!)) return false
     return true
