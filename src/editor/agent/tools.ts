@@ -57,6 +57,7 @@ import { assertTextRuns,
   str,
   strList,
   problems,
+  watchKeyOf,
   type AgentTool,
   type AgentToolContext,
   type JsonSchema,
@@ -785,7 +786,10 @@ const getTags: AgentTool = {
     const tags: Record<string, unknown> = {}
     let tagsOmitted = 0
     if (names) {
-      for (const k of names) if (watchHas(watch, k)) tags[k] = watch[k]
+      for (const k of names) {
+        const key = watchKeyOf(controller, k)
+        if (watchHas(watch, key)) tags[k] = watch[key]
+      }
     } else {
       // a large program holds hundreds of thousands of values, which is no answer to read
       const keys = watchKeysOf(watch)
@@ -806,7 +810,7 @@ const getTags: AgentTool = {
       running: true,
       tags,
       ...(tagsOmitted > 0 ? { tagsOmitted } : {}),
-      ...(names ? { missing: names.filter((n) => !watchHas(watch, n)) } : {}),
+      ...(names ? { missing: names.filter((n) => !watchHas(watch, watchKeyOf(controller, n))) } : {}),
       ...(scanTimes.length > 0 ? { scanTimes } : {}),
       ...(Object.keys(forces).length > 0 ? { forces } : {}),
     }
@@ -818,7 +822,8 @@ const setTag: AgentTool = {
   description:
     'Write a value into the running PLC program (e.g. press a Start button: set it true, then false). Written once, ' +
     'between scans: a tag the program itself writes is overwritten by its next scan, and a function block input ' +
-    '(Fill.PT) by the next call that gives it (force_tag holds one).',
+    '(Fill.PT) by the next call that gives it (force_tag holds one). A variable of the one program a controller runs ' +
+    'can be named bare (Start for Main.Start), here and in get_tags, force_tag, release_forces and trace_tags.',
   inputSchema: {
     type: 'object',
     properties: { name: { type: 'string' }, value: { type: ['boolean', 'number'] } },
@@ -829,7 +834,8 @@ const setTag: AgentTool = {
     const name = str(args, 'name')
     const value = args.value
     if (typeof value !== 'boolean' && typeof value !== 'number') throw new AgentToolError("'value' must be a boolean or a number")
-    const why = needController(ctx).writePlcValue(name, String(value))
+    const controller = needController(ctx)
+    const why = controller.writePlcValue(watchKeyOf(controller, name), String(value))
     if (why) throw new AgentToolError(why)
     return { name, value }
   },
@@ -854,10 +860,11 @@ const forceTag: AgentTool = {
     if (value !== undefined && typeof value !== 'boolean' && typeof value !== 'number') throw new AgentToolError("'value' must be a boolean or a number")
     const controller = needController(ctx)
     if (!controller.forcePlcValue) throw new AgentToolError('forcing is not available here')
-    const why = controller.forcePlcValue(name, value === undefined ? undefined : String(value))
+    const key = watchKeyOf(controller, name)
+    const why = controller.forcePlcValue(key, value === undefined ? undefined : String(value))
     if (why) throw new AgentToolError(why)
     // (a compiled program that does not hold it may work with another value within a scan)
-    const around = controller.forceHolds?.(name) === false
+    const around = controller.forceHolds?.(key) === false
     return { forces: controller.plcForces ?? {}, ...(around ? { note: `${name} is written before and after each scan, and the compiled program may work with another value in between` } : {}) }
   },
 }
@@ -872,7 +879,7 @@ const releaseForces: AgentTool = {
   },
   run: (ctx, args) => {
     const controller = needController(ctx)
-    controller.releasePlcForces?.(args.name === undefined ? undefined : str(args, 'name'))
+    controller.releasePlcForces?.(args.name === undefined ? undefined : watchKeyOf(controller, str(args, 'name')))
     return { forces: controller.plcForces ?? {} }
   },
 }

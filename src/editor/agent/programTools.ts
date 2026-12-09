@@ -16,6 +16,7 @@ import { assertTextRuns,
   problems,
   str,
   strList,
+  watchKeyOf,
   type AgentTool,
   type AgentToolContext,
 } from './toolKit'
@@ -178,10 +179,12 @@ export const traceTags: AgentTool = {
       return typeof t === 'number' ? Math.round(t * 1000) / 1000 : null
     }
     const first = controller.plcWatch
-    const missing = names.filter((n) => !(n in first))
-    const watched = names.filter((n) => n in first)
+    // each tag is read by the program's key for it and reported under the name asked for
+    const keyOf = new Map(names.map((n) => [n, watchKeyOf(controller, n)]))
+    const missing = names.filter((n) => !(keyOf.get(n)! in first))
+    const watched = names.filter((n) => keyOf.get(n)! in first)
     if (watched.length === 0) throw new AgentToolError(`none of these is a variable of the running program: ${missing.join(', ')}`)
-    const last: Record<string, unknown> = Object.fromEntries(watched.map((n) => [n, first[n]]))
+    const last: Record<string, unknown> = Object.fromEntries(watched.map((n) => [n, first[keyOf.get(n)!]]))
     const changes: { t: number | null; tag: string; value: unknown }[] = []
     let dropped = 0
     const from = simTime()
@@ -191,16 +194,17 @@ export const traceTags: AgentTool = {
       const watch = controller.plcWatch
       if (!watch) break // the run stopped
       for (const n of watched) {
-        if (watch[n] === last[n]) continue
-        last[n] = watch[n]
-        if (changes.length < TRACE_MAX_CHANGES) changes.push({ t: simTime(), tag: n, value: watch[n] })
+        const v = watch[keyOf.get(n)!]
+        if (v === last[n]) continue
+        last[n] = v
+        if (changes.length < TRACE_MAX_CHANGES) changes.push({ t: simTime(), tag: n, value: v })
         else dropped++
       }
     }
     return {
       from,
       to: simTime(),
-      initial: Object.fromEntries(watched.map((n) => [n, first[n]])),
+      initial: Object.fromEntries(watched.map((n) => [n, first[keyOf.get(n)!]])),
       changes,
       ...(dropped > 0 ? { changesOmitted: dropped } : {}),
       ...(missing.length > 0 ? { missing } : {}),

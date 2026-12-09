@@ -482,6 +482,28 @@ describe('agent tools: operating', () => {
     expect(c.store.getEditHistory().events).toHaveLength(0)
   })
 
+  it('a tag named bare reaches the one program instance that holds it', async () => {
+    const watch = { 'Main.Start': false, 'Main.Count': 3, Belt: true }
+    const forces: Record<string, number | boolean> = {}
+    const base = fakeController(watch)
+    const c = ctx(
+      Object.assign(base, {
+        plcAliases: new Map([['Start', 'Main.Start'], ['Count', 'Main.Count']]),
+        plcForces: forces,
+        forcePlcValue: (key: string, text?: string) => (key in watch ? ((forces[key] = text === 'true'), null) : `'${key}' is not a value of the running program`),
+        releasePlcForces: (key?: string) => void (key === undefined ? Object.keys(forces).forEach((k) => delete forces[k]) : delete forces[key]),
+      }),
+    )
+    await ok(c, 'set_tag', { name: 'Start', value: true })
+    await ok(c, 'set_tag', { name: 'Main.Count', value: 4 })
+    await ok(c, 'set_tag', { name: 'Belt', value: false })
+    expect(base.calls).toEqual(['Main.Start=true', 'Main.Count=4', 'Belt=false'])
+    expect(await ok(c, 'get_tags', { names: ['Start', 'Main.Count', 'Nope'] })).toMatchObject({ tags: { Start: false, 'Main.Count': 3 }, missing: ['Nope'] })
+    expect(await ok(c, 'force_tag', { name: 'Start', value: true })).toEqual({ forces: { 'Main.Start': true } })
+    expect(await ok(c, 'release_forces', { name: 'Start' })).toEqual({ forces: {} })
+    expect(await refused(c, 'set_tag', { name: 'Nope', value: 1 })).toMatch(/not a value/)
+  })
+
   it('force_tag holds a variable and get_tags reports it; release_forces lets it go; neither writes the document', async () => {
     const forces: Record<string, number | boolean> = {}
     // (defineProperty, not Object.assign: assign would copy the getter's value once)

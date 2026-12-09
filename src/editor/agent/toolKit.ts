@@ -16,7 +16,18 @@ import { collectProblems } from '../problems'
 
 /** The slice of the controller the tools use, so a test can hand in a stand-in (null = no viewport mounted yet). */
 export type AgentController = Pick<EditorController, 'run' | 'stop' | 'plcWatch' | 'writePlcValue' | 'plcFault'> &
-  Partial<Pick<EditorController, 'sim' | 'view' | 'lastFrame' | 'plcScanTimes' | 'plcForces' | 'forcePlcValue' | 'forceHolds' | 'releasePlcForces' | 'setPaused' | 'stepBy' | 'externalPlcAvailable'>>
+  Partial<Pick<EditorController, 'sim' | 'view' | 'lastFrame' | 'plcScanTimes' | 'plcForces' | 'forcePlcValue' | 'forceHolds' | 'releasePlcForces' | 'plcAliases' | 'setPaused' | 'stepBy' | 'externalPlcAvailable'>>
+
+/**
+ * The running program's key for a tag an agent names. A controller running one program instance also answers to its
+ * variables by bare name (src/plc/DEVICE-IO.md), so `Start` is `Main.Start` there. A name the program holds as given
+ * is kept.
+ */
+export function watchKeyOf(controller: AgentController, name: string): string {
+  const watch = controller.plcWatch
+  if (watch && name in watch) return name
+  return controller.plcAliases?.get(name) ?? name
+}
 
 /** A rectangle of the editor window in CSS pixels. */
 export interface CaptureRect {
