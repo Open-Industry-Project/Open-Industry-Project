@@ -308,6 +308,9 @@ describe('agent tools: snap_part seats a part through the real snap engine', () 
     expect(r.position[2]).toBeLessThan(-1.9)
     expect(Math.abs(Math.cos(r.rotationY))).toBeLessThan(1e-3)
     expect(await refused(c, 'snap_part', { id: lane, onto: xfer, port: 'left' })).toMatch(/has no port 'left' .its ports: side/)
+    const line = (await ok(c, 'get_line')) as { joins: { from: string; to: string; kind: string; port?: string }[]; ends: string[] }
+    expect(line.joins).toEqual([expect.objectContaining({ from: xfer, to: lane, kind: 'port', port: 'side' })])
+    expect(line.ends).toEqual([lane])
     // add_part with onto and port lands on the same seat in one step
     c.store.undo()
     c.store.undo()

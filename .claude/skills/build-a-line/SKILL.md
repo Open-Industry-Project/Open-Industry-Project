@@ -26,6 +26,7 @@ skill is the procedure only.
 | Rename a tag | `rename_tag` (moves the wiring too; `set_program` does not) | `npm run rename-tag -- <folder> <from> <to>` |
 | Scan timing | `set_task` | edit `controller` in `project.json` |
 | Hand off to a real PLC | `assign_io`, `get_io_list` | `npm run assign-io -- <folder>`, `-- <folder> --export` |
+| Read what feeds what | `get_line` | `npm run check-layout -- <folder> --graph` |
 | Check | `get_problems` | `npm run check-wiring -- <folder> --strict`, `npm run check-layout -- <folder> --strict` |
 | Test | `run_test`, `save_test` | `npm run test-project -- <folder>` (exit 1 = a check failed, 3 = could not run) |
 | See what happened | `capture_view`, `run` + `trace_tags` / `get_cargo` (live, wall-clock); at a known sim time, `run_test` with `cargo` and `trace` | `npm run check-flow -- <folder>`, `test-project --cargo 5,10`, `npm run shot-project -- <folder> --test <name> --at 5,10` (pictures at those sim times) |
@@ -46,6 +47,8 @@ a hand-written pose or param skips them.
   its centre.
 - A part that mates with nothing (a robot beside the line, a spawner over a belt, a sink) is placed by
   coordinates, measured off the parts it serves (`catalog -- <id>` gives a part's extents and origin).
+- After seating a run, read the line's graph (`get_line`, `check-layout --graph`): each join you meant should be
+  there, in the direction cargo travels, and the parts nothing feeds should be the ones a spawner or a robot feeds.
 - `check-layout --strict` holds either way: it fails on a device with no host and on a conveyor end that stands
   just short of mating another. Run it after every placement.
 - A machine made from a model snaps like a conveyor once its part declares a bed. If `snap-part` answers "no snap"

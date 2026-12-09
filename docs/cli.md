@@ -165,7 +165,7 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   they make, and each error is reported at its own file and line.
 - **`npm run check-wiring -- <path>`** - tags connect. The project's tests count, so a tag a test checks is read and
   one a test input drives is written; `--strict` fails on warnings.
-- **`npm run check-layout -- <path>`** - parts that declare they seat on something actually do. It reports
+- **`npm run check-layout -- <path> [--strict] [--graph] [--json]`** - parts that declare they seat on something actually do. It reports
   disconnection, not collision: a naive overlap test flags 303 pairs on the correct demo scene (src/core/checkLayout.ts
   explains). Its one collision check is a part standing in an interior building column (src/core/building/buildingColumns.ts).
   It also warns, and `--strict` fails, when a conveyor's end meets a spur's side (a spur takes end joins only, so its
@@ -173,7 +173,11 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   height step or a few degrees: the snap engine is asked where the part would seat, so a pose typed in passes when
   it is the pose the snap gives), when a conveyor is pitched or rolled (the run builds a rig's beams, zones,
   bodies and decks at a part's tilt, but a conveyor's joins, guards and flow are worked out level), and when a box spawner drops onto a belt the program starts and stops without being held
-  with it by `conveyorId` + `keepSpacing`: boxes stack on the stopped belt.
+  with it by `conveyorId` + `keepSpacing`: boxes stack on the stopped belt. It warns too when two conveyors are mated
+  end to end and both discharge there. `--graph` prints the line as a graph (src/core/flow/lineGraph.ts): one line a
+  join, `from -> to` in the direction cargo travels, with its kind (`end`, `merge`, `divert`, `port <name>`,
+  `carries`) and where the two meet, then the parts nothing feeds and the parts that feed nothing. Only seated parts
+  are joined, so a conveyor missing from a join it should be in is not mated. `--json` always carries it as `graph`.
 - **`npm run test-project -- <folder>`** - control logic behaves. Exit 1 = a check failed, 3 = the project or a test
   could not run. `--only` takes an exact file or test name and falls back to a substring only when nothing matches
   exactly; `--cargo 5,10` lists where every box is at those times, with its tilt, heading, velocity and what it touches (a part with several solids is named with the link, `wrapper (frame)`). Prefer `passed` + `color` probes, tag-vs-tag

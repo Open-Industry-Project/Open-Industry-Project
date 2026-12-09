@@ -19,6 +19,7 @@ import { uniqueSiblingName } from '../../core/parts/partDisplayName'
 import { partFootprint, toWorldXZ } from '../../core/parts/partGeometry'
 import { findSnap } from '../../core/snap/snapFeatures'
 import { joinPort } from '../../core/snap/snapConveyor'
+import { lineGraph } from '../../core/flow/lineGraph'
 import { partLocalPorts } from '../../core/parts/partPorts'
 import { commitSnap, snapAttaches } from '../../core/snap/snapCommit'
 import { getPackage } from '../../core/parts/partRegistry'
@@ -167,6 +168,20 @@ export function projectGuide(store: EditorStore): string {
 
 /** get_scene lists at most this many parts: a large scene came to 79k characters, more than a client takes in one result */
 const SCENE_LIST_MAX = 200
+
+const getLine: AgentTool = {
+  name: 'get_line',
+  description:
+    'The line as a graph, read from where the parts stand: which conveying part hands cargo to which. Each join has ' +
+    '`from`, `to` (the way cargo travels), where they meet, and a kind: end (end to end), merge (a discharging end ' +
+    "onto another's flank), divert (a receiving end at another's flank), port (an end on a part's named port) or " +
+    'carries (a conveyor and the transfer seated in its bed). `starts` are the parts nothing feeds (where a feed ' +
+    'belongs) and `ends` those that feed nothing (where a sink belongs). `dead` lists mated ends that cannot pass ' +
+    'cargo. Only seated parts are joined: a conveyor placed by coordinates a little off its neighbour is not in a join ' +
+    '(get_problems reports it). It says what the layout offers, not what the program does.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  run: ({ store }) => lineGraph(store.getState().scene.parts),
+}
 
 const getScene: AgentTool = {
   name: 'get_scene',
@@ -1080,6 +1095,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   getContext,
   syncFolder,
   getScene,
+  getLine,
   getPart,
   listCatalog,
   getPackageTool,
@@ -1147,6 +1163,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'get_guide',
   'get_context',
   'get_scene',
+  'get_line',
   'get_part',
   'list_catalog',
   'get_package',

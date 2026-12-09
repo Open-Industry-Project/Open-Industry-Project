@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import type { PartInstance, SdkPart } from '../core/types'
+import type { PackageManifest, PartPackage } from '../core/parts/partPackage'
+import { createSdkPart } from '../core/scene/scene'
+import { registerPackage } from '../core/parts/partRegistry'
+import { checkLayout } from '../core/checkLayout'
+import { formatLineGraph, lineGraph } from '../core/flow/lineGraph'
+import { commitSnap } from '../core/snap/snapCommit'
+import { joinPort } from '../core/snap/snapConveyor'
+import { findSnap } from '../core/snap/snapFeatures'
+import { buildPackage } from './buildPackage'
+
+// The line graph reads which conveyor hands cargo to which from where the shipped parts stand. Every part here is
+// seated by the snap engine, as a person or a tool seats it, and the graph must name the join that seat made.
+
+const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, import: 'default' }) as Record<string, PackageManifest>
+const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
+function loadPkg(dir: string): PartPackage {
+  const manifest = RIGS[`../../examples/parts/${dir}/rig.json`]
+  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
+  if (!manifest || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
+  const pkg = buildPackage(manifest, behavior.replace(/\r\n/g, '\n'))
+  registerPackage(pkg)
+  return pkg
+}
+const ROLLER = loadPkg('roller-conveyor')
+const TRANSFER = loadPkg('chain-transfer')
+const BOX = loadPkg('box')
+
+const DECK = 0.75
+function roller(id: string, at: [number, number, number], rotationY: number, length: number): SdkPart {
+  const p = createSdkPart(ROLLER, id, at, rotationY)
+  Object.assign(p.params, { length, width: 0.6, speed: 0.5, standHeight: DECK })
+  return p
+}
+/** `id` dropped where it stands, seated on whatever the snap engine picks among `parts` */
+function seat(parts: PartInstance[], id: string): PartInstance[] {
+  const mover = parts.find((p) => p.id === id)!
+  const c = findSnap(mover, { position: mover.position, rotationY: mover.rotationY }, parts.filter((p) => p.id !== id))
+  expect(c, `${id} seats`).not.toBeNull()
+  return [...commitSnap(parts, id, c!)]
+}
+const edges = (parts: readonly PartInstance[]) => lineGraph(parts).joins.map((j) => `${j.from} -> ${j.to} ${j.kind}${j.port ? ` ${j.port}` : ''}`)
+
+describe('lineGraph', () => {
+  it('reads a run end to end, in the direction cargo travels, with its start and its end', () => {
+    // b is dropped a little past a's front end, c past b's
+    let parts: PartInstance[] = [roller('a', [0, DECK, 0], 0, 2), roller('b', [2.05, DECK, 0.02], 0, 2), roller('c', [4.1, DECK, 0], 0, 2)]
+    parts = seat(seat(parts, 'b'), 'c')
+    const g = lineGraph(parts)
+    expect(edges(parts)).toEqual(['a -> b end', 'b -> c end'])
+    expect(g.starts).toEqual(['a'])
+    expect(g.ends).toEqual(['c'])
+    expect(g.dead).toEqual([])
+    expect(formatLineGraph(g)[1]).toMatch(/^ {2}a -> b {2}end {2}at \(1, 0\.75, 0\)$/)
+  })
+
+  it('tells a merge from a divert by which end stands at the flank', () => {
+    const main = roller('main', [0, DECK, 0], 0, 6)
+    // yaw +90° points a conveyor's front along -Z: `feed` stands on +Z and discharges into main, `take` stands on
+    // -Z with its back (receiving) end at main
+    let parts: PartInstance[] = [main, roller('feed', [-1.5, DECK, 1.5], Math.PI / 2, 2), roller('take', [1.5, DECK, -1.5], Math.PI / 2, 2)]
+    parts = seat(seat(parts, 'feed'), 'take')
+    expect(edges(parts)).toEqual(['feed -> main merge', 'main -> take divert'])
+  })
+
+  it('routes a transfer in a bed through its port, and does not also list the lane as a divert off the host', () => {
+    const host = roller('host', [0, DECK, 0], 0, 6)
+    Object.assign(host.params, { width: 0.9 })
+    let parts: PartInstance[] = [host, createSdkPart(TRANSFER, 'xfer', [1, DECK, 0], 0)]
+    parts = seat(parts, 'xfer')
+    const lane = roller('lane', [9, DECK, 9], 0, 2)
+    const c = joinPort(lane, { position: lane.position, rotationY: lane.rotationY }, parts.find((p) => p.id === 'xfer')!, 'side')
+    parts = [...commitSnap([...parts, lane], 'lane', c!)]
+    expect(edges(parts)).toEqual(['host -> xfer carries', 'xfer -> lane port side'])
+    expect(lineGraph(parts).nodes.find((n) => n.id === 'xfer')?.ports).toEqual(['side'])
+  })
+
+  it('reports two discharging ends mated to each other, and check-layout warns of it', () => {
+    // b is turned round: its front meets a's front
+    let parts: PartInstance[] = [roller('a', [0, DECK, 0], 0, 2), roller('b', [2.05, DECK, 0], Math.PI, 2)]
+    parts = seat(parts, 'b')
+    const g = lineGraph(parts)
+    expect(g.joins).toEqual([])
+    expect(g.dead.map((d) => `${d.a} ${d.b} ${d.why}`)).toEqual(['a b headOn'])
+    const found = checkLayout(parts).filter((f) => f.kind === 'headOn')
+    expect(found.map((f) => `${f.partId} ${f.severity}`)).toEqual(['a warning'])
+  })
+
+  it('leaves out a conveyor that stands apart, and a part that conveys nothing', () => {
+    const parts: PartInstance[] = [roller('a', [0, DECK, 0], 0, 2), roller('far', [0, DECK, 5], 0, 2), createSdkPart(BOX, 'box', [0, 1, 0], 0)]
+    const g = lineGraph(parts)
+    expect(g.nodes.map((n) => n.id)).toEqual(['a', 'far'])
+    expect(g.joins).toEqual([])
+    expect(g.starts).toEqual(['a', 'far'])
+  })
+})

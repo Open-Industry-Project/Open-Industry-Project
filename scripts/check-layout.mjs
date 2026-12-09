@@ -1,7 +1,7 @@
 // Headless LAYOUT check: does every part that seats onto something sit on something, and does any stand in a
 // building column?
 //
-//   npm run check-layout -- <project-folder | project.json | scene.json> [--strict] [--json]
+//   npm run check-layout -- <project-folder | project.json | scene.json> [--strict] [--graph] [--json]
 //
 // The check itself is src/core/checkLayout.ts (its header says why it reports DISCONNECTION, not collision); this is
 // its CLI. Errors fail the run (exit 1). Warnings are reported and do not, unless --strict: a conveyor end placed
@@ -11,6 +11,9 @@
 // a belt the program starts and stops without being held with that belt (boxes stack on the stopped belt). The feed
 // check needs to know which tags are DRIVEN, so the project's ST program is compiled here the way
 // check-wiring does; a program that does not compile leaves it unchecked, and says so. Exit 2 = usage/IO error.
+//
+// --graph also prints the line as a graph (src/core/flow/lineGraph.ts): which conveying part hands cargo to which, by
+// what kind of join, and the parts nothing feeds or that feed nothing. --json always carries it, as `graph`.
 
 import { readFileSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -23,9 +26,10 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const asJson = argv.includes('--json')
 const strict = argv.includes('--strict')
+const showGraph = argv.includes('--graph')
 const target = argv.find((a) => !a.startsWith('--'))
 if (!target) {
-  console.error('usage: npm run check-layout -- <project-folder | project.json | scene.json> [--strict] [--json]')
+  console.error('usage: npm run check-layout -- <project-folder | project.json | scene.json> [--strict] [--graph] [--json]')
   process.exit(2)
 }
 let stats
@@ -54,6 +58,7 @@ try {
   const { validatePart, formatPartDiagnostics } = await vite.ssrLoadModule('/src/sim/validatePart.ts')
   const { registerPackage } = await vite.ssrLoadModule('/src/core/parts/partRegistry.ts')
   const { checkLayout, exerciseProgram, formatLayoutFinding } = await vite.ssrLoadModule('/src/core/checkLayout.ts')
+  const { lineGraph, formatLineGraph } = await vite.ssrLoadModule('/src/core/flow/lineGraph.ts')
   const { checkWiring, wiredBindings } = await vite.ssrLoadModule('/src/plc/wiring.ts')
   const { LocalPlcLink } = await vite.ssrLoadModule('/src/plc/link/plcLink.ts')
   const { controllerFor, runnableSource } = await vite.ssrLoadModule('/src/plc/controller.ts')
@@ -150,7 +155,7 @@ try {
       }
     }
     const findings = checkLayout(parts, driven.tags ? { drivenTags: driven.tags, feedRunsWithoutBelt } : {})
-    scenes.push({ project: entry.name, parts: parts.length, findings, ...(driven.note ? { note: driven.note } : {}) })
+    scenes.push({ project: entry.name, parts: parts.length, findings, graph: lineGraph(parts), ...(driven.note ? { note: driven.note } : {}) })
   }
 
   const all = scenes.flatMap((s) => s.findings)
@@ -163,6 +168,7 @@ try {
     for (const s of scenes) {
       console.log(`\nproject "${s.project}" - ${s.parts} part(s)`)
       if (s.note) console.log(`  note: ${s.note}`)
+      if (showGraph) for (const line of formatLineGraph(s.graph)) console.log(`  ${line}`)
       for (const f of s.findings) console.log(`  ${f.severity === 'error' ? '✗' : '!'} ${formatLayoutFinding(f)}`)
       if (s.findings.length === 0) console.log('  ✓ every part that needs a host has one, none stands in a building column, no conveyor end stands just short of another, and no box feed drops loose onto a belt the program stops')
     }

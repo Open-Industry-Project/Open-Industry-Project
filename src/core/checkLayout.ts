@@ -30,6 +30,9 @@
 // The fourth: a tilted conveyor. The run honours a part's pitch and roll for a rig's beams, zones and bodies, but a
 // conveyor's joins, guards and flow are worked out level (tiltFindings).
 //
+// The fifth: two conveyors mated end to end that both discharge there. Cargo from each stops against the other's
+// (found in nearMissFindings, which already asks the snap engine about each pair; flow/lineGraph.ts lists the same joins).
+//
 // Not reported: `chain` and `edges` (peer relationships; one lone fence is not an error) and `surfaces` (the host
 // half needs no guest).
 //
@@ -43,7 +46,8 @@ import { bedOf, conveyorEndsOf, isConveyorLike, partFootprint, toLocalXZ, toWorl
 import { commsOn } from './conveyor/conveyorDirection'
 import { INTERIOR_COLUMN_SIZE, interiorColumnHeight, interiorColumns } from './building/buildingColumns'
 import { cargoView } from './frame'
-import { snapConveyor } from './snap/snapConveyor'
+import { isOutputEnd, snapConveyor } from './snap/snapConveyor'
+import { MATED_MOVE, MATED_TURN } from './flow/lineGraph'
 import type { PartInstance } from './types'
 
 /**
@@ -76,8 +80,9 @@ export interface LayoutFinding {
    *  drops onto a driven belt without being held with it (a warning). 'endJoinSide': a conveyor's end meets the side
    *  of a bed that takes end joins only, a spur (a warning). 'nearMiss': a conveyor stands close to mating another
    *  and is not mated (a warning). 'tilted': a conveyor is pitched or rolled, and its joins, guards and
-   *  flow are worked out level (a warning). */
-  kind: 'unseated' | 'column' | 'feed' | 'endJoinSide' | 'nearMiss' | 'tilted'
+   *  flow are worked out level (a warning). 'headOn': two conveyors mated end to end both discharge there (a
+   *  warning). */
+  kind: 'unseated' | 'column' | 'feed' | 'endJoinSide' | 'nearMiss' | 'tilted' | 'headOn'
   /** 'error' fails the CLI; 'warning' is reported and does not (unless --strict) */
   severity: 'error' | 'warning'
   detail: string
@@ -290,9 +295,6 @@ function tiltFindings(parts: readonly PartInstance[]): LayoutFinding[] {
   return out
 }
 
-/** a conveyor the snap would move less than this (m), and turn less than MATED_TURN (rad), is mated */
-const MATED_MOVE = 0.005
-const MATED_TURN = 0.01
 /** past this snap cost (m moved at the mating end, plus the engine's weights for a turn and a height step) the two
  *  are apart on purpose */
 const NEAR_MISS = 0.15
@@ -308,6 +310,8 @@ const NEAR_MISS = 0.15
 function nearMissFindings(boxes: readonly WorldBox[]): LayoutFinding[] {
   const conveyors = boxes.filter((b) => isConveyorLike(b.part))
   const best = new Map<string, { part: PartInstance; other: PartInstance; cost: number; move: number; turn: number; join: string }>()
+  // mated end to end with both ends discharging: cargo from each stops against the other's
+  const headOn = new Map<string, { part: PartInstance; other: PartInstance; at: string }>()
   for (const a of conveyors) {
     for (const b of conveyors) {
       if (a === b || !inContact(a, b)) continue
@@ -327,6 +331,11 @@ function nearMissFindings(boxes: readonly WorldBox[]): LayoutFinding[] {
       // mated from either side is mated: the pair is then never a finding
       if (move <= MATED_MOVE && turn <= MATED_TURN) {
         best.set(key, { part: p, other: b.part, cost: -1, move, turn, join: '' })
+        const ends = /^(front|back) -> end:(front|back)$/.exec(c.join ?? '')
+        if (ends && isOutputEnd(p, ends[1] as 'front' | 'back') && isOutputEnd(b.part, ends[2] as 'front' | 'back') && !headOn.has(key)) {
+          const [first, second] = p.id < b.part.id ? [p, b.part] : [b.part, p]
+          headOn.set(key, { part: first, other: second, at: [c.junction.x, c.junction.y, c.junction.z].map((v) => Math.round(v * 1000) / 1000 || 0).join(', ') })
+        }
         continue
       }
       const had = best.get(key)
@@ -334,6 +343,18 @@ function nearMissFindings(boxes: readonly WorldBox[]): LayoutFinding[] {
     }
   }
   const out: LayoutFinding[] = []
+  for (const f of headOn.values()) {
+    const name = typeof f.part.name === 'string' && f.part.name !== '' ? f.part.name : undefined
+    const otherName = typeof f.other.name === 'string' && f.other.name !== '' ? `${f.other.name} (${f.other.id})` : f.other.id
+    out.push({
+      partId: f.part.id,
+      ...(name !== undefined ? { partName: name } : {}),
+      packageId: f.part.type === 'part' ? f.part.packageId : f.part.type,
+      kind: 'headOn',
+      severity: 'warning',
+      detail: `discharges into the discharging end of ${otherName} at (${f.at}): cargo from each stops against the other's. Turn one of them round, or reverse it`,
+    })
+  }
   for (const f of best.values()) {
     if (f.cost < 0) continue
     const name = typeof f.part.name === 'string' && f.part.name !== '' ? f.part.name : undefined

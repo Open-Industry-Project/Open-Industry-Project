@@ -239,7 +239,7 @@ function isCurvedPart(part: PartInstance): boolean {
  * speed or the snap's own `reverse` flag, which is why this reads the folded direction (conveyorDirection.ts)
  * rather than the raw param. A straight discharges at its front (reverse ignored).
  */
-function isOutputEnd(part: PartInstance, end: 'front' | 'back'): boolean {
+export function isOutputEnd(part: PartInstance, end: 'front' | 'back'): boolean {
   if (isCurvedPart(part)) {
     return (end === 'front') !== conveyorSpeedOf(part) < 0
   }

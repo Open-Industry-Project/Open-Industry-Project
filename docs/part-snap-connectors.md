@@ -87,6 +87,16 @@ its flanks need no declaration.
 
 `oip.chain-transfer` declares `side`, the end of its lanes on the discharge side (`chainTransferPort.test.ts`).
 
+## The line graph
+
+`lineGraph(parts)` (core/flow/lineGraph.ts) reads which conveying part hands cargo to which from where the parts
+stand. It stores nothing. For each conveyor and each neighbour it asks the snap engine where the conveyor would seat
+from its own pose; an answer that leaves it where it is means the two are mated, and the join label says which end
+met which socket. Direction comes from the end (a conveyor discharges at one end) and from a port's `flow`. A ported
+part standing in a conveyor's bed (a transfer) is joined to that conveyor as `carries`, and a lane on its port is
+not also listed as a divert off the host. `check-layout --graph` prints it and the agent door serves it as
+`get_line`. It says what the layout offers, not what the program does.
+
 ## Conveyor to conveyor
 
 The conveyor engine (`snapConveyor` in `src/core/snap/snapConveyor.ts`) follows the same idea inside itself. It
