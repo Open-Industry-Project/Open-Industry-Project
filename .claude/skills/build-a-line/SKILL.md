@@ -21,6 +21,7 @@ skill is the procedure only.
 | Learn the parts | `list_catalog`, `get_package` | `npm run catalog`, `npm run catalog -- <id>` |
 | Place | `add_part` (with `onto`, placed and seated in one step), `snap_part` | `npm run add-part -- <folder> <id> --params ...`, `npm run snap-part -- ... --project <folder> --write` |
 | Retune | `update_part` | `npm run edit-part -- <folder> <partId> --params ...` |
+| Take out | `delete_parts` | `npm run remove-part -- <folder> <partId...>` |
 | Copy a station | `duplicate_parts` (offset + tag renames) | `npm run duplicate-parts -- <folder> <ids> --offset x,y,z --rename Old=New` |
 | Program | `set_program`, or one POU with `set_pou`; `check_program` checks without keeping | write `plc/*.st`, list it in `project.json`, then `npm run check-st -- <folder>` |
 | Rename a tag | `rename_tag` (moves the wiring too; `set_program` does not) | `npm run rename-tag -- <folder> <from> <to>` |

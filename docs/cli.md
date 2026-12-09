@@ -125,6 +125,9 @@ Never hand-edit scene.json; these go through the same checks the editor does.
     the rules do not cut is refused, and open doors a rules or size change removes are dropped and listed.
   - `--docks` prints which perimeter cells each wall holds (what a rule's `start` counts) and every dock door with
     its key, wall, position and state. Alone, it writes nothing.
+- **`npm run remove-part -- <project-folder> <partId...>`** - takes parts out of a project's scene. A part
+  soft-parented under a removed one goes with it, as Delete in the editor does. It names every part left that still
+  refers to a removed id in a param (a spawner held with a removed conveyor).
 - **`npm run duplicate-parts -- <project-folder> <partId...> --offset dx,dy,dz [--rename Old=New,...] [--tag-suffix S] [--id-suffix S] [--strict]`**
   - copy a station. Its subtree comes along, parent and partRef links inside the group follow the copies, links
   outside are kept, and tags are renamed. A second writer of a tag is a warning that `--strict` fails. Seam geometry
