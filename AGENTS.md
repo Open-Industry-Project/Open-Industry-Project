@@ -328,8 +328,10 @@ which handles the server, teardown, the WebGPU error guard and the machine-wide 
 - **For a parallel batch, run `npm run e2e:server` once**; scripts attach to it. `npm run gates` owns its own.
 - **A `FAIL` from the GPU guard** means a render bundle drew a freed resource: read
   [src/render/gpuRetire.ts](src/render/gpuRetire.ts).
-- **Headless WebGL uses the real GPU on Windows; headless never runs WebGPU.** A WebGPU leg needs `--headed` or
-  `channel: 'msedge'`. `OIP_E2E_SOFTWARE_GL=1` restores SwiftShader.
+- **Headless WebGL uses the real GPU on Windows; the default headless launch never runs WebGPU.** A WebGPU leg
+  launches with `launchWebGpu()` ([e2e/_webgpuBrowser.mjs](e2e/_webgpuBrowser.mjs)), never `headless: false`: it
+  runs the full browser headless and opens no window. A desktop gate's window opens off screen. `OIP_E2E_SHOW=1`
+  shows both, to watch a run. `OIP_E2E_SOFTWARE_GL=1` restores SwiftShader.
 - **Check a run's conditions before trusting its timings**: `run-gates` prints CONTENDED RUN when the box was busy.
 - **Don't trust a run taken while `src/` is being edited**: HMR (and a render edit's full reload) kills scripts
   mid-evaluate. Let the tree go quiet, or use `npm run preview:prod`.

@@ -30,6 +30,8 @@ import { installCleanup, spawnedPids, treeKill } from './_procs.mjs'
 // own assertions: a bad frame still has the right positions, params and draw counts. A new gate gets
 // it by calling startServer().
 import './_gpuGuard.mjs'
+// Same reason, for the desktop gates: their window opens off screen and without focus (e2e/_background.mjs).
+import './_background.mjs'
 // The GPU lease is here for the same reason: a machine has one GPU, and agents that don't know about
 // each other can't queue for it otherwise. Every script calls `startServer()`, so every script takes
 // the lease (e2e/_lease.mjs explains the design and how to opt out).

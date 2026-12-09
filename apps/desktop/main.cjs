@@ -67,6 +67,11 @@ function editorUrl(base) {
 }
 const packaged = app.isPackaged
 const devUrl = packaged ? '' : process.env.DESKTOP_URL || ''
+// An e2e gate's window opens off screen and without focus (e2e/_background.mjs sets this), so a run does
+// not cover what the person at the machine is doing. Never in an installed app.
+const backgroundRun = !packaged && process.env.OIP_E2E_BACKGROUND === '1'
+// Chromium stops drawing frames in a window it thinks nobody can see, and an off-screen one counts.
+if (backgroundRun) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 const TARGET_URL = editorUrl(devUrl || 'http://localhost:5173')
 const prodMode = packaged || (process.env.OIP_DESKTOP_PROD === '1' && !devUrl)
 // The build a prod-mode window serves: the installer's copy (electron-builder `extraResources`), or the
@@ -147,6 +152,12 @@ function visibleBounds(bounds) {
     bounds.x < area.x + area.width &&
     bounds.y < area.y + area.height
   return onScreen ? { ...bounds, width, height } : { width, height }
+}
+
+/** Where a background run's window goes: the size a maximized one has, past the edge of every display. */
+function offScreenBounds() {
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize
+  return { x: -32000, y: -32000, width, height }
 }
 
 // ── What a launch looks like before the app exists ────────────────────────────────────────────────
@@ -334,7 +345,7 @@ function createWindow(url = TARGET_URL) {
   const beside = focusedAppWindow()
   const near = beside?.getNormalBounds()
   const win = new BrowserWindow({
-    ...visibleBounds(near ? { ...near, x: near.x + 32, y: near.y + 32 } : saved?.bounds),
+    ...(backgroundRun ? offScreenBounds() : visibleBounds(near ? { ...near, x: near.x + 32, y: near.y + 32 } : saved?.bounds)),
     ...iconOption,
     ...titleBar(),
     // …only until the geometry below is applied - NOT until ready-to-show. A window shown before
@@ -398,7 +409,8 @@ function createWindow(url = TARGET_URL) {
 
   // First run (no memory) → maximize; otherwise restore whatever maximized state the user left. A second window
   // follows the one it opened beside.
-  if (beside ? beside.isMaximized() : !saved || saved.maximized) win.maximize()
+  // A background run keeps the size of a maximized window and stays off screen: maximizing would put it on one.
+  if (!backgroundRun && (beside ? beside.isMaximized() : !saved || saved.maximized)) win.maximize()
 
   // which project this window has: forgotten when its page goes, until the new page reports again
   const contentsId = win.webContents.id
@@ -416,7 +428,8 @@ function createWindow(url = TARGET_URL) {
   // the "it launched" signal, and the alternative measured as ~700ms of nothing at all. What must not
   // leak is that it is EMPTY until the document lands, which two things cover: titleBar() (an empty
   // window is one flat shade, caption buttons and all) and the boot skeleton, which fills it.
-  win.show()
+  if (backgroundRun) win.showInactive()
+  else win.show()
   markLaunch('shown')
 
   // Persist on close. getNormalBounds() is the UN-maximized rect, so maximizing doesn't overwrite the

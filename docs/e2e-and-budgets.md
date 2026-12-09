@@ -199,8 +199,13 @@ than SwiftShader, cuts the batch time, and avoids a set of failures caused by co
 software. Playwright's headless shell exposes a WebGPU adapter but ships no `dxil.dll`, so `requestDevice`
 fails and three falls back to its WebGL2 backend under a `WebGPURenderer`, a pairing no user runs where the Dawn
 pre-warms compile synchronously. [createRenderer.ts](../src/render/viewport/createRenderer.ts) refuses it and uses
-`WebGLRenderer`, so a headless gate's `isWebGPURenderer` is false. A WebGPU leg needs `--headed` or installed Edge
-(`channel: 'msedge'`). `OIP_E2E_SOFTWARE_GL=1` restores SwiftShader. A caller that picked a backend itself
+`WebGLRenderer`, so a headless gate's `isWebGPURenderer` is false. The full browser in headless mode does create
+a device, so a WebGPU leg launches through `launchWebGpu()` ([e2e/_webgpuBrowser.mjs](../e2e/_webgpuBrowser.mjs)):
+Playwright's full Chromium headless (`channel: 'chromium'`), then installed Edge headless, then a headed window
+opened off screen. Each headless candidate is asked for a device before a gate gets it. A desktop gate's window
+opens off screen and without focus too ([e2e/_background.mjs](../e2e/_background.mjs)); a gate that checks focus
+or window state passes `OIP_E2E_BACKGROUND: '0'` in its launch env. `OIP_E2E_SHOW=1` puts every gate window on
+screen, to watch a run. `OIP_E2E_SOFTWARE_GL=1` restores SwiftShader. A caller that picked a backend itself
 (`perf-webgpu-*.mjs`, `verify-browser-authoring-persistence.mjs`) is left alone. With a real GPU, locator actions
 don't stall on frames, so the `page.mouse` workarounds in some scripts are redundant.
 
