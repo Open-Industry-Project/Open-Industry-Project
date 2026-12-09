@@ -37,7 +37,7 @@ const WAYPOINTS = [
 ]
 const JOBS = [
   [0, MOVE, 1, 1],
-  [0, MOVE, 2, 0],
+  [0, MOVE, 2, 0, 40],
   [0, VACUUM, 1, 0],
   [0, WAIT, 0.4, 0],
   [0, MOVE, 1, 1],
@@ -123,6 +123,11 @@ try {
   }))
   check('two job cards, named', jobs === 2 && firstJob.name === 'Pick part', `${jobs} jobs, first "${firstJob.name}"`)
   check('steps read as what they do, waypoints by name', firstJob.steps[0] === 'Move Above pick Blend' && firstJob.steps[1] === 'Move Pick Stop', JSON.stringify(firstJob.steps.slice(0, 3)))
+  // a Move's third setting is its speed. A row written before it existed has no cell for it and runs at full speed.
+  const speeds = await page.locator('.prog-job').first().locator('.prog-step').evaluateAll((els) => els.slice(0, 2).map((s) => s.querySelector('.prog-arg-number input')?.value))
+  check('a Move shows its speed, and one stored without a speed shows 100', speeds.join('|') === '100|40', speeds.join('|'))
+  const argRows = await page.locator('.prog-job').first().locator('.prog-step').first().locator('.prog-arg').evaluateAll((els) => new Set(els.map((e) => Math.round(e.getBoundingClientRect().top))).size)
+  check('the three settings of a Move sit on one line', argRows === 1, `${argRows} line(s)`)
   const tagged = await page.locator('.prog-job').nth(1).locator('.prog-step').first().locator('select.prog-arg').first().evaluate((s) => s.selectedOptions[0]?.textContent)
   check('a Wait for names the tag its input is wired to', tagged === 'Input 1 · PlaceClear', tagged)
   const waypointNames = await page.locator('[data-param="waypoints"] .array-elem-name').evaluateAll((els) => els.map((e) => e.value))

@@ -186,6 +186,11 @@
   min-width: 0;
 }
 
+/* a third argument is a short number (a Move's speed), and the second a short choice, so the row name keeps the rest */
+.prog-args-wide {
+  grid-template-columns: minmax(0, 1fr) 52px 46px;
+}
+
 .prog-field {
   --prog-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 6 8 11l4.5-5z' fill='%238b9097'/%3E%3C/svg%3E");
 }

@@ -335,7 +335,9 @@ export interface ProgramOp {
  * One argument of a program step, stored as a number.
  *   `row`    - a row of another `'numberList'` param (`of`), picked by its {@link ParamSpec.rowNames} name. An index that
  *              is no longer in the table is stored as -1 and shown as missing, never silently re-pointed.
- *   `number` - a value, with the same `unit` / `min` / `max` / `step` a `'number'` param takes.
+ *   `number` - a value, with the same `unit` / `min` / `max` / `step` a `'number'` param takes. A stored value below
+ *              `min` is a cell that was never set (a row written before the argument existed): the Inspector shows
+ *              `default` for it, and the part should run it as `default` too.
  *   `choice` - one of a fixed set. An option may name a `'tag'` param (`param`), and the Inspector then shows the tag
  *              it is bound to beside the label ("Input 1 · Safe"), so a step reads as the signal it waits on.
  */

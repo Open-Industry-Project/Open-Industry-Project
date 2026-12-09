@@ -105,6 +105,8 @@ export function ProgramField({ title, tooltip, program, arity, rows, names, tabl
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set())
   const [selected, setSelected] = useState<number | null>(null)
   const views = programViews(rows, names)
+  // a third column on every step when any kind of step takes three arguments, so the arguments still line up
+  const wide = program.ops.some((o) => (o.args?.length ?? 0) > 2)
   const jobName = (p: number): string => names[p] || t(M.jobN, { n: p + 1 })
   const namesFor = (n: number): string[] => Array.from({ length: n }, (_, i) => names[i] ?? '')
 
@@ -132,11 +134,13 @@ export function ProgramField({ title, tooltip, program, arity, rows, names, tabl
   const argControl = (a: ProgramArg, value: number, row: number, j: number, opLabel: string) => {
     const set = (v: number): void => onChange(setArg(rows, row, j, v))
     const name = a.label ?? opLabel
-    if (a.kind === 'number')
+    if (a.kind === 'number') {
+      // a cell below the least the argument takes was never set (a row written before the argument existed)
+      const shown = a.default !== undefined && a.min !== undefined && value < a.min ? a.default : value
       return (
         <span className="prog-arg prog-arg-number" key={j} title={a.label}>
           <SpinSlider
-            value={value}
+            value={shown}
             decimals={a.step !== undefined && a.step < 1 ? Math.min(3, String(a.step).split('.')[1]?.length ?? 1) : 0}
             unit={a.unit}
             min={a.min}
@@ -148,6 +152,7 @@ export function ProgramField({ title, tooltip, program, arity, rows, names, tabl
           />
         </span>
       )
+    }
     if (a.kind === 'row') {
       const tbl = table(a.of)
       const missing = !(Number.isInteger(value) && value >= 0 && value < tbl.rows.length)
@@ -291,7 +296,7 @@ export function ProgramField({ title, tooltip, program, arity, rows, names, tabl
                               </option>
                             ))}
                           </select>
-                          <span className="prog-args" onClick={stopRowClick}>
+                          <span className={wide ? 'prog-args prog-args-wide' : 'prog-args'} onClick={stopRowClick}>
                             {(op?.args ?? []).map((a, j) => argControl(a, s.values[2 + j] ?? 0, s.row, j, op!.label))}
                           </span>
                           {selected === s.row && (
