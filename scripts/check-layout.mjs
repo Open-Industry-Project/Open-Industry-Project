@@ -5,7 +5,9 @@
 //
 // The check itself is src/core/checkLayout.ts (its header says why it reports DISCONNECTION, not collision); this is
 // its CLI. Errors fail the run (exit 1). Warnings are reported and do not, unless --strict: a conveyor end placed
-// against a spur's side (a spur takes end joins only, so its guard stays closed there), and a box feed dropping onto
+// against a spur's side (a spur takes end joins only, so its guard stays closed there), a conveyor end a little
+// short of mating another's (a gap, a height step, a few degrees: where the snap would seat it is not where it
+// stands), a tilted conveyor (its joins, guards and flow are worked out level), and a box feed dropping onto
 // a belt the program starts and stops without being held with that belt (boxes stack on the stopped belt). The feed
 // check needs to know which tags are DRIVEN, so the project's ST program is compiled here the way
 // check-wiring does; a program that does not compile leaves it unchecked, and says so. Exit 2 = usage/IO error.
@@ -162,11 +164,11 @@ try {
       console.log(`\nproject "${s.project}" - ${s.parts} part(s)`)
       if (s.note) console.log(`  note: ${s.note}`)
       for (const f of s.findings) console.log(`  ${f.severity === 'error' ? '✗' : '!'} ${formatLayoutFinding(f)}`)
-      if (s.findings.length === 0) console.log('  ✓ every part that needs a host has one, none stands in a building column, and no box feed drops loose onto a belt the program stops')
+      if (s.findings.length === 0) console.log('  ✓ every part that needs a host has one, none stands in a building column, no conveyor end stands just short of another, and no box feed drops loose onto a belt the program stops')
     }
     // Printed because a pass here is easy to over-read: this check answers one question, and a scene
     // can still be wrong in ways nothing checks (see docs: geometry is barely graded).
-    console.log(`\n${errors} error(s), ${warnings} warning(s). This checks SEATING, building COLUMNS, conveyor ends against a spur's side and box feeds onto driven belts only - it does not judge spacing, orientation or flow.`)
+    console.log(`\n${errors} error(s), ${warnings} warning(s). This checks SEATING, building COLUMNS, conveyor ends against a spur's side or just short of another end, and box feeds onto driven belts only - it does not judge spacing, orientation or flow.`)
   }
   process.exitCode = errors > 0 || (strict && warnings > 0) ? 1 : 0
 } finally {

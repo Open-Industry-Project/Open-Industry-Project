@@ -35,13 +35,21 @@ A line needs a part the catalog lacks: that is the `make-a-part` skill. Look at 
 `npm run shot-project -- <folder>`)
 before you call it done: a test cannot see a sensor mounted on the wrong side or a model floating above its stand.
 
-Never hand-edit a scene file. Placement goes through the snap engine and the parameter checks, and a hand-written
-pose or param skips both.
+Never hand-edit a scene file. Placement goes through `add-part` / `snap-part`, which run the parameter checks, and
+a hand-written pose or param skips them.
 
 ## 1. Lay out
 
-- Seat a device on a host with `add_part`'s `onto` or `snap_part` / `snap-part --write`, never by computing coordinates. A part is a
-  volume, and its origin is not always its centre: a belt's origin is its tail, a roller conveyor's is its centre.
+- Parts that mate are seated with the snap: a conveyor onto a conveyor, a device onto its host (`add_part`'s `onto`,
+  `snap_part` / `snap-part --write`). The snap also fits params and sets the parent, which a typed pose does not. A
+  part is a volume, and its origin is not always its centre: a belt's origin is its tail, a roller conveyor's is
+  its centre.
+- A part that mates with nothing (a robot beside the line, a spawner over a belt, a sink) is placed by
+  coordinates, measured off the parts it serves (`catalog -- <id>` gives a part's extents and origin).
+- `check-layout --strict` holds either way: it fails on a device with no host and on a conveyor end that stands
+  just short of mating another. Run it after every placement.
+- A machine made from a model snaps like a conveyor once its part declares a bed. If `snap-part` answers "no snap"
+  for one, fix the part (the `make-a-part` skill, "A machine that conveys" in the part guide), not the placement.
 - Set sizes through the params the catalog lists. A belt has no `length`; it is shaped by `segments`. A param
   that does not exist changes nothing and reports nothing.
 - A spawner drops each item with its centre 0.2 m below the spawner's origin. Place the spawner so that point is

@@ -544,7 +544,8 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
 
   // parts that declare they seat onto a host and have none near them, and parts standing in an interior building
   // column: the check-layout CLI's errors, so they are errors here too (core/checkLayout.ts says why it reports
-  // disconnection, and the column clash is its one collision). A conveyor end against a spur's side is its warning.
+  // disconnection, and the column clash is its one collision). A conveyor end against a spur's side, and a conveyor a little short of
+  // mating another, are its warnings.
   for (const f of checkLayout(input.parts)) {
     problems.push({ key: `layout:${f.kind}:${f.partId}`, severity: f.severity, group: 'Layout', subject: f.partName ?? f.partId, message: f.detail, parts: [f.partId] })
   }

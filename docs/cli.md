@@ -168,7 +168,10 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   disconnection, not collision: a naive overlap test flags 303 pairs on the correct demo scene (src/core/checkLayout.ts
   explains). Its one collision check is a part standing in an interior building column (src/core/building/buildingColumns.ts).
   It also warns, and `--strict` fails, when a conveyor's end meets a spur's side (a spur takes end joins only, so its
-  guard stays closed there), and when a box spawner drops onto a belt the program starts and stops without being held
+  guard stays closed there), when a conveyor's end stands close to another's and is not mated to it (a gap, a
+  height step or a few degrees: the snap engine is asked where the part would seat, so a pose typed in passes when
+  it is the pose the snap gives), when a conveyor is pitched or rolled (the run builds a rig's beams, zones,
+  bodies and decks at a part's tilt, but a conveyor's joins, guards and flow are worked out level), and when a box spawner drops onto a belt the program starts and stops without being held
   with it by `conveyorId` + `keepSpacing`: boxes stack on the stopped belt.
 - **`npm run test-project -- <folder>`** - control logic behaves. Exit 1 = a check failed, 3 = the project or a test
   could not run. `--only` takes an exact file or test name and falls back to a substring only when nothing matches

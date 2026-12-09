@@ -75,6 +75,11 @@ test cannot see:
 - the part faces the way the line flows, and a sensor or a mount faces its host;
 - moving links turn about the right point: drive a joint from the behavior and look again.
 
+A machine from a model that carries cargo through it needs a conveyor bed before a line can use it: other conveyors
+snap to a declared bed, never to a `conveys` deck. The guide's "A machine that conveys" has the steps (origin
+at mid-deck on the deck top, `conveyor.bed: "straight"`, locked `length` and `width`). `check-part` says when a rig
+conveys with no bed, when the decks are not where the bed is, and when a solid stands in the lane.
+
 ## 4. Prove it in a scene
 
 Put the part where it works: a conveyor with a box on it, a sensor over a belt. Write a test that fails without

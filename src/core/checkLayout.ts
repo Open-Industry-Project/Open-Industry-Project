@@ -23,6 +23,13 @@
 // program's outputs, a part's `out` tags), which only the caller can say, so it runs only when given `drivenTags`:
 // a belt nobody drives runs on its own and is fine.
 //
+// The third: a conveyor's end placed close to mating another's end and not mated (a gap, a height step, a few
+// degrees off). The snap engine is asked where the part would seat against its neighbour from where it stands, so
+// a part placed by coordinates passes when the coordinates are the ones the snap gives (nearMissFindings).
+//
+// The fourth: a tilted conveyor. The run honours a part's pitch and roll for a rig's beams, zones and bodies, but a
+// conveyor's joins, guards and flow are worked out level (tiltFindings).
+//
 // Not reported: `chain` and `edges` (peer relationships; one lone fence is not an error) and `surfaces` (the host
 // half needs no guest).
 //
@@ -30,11 +37,13 @@
 // registered (true anywhere a scene is loaded).
 
 import { getPackage } from './parts/partRegistry'
+import { isCargoPackage } from './parts/partPackage'
 import { packageParamSpecs, switchValue, visibleWhenHolds } from './packageParams'
 import { bedOf, conveyorEndsOf, isConveyorLike, partFootprint, toLocalXZ, toWorldXZ } from './parts/partGeometry'
 import { commsOn } from './conveyor/conveyorDirection'
 import { INTERIOR_COLUMN_SIZE, interiorColumnHeight, interiorColumns } from './building/buildingColumns'
 import { cargoView } from './frame'
+import { snapConveyor } from './snap/snapConveyor'
 import type { PartInstance } from './types'
 
 /**
@@ -65,8 +74,10 @@ export interface LayoutFinding {
   packageId: string
   /** 'unseated': declares a host and has none. 'column': stands in an interior building column. 'feed': a box feed
    *  drops onto a driven belt without being held with it (a warning). 'endJoinSide': a conveyor's end meets the side
-   *  of a bed that takes end joins only, a spur (a warning). */
-  kind: 'unseated' | 'column' | 'feed' | 'endJoinSide'
+   *  of a bed that takes end joins only, a spur (a warning). 'nearMiss': a conveyor stands close to mating another
+   *  and is not mated (a warning). 'tilted': a conveyor is pitched or rolled, and its joins, guards and
+   *  flow are worked out level (a warning). */
+  kind: 'unseated' | 'column' | 'feed' | 'endJoinSide' | 'nearMiss' | 'tilted'
   /** 'error' fails the CLI; 'warning' is reported and does not (unless --strict) */
   severity: 'error' | 'warning'
   detail: string
@@ -241,8 +252,103 @@ export function checkLayout(parts: readonly PartInstance[], options: LayoutCheck
   }
   findings.push(...columnFindings(parts))
   findings.push(...endJoinSideFindings(parts))
+  findings.push(...nearMissFindings(boxes))
+  findings.push(...tiltFindings(parts))
   if (options.drivenTags) findings.push(...feedFindings(parts, options.drivenTags, options.feedRunsWithoutBelt))
   return findings.sort((a, b) => a.partId.localeCompare(b.partId) || a.kind.localeCompare(b.kind))
+}
+
+/** a pitch or roll under this (rad) is level */
+const LEVEL = 1e-3
+
+/**
+ * Every tilted conveyor. The run builds a rig's beams, zones, bodies and decks at the part's pitch and roll
+ * (rotationX, rotationZ), so a tilted sensor or machine works as drawn. A conveyor is the exception: its joins,
+ * guard runs and flow are worked out level, and a part that is not a rig is built from its yaw alone. Cargo is
+ * exempt: its body carries its full orientation.
+ */
+function tiltFindings(parts: readonly PartInstance[]): LayoutFinding[] {
+  const out: LayoutFinding[] = []
+  for (const p of parts) {
+    if (p.type !== 'part' || (Math.abs(p.rotationX ?? 0) < LEVEL && Math.abs(p.rotationZ ?? 0) < LEVEL)) continue
+    const pkg = getPackage(p.packageId)
+    if (!pkg || isCargoPackage(pkg)) continue
+    const rig = pkg.geometry.kind === 'rig'
+    if (pkg.geometry.kind === 'rig' && !pkg.geometry.links.some((l) => l.conveys)) continue
+    const name = typeof p.name === 'string' && p.name !== '' ? p.name : undefined
+    out.push({
+      partId: p.id,
+      ...(name !== undefined ? { partName: name } : {}),
+      packageId: p.packageId,
+      kind: 'tilted',
+      severity: 'warning',
+      detail: rig
+        ? 'is pitched or rolled, and it conveys: its deck is built at the tilt, but its joins, guards and flow are worked out level. Slope a conveyor with its own params'
+        : 'is pitched or rolled, and the run builds this part from its position and yaw only, so it works as if level. Shape it with its own params',
+    })
+  }
+  return out
+}
+
+/** a conveyor the snap would move less than this (m), and turn less than MATED_TURN (rad), is mated */
+const MATED_MOVE = 0.005
+const MATED_TURN = 0.01
+/** past this snap cost (m moved at the mating end, plus the engine's weights for a turn and a height step) the two
+ *  are apart on purpose */
+const NEAR_MISS = 0.15
+
+/**
+ * Every pair of conveyors that stand close to mating and are not mated. For each conveyor near another, the
+ * conveyor engine answers where it would seat against that neighbour from its own pose. No answer, or a costly
+ * one, means they are apart. An answer that leaves it where it is means they are mated. A cheap answer that moves
+ * it is the finding: cargo crosses a gap or a step there, and the guards do not open for a join that is not one.
+ * A body standing over the other's bed (an overlap the engine treats by its own rule) is left alone, and so is an
+ * end at another's flank. One finding a pair, on the part the smaller move would fix.
+ */
+function nearMissFindings(boxes: readonly WorldBox[]): LayoutFinding[] {
+  const conveyors = boxes.filter((b) => isConveyorLike(b.part))
+  const best = new Map<string, { part: PartInstance; other: PartInstance; cost: number; move: number; turn: number; join: string }>()
+  for (const a of conveyors) {
+    for (const b of conveyors) {
+      if (a === b || !inContact(a, b)) continue
+      const p = a.part
+      let c: ReturnType<typeof snapConveyor>
+      try {
+        c = snapConveyor(p, { position: [p.position[0], p.position[1], p.position[2]], rotationY: p.rotationY }, b.part)
+      } catch {
+        continue
+      }
+      // end to end only: how far a merging end stands off a flank is the layout's choice (a guard, a flange)
+      if (c === null || c.override || c.cost > NEAR_MISS || c.join?.includes('flank')) continue
+      const move = Math.hypot(c.pose.position[0] - p.position[0], c.pose.position[1] - p.position[1], c.pose.position[2] - p.position[2])
+      const d = (c.pose.rotationY - p.rotationY) % (2 * Math.PI)
+      const turn = Math.abs(d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d)
+      const key = p.id < b.part.id ? `${p.id}\u0000${b.part.id}` : `${b.part.id}\u0000${p.id}`
+      // mated from either side is mated: the pair is then never a finding
+      if (move <= MATED_MOVE && turn <= MATED_TURN) {
+        best.set(key, { part: p, other: b.part, cost: -1, move, turn, join: '' })
+        continue
+      }
+      const had = best.get(key)
+      if (had === undefined || (had.cost >= 0 && c.cost < had.cost)) best.set(key, { part: p, other: b.part, cost: c.cost, move, turn, join: c.join ?? '' })
+    }
+  }
+  const out: LayoutFinding[] = []
+  for (const f of best.values()) {
+    if (f.cost < 0) continue
+    const name = typeof f.part.name === 'string' && f.part.name !== '' ? f.part.name : undefined
+    const otherName = typeof f.other.name === 'string' && f.other.name !== '' ? `${f.other.name} (${f.other.id})` : f.other.id
+    const off = [`${Math.round(f.move * 1000)} mm`, ...(f.turn > MATED_TURN ? [`${Math.round((f.turn * 1800) / Math.PI) / 10} deg`] : [])].join(' and ')
+    out.push({
+      partId: f.part.id,
+      ...(name !== undefined ? { partName: name } : {}),
+      packageId: f.part.type === 'part' ? f.part.packageId : f.part.type,
+      kind: 'nearMiss',
+      severity: 'warning',
+      detail: `stands ${off} from mating ${otherName}${f.join ? ` (${f.join})` : ''}: snap it onto that conveyor, or move it further off if the gap is meant`,
+    })
+  }
+  return out
 }
 
 /** a part must clear a column face by more than this to be reported; touching is not standing in it */
