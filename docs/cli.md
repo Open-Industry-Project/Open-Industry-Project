@@ -177,7 +177,9 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   it is the pose the snap gives), when a conveyor is pitched or rolled (the run builds a rig's beams, zones,
   bodies and decks at a part's tilt, but a conveyor's joins, guards and flow are worked out level), and when a box spawner drops onto a belt the program starts and stops without being held
   with it by `conveyorId` + `keepSpacing`: boxes stack on the stopped belt. It warns too when two conveyors are mated
-  end to end and both discharge there. `--graph` prints the line as a graph (src/core/flow/lineGraph.ts): one line a
+  end to end and both discharge there. It fails on a part whose product (a spawner's Product) is not a cargo part
+  of the project, which would make nothing in a run and say nothing; `add-part`, `edit-part` and the agent door refuse
+  such a value when it is written. `--graph` prints the line as a graph (src/core/flow/lineGraph.ts): one line a
   join, `from -> to` in the direction cargo travels, with its kind (`end`, `merge`, `divert`, `port <name>`,
   `carries`) and where the two meet, then the parts nothing feeds and the parts that feed nothing. Only seated parts
   are joined, so a conveyor missing from a join it should be in is not mated. `--json` always carries it as `graph`.

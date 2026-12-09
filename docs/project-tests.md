@@ -151,7 +151,7 @@ takes the place of `tag`, and the temporal modes and predicates above apply to i
 
 | probe | yields |
 |---|---|
-| `{ "count": { "zone": {"min":[x,y,z], "max":[x,y,z]}, "part": "id", "kind": "box"\|"pallet"\|"tote", "color": "red", "marked": "sealed" } }` | how many live cargo bodies match now - every filter optional and ANDed, `{}` counts all cargo |
+| `{ "count": { "zone": {"min":[x,y,z], "max":[x,y,z]}, "part": "id", "kind": "box"\|"pallet"\|"tote", "product": "oip.box", "color": "red", "marked": "sealed" } }` | how many live cargo bodies match now - every filter optional and ANDed, `{}` counts all cargo |
 | `{ "passed": { "zone": {...}, "part", "kind", "color" } }` | how many cargo bodies have entered `zone` since the run began: cumulative, each body once, despawned ones included. "Boxes that passed this point", whenever they arrived. The zone is required, the filters are `count`'s |
 | `{ "square": { "zone": {...}, "heading": 30, "part", "kind", "color" } }` | how far the cargo in `zone` is turned off square to `heading`: the worst matching body inside it this step, in degrees from 0 to 45, to a tenth of a degree. Folded by 90, so any edge parallel to the heading is square. `heading` is degrees about +Y, as a part's `rotationY` (a spur's, in degrees). Absent while no matching body is inside. The zone and heading are required, the filters are `count`'s |
 | `{ "pose": { "part": "id", "axis": "x"\|"y"\|"z"\|"yaw" } }` | where that part is - a mobile part's driven base (`ctx.drive`), else an authored cargo body |
@@ -166,7 +166,8 @@ cargo enters the zone, so a gate at the end of a line counts what reached it lab
 Every probe's `part` is a placed part's id in the scene (`box1`), never a part type (`oip.box`, which is what a
 part's own `ctx.zone(name, { part })` filter takes). A `count` or `passed` probe whose `part` is not a placed part is
 refused before the run, since it would count nothing without saying so; to count every case of a type, leave `part`
-out or filter by `kind`.
+out or filter by `kind`. `product` is narrower: the package id of the cargo part a body is, as a spawner's Product
+names it, and the way to pick out a project's own cargo part (`kind` knows boxes, pallets and totes only).
 
 ```jsonc
 // throughput: 10 boxes reached the discharge zone within 25 s

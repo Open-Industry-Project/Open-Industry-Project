@@ -22,6 +22,7 @@ import { isHexColor, isHexColorA } from '../math'
 import { packageParamSpecs, switchValue, visibleWhenHolds } from '../packageParams'
 import { resizePart } from './partGeometry'
 import { getPackage } from './partRegistry'
+import { productProblem } from './productCheck'
 import { partInUnits } from '../scene/sceneUnits'
 import { WALL_RULE_NUMBERS, WALL_VARIANTS } from '../types'
 import type { BuildingWallRule, ParamSpec, PartInstance, SdkPart, SdkPartParams, WallVariant } from '../types'
@@ -197,6 +198,10 @@ export function paramArgValue(spec: ParamSpec, value: unknown): unknown {
     case 'partRef': {
       const t = asText()
       if (t === null) throw bad(spec.kind === 'text' ? 'text' : 'the id of a part in the scene')
+      if (spec.kind === 'text' && spec.product === true) {
+        const why = productProblem(t)
+        if (why !== null) throw new Error(`params: ${key}: ${why}`)
+      }
       return t
     }
     case 'tagRef': {

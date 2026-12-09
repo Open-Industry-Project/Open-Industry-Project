@@ -21,6 +21,7 @@ import { findSnap } from '../../core/snap/snapFeatures'
 import { joinPort } from '../../core/snap/snapConveyor'
 import { lineGraph } from '../../core/flow/lineGraph'
 import { partLocalPorts } from '../../core/parts/partPorts'
+import { productProblem } from '../../core/parts/productCheck'
 import { commitSnap, snapAttaches } from '../../core/snap/snapCommit'
 import { getPackage } from '../../core/parts/partRegistry'
 import { createSdkPart, defaultBuilding, nextId } from '../../core/scene/scene'
@@ -142,6 +143,10 @@ function checkedParams(pkg: PartPackage, patch: Record<string, unknown>): Record
       default:
         // string, tag, color, partRef
         if (typeof value !== 'string') throw new AgentToolError(`param '${key}' is a string`)
+        if (spec.type === 'string' && spec.product === true) {
+          const why = productProblem(value)
+          if (why !== null) throw new AgentToolError(`param '${key}': ${why} (list_catalog lists the parts)`)
+        }
     }
     out[key] = value
   }

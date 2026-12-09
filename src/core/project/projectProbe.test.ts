@@ -351,3 +351,17 @@ describe('ProbeSampler - the marked filter', () => {
     expect(new ProbeSampler([{ probe: { count: {} }, at: 0, min: 0 }]).needsMarks).toBe(false)
   })
 })
+
+describe('ProbeSampler - product', () => {
+  it('counts the bodies made as one cargo part, by its package id', () => {
+    const f = frame([{ pos: [0, 0, 0] }, { pos: [0, 0, 0] }, { pos: [0, 0, 0] }], {
+      shapes: ['acme.crate|[]', 'oip.box|[]', null],
+      shapeRefs: { 'acme.crate|[]': { packageId: 'acme.crate', params: {} }, 'oip.box|[]': { packageId: 'oip.box', params: {} } },
+    })
+    expect(read({ probe: { count: { product: 'acme.crate' } }, at: 0, min: 0 }, f)).toBe(1)
+    expect(read({ probe: { count: { product: 'oip.box' } }, at: 0, min: 0 }, f)).toBe(1)
+    expect(read({ probe: { count: { product: 'acme.other' } }, at: 0, min: 0 }, f)).toBe(0)
+    // a frame that names no products matches none
+    expect(read({ probe: { count: { product: 'oip.box' } }, at: 0, min: 0 }, frame([{ pos: [0, 0, 0] }]))).toBe(0)
+  })
+})

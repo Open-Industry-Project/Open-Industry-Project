@@ -188,6 +188,9 @@ export interface CountProbe {
   zone?: Zone
   part?: string
   kind?: 'box' | 'pallet' | 'tote'
+  /** the cargo part each body is, by package id: what a spawner's Product names (`oip.box`, a project's own cargo
+   *  part). Narrower than `kind`, and the only way to pick out a cargo part with its own body. */
+  product?: string
   color?: CargoColor
   marked?: MarkFilter
 }
@@ -202,6 +205,8 @@ export interface PassedProbe {
   zone: Zone
   part?: string
   kind?: 'box' | 'pallet' | 'tote'
+  /** as {@link CountProbe.product} */
+  product?: string
   color?: CargoColor
   /** as {@link CountProbe.marked}, judged as the body enters the zone */
   marked?: MarkFilter
@@ -386,6 +391,7 @@ export function describeProbe(p: TestProbe): string {
   if (f.part !== undefined) filters.push(`part ${f.part}`)
   if (f.color !== undefined) filters.push(f.color)
   if (f.kind !== undefined) filters.push(f.kind)
+  if (f.product !== undefined) filters.push(`product ${f.product}`)
   if (f.marked !== undefined) filters.push(typeof f.marked === 'string' ? `marked ${f.marked}` : `marked ${Object.entries(f.marked).map(([k, v]) => `${k}=${v}`).join('')}`)
   if (f.zone) filters.push(`zone ${fmtVec(f.zone.min)}..${fmtVec(f.zone.max)}`)
   return `${'passed' in p ? 'passed' : 'square' in p ? 'square' : 'count'}(${filters.length > 0 ? filters.join(', ') : 'all cargo'})`
@@ -467,8 +473,8 @@ function validateProbe(raw: unknown, path: string, errors: string[]): TestProbe 
     let ok = true
     for (const k of Object.keys(f)) {
       if (k === 'heading' && kind === 'square') continue
-      if (k !== 'part' && k !== 'kind' && k !== 'zone' && k !== 'color' && k !== 'marked') {
-        errors.push(`${path}.${kind}.${k} is not a filter (part/kind/color/marked/zone${kind === 'square' ? '/heading' : ''})`)
+      if (k !== 'part' && k !== 'kind' && k !== 'product' && k !== 'zone' && k !== 'color' && k !== 'marked') {
+        errors.push(`${path}.${kind}.${k} is not a filter (part/kind/product/color/marked/zone${kind === 'square' ? '/heading' : ''})`)
         ok = false
       }
     }
@@ -490,6 +496,12 @@ function validateProbe(raw: unknown, path: string, errors: string[]): TestProbe 
         errors.push(`${path}.${kind}.kind must be "box", "pallet" or "tote"`)
         ok = false
       } else out.kind = f.kind
+    }
+    if (f.product !== undefined) {
+      if (typeof f.product !== 'string' || f.product === '') {
+        errors.push(`${path}.${kind}.product must be a cargo part's package id, e.g. "oip.box"`)
+        ok = false
+      } else out.product = f.product
     }
     if (f.color !== undefined) {
       const color = typeof f.color === 'string' ? f.color.toLowerCase() : undefined

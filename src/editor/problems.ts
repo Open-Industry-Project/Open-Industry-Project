@@ -27,6 +27,7 @@ import type { FactsAsk } from './program/programWorkerAsk'
 import { plcOfProgram, unhandledProgramTags } from '../plc'
 import { boundNames } from '../plc/link/plcLink'
 import { checkLayout } from '../core/checkLayout'
+import { productFindings } from '../core/parts/productCheck'
 import { controllersUsed, controllerTag, partsForController, partsNaming } from '../core/io/controllerTag'
 import type { Controller } from '../core/controller'
 import { dialectRefusal, isKnownDialect } from '../core/dialect'
@@ -548,6 +549,11 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
   // mating another, are its warnings.
   for (const f of checkLayout(input.parts)) {
     problems.push({ key: `layout:${f.kind}:${f.partId}`, severity: f.severity, group: 'Layout', subject: f.partName ?? f.partId, message: f.detail, parts: [f.partId] })
+  }
+
+  // a spawner or a magazine whose product is not a cargo part of the project makes nothing at Play, and says nothing
+  for (const f of productFindings(input.parts)) {
+    problems.push({ key: `product:${f.partId}:${f.key}`, severity: 'error', group: 'Parts', subject: f.partName ?? f.partId, message: `${f.key}: ${f.why}`, parts: [f.partId] })
   }
 
   // what nothing above could look at

@@ -113,6 +113,11 @@ function matchesFilters(spec: CountProbe, frame: BoxFrame, i: number, marks?: Ro
   if (spec.part !== undefined && frame.partIds[i] !== spec.part) return false
   if (spec.marked !== undefined && !markMatches(spec.marked, marks?.[i])) return false
   if (spec.kind !== undefined && cargoKindName(frame.kinds[i]!) !== spec.kind) return false
+  if (spec.product !== undefined) {
+    // a body is the product its shape key was made from; one made as no product matches none
+    const key = frame.shapes?.[i]
+    if (key === null || key === undefined || frame.shapeRefs?.[key]?.packageId !== spec.product) return false
+  }
   if (spec.color !== undefined && !colorMatches(spec.color, frame, i)) return false
   return true
 }

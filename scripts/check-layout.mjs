@@ -12,6 +12,9 @@
 // check needs to know which tags are DRIVEN, so the project's ST program is compiled here the way
 // check-wiring does; a program that does not compile leaves it unchecked, and says so. Exit 2 = usage/IO error.
 //
+// It also fails on a part whose product param (a spawner's Product) names something that is not a cargo part of the
+// project (src/core/parts/productCheck.ts): the run would make nothing there and report nothing.
+//
 // --graph also prints the line as a graph (src/core/flow/lineGraph.ts): which conveying part hands cargo to which, by
 // what kind of join, and the parts nothing feeds or that feed nothing. --json always carries it, as `graph`.
 
@@ -59,6 +62,7 @@ try {
   const { registerPackage } = await vite.ssrLoadModule('/src/core/parts/partRegistry.ts')
   const { checkLayout, exerciseProgram, formatLayoutFinding } = await vite.ssrLoadModule('/src/core/checkLayout.ts')
   const { lineGraph, formatLineGraph } = await vite.ssrLoadModule('/src/core/flow/lineGraph.ts')
+  const { productFindings } = await vite.ssrLoadModule('/src/core/parts/productCheck.ts')
   const { checkWiring, wiredBindings } = await vite.ssrLoadModule('/src/plc/wiring.ts')
   const { LocalPlcLink } = await vite.ssrLoadModule('/src/plc/link/plcLink.ts')
   const { controllerFor, runnableSource } = await vite.ssrLoadModule('/src/plc/controller.ts')
@@ -155,6 +159,11 @@ try {
       }
     }
     const findings = checkLayout(parts, driven.tags ? { drivenTags: driven.tags, feedRunsWithoutBelt } : {})
+    // a spawner or a magazine whose product is not a cargo part of the project makes nothing in a run, and says nothing
+    for (const f of productFindings(parts)) {
+      const part = parts.find((p) => p.id === f.partId)
+      findings.push({ partId: f.partId, ...(f.partName ? { partName: f.partName } : {}), packageId: part.packageId, kind: 'product', severity: 'error', detail: `${f.key}: ${f.why}` })
+    }
     scenes.push({ project: entry.name, parts: parts.length, findings, graph: lineGraph(parts), ...(driven.note ? { note: driven.note } : {}) })
   }
 
