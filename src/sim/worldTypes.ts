@@ -354,6 +354,8 @@ export interface RigInstance {
   pkg: PartPackage
   pos: [number, number, number]
   rotationY: number
+  /** a pitched or rolled part's whole orientation (rigPose partRootQuat); absent on a level part, which is its yaw */
+  rootQuat?: Quat
   /** uniform scale about the rig root (the `scale` custom-part param convention; 1 = native) */
   scale: number
   /** instance params - resolves C-paramgeo size/offset overrides in the FK (a length-driven hinge) */

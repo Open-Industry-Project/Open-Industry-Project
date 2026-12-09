@@ -1,6 +1,6 @@
 // Change a PLACED part in a project folder, headless:
 //
-//   npm run edit-part -- <project-folder> <partId> [--params k=v,...] [--at x,y,z] [--rot <deg>] [--name <text>] [--docks]
+//   npm run edit-part -- <project-folder> <partId> [--params k=v,...] [--at x,y,z] [--rot <deg>] [--tilt p,r] [--name <text>] [--docks]
 //
 //   --params k=v,...  checked against each param's declared type and applied the way add-part applies them
 //                     (core/parts/partParamArgs.ts): a param its `visibleWhen` switch hides is warned about, and
@@ -15,6 +15,8 @@
 //                     nothing.
 //   --at x,y,z        the part's new ORIGIN, world metres, y up (`npm run catalog -- <packageId>` says where it is)
 //   --rot <deg>       its new yaw about +Y, in degrees
+//   --tilt p,r        its new pitch about its own X and roll about its own Z, in degrees, applied after the yaw
+//                     (`--tilt 0,0` stands it level). The run senses and collides at the tilt.
 //   --name <text>     its scene-tree name ('' clears it, so the tree shows the id)
 // A moved or turned part carries its soft-parented subtree, as the editor's gizmo does (core/parts/partEdit.ts).
 // It prints each change, old -> new, and says when a new value is the param's default.
@@ -34,7 +36,7 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
-  console.error('usage: npm run edit-part -- <project-folder> <partId> [--params k=v,...] [--at x,y,z] [--rot <deg>] [--name <text>] [--docks]')
+  console.error('usage: npm run edit-part -- <project-folder> <partId> [--params k=v,...] [--at x,y,z] [--rot <deg>] [--tilt p,r] [--name <text>] [--docks]')
   process.exit(2)
 }
 const positional = []
@@ -42,7 +44,7 @@ const o = {}
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
   if (a === '--docks') o.docks = true
-  else if (a === '--params' || a === '--at' || a === '--rot' || a === '--name') {
+  else if (a === '--params' || a === '--at' || a === '--rot' || a === '--tilt' || a === '--name') {
     const v = argv[++i]
     if (v === undefined) usage(`${a} wants a value`)
     if (a === '--params') o.params = v
@@ -51,6 +53,10 @@ for (let i = 0; i < argv.length; i++) {
       const xyz = v.split(',').map(Number)
       if (xyz.length !== 3 || xyz.some((n) => !Number.isFinite(n))) usage(`--at wants x,y,z in metres, not "${v}"`)
       o.at = xyz
+    } else if (a === '--tilt') {
+      const pr = v.split(',').map(Number)
+      if (pr.length !== 2 || pr.some((n) => !Number.isFinite(n))) usage(`--tilt wants pitch,roll in degrees, not "${v}"`)
+      o.tilt = pr
     } else {
       const d = Number(v)
       if (v.trim() === '' || !Number.isFinite(d)) usage(`--rot wants degrees, not "${v}"`)
@@ -62,8 +68,8 @@ for (let i = 0; i < argv.length; i++) {
 const [folder, partId, ...extra] = positional
 if (!folder || !partId) usage()
 if (extra.length) usage(`one part at a time (got ${[partId, ...extra].join(', ')})`)
-const edits = o.params !== undefined || o.at !== undefined || o.rot !== undefined || o.name !== undefined
-if (!edits && !o.docks) usage('nothing to change: give --params, --at, --rot or --name (or --docks to list a building\'s dock doors)')
+const edits = o.params !== undefined || o.at !== undefined || o.rot !== undefined || o.tilt !== undefined || o.name !== undefined
+if (!edits && !o.docks) usage('nothing to change: give --params, --at, --rot, --tilt or --name (or --docks to list a building\'s dock doors)')
 
 const r6 = (n) => Math.round(n * 1e6) / 1e6
 const shown = (v) => (v === undefined ? '(unset)' : JSON.stringify(v))
@@ -160,6 +166,19 @@ try {
       if (was.rotationY !== now.rotationY) what.push(`yaw ${deg(was.rotationY)} -> ${deg(now.rotationY)} deg`)
       lines.push(`  ${id === partId ? '' : `${id} (carried: in ${partId}'s subtree) `}${what.join(', ') || 'pose unchanged'}`)
     }
+  }
+  if (o.tilt) {
+    const deg = (rad) => r6(((rad ?? 0) * 180) / Math.PI)
+    scene.parts = scene.parts.map((p) => {
+      if (p.id !== partId) return p
+      const next = { ...p }
+      delete next.rotationX
+      delete next.rotationZ
+      if (o.tilt[0] !== 0) next.rotationX = r6((o.tilt[0] * Math.PI) / 180)
+      if (o.tilt[1] !== 0) next.rotationZ = r6((o.tilt[1] * Math.PI) / 180)
+      lines.push(`  tilt ${deg(p.rotationX)},${deg(p.rotationZ)} -> ${deg(next.rotationX)},${deg(next.rotationZ)} deg (pitch,roll)`)
+      return next
+    })
   }
   if (o.name !== undefined) {
     const target = scene.parts.find((p) => p.id === partId)

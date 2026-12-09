@@ -6,7 +6,8 @@
 
 import type { BoxFrame } from './frame'
 import type { PartPackage } from './parts/partPackage'
-import { qApply, qFromAxisAngle, resolvedBoxSize, rigWorldPoses } from './rig/rigPose'
+import { qApply, qConjugate, resolvedBoxSize, rigWorldPoses } from './rig/rigPose'
+import { partRootQuat, partTilted } from './rig/partRoot'
 import type { RigParams } from './rig/rigPose'
 import type { SdkPart } from './types'
 
@@ -18,7 +19,8 @@ export function authoredZoneCounts(part: SdkPart, pkg: PartPackage, cargo: BoxFr
   const params = part.params as RigParams
   const scale = typeof params.scale === 'number' && params.scale > 0 ? params.scale : 1
   const rest = rigWorldPoses(pkg.geometry, {}, undefined, scale, params)
-  const q = qFromAxisAngle([0, 1, 0], part.rotationY)
+  const q = partRootQuat(part)
+  const inv = partTilted(part) ? qConjugate(q) : null
   const cos = Math.cos(part.rotationY)
   const sin = Math.sin(part.rotationY)
   const counts: Record<string, number> = {}
@@ -32,6 +34,11 @@ export function authoredZoneCounts(part: SdkPart, pkg: PartPackage, cargo: BoxFr
     let n = 0
     for (let i = 0; i < cargo.count; i++) {
       const x = cargo.positions[i * 3]!, y = cargo.positions[i * 3 + 1]!, z = cargo.positions[i * 3 + 2]!
+      if (inv) {
+        const l = qApply(inv, [x - cx, y - cy, z - cz])
+        if (Math.abs(l[0]) <= hx && Math.abs(l[1]) <= hy && Math.abs(l[2]) <= hz) n++
+        continue
+      }
       if (y < cy - hy || y > cy + hy) continue
       const dx = x - cx, dz = z - cz
       if (Math.abs(dx * cos - dz * sin) <= hx && Math.abs(dx * sin + dz * cos) <= hz) n++

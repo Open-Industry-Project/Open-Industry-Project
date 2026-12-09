@@ -1,6 +1,6 @@
 // Add parts to a project FOLDER, headless - the write half of `catalog`:
 //
-//   npm run add-part -- <project-folder> <part> [--params k=v,...] [--id <id>] [--at x,y,z] [--rot <deg>] ... [--place]
+//   npm run add-part -- <project-folder> <part> [--params k=v,...] [--id <id>] [--at x,y,z] [--rot <deg>] [--tilt p,r] ... [--place]
 //
 // Each <part> is either
 //   • a BUILT-IN package id (`oip.roller-conveyor`, `oip.box` - `npm run catalog` lists them): copied to
@@ -35,6 +35,9 @@
 //   --at x,y,z        its ORIGIN exactly (`npm run catalog -- <id>` prints where that is: a belt's is its tail end),
 //                     in metres, y up
 //   --rot <deg>       its yaw about +Y, in degrees
+//   --tilt p,r        its pitch about its own X and roll about its own Z, in degrees, applied after the yaw (a photo
+//                     eye aimed down is `--tilt 90,0`). The run senses and collides at the tilt. Slope a conveyor
+//                     with its own incline param instead.
 // (`npm run snap-part -- <part> --project <folder> --host <id> --id <id> --write` seats one where the editor would.)
 //
 // All or nothing: every part and every --params value is checked before anything is written,
@@ -60,11 +63,11 @@ const argv = process.argv.slice(2)
 const place = argv.includes('--place')
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
-  console.error('usage: npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,...] [--id <id>] [--at x,z | x,y,z] [--rot <deg>] ... [--place]')
+  console.error('usage: npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,...] [--id <id>] [--at x,z | x,y,z] [--rot <deg>] [--tilt p,r] ... [--place]')
   process.exit(2)
 }
 // the options after a part apply to that part: index into parts -> { params, id, at, rot }
-const PER_PART = new Set(['--params', '--id', '--at', '--rot'])
+const PER_PART = new Set(['--params', '--id', '--at', '--rot', '--tilt'])
 const positional = []
 const optsFor = new Map()
 for (let i = 0; i < argv.length; i++) {
@@ -82,6 +85,10 @@ for (let i = 0; i < argv.length; i++) {
       const xyz = v.split(',').map(Number)
       if ((xyz.length !== 2 && xyz.length !== 3) || xyz.some((n) => !Number.isFinite(n))) usage(`--at wants x,z (on the floor) or x,y,z (the origin) in metres, not "${v}"`)
       o.at = xyz
+    } else if (a === '--tilt') {
+      const pr = v.split(',').map(Number)
+      if (pr.length !== 2 || pr.some((n) => !Number.isFinite(n))) usage(`--tilt wants pitch,roll in degrees, not "${v}"`)
+      o.tilt = pr
     } else {
       const d = Number(v)
       if (v.trim() === '' || !Number.isFinite(d)) usage(`--rot wants degrees, not "${v}"`)
@@ -213,6 +220,10 @@ try {
     const part = { id, type: 'part', packageId: pkg.id, position: [0, 0, 0], rotationY: 0, params: freshParams(pkg, scene.units) }
     if (o.at?.length === 3) part.position = o.at
     if (o.rot !== undefined) part.rotationY = r6((o.rot * Math.PI) / 180)
+    if (o.tilt) {
+      if (o.tilt[0] !== 0) part.rotationX = r6((o.tilt[0] * Math.PI) / 180)
+      if (o.tilt[1] !== 0) part.rotationZ = r6((o.tilt[1] * Math.PI) / 180)
+    }
     if (o.params !== undefined) {
       // applied to the FULL part (an extent such as a belt's length resolves through its other params), and the
       // scene keeps what changed

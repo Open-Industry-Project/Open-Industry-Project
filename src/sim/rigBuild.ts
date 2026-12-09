@@ -23,6 +23,7 @@ import type { BehaviorRecord, RigBody } from './worldTypes'
 export interface RigBodySink {
   kinematicBoxQuat(hx: number, hy: number, hz: number, pos: Vec3, quat: Quat, friction: number): Jolt.Body
   staticBox(hx: number, hy: number, hz: number, x: number, y: number, z: number, rotationY: number, friction: number): Jolt.Body
+  staticBoxQuat(hx: number, hy: number, hz: number, pos: Vec3, quat: Quat, friction: number): Jolt.Body
   registerConveyor(body: Jolt.Body, entries: ConveyorEntry[]): void
 }
 
@@ -68,8 +69,9 @@ export function composeRigLink(partPos: readonly [number, number, number], partQ
 // One kinematic box (LAYER_MOVING) per link at its rest world pose; driven each step by RigDriver.drive.
 // `params` resolves C-paramgeo box sizes (a width/length param reshaping a link) so the collision body is
 // built at the same size the visual draws.
-export function buildRigBodies(sink: RigBodySink, geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, pos: [number, number, number], rotationY: number, scale = 1, params: RigParams = {}, paramSpecs?: PartPackage['params'], inclineRad = 0, openings?: GuardOpenings, extents?: GuardExtents, guardRun?: GuardRun): RigBody[] {
-  const partQuat = qFromAxisAngle([0, 1, 0], rotationY)
+export function buildRigBodies(sink: RigBodySink, geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, pos: [number, number, number], rotationY: number, scale = 1, params: RigParams = {}, paramSpecs?: PartPackage['params'], inclineRad = 0, openings?: GuardOpenings, extents?: GuardExtents, guardRun?: GuardRun, rootQuat?: Quat): RigBody[] {
+  // `rootQuat` is a pitched or rolled part's whole orientation; a level part is its yaw
+  const partQuat = rootQuat ?? qFromAxisAngle([0, 1, 0], rotationY)
   // inclineRad tilts every non-leg link's world pose (pos + quat) about the rig root - so a conveyor's
   // wall/guard kinematic bodies ride the grade automatically (they're built from the link quat below).
   const rest = rigWorldPoses(geo, {}, undefined, scale, params, inclineRad)
@@ -167,7 +169,8 @@ export function buildRigBodies(sink: RigBodySink, geo: Extract<PartPackage['geom
       const seam = { worldPos: pos, worldRotY: rotationY }
       for (const delta of arrayInstanceDeltas(link.array, params, seam, link.showParam)) {
         const d = qApply(world.quat, delta) // instance offset (container-local) → world
-        sink.staticBox(he[0], he[1], he[2], world.pos[0] + d[0], world.pos[1] + d[1], world.pos[2] + d[2], rotationY, friction)
+        if (rootQuat) sink.staticBoxQuat(he[0], he[1], he[2], [world.pos[0] + d[0], world.pos[1] + d[1], world.pos[2] + d[2]], world.quat, friction)
+        else sink.staticBox(he[0], he[1], he[2], world.pos[0] + d[0], world.pos[1] + d[1], world.pos[2] + d[2], rotationY, friction)
       }
       continue
     }

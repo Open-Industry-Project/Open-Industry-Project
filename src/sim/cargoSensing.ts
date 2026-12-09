@@ -6,13 +6,16 @@ import type { FrameBeamHit } from '../core/frame'
 import type { ParamValue } from '../core/parts/partApi'
 import type { PartPackage } from '../core/parts/partPackage'
 import { copyGripName } from '../core/parts/partPackage'
-import { beamCopyOffsets, qApply, qConjugate, qFromAxisAngle, resolvedBeamRange, resolvedBoxSize, rigWorldPoses } from '../core/rig/rigPose'
+import { beamCopyOffsets, qApply, qConjugate, resolvedBeamRange, resolvedBoxSize, rigWorldPoses } from '../core/rig/rigPose'
+import { partRootQuat, partTilted } from '../core/rig/partRoot'
 import type { Quat, RigParams, Vec3 } from '../core/rig/rigPose'
 import type { SdkPart } from '../core/types'
 import { marksOf } from './worldTypes'
 import type { BodyHolder, LiveBox } from './worldTypes'
 
-/** a sink part's world-space detection/removal zone: a box axis-aligned in the part's yaw frame (`cos`/`sin` of the yaw) */
+/** a sink part's world-space detection/removal zone: a box axis-aligned in the part's yaw frame (`cos`/`sin` of the
+ *  yaw). A pitched or rolled part's zone carries `inv`, the turn from the world into the box's frame, and is tested
+ *  with that. */
 export interface ZoneBox {
   name: string
   cx: number
@@ -23,6 +26,7 @@ export interface ZoneBox {
   hz: number
   cos: number
   sin: number
+  inv?: Quat
 }
 
 /** a sensor part's world-space beam ray, with the link-local `axis` it is re-aimed from when its link moves */
@@ -67,11 +71,12 @@ export const PILOT_BEAM_COLOR: [number, number, number] = [0.35, 0.35, 0.35]
 export function rigZones(part: SdkPart, geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, scale: number): ZoneBox[] {
   const zoned = geo.links.filter((l) => l.zone)
   if (zoned.length === 0) return []
-  const partQuat = qFromAxisAngle([0, 1, 0], part.rotationY)
+  const partQuat = partRootQuat(part)
+  const inv = partTilted(part) ? qConjugate(partQuat) : undefined
   const rest = rigWorldPoses(geo, {}, undefined, scale, part.params as RigParams)
   const cos = Math.cos(part.rotationY)
   const sin = Math.sin(part.rotationY)
-  const zones: { name: string; cx: number; cy: number; cz: number; hx: number; hy: number; hz: number; cos: number; sin: number }[] = []
+  const zones: ZoneBox[] = []
   for (const link of zoned) {
     const lp = rest.get(link.name)
     if (!lp || !link.zone) continue
@@ -79,13 +84,17 @@ export function rigZones(part: SdkPart, geo: Extract<PartPackage['geometry'], { 
     // C-paramgeo: resolve the zone box against the instance params so a resizable despawner's trigger
     // volume tracks its length/height/width sliders (falls back to the static size when unparameterized).
     const s = resolvedBoxSize(link.zone.size, link.zone.sizeParams, part.params as RigParams)
-    zones.push({ name: link.name, cx: part.position[0] + wp[0], cy: part.position[1] + wp[1], cz: part.position[2] + wp[2], hx: s[0] / 2, hy: s[1] / 2, hz: s[2] / 2, cos, sin })
+    zones.push({ name: link.name, cx: part.position[0] + wp[0], cy: part.position[1] + wp[1], cz: part.position[2] + wp[2], hx: s[0] / 2, hy: s[1] / 2, hz: s[2] / 2, cos, sin, ...(inv ? { inv } : {}) })
   }
   return zones
 }
 
-// Is a world point inside a zone box (axis-aligned in the part's yaw frame)?
-export function pointInZone(z: { cx: number; cy: number; cz: number; hx: number; hy: number; hz: number; cos: number; sin: number }, x: number, y: number, zc: number): boolean {
+// Is a world point inside a zone box (axis-aligned in the part's yaw frame, or turned by `inv` on a tilted part)?
+export function pointInZone(z: { cx: number; cy: number; cz: number; hx: number; hy: number; hz: number; cos: number; sin: number; inv?: Quat }, x: number, y: number, zc: number): boolean {
+  if (z.inv) {
+    const l = qApply(z.inv, [x - z.cx, y - z.cy, zc - z.cz])
+    return Math.abs(l[0]) <= z.hx && Math.abs(l[1]) <= z.hy && Math.abs(l[2]) <= z.hz
+  }
   if (y < z.cy - z.hy || y > z.cy + z.hy) return false
   const dx = x - z.cx
   const dz = zc - z.cz
@@ -99,7 +108,7 @@ export function pointInZone(z: { cx: number; cy: number; cz: number; hx: number;
 export function rigBeams(part: SdkPart, geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, scale: number, resolvedParams: Record<string, ParamValue>): BeamEmitter[] {
   const emitters = geo.links.filter((l) => l.beam)
   if (emitters.length === 0) return []
-  const partQuat = qFromAxisAngle([0, 1, 0], part.rotationY)
+  const partQuat = partRootQuat(part)
   const rest = rigWorldPoses(geo, {}, undefined, scale, part.params as RigParams)
   const beams: BeamEmitter[] = []
   for (const link of emitters) {

@@ -32,8 +32,9 @@ import type { PartPackage } from '../core/parts/partPackage'
 import { isCargoPackage, rigJointsJson, subPosedLinkNames } from '../core/parts/partPackage'
 import * as behavior from './embeddedBehavior'
 import { getPackage, registerNewScenePackages, registerScenePackages } from '../core/parts/partRegistry'
-import { arrayInstanceDeltas, linkHalfExtents, pitchCapMessage, posableArraysJson, qApply, qFromAxisAngle, qMul, rigWorldPoses } from '../core/rig/rigPose'
-import type { RigParams } from '../core/rig/rigPose'
+import { arrayInstanceDeltas, linkHalfExtents, pitchCapMessage, posableArraysJson, qApply, qMul, rigWorldPoses } from '../core/rig/rigPose'
+import { partRootQuat, partTilted } from '../core/rig/partRoot'
+import type { Quat, RigParams } from '../core/rig/rigPose'
 import type { Vec3 } from '../core/rig/rigPose'
 import type {
   BuildingPart,
@@ -887,7 +888,8 @@ export class SimWorld implements SimCore<BoxFrame> {
     // a box deck, or a frame with a collision box: a deck that draws nothing, its look attached from geometry()
     const decks = geo.links.filter((l) => l.conveys && (l.shape.kind === 'box' || (l.shape.kind === 'frame' && typeof l.collision === 'object')))
     if (decks.length === 0) return built
-    const partQuat = qFromAxisAngle([0, 1, 0], part.rotationY)
+    const partQuat = partRootQuat(part)
+    const tilted = partTilted(part)
     const rest = rigWorldPoses(geo, {}, undefined, scale, part.params as RigParams, inclineRad)
     // an inclined deck tilts about the rig root: the FK already lifted lp.pos + rolled lp.quat, so the static
     // box gets the full world orientation (partYaw ∘ link tilt) and the surface velocity gets the deck tangent
@@ -939,7 +941,7 @@ export class SimWorld implements SimCore<BoxFrame> {
       // A deck whose link is turned in the part (a side belt standing on its edge, a deck tipped onto a slope or yawed
       // across the bed) is built at that turn, as a jointed one is: its running face is its local +Y wherever that
       // points. Built from the part's yaw alone, the turn was dropped without a word.
-      const turned = Math.abs(lp.quat[0]) > 1e-9 || Math.abs(lp.quat[1]) > 1e-9 || Math.abs(lp.quat[2]) > 1e-9
+      const turned = tilted || Math.abs(lp.quat[0]) > 1e-9 || Math.abs(lp.quat[1]) > 1e-9 || Math.abs(lp.quat[2]) > 1e-9
       const body = jointDriven
         ? this.bodies.addKinematicBoxQuat(he[0], he[1], he[2], [cx, cy, cz], dq, friction)
         : tan || turned
@@ -1276,12 +1278,12 @@ export class SimWorld implements SimCore<BoxFrame> {
         const geo = structConn ? structureCutGeo(pkg.geometry, part.id, params, structConn) : pkg.geometry
         const scale = typeof params.scale === 'number' && params.scale > 0 ? params.scale : 1
         const inclineRad = rigInclineRad(geo, params)
-        const bodies = this.buildRigBodies(geo, part.position, part.rotationY, scale, params as RigParams, pkg.params, inclineRad, openings, extents, guardRun)
+        const bodies = this.buildRigBodies(geo, part.position, part.rotationY, scale, params as RigParams, pkg.params, inclineRad, openings, extents, guardRun, partTilted(part) ? partRootQuat(part) : undefined)
         for (const link of geo.links) {
           const capped = pitchCapMessage(link, params as RigParams)
           if (capped) reportPartDiagnostic({ source: 'geometry', partId: part.id, packageId: pkg.id, message: capped })
         }
-        this.rigDriver.add({ rec, geo, pkg, pos: part.position, rotationY: part.rotationY, scale, params: params as RigParams, inclineRad, bodies, grips: new Map(), emptied: new Set() })
+        this.rigDriver.add({ rec, geo, pkg, pos: part.position, rotationY: part.rotationY, ...(partTilted(part) ? { rootQuat: partRootQuat(part) } : {}), scale, params: params as RigParams, inclineRad, bodies, grips: new Map(), emptied: new Set() })
         this.sensors.collectBeams(resolved, geo, scale, params)
         this.sensors.collectZones(resolved, geo, scale)
         const decks = this.attachRigConveyors(rec, resolved, geo, scale, bodies, inclineRad, pkg.behavior)
@@ -1438,13 +1440,14 @@ export class SimWorld implements SimCore<BoxFrame> {
 
   // One kinematic box (LAYER_MOVING) per link at its rest world pose (rigBuild buildRigBodies), made by this
   // world's own constructors so each body is filed in the part group being built.
-  private buildRigBodies(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, pos: [number, number, number], rotationY: number, scale = 1, params: RigParams = {}, paramSpecs?: PartPackage['params'], inclineRad = 0, openings?: GuardOpenings, extents?: GuardExtents, guardRun?: GuardRun): RigBody[] {
+  private buildRigBodies(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, pos: [number, number, number], rotationY: number, scale = 1, params: RigParams = {}, paramSpecs?: PartPackage['params'], inclineRad = 0, openings?: GuardOpenings, extents?: GuardExtents, guardRun?: GuardRun, rootQuat?: Quat): RigBody[] {
     const sink: RigBodySink = {
       kinematicBoxQuat: (hx, hy, hz, p, q, friction) => this.bodies.addKinematicBoxQuat(hx, hy, hz, p, q, friction),
       staticBox: (hx, hy, hz, x, y, z, rotY, friction) => this.bodies.addStaticBox(hx, hy, hz, x, y, z, rotY, friction),
+      staticBoxQuat: (hx, hy, hz, p, q, friction) => this.bodies.addStaticBoxQuat(hx, hy, hz, p[0], p[1], p[2], { x: q[0], y: q[1], z: q[2], w: q[3] }, friction),
       registerConveyor: (body, entries) => this.bodies.registerConveyorBody(body, entries),
     }
-    return buildRigBodies(sink, geo, pos, rotationY, scale, params, paramSpecs, inclineRad, openings, extents, guardRun)
+    return buildRigBodies(sink, geo, pos, rotationY, scale, params, paramSpecs, inclineRad, openings, extents, guardRun, rootQuat)
   }
 
   frame(): BoxFrame {

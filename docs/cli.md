@@ -99,10 +99,13 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
 
 Never hand-edit scene.json; these go through the same checks the editor does.
 
-- **`npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,...] [--id <id>] [--at x,z | x,y,z] [--rot <deg>]... [--place]`**
+- **`npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,...] [--id <id>] [--at x,z | x,y,z] [--rot <deg>] [--tilt p,r]... [--place]`**
   - The options after a part apply to that part, and place it: a part given any of them is placed without `--place`.
   - `--at x,z` rests the part on the floor there by the editor's drop rule (its underside on the floor, a legged deck
     at its stand height), as does a placed part with no `--at`. `--at x,y,z` puts its origin exactly there.
+  - `--tilt p,r` pitches the part about its own X and rolls it about its own Z, in degrees, after the yaw (a photo
+    eye aimed down is `--tilt 90,0`). The run builds a rig's beams, zones, bodies and decks at the tilt. Slope a
+    conveyor with its own params: its joins, guards and flow are worked out level, and `check-layout` says so.
   - `--params` values are checked against each param's declared type, and a given value is never written over. One
     that needs a switch setting turns the switch and says so (`speedFpm=200` sets `fpmUnits=true`). One equal to
     what the part already has is printed as not stored. A list is one comma-joined value:
@@ -114,7 +117,7 @@ Never hand-edit scene.json; these go through the same checks the editor does.
     `parts/` is listed, not copied, and moved to `parts/<id>/` (with its `part.js`) when it has another name.
   - `building` places the building (at most one per scene; id `bld_1`; `--at x,z` is its floor centre). Its
     `--params` are the ones edit-part takes on it.
-- **`npm run edit-part -- <project-folder> <partId> [--params k=v,...] [--at x,y,z] [--rot deg] [--name text] [--docks]`** -
+- **`npm run edit-part -- <project-folder> <partId> [--params k=v,...] [--at x,y,z] [--rot deg] [--tilt p,r] [--name text] [--docks]`** -
   change a placed part through add-part's param checks, carrying its soft-parented subtree; prints old -> new.
   - On the building: `lengthSections`, `widthSections`, `heightSections`, `columnSpacing`, the wall `rules` as a JSON
     list (`rules=[{"wall":"dock_door","run":1,"gap":0,"count":3,"start":19,"doorCount":2,"trailer":true}]`; a bad

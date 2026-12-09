@@ -125,7 +125,8 @@ export class RigDriver {
           }
         }
       }
-      const partQuat = qFromAxisAngle([0, 1, 0], rootYaw)
+      // a part that drives itself is posed by its heading; a placed part keeps the tilt it was placed with
+      const partQuat = !rec.mobile && rig.rootQuat ? rig.rootQuat : qFromAxisAngle([0, 1, 0], rootYaw)
       // world pose of every link (incl. transform-only 'frame' links like a gripper anchor, which have no
       // body): handleGrips locates the cargo by the gripper link's world pose, so it must be in the buffer.
       // Limited to bodied links, a frame gripper would be left out and its grab would never fire.

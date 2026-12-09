@@ -88,7 +88,7 @@ describe('agent tools: the list', () => {
 
   it('an argument the tool does not take is refused by name, not dropped', async () => {
     const c = ctx()
-    expect(await refused(c, 'add_part', { package: 'agent.belt', position: [0, 0, 0], rotation: 1.57 })).toBe("'add_part' takes no argument 'rotation' (it takes: package, position, rotationY, name, parent, params, onto)")
+    expect(await refused(c, 'add_part', { package: 'agent.belt', position: [0, 0, 0], rotation: 1.57 })).toBe("'add_part' takes no argument 'rotation' (it takes: package, position, rotationY, rotationX, rotationZ, name, parent, params, onto)")
     expect(c.store.getState().scene.parts).toHaveLength(0)
     expect(await refused(c, 'get_guide', { verbose: true })).toMatch(/it takes: none/)
   })

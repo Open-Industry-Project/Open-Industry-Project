@@ -7,7 +7,8 @@ import { hostSurfaceY } from './guardExtents'
 import { bedView, curvedGizmoOf, toLocalXZ } from '../parts/partGeometry'
 import { getPackage, registryRevision } from '../parts/partRegistry'
 import { resolvePartParams } from '../parts/partScript'
-import { beamCopyOffsets, qApply, qFromAxisAngle, resolvedBeamRange, rigWorldPoses } from '../rig/rigPose'
+import { beamCopyOffsets, qApply, resolvedBeamRange, rigWorldPoses } from '../rig/rigPose'
+import { partRootQuat } from '../rig/partRoot'
 import type { RigParams } from '../rig/rigPose'
 import { extrudeDescription } from '../geometry/geometryShapes'
 
@@ -86,7 +87,7 @@ export function beamSegments(part: PartInstance): BeamSegment[] {
   const params = resolvePartParams(pkg.params, part.params as Record<string, ParamValue>)
   const scale = numParam(params, 'scale') ?? 1
   const rest = rigWorldPoses(geo, {}, undefined, scale, params as RigParams)
-  const yaw = qFromAxisAngle([0, 1, 0], part.rotationY)
+  const yaw = partRootQuat(part)
   const out: BeamSegment[] = []
   for (const link of emitters) {
     const lp = rest.get(link.name)

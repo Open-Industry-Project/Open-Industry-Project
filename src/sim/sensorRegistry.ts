@@ -205,8 +205,10 @@ export class SensorRegistry {
     // zone polls run per behavior per tick - read the batched snapshot rows, not per-box WASM getters
     const snap = this.cargo.stepSnapshot()
     // only the rows standing in the floor cells under the zone's footprint (rowsNear), else all of them
-    const ex = Math.abs(z.hx * z.cos) + Math.abs(z.hz * z.sin) + 1e-6
-    const ez = Math.abs(z.hx * z.sin) + Math.abs(z.hz * z.cos) + 1e-6
+    // a tilted zone's footprint is bounded by its half diagonal
+    const reach = z.inv ? Math.hypot(z.hx, z.hy, z.hz) : 0
+    const ex = z.inv ? reach : Math.abs(z.hx * z.cos) + Math.abs(z.hz * z.sin) + 1e-6
+    const ez = z.inv ? reach : Math.abs(z.hx * z.sin) + Math.abs(z.hz * z.cos) + 1e-6
     const near = this.cargo.rowsNear(snap, z.cx - ex, z.cz - ez, z.cx + ex, z.cz + ez)
     const rows = near ? near.length : boxes.length
     for (let k = 0; k < rows; k++) {

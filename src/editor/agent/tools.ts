@@ -214,6 +214,8 @@ const getScene: AgentTool = {
           ...(p.type === 'part' ? { package: (p as SdkPart).packageId } : { type: p.type }),
           position: p.position.map(round),
           rotationY: round(p.rotationY),
+          ...(p.rotationX ? { rotationX: round(p.rotationX) } : {}),
+          ...(p.rotationZ ? { rotationZ: round(p.rotationZ) } : {}),
           ...(p.parent ? { parent: p.parent } : {}),
           ...(Object.keys(tags).length > 0 ? { tags } : {}),
         }
@@ -302,7 +304,9 @@ const addPart: AgentTool = {
   name: 'add_part',
   description:
     'Place a part from the catalog. position is [x, y, z] in metres with +Y up; for a conveyor, y is its belt ' +
-    'height and a legged stand is sized to reach the floor. rotationY is radians about +Y. params are checked ' +
+    'height and a legged stand is sized to reach the floor. rotationY is radians about +Y. rotationX and rotationZ ' +
+    'pitch and roll it about its own axes after the yaw (a photo eye aimed down), and the run senses and collides ' +
+    'at that tilt; slope a conveyor with its own params instead. params are checked ' +
     'against the package (list_catalog). One undo step. Returns the new part id. `onto` (a host part id) places ' +
     'and seats it in the same step, as snap_part would: `position` is then where it is dropped (default: the ' +
     "host's top centre), and the answer carries the seated pose and what the snap fitted. Nothing is placed when " +
@@ -315,6 +319,8 @@ const addPart: AgentTool = {
       package: { type: 'string', description: "package id from list_catalog, e.g. 'oip.belt-conveyor'" },
       position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
       rotationY: { type: 'number', description: 'radians about +Y (default 0)' },
+      rotationX: { type: 'number', description: 'pitch in radians about its own X, after the yaw (default 0)' },
+      rotationZ: { type: 'number', description: 'roll in radians about its own Z (default 0)' },
       name: { type: 'string' },
       parent: { type: 'string', description: 'id of a part to soft-parent under' },
       params: { type: 'object', description: 'param values to set, by key' },
@@ -346,7 +352,9 @@ const addPart: AgentTool = {
     }
     Object.assign(part.params, params)
     const name = optStr(args, 'name')?.trim()
-    const placed: SdkPart = { ...part, ...(name ? { name } : {}), ...(parent ? { parent } : {}) }
+    const rx = optNum(args, 'rotationX')
+    const rz = optNum(args, 'rotationZ')
+    const placed: SdkPart = { ...part, ...(rx ? { rotationX: rx } : {}), ...(rz ? { rotationZ: rz } : {}), ...(name ? { name } : {}), ...(parent ? { parent } : {}) }
     // a scene carries the packages it places (self-contained save and share), as the viewport's drop does
     const packages = scene.packages ?? []
     // seated on a host in the same step: the drop a person makes, where add_part then snap_part was two steps
@@ -364,7 +372,7 @@ const addPart: AgentTool = {
 const updatePart: AgentTool = {
   name: 'update_part',
   description:
-    'Change a part: any of position, rotationY (radians), name, params (checked against its package; a tag param ' +
+    'Change a part: any of position, rotationY, rotationX and rotationZ (radians; 0 stands it level), name, params (checked against its package; a tag param ' +
     'takes the PLC tag name to wire it to, "" unwires it). On the building, params are checked against its own ' +
     'params; openDoors takes the dock door keys get_part lists. One undo step.',
   inputSchema: {
@@ -373,6 +381,8 @@ const updatePart: AgentTool = {
       id: { type: 'string' },
       position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
       rotationY: { type: 'number' },
+      rotationX: { type: 'number', description: 'pitch in radians about its own X, after the yaw (default 0)' },
+      rotationZ: { type: 'number', description: 'roll in radians about its own Z (default 0)' },
       name: { type: 'string' },
       params: { type: 'object' },
     },
@@ -385,6 +395,8 @@ const updatePart: AgentTool = {
     const part = findPart(scene, str(args, 'id'))
     const position = optVec3(args, 'position')
     const rotationY = optNum(args, 'rotationY')
+    const rotationX = optNum(args, 'rotationX')
+    const rotationZ = optNum(args, 'rotationZ')
     const patch = optObj(args, 'params')
     let params: Record<string, unknown> | undefined
     const notes: string[] = []
@@ -402,15 +414,19 @@ const updatePart: AgentTool = {
     // a name is made unique among siblings, as the scene tree's rename makes it (storeTree.ts), and "" clears it
     const typed = optStr(args, 'name')?.trim()
     const name = typed === undefined || typed === (part.name ?? '') ? undefined : typed === '' ? '' : uniqueSiblingName(scene.parts, part.parent, typed, part.id)
-    if (position || rotationY !== undefined || params || name !== undefined) {
+    if (position || rotationY !== undefined || rotationX !== undefined || rotationZ !== undefined || params || name !== undefined) {
       const next = {
         ...part,
         ...(position ? { position } : {}),
         ...(rotationY !== undefined ? { rotationY } : {}),
+        ...(rotationX !== undefined ? { rotationX } : {}),
+        ...(rotationZ !== undefined ? { rotationZ } : {}),
         ...(params ? { params: part.type === 'building' ? params : { ...(part as SdkPart).params, ...params } } : {}),
         ...(name ? { name } : {}),
       } as PartInstance
       if (name === '') delete next.name
+      if (next.rotationX === 0) delete next.rotationX
+      if (next.rotationZ === 0) delete next.rotationZ
       // one call, one step: the rename rides the same commit, so the step is the agent's and undo takes it whole
       store.commit(`${AGENT_LABEL}: edit ${part.name ?? part.id}`, { ...scene, parts: scene.parts.map((p) => (p.id === part.id ? next : p)) })
     }
