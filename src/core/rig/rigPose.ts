@@ -955,6 +955,16 @@ export function resolvedBeamRange(beam: NonNullable<RigLink['beam']>, params: Re
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : beam.range
 }
 
+/**
+ * Where each ray of a beam link leaves from, as offsets from the link's own origin in its frame, or null for a link
+ * that is one beam. A beam link with an `array` is a row of beams (a light curtain): one ray a copy, all along the
+ * link's beam axis. Every reader of a beam's geometry asks here (the run, the view, the guard holes).
+ */
+export function beamCopyOffsets(link: RigLink, params: RigParams): Vec3[] | null {
+  if (!link.beam || !link.array || link.array.posable) return null
+  return arrayInstanceDeltas(link.array, params, undefined, link.showParam)
+}
+
 /** Link half-extents with C-paramgeo size resolution (params known) - use in render + sim where the instance
  *  params are available; `shapeHalfExtents` is the param-less fallback (static size). */
 export function linkHalfExtents(link: RigLink, params: RigParams): Vec3 {

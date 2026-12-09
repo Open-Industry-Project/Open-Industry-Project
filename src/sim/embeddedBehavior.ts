@@ -679,8 +679,8 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       // A copy every call: the hit's `color` is the live box's own array (sensorRegistry.ts castBeam) and a miss is
       // one module-level object, so a part writing into what it sensed would repaint the box or poison every other
       // part's clear beam.
-      sense: (beam: string): BeamHit => {
-        const h = sensed.beams[beam] ?? CLEAR_BEAM
+      sense: (beam: string, index?: number): BeamHit => {
+        const h = sensed.beams[index === undefined ? beam : `${beam}#${index}`] ?? CLEAR_BEAM
         return { hit: h.hit, distance: h.distance, color: [h.color[0], h.color[1], h.color[2]], ...(h.marks ? { marks: Object.freeze({ ...h.marks }) } : {}) }
       },
       zone: (zone: string, filter?: unknown): number => {

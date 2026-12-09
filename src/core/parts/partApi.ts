@@ -754,8 +754,12 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
    * fresh copy, so writing into the result changes nothing outside your part. `marks` is what machines upstream
    * left on the cargo it hit ({@link mark}), present when there is any: a scanner reads a label, a check reads
    * "wrapped". A beam also sees the walking pilot, as a real photo-eye sees a person, and a box the pilot carries.
+   *
+   * A beam link with an `array` is a row of beams, one ray a copy (a light curtain). `sense(beam)` reads the row as
+   * one beam: its nearest hit, or clear when every ray is clear. `sense(beam, index)` reads one ray of it, counted
+   * from 0; an index past the row reads clear.
    */
-  sense(beam: string): { hit: boolean; distance: number; color: [number, number, number]; marks?: Readonly<Record<string, number | boolean | string>> }
+  sense(beam: string, index?: number): { hit: boolean; distance: number; color: [number, number, number]; marks?: Readonly<Record<string, number | boolean | string>> }
   /**
    * Read a load cell: the weight resting on a `loadCell` link this tick, in kg (the vertical force through the
    * platform over g). The host measures it from the physics, not from what the cargo says it weighs: every body

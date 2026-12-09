@@ -68,7 +68,7 @@ describe('agent tools: the Part SDK', () => {
     expect(list.length).toBeLessThan(12000)
     const sense = (await ok(c, 'get_part_sdk', { symbol: 'PartContext.sense' })) as string
     expect(sense).toMatch(/An unknown beam reads as clear/)
-    expect(sense).toMatch(/sense\(beam: string\): \{[\s\S]*hit: boolean[\s\S]*\};$/)
+    expect(sense).toMatch(/sense\(beam: string, index\?: number\): \{[\s\S]*hit: boolean[\s\S]*\};$/)
     expect(sense).not.toMatch(/weight\(link/)
     expect(await ok(c, 'get_part_sdk', { symbol: 'zoneAge' })).toMatch(/PartContext\.zoneAge\n[\s\S]*zoneAge\(zone: string/)
     expect(await refused(c, 'get_part_sdk', { symbol: 'PartContext.nope' })).toMatch(/PartContext has no member 'nope' \(it has: dt, simTime, /)

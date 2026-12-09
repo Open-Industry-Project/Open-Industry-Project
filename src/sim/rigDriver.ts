@@ -167,14 +167,17 @@ export class RigDriver {
       const emitters = rec.partId ? this.sensors.beamsOf(rec.partId) : undefined
       if (emitters) {
         for (const e of emitters) {
-          const li = linkIdx.get(e.name)
+          const li = linkIdx.get(e.link ?? e.name)
           if (li === undefined) continue
           const o = li * POSE_STRIDE
+          const q: Quat = [poses[o + 3]!, poses[o + 4]!, poses[o + 5]!, poses[o + 6]!]
+          // one ray of a row leaves from its own place in the link's frame
+          const off = e.offset ? qApply(q, [e.offset[0] * rig.scale, e.offset[1] * rig.scale, e.offset[2] * rig.scale]) : undefined
           // (a beam re-aimed to where it already was keeps its arrays: a new one reads as a beam that moved, and
           // its part's beam box is measured again, SensorRegistry.nothingNear)
-          const ox = poses[o]!, oy = poses[o + 1]!, oz = poses[o + 2]!
+          const ox = poses[o]! + (off ? off[0] : 0), oy = poses[o + 1]! + (off ? off[1] : 0), oz = poses[o + 2]! + (off ? off[2] : 0)
           if (e.origin[0] !== ox || e.origin[1] !== oy || e.origin[2] !== oz) e.origin = [ox, oy, oz]
-          const d = qApply([poses[o + 3]!, poses[o + 4]!, poses[o + 5]!, poses[o + 6]!], e.axis)
+          const d = qApply(q, e.axis)
           const len = Math.hypot(d[0], d[1], d[2]) || 1
           const dx = d[0] / len, dy = d[1] / len, dz = d[2] / len
           if (e.dir[0] !== dx || e.dir[1] !== dy || e.dir[2] !== dz) e.dir = [dx, dy, dz]

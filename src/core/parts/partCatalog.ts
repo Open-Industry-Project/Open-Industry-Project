@@ -12,7 +12,7 @@ import type { ParamSpec } from './partApi'
 import { conveyorLocalEnds, isConveyorLike, partFootprint } from './partGeometry'
 import type { PartPackage } from './partPackage'
 import { withParamArgs, type ParamArgs } from './partParamArgs'
-import { qApply, resolvedBeamRange, resolvedBoxSize, rigWorldPoses, type RigParams } from '../rig/rigPose'
+import { beamCopyOffsets, qApply, resolvedBeamRange, resolvedBoxSize, rigWorldPoses, type RigParams } from '../rig/rigPose'
 import { createSdkPart } from '../scene/scene'
 
 /** A param as declared: its key plus every field of its spec (label, desc, group, unit, range, options...). */
@@ -48,7 +48,8 @@ export interface CatalogFrame {
    *  it (sim/cargoSensing.ts pointInZone), so a zone acts on a box wherever it is, on a belt or not. */
   zones?: { name: string; centre: [number, number, number]; size: [number, number, number]; min: [number, number, number]; max: [number, number, number] }[]
   /** sensor beams: origin, unit direction (part frame) and reach at the entry's params */
-  beams?: { name: string; origin: [number, number, number]; dir: [number, number, number]; range: number }[]
+  /** `rays`: how many beams a row of them (a beam link with an `array`) has at these params; `origin` is the link's */
+  beams?: { name: string; origin: [number, number, number]; dir: [number, number, number]; range: number; rays?: number }[]
 }
 
 export interface CatalogEntry {
@@ -158,6 +159,7 @@ export function catalogFrame(pkg: PartPackage, args?: ParamArgs): CatalogFrame {
           origin: [r3(pose.pos[0]), r3(pose.pos[1]), r3(pose.pos[2])],
           dir: [r3(d[0] / len), r3(d[1] / len), r3(d[2] / len)],
           range: r3(resolvedBeamRange(link.beam, part.params)),
+          ...(beamCopyOffsets(link, params) ? { rays: beamCopyOffsets(link, params)!.length } : {}),
         })
       }
     }
@@ -271,7 +273,7 @@ function frameLines(e: CatalogEntry, verbose: boolean): string[] {
   const zones = f.zones ?? []
   out.push(...capped(zones, verbose, (z) => `  zone  ${z.name}: ${box({ x: [z.min[0], z.max[0]], y: [z.min[1], z.max[1]], z: [z.min[2], z.max[2]] })}  (centre ${v3(z.centre)}, size ${v3(z.size)})`, 'zones', e.id))
   if (zones.length > 0) out.push('        a zone acts on a box as soon as the box CENTRE is inside it, on a belt or not: add the part position (rotationY = 0) for world')
-  out.push(...capped(f.beams ?? [], verbose, (b) => `  beam  ${b.name}: from ${v3(b.origin)} along ${v3(b.dir)}, ${b.range} m`, 'beams', e.id))
+  out.push(...capped(f.beams ?? [], verbose, (b) => `  beam  ${b.name}: from ${v3(b.origin)} along ${v3(b.dir)}, ${b.range} m${b.rays !== undefined ? `, a row of ${b.rays}` : ''}`, 'beams', e.id))
   if (e.frameError) out.push(`  frame: could not compute (${e.frameError})`)
   return out
 }

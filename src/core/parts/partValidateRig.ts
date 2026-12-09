@@ -368,6 +368,8 @@ export function validateRig(g: { links?: unknown; joints?: unknown; posable?: un
       if (beam.tint !== undefined && beam.tint !== 'hit') add(`${at}.beam.tint`, "beam.tint must be 'hit'")
       if (beam.rangeParam !== undefined && (typeof beam.rangeParam !== 'string' || beam.rangeParam === '')) add(`${at}.beam.rangeParam`, 'beam.rangeParam must be a non-empty param name')
       if (beam.showParam !== undefined && (typeof beam.showParam !== 'string' || beam.showParam === '')) add(`${at}.beam.showParam`, 'beam.showParam must be a non-empty param name')
+      // a beam link with an array is a row of beams fixed in its link (a light curtain), so its copies cannot be posed
+      if ((l as { array?: { posable?: unknown } }).array?.posable === true) add(`${at}.beam`, 'a beam cannot ride a posable array: give the row a plain `array` (count, pitch or distribute), one ray a copy')
     }
     const camera = (l as { camera?: unknown }).camera
     if (camera !== undefined) validateCamera(camera, `${at}.camera`, add)

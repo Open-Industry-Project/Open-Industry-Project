@@ -693,7 +693,8 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
     bumpVisualPoseRev(root, nodes)
   }
 
-  const { beamVisuals, probeTick } = createRigBeams(geo, root, linkGroups)
+  const { beamVisuals, syncBeamRows, probeTick } = createRigBeams(geo, root, linkGroups)
+  const hasBeams = geo.links.some((l) => l.beam)
   const cameraLinks = createRigCameras(geo, linkGroups)
 
   const { applyJoints, applyRestPose, applySubPoses: placeSubPoses, resetRunPose: placeRunReset, instancePoseInto, ...placement } = createRigPlacement({ geo, root, linkGroups, linkByName, hasLinkBanks: linkBanks.length > 0, replaceLinkBanks, linkBankMeshes: () => linkBanks.map((lb) => lb.mesh), bumpPoseRev })
@@ -858,10 +859,11 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
       // cache the beam draw params + paint idle param-bound lamps (also before the early-out - a static
       // sensor/beacon rig has no param-driven links). Default-resolved, so a sparse instance (all defaults)
       // still shows the beam at its range param's default / its default-lit lamps.
-      if (beamVisuals.length > 0 || cameraLinks.length > 0 || lampParamOf.size > 0 || colorParamMats.length > 0 || showParamLinks.length > 0) {
+      if (hasBeams || cameraLinks.length > 0 || lampParamOf.size > 0 || colorParamMats.length > 0 || showParamLinks.length > 0) {
         const rp = resolvePartParams(paramSpecs, p.params as Record<string, ParamValue>)
         refreshRigCameras(cameraLinks, rp)
-        if (beamVisuals.length > 0) {
+        if (hasBeams) {
+          syncBeamRows(rp as RigParams)
           for (const bv of beamVisuals) {
             const v = bv.rangeParam !== undefined ? rp[bv.rangeParam] : undefined
             bv.paramRange = typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null

@@ -564,13 +564,21 @@ export class SimWorld implements SimCore<BoxFrame> {
         } else {
           let changed = b.beamHits === undefined || list.length !== n
           let hitBoxes: Record<string, LiveBox> | undefined
+          let rowNearest: Record<string, number> | undefined
           let clear = true
           for (let i = 0; i < n; i++) {
             const e = emitters[i]!
             const was = list[i]
             const now = sensors.castBeam(e.origin, e.dir, e.range, was)
             const hit = sensors.lastBeamHit.box
-            if (hit) (hitBoxes ??= {})[e.name] = hit
+            if (hit) {
+              ;(hitBoxes ??= {})[e.name] = hit
+              // a row of beams marks what its nearest ray saw
+              if (e.link !== undefined && (rowNearest === undefined || !(e.link in rowNearest) || now.distance < rowNearest[e.link]!)) {
+                ;(rowNearest ??= {})[e.link] = now.distance
+                hitBoxes[e.link] = hit
+              }
+            }
             if (now.hit || now.distance !== e.range) clear = false
             if (now !== was) {
               changed = true
@@ -580,7 +588,16 @@ export class SimWorld implements SimCore<BoxFrame> {
           if (changed) {
             list.length = n
             beams = {}
-            for (let i = 0; i < n; i++) beams[emitters[i]!.name] = list[i]!
+            for (let i = 0; i < n; i++) {
+              const e = emitters[i]!
+              const now = list[i]!
+              beams[e.name] = now
+              // a row of beams also reads as one, under its link's name: its nearest hit, or clear
+              if (e.link !== undefined) {
+                const row = beams[e.link]
+                if (row === undefined || (now.hit && (!row.hit || now.distance < row.distance))) beams[e.link] = now
+              }
+            }
           } else beams = b.beamHits
           b.beamHits = beams // captured for the frame - the view draws beams from this, never re-casting
           b.beamBoxes = hitBoxes // what ctx.markHit marks, so the mark lands on the body the part saw

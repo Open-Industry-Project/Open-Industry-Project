@@ -7,7 +7,7 @@ import { hostSurfaceY } from './guardExtents'
 import { bedView, curvedGizmoOf, toLocalXZ } from '../parts/partGeometry'
 import { getPackage, registryRevision } from '../parts/partRegistry'
 import { resolvePartParams } from '../parts/partScript'
-import { qApply, qFromAxisAngle, resolvedBeamRange, rigWorldPoses } from '../rig/rigPose'
+import { beamCopyOffsets, qApply, qFromAxisAngle, resolvedBeamRange, rigWorldPoses } from '../rig/rigPose'
 import type { RigParams } from '../rig/rigPose'
 import { extrudeDescription } from '../geometry/geometryShapes'
 
@@ -91,17 +91,21 @@ export function beamSegments(part: PartInstance): BeamSegment[] {
   for (const link of emitters) {
     const lp = rest.get(link.name)
     if (!lp || !link.beam) continue
-    const wp = qApply(yaw, lp.pos)
-    const o: V3 = [part.position[0] + wp[0], part.position[1] + wp[1], part.position[2] + wp[2]]
     const wd = qApply(yaw, qApply(lp.quat, link.beam.axis ?? [0, 0, 1]))
     const len = Math.hypot(wd[0], wd[1], wd[2]) || 1
     const d: V3 = [wd[0] / len, wd[1] / len, wd[2] / len]
     const range = resolvedBeamRange(link.beam, params)
-    out.push({
-      a: [o[0] - d[0] * BEAM_BACK_EXTENT, o[1] - d[1] * BEAM_BACK_EXTENT, o[2] - d[2] * BEAM_BACK_EXTENT],
-      b: [o[0] + d[0] * range, o[1] + d[1] * range, o[2] + d[2] * range],
-      lens: BEAM_BACK_EXTENT / (BEAM_BACK_EXTENT + range),
-    })
+    // a row of beams (a beam link with an `array`) is a segment a copy
+    for (const off of beamCopyOffsets(link, params as RigParams) ?? [[0, 0, 0] as V3]) {
+      const wp = qApply(yaw, lp.pos)
+      const wo = qApply(yaw, qApply(lp.quat, [off[0] * scale, off[1] * scale, off[2] * scale]))
+      const o: V3 = [part.position[0] + wp[0] + wo[0], part.position[1] + wp[1] + wo[1], part.position[2] + wp[2] + wo[2]]
+      out.push({
+        a: [o[0] - d[0] * BEAM_BACK_EXTENT, o[1] - d[1] * BEAM_BACK_EXTENT, o[2] - d[2] * BEAM_BACK_EXTENT],
+        b: [o[0] + d[0] * range, o[1] + d[1] * range, o[2] + d[2] * range],
+        lens: BEAM_BACK_EXTENT / (BEAM_BACK_EXTENT + range),
+      })
+    }
   }
   return out
 }

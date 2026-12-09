@@ -5,7 +5,8 @@ import { rayCapsuleY, rayObb } from '../core/beamCast'
 import type { FrameBeamHit } from '../core/frame'
 import type { ParamValue } from '../core/parts/partApi'
 import type { PartPackage } from '../core/parts/partPackage'
-import { qApply, qConjugate, qFromAxisAngle, resolvedBeamRange, resolvedBoxSize, rigWorldPoses } from '../core/rig/rigPose'
+import { copyGripName } from '../core/parts/partPackage'
+import { beamCopyOffsets, qApply, qConjugate, qFromAxisAngle, resolvedBeamRange, resolvedBoxSize, rigWorldPoses } from '../core/rig/rigPose'
 import type { Quat, RigParams, Vec3 } from '../core/rig/rigPose'
 import type { SdkPart } from '../core/types'
 import { marksOf } from './worldTypes'
@@ -31,6 +32,10 @@ export interface BeamEmitter {
   dir: Vec3
   range: number
   axis: Vec3
+  /** for one ray of a row of beams (a beam link with an `array`): the link it rides, and where it leaves from in
+   *  that link's frame. `name` is then `link#index`, and the part also reads the row as one beam under `link`. */
+  link?: string
+  offset?: Vec3
 }
 
 /** The world XZ box a part's beams lie in, and what it was measured from: an emitter is re-aimed by replacing its
@@ -96,7 +101,7 @@ export function rigBeams(part: SdkPart, geo: Extract<PartPackage['geometry'], { 
   if (emitters.length === 0) return []
   const partQuat = qFromAxisAngle([0, 1, 0], part.rotationY)
   const rest = rigWorldPoses(geo, {}, undefined, scale, part.params as RigParams)
-  const beams: { name: string; origin: Vec3; dir: Vec3; range: number; axis: Vec3 }[] = []
+  const beams: BeamEmitter[] = []
   for (const link of emitters) {
     const lp = rest.get(link.name)
     if (!lp || !link.beam) continue
@@ -107,7 +112,17 @@ export function rigBeams(part: SdkPart, geo: Extract<PartPackage['geometry'], { 
     const wd = qApply(partQuat, ld) // → world
     const len = Math.hypot(wd[0], wd[1], wd[2]) || 1
     // `rangeParam` (default-resolved) sets the sensing reach; else the static range (rigPose.resolvedBeamRange)
-    beams.push({ name: link.name, origin, dir: [wd[0] / len, wd[1] / len, wd[2] / len], range: resolvedBeamRange(link.beam, resolvedParams), axis })
+    const range = resolvedBeamRange(link.beam, resolvedParams)
+    const dir: Vec3 = [wd[0] / len, wd[1] / len, wd[2] / len]
+    const row = beamCopyOffsets(link, resolvedParams as RigParams)
+    if (row === null) {
+      beams.push({ name: link.name, origin, dir, range, axis })
+      continue
+    }
+    row.forEach((offset, i) => {
+      const d = qApply(partQuat, qApply(lp.quat, [offset[0] * scale, offset[1] * scale, offset[2] * scale]))
+      beams.push({ name: copyGripName(link.name, i), origin: [origin[0] + d[0], origin[1] + d[1], origin[2] + d[2]], dir: [dir[0], dir[1], dir[2]], range, axis, link: link.name, offset })
+    })
   }
   return beams
 }
