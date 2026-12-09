@@ -47,4 +47,35 @@ describe('cargo contacts', () => {
     expect(touching.get(idOf('falling'))).toEqual([])
     w.dispose()
   })
+
+  it('names the link touched on a part with more than one solid', () => {
+    const machine = buildPackage(
+      {
+        id: 'acme.machine',
+        name: 'Machine',
+        geometry: {
+          kind: 'rig',
+          links: [
+            { name: 'deck', shape: { kind: 'box', size: [4, 0.1, 1.4] }, offset: [0, -0.05, 0], conveys: true },
+            { name: 'stop', shape: { kind: 'box', size: [0.1, 0.4, 1.4] }, offset: [0.36, 0.2, 0] },
+          ],
+          joints: [],
+          bounds: { length: 4, width: 1.4, top: 0.4 },
+        },
+      },
+      'definePart({ step(ctx) { ctx.setSurfaceVelocity({ x: 0, y: 0, z: 0 }) } })',
+    )
+    const res = validateScene({
+      version: SCENE_VERSION,
+      packages: [machine, box],
+      parts: [{ id: 'm', type: 'part', packageId: 'acme.machine', position: [0, 1, 0], rotationY: 0, params: {} }, at('case', -1, 1.3)],
+    })
+    if (!res.ok) throw new Error(res.errors.join('; '))
+    const w = new SimWorld(Jolt, res.scene)
+    w.setBehaviorInputTags({})
+    for (let i = 0; i < 240; i++) w.step()
+    const f = w.frame()
+    expect(w.cargoContacts().get(f.ids[f.partIds.indexOf('case')]!)).toEqual(['m (deck)'])
+    w.dispose()
+  })
 })

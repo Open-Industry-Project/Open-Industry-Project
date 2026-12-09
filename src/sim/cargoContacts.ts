@@ -19,13 +19,24 @@ export interface ContactSources {
   ground: readonly Jolt.Body[]
 }
 
-/** By cargo frame id: what that body touches, as part ids, `cargo <id>` and `floor`, sorted. A body touching nothing
- *  has an empty list. */
+/** By cargo frame id: what that body touches, as part ids, `cargo <id>` and `floor`, sorted. A rig part with more
+ *  than one solid is named with the link touched, `<part id> (<link>)`: a load jammed in a machine of sixty
+ *  collision boxes is otherwise found by listing every box. A body touching nothing has an empty list. */
 export function cargoContacts(J: JoltModule, src: ContactSources): Map<number, string[]> {
   // every body's owner by its BodyID bits. Cargo is named by its frame id, as the snapshot rows are, even when an
   // authored cargo part files its body; a joined unit load's pieces share one body, named by its first piece
   const owner = new Map<number, string>()
-  for (const [partId, g] of src.groups) for (const b of g.bodies) owner.set(b.GetID().GetIndexAndSequenceNumber(), partId)
+  for (const [partId, g] of src.groups) {
+    for (const b of g.bodies) owner.set(b.GetID().GetIndexAndSequenceNumber(), partId)
+    if (g.bodies.length < 2) continue
+    for (const rig of g.rigs ?? []) for (const rb of rig.bodies) owner.set(rb.body.GetID().GetIndexAndSequenceNumber(), `${partId} (${rb.name})`)
+    for (const rec of g.behaviors ?? []) {
+      rec.deckBodies?.forEach((b, i) => {
+        const link = rec.deckLinks?.[i]
+        if (link !== undefined) owner.set(b.GetID().GetIndexAndSequenceNumber(), `${partId} (${link})`)
+      })
+    }
+  }
   for (const b of src.ground) owner.set(b.GetID().GetIndexAndSequenceNumber(), 'floor')
   const named = new Set<number>()
   for (const box of src.boxes) {

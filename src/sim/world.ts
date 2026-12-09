@@ -936,6 +936,7 @@ export class SimWorld implements SimCore<BoxFrame> {
       // segments many, all sharing the behavior's surface/arc command.
       ;(rec.conveyorEntries ??= []).push(entry)
       ;(rec.deckBodies ??= []).push(body)
+      ;(rec.deckLinks ??= []).push(link.name)
       built.set(link.name, body)
       // a joint-driven deck is re-posed each tick by RigDriver.drive (the body centre is the link origin).
       if (jointDriven) bodies.push({ name: link.name, body, id: body.GetID() })

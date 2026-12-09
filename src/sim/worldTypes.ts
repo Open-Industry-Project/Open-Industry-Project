@@ -217,6 +217,8 @@ export interface BehaviorRecord {
   /** a rig conveyor's deck bodies (one per `conveys` link), which it drives through `conveyorEntries` but does
    *  not hold as `body` - what the stopped→running wake has to search above (see wakeCargoOn) */
   deckBodies?: Jolt.Body[]
+  /** the link each of `deckBodies` was built from, in the same order: what a cargo snapshot names a deck by */
+  deckLinks?: string[]
   /** a posable conveying array's decks, one per copy (a cross-belt sorter's carriers): each driven only by
    *  ctx.setSurfaceSpeed(speed, link, i), never by the part-wide surface commands. `was` is each copy's last
    *  running state, for the stopped->running wake. */
@@ -301,6 +303,7 @@ export function behaviorRecord(handle: number, pos: [number, number, number], fw
     wasConveying: undefined,
     wasDeckConveying: undefined,
     deckBodies: undefined,
+    deckLinks: undefined,
     copyDecks: undefined,
     pos,
     fwd,
