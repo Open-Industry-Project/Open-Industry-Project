@@ -99,7 +99,7 @@ definePart({
       joints: [{ name: 'raise', link: 'bladeRoot', type: 'prismatic', axis: [0, 1, 0], min: 0, max: RAISE_MAX - HOUSING_TOP }],
       // width covers the widest lane; bottom is the static housing's underside, deeper than the blade collider.
       // The origin is the belt surface, so a free-standing floor drop seats this underside on the floor.
-      bounds: { length: 0.2, width: 2, top: RAISE_MAX, bottom: NATIVE_BASE_BOTTOM * S + BASE_Y },
+      bounds: { length: 0.2, width: p.width, top: RAISE_MAX, bottom: NATIVE_BASE_BOTTOM * S + BASE_Y },
     }
   },
   // Everything visible. Shapes are in native units and mapped to metres here: x·S + X0, y·S + the piece's

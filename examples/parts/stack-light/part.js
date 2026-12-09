@@ -110,7 +110,7 @@ definePart({
         { name: 'shell', shape: { kind: 'box', size: [2 * RING_R, towerH, 2 * RING_R] }, offset: [0, towerH / 2, 0], hidden: true },
       ],
       joints: [],
-      bounds: { length: 2 * RING_R, width: 2 * RING_R, top: f4(LENS_BOTTOM + DEF_SEGS * SEG + TOP) },
+      bounds: { length: 2 * RING_R, width: 2 * RING_R, top: LENS_BOTTOM + n * SEG + TOP },
     }
   },
   step(ctx) {

@@ -877,7 +877,24 @@
     "bounds": {
       "length": 4.6,
       "width": 2.6,
-      "top": 1.4
+      "top": 1.4,
+      "params": [
+        {
+          "field": "length",
+          "param": "frameLength",
+          "add": 0.6
+        },
+        {
+          "field": "width",
+          "param": "frameWidth",
+          "add": 0.6
+        },
+        {
+          "field": "top",
+          "param": "frameHeight",
+          "add": 0.4
+        }
+      ]
     },
     "posable": true
   },

@@ -460,7 +460,14 @@
       "width": 1.745,
       "centerZ": 0.0425,
       "top": 2.15,
-      "bottom": -1
+      "bottom": -1,
+      "params": [
+        {
+          "field": "bottom",
+          "param": "standHeight",
+          "scale": -1
+        }
+      ]
     }
   },
   "materials": [

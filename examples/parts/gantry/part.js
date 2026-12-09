@@ -189,8 +189,8 @@ definePart({
         { name: 'y', link: 'yCarriage', type: 'prismatic', axis: [0, 0, 1], min: -5, max: 5, minParam: { param: 'frameWidth', scale: -0.5, add: 0.06, max: 0 }, maxParam: { param: 'frameWidth', scale: 0.5, add: -0.06, min: 0 }, servo: SERVO },
         { name: 'z', link: 'lift', type: 'prismatic', axis: [0, -1, 0], min: 0, max: 10, maxParam: { param: 'frameHeight', add: -0.225, min: 0 }, servo: SERVO },
       ],
-      // static footprint at the default frame: (L/2 + 0.3, W/2 + 0.3, H + 0.4) margins
-      bounds: { length: 4.6, width: 2.6, top: 1.4 },
+      // the footprint follows the frame: (L/2 + 0.3, W/2 + 0.3, H + 0.4) margins
+      bounds: { length: L + 0.6, width: W + 0.6, top: H + 0.4 },
       posable: true, // hand-taught manipulator: opt into the in-scene pose gizmo
     }
   },

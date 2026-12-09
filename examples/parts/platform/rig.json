@@ -1532,7 +1532,23 @@
     "bounds": {
       "length": 4,
       "width": 4,
-      "top": 1.07
+      "top": 1.07,
+      "bottom": -2,
+      "params": [
+        {
+          "field": "length",
+          "param": "length"
+        },
+        {
+          "field": "width",
+          "param": "width"
+        },
+        {
+          "field": "bottom",
+          "param": "height",
+          "scale": -1
+        }
+      ]
     }
   },
   "materials": [

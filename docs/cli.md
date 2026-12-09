@@ -18,7 +18,9 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   changed and was not built, or the file was edited (by hand, the Part Editor or an agent tool) and the next build
   would undo that edit. It also warns when a drawn part leaves out a host-fed param its declarations say it needs
   (a conveyor with guards and no `guardHoles`), since that fact then never reaches it (part authoring guide, "Facts
-  the host fills in"). On a rig it warns about a fixed solid standing up through a conveying deck inside its lane,
+  the host fills in"). On a rig it warns about a param that resizes the links while the footprint stays (bounds written as fixed
+  numbers, so placement, selection and the layout checks read the part at its default size), about a fixed solid
+  standing up through a conveying deck inside its lane,
   and about decks that are not where the declared straight bed is, with the offset that fixes it (part authoring
   guide, "A machine that conveys").
 - **`npm run inspect-glb -- <file.glb>`** - a model's node tree: names, local TRS, materials, subtree boxes.

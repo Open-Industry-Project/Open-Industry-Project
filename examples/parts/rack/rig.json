@@ -532,7 +532,23 @@
     "bounds": {
       "length": 5.4,
       "width": 1.1,
-      "top": 6.550000000000001
+      "top": 6.55,
+      "params": [
+        {
+          "field": "length",
+          "param": "length"
+        },
+        {
+          "field": "width",
+          "param": "depth"
+        },
+        {
+          "field": "top",
+          "param": "numShelves",
+          "mulParam": "shelfSpacing",
+          "add": 0.15
+        }
+      ]
     }
   },
   "materials": [

@@ -74,6 +74,7 @@ try {
   const { hostFactWarnings } = await vite.ssrLoadModule('/src/core/parts/hostFacts.ts')
   const { laneObstructions, portsOffDeck, restDecks, straightBedMisfit } = await vite.ssrLoadModule('/src/core/rig/rigDecks.ts')
   const { partLocalPorts } = await vite.ssrLoadModule('/src/core/parts/partPorts.ts')
+  const { footprintLag } = await vite.ssrLoadModule('/src/core/parts/footprintLag.ts')
   const { joinAssetFiles } = await vite.ssrLoadModule('/src/core/parts/partAssets.ts')
   const { PART_CATEGORIES, nearCategory } =await vite.ssrLoadModule('/src/core/parts/partCategory.ts')
   // the categories a part's could be a misspelling of: the standard four, and those the folders checked before it name
@@ -335,6 +336,23 @@ try {
         // a joint may turn more than once (a drum, a spool), so only a whole number past a turn reads as degrees
         const over = ['min', 'max'].filter((k) => typeof j[k] === 'number' && Math.abs(j[k]) > TURN && Number.isInteger(j[k]) && !j.servo?.modulo)
         if (over.length > 0) report.warnings.push(`joint "${j.name}": ${over.map((k) => `${k} ${j[k]}`).join(', ')} is more than a full turn; a revolute joint's limits are in radians. If you meant degrees, that is ${over.map((k) => `${k} ${asRad(j[k])}`).join(', ')}`)
+      }
+    }
+    // A param that resizes the links while the footprint stays: placement, selection and the layout checks then read
+    // the part as standing where it does not.
+    if (geo.kind === 'rig') {
+      try {
+        const SIDE = { x0: 'the -X side', x1: 'the +X side', y0: 'the underside', y1: 'the top', z0: 'the -Z side', z1: 'the +Z side' }
+        const FIELD = { x0: 'length and centerX', x1: 'length and centerX', y0: 'bottom', y1: 'top', z0: 'width and centerZ', z1: 'width and centerZ' }
+        const byParam = new Map()
+        for (const l of footprintLag(pkg)) byParam.set(l.param, [...(byParam.get(l.param) ?? []), l])
+        for (const [param, lags] of byParam) {
+          const sides = lags.map((l) => `${SIDE[l.side]} by ${round(Math.abs(l.links))} m`).join(', ')
+          const fields = [...new Set(lags.map((l) => FIELD[l.side]))].join(', ')
+          report.warnings.push(`param "${param}" (${lags[0].from} to ${lags[0].to}) moves ${sides} of the links, but the footprint does not follow: placement, selection and the layout checks read the part at its default size. Tie the bounds to the param (in a part.js, write bounds ${fields} from p.${param}; in a manifest, a geometry.bounds.params entry)`)
+        }
+      } catch (e) {
+        report.warnings.push(`could not check the footprint against the links: ${e.message}`)
       }
     }
     // A fixed solid standing up through a conveying deck stops the cargo riding it, and the run only shows a jam.

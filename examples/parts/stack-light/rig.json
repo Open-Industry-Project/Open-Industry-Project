@@ -606,7 +606,15 @@
     "bounds": {
       "length": 0.07300000000000001,
       "width": 0.07300000000000001,
-      "top": 0.385
+      "top": 0.385,
+      "params": [
+        {
+          "field": "top",
+          "param": "segments",
+          "scale": 0.05,
+          "add": 0.235
+        }
+      ]
     }
   },
   "materials": []

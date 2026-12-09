@@ -223,6 +223,13 @@ stale bounds, a missing `bottom`), when a collider sits well outside the model, 
 with no `bounds` takes the box its box, cylinder and cone links fill at rest. One with a model, label or leg link,
 an array or an incline can't be measured that way and gets a 1 m box, so declare its bounds.
 
+It also warns when a param resizes the rig's links and the footprint stays as it was: it tries each number param
+at a second value and compares how far each side of the links' box moved with how far the footprint moved it. The
+cause is `bounds` written as fixed numbers. In a `part.js`, write the bounds from the params
+(`bounds: { length: p.length, ... }`) and the build ties them; in a manifest, add a `bounds.params` entry
+([Carve it into links](#3-carve-it-into-links) lists the fields). A part with a conveyor bed is not checked, because its
+footprint is read from the bed.
+
 ### 2. Put it in a test scene
 
 ```

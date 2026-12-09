@@ -72,6 +72,8 @@ test cannot see:
 
 - the model sits inside the footprint `get_part_source` reports; a rig's `bounds` are declared, not measured,
   so an imported model can float above or sink below them. Fix `geometry.bounds`, not the model;
+- the footprint follows every param that resizes the part: write `bounds` from the params, not as fixed numbers.
+  `check-part` warns when a param moves the links and the footprint stays;
 - the part faces the way the line flows, and a sensor or a mount faces its host;
 - moving links turn about the right point: drive a joint from the behavior and look again.
 

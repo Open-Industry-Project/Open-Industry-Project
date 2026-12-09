@@ -103,7 +103,7 @@ definePart({
       // bottom = the assembled underside: the chain lane reaches native −0.3564 below its LANE_Y mount (≈ −0.3622),
       // far below the deck (−0.06). Origin is the deck surface, so a free-standing floor drop seats this on the floor.
       // footprint: X (length) = chains×distance bank spread, Z (width) = laneLength.
-      bounds: { length: 1.65, width: 2, top: 0.2, bottom: r8(NATIVE_LANE_BOTTOM + LANE_Y) },
+      bounds: { length: p.chains * p.distance, width: p.laneLength, top: 0.2, bottom: r8(NATIVE_LANE_BOTTOM + LANE_Y) },
     }
   },
   interactive: true, // a Use/click pops the chains up/down

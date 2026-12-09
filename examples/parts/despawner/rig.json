@@ -109,7 +109,21 @@
     "bounds": {
       "length": 2,
       "width": 2,
-      "top": 1
+      "top": 1,
+      "params": [
+        {
+          "field": "length",
+          "param": "length"
+        },
+        {
+          "field": "width",
+          "param": "width"
+        },
+        {
+          "field": "top",
+          "param": "height"
+        }
+      ]
     }
   },
   "materials": []

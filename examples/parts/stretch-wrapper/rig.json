@@ -60,7 +60,7 @@
       { "name": "arm", "link": "arm", "type": "revolute", "axis": [0, 1, 0], "min": -0.01, "max": 6.3 },
       { "name": "lift", "link": "carriage", "type": "prismatic", "axis": [0, 1, 0], "min": 0, "max": 1.5 }
     ],
-    "bounds": { "length": 4.0, "width": 2.9, "top": 2.25, "bottom": -1 }
+    "bounds": { "length": 4.0, "width": 2.9, "top": 2.25, "bottom": -1, "params": [{ "field": "bottom", "param": "standHeight", "scale": -1 }] }
   },
   "materials": [
     { "id": "frame", "color": [0.0176, 0.0802, 0.1946], "metalness": 0.2, "roughness": 0.55 },

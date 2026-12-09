@@ -167,7 +167,7 @@ definePart({
         ...edgeX(p, -1), ...edgeX(p, 1), ...edgeZ(p, -1), ...edgeZ(p, 1),
       ],
       joints: [],
-      bounds: { length: 4, width: 4, top: RAIL_TOP },
+      bounds: { length: p.length, width: p.width, top: RAIL_TOP, bottom: -p.height },
     }
   },
   geometry(g, p) {

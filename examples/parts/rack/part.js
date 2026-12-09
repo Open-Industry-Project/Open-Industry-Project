@@ -282,8 +282,7 @@ definePart({
         aisleSign(p, 'aisleSignR', 1),
       ],
       joints: [],
-      // static bounds, sized to the default rack
-      bounds: { length: DEFAULT_LENGTH, width: DEFAULT_DEPTH, top: DEFAULT_TOP + OVER },
+      bounds: { length: p.length, width: p.depth, top: frameHeight(p) },
     }
   },
   geometry(g, p) {

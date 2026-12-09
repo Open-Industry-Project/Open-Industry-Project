@@ -52,7 +52,7 @@ lamps [] animates=false
 
 ## oip.blade-stop (rig)
 class {}
-footprint {hx:0.1000,hz:1.0000,y0:-0.5295,y1:0.5000}
+footprint {hx:0.1000,hz:0.7620,y0:-0.5295,y1:0.5000}
 plugs [track]
 params reserved=[] tags=[tag:in:BOOL]
 lamps [] animates=false
@@ -447,7 +447,7 @@ lamps [] animates=false
 
 ## oip.platform (rig)
 class {platformDeck:{deckTop:0,hl:2.0000,hw:2.0000}}
-footprint {hx:2.0000,hz:2.0000,y0:0,y1:1.0700}
+footprint {hx:2.0000,hz:2.0000,y0:-2.0000,y1:1.0700}
 plugs [edges]
 params reserved=[] tags=[]
 lamps [] animates=false

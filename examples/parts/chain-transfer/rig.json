@@ -110,7 +110,18 @@
       "length": 1.65,
       "width": 2,
       "top": 0.2,
-      "bottom": -0.3622
+      "bottom": -0.3622,
+      "params": [
+        {
+          "field": "length",
+          "param": "chains",
+          "mulParam": "distance"
+        },
+        {
+          "field": "width",
+          "param": "laneLength"
+        }
+      ]
     }
   },
   "materials": [

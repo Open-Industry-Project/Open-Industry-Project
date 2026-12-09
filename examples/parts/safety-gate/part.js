@@ -71,7 +71,7 @@ definePart({
         { name: 'interact', shape: { kind: 'box', size: [p.length, GATE_H, INTERACT_DEPTH] }, offset: [0, GATE_H / 2, 0], hidden: true, collision: 'none' },
       ],
       joints: [{ name: 'swing', link: 'hinge', type: 'revolute', axis: [0, 1, 0], min: -3.15, max: 3.15 }],
-      bounds: { length: 1, width: 0.2, top: GATE_H },
+      bounds: { length: p.length, width: 0.2, top: GATE_H },
     }
   },
   geometry(g, p) {
