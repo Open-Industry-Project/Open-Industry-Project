@@ -10,6 +10,10 @@
 // cargo and one that calls `ctx.despawn` removes it. A feed is joined to the conveying part it stands over, and a
 // sink to each conveying part its volume reaches.
 //
+// A robot is in it as well. Its jobs are data (flow/robotCarries.ts), so each job's pick and place points are known:
+// the conveying part under a pick is joined to the robot, and the robot to the one under a place. A part that moves a
+// gripper from its own script is a node with no joins, because its program is code.
+//
 // It is a set of facts for a reader that wants the line's shape (an agent, check-layout, a guide). It says what the
 // geometry offers, not what the program does: a divert is listed whether or not anything pushes cargo down it.
 
@@ -21,6 +25,7 @@ import { qApply, resolvedBoxSize, rigWorldPoses, type RigParams } from '../rig/r
 import { partLocalPorts, partPortsOf } from '../parts/partPorts'
 import { isOutputEnd, snapConveyor, snapPorts } from '../snap/snapConveyor'
 import type { SnapCandidate } from '../snap/snapFeatures'
+import { robotCarriesOf, robotDeclOfPackage } from './robotCarries'
 import type { PartInstance } from '../types'
 
 /** a conveyor the snap would move less than this (m), and turn less than MATED_TURN (rad), is mated */
@@ -39,8 +44,10 @@ export interface LineNode {
   id: string
   name?: string
   packageId: string
-  /** `feed`: it makes cargo. `sink`: it removes cargo. Absent on a part that conveys. */
-  role?: 'feed' | 'sink'
+  /** `feed`: it makes cargo. `sink`: it removes cargo. `robot`: it carries cargo by jobs the graph reads.
+   *  `handler`: it carries cargo by a program in its script, which the graph does not read. Absent on a part that
+   *  conveys. */
+  role?: LineRole
   /** the ports the part declares, by name */
   ports?: string[]
 }
@@ -53,8 +60,12 @@ export interface LineNode {
  * - `carries`: a conveyor and the ported part seated in its bed (a transfer), which takes cargo off it or puts it on
  * - `feeds`: a feed and the conveying part it drops onto
  * - `sinks`: a conveying part and the sink whose volume reaches it
+ * - `picks`: a conveying part and the robot that takes cargo off it in one of its jobs
+ * - `places`: a robot and the conveying part one of its jobs puts cargo on
  */
-export type LineJoinKind = 'end' | 'merge' | 'divert' | 'port' | 'carries' | 'feeds' | 'sinks'
+export type LineJoinKind = 'end' | 'merge' | 'divert' | 'port' | 'carries' | 'feeds' | 'sinks' | 'picks' | 'places'
+
+export type LineRole = 'feed' | 'sink' | 'robot' | 'handler'
 
 export interface LineJoin {
   /** cargo travels from this part */
@@ -94,7 +105,7 @@ interface Placed {
   ported: boolean
   /** it carries cargo: a bed, a port, or a declared `conveyor` the snap engine does not join (a flex conveyor) */
   conveys: boolean
-  role?: 'feed' | 'sink'
+  role?: LineRole
   x: number
   z: number
   /** plan radius about the origin that holds the footprint (m) */
@@ -127,18 +138,20 @@ function standsIn(part: PartInstance, host: PartInstance): boolean {
   return Math.abs(l.x - (fp.cx ?? 0)) <= fp.hx && Math.abs(l.z - (fp.cz ?? 0)) <= fp.hz
 }
 
-const ROLES = new WeakMap<PartPackage, 'feed' | 'sink' | null>()
+const ROLES = new WeakMap<PartPackage, LineRole | null>()
 
 /**
  * What a part does to the cargo of a line, read from its script: `feed` when it calls `ctx.spawn`, `sink` when it
  * calls `ctx.despawn` and never spawns. Comments and strings are not read. A part that does both (it swaps one
- * product for another) is a feed.
+ * product for another) is a feed. A part that does neither and runs the host's robot controller is a `robot`, and one
+ * whose rig has a gripper is a `handler`.
  */
-export function cargoRoleOf(pkg: PartPackage): 'feed' | 'sink' | undefined {
+export function cargoRoleOf(pkg: PartPackage): LineRole | undefined {
   let role = ROLES.get(pkg)
   if (role === undefined) {
     const code = blankNonCode(pkg.behavior ?? '')
-    role = /\bctx\s*\.\s*spawn\s*\(/.test(code) ? 'feed' : /\bctx\s*\.\s*despawn\s*\(/.test(code) ? 'sink' : null
+    const grips = pkg.geometry.kind === 'rig' && pkg.geometry.links.some((l) => l.grip !== undefined)
+    role = /\bctx\s*\.\s*spawn\s*\(/.test(code) ? 'feed' : /\bctx\s*\.\s*despawn\s*\(/.test(code) ? 'sink' : robotDeclOfPackage(pkg) ? 'robot' : grips ? 'handler' : null
     ROLES.set(pkg, role)
   }
   return role ?? undefined
@@ -146,13 +159,20 @@ export function cargoRoleOf(pkg: PartPackage): 'feed' | 'sink' | undefined {
 
 /** how far above a conveying part's top a feed may sit and still be dropping onto it (m) */
 const DROP_REACH = 3
+/** how far above a conveying part's top a robot's grip point may be and still be at it: the load's height (m) */
+const GRIP_REACH = 1.5
 
 /**
  * The conveying part a feed drops onto: the highest one whose footprint its origin stands over, with its top at or
  * below the feed and within DROP_REACH of it.
  */
 export function dropTarget(feed: PartInstance, parts: readonly PartInstance[]): PartInstance | null {
-  const [fx, fy, fz] = feed.position
+  return conveyingBelow(feed.position, parts, DROP_REACH, feed)
+}
+
+/** the highest conveying part whose footprint a point stands over, with its top at or below the point and within `reach` of it */
+function conveyingBelow(point: readonly [number, number, number], parts: readonly PartInstance[], reach: number, feed?: PartInstance): PartInstance | null {
+  const [fx, fy, fz] = point
   let best: PartInstance | null = null
   let bestTop = -Infinity
   for (const c of parts) {
@@ -167,7 +187,7 @@ export function dropTarget(feed: PartInstance, parts: readonly PartInstance[]): 
     const l = toLocalXZ(c, fx, fz)
     if (Math.abs(l.x - (fp.cx ?? 0)) > fp.hx || Math.abs(l.z - (fp.cz ?? 0)) > fp.hz) continue
     const top = c.position[1] + fp.y1
-    if (top > fy + 0.05 || fy - top > DROP_REACH || top <= bestTop) continue
+    if (top > fy + 0.05 || fy - top > reach || top <= bestTop) continue
     best = c
     bestTop = top
   }
@@ -345,6 +365,14 @@ export function lineGraph(parts: readonly PartInstance[]): LineGraph {
     if (n.role === 'feed') {
       const onto = dropTarget(n.part, conveying.map((c) => c.part))
       if (onto) add({ from: n.part.id, to: onto.id, kind: 'feeds', at })
+    } else if (n.role === 'robot') {
+      const under = (p: readonly [number, number, number]): PartInstance | null => conveyingBelow(p, conveying.map((c) => c.part), GRIP_REACH)
+      for (const carry of robotCarriesOf(n.part) ?? []) {
+        const from = under(carry.pick)
+        const to = under(carry.place)
+        if (from) add({ from: from.id, to: n.part.id, kind: 'picks', at: [r3(carry.pick[0]), r3(carry.pick[1]), r3(carry.pick[2])] })
+        if (to) add({ from: n.part.id, to: to.id, kind: 'places', at: [r3(carry.place[0]), r3(carry.place[1]), r3(carry.place[2])] })
+      }
     } else if (n.role === 'sink') {
       const boxes = sinkBoxes(n.part)
       for (const c of conveying) {
@@ -376,14 +404,17 @@ export function lineGraph(parts: readonly PartInstance[]): LineGraph {
 
 /** The graph as lines of text, one join a line. */
 export function formatLineGraph(g: LineGraph): string[] {
-  const count = (role: 'feed' | 'sink'): number => g.nodes.filter((n) => n.role === role).length
-  const out = [`line: ${g.nodes.filter((n) => !n.role).length} conveying part(s), ${count('feed')} feed(s), ${count('sink')} sink(s), ${g.joins.length} join(s)`]
+  const count = (role: LineRole): number => g.nodes.filter((n) => n.role === role).length
+  const robots = count('robot') + count('handler')
+  const out = [`line: ${g.nodes.filter((n) => !n.role).length} conveying part(s), ${count('feed')} feed(s), ${count('sink')} sink(s), ${robots > 0 ? `${robots} robot(s), ` : ''}${g.joins.length} join(s)`]
   for (const j of g.joins) out.push(`  ${j.from} -> ${j.to}  ${j.kind}${j.port ? ` ${j.port}` : ''}  at (${j.at.join(', ')})`)
   for (const d of g.dead) out.push(`  ${d.a} | ${d.b}  ${d.why === 'headOn' ? 'both discharge here' : 'both receive here'}  at (${d.at.join(', ')})`)
   if (g.nodes.length > 0) {
     out.push(`  nothing feeds: ${g.starts.join(', ') || '(none)'}`)
     out.push(`  feeds nothing: ${g.ends.join(', ') || '(none)'}`)
-    const loose = g.nodes.filter((n) => n.role && !g.joins.some((j) => j.from === n.id || j.to === n.id)).map((n) => n.id)
+    const own = g.nodes.filter((n) => n.role === 'handler').map((n) => n.id)
+    if (own.length > 0) out.push(`  carries cargo by its own program, which is not read: ${own.join(', ')}`)
+    const loose = g.nodes.filter((n) => n.role && n.role !== 'handler' && !g.joins.some((j) => j.from === n.id || j.to === n.id)).map((n) => n.id)
     if (loose.length > 0) out.push(`  at no conveying part: ${loose.join(', ')}`)
   }
   return out

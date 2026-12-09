@@ -103,6 +103,14 @@ conveying part it stands over, by the rule `check-layout` uses for a feed over a
 params, because a rig's declared bounds do not follow them. `starts` and `ends` list the conveying parts left with
 no source or no destination. They are facts and never findings: a lane a robot loads has no feed on purpose.
 
+A robot is a node with the role `robot`. Its jobs are data, so `robotCarriesOf` (core/flow/robotCarries.ts) reads
+each one without running it: the waypoint the arm stands at when the grip goes on is a pick, and the one where it
+goes off is the place. The grip point at a waypoint comes from the rig's pose resolver. The conveying part under a
+pick is joined to the robot (`picks`) and the robot to the one under a place (`places`); under means the point is
+over the part's footprint and no more than 1.5 m above its top. A robot with no jobs is moved a waypoint at a time
+by the program, so it has no joins. A part that is not a robot and has a gripper link is a `handler`: its program
+is in its script, which is not read, and it has no joins either.
+
 `check-layout --graph` prints it and the agent door serves it as
 `get_line`. It says what the layout offers, not what the program does.
 

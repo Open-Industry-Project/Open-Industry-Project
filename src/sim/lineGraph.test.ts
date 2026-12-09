@@ -5,6 +5,7 @@ import { createSdkPart } from '../core/scene/scene'
 import { registerPackage } from '../core/parts/partRegistry'
 import { checkLayout } from '../core/checkLayout'
 import { formatLineGraph, lineGraph } from '../core/flow/lineGraph'
+import { robotCarriesOf } from '../core/flow/robotCarries'
 import { commitSnap } from '../core/snap/snapCommit'
 import { joinPort } from '../core/snap/snapConveyor'
 import { findSnap } from '../core/snap/snapFeatures'
@@ -28,6 +29,7 @@ const TRANSFER = loadPkg('chain-transfer')
 const BOX = loadPkg('box')
 const SPAWNER = loadPkg('box-spawner')
 const DESPAWNER = loadPkg('despawner')
+const ROBOT = loadPkg('six-axis-robot')
 
 const DECK = 0.75
 function roller(id: string, at: [number, number, number], rotationY: number, length: number): SdkPart {
@@ -107,6 +109,30 @@ describe('lineGraph', () => {
     const text = formatLineGraph(g)
     expect(text[0]).toBe('line: 3 conveying part(s), 1 feed(s), 2 sink(s), 3 join(s)')
     expect(text.at(-1)).toBe('  at no conveying part: loose')
+  })
+
+  it('joins a robot to the conveyor under each pick and each place of its jobs', () => {
+    // the shipped waypoints: 0 home, 1 pick, 2 place. Job 0 takes at 1 and lets go at 2.
+    const robot = createSdkPart(ROBOT, 'robot', [0, 1, 0], 0.4)
+    Object.assign(robot.params, { jobs: [[0, 1, 1, 0], [0, 2, 1, 0], [0, 1, 2, 0], [0, 2, 0, 0]], jobNames: 'Transfer' })
+    const carries = robotCarriesOf(robot)!
+    expect(carries.map((c) => `${c.job} ${c.name}`)).toEqual(['0 Transfer'])
+    const { pick, place } = carries[0]!
+    expect(Math.hypot(pick[0] - place[0], pick[2] - place[2])).toBeGreaterThan(1)
+    // a conveyor under each point, its deck a load's height below the grip
+    const parts: PartInstance[] = [robot, roller('in', [pick[0], pick[1] - 0.3, pick[2]], 0, 1), roller('out', [place[0], place[1] - 0.3, place[2]], 0, 1)]
+    const g = lineGraph(parts)
+    expect(edges(parts)).toEqual(['in -> robot picks', 'robot -> out places'])
+    expect(g.nodes.find((n) => n.id === 'robot')?.role).toBe('robot')
+    expect(g.starts).toEqual(['in'])
+    expect(g.ends).toEqual(['out'])
+    expect(formatLineGraph(g)[0]).toBe('line: 2 conveying part(s), 0 feed(s), 0 sink(s), 1 robot(s), 2 join(s)')
+
+    // with no jobs the program moves it a waypoint at a time, and nothing says where it carries
+    const idle = createSdkPart(ROBOT, 'idle', [0, 1, 0], 0.4)
+    expect(robotCarriesOf(idle)).toEqual([])
+    expect(formatLineGraph(lineGraph([idle, parts[1]!])).at(-1)).toBe('  at no conveying part: idle')
+    expect(robotCarriesOf(parts[1]!)).toBeNull()
   })
 
   it('leaves out a conveyor that stands apart, and a part that conveys nothing', () => {

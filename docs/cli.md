@@ -183,9 +183,11 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   of the project, which would make nothing in a run and say nothing; `add-part`, `edit-part` and the agent door refuse
   such a value when it is written. `--graph` prints the line as a graph (src/core/flow/lineGraph.ts): one line a
   join, `from -> to` in the direction cargo travels, with its kind (`end`, `merge`, `divert`, `port <name>`,
-  `carries`, `feeds`, `sinks`) and where the two meet, then the conveying parts nothing feeds and those that feed
+  `carries`, `feeds`, `sinks`, `picks`, `places`) and where the two meet, then the conveying parts nothing feeds and those that feed
   nothing. A part that makes cargo is joined to the conveying part it drops onto, and one that removes cargo to each
-  conveying part its volume reaches, so a lane listed under "feeds nothing" has no sink and no neighbour. Only seated parts
+  conveying part its volume reaches, so a lane listed under "feeds nothing" has no sink and no neighbour. A robot is joined to the conveying part under
+  each point where one of its jobs takes cargo or lets it go; a part that moves a gripper from its own script is
+  listed as carrying cargo by its own program. Only seated parts
   are joined, so a conveyor missing from a join it should be in is not mated. `--json` always carries it as `graph`.
 - **`npm run test-project -- <folder>`** - control logic behaves. Exit 1 = a check failed, 3 = the project or a test
   could not run. `--only` takes an exact file or test name and falls back to a substring only when nothing matches

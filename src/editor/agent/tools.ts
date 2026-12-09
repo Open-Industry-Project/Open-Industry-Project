@@ -181,8 +181,10 @@ const getLine: AgentTool = {
     '`from`, `to` (the way cargo travels), where they meet, and a kind: end (end to end), merge (a discharging end ' +
     "onto another's flank), divert (a receiving end at another's flank), port (an end on a part's named port) or " +
     'carries (a conveyor and the transfer seated in its bed), feeds (a part that makes cargo and the conveying part ' +
-    'it drops onto) or sinks (a conveying part and the part that removes its cargo). A node with `role` feed or sink ' +
-    'is one of those two. `starts` are the conveying parts nothing hands cargo to, not even a feed, and `ends` those ' +
+    'it drops onto), sinks (a conveying part and the part that removes its cargo), picks (a conveying part and the ' +
+    'robot whose job takes cargo off it) or places (a robot and the conveying part its job puts cargo on). A node ' +
+    'has a `role` when it does not convey: feed, sink, robot (its jobs are read, so its picks and places are joins) ' +
+    'or handler (it moves a gripper from its own script, which is not read, so it has no joins). `starts` are the conveying parts nothing hands cargo to, not even a feed, and `ends` those ' +
     'that hand it to nothing, not even a sink: each is loaded or emptied some other way (a robot, a person) or is ' +
     'missing its feed or sink. `dead` lists mated ends that cannot pass ' +
     'cargo. Only seated parts are joined: a conveyor placed by coordinates a little off its neighbour is not in a join ' +
