@@ -49,6 +49,7 @@
     "check-module": "node scripts/check-module.mjs",
     "snap-part": "node scripts/snap-part.mjs",
     "shot-part": "node scripts/shot-part.mjs",
+    "shot-project": "node scripts/shot-project.mjs",
     "capabilities": "node scripts/capabilities.mjs",
     "check-wiring": "node scripts/check-wiring.mjs",
     "check-layout": "node scripts/check-layout.mjs",
