@@ -186,6 +186,12 @@ describe('mesh shape + embedded assets validation', () => {
     expect(validatePartPackage(base({ geometry: { kind: 'rig', links: [{ name: 'arm', shape: { kind: 'mesh', asset: 'arm-glb', node: 'Linkage_02' }, offset: [0, 0, 0] }], joints: [] } }))).toEqual([])
     expect(fieldsOf(base({ geometry: { kind: 'rig', links: [{ name: 'arm', shape: { kind: 'mesh', asset: 'arm-glb', node: '' }, offset: [0, 0, 0] }], joints: [] } }))).toContain('geometry.links[0].shape.node')
   })
+
+  it('accepts keepNode with hideNodes, and rejects hiding the kept node', () => {
+    const carved = (hideNodes: string[]): unknown => base({ geometry: { kind: 'rig', links: [{ name: 'arm', shape: { kind: 'mesh', asset: 'arm-glb', keepNode: 'Arm', hideNodes }, offset: [0, 0, 0] }], joints: [] } })
+    expect(validatePartPackage(carved(['COL_Arm']))).toEqual([])
+    expect(fieldsOf(carved(['Arm']))).toEqual(['geometry.links[0].shape.hideNodes'])
+  })
 })
 
 // C-paramgeo: a box link's size axis can track an instance param (width/length reshaping the rig).

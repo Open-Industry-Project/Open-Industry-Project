@@ -197,7 +197,7 @@ function validateRigShape(shape: unknown, at: string, add: (field: string, messa
     if (s.keepNode !== undefined) {
       if (typeof s.keepNode !== 'string' || s.keepNode === '') add(`${at}.keepNode`, 'mesh.keepNode must be a non-empty GLB node name')
       else if (s.node !== undefined) add(`${at}.keepNode`, 'mesh.keepNode applies to a whole-scene ref only (drop `node`)')
-      else if (s.hideNodes !== undefined) add(`${at}.keepNode`, 'mesh.keepNode and mesh.hideNodes are mutually exclusive')
+      else if (Array.isArray(s.hideNodes) && s.hideNodes.includes(s.keepNode)) add(`${at}.hideNodes`, 'mesh.hideNodes names the node mesh.keepNode keeps, so the link would draw nothing')
     }
     if (s.collision !== undefined) add(`${at}.collision`, "a mesh's collision box moved to its link: collision: { box: [x, y, z] } (package format 4)")
   } else if (s?.kind === 'label') {

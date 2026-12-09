@@ -40,3 +40,10 @@ describe('meshLinkBox with drawnElsewhere', () => {
     expect(meshLinkBox(json, { keepNode: 'Bit', drawnElsewhere: ['Head'] })).toEqual({ min: [3, 0, 0], max: [4, 1, 1] })
   })
 })
+
+describe('meshLinkBox with keepNode and hideNodes', () => {
+  it('takes a hidden node out of the kept piece', () => {
+    expect(meshLinkBox(json, { keepNode: 'Head' })).toEqual({ min: [2, 0, 0], max: [4, 1, 1] })
+    expect(meshLinkBox(json, { keepNode: 'Head', hideNodes: ['Bit'] })).toEqual({ min: [2, 0, 0], max: [3, 1, 1] })
+  })
+})

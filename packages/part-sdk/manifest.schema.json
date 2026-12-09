@@ -885,7 +885,7 @@
           }
         },
         "hideNodes": {
-          "description": "whole-scene refs: never draw these nodes and their subtrees (applied after `fitHeight`). A node another link\nkeeps needs no entry here: it is left out on its own.",
+          "description": "whole-scene refs: never draw these nodes and their subtrees (applied after `fitHeight`). A node another link\nkeeps needs no entry here: it is left out on its own. With `keepNode`, it takes nodes out of the kept subtree\n(a collider mesh under a moving node).",
           "type": "array",
           "items": {
             "type": "string"

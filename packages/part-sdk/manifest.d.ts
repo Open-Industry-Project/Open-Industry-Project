@@ -301,7 +301,8 @@ export interface RigMeshShape {
      *  can recolour each one individually */
     materials?: Record<string, string>;
     /** whole-scene refs: never draw these nodes and their subtrees (applied after `fitHeight`). A node another link
-     *  keeps needs no entry here: it is left out on its own. */
+     *  keeps needs no entry here: it is left out on its own. With `keepNode`, it takes nodes out of the kept subtree
+     *  (a collider mesh under a moving node). */
     hideNodes?: string[];
     /** whole-scene refs: keep only this one node's subtree, re-based into the fitted frame (works even when the
      *  node is nested under a housing node). Every other whole-scene link of the same asset then leaves the node out,

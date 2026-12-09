@@ -1236,9 +1236,9 @@ from the `inspect-glb` boxes before choosing the range.
 - Each node is drawn by one link, the nearest that keeps it. A node a `keepNode` link keeps is left out of the
   other whole-scene links of that asset without a `hideNodes` entry, and a piece kept from inside another piece
   (a bit inside a motor head) is left out of that piece too. `hideNodes` is for nodes no link should draw.
-- A link takes `keepNode` or `hideNodes`, not both. A model that carries nodes no link should draw inside a piece
-  you keep (collider meshes under a moving node) has to lose them first: take them out of the GLB's node tree
-  before you embed it, and rebuild the colliders as hidden box links.
+- A link may take both: `keepNode` keeps one subtree and `hideNodes` takes nodes out of it. Use it for a model that
+  carries nodes no link should draw inside a piece you keep (collider meshes under a moving node), and rebuild
+  those colliders as hidden box links.
 - A `node` ref (one node's mesh in its mesh-local frame, its transform reset) is for re-assembling pieces
   yourself, like a robot's links. You then transcribe each node's transform into the link's `offset` /
   `rotation`, the work carving avoids.
