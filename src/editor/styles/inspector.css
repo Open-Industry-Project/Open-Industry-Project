@@ -51,12 +51,74 @@
   user-select: text;
 }
 
+/* the PLC tags a magazine node gives a placed part (inspector/rigMagazine.tsx): field, type, what it does */
+.rig-tags {
+  width: 100%;
+  margin: 4px 0 8px;
+  border-collapse: collapse;
+  font-size: 11px;
+  user-select: text;
+}
+.rig-tags th,
+.rig-tags td {
+  padding: 3px 6px;
+  border: 1px solid light-dark(#e4e6e8, #2c2f34);
+  text-align: left;
+  vertical-align: top;
+}
+.rig-tags th {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+.rig-tags td:nth-child(2) {
+  font-family: ui-monospace, Consolas, monospace;
+}
+
 /* a storing part's Stock row (inspector/holds.tsx): the count, then Fill / Empty */
 .inspector-holds {
   margin: 10px 0 6px;
 }
+.inspector-holds-product {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 2px 4px;
+}
+.inspector-holds-size {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
 .inspector-holds-count {
   color: var(--text-dim);
+  margin: 0 2px 6px;
+}
+/* one cell per position, bottom first: filled where an item stands */
+.inspector-holds-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin: 0 2px 8px;
+}
+.inspector-holds-cell {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  border: 1px solid var(--line);
+  background: transparent;
+}
+.inspector-holds-cell.full {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.inspector-holds-cell.pick {
+  cursor: pointer;
+}
+.inspector-holds-cell.other {
+  background: var(--warn);
+  border-color: var(--warn);
+}
+.inspector-holds-unfit {
+  color: var(--warn);
   margin: 0 2px 6px;
 }
 

@@ -3,7 +3,7 @@ import type { RigJoint, RigLink } from '../core/parts/partPackage'
 import type { PackageManifest } from '../sim/buildPackage'
 import { validatePart } from '../sim/validatePart'
 import { create, destroy, step } from '../sim/embeddedBehavior'
-import { canGripTag, canSpin, canTwoPositions, gripConfigKey, isReplaceableBehavior, jointPlcBehavior, jointPlcKeys, readJointPlcConfig } from './jointPlcControl'
+import { canGripTag, canMagazineTag, canSpin, canTwoPositions, gripConfigKey, isReplaceableBehavior, jointPlcBehavior, jointPlcKeys, magazineConfigKey, magazineTagOf, readJointPlcConfig } from './jointPlcControl'
 
 const feed: RigJoint = { name: 'feed', link: 'head', type: 'prismatic', axis: [0, -1, 0], min: 0, max: 0.05 }
 const arm: RigJoint = { name: 'Motors-joint', link: 'Motors', type: 'revolute', axis: [0, 1, 0], min: -1, max: 1 }
@@ -219,5 +219,39 @@ describe('jointPlcControl: Grip tag', () => {
     expect(readJointPlcConfig(jointPlcBehavior('Drill', config, [], [{ ...hand, grip: undefined }]))).toBeNull()
     expect(canGripTag(hand)).toBe(true)
     expect(canGripTag({ ...hand, array: { count: 3, step: [0.1, 0, 0] } } as unknown as RigLink)).toBe(false)
+  })
+})
+
+describe('jointPlcControl: Dispense tag (a magazine node)', () => {
+  const key = magazineConfigKey('magazine')
+  const keys = jointPlcKeys({ [key]: { mode: 'magazine', capacity: 6 } })[key]!
+  const mag: RigLink = {
+    name: 'magazine',
+    parent: 'body',
+    shape: { kind: 'frame' },
+    offset: [0, 0, 0],
+    grip: { zone: { size: [0.06, 0.06, 0.06] } },
+    array: { count: keys.capacity, step: [0, 0.1, 0], posable: true },
+    magazine: { part: 'oip.box', partParam: keys.product, out: 'xPlus', travel: 0.12 },
+  }
+  const withMag = (): PackageManifest => {
+    const m = manifest([])
+    return { ...m, geometry: { ...m.geometry!, links: [...(m.geometry as { links: RigLink[] }).links, mag] } } as PackageManifest
+  }
+  const config = { [key]: { mode: 'magazine' as const, capacity: 6 } }
+
+  it('offers it only on a magazine node, and writes a script that builds with the capacity, the product and the tags', () => {
+    expect(canMagazineTag(mag)).toBe(true)
+    expect(canMagazineTag({ ...mag, magazine: undefined })).toBe(false)
+    const source = jointPlcBehavior('Drill', config, [], withMag().geometry!.kind === 'rig' ? (withMag().geometry as { links: RigLink[] }).links : [])
+    const res = validatePart(withMag(), source)
+    expect(res.ok, JSON.stringify(res)).toBe(true)
+    expect(res.package!.params[keys.capacity]).toMatchObject({ type: 'number', default: 6, min: 1 })
+    expect(res.package!.params[keys.product]).toMatchObject({ type: 'string', product: true, default: 'oip.box' })
+    expect(res.package!.params[keys.dispense]).toMatchObject({ type: 'tag', dir: 'in', stType: 'BOOL' })
+    expect(res.package!.params[keys.count]).toMatchObject({ type: 'tag', dir: 'out', stType: 'INT' })
+    expect(magazineTagOf(readJointPlcConfig(source), 'magazine')).toMatchObject({ mode: 'magazine', capacity: 6 })
+    // a magazine that is gone leaves the script
+    expect(readJointPlcConfig(jointPlcBehavior('Drill', config, [], []))).toBeNull()
   })
 })

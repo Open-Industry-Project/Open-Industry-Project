@@ -3,7 +3,7 @@
 
 import { isFiniteNum, isVec3, validateRig, validateSizeParams } from './partValidateRig'
 import { RETIRED_SNAP_ADVICE, RETIRED_SNAP_KINDS, RETIRED_SWEEP_ADVICE, RETIRED_SWEEP_KIND } from './partUpgrade'
-import { PACKAGE_FORMAT, parseCopyGripName, type ConveyorDecl, type PackageProblem, type PartCredit, type PartPackage } from './partPackage'
+import { MAGAZINE_OUTS, PACKAGE_FORMAT, parseCopyGripName, type ConveyorDecl, type PackageProblem, type PartCredit, type PartPackage } from './partPackage'
 
 /** Structural validation of an untrusted, imported package. Returns [] when OK. */
 export function validatePartPackage(pkg: unknown): PackageProblem[] {
@@ -46,6 +46,7 @@ export function validatePartPackage(pkg: unknown): PackageProblem[] {
   validateAttributes(p?.params, problems)
   validateUnit(p, problems)
   validateHolds(p, problems)
+  validateMagazines(p, problems)
   validateCargoDecl(p as Record<string, unknown> | undefined, problems)
   validateAssembly(p as Record<string, unknown> | undefined, problems)
   const origin = (p as { origin?: unknown } | undefined)?.origin
@@ -100,8 +101,45 @@ function validateCargoDecl(p: Record<string, unknown> | undefined, problems: Pac
   }
 }
 
+/** A magazine link is a posable gripper array, names a cargo part, and its zones are zone links of the part. */
+function validateMagazines(p: Partial<PartPackage> | null | undefined, problems: PackageProblem[]): void {
+  const geo = p?.geometry as { kind?: unknown; links?: { name?: unknown; grip?: { zone?: unknown }; zone?: unknown; array?: { posable?: unknown }; magazine?: unknown }[] } | undefined
+  const links = geo?.kind === 'rig' && Array.isArray(geo.links) ? geo.links : []
+  const specs = (p?.params ?? {}) as Record<string, { type?: unknown; product?: unknown } | undefined>
+  const zones = new Set(links.filter((l) => l.zone).map((l) => l.name))
+  links.forEach((l, i) => {
+    if (l.magazine === undefined) return
+    const at = `geometry.links[${i}].magazine`
+    const m = l.magazine as { part?: unknown; partParam?: unknown; startsFull?: unknown; out?: unknown; travel?: unknown; travelParam?: unknown; speed?: unknown; speedParam?: unknown; moveTime?: unknown; outlet?: unknown; intake?: unknown } | null
+    if (!m || typeof m !== 'object') {
+      problems.push({ field: at, message: 'magazine must be an object: { part, travel, out? }' })
+      return
+    }
+    if (l.array?.posable !== true || !l.grip?.zone) problems.push({ field: at, message: 'a magazine link is a posable gripper array: give it `array` with posable: true (one copy per position) and a `grip.zone`' })
+    if (typeof m.part !== 'string' || !m.part) problems.push({ field: `${at}.part`, message: "magazine.part must name the cargo part's package id" })
+    if (m.partParam !== undefined) {
+      const spec = typeof m.partParam === 'string' ? specs[m.partParam] : undefined
+      if (spec?.type !== 'string' || spec.product !== true) problems.push({ field: `${at}.partParam`, message: 'magazine.partParam must name a product param of this part (a `string` param with product: true)' })
+    }
+    if (m.startsFull !== undefined && typeof m.startsFull !== 'boolean') problems.push({ field: `${at}.startsFull`, message: 'magazine.startsFull must be true or false' })
+    if (m.out !== undefined && !(MAGAZINE_OUTS as readonly unknown[]).includes(m.out)) problems.push({ field: `${at}.out`, message: `magazine.out must be one of ${MAGAZINE_OUTS.join(', ')}` })
+    if (typeof m.travel !== 'number' || !Number.isFinite(m.travel) || m.travel < 0) problems.push({ field: `${at}.travel`, message: 'magazine.travel must be a distance in metres, 0 or more' })
+    if (m.speed !== undefined && !(typeof m.speed === 'number' && Number.isFinite(m.speed) && m.speed > 0)) problems.push({ field: `${at}.speed`, message: 'magazine.speed must be a speed in m/s, above 0' })
+    if (m.moveTime !== undefined && !(typeof m.moveTime === 'number' && Number.isFinite(m.moveTime) && m.moveTime > 0 && m.moveTime <= 60)) problems.push({ field: `${at}.moveTime`, message: 'magazine.moveTime must be a time in seconds, above 0 and at most 60' })
+    for (const k of ['travelParam', 'speedParam'] as const) {
+      const ref = m[k] as { param?: unknown } | undefined
+      if (ref === undefined) continue
+      const spec = ref && typeof ref === 'object' && typeof ref.param === 'string' ? specs[ref.param] : undefined
+      if (spec?.type !== 'number') problems.push({ field: `${at}.${k}`, message: `magazine.${k}.param must name a \`number\` param of this part` })
+    }
+    for (const k of ['outlet', 'intake'] as const) {
+      if (m[k] !== undefined && !(typeof m[k] === 'string' && zones.has(m[k]))) problems.push({ field: `${at}.${k}`, message: `magazine.${k} must name a rig link with a \`zone\` (got ${JSON.stringify(m[k])})` })
+    }
+  })
+}
+
 function validateHolds(p: Partial<PartPackage> | null | undefined, problems: PackageProblem[]): void {
-  const h = (p as { holds?: unknown } | null | undefined)?.holds as { part?: unknown; positions?: unknown; limitParam?: unknown; params?: unknown } | undefined
+  const h = (p as { holds?: unknown } | null | undefined)?.holds as { part?: unknown; positions?: unknown; limitParam?: unknown; params?: unknown; partParam?: unknown; fit?: unknown } | undefined
   if (h === undefined) return
   if (!h || typeof h !== 'object') {
     problems.push({ field: 'holds', message: 'holds must be an object: { part, positions, limitParam? }' })
@@ -130,6 +168,24 @@ function validateHolds(p: Partial<PartPackage> | null | undefined, problems: Pac
       for (const [k, v] of Object.entries(h.params as Record<string, unknown>)) {
         if (typeof v !== 'string' || !Object.hasOwn(own, v)) problems.push({ field: `holds.params.${k}`, message: `must name a param of this part (got ${JSON.stringify(v)})` })
       }
+  }
+  const specs = (p?.params ?? {}) as Record<string, { type?: unknown; product?: unknown } | undefined>
+  if (h.partParam !== undefined) {
+    const spec = typeof h.partParam === 'string' ? specs[h.partParam] : undefined
+    if (spec?.type !== 'string' || spec.product !== true) problems.push({ field: 'holds.partParam', message: 'holds.partParam must name a product param of this part (a `string` param with product: true)' })
+  }
+  if (h.fit !== undefined) {
+    if (!Array.isArray(h.fit)) problems.push({ field: 'holds.fit', message: "holds.fit must list { param, axis } entries, e.g. [{ param: 'pitch', axis: 1 }]" })
+    else
+      h.fit.forEach((f: unknown, i: number) => {
+        const e = f as { param?: unknown; axis?: unknown; scale?: unknown; add?: unknown } | null
+        const spec = e && typeof e.param === 'string' ? specs[e.param] : undefined
+        if (spec?.type !== 'number') problems.push({ field: `holds.fit[${i}].param`, message: `must name a \`number\` param of this part (got ${JSON.stringify(e?.param)})` })
+        if (e?.axis !== 0 && e?.axis !== 1 && e?.axis !== 2) problems.push({ field: `holds.fit[${i}].axis`, message: 'must be 0 (x), 1 (y) or 2 (z)' })
+        for (const k of ['scale', 'add'] as const) {
+          if (e?.[k] !== undefined && !(typeof e[k] === 'number' && Number.isFinite(e[k]))) problems.push({ field: `holds.fit[${i}].${k}`, message: 'must be a finite number' })
+        }
+      })
   }
 }
 

@@ -23,6 +23,8 @@ export class BehaviorBus {
   private drivenTags: Record<string, number | boolean> = {}
   // C-interaction: part ids "used" since the last tick; tickBehaviors delivers ctx.used()=true once, then clears.
   private readonly pendingUse = new Set<string>()
+  /** parts asked for something from outside their inputs this tick (a magazine's Test): a waiting one is called */
+  private readonly poked = new Set<string>()
   /** part id -> the conveyor's current commanded speed (m/s), for spawner interlocks. Kept
    *  current via buildPart/destroyPart: a PLC speed change rewrites the conveyor's params,
    *  which changes its partSignature and rebuilds it through this same path. Read anywhere; written only here. */
@@ -127,7 +129,16 @@ export class BehaviorBus {
 
   /** was any part clicked for this tick? */
   get anyUse(): boolean {
-    return this.pendingUse.size > 0
+    return this.pendingUse.size > 0 || this.poked.size > 0
+  }
+
+  /** call this part on the next tick even if it waits for its inputs: something it must answer came another way */
+  poke(partId: string): void {
+    this.poked.add(partId)
+  }
+
+  wasPoked(partId: string): boolean {
+    return this.poked.has(partId)
   }
 
   wasUsed(partId: string): boolean {
@@ -137,6 +148,7 @@ export class BehaviorBus {
   /** end of a tick: each "use" pulses ctx.used() for exactly the tick after the click */
   clearUses(): void {
     this.pendingUse.clear()
+    this.poked.clear()
   }
 
   /** Record a part's commanded conveyor speed; the snapshot behaviors read is rebuilt only when one changes. */

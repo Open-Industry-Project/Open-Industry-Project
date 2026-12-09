@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { IdleUseSession, settleIdlePose, withJointRests } from './idlePose'
 import type { IdlePose } from './idlePose'
+import type { RigLink } from '../core/parts/partPackage'
+import { posableArraysJson } from '../core/rig/rigPose'
 
 // A blade-stop-shaped device: a single prismatic joint that tweens toward the `active` param (so the
 // settle loop must run several steps, not just read the first) and holds there. Mirrors the real blade
@@ -439,5 +441,23 @@ definePart({
   it('leaves a joint without a rest binding (or a missing param) alone', () => {
     expect(withJointRests(null, [{ name: 'rotate' }], { deckAngleDeg: 150 })).toBeNull()
     expect(withJointRests(null, JOINTS, {})).toBeNull()
+  })
+})
+
+describe('a part with a magazine, in the stopped editor', () => {
+  it('is posed by its own script only: the magazine does not run, so its positions stay where they are drawn', () => {
+    const links = [
+      { name: 'body', shape: { kind: 'box', size: [0.2, 0.2, 0.2] }, offset: [0, 0, 0] },
+      { name: 'mag', parent: 'body', shape: { kind: 'frame' }, offset: [0, 0.1, 0], grip: { zone: { size: [0.1, 0.1, 0.1] } }, array: { copies: 3, step: [0, 0.1, 0], posable: true }, magazine: { part: 'oip.box', travel: 0.1, startsFull: true } },
+    ]
+    const arrays = posableArraysJson({ kind: 'rig', links: links as unknown as RigLink[] })
+    expect(arrays).toContain('"magazine"')
+    // a script that poses one copy itself: that pose is kept, and nothing else of the link is written
+    const src = "definePart({ step(ctx) { ctx.setSubPose('mag', { position: [0, 0.5, 0] }, 1) } })"
+    const pose = settleIdlePose(src, {}, 0, undefined, undefined, arrays)
+    expect(pose?.subPoses.mag?.instances?.[1]?.position).toEqual([0, 0.5, 0])
+    expect(pose?.subPoses.mag?.instances?.[0] ?? null).toBeNull()
+    expect(pose?.subPoses.mag?.instances?.[2] ?? null).toBeNull()
+    expect(settleIdlePose('definePart({ step() {} })', {}, 0, undefined, undefined, arrays)?.subPoses.mag ?? null).toBeNull()
   })
 })

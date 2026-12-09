@@ -3,9 +3,10 @@ import type { PartPackage, RigJoint } from '../../core/parts/partPackage'
 import { registerPackage, unregisterPackage } from '../../core/parts/partRegistry'
 import { buildPackage, manifestOfPackage } from '../../sim/buildPackage'
 import { validatePart } from '../../sim/validatePart'
-import { gripConfigKey, jointPlcBehavior, readJointPlcConfig } from '../jointPlcControl'
+import { gripConfigKey, isHandEditedPanelScript, isReplaceableBehavior, jointPlcBehavior, magazineConfigKey, readJointPlcConfig } from '../jointPlcControl'
+import { renameRigLink } from '../../core/parts/partPackage'
 import { getPackage } from '../../core/parts/partRegistry'
-import { addGripArea, addNewPart, deleteRigNode, editRigLink, renameRigNode, saveAsNewPart, selectedGripArea, setGripPlcControl, setRigJoint, type AuthoringDeps } from './partAuthoring'
+import { addGripArea, addMagazine, addNewPart, deleteRigNode, editRigLink, removeMagazine, renameRigNode, saveAsNewPart, selectedGripArea, setGripPlcControl, setMagazinePlcControl, setRigJoint, type AuthoringDeps } from './partAuthoring'
 import { setNextIdSuffix } from '../../core/scene/scene'
 import { clearPackages } from '../../core/parts/partRegistry'
 
@@ -193,6 +194,103 @@ describe('a grip area', () => {
     expect(validatePart(manifestOfPackage(getPackage(ID)!), getPackage(ID)!.behavior).diagnostics).toEqual([])
   })
 
+  it('a magazine keeps Dispense tag under a new name when its node is renamed', () => {
+    register()
+    const { ec } = deps()
+    addMagazine(ec, ID, 'hand', 'oip.box')
+    expect(setMagazinePlcControl(ec, ID, 'magazine', 4, () => true)).toBe(true)
+    const keys = Object.keys(getPackage(ID)!.params)
+    let asked = 0
+    expect(renameRigNode(ec, ID, 'magazine', 'stack', () => (asked++, true))).toBe(true)
+    expect(asked).toBe(0)
+    // the script asks the new name for an item, under the same param keys, so placed copies stay bound
+    expect(getPackage(ID)!.behavior).toContain('magazine(ctx, "stack",')
+    expect(readJointPlcConfig(getPackage(ID)!.behavior)?.[magazineConfigKey('stack')]).toMatchObject({ mode: 'magazine', capacity: 4 })
+    expect(Object.keys(getPackage(ID)!.params)).toEqual(keys)
+    expect(link('stack')?.array?.count).toBe(keys.find((k) => k.endsWith('Capacity')))
+    expect(validatePart(manifestOfPackage(getPackage(ID)!), getPackage(ID)!.behavior).diagnostics).toEqual([])
+  })
+
+  it('Dispense tag over a script of its own keeps that script, and None brings it back', () => {
+    register()
+    const { ec } = deps()
+    const own = getPackage(ID)!.behavior
+    addMagazine(ec, ID, 'hand', 'oip.box')
+    expect(getPackage(ID)!.behavior).toBe(own)
+    // it is the part's own script: replaced only when that is confirmed
+    expect(setMagazinePlcControl(ec, ID, 'magazine', 4, () => false)).toBe(false)
+    expect(setMagazinePlcControl(ec, ID, 'magazine', 4, () => true)).toBe(true)
+    expect(getPackage(ID)!.behavior).toContain('magazine(ctx, "magazine",')
+    expect(isReplaceableBehavior(getPackage(ID)!.behavior)).toBe(true)
+    // an edit of the node writes the script again, and the kept script stays in it
+    editRigLink(ec, ID, 'magazine', { offset: [0, 0.1, 0] })
+    expect(setMagazinePlcControl(ec, ID, 'magazine', null)).toBe(true)
+    expect(getPackage(ID)!.behavior).toBe(own)
+    expect(link('magazine')?.array?.copies).toBe(4)
+    expect(validatePart(manifestOfPackage(getPackage(ID)!), getPackage(ID)!.behavior).diagnostics).toEqual([])
+  })
+
+  it('a script the panel wrote and the author then edited is left alone, and a PLC control asks before it replaces it', () => {
+    register()
+    const { ec } = deps()
+    addMagazine(ec, ID, 'hand', 'oip.box')
+    setMagazinePlcControl(ec, ID, 'magazine', 4, () => true)
+    const written = getPackage(ID)!
+    expect(isHandEditedPanelScript(written.behavior)).toBe(false)
+    const mine = written.behavior.replace('    const p = ctx.params', "    const p = ctx.params\n    ctx.report('mine', 1)")
+    expect(mine).not.toBe(written.behavior)
+    registerPackage({ ...written, behavior: mine })
+    expect(isHandEditedPanelScript(mine)).toBe(true)
+    // edits of the node, a rename the author does not want written into the script, and Remove magazine keep it
+    editRigLink(ec, ID, 'magazine', { offset: [0, 0.1, 0] })
+    expect(getPackage(ID)!.behavior).toBe(mine)
+    expect(renameRigNode(ec, ID, 'magazine', 'stack', () => false)).toBe(true)
+    expect(getPackage(ID)!.behavior).toBe(mine)
+    let asked = 0
+    expect(setMagazinePlcControl(ec, ID, 'stack', null, () => (asked++, false))).toBe(false)
+    expect(asked).toBe(1)
+    removeMagazine(ec, ID, 'stack')
+    expect(getPackage(ID)!.behavior).toBe(mine)
+    expect(link('stack')).toBeUndefined()
+  })
+
+  it('a renamed zone node stays the outlet and the intake of the magazine that names it', () => {
+    const frame = { shape: { kind: 'frame' as const }, offset: [0, 0, 0] as [number, number, number] }
+    const geometry = {
+      kind: 'rig' as const,
+      joints: [],
+      links: [
+        { name: 'outlet', ...frame, zone: { size: [0.1, 0.1, 0.1] as [number, number, number] } },
+        { name: 'mag', ...frame, grip: { zone: { size: [0.1, 0.1, 0.1] as [number, number, number] } }, array: { copies: 2, step: [0, 0.1, 0] as [number, number, number], posable: true }, magazine: { part: 'oip.box', travel: 0.1, outlet: 'outlet', intake: 'outlet' } },
+      ],
+    }
+    const next = renameRigLink(geometry, 'outlet', 'exit')
+    expect(next?.links.find((l) => l.name === 'mag')?.magazine).toMatchObject({ outlet: 'exit', intake: 'exit' })
+  })
+
+  it('a removed magazine takes everything under it, and the joints that drive it, with it', () => {
+    register()
+    const { ec } = deps()
+    addMagazine(ec, ID, 'hand', 'oip.box')
+    const pkg = getPackage(ID)!
+    if (pkg.geometry.kind !== 'rig') throw new Error('not a rig')
+    const frame = { shape: { kind: 'frame' as const }, offset: [0, 0, 0] as [number, number, number] }
+    registerPackage({
+      ...pkg,
+      geometry: {
+        ...pkg.geometry,
+        links: [...pkg.geometry.links, { name: 'guide', parent: 'magazine', ...frame }, { name: 'stop', parent: 'guide', ...frame }],
+        joints: [{ name: 'stop', link: 'stop', type: 'prismatic', axis: [1, 0, 0], min: 0, max: 0.1 }],
+      },
+    })
+    removeMagazine(ec, ID, 'magazine')
+    const g = getPackage(ID)!.geometry
+    if (g.kind !== 'rig') throw new Error('not a rig')
+    expect(g.links.map((l) => l.name)).toEqual(['body', 'arm', 'hand'])
+    expect(g.joints).toEqual([])
+    expect(validatePart(manifestOfPackage(getPackage(ID)!), getPackage(ID)!.behavior).diagnostics).toEqual([])
+  })
+
   it('goes out of the script with its node when the node is deleted', () => {
     register()
     const { ec } = deps()
@@ -236,5 +334,35 @@ describe('the id of a new part in a room', () => {
     const ec = deps()
     const first = made('~a1', (e) => addNewPart(e.store), ec)!
     expect(made('~a1', (e) => saveAsNewPart(e, first), ec)).toBe('user.part-1-2-a1')
+  })
+})
+
+describe('the stock drawn on a selected part whose magazine makes its own', () => {
+  const OTHER = 'test.other-product'
+  afterEach(() => {
+    unregisterPackage(ID)
+    unregisterPackage(OTHER)
+  })
+
+  it('is the product the run will make: the one the copy picks, or the param default when it picks none', () => {
+    register()
+    registerPackage({ ...getPackage(ID)!, id: OTHER, name: 'Other product' })
+    const base = getPackage(ID)!
+    if (base.geometry.kind !== 'rig') throw new Error('rig expected')
+    const mag = { name: 'mag', parent: 'hand', shape: { kind: 'frame' }, offset: [0, 0, 0], grip: { zone: { size: [0.1, 0.1, 0.1] } }, array: { copies: 3, step: [0, 0.1, 0], posable: true }, magazine: { part: 'test.not-loaded', partParam: 'product', travel: 0.1, startsFull: true } }
+    registerPackage({
+      ...base,
+      params: { ...base.params, product: { type: 'string', product: true, default: OTHER } },
+      geometry: { ...base.geometry, links: [...base.geometry.links, mag as unknown as (typeof base.geometry.links)[number]] },
+    } as PartPackage)
+    const state = (params: Record<string, unknown>, running = false) => ({ selectedRigNode: null, selectedIds: ['p1'], running, scene: { parts: [{ id: 'p1', type: 'part', packageId: ID, position: [0, 0, 0], rotationY: 0, params }] } }) as unknown as Parameters<typeof selectedGripArea>[0]
+    // the copy sets no product: the run resolves the param default, and so does the preview
+    const shown = selectedGripArea(state({}))
+    expect(shown).toMatchObject({ partId: 'p1', linkName: 'mag', held: { packageId: OTHER } })
+    expect(shown!.held!.copies).toHaveLength(2)
+    expect(selectedGripArea(state({ product: ID }))?.held?.packageId).toBe(ID)
+    // the amount the copy starts with, and nothing during a run, where the real items are there to see
+    expect(selectedGripArea(state({ 'mag.stock': 1 }))?.held?.copies).toHaveLength(0)
+    expect(selectedGripArea(state({}, true))?.held).toBeUndefined()
   })
 })

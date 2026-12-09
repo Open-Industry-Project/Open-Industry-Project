@@ -1239,7 +1239,7 @@ export function arrayInstanceDeltas(array: NonNullable<RigLink['array']>, params
     }
     return trimEnds(out)
   }
-  const n = Math.max(1, Math.min(MAX, Math.round(num(array.count ?? '', 1))))
+  const n = Math.max(1, Math.min(MAX, Math.round(array.count === undefined && typeof array.copies === 'number' ? array.copies : num(array.count ?? '', 1))))
   // C-paramgeo: a stepParams entry replaces one static `step` axis with `params[param] × scale + add`
   // (same resolution as a link's offsetParams - sign-free), so e.g. lane spacing follows a live param.
   const step = resolvedOffset(array.step ?? [0, 0, 0], array.stepParams, params)
@@ -1259,15 +1259,54 @@ export interface PosableArraySpec {
   name: string
   array: NonNullable<RigLink['array']>
   showParam?: string
+  /** a magazine link ({@link RigLink.magazine}): its declaration, and where its first copy stands at rest */
+  magazine?: NonNullable<RigLink['magazine']>
+  offset?: Vec3Tuple
+  offsetParams?: SizeParamRef[]
+  /** a magazine link: its rest rotation, which its copies keep */
+  quat?: Quat
+  /** a magazine link under another link: the links above it, root first, and the joints that move them (with the
+   *  joint each follower follows). The magazine poses them with the placed copy's params and the joints as they
+   *  stand, to make its starting items where its positions are. A rig that inclines carries its incline too */
+  chain?: { links: RigLink[]; joints: RigJoint[]; inclineParam?: string; maxInclineDeg?: number }
 }
 
 /** The rig's posable array links (`array.posable`), as the JSON a behavior is created with, or undefined when it has
  *  none. The behavior resolves each count with its own params, the ones the sim builds the instance bodies from. */
 export function posableArraysJson(geometry: { kind: string; links?: readonly RigLink[] }): string | undefined {
   if (geometry.kind !== 'rig' || !geometry.links) return undefined
+  const byName = new Map(geometry.links.map((l) => [l.name, l]))
+  const allJoints = (geometry as { joints?: readonly RigJoint[] }).joints ?? []
+  const { inclineParam, maxInclineDeg } = geometry as { inclineParam?: string; maxInclineDeg?: number }
+  const incline = inclineParam !== undefined ? { inclineParam, ...(maxInclineDeg !== undefined ? { maxInclineDeg } : {}) } : {}
+  const restOf = (l: RigLink): Pick<PosableArraySpec, 'quat' | 'chain'> => {
+    const links: RigLink[] = []
+    for (let up = l.parent !== undefined ? byName.get(l.parent) : undefined, guard = 0; up && guard < 64; up = up.parent !== undefined ? byName.get(up.parent) : undefined, guard++) {
+      // what poses the link, without what it holds or stores
+      const pose: RigLink = { ...up }
+      delete pose.array
+      delete pose.grip
+      delete pose.magazine
+      links.unshift(pose)
+    }
+    const names = new Set(links.map((x) => x.name))
+    const joints = allJoints.filter((j) => names.has(j.link))
+    // a follower is posed from its leader's value, so the leader comes too (its own link need not be in the chain)
+    for (const j of [...joints]) {
+      const leader = j.mimic ? allJoints.find((x) => x.name === j.mimic!.joint) : undefined
+      if (leader && !joints.includes(leader)) joints.push(leader)
+    }
+    const own = restQuatOf(l)
+    return { ...(own !== IDENTITY_QUAT ? { quat: own } : {}), ...(links.length > 0 ? { chain: { links, joints, ...incline } } : {}) }
+  }
   const specs: PosableArraySpec[] = geometry.links
     .filter((l) => l.array?.posable === true)
-    .map((l) => ({ name: l.name, array: l.array!, ...(l.showParam ? { showParam: l.showParam } : {}) }))
+    .map((l) => ({
+      name: l.name,
+      array: l.array!,
+      ...(l.showParam ? { showParam: l.showParam } : {}),
+      ...(l.magazine ? { magazine: l.magazine, offset: l.offset, ...(l.offsetParams ? { offsetParams: l.offsetParams } : {}), ...restOf(l) } : {}),
+    }))
   return specs.length ? JSON.stringify(specs) : undefined
 }
 

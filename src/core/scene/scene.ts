@@ -8,6 +8,7 @@ import { packageParamSpecs } from '../packageParams'
 import { getPackage, isAuthoritativePackage } from '../parts/partRegistry'
 import { validatePartPackage } from '../parts/partValidate'
 import { upgradeStoredPackage } from '../parts/partUpgrade'
+import { magazineStockKey } from '../parts/partPackage'
 import type { PartPackage } from '../parts/partPackage'
 import { DEFAULT_SIM_HZ, MAX_SIM_HZ, MIN_SIM_HZ, PART_DEFS, SCENE_VERSION, WALL_RULE_NUMBERS, WALL_VARIANTS, toSimRate } from '../types'
 import type {
@@ -29,6 +30,13 @@ import { clamp, isHexColor, isHexColorA, normalizeHexColorList } from '../math'
 import { validateController } from '../controller'
 import type { Controller } from '../controller'
 import { storedDialect, validateDialect } from '../dialect'
+
+/** the instance params a package's magazine links keep their starting amount in (partPackage magazineStockKey) */
+function magazineStockKeys(pkg: PartPackage): Set<string> {
+  const out = new Set<string>()
+  if (pkg.geometry.kind === 'rig') for (const l of pkg.geometry.links) if (l.magazine) out.add(magazineStockKey(l.name))
+  return out
+}
 
 export type ValidationResult =
   // stProgram is present only when the file bundled a PLC program (top-level `stProgram`
@@ -442,6 +450,7 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
   // part's params can be clamped against its package schema just like a static type's PART_DEFS.
   const packages: PartPackage[] = []
   const packageSpecs = new Map<string, ParamSpec[]>()
+  const stockKeys = new Map<string, Set<string>>()
   const rawPackages = Array.isArray(root.packages) ? root.packages : []
   const repairs: string[] = []
   rawPackages.forEach((stored: unknown, i: number) => {
@@ -466,6 +475,7 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
     // copy (runsAsEmbedded) is what runs, even when the app has a newer version of the part.
     const live = !runsAsEmbedded.has(pkg.id) && isAuthoritativePackage(pkg.id) ? getPackage(pkg.id) : undefined
     packageSpecs.set(pkg.id, packageParamSpecs(live ?? pkg))
+    stockKeys.set(pkg.id, magazineStockKeys(live ?? pkg))
   })
 
   const seenIds = new Set<string>()
@@ -573,13 +583,21 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
     // a key no spec names is dropped: most often a typo (`lenght`), which would otherwise leave the part at
     // its default while the file says otherwise
     const known = new Set(specs.map((s) => s.key))
+    // the starting amount of a magazine link this part has (magazineStockKey): not a declared param, kept below
+    const stock = packageId !== undefined ? stockKeys.get(packageId) : undefined
     for (const key of Object.keys(rawParams)) {
-      if (!known.has(key) && key !== 'openDoors') repairs.push(`${who}.${key} is not a parameter of ${packageId ?? type}, so it is dropped`)
+      if (!known.has(key) && key !== 'openDoors' && !(stock?.has(key) && isFiniteNumber(rawParams[key]) && (rawParams[key] as number) >= 0)) repairs.push(`${who}.${key} is not a parameter of ${packageId ?? type}, so it is dropped`)
     }
     // Per-leaf dock-door open state is runtime state toggled in pilot mode, not a
     // configured param (no PART_DEFS entry / inspector control), so the spec loop
     // above doesn't carry it. Preserve it explicitly so a reopened scene keeps its
     // open doors; only buildings ever set it, so this is a no-op elsewhere.
+    // How many items a magazine node of this placed copy starts a run with is not a declared param either: the
+    // Inspector's Stock section sets it. A number, 0 or more, for a magazine link the part has is kept.
+    for (const key of stock ?? []) {
+      const v = rawParams[key]
+      if (!known.has(key) && isFiniteNumber(v) && v >= 0) params[key] = Math.round(v)
+    }
     const openDoors = validateDoorKeys(rawParams.openDoors)
     if (openDoors.length > 0) params.openDoors = openDoors
 
@@ -685,6 +703,11 @@ export function savedParts(parts: readonly PartInstance[], packages: readonly Pa
     const params: Record<string, ParamValue> = {}
     for (const spec of specsFor(part)) {
       params[spec.key] = src[spec.key] ?? (spec.kind === 'boolean' ? (spec.whenAbsent ?? spec.default) : spec.default)
+    }
+    // and a magazine node's starting amount (see validateScene)
+    if (part.type === 'part') {
+      const pkg = (packages ?? []).find((p) => p.id === (part as SdkPart).packageId) ?? getPackage((part as SdkPart).packageId)
+      for (const key of pkg ? magazineStockKeys(pkg) : []) if (typeof src[key] === 'number') params[key] = src[key]
     }
     // round-trip the per-leaf dock-door open state (see validateScene): not a
     // PART_DEFS param, so emit it alongside the spec params when present

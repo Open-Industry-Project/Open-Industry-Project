@@ -9,6 +9,17 @@ change can land in any release (see the README's
 The first public source release. The [README](README.md#features) lists what it includes. It also includes:
 
 - A desktop app for Windows (a signed installer) and Linux (a `.deb` and an AppImage).
+- Magazines: a node of a part can be a magazine (a rig link with `magazine`, Part SDK level 27). It stores real
+  cargo, one item per position, and lets it out one at a time, down or out of one of its four sides. The app runs
+  it, so a part needs no code to have one, and it stands under any node: under a node a joint moves (a shaft on a
+  lifting unit) the stored items move with it. In the part editor, a node's **Magazine** section adds one and sets
+  its product, amount, pitch, dispense direction, travel and move time, draws the stack in the view, and tries it (**Test
+  dispense**); **PLC control: Dispense tag** wires it to a program. A magazine that **starts full** makes its items
+  as a run starts, so the scene holds no stock, and the Stock section of a placed copy sets how many it starts with. A
+  script of its own asks with `ctx.dispense(link)` and reads `ctx.magazine(link)`. A part's `holds` can name a
+  product param (`partParam`), so it stores whichever cargo part a placed copy is set to, and `fit` sizes it to that
+  product. The Inspector's Stock section shows what a part stores and how big one is, a cell per position, and
+  **Fit to product**.
 - Product assemblies: a cargo part can declare `assembly` slots, and during a run a loose piece that reaches its
   slot snaps exactly into place and travels with the base as one body. The product's marks say which pieces are on
   it, so a photoeye set to a mark reports it to a PLC. **Import part > A product assembly…** makes the parts and

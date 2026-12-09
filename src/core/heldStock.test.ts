@@ -3,7 +3,7 @@
 // rules without the real dispenser (src/sim/palletDispenser.test.ts runs that one).
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { emptyHolds, fillHolds, holdCount, holdPositions, holdsOf } from './heldStock'
+import { emptyHolds, fillHolds, fitHolds, heldItemSize, holdCount, holdFilled, holdOther, holdPositions, holdsOf, holdsFitParams, otherStock } from './heldStock'
 import { PACKAGE_FORMAT } from './parts/partPackage'
 import { validatePartPackage } from './parts/partValidate'
 import type { PartPackage } from './parts/partPackage'
@@ -129,5 +129,78 @@ describe('holds (stored stock is authored cargo at the gripper positions)', () =
     const items = next.parts.filter((p) => p.parent === 'h1') as SdkPart[]
     expect(items).toHaveLength(2)
     for (const it of items) expect(it.params.load).toBe(2)
+  })
+
+  describe('a holder that stores the product a param picks (holds.partParam), sized to it (holds.fit)', () => {
+    const BIN = 'acme.bin'
+    const bin: PartPackage = {
+      ...tote,
+      id: BIN,
+      name: 'Bin',
+      cargo: {},
+      params: { long: { type: 'number', default: 0.3, min: 0.1, max: 2 } },
+      geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [0.3, 0.2, 0.2], sizeParams: [{ axis: 0, param: 'long' }] }, offset: [0, 0, 0] }], joints: [], bounds: { length: 0.3, width: 0.2, top: 0.1, bottom: -0.1, params: [{ field: 'length', param: 'long' }] } },
+    }
+    const picking = (): PartPackage => ({
+      ...holder({ part: TOTE, partParam: 'product', positions: ['s0', 's1', 's2'], limitParam: 'capacity', fit: [{ param: 'gap', axis: 0, add: 0.01 }, { param: 'tall', axis: 1, scale: 2 }] }),
+      params: {
+        capacity: { type: 'number', default: 3 },
+        product: { type: 'string', product: true, settings: 'productSettings', default: TOTE },
+        productSettings: { type: 'string', hidden: true, default: '' },
+        gap: { type: 'number', default: 0.31, min: 0.05, max: 0.5 },
+        tall: { type: 'number', default: 0.4 },
+      },
+    })
+    const set = (params: Record<string, unknown>): SdkPart => ({ ...placed(), params: { capacity: 3, ...params } as SdkPart['params'] })
+    beforeEach(() => {
+      registerPackage(picking())
+      registerPackage(bin)
+    })
+
+    it('Fill places the product the param picks, with its settings, and Empty also takes stock of a product picked before', () => {
+      const full = fillHolds(sceneWith(set({ product: BIN, productSettings: '{"long":0.5}' })), 'h1')!
+      const items = full.parts.filter((p) => p.parent === 'h1') as SdkPart[]
+      expect(items.map((p) => p.packageId)).toEqual([BIN, BIN, BIN])
+      expect(items.every((p) => p.params.long === 0.5)).toBe(true)
+      expect(holdFilled(full, set({ product: BIN }))).toEqual([true, true, true])
+      // the product changed back to the default: the bins are no longer its stock, but Empty still clears them
+      const switched = { ...full, parts: full.parts.map((p) => (p.id === 'h1' ? set({}) : p)) }
+      expect(holdCount(switched, set({}))).toEqual({ filled: 0, positions: 3 })
+      // they still take up their positions, so Fill adds nothing on top of them
+      expect(otherStock(switched, set({}), holdsOf(set({}))!.holds)).toHaveLength(3)
+      expect(holdOther(switched, set({}))).toEqual([true, true, true])
+      expect(fillHolds(switched, 'h1')).toBeNull()
+      expect(emptyHolds(switched, 'h1')!.parts.map((p) => p.id)).toEqual(['h1'])
+    })
+
+    it('a holder of one fixed product leaves other cargo parented to it alone', () => {
+      registerPackage(holder()) // no partParam: it holds totes and nothing else is its stock
+      const full = fillHolds(sceneWith(placed()), 'h1')!
+      const own: PartInstance = { id: 'own', type: 'part', packageId: BIN, position: [2, 0.6, 1], rotationY: 0, params: {}, parent: 'h1' }
+      const scene = { ...full, parts: [...full.parts, own] }
+      expect(holdOther(scene, placed())).toEqual([false, false, false])
+      expect(emptyHolds(scene, 'h1')!.parts.map((p) => p.id)).toEqual(['h1', 'own'])
+    })
+
+    it('Fit sets each fit param from the product size, scaled, offset and kept in its range', () => {
+      expect(heldItemSize(set({ product: BIN, productSettings: '{"long":0.5}' }))).toEqual([0.5, 0.2, 0.2])
+      // 0.5 + 0.01, kept at the max; the height (2 x 0.2) already fits
+      expect(holdsFitParams(set({ product: BIN, productSettings: '{"long":0.5}' }))).toEqual({ gap: 0.5 })
+      // the tote: its length fits (0.3 + 0.01), it is 0.1 tall
+      expect(holdsFitParams(set({}))).toEqual({ tall: 0.2 })
+      const fitted = fitHolds(sceneWith(set({})), 'h1')!.parts[0] as SdkPart
+      expect(fitted.params.tall).toBe(0.2)
+      expect(fitted.params.gap).toBeUndefined() // only what changes is written
+      expect(fitHolds(sceneWith(set({ product: BIN })), 'h1')).toBeNull() // the bin at its default fits already
+    })
+
+    it('validation: partParam names a product param, fit names number params and an axis', () => {
+      const bad = (holds: unknown): string[] => validatePartPackage({ ...picking(), holds }).map((p) => p.field)
+      const base = { part: TOTE, positions: ['s0'] }
+      expect(bad({ ...base, partParam: 'product', fit: [{ param: 'gap', axis: 0 }] })).toEqual([])
+      expect(bad({ ...base, partParam: 'productSettings' })).toEqual(['holds.partParam'])
+      expect(bad({ ...base, fit: [{ param: 'product', axis: 3 }] })).toEqual(['holds.fit[0].param', 'holds.fit[0].axis'])
+      expect(bad({ ...base, fit: { param: 'gap' } })).toEqual(['holds.fit'])
+    })
   })
 })

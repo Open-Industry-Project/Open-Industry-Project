@@ -501,6 +501,8 @@ export interface FrameDressing {
 export interface ZoneTally {
   n: number
   age: number
+  /** how many of the `n` a rig gripper holds; absent when none */
+  held?: number
 }
 /** a zone's contents by product (package id) and by kind name ('box' | 'pallet' | 'tote'), for ctx.zone's filter */
 export interface ZoneMix {

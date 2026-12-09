@@ -36,6 +36,9 @@ export interface PlcFault {
 export const SIM_HANG_FIRST_FRAME_MS = 30_000
 export const SIM_HANG_MS = 10_000
 
+/** how long a magazine request made while stopped waits for a run to start, ms */
+const DISPENSE_ON_START_MS = 3000
+
 export class SimClient {
   onFrame: (frame: BoxFrame) => void = () => {}
   onError: (message: string) => void = (m) => console.error('[sim]', m)
@@ -95,6 +98,8 @@ export class SimClient {
   // Play is still instant.
   private worker: Worker | null = null
   private _running = false
+  /** a magazine request made while stopped, for the run that starts next (dispense) */
+  private dispenseOnStart: { partId: string; link: string; at: number } | null = null
   /** shared with the worker: which part's code it is running (core/parts/partScript.ts); null where memory cannot be shared */
   private beacon: SharedArrayBuffer | null = null
   /** shared with the worker: its step loop's tick count, a sign of life while paused; null where memory cannot be shared */
@@ -256,6 +261,9 @@ export class SimClient {
     this.ensureWorker()
     this.lastSent = scene
     this.post({ type: 'start', scene, hz, deferStepping: opts?.deferStepping, sandboxed: partSandboxActive() })
+    const ask = this.dispenseOnStart
+    this.dispenseOnStart = null
+    if (ask && performance.now() - ask.at < DISPENSE_ON_START_MS) this.post({ type: 'dispense', partId: ask.partId, link: ask.link })
     this.armWatchdog()
   }
 
@@ -513,6 +521,16 @@ export class SimClient {
   usePart(partId: string): void {
     if (!this._running) return
     this.post({ type: 'usePart', partId })
+  }
+
+  /**
+   * Ask a part's magazine node for one item (the node Inspector's Test): the request its behavior would make. Asked
+   * while stopped, it is kept for the run that starts next, if one starts within a few seconds: Test starts the run
+   * itself, and the request follows the run's own start message, so the world is there when it arrives.
+   */
+  dispense(partId: string, link: string): void {
+    if (this._running) this.post({ type: 'dispense', partId, link })
+    else this.dispenseOnStart = { partId, link, at: performance.now() }
   }
 
   stop(): void {
