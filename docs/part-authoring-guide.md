@@ -424,6 +424,12 @@ side-merge snapping), declare it in the manifest:
   To give the deck `"bed": "straight"`, add `length` and `width` params with
   `handle: { kind: 'face', axis: 'x' }` and `{ kind: 'face', axis: 'z' }`, and size the deck from them with
   `sizeParams`. Omit `bed` for any part that conveys but is not a conveyor to its neighbours.
+
+  A conveyor whose size is fixed by its model declares the same two params and locks them: `min` and `max` equal to
+  the default, and `hidden: true` to keep them out of the Inspector. The bed is then that length and
+  width centred on the part's origin, so put the origin midway between the model's two ends, at deck height.
+  Other conveyors butt its ends and merge into its sides like any straight bed
+  (`npm run snap-part` with `--onto` shows the seat).
 - `surface` is the grip: `'belt'` when cargo rests on a surface that moves with it (belt, slats, mat-top
   chain), `'roller'` when it rides over rollers or wheels.
 - `speedParam` names the number param the host reads outside your tick (belt scroll, roller spin, the flow
@@ -625,7 +631,8 @@ its remapped materials.
   rails do this on `Trim`, whose `u` runs 0..1 along the 4 m authored span, so the bolt holes keep their
   spacing on a 20 m frame. List only materials whose UVs repeat along the axis; an island sampling one spot
   of an atlas (an end cap) would wander off it.
-- Its lamps are the link's `lamps`, each naming the remapped material it lights. A panel whose lenses share
+- Its lamps are the link's `lamps`, each naming the material it lights by the model's own name for it (the key in
+  `materials`, not the package material id it maps to). A panel whose lenses share
   a node carries one lamp per lens: `hideNodes` / `keepNode` carve by node and cannot split one mesh's
   materials.
 
@@ -1229,6 +1236,9 @@ from the `inspect-glb` boxes before choosing the range.
 - Each node is drawn by one link, the nearest that keeps it. A node a `keepNode` link keeps is left out of the
   other whole-scene links of that asset without a `hideNodes` entry, and a piece kept from inside another piece
   (a bit inside a motor head) is left out of that piece too. `hideNodes` is for nodes no link should draw.
+- A link takes `keepNode` or `hideNodes`, not both. A model that carries nodes no link should draw inside a piece
+  you keep (collider meshes under a moving node) has to lose them first: take them out of the GLB's node tree
+  before you embed it, and rebuild the colliders as hidden box links.
 - A `node` ref (one node's mesh in its mesh-local frame, its transform reset) is for re-assembling pieces
   yourself, like a robot's links. You then transcribe each node's transform into the link's `offset` /
   `rotation`, the work carving avoids.
