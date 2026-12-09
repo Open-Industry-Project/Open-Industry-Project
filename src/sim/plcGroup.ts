@@ -35,7 +35,7 @@ interface Member {
   owns: ReadonlySet<string>
   port: PlcWorldPort
   /** its last outputs, with its name put on; null for the default host, whose outputs go on as they are */
-  out: Record<string, number | boolean>
+  out: Record<string, number | boolean | string>
 }
 
 /** `tags` with `controller`'s name put on every key. */
@@ -58,7 +58,7 @@ export class PlcGroup {
   readonly #members: Member[]
   // the world of the step being interleaved, and its tag writes, read once for every host
   #world: PlcWorldPort | null = null
-  #writes: Record<string, number | boolean> | null = null
+  #writes: Record<string, number | boolean | string> | null = null
   #dirty = false
 
   /** Compile and attach every controller's program. Throws as PlcHost does, the error naming its controller. A module
@@ -98,7 +98,7 @@ export class PlcGroup {
         return m.controller === null ? all : tagsForController(all, m.controller)
       },
       setBehaviorInputTags: (tags) => {
-        m.out = m.controller === null ? tags : (prefixed(tags, m.controller) as Record<string, number | boolean>)
+        m.out = m.controller === null ? tags : (prefixed(tags, m.controller) as Record<string, number | boolean | string>)
         this.#dirty = true
       },
       get stepCount() {
@@ -135,7 +135,7 @@ export class PlcGroup {
     this.#dirty = false
     for (const m of this.#members) faultsNamed(m.controller, () => m.host.interleave(m.port, stepSec))
     if (!this.#dirty) return
-    const merged: Record<string, number | boolean> = {}
+    const merged: Record<string, number | boolean | string> = {}
     for (const m of this.#members) Object.assign(merged, m.out)
     world.setBehaviorInputTags(merged)
   }

@@ -157,7 +157,7 @@ export interface AppliedRigInputs {
 
 /** value-equality for the flat command records a behavior replaces each tick (fresh object, usually
  *  identical content; identity comparison would report every tick as a change) */
-export function flatRecEq(a: Record<string, number | boolean> | undefined, b: Record<string, number | boolean>): boolean {
+export function flatRecEq(a: Record<string, number | boolean | string> | undefined, b: Record<string, number | boolean | string>): boolean {
   // the same table handed again: a PLC whose outputs did not change hands back the one it built last (LocalPlcLink)
   if (a === b) return true
   const ka = a ? Object.keys(a) : []
@@ -275,7 +275,7 @@ export interface BehaviorRecord {
   travel?: TravelCount
   /** latest PLC tags this script wrote this step (ctx.writeTag/writeNumber), captured for the frame. Written by
    *  BehaviorBus.setPartTags only, which refuses a write outside the parts phase. */
-  readonly tags?: Record<string, number | boolean>
+  readonly tags?: Record<string, number | boolean | string>
   /** set once the behavior has driven its base (ctx.drive) - the live root pos/fwd has moved off the saved
    *  scene pose, so the frame must emit a basePose for this part and RigDriver.drive must compose from it */
   mobile?: boolean

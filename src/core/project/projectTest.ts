@@ -19,10 +19,20 @@ export type SampleValue = TestValue | string
 export type WideLiteral = string
 
 /** A scheduled stimulus: set `tag` to `value` at simulated time `at` (persists until re-set). */
+/** Text as a spec states it: `{"text": "LOT-7A"}`, for a tag a STRING variable holds. Its own form because a bare
+ *  quoted value is a 64-bit integer's digits ({@link WideLiteral}), which is what a numeric barcode looks like. */
+export interface TestText {
+  text: string
+}
+
+export function isTestText(v: unknown): v is TestText {
+  return typeof v === 'object' && v !== null && !Array.isArray(v) && typeof (v as { text?: unknown }).text === 'string' && Object.keys(v).length === 1
+}
+
 export interface TestInput {
   at: number
   tag: string
-  value: TestValue
+  value: TestValue | TestText
 }
 
 /**
@@ -112,7 +122,7 @@ export function faultActive(f: TestFault, time: number): boolean {
  * once per step, in time order.
  */
 export class FaultInjector {
-  private readonly held: (Record<string, TestValue> | null)[]
+  private readonly held: (Record<string, SampleValue> | null)[]
 
   constructor(private readonly faults: readonly ResolvedFault[]) {
     this.held = faults.map(() => null)
@@ -121,8 +131,8 @@ export class FaultInjector {
   /** The tag values the faults force on one `side` at `time`. `live` is what that side would read without them (for
    *  `hold`). Idle values first, so a fault in effect outranks them. When two faults force one
    *  key, the later fault's value is used. */
-  overrides(side: ResolvedFault['side'], time: number, live: Readonly<Record<string, TestValue>>): Record<string, TestValue> {
-    const out: Record<string, TestValue> = {}
+  overrides(side: ResolvedFault['side'], time: number, live: Readonly<Record<string, SampleValue>>): Record<string, SampleValue> {
+    const out: Record<string, SampleValue> = {}
     this.faults.forEach((r) => {
       if (r.side === side && r.idle && !faultActive(r.fault, time)) Object.assign(out, r.idle)
     })
@@ -274,8 +284,8 @@ export interface TestCheck {
   within?: number // the older spelling of `until`, for `eventually` only
   // predicate (exactly one)
   // a literal may be a 64-bit integer past 2^53 as quoted digits ({@link WideLiteral})
-  equals?: TestValue | WideLiteral | TestOperand
-  notEquals?: TestValue | WideLiteral | TestOperand
+  equals?: TestValue | WideLiteral | TestText | TestOperand
+  notEquals?: TestValue | WideLiteral | TestText | TestOperand
   min?: number | WideLiteral | TestOperand
   max?: number | WideLiteral | TestOperand
   near?: number | WideLiteral | TestOperand
@@ -383,12 +393,12 @@ export function describeProbe(p: TestProbe): string {
 
 /** Is a predicate's right-hand side another tag or a probe, rather than a literal? */
 export function isOperand(v: unknown): v is TestOperand {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
+  return typeof v === 'object' && v !== null && !Array.isArray(v) && !isTestText(v)
 }
 
 /** What to add to a refused literal that came in quotes: the one thing quotes are for. */
 function quoted(v: unknown): string {
-  return typeof v === 'string' ? ' (only a 64-bit integer past 2^53 goes in quotes, as its digits: "117095789334888449")' : ''
+  return typeof v === 'string' ? ' (only a 64-bit integer past 2^53 goes in quotes, as its digits: "117095789334888449"; text is {"text": "..."})' : ''
 }
 
 function isValue(v: unknown): v is TestValue {
@@ -701,8 +711,8 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
         if (typeof r?.at !== 'number' || r.at < 0) errors.push(`inputs[${i}].at must be a time ≥ 0`)
         else if (r.at >= duration) errors.push(`inputs[${i}].at (${r.at}s) is not before the end of the run (duration ${duration}s)`)
         if (typeof r?.tag !== 'string' || r.tag === '') errors.push(`inputs[${i}].tag must be a non-empty string`)
-        if (!isValue(r?.value)) errors.push(`inputs[${i}].value must be a boolean or finite number`)
-        if (errors.length === 0) inputs.push({ at: r.at as number, tag: r.tag as string, value: r.value as TestValue })
+        if (!isValue(r?.value) && !isTestText(r?.value)) errors.push(`inputs[${i}].value must be a boolean, a finite number, or {"text": "..."} for a STRING tag`)
+        if (errors.length === 0) inputs.push({ at: r.at as number, tag: r.tag as string, value: r.value as TestValue | TestText })
       })
   }
 
@@ -803,10 +813,13 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
     if (pk !== undefined) {
       const rhs = c[pk]
       if (isOperand(rhs)) operand = validateOperand(rhs, `${at}.${pk}`, errors)
-      else if (typeof rhs === 'string' && isWideDigits(rhs)) {
+      else if (isTestText(rhs)) {
+        if (pk !== 'equals' && pk !== 'notEquals') errors.push(`${at}.${pk} compares numbers: text is compared with equals or notEquals`)
+        else if (probe) errors.push(`${at}.${pk} is text, and ${describeProbe(probe)} does not yield text`)
+      } else if (typeof rhs === 'string' && isWideDigits(rhs)) {
         // a 64-bit integer past 2^53, as its digits
       } else if (pk === 'equals' || pk === 'notEquals') {
-        if (!isValue(rhs)) errors.push(`${at}.${pk} must be a boolean, a finite number, or {"tag": ...} / {"probe": ...}${quoted(rhs)}`)
+        if (!isValue(rhs)) errors.push(`${at}.${pk} must be a boolean, a finite number, {"text": "..."}, or {"tag": ...} / {"probe": ...}${quoted(rhs)}`)
         // read from JSON it is already the nearest number, so the digits the author wrote are gone
         else if (typeof rhs === 'number' && Number.isInteger(rhs) && !Number.isSafeInteger(rhs)) errors.push(`${at}.${pk} is a whole number past 2^53, which a JSON number does not hold exactly: write a 64-bit integer as its digits in quotes ("117095789334888449"), and compare a REAL with near`)
       } else if (typeof rhs !== 'number' || !Number.isFinite(rhs)) errors.push(`${at}.${pk} must be a number, or {"tag": ...} / {"probe": ...}${quoted(rhs)}`)
@@ -814,7 +827,7 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
     if (c?.tolerance !== undefined && (typeof c.tolerance !== 'number' || !(c.tolerance >= 0))) errors.push(`${at}.tolerance must be a number ≥ 0`)
     // A probe yields a count or a coordinate (a lamp: a BOOL), so a predicate of the other type can never hold.
     // Catch the type mismatch here instead of letting it read as a mysterious every-step failure. Same for an operand.
-    if (pk !== undefined) checkPredicateTypes(at, pk, probe, c[pk], operand, errors)
+    if (pk !== undefined && !isTestText(c[pk])) checkPredicateTypes(at, pk, probe, c[pk], operand, errors)
     // keep the normalized probes (validated 3-vectors, lower-case colours), not the raw JSON they came from
     if (errors.length === 0) checks.push({ ...c, ...(probe ? { probe } : {}), ...(operand && pk ? { [pk]: operand } : {}) } as unknown as TestCheck)
   })
@@ -863,6 +876,7 @@ function predicateOf(check: TestCheck, index: number): Predicate {
     if ('tag' in rhs) return { op, key: rhs.tag, label: rhs.tag, noun: `tag "${rhs.tag}"`, tolerance }
     return { op, key: operandProbeKey(index), label: describeProbe(rhs.probe), noun: `probe ${describeProbe(rhs.probe)}`, tolerance }
   }
+  if (isTestText(rhs)) return { op, literal: rhs.text, label: JSON.stringify(rhs.text), tolerance }
   return { op, ...(rhs !== undefined ? { literal: rhs } : {}), label: String(rhs), tolerance }
 }
 

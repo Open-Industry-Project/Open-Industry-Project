@@ -25,7 +25,7 @@ export interface AdsPoint {
   /** toPlc: a part publishes it and the simulator writes the symbol; fromPlc: parts read it and the simulator reads it */
   dir: 'toPlc' | 'fromPlc'
   /** what the parts carry, when they agree */
-  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | null
+  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
 }
 
 /** A point with the runtime's own type for it, from its symbol info. */
@@ -143,6 +143,7 @@ export function adsRouteText(code: number, localNetId: string): string {
  * number or the reverse. An enumeration or a TIME arrives as its base integer, which is what it is on the wire.
  */
 export function bindAdsPoint(p: AdsPoint, adsType: number, size: number, typeName: string): { binding: AdsBinding } | { error: string } {
+  if (p.type === 'STRING') return { error: `${p.tag}: the parts carry text, and this link carries a bit or a number a tag. A text tag reaches only a program that runs in the app` }
   const t = ADST[adsType]
   if (!t) return { error: `${p.tag}: the PLC holds it as ${typeName || adsTypeName(adsType)}, not a single bit or number` }
   const bytes = adsBytes(adsType, size)

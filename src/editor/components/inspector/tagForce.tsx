@@ -79,12 +79,11 @@ export function TagForce({ forcing, tag, paramKey }: { forcing: TagForcing; tag:
   const running = watch !== null
   const types = useMemo(() => (running && source ? declaredTypeSets(source) : null), [running, source])
   if (!watch || key === null) return null
-  // a STRING cannot be forced (the Watch dock offers no Force for one either)
   const value = watch[key]
-  if (!isHeld && (value === undefined || typeof value === 'string')) return null
+  if (!isHeld && value === undefined) return null
   // an external PLC's tag shows its value, but a force here would never reach that PLC
   const forceable = isHeld || forceKeyOf(tag, forcing.plcProgramWatch, forcing.plcAliases) === key
-  const liveText = !isHeld && live !== undefined && typeof live !== 'string' ? formatPlcValue(live, types ? typeOfKey(types, key) : undefined, 8) : null
+  const liveText = !isHeld && live !== undefined ? formatPlcValue(live, types ? typeOfKey(types, key) : undefined, 8) : null
   const heldTip = isHeld ? t(M.heldAt, { value: formatPlcValue(held, types ? typeOfKey(types, key) : undefined) }) : undefined
   return (
     <span className={`tag-force${isHeld ? ' on' : ''}`} title={heldTip}>

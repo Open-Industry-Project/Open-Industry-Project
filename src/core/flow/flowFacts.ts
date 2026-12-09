@@ -97,7 +97,7 @@ export interface FlowStepInput {
    *  `beamHits` is looked at. */
   beamParts?: readonly string[]
   /** each part's tag writes this step, by part id (a fresh object per step, as the behavior runtime hands them) */
-  partTags?: ReadonlyMap<string, Readonly<Record<string, number | boolean>>>
+  partTags?: ReadonlyMap<string, Readonly<Record<string, number | boolean | string>>>
   /** live commanded conveyor speed by part id (m/s, or rad/s for a curve); 0 = stopped */
   speeds?: ReadonlyMap<string, number>
   /** where a beam is blocked, `distance` along it, and by which cargo body; asked only on a beam's edges. The body
@@ -220,7 +220,7 @@ interface BeamState {
   clearAt: number
   lastDistance: number
   /** the sensor's tags as they were before the gap, and the BOOL ones that differed during it */
-  baseline: Readonly<Record<string, number | boolean>> | undefined
+  baseline: Readonly<Record<string, number | boolean | string>> | undefined
   toggled: Set<string> | null
   /** the last flicker record on this beam, for merging repeats */
   last: FlowFact | null
@@ -249,7 +249,7 @@ export class FlowFactTracker {
   /** origins noted before the body's first step (the spawn happens mid-step, the row shows up the same step) */
   private readonly pendingOrigins = new Map<number, string>()
   /** the previous step's tag writes per sensor part (a fresh object per step, so holding it is free) */
-  private readonly prevTags = new Map<string, Readonly<Record<string, number | boolean>>>()
+  private readonly prevTags = new Map<string, Readonly<Record<string, number | boolean | string>>>()
   /** the parts with a beam that went clear a moment ago: looked at on every step until the gap is a real one */
   private readonly watching = new Set<string>()
   private conveyors: { part: PartInstance; reach2: number }[] = []
@@ -577,7 +577,7 @@ export class FlowFactTracker {
   }
 
   /** the sensor's BOOL tags that differ from what they were before the gap */
-  private noteToggles(s: BeamState, now: Readonly<Record<string, number | boolean>> | undefined): void {
+  private noteToggles(s: BeamState, now: Readonly<Record<string, number | boolean | string>> | undefined): void {
     const base = s.baseline
     if (!base || !now) return
     for (const k in now) {

@@ -59,7 +59,7 @@ export class SimClient {
   private readonly plcInputs = new RecordDecoder<TagValue>()
   private readonly plcOutputs = new RecordDecoder<TagValue>()
   /** the running program's held forces, last set by {@link setForces} */
-  forces: Readonly<Record<string, number | boolean>> = {}
+  forces: Readonly<Record<string, number | boolean | string>> = {}
 
   /** which Jolt build the worker initialized (set on its ready message); null until then.
    *  'wasm-multithread' in a cross-origin isolated context on a machine with enough cores (joltThreads.ts). */
@@ -452,7 +452,7 @@ export class SimClient {
   }
 
   /** write one variable of the running program between scans (the ladder's toggle bit) */
-  forceTag(name: string, value: number | boolean): void {
+  forceTag(name: string, value: number | boolean | string): void {
     if (!this._running) return
     this.post({ type: 'forceTag', name, value })
   }
@@ -462,7 +462,7 @@ export class SimClient {
    * them all. Kept here and sent again with every attach, so a program reloaded mid-run or run again after Stop keeps
    * them from its first scan, as a controller keeps a force until it is removed. Session state: never saved.
    */
-  setForces(forces: Readonly<Record<string, number | boolean>>): void {
+  setForces(forces: Readonly<Record<string, number | boolean | string>>): void {
     this.forces = { ...forces }
     if (!this._running) return
     this.post({ type: 'setForces', forces: this.forces })

@@ -15,7 +15,7 @@ const TAGS = { executeTag: 'Exe', commandTag: 'Cmd', doneTag: 'Done', faultTag: 
 
 class Gantry {
   private h: number
-  tags: Record<string, number | boolean> = { Exe: false }
+  tags: Record<string, number | boolean | string> = { Exe: false }
   out!: BehaviorOutput
   trace: Array<[number, number, number]> = []
   constructor(params: Record<string, unknown>) {

@@ -19,7 +19,7 @@ import type { BoxFrame } from '../../core/frame'
 import type { FlowFact } from '../../core/flow/flowFacts'
 import { cargoInZone, ProbeSampler } from '../../core/project/projectProbe'
 import type { FrameExtras } from '../../core/project/projectProbe'
-import { describeFault, faultActive, FaultInjector, probePartErrors, TestEvaluator } from '../../core/project/projectTest'
+import { describeFault, faultActive, FaultInjector, isTestText, probePartErrors, TestEvaluator } from '../../core/project/projectTest'
 import type { ResolvedFault, SampleValue, TestFault, TestResult, TestSpec, TestValue, TraceRecorder } from '../../core/project/projectTest'
 import { packageParamSpecs } from '../../core/packageParams'
 import { getPackage } from '../../core/parts/partRegistry'
@@ -232,7 +232,7 @@ export function runProjectTest(
     const name = r.controller
     const link = linkFor(name, runnableSource(r.source, r.table), partsForController(scene.parts, name))
     const ctl = new SimController(link)
-    return [{ name, link, ctl, scheduler: new TaskScheduler(ctl, { periodSec: defaultMs / 1000, maxCatchUp: MAX_SCANS_PER_STEP }), out: {} as Record<string, TestValue> }]
+    return [{ name, link, ctl, scheduler: new TaskScheduler(ctl, { periodSec: defaultMs / 1000, maxCatchUp: MAX_SCANS_PER_STEP }), out: {} as Record<string, SampleValue> }]
   })
   /** `tags` with `name` put on every key, as the parts spell another controller's tags */
   const named = (tags: Readonly<Record<string, unknown>>, name: string): Record<string, SampleValue> =>
@@ -290,7 +290,7 @@ export function runProjectTest(
   // scheduled inputs become a persistent overlay: each fires at its time and its value sticks until
   // a later input for the same tag replaces it. Sorted so we can drain by time.
   const queue = [...(spec.inputs ?? [])].sort((a, b) => a.at - b.at)
-  const overlay: Record<string, TestValue> = {}
+  const overlay: Record<string, SampleValue> = {}
   // Nothing is scheduled yet and no fault is declared: each side reads the other's table as it stands, with no copy
   // of it made. False from the first scheduled input on.
   let plain = faults.length === 0
@@ -300,8 +300,8 @@ export function runProjectTest(
   const needsFrame = !probes.empty || jams.length > 0 || opts?.onFrame !== undefined
   let lastFrame: BoxFrame | null = needsFrame ? world.frame() : null
   // The parts' tags as Play's scan reads them (sim/plcHost.ts): a fresh table each step, never written again.
-  let worldTags: Readonly<Record<string, TestValue>> = world.behaviorTagWrites()
-  let plcOut: Readonly<Record<string, TestValue>> = {}
+  let worldTags: Readonly<Record<string, SampleValue>> = world.behaviorTagWrites()
+  let plcOut: Readonly<Record<string, SampleValue>> = {}
   let flow: { facts: readonly FlowFact[]; overflow: number }
   const tLoop = performance.now()
   let simMs = 0
@@ -312,7 +312,7 @@ export function runProjectTest(
       const time = i / hz
       while (queue.length > 0 && queue[0]!.at <= time + EPS) {
         const inp = queue.shift()!
-        overlay[inp.tag] = inp.value
+        overlay[inp.tag] = isTestText(inp.value) ? inp.value.text : inp.value
         plain = false
       }
 
@@ -330,10 +330,10 @@ export function runProjectTest(
         const t0 = performance.now()
         const scanned = scheduler.advance(dt).scans > 0
         // the link's own table: frozen, and the same one until an output changes (LocalPlcLink)
-        if (scanned) plcOut = ctl.processImage.outputs as Readonly<Record<string, TestValue>>
+        if (scanned) plcOut = ctl.processImage.outputs as Readonly<Record<string, SampleValue>>
         for (const o of others) {
           o.ctl.setExternalInputs(tagsForController(inputs, o.name))
-          if (o.scheduler.advance(dt).scans > 0) o.out = named(o.ctl.processImage.outputs, o.name) as Record<string, TestValue>
+          if (o.scheduler.advance(dt).scans > 0) o.out = named(o.ctl.processImage.outputs, o.name) as Record<string, SampleValue>
         }
         if (ls && lsCtl && lsScheduler && plc && lsPlc) {
           lsCtl.setExternalInputs(inputs)
@@ -364,7 +364,7 @@ export function runProjectTest(
       // (the bus keeps its table when the one handed to it holds the same values, so the link's own table costs nothing
       // on a step where no output changed)
       const toParts = plain && others.length === 0 ? plcOut : { ...plcOut, ...Object.assign({}, ...others.map((o) => o.out)), ...overlay, ...faultToPart }
-      world.setBehaviorInputTags(toParts as Record<string, TestValue>)
+      world.setBehaviorInputTags(toParts)
       const t1 = performance.now()
       world.step()
       simMs += performance.now() - t1

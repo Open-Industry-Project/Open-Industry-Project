@@ -44,6 +44,7 @@ import type { EditorStore } from '../../store/store'
 import { useLiveValue } from '../../useLiveValue'
 import { closestOpcUaTagNames, matchOpcUaTag } from '../../../core/io/opcUa'
 import { ControllerRowContext, TagField, TagSourcesContext } from './tagField'
+import { isTextType } from './tagSuggest'
 import { TagForce } from './tagForce'
 import type { TagForcing } from './tagForce'
 import { defineMessages, t } from '../../../core/i18n'
@@ -890,14 +891,15 @@ function useProgramTagWord(tag: string, spec: TagMarkSpec, replaces: string | un
   if (!verdict) return check.source.trim() === '' && !sources.external ? { status: { kind: 'no-program', why: t(M.noProgram, { tag }) } } : null
   if (!verdict.declared) return { warn: { kind: 'undeclared', why: verdict.wide ? t(M.wideInProgram, { tag, type: verdict.wide }) : t(M.notInProgram, { tag }) } }
   const { stType } = spec
-  if (stType && verdict.type && (verdict.type === 'BOOL') !== (stType === 'BOOL')) {
+  const classOf = (type: string): string => (type === 'BOOL' ? 'bit' : isTextType(type) ? 'text' : 'number') // i18n-ok: compared, never shown
+  if (stType && verdict.type && classOf(verdict.type) !== classOf(stType)) {
     return { warn: { kind: 'type', why: t(M.wrongType, { tag, programType: verdict.type, fieldType: stType }) } }
   }
   if (spec.dir === 'in') {
     if (verdict.drives) return { status: { kind: 'driven', why: replaces ? t(M.drivenSetpoint, { tag, param: replaces }) : t(M.driven, { tag }) } }
     const why = spec.onlyWhenDriven
       ? t(M.notDrivenGated, { tag })
-      : replaces ? t(M.notDrivenSetpoint, { tag, param: replaces }) : t(M.notDriven, { tag, zero: stType === 'BOOL' ? 'FALSE' : '0' /* i18n-ok: IEC literals */ })
+      : replaces ? t(M.notDrivenSetpoint, { tag, param: replaces }) : t(M.notDriven, { tag, zero: stType === 'BOOL' ? 'FALSE' : stType === 'STRING' ? "''" : '0' /* i18n-ok: IEC literals */ })
     return { warn: { kind: 'undriven', why } }
   }
   if (spec.dir === 'out') {

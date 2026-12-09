@@ -35,7 +35,7 @@ export interface AuthoringProblem {
 
 type Want = 'number' | 'boolean' | 'enum' | 'numberList' | 'string' | 'tag' | 'any' | 'color|string'
 const PARAM_TYPES = new Set(['number', 'boolean', 'string', 'tag', 'numberList', 'color', 'enum', 'partRef'])
-const ST_TYPES = new Set(['BOOL', 'INT', 'DINT', 'REAL'])
+const ST_TYPES = new Set(['BOOL', 'INT', 'DINT', 'REAL', 'STRING'])
 const HEX_COLOR = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i
 
 /** Contradictions inside the param schema itself (what `definePart({ params })` declared). */

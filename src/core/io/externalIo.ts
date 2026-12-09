@@ -124,7 +124,7 @@ export function addressForModbusPoint(area: ModbusArea, address: number, words: 
 /** A tag as the wiring check knows it: its name, and what the parts on it carry. */
 export interface TagSignal {
   name: string
-  type?: 'BOOL' | 'INT' | 'DINT' | 'REAL' | null
+  type?: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
 }
 
 /**

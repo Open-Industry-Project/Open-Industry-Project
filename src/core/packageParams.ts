@@ -123,7 +123,7 @@ export function schemaToParamSpecs(schema: ParamSchema): ParamSpec[] {
       // the declared signal: which way it flows and what it carries. The wiring check (plc/wiring.ts) reads it
       // to find undriven tags, contested ones, and type clashes.
       if (s.dir === 'in' || s.dir === 'out') spec.dir = s.dir
-      if (s.stType === 'BOOL' || s.stType === 'INT' || s.stType === 'DINT' || s.stType === 'REAL') spec.stType = s.stType
+      if (s.stType === 'BOOL' || s.stType === 'INT' || s.stType === 'DINT' || s.stType === 'REAL' || s.stType === 'STRING') spec.stType = s.stType
       // the unit the value travels in, shown beside the type (a setpoint tag without one takes its param's, below)
       if (typeof s.unit === 'string' && s.unit) spec.unit = s.unit
       // read only while a program drives it: undriven, the part runs on its own setting rather than on a 0

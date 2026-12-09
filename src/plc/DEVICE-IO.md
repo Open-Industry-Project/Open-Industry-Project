@@ -77,7 +77,7 @@ Gated by the restart cases of `plcGroup.test.ts` and `plcThread.test.ts`, and by
 ## The device-IO tag bridge (the whole bus)
 
 An SDK part's behavior reads and writes PLC tags **by name**: `ctx.readTag`/`writeTag` (BOOL) and
-`ctx.readNumber`/`writeNumber` (INT/REAL). `writeTag` also takes a number and writes it as `writeNumber` does. There is no per-type binding table: a part authored to read
+`ctx.readNumber`/`writeNumber` (INT/REAL). `writeTag` also takes a number and writes it as `writeNumber` does. A text travels the same way through `ctx.readText`/`writeText`, to and from a `STRING` or `WSTRING` variable: it is bound by name only, since a text has no direct address, and it is cut to the variable's capacity when stored. There is no per-type binding table: a part authored to read
 `"Run"` and write `"AtEnd"` is wired as soon as a program declares those tags.
 
 ```

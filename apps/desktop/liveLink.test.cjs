@@ -508,7 +508,8 @@ test('a change of another program, or a body it cannot read, does nothing', () =
     for (const [path, , body] of CHANGES) if (body.program) assert.equal(await post(path, body), 409, path)
     host.program(1, PROGRAM)
     for (const [path, , body] of CHANGES) if (body.program) assert.equal(await post(path, { ...body, program: 'b' }), 409, path)
-    const bad = { program: id, values: { A: 'text' } }
+    // (a text is a value; one past what a text tag carries is not)
+    const bad = { program: id, values: { A: 'x'.repeat(1025) } }
     for (const b of ['{', [], null, {}, { values: { A: 1 } }, { program: id }, { program: id, values: {} }, { program: id, values: [1] }, bad, { program: id, values: { A: null } }, { program: id, values: { '': 1 } }, { program: 5, values: { A: 1 } }]) assert.equal(await post('/v1/write', b), 400, JSON.stringify(b))
     assert.equal(await post('/v1/write', `{"program":"${id}","values":{"A":1e999}}`), 400)
     for (const b of [{}, { program: id }, { program: id, names: [] }, { program: id, names: ['A'], all: true }, { program: id, all: false }, { program: id, names: [1] }]) assert.equal(await post('/v1/release', b), 400, JSON.stringify(b))

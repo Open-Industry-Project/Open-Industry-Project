@@ -35,7 +35,7 @@ import { addressProblem } from './wiring'
 export interface IoTagUse {
   name: string
   dir: 'in' | 'out'
-  stType?: 'BOOL' | 'INT' | 'DINT' | 'REAL'
+  stType?: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING'
 }
 
 /** A tag given an address: `address` is canonical, and `type` is what to declare it as when the program does not. */
@@ -439,6 +439,10 @@ export function planIoAssignment(source: string, uses: readonly IoTagUse[], scen
               ? `no part wired to ${name} says what type it carries: declare ${name} in the PLC panel first`
               : `the parts wired to ${name} disagree on its type (${types.join(', ')})`,
         })
+        continue
+      }
+      if (types[0] === 'STRING') {
+        skipped.push({ name, reason: `${name} is text, which has no address and does not travel to an external PLC` })
         continue
       }
       size = types[0] === 'BOOL' ? 'X' : types[0] === 'REAL' ? 'D' : 'W'

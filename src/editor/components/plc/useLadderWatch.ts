@@ -17,7 +17,7 @@ export function useLadderWatch(
   getWatch: () => Readonly<Record<string, TagValue>> | null | undefined,
   source: string,
   writeLive: ((key: string, text: string) => string | null) | undefined,
-  getForces: (() => Readonly<Record<string, number | boolean>>) | undefined,
+  getForces: (() => Readonly<Record<string, number | boolean | string>>) | undefined,
   onForces: ((cb: () => void) => () => void) | undefined,
 ) {
   // the newest image the poll saw. Held in a ref: the sheet is redrawn when a value it SHOWS changed, not when an
@@ -36,7 +36,7 @@ export function useLadderWatch(
   onForcesRef.current = onForces
   // the forced variables: a force is set in the Watch dock, the Inspector or here, so this listens for one being set or
   // released (the panel's subscription, the same every surface uses) rather than polling
-  const [forces, setForces] = useState<Readonly<Record<string, number | boolean>>>({})
+  const [forces, setForces] = useState<Readonly<Record<string, number | boolean | string>>>({})
   useEffect(() => {
     if (!live) {
       setForces({})
@@ -132,7 +132,7 @@ export function useLadderWatch(
   /** is the operand a forced variable of the running program */
   const forcedOf = (text: string): boolean => heldAt(text) !== undefined
   /** the value a forced operand is held at, or undefined when it is not forced */
-  const heldAt = (text: string): number | boolean | undefined => {
+  const heldAt = (text: string): number | boolean | string | undefined => {
     const key = live ? keyOf(text) : null
     return key !== null && key !== undefined && key in forces ? forces[key] : undefined
   }

@@ -1408,11 +1408,10 @@ describe('STRING', () => {
     expect(p.watch['s']).toBe('ready')
   })
 
-  it('stays out of the bindable tag surface, since nothing in the scene consumes text', () => {
+  it('is on the tag surface, so a part can hand a program text and read text from it', () => {
     const p = compile('VAR_INPUT cmd : STRING; speed : REAL; END_VAR VAR_OUTPUT msg : STRING; run : BOOL; END_VAR\n')
-    expect(p.inputs).toEqual(['speed'])
-    expect(p.outputs).toEqual(['run'])
-    // ...but it is still an ordinary variable
+    expect(p.inputs).toEqual(['cmd', 'speed'])
+    expect(p.outputs).toEqual(['msg', 'run'])
     expect(p.watch['msg']).toBe('')
   })
 

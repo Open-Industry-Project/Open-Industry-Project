@@ -269,7 +269,7 @@ export interface TagRefParamSpec {
    */
   dir?: 'in' | 'out'
   /** the ST scalar the tag carries (the SDK's `ParamSpec.stType`) - pairs with {@link dir} */
-  stType?: 'BOOL' | 'INT' | 'DINT' | 'REAL'
+  stType?: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING'
   /** the unit of the value the tag carries (the SDK's `ParamSpec.unit`): `'m/s'`, `'FPM'`, `'m'`. A setpoint tag
    *  that declares none takes its {@link setpointFor} param's. Shown as declared: the program reads and writes the
    *  value in it, so the scene's Units never convert it. */

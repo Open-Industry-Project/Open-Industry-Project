@@ -841,7 +841,7 @@ export class SimWorld implements SimCore<BoxFrame> {
    *  Value-diffed: a push that changes nothing keeps the current table object, which matters because
    *  behaviors hold tag tables by reference (embeddedBehavior ref-swaps cur/prev - replacing the object
    *  is the change signal). */
-  setBehaviorInputTags(tags: Record<string, number | boolean>): void {
+  setBehaviorInputTags(tags: Record<string, number | boolean | string>): void {
     this.bus.setInputTags(tags)
   }
 
@@ -854,12 +854,12 @@ export class SimWorld implements SimCore<BoxFrame> {
   /** part→PLC: the tags behaviors wrote on the last step, flattened across parts - the in-worker
    *  PLC scan's %I source (PlcHost.interleave). Same order + last-wins as frame().tags, and the
    *  same partId gate, so the scan reads exactly what a main-thread controller would. */
-  behaviorTagWrites(): Record<string, number | boolean> {
+  behaviorTagWrites(): Record<string, number | boolean | string> {
     return this.bus.tagWrites()
   }
 
   /** {@link behaviorTagWrites} as one write at a time, with no table built (BehaviorBus.eachTagWrite). */
-  eachBehaviorTagWrite(put: (name: string, value: number | boolean) => void): void {
+  eachBehaviorTagWrite(put: (name: string, value: number | boolean | string) => void): void {
     this.bus.eachTagWrite(put)
   }
 

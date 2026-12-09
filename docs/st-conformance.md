@@ -346,8 +346,8 @@ implicitly between `STRING` and a number; the `<src>_TO_<dst>` family includes `
 yielding 0 for nonsense (this engine's rule).
 
 **The string library.** `LEN`, `LEFT`, `RIGHT`, `MID`, `CONCAT`, `INSERT`, `DELETE`, `REPLACE`, `FIND`; positions
-1-based, `MID` is `(IN, L, P)`. A `STRING` shows in the watch table and value overlay but does not drive the scene
-(tag bindings stay numeric/boolean).
+1-based, `MID` is `(IN, L, P)`. A `STRING` or `WSTRING` variable is on the tag surface like a number: a part's text tag wires to it by name
+(src/plc/DEVICE-IO.md), and it can be written and forced while the program runs.
 
 **`WSTRING` is a type of its own.** `w : WSTRING[20]` is declared, bounded, truncated and defaulted to 80 as a
 `STRING` is, and it is a struct field, an array element, a function result, a `VAR_IN_OUT` and the target of a

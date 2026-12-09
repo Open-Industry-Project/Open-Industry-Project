@@ -30,12 +30,12 @@ const RUNS = [{ controller: null, source: PROGRAM, periodSec: 0.01 }]
 /** A world as the controller sees one: tags the parts wrote, tags handed back, a step count. */
 class StubWorld implements PlcWorldPort {
   stepCount = 0
-  writes: Record<string, number | boolean> = {}
-  handed: Record<string, number | boolean>[] = []
-  behaviorTagWrites(): Record<string, number | boolean> {
+  writes: Record<string, number | boolean | string> = {}
+  handed: Record<string, number | boolean | string>[] = []
+  behaviorTagWrites(): Record<string, number | boolean | string> {
     return this.writes
   }
-  setBehaviorInputTags(tags: Record<string, number | boolean>): void {
+  setBehaviorInputTags(tags: Record<string, number | boolean | string>): void {
     this.handed.push({ ...tags })
   }
 }
@@ -163,6 +163,52 @@ describe('the controller on a worker of its own', () => {
     expect(r.read()).toEqual({ on: false, late: 7 })
   })
 
+  it('carries text beside the numbers, and tells a text that stands from one that changed', () => {
+    const memory = newPlcThreadMemory()
+    const ctl = new Int32Array(memory.ctl)
+    const w = new TagWriter(memory.inputs, ctl, Ctl.InCount, Ctl.InNameBytes)
+    const r = new TagReader(memory.inputs, ctl, Ctl.InCount, Ctl.InNameBytes)
+    w.write({ code: 'LOT-7A/0042', n: 1.5, empty: '', wide: 'Größe \u{1F4E6}', on: true })
+    expect(r.read()).toEqual({ code: 'LOT-7A/0042', n: 1.5, empty: '', wide: 'Größe \u{1F4E6}', on: true })
+    const kept = r.update()
+    expect(kept).toEqual({ code: 'LOT-7A/0042', n: 1.5, empty: '', wide: 'Größe \u{1F4E6}', on: true })
+    // the same text again changes nothing, a new text replaces it, and a tag may change what it holds
+    w.write({ code: 'LOT-7A/0042', n: 'now text', empty: 0, on: true })
+    expect(r.update()).toBe(kept)
+    expect(kept).toEqual({ code: 'LOT-7A/0042', n: 'now text', empty: 0, on: true })
+    w.write({ code: 'LOT-7B', on: true })
+    expect(r.update()).toEqual({ code: 'LOT-7B', on: true })
+    // a text longer than a tag carries is cut
+    w.write({ code: 'x'.repeat(5000) })
+    expect((r.read().code as string).length).toBe(1024)
+  })
+
+  it("hands the world a program's text, and the program a part's, as a controller on this thread does", () => {
+    const source = "VAR_INPUT Code : STRING[6]; Eye : BOOL; END_VAR\nVAR_OUTPUT Route : STRING; Run : BOOL; END_VAR\nRoute := CONCAT('lane-', RIGHT(Code, 2));\nRun := Eye;"
+    const runs = [{ controller: null, source, periodSec: 0.01 }]
+    const textAt = (i: number): Record<string, number | boolean | string> => ({ Eye: i % 5 < 2, Code: `LOT-${String(i % 4).padStart(2, '0')}-tail` })
+    const here = new StubWorld()
+    const group = new PlcGroup(runs)
+    for (let i = 0; i < 30; i++) {
+      group.interleave(here, 0.01)
+      here.writes = textAt(i)
+      here.stepCount++
+    }
+    group.interleave(here, 0.01)
+    const world = new StubWorld()
+    const { thread } = threaded(runs)
+    for (let i = 0; i < 30; i++) {
+      thread.beforeStep(world, 0.01)
+      world.writes = textAt(i)
+      thread.afterParts(world, 0.01)
+      world.stepCount++
+    }
+    thread.beforeStep(world, 0.01)
+    expect(world.handed).toEqual(here.handed)
+    // STRING[6] keeps 'LOT-03', so the route is its last two characters
+    expect(world.handed.some((t) => t.Route === 'lane-03')).toBe(true)
+  })
+
   it('keeps one table up to date in place for a reader that holds none between asks', () => {
     const memory = newPlcThreadMemory()
     const ctl = new Int32Array(memory.ctl)
@@ -251,7 +297,7 @@ describe('the controller on a worker of its own', () => {
 
 describe('the controller on a worker of its own, kept for another run', () => {
   /** `steps` steps on `thread`, as the step loop makes them; what the world was handed */
-  const run = (thread: PlcThread, steps: number): Record<string, number | boolean>[] => {
+  const run = (thread: PlcThread, steps: number): Record<string, number | boolean | string>[] => {
     const world = new StubWorld()
     for (let i = 0; i < steps; i++) {
       thread.beforeStep(world, 0.01)

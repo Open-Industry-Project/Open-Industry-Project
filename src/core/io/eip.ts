@@ -25,7 +25,7 @@ export interface EipPoint {
   /** toPlc: a part publishes it and the simulator writes the tag; fromPlc: parts read it and the simulator reads it */
   dir: 'toPlc' | 'fromPlc'
   /** what the parts carry, when they agree */
-  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | null
+  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
   /** a bit of an integer tag (`Status.3`): read and written as that one bit */
   bit: boolean
 }
@@ -100,6 +100,7 @@ export function cipTypeName(cip: number): string {
  * scene value travels as, and a bit on a number or the reverse. A bit member is a bit whatever its integer's type.
  */
 export function bindEipPoint(p: EipPoint, cip: number): { binding: EipBinding } | { error: string } {
+  if (p.type === 'STRING') return { error: `${p.tag}: the parts carry text, and this link carries a bit or a number a tag. A text tag reaches only a program that runs in the app` }
   const t = CIP[cip]
   if (!t) return { error: `${p.tag}: the controller holds it as ${cipTypeName(cip)}, not a single bit or number` }
   if (p.bit) {

@@ -30,7 +30,7 @@ export interface TaggedPart {
 export interface SceneTag {
   name: string
   section: 'VAR_INPUT' | 'VAR_OUTPUT' | null
-  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | null
+  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
   /** the part that speaks it (the first, when several do) and the field it is wired in */
   part: string
   field: string
@@ -69,7 +69,7 @@ export interface DeviceTagField {
   key: string
   label: string
   section: 'VAR_INPUT' | 'VAR_OUTPUT' | null
-  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | null
+  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
   /** the unit of the value it carries (TagRefParamSpec.unit), absent when it has none */
   unit?: string
   /** the tag name wired in, `''` when unbound */

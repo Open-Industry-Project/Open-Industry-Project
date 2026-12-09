@@ -57,7 +57,7 @@ interface Instance {
     joints: Record<string, number>
     grips: Record<string, boolean>
     lamps: Record<string, boolean>
-    values: Record<string, TagVal>
+    values: Record<string, number | boolean>
     displays: Record<string, number | boolean | string>
     subPoses: Record<string, SubPose>
     spawns: SpawnReq[]
@@ -98,7 +98,7 @@ interface Instance {
 }
 
 /** A PLC tag value crossing the behavior boundary: BOOL or a number (INT/REAL). */
-type TagVal = number | boolean
+type TagVal = number | boolean | string
 
 /** A sensor beam's nearest-cargo result for this tick (C-sensing), handed in by the host. */
 type BeamHit = { hit: boolean; distance: number; color: [number, number, number]; marks?: Readonly<Record<string, CargoMark>> }
@@ -108,6 +108,8 @@ const EMPTY_SPEEDS: Record<string, number> = {} // shared empty conveyor-speed m
 // unbounded string is a per-tick postMessage cost a part could set arbitrarily high; a panel field that
 // needs more than this has outgrown a readout.
 const MAX_DISPLAY_CHARS = 64
+/** the most characters a text tag carries (ctx.writeText): what the thread to the controller holds for one tag */
+const MAX_TAG_TEXT = 1024
 const EMPTY_TAGS: Record<string, TagVal> = {} // shared empty tag table (host sent none this tick)
 // shared empty sensing tables (host sent none this tick); frozen, since every instance holds the same ones
 const NO_BEAMS: Record<string, BeamHit> = Object.freeze({})
@@ -306,7 +308,7 @@ export interface BehaviorOutput {
   lamps: Record<string, boolean>
   /** Effective param values the behavior reported this tick (ctx.report) - what it is actually using
    *  for each named param, which is not the authored value whenever a tag replaced it. Keyed by param. */
-  values: Record<string, TagVal>
+  values: Record<string, number | boolean>
   /** Named display values the behavior published this tick (ctx.display) - what its own screens/labels show.
    *  Strings allowed (a display is shown on the part, never sent to a PLC). Keyed by display name. */
   displays: Record<string, number | boolean | string>
@@ -444,7 +446,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       joints: {} as Record<string, number>,
       grips: {} as Record<string, boolean>,
       lamps: {} as Record<string, boolean>,
-      values: {} as Record<string, TagVal>,
+      values: {} as Record<string, number | boolean>,
       displays: {} as Record<string, number | boolean | string>,
       subPoses: {} as Record<string, SubPose>,
       spawns: [] as SpawnReq[],
@@ -460,7 +462,8 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     // ctx closures below read through this box, so stepDirect retargets the references each tick (same
     // ref-swap pattern as inConveyorSpeeds) instead of copying tables per part per tick
     const tagsBox: { cur: Record<string, TagVal>; prev: Record<string, TagVal>; driven: Record<string, TagVal> } = { cur: {}, prev: {}, driven: {} }
-    const readBoolTag = (v: TagVal | undefined): boolean => (typeof v === 'number' ? v !== 0 : (v ?? false))
+    // a text tag is not a bit: it reads as false here and through ctx.readText as itself
+    const readBoolTag = (v: TagVal | undefined): boolean => (typeof v === 'number' ? v !== 0 : v === true)
     const sensed: Instance['sensed'] = { beams: NO_BEAMS, zones: NO_COUNTS, zoneAges: NO_COUNTS, zoneMarks: NO_MARKS, zoneMix: NO_MIX, weights: NO_COUNTS }
     // the tally a zone filter picks out (ZoneFilter), or undefined for no usable filter: read field by field, so the
     // script's object is never kept
@@ -734,8 +737,15 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
         if (typeof zone === 'string' && zone && typeof part === 'string' && part) out.cargo.push({ op: 'become', zone, part })
       },
       readTag: (name: string) => {
+        return readBoolTag(tagsBox.cur[tagKey(name)])
+      },
+      readText: (name: string) => {
         const v = tagsBox.cur[tagKey(name)]
-        return typeof v === 'number' ? v !== 0 : (v ?? false)
+        return typeof v === 'string' ? v : ''
+      },
+      // text for a STRING variable; the program cuts it to the variable's own length
+      writeText: (name: string, value: string) => {
+        if (typeof value === 'string') out.tags[tagKey(name)] = value.length > MAX_TAG_TEXT ? value.slice(0, MAX_TAG_TEXT) : value
       },
       // presence-keyed: the host hands in the controller's output tags projected exactly like the value
       // table, so this resolves scoped/absolute names identically to readTag
@@ -761,7 +771,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
         else if (Number.isFinite(value)) out.values[param] = value
       },
       // C-display: a named readout for this part's own screens/labels. Strings pass through (a display is
-      // shown on the part, never sent to a PLC; plcHost.driveable drops strings on the tag path because
+      // shown on the part, never sent to a PLC (text for a PLC goes through writeText) because
       // a tag does reach the PLC). A non-finite number is dropped rather than published as NaN: the widget then
       // renders unbound, which is the right reading of a value the step failed to compute.
       display: (name: string, value: number | boolean | string) => {

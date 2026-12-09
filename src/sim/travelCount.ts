@@ -43,7 +43,7 @@ export function advanceTravel(t: TravelCount, dt: number): boolean {
 }
 
 /** Write the count into a part's tags, which the caller may write to: a table it has not handed on yet. */
-export function writeTravel(t: TravelCount, pulse: boolean, tags: Record<string, number | boolean>): void {
+export function writeTravel(t: TravelCount, pulse: boolean, tags: Record<string, number | boolean | string>): void {
   if (t.pulseKey) tags[t.pulseKey] = pulse
   if (t.encoderKey) tags[t.encoderKey] = t.odo
 }

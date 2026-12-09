@@ -30,8 +30,13 @@ export function rankTagNames(query: string, names: readonly string[], limit: num
  *  a number, which holds one exactly only up to 2^53 (plc/pou.ts tagged). */
 const CARRIED = new Set(['BOOL', 'SINT', 'INT', 'DINT', 'USINT', 'UINT', 'UDINT', 'REAL', 'LREAL', 'BYTE', 'WORD', 'DWORD'])
 
+/** whether a program type, as declared, holds text */
+export const isTextType = (type: string): boolean => /^W?STRING(?![A-Z0-9_])/i.test(type)
+
 /** The program's tags a field may name: of its declared ST type when it has one, else any single bit or number. */
 export function programTagChoices(tags: readonly ProgramTag[], stType: string | undefined): ProgramTag[] {
+  // a STRING field takes a text variable of any length (`STRING[20]`), and a WSTRING
+  if (stType === 'STRING') return tags.filter((c) => isTextType(c.type))
   return tags.filter((c) => (stType ? c.type === stType : CARRIED.has(c.type)))
 }
 

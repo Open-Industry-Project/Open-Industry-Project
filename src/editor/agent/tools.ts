@@ -836,20 +836,20 @@ const getTags: AgentTool = {
 const setTag: AgentTool = {
   name: 'set_tag',
   description:
-    'Write a value into the running PLC program (e.g. press a Start button: set it true, then false). Written once, ' +
+    'Write a value into the running PLC program (e.g. press a Start button: set it true, then false; a STRING takes a text). Written once, ' +
     'between scans: a tag the program itself writes is overwritten by its next scan, and a function block input ' +
     '(Fill.PT) by the next call that gives it (force_tag holds one). A variable of the one program a controller runs ' +
     'can be named bare (Start for Main.Start), here and in get_tags, force_tag, release_forces and trace_tags.',
   inputSchema: {
     type: 'object',
-    properties: { name: { type: 'string' }, value: { type: ['boolean', 'number'] } },
+    properties: { name: { type: 'string' }, value: { type: ['boolean', 'number', 'string'] } },
     required: ['name', 'value'],
     additionalProperties: false,
   },
   run: (ctx, args) => {
     const name = str(args, 'name')
     const value = args.value
-    if (typeof value !== 'boolean' && typeof value !== 'number') throw new AgentToolError("'value' must be a boolean or a number")
+    if (typeof value !== 'boolean' && typeof value !== 'number' && typeof value !== 'string') throw new AgentToolError("'value' must be a boolean, a number or a text")
     const controller = needController(ctx)
     const why = controller.writePlcValue(watchKeyOf(controller, name), String(value))
     if (why) throw new AgentToolError(why)
@@ -866,14 +866,14 @@ const forceTag: AgentTool = {
     'project releases it. Never written to the document.',
   inputSchema: {
     type: 'object',
-    properties: { name: { type: 'string' }, value: { type: ['boolean', 'number'] } },
+    properties: { name: { type: 'string' }, value: { type: ['boolean', 'number', 'string'] } },
     required: ['name'],
     additionalProperties: false,
   },
   run: (ctx, args) => {
     const name = str(args, 'name')
     const value = args.value
-    if (value !== undefined && typeof value !== 'boolean' && typeof value !== 'number') throw new AgentToolError("'value' must be a boolean or a number")
+    if (value !== undefined && typeof value !== 'boolean' && typeof value !== 'number' && typeof value !== 'string') throw new AgentToolError("'value' must be a boolean, a number or a text")
     const controller = needController(ctx)
     if (!controller.forcePlcValue) throw new AgentToolError('forcing is not available here')
     const key = watchKeyOf(controller, name)

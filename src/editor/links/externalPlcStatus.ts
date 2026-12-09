@@ -189,10 +189,14 @@ export interface PlcTagList {
   error: string | null
 }
 
-/** Merge every part's tag map into one table, as the sim worker does for the in-process program. */
-export function flattenFrameTags(tags: Readonly<Record<string, Readonly<Record<string, number | boolean>>>> | undefined): Record<string, number | boolean> {
+/** Merge every part's tag map into one table, as the sim worker does for the in-process program. A text tag is left
+ *  out: an external controller's link carries a bit or a number a tag. */
+export function flattenFrameTags(tags: Readonly<Record<string, Readonly<Record<string, number | boolean | string>>>> | undefined): Record<string, number | boolean> {
   const out: Record<string, number | boolean> = {}
-  for (const perPart of Object.values(tags ?? {})) Object.assign(out, perPart)
+  for (const perPart of Object.values(tags ?? {})) for (const name in perPart) {
+    const v = perPart[name]!
+    if (typeof v !== 'string') out[name] = v
+  }
   return out
 }
 

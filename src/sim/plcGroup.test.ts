@@ -14,7 +14,7 @@ Run := NOT Eye;
 
 /** A world whose parts wrote `writes` on their last step, keeping what the PLCs hand back. */
 function world(writes: Record<string, number | boolean>) {
-  const got: { tags: Record<string, number | boolean> | null } = { tags: null }
+  const got: { tags: Record<string, number | boolean | string> | null } = { tags: null }
   const port: PlcWorldPort = {
     behaviorTagWrites: () => writes,
     setBehaviorInputTags: (tags) => {

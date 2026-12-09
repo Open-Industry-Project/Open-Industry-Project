@@ -358,8 +358,8 @@ function validateTagSignals(params: unknown, problems: PackageProblem[]): void {
     if (spec.dir !== 'in' && spec.dir !== 'out') {
       problems.push({ field: `params.${key}.dir`, message: `must be 'in' or 'out' (got ${JSON.stringify(spec.dir)})` })
     }
-    if (spec.stType !== 'BOOL' && spec.stType !== 'INT' && spec.stType !== 'DINT' && spec.stType !== 'REAL') {
-      problems.push({ field: `params.${key}.stType`, message: `must be 'BOOL', 'INT', 'DINT' or 'REAL' (got ${JSON.stringify(spec.stType)})` })
+    if (spec.stType !== 'BOOL' && spec.stType !== 'INT' && spec.stType !== 'DINT' && spec.stType !== 'REAL' && spec.stType !== 'STRING') {
+      problems.push({ field: `params.${key}.stType`, message: `must be 'BOOL', 'INT', 'DINT', 'REAL' or 'STRING' (got ${JSON.stringify(spec.stType)})` })
     }
   }
 }

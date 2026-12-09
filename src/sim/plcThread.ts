@@ -73,10 +73,10 @@ export class PlcThread {
   #commands: PlcCommand[] = []
   /** the world last scanned for, and its tag writes as a frame shows them (built when a frame asks, once a step) */
   #world: PlcWorldPort | null = null
-  #inputs: Record<string, number | boolean> = {}
+  #inputs: Record<string, number | boolean | string> = {}
   #inputsAt = -1
   /** the outputs as last answered, and whether the world has been handed them */
-  #driven: Record<string, number | boolean> = {}
+  #driven: Record<string, number | boolean | string> = {}
   #outRev = 0
   #handed = true
   /** the outputs as a frame shows them (the text ones with the rest), kept until either changes */

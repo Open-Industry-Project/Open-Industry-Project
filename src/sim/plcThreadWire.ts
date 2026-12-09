@@ -3,7 +3,8 @@
 // message once a run has started, because the sim worker asks from inside a step, where it cannot take a message.
 //
 // A tag table crosses as numbers: each name is sent once and has a slot from then on. Not as JSON, which has no NaN,
-// no infinity and no negative zero, and a tag may hold any of them.
+// no infinity and no negative zero, and a tag may hold any of them. A tag that holds text (a scanner's label for a
+// STRING variable) has its UTF-16 units in the table's text area, written afresh with each table.
 
 import type { TagValue } from '../plc'
 
@@ -54,11 +55,16 @@ const TAG_SLOTS = 1 << 15
 const NAME_BYTES = 1 << 20
 /** The most text one ask may carry each way: a re-bind's wiring, a fault's message, the scan statistics. */
 export const TEXT_BYTES = 1 << 20
+/** The UTF-16 units one table's text tags may take together, each with a unit for its length, and the most one tag
+ *  may hold. A STRING holds 80 by default, so this is room for three thousand of them. A longer text is cut. */
+const TAG_TEXT_UNITS = 1 << 18
+export const TAG_TEXT_MAX = 1024
 
 interface TagBuffers {
   values: SharedArrayBuffer
   kinds: SharedArrayBuffer
   names: SharedArrayBuffer
+  text: SharedArrayBuffer
 }
 export interface PlcThreadMemory {
   ctl: SharedArrayBuffer
@@ -70,7 +76,7 @@ export interface PlcThreadMemory {
 }
 
 export function newPlcThreadMemory(): PlcThreadMemory {
-  const tags = (): TagBuffers => ({ values: new SharedArrayBuffer(TAG_SLOTS * 8), kinds: new SharedArrayBuffer(TAG_SLOTS), names: new SharedArrayBuffer(NAME_BYTES) })
+  const tags = (): TagBuffers => ({ values: new SharedArrayBuffer(TAG_SLOTS * 8), kinds: new SharedArrayBuffer(TAG_SLOTS), names: new SharedArrayBuffer(NAME_BYTES), text: new SharedArrayBuffer(TAG_TEXT_UNITS * 2) })
   return {
     ctl: new SharedArrayBuffer(Ctl.Words * 4),
     num: new SharedArrayBuffer(Num.Words * 8),
@@ -84,11 +90,32 @@ export function newPlcThreadMemory(): PlcThreadMemory {
 /** A table has more tags, or longer names, than the shared buffers hold. */
 export class PlcThreadFull extends Error {}
 
-// a slot's kind: nothing there this time, a number (in `values`), or a boolean
+// a slot's kind: nothing there this time, a number (in `values`), a boolean, or a text (`values` holds where its
+// length is in the text area, and its units follow the length)
 const ABSENT = 0
 const NUMBER = 1
 const FALSE = 2
 const TRUE = 3
+const TEXT = 4
+
+/** The text at `at` of a text area, or `last` itself when that is what is there, so a text that stands allocates
+ *  nothing. */
+function textAt(units: Uint16Array, at: number, last: string | undefined): string {
+  const n = units[at]!
+  if (last !== undefined && last.length === n) {
+    let same = true
+    for (let k = 0; k < n; k++) {
+      if (units[at + 1 + k] !== last.charCodeAt(k)) {
+        same = false
+        break
+      }
+    }
+    if (same) return last
+  }
+  let out = ''
+  for (let k = 0; k < n; k++) out += String.fromCharCode(units[at + 1 + k]!)
+  return out
+}
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -98,8 +125,10 @@ export class TagWriter {
   readonly #values: Float64Array
   readonly #kinds: Uint8Array
   readonly #names: Uint8Array
+  readonly #text: Uint16Array
   readonly #slots = new Map<string, number>()
   #nameBytes = 0
+  #textUnits = 0
 
   constructor(
     buffers: TagBuffers,
@@ -110,6 +139,7 @@ export class TagWriter {
     this.#values = new Float64Array(buffers.values)
     this.#kinds = new Uint8Array(buffers.kinds)
     this.#names = new Uint8Array(buffers.names)
+    this.#text = new Uint16Array(buffers.text)
   }
 
   #slotFor(name: string): number {
@@ -135,10 +165,11 @@ export class TagWriter {
   begin(): void {
     this.#kinds.fill(ABSENT, 0, this.#slots.size)
     this.#at = 0
+    this.#textUnits = 0
   }
 
   /** One tag of the table being written. A tag put twice holds the later value. */
-  readonly put = (name: string, v: number | boolean): void => {
+  readonly put = (name: string, v: number | boolean | string): void => {
     // A step's writes name the same tags in the same order as the step before, nearly always. Then the slot is
     // the one this place had last time, with no lookup by name.
     const i = this.#at++
@@ -152,6 +183,15 @@ export class TagWriter {
     if (typeof v === 'number') {
       this.#kinds[at] = NUMBER
       this.#values[at] = v
+    } else if (typeof v === 'string') {
+      const n = Math.min(v.length, TAG_TEXT_MAX)
+      const from = this.#textUnits
+      if (from + 1 + n > this.#text.length) throw new PlcThreadFull('the program and the scene share more text than the thread to the controller holds')
+      this.#text[from] = n
+      for (let k = 0; k < n; k++) this.#text[from + 1 + k] = v.charCodeAt(k)
+      this.#textUnits = from + 1 + n
+      this.#kinds[at] = TEXT
+      this.#values[at] = from
     } else this.#kinds[at] = v ? TRUE : FALSE
   }
 
@@ -162,7 +202,7 @@ export class TagWriter {
   }
 
   /** The whole table: a tag it had before and does not have now reads as absent. */
-  write(tags: Readonly<Record<string, number | boolean>>): void {
+  write(tags: Readonly<Record<string, number | boolean | string>>): void {
     this.begin()
     for (const name in tags) this.put(name, tags[name]!)
     this.end()
@@ -174,6 +214,7 @@ export class TagReader {
   readonly #values: Float64Array
   readonly #kinds: Uint8Array
   readonly #names: Uint8Array
+  readonly #text: Uint16Array
   readonly #known: string[] = []
   #nameBytes = 0
 
@@ -186,6 +227,7 @@ export class TagReader {
     this.#values = new Float64Array(buffers.values)
     this.#kinds = new Uint8Array(buffers.kinds)
     this.#names = new Uint8Array(buffers.names)
+    this.#text = new Uint16Array(buffers.text)
   }
 
   /** the names sent so far, read once each */
@@ -202,16 +244,18 @@ export class TagReader {
   }
 
   // one table kept and brought up to date (update()), with what each slot last held
-  readonly #kept: Record<string, number | boolean> = {}
+  readonly #kept: Record<string, number | boolean | string> = {}
   #lastKinds = new Uint8Array(0)
   #lastValues = new Float64Array(0)
+  // each text slot's text as last read
+  readonly #lastText = new Map<number, string>()
 
   /**
    * The table as ONE object, changed in place where a slot changed since the last call. For a reader that holds no
    * table from one call to the next: building 8,000 entries again on every step cost more than reading the few that
    * moved. Do not hand it to anything that takes a new object to mean a change.
    */
-  update(): Record<string, number | boolean> {
+  update(): Record<string, number | boolean | string> {
     const count = this.#readNames()
     if (this.#lastKinds.length < count) {
       const kinds = new Uint8Array(Math.max(count, this.#lastKinds.length * 2))
@@ -230,6 +274,12 @@ export class TagReader {
         if (lastKinds[i] === NUMBER && Object.is(v, lastValues[i])) continue
         lastValues[i] = v
         out[this.#known[i]!] = v
+      } else if (k === TEXT) {
+        const last = lastKinds[i] === TEXT ? this.#lastText.get(i) : undefined
+        const t = textAt(this.#text, values[i]!, last)
+        if (t === last) continue
+        this.#lastText.set(i, t)
+        out[this.#known[i]!] = t
       } else {
         if (lastKinds[i] === k) continue
         if (k === ABSENT) delete out[this.#known[i]!]
@@ -240,13 +290,14 @@ export class TagReader {
     return out
   }
 
-  read(): Record<string, number | boolean> {
+  read(): Record<string, number | boolean | string> {
     const count = this.#readNames()
-    const out: Record<string, number | boolean> = {}
+    const out: Record<string, number | boolean | string> = {}
     const kinds = this.#kinds
     for (let i = 0; i < count; i++) {
       const k = kinds[i]!
       if (k === NUMBER) out[this.#known[i]!] = this.#values[i]!
+      else if (k === TEXT) out[this.#known[i]!] = textAt(this.#text, this.#values[i]!, undefined)
       else if (k !== ABSENT) out[this.#known[i]!] = k === TRUE
     }
     return out

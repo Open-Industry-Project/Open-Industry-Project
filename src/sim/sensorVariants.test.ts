@@ -29,7 +29,7 @@ const sensorPkg = (id: string, behaviorBody: string) =>
     behaviorBody,
   )
 
-const runWithBox = (pkg: ReturnType<typeof buildPackage>, color: [number, number, number], boxZ: number): Record<string, number | boolean> | undefined => {
+const runWithBox = (pkg: ReturnType<typeof buildPackage>, color: [number, number, number], boxZ: number): Record<string, number | boolean | string> | undefined => {
   clearPackages() // SimWorld registers the scene's embedded packages itself
   const res = validateScene({
     version: SCENE_VERSION,

@@ -23,8 +23,10 @@ export interface PlcVariableGroup {
   variables: PlcVariable[]
 }
 
-/** Whether a variable can be wired to a tag field of `stType`: a bit to a BOOL field, a number to a numeric one. Unknown on either side fits. */
-export function variableFits(v: Pick<PlcVariable, 'kind'>, stType: 'BOOL' | 'INT' | 'DINT' | 'REAL' | null): boolean {
+/** Whether a variable can be wired to a tag field of `stType`: a bit to a BOOL field, a number to a numeric one. Unknown
+ *  on either side fits. None fits a text field: a link to an external controller carries a bit or a number a tag. */
+export function variableFits(v: Pick<PlcVariable, 'kind'>, stType: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null): boolean {
+  if (stType === 'STRING') return false
   return stType === null || v.kind === null || (stType === 'BOOL') === (v.kind === 'bool')
 }
 

@@ -22,11 +22,11 @@ import type { CompiledProgram, WatchPlan } from '../plc/types'
 /** The slice of SimWorld the host needs - narrow so tests can drive it with a stub. */
 export interface PlcWorldPort {
   /** part→PLC: the tags behaviors wrote on the last step, flattened across parts (last wins) */
-  behaviorTagWrites(): Record<string, number | boolean>
+  behaviorTagWrites(): Record<string, number | boolean | string>
   /** the same writes one at a time and in the same order, where the world can give them without building the table */
-  eachBehaviorTagWrite?(put: (name: string, value: number | boolean) => void): void
+  eachBehaviorTagWrite?(put: (name: string, value: number | boolean | string) => void): void
   /** PLC→part: hold the scan's output tags for behaviors to read on their next step */
-  setBehaviorInputTags(tags: Record<string, number | boolean>): void
+  setBehaviorInputTags(tags: Record<string, number | boolean | string>): void
   /** physics steps taken so far: 0 means no part has published a tag yet (see {@link PlcHost.interleave}) */
   readonly stepCount: number
 }
@@ -74,24 +74,6 @@ interface ScanTally {
 }
 const emptyTally = (): ScanTally => ({ scans: 0, totalMs: 0, lastMs: 0, maxMs: 0 })
 
-/**
- * Drop STRING-valued tags on the way to the world. Scene behaviours are driven by numbers
- * and booleans - a conveyor speed, a solenoid - and nothing in `core`/`sim` consumes text,
- * so a program's STRING variables are watch-table/display values only. Filtering here (at
- * the one boundary) keeps the simulation side numeric instead of threading `string` through
- * every behaviour that reads a tag.
- */
-function driveable(tags: Readonly<Record<string, TagValue>>): Record<string, number | boolean> {
-  // nearly always nothing to drop: then the image itself goes on (a scan's output image is built fresh and never
-  // written after, and the world holds what it is handed by reference, read-only), instead of a copy per scan
-  let strings = false
-  for (const k in tags) if (typeof tags[k] === 'string') { strings = true; break }
-  if (!strings) return tags as Record<string, number | boolean>
-  const out: Record<string, number | boolean> = {}
-  for (const [k, v] of Object.entries(tags)) if (typeof v !== 'string') out[k] = v
-  return out
-}
-
 /** Most scans one physics step may drain. The UI floors the scan time at 1 ms (MIN_SCAN_MS),
  *  which needs ceil(16.7/1) = 17 per 60 Hz step - 64 leaves generous slack, while still
  *  bounding a pathological direct caller. Sim time can't backlog (each step adds exactly one
@@ -138,9 +120,9 @@ export class PlcHost {
   #engine!: TaskScheduler
   // one tally per task, or one for a program with no tasks; indexed as the scheduler numbers them
   #tallies: ScanTally[] = []
-  /** the output image last handed on, and what the world was given of it ({@link driveable}) */
+  /** the output image last handed on, and what the world was given of it */
   #drivenFrom: Readonly<Record<string, TagValue>> | null = null
-  #driven: Record<string, number | boolean> = {}
+  #driven: Record<string, number | boolean | string> = {}
 
   /** Compile + attach a program. Throws StError on a compile error (the main thread validated
    *  the same source before shipping it, so a throw here is only a defensive backstop). */
@@ -293,7 +275,7 @@ export class PlcHost {
     const image = this.#ctl.processImage.outputs
     if (image !== this.#drivenFrom) {
       this.#drivenFrom = image
-      this.#driven = driveable(image)
+      this.#driven = image
     }
     world.setBehaviorInputTags(this.#driven)
     p.imageMs += performance.now() - t2

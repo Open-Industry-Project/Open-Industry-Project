@@ -555,7 +555,7 @@ export interface BoxFrame {
   displays?: Record<string, Record<string, number | boolean | string>>
   /** PLC tags a custom part wrote this step (partId → {tagName: value}); the controller feeds them to the ST
    *  program as inputs (the part→PLC half of the device-IO bus). Absent when no behavior wrote a tag. */
-  tags?: Record<string, Record<string, number | boolean>>
+  tags?: Record<string, Record<string, number | boolean | string>>
   /** live root pose of any mobile part that drove its base this step (ctx.drive), partId → {pos, yaw}; the view
    *  moves the part visual's root so an AGV navigates. The saved scene pose is unchanged. Absent when none moved. */
   basePoses?: Record<string, { pos: [number, number, number]; yaw: number }>

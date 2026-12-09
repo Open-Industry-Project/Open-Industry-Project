@@ -111,7 +111,7 @@ export function DeviceTagsDialog({
   }
   /** Force / Release for one field, while the program runs and has the variable it names; an empty cell otherwise */
   const forceCell = (fieldKey: string, tag: string): ReactElement => {
-    // a device whose comms switch is off reads none of its tags; keyOf is null for a STRING, which cannot be forced
+    // a device whose comms switch is off reads none of its tags
     const key = tag && device.enabled ? forcing!.keyOf(tag) : null
     if (key === null) return <span />
     const held = key in forces

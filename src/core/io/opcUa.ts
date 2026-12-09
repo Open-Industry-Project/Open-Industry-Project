@@ -37,7 +37,7 @@ export interface OpcUaPoint {
   /** toPlc: a part publishes it and the simulator writes the node; fromPlc: parts read it and the simulator reads it */
   dir: 'toPlc' | 'fromPlc'
   /** what the parts carry, when they agree */
-  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | null
+  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
 }
 
 /** A variable the server's tree holds, as the shell's browse reports it. */
@@ -84,7 +84,7 @@ export interface SceneTagWiring {
   writers: readonly string[]
   /** parts that read it */
   readers: readonly string[]
-  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | null
+  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
 }
 
 /**
@@ -444,6 +444,10 @@ export function bindOpcUaPoints(
     const info = describe(m.variable.nodeId)
     if (!info) {
       problems.push(`${p.tag}: the PLC did not describe ${m.variable.path.join('.')}`)
+      continue
+    }
+    if (p.type === 'STRING') {
+      problems.push(`${p.tag}: the parts carry text, and this link carries a bit or a number a tag. A text tag reaches only a program that runs in the app`)
       continue
     }
     const builtin = info.builtin ? (BUILTIN[info.builtin] ? info.builtin : null) : builtinOf(info.dataType)

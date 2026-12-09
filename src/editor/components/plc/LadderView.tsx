@@ -204,7 +204,7 @@ interface LadderViewProps {
    *  not (EditorController.writePlcValue) */
   writeLive?: (key: string, text: string) => string | null
   /** the running program's forced variables, by watch key: each operand on one is marked */
-  getForces?: () => Readonly<Record<string, number | boolean>>
+  getForces?: () => Readonly<Record<string, number | boolean | string>>
   /** told when a force is set or released; returns an unsubscribe */
   onForcesChange?: (cb: () => void) => () => void
   /** Add to Watch: put a variable on the Watch dock's list (absent = no such item) */
@@ -743,7 +743,7 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
   }
   /** The badge beside a forced operand. Drawn over the cell's edge (ladder.css), so a force set or released moves
    *  nothing on the sheet. */
-  const forcedBadge = (value: number | boolean | undefined): ReactElement => {
+  const forcedBadge = (value: number | boolean | string | undefined): ReactElement => {
     // (TRUE / FALSE: the IEC literal, as the program spells it)
     const held = t(M.forcedTitle, { value: typeof value === 'boolean' ? (value ? 'TRUE' : 'FALSE') : fmt(value) }) // i18n-ok
     return <span className="ld-forced-badge" data-testid="ld-forced-badge" title={held} aria-label={held}>{t(M.forcedMark)}</span>

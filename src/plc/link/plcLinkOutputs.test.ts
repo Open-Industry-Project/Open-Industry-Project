@@ -80,4 +80,29 @@ describe('the output table of a scan', () => {
     expect(b).not.toBe(a)
     expect(b).toEqual(a)
   })
+
+  it('with a text among the outputs, is still the same table while nothing changes, and a new one when the text does', () => {
+    const link = new LocalPlcLink(`
+PROGRAM Main
+VAR_INPUT
+  Go : BOOL;
+  Code : STRING[16];
+END_VAR
+VAR_OUTPUT
+  Run : BOOL;
+  Label : STRING[16];
+END_VAR
+Run := Go;
+Label := Code;
+END_PROGRAM
+`)
+    const a = link.step({ Go: true, Code: 'A-100' }, DT)
+    expect(a).toEqual({ Run: true, Label: 'A-100' })
+    expect(link.step({ Go: true, Code: 'A-100' }, DT)).toBe(a)
+    const b = link.step({ Go: true, Code: 'A-101' }, DT)
+    expect(b).not.toBe(a)
+    expect(b).toEqual({ Run: true, Label: 'A-101' })
+    const c = link.step({ Go: false, Code: 'A-101' }, DT)
+    expect(c).toEqual({ Run: false, Label: 'A-101' })
+  })
 })

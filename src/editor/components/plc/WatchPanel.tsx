@@ -16,7 +16,7 @@ import { ContextMenu, type MenuItem } from '../inspector/menu'
 import { canEditDisplay, displayedValues, displayListFull, setDisplayed } from '../../program/displayValues'
 import { MAX_DISPLAY_VALUES } from '../../../core/scene/sceneDisplay'
 import { defineMessages, t } from '../../../core/i18n'
-import { isWideDigits, watchGiven, watchKeysOf } from '../../../core/watchTable'
+import { watchGiven, watchKeysOf } from '../../../core/watchTable'
 
 const M = defineMessages('plcWatch', {
   givenAgain: '{name} is given by the program at each call of its block, which replaced the value. Force it to hold one',
@@ -170,9 +170,7 @@ function ValueCell({ name, rowKey, value, type, live, flash, forced, controller,
   ) : null
   if (value === undefined) return <td className={cls} data-testid="plc-watch-value" />
   const text = formatPlcValue(value, type, 80)
-  // (a 64-bit integer past 2^53 arrives as its digits, and is still a number to write: plc/types.ts TagValue)
-  const wide = isWideDigits(value) && (type === 'LINT' || type === 'ULINT' || type === 'LWORD')
-  const writable = live && rowKey !== null && controller !== null && (typeof value !== 'string' || wide)
+  const writable = live && rowKey !== null && controller !== null
   if (!writable) return <td className={cls} data-testid="plc-watch-value">{text}</td>
   if (typeof value === 'boolean')
     return (
@@ -383,7 +381,7 @@ export function WatchPanel({ store, state, controller }: WatchPanelProps): React
   const isReadOnly = (key: string | null): boolean => key !== null && !(key in forces) && !!controller?.plcWatch && watchGiven(controller.plcWatch, key) === 'edge'
   // Force holds the value the row shows; Release gives it back to the program. Only for a value a write can change.
   const forceButton = (name: string, key: string | null, value: TagValue | undefined): ReactElement | null => {
-    if (!writable || key === null || !controller || value === undefined || typeof value === 'string') return null
+    if (!writable || key === null || !controller || value === undefined) return null
     const held = key in forces
     return (
       <button

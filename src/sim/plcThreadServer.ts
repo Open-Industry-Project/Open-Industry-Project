@@ -30,9 +30,9 @@ export class PlcThreadServer {
   readonly #in: TagReader
   readonly #out: TagWriter
   readonly #port: PlcWorldPort
-  #inputs: Record<string, number | boolean> = {}
+  #inputs: Record<string, number | boolean | string> = {}
   /** the table the scans last handed the world, and whether this ask's scans handed it a new one */
-  #driven: Record<string, number | boolean> | null = null
+  #driven: Record<string, number | boolean | string> | null = null
   #changed = false
 
   /** `watch`: the program's own memory, and the shared buffer a copy of it is left in when asked for. The memory

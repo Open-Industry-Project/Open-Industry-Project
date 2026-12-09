@@ -70,7 +70,7 @@ export interface WiredTag {
   writers: string[]
   readers: string[]
   /** the declared ST type, when every declaration agrees; null when undeclared or in conflict */
-  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | null
+  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
   /** the program declares it as a VAR_OUTPUT (the program drives it) */
   programWrites: boolean
   /** the program declares it as a VAR_INPUT (the program reads it) */
@@ -91,7 +91,7 @@ interface Decl {
   /** the param's label as its Inspector row shows it (core labelHead), which is what the problem text names */
   paramLabel: string
   dir: 'in' | 'out'
-  stType?: 'BOOL' | 'INT' | 'DINT' | 'REAL'
+  stType?: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING'
   /** the label of the param this tag replaces while bound (`setpointFor`): undriven, the part uses 0 in its place */
   replaces?: string
   /** the part reads the tag only while a program drives it (`onlyWhenDriven`): undriven, it runs on its own setting */
@@ -107,8 +107,9 @@ function paramsOf(p: WiringPart): Record<string, unknown> {
   return typeof p.params === 'object' && p.params !== null ? (p.params as Record<string, unknown>) : {}
 }
 
-/** The address sizes a part's declared ST type can travel in. */
-const SIZES_FOR: Record<'BOOL' | 'INT' | 'DINT' | 'REAL', readonly IoSize[]> = { BOOL: ['X'], INT: ['B', 'W', 'D'], DINT: ['D'], REAL: ['D'] }
+/** The address sizes a part's declared ST type can travel in. Text travels in none: it is wired to a STRING variable
+ *  by name. */
+const SIZES_FOR: Record<'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING', readonly IoSize[]> = { BOOL: ['X'], INT: ['B', 'W', 'D'], DINT: ['D'], REAL: ['D'], STRING: [] }
 
 /**
  * What is wrong with a part's tag when it is a direct address, or null when it can carry the value.
@@ -121,6 +122,7 @@ export function addressProblem(raw: string, dir: 'in' | 'out', stType: Decl['stT
   if (a.size === 'L') return `${a.text} is a 64-bit address, and 64-bit values are not supported`
   if (dir === 'out' && a.area !== 'I') return `this part publishes the value, so it is the PLC's input: an %I address (${a.text.replace(/^%Q/, '%I')}), not ${a.text}`
   if (dir === 'in' && a.area !== 'Q') return `this part is driven by the value, so it is the PLC's output: a %Q address (${a.text.replace(/^%I/, '%Q')}), not ${a.text}`
+  if (stType === 'STRING') return `the value is text, which has no direct address: wire it to a STRING variable by its name, not to ${a.text}`
   if (stType && !SIZES_FOR[stType].includes(a.size)) {
     return `the value is ${stType}, which does not travel in the ${sizeWord(a.size)} address ${a.text} (${stType === 'BOOL' ? 'a bit, like %IX0.0' : stType === 'REAL' || stType === 'DINT' ? 'a double word, like %ID0' : 'a byte, word or double word, like %IW0'})`
   }
@@ -222,7 +224,7 @@ export function checkWiring(parts: readonly WiringPart[], link?: Pick<PlcLink, '
     const programReads = ours && programReadSet.has(tag)
 
     // types: agreement across every declaration of this tag
-    const declaredTypes = [...new Set(decls.map((d) => d.stType).filter((t): t is 'BOOL' | 'INT' | 'DINT' | 'REAL' => t !== undefined))]
+    const declaredTypes = [...new Set(decls.map((d) => d.stType).filter((t): t is 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' => t !== undefined))]
     const type = declaredTypes.length === 1 ? (declaredTypes[0] ?? null) : null
     if (declaredTypes.length > 1) {
       problems.push({
@@ -248,17 +250,17 @@ export function checkWiring(parts: readonly WiringPart[], link?: Pick<PlcLink, '
     }
 
     // a part's declared type vs what the program declared. `watch` is a snapshot of the program's scalars,
-    // so it separates BOOL from numeric but not INT from REAL - only the mismatch it can prove is reported.
+    // so it separates BOOL, numeric and text but not INT from REAL - only the mismatch it can prove is reported.
     const seen = ours ? programKind?.(tag) : undefined
-    if (type !== null && seen !== undefined && seen !== 'string') {
-      const programIsBool = seen === 'boolean'
-      const partIsBool = type === 'BOOL'
-      if (programIsBool !== partIsBool) {
+    if (type !== null && seen !== undefined) {
+      const programIs = seen === 'boolean' ? 'BOOL' : seen === 'string' ? 'STRING' : 'numeric'
+      const partIs = type === 'BOOL' || type === 'STRING' ? type : 'numeric'
+      if (programIs !== partIs) {
         problems.push({
           severity: 'error',
           kind: 'program-type',
           tag,
-          message: `parts declare it ${type}, the program declares it ${programIsBool ? 'BOOL' : 'numeric'}`,
+          message: `parts declare it ${type}, the program declares it ${programIs}`,
           parts: [...new Set(decls.map((d) => d.partId))],
         })
       }

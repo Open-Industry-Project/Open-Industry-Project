@@ -156,7 +156,7 @@ export abstract class PolledLink implements ExternalPlcLink {
 export interface NamedPoint {
   tag: string
   dir: 'toPlc' | 'fromPlc'
-  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | null
+  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
 }
 
 /**

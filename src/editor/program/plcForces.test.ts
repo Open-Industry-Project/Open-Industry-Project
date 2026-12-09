@@ -17,7 +17,7 @@ const device = (id: string, tag: string, enabled = true): DeviceTags => ({
 })
 
 describe('plcForces', () => {
-  it("maps a part's tag to the variable a force holds, as the link binds it; an address, a STRING or an empty field forces nothing", () => {
+  it("maps a part's tag to the variable a force holds, as the link binds it; an address or an empty field forces nothing", () => {
     const watch = { 'Line.Run': true, Speed: 1, 'Motor.Go': false, Status: 5, Note: 'hi' }
     // a bare name binds only through the link's own alias (one program instance), never by a suffix guess
     expect(forceKeyOf('Run', watch, new Map([['Run', 'Line.Run']]))).toBe('Line.Run')
@@ -26,7 +26,7 @@ describe('plcForces', () => {
     expect(forceKeyOf('Go', watch)).toBeNull() // a struct field that happens to end in the name is not what the part reads
     expect(forceKeyOf('speed', watch)).toBe('Speed')
     expect(forceKeyOf('Status.2', watch)).toBe('Status.2')
-    expect(forceKeyOf('Note', watch)).toBeNull()
+    expect(forceKeyOf('note', watch)).toBe('Note') // a text is held as a number is
     expect(forceKeyOf('%QX0.0', watch)).toBeNull()
     expect(forceKeyOf('', watch)).toBeNull()
     expect(forceKeyOf('Run', null)).toBeNull()

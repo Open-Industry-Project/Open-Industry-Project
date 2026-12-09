@@ -7,17 +7,17 @@ import { announceDroppedForces, forcePlcValue, keptForces, ProgramState, release
 // a reloaded program keeps. The hold itself is LocalPlcLink's (plc.test.ts); the path to the worker is e2e/verify-plc-force.mjs.
 
 /** A stand-in for the sim client: the force table it holds, and the one-time writes it was asked for. */
-function deps(watch: Record<string, number | boolean>): PlcWriteDeps & { writes: string[]; told: number[] } {
+function deps(watch: Record<string, number | boolean | string>): PlcWriteDeps & { writes: string[]; told: number[] } {
   const p = new ProgramState()
   const told = [0]
   p.forceWatchers.add(() => told[0]!++)
   const sim = {
-    forces: {} as Readonly<Record<string, number | boolean>>,
+    forces: {} as Readonly<Record<string, number | boolean | string>>,
     plcState: null,
-    setForces(f: Readonly<Record<string, number | boolean>>) {
+    setForces(f: Readonly<Record<string, number | boolean | string>>) {
       this.forces = { ...f }
     },
-    forceTag(name: string, value: number | boolean) {
+    forceTag(name: string, value: number | boolean | string) {
       writes.push(`${name}=${String(value)}`)
     },
   }
@@ -46,6 +46,22 @@ describe('forcing, controller side', () => {
     expect(writePlcValue(d, 'Status.0', '0')).toBeNull()
     expect(d.ec.sim.forces).toEqual({ Status: 0b0110 })
     expect(d.writes).toEqual([])
+  })
+
+  it('a text is written and held as typed, and a number typed into one is its digits', () => {
+    const d = deps({ Label: 'A-100', Count: 3 })
+    expect(writePlcValue(d, 'Label', ' B 200 ')).toBeNull()
+    expect(writePlcValue(d, 'Label', '42')).toBeNull()
+    expect(d.writes).toEqual(['Label= B 200 ', 'Label=42'])
+    expect(forcePlcValue(d, 'Label')).toBeNull()
+    expect(d.ec.sim.forces).toEqual({ Label: 'A-100' })
+    expect(forcePlcValue(d, 'Label', 'held')).toBeNull()
+    expect(d.ec.sim.forces).toEqual({ Label: 'held' })
+    // a number still refuses what is not one
+    expect(writePlcValue(d, 'Count', 'many')).toBe("'many' is not a number")
+    // a reloaded program keeps a held text only where the variable is still a text
+    expect(keptForces({ Label: 'held' }, { Label: '' })).toEqual({ Label: 'held' })
+    expect(keptForces({ Label: 'held' }, { Label: 0 })).toEqual({})
   })
 
   it('release takes one force, or every one', () => {

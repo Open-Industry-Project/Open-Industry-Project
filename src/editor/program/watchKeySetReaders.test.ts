@@ -35,7 +35,7 @@ describe('readers of the value table list its keys once per key set', () => {
       const table = counted({ ...VALUES, 'Line.Count': send }, set, count)
       expect(forceKeyOf('line.run', table)).toBe('Line.Run')
       expect(forceKeyOf('Status.3', table)).toBe('Status.3')
-      expect(forceKeyOf('Name', table)).toBeNull() // a STRING cannot be forced
+      expect(forceKeyOf('name', table)).toBe('Name')
       expect(forceKeyOf('Nope', table)).toBeNull()
     }
     expect(count.listed).toBe(1)

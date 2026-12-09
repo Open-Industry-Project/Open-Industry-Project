@@ -18,18 +18,18 @@ const STEP = 1 / DEFAULT_SIM_HZ
 
 /** a stub SimWorld: behaviors "wrote" whatever the test staged; records every %Q push */
 class StubPort implements PlcWorldPort {
-  writes: Record<string, number | boolean> = {}
-  pushes: Record<string, number | boolean>[] = []
+  writes: Record<string, number | boolean | string> = {}
+  pushes: Record<string, number | boolean | string>[] = []
   // a world whose parts have stepped, so every interleave scans (the hold before the first step has its own test)
   stepCount = 1
-  behaviorTagWrites(): Record<string, number | boolean> {
+  behaviorTagWrites(): Record<string, number | boolean | string> {
     return { ...this.writes }
   }
-  setBehaviorInputTags(tags: Record<string, number | boolean>): void {
+  setBehaviorInputTags(tags: Record<string, number | boolean | string>): void {
     this.pushes.push(tags)
   }
   /** the values behaviors would read right now (last push, held) */
-  get held(): Record<string, number | boolean> | undefined {
+  get held(): Record<string, number | boolean | string> | undefined {
     return this.pushes[this.pushes.length - 1]
   }
 }
@@ -310,7 +310,7 @@ describe('PlcHost: a program bound by wiring', () => {
   const PLAIN = 'VAR Eye : BOOL; Run : BOOL; END_VAR\nRun := NOT Eye;\n'
 
   it('writes a wired input into a plain VAR and returns the wired output; unbound, the VAR stays internal', () => {
-    const run = (host: PlcHost): number | boolean | undefined => {
+    const run = (host: PlcHost): number | boolean | string | undefined => {
       const port = new StubPort()
       port.writes = { Eye: true }
       host.interleave(port, STEP)
@@ -348,30 +348,30 @@ Run := Go;
 IF Go THEN Label := 'running'; Count := Count + 1; ELSE Label := 'stopped'; END_IF;
 `
 
-  it('is the same table while no output changes, and a new one when one does, never with a STRING in it', () => {
+  it('is the same table while no output changes, and a new one when one does, its text with it', () => {
     const host = new PlcHost(TEXT, 0.005)
     const port = new StubPort()
     for (let i = 0; i < 4; i++) host.interleave(port, STEP)
     const idle = port.held!
-    expect(idle).toEqual({ Run: false, Count: 0 })
+    expect(idle).toEqual({ Run: false, Label: 'stopped', Count: 0 })
     expect(port.pushes[port.pushes.length - 2]).toBe(idle)
     port.writes = { Go: true }
     host.interleave(port, STEP)
     const running = port.held!
     expect(running).not.toBe(idle)
     expect(running['Run']).toBe(true)
-    expect('Label' in running).toBe(false)
-    expect(idle).toEqual({ Run: false, Count: 0 }) // the table handed before was not written over
+    expect(running['Label']).toBe('running')
+    expect(idle).toEqual({ Run: false, Label: 'stopped', Count: 0 }) // the table handed before was not written over
     port.writes = { Go: false }
     host.interleave(port, STEP)
     const count = port.held!['Count']
     host.interleave(port, STEP)
     host.interleave(port, STEP)
-    expect(port.held).toEqual({ Run: false, Count: count })
+    expect(port.held).toEqual({ Run: false, Label: 'stopped', Count: count })
     expect(port.pushes[port.pushes.length - 2]).toBe(port.held)
   })
 
-  it('hands the image itself on when it holds no STRING', () => {
+  it('hands the image itself on', () => {
     const host = new PlcHost(ECHO, 0.005)
     const port = new StubPort()
     host.interleave(port, STEP)

@@ -302,13 +302,15 @@ try {
         // An input stands until a later one for the same tag, as in test-project, so it is held and not written once:
         // a part wired to the tag (a push button at rest) would write over a single write on its next step.
         // a tag is held by its watch key: a program instance's variable answers to its bare name through the aliases
+        // a text input is { text } in the spec (docs/project-tests.md)
+        const shown = typeof input.value === 'object' && input.value !== null ? String(input.value.text) : String(input.value)
         const refused = await page.evaluate(([tag, value]) => {
           const c = window.__oip.controller
           const key = c.plcAliases.get(tag) ?? tag
-          // a value a force cannot hold (text) is still written once
-          return c.forcePlcValue(key, String(value)) && c.writePlcValue(key, String(value))
-        }, [input.tag, input.value])
-        if (refused) notes.push(`input ${input.tag}=${input.value} at ${input.at}s was not written: ${refused}`)
+          // a value a force refuses is still written once
+          return c.forcePlcValue(key, value) && c.writePlcValue(key, value)
+        }, [input.tag, shown])
+        if (refused) notes.push(`input ${input.tag}=${shown} at ${input.at}s was not written: ${refused}`)
       }
       const reached = await stepTo(t)
       if (reached === null) throw new Error(`the run ended before t=${t}s`)

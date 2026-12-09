@@ -773,7 +773,7 @@ export class EditorController {
   }
 
   /** The running program's forced variables and the values they are held at, by watch key. */
-  get plcForces(): Readonly<Record<string, number | boolean>> {
+  get plcForces(): Readonly<Record<string, number | boolean | string>> {
     return this.sim.forces
   }
 

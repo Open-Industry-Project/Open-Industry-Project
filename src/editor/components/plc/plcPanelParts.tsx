@@ -95,7 +95,7 @@ export interface PlcPanelCtx {
   monitored: Readonly<Record<string, string>>
   pickInstance: (type: string, instance: string) => void
   /** the running program's forced variables, by watch key (EditorController.plcForces) */
-  forces: () => Readonly<Record<string, number | boolean>>
+  forces: () => Readonly<Record<string, number | boolean | string>>
   /** the attached program's bare-name aliases (EditorController.plcAliases) */
   aliases: () => ReadonlyMap<string, string>
   /** hold a variable of the running program at its value (EditorController.forcePlcValue): null when held, else why not */

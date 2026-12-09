@@ -66,9 +66,9 @@ export type MainToWorker =
   // hooks and a remote PLC's per-frame process-image exchange.
   | { type: 'setTags'; tags: Record<string, number | boolean> }
   // one variable of the running program written between scans: the ladder's toggle bit (Ctrl+T)
-  | { type: 'forceTag'; name: string; value: number | boolean }
+  | { type: 'forceTag'; name: string; value: number | boolean | string }
   // the running program's held forces, the whole table each time ({} releases them all; PlcHost.setForces)
-  | { type: 'setForces'; forces: Record<string, number | boolean> }
+  | { type: 'setForces'; forces: Record<string, number | boolean | string> }
   // start the running program's scan-time averages and maxima over (the Watch dock's Reset; PlcHost.resetScanTimes)
   | { type: 'resetScanTimes' }
   // Output-ownership half of the bus: the global tag keys the attached controller drives (its declared program
@@ -190,7 +190,7 @@ export type WorkerToMain =
       lamps?: Record<string, Record<string, boolean>>
       values?: Record<string, Record<string, number | boolean>>
       displays?: Record<string, Record<string, number | boolean | string>>
-      tags?: Record<string, Record<string, number | boolean>>
+      tags?: Record<string, Record<string, number | boolean | string>>
       basePoses?: Record<string, { pos: [number, number, number]; yaw: number }>
       conveyorSpeeds?: Record<string, number>
       beamHits?: Record<string, Record<string, FrameBeamHit>>

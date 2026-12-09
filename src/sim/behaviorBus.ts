@@ -14,13 +14,13 @@ export class BehaviorBus {
   // each scan (setInputTags), and the links to PLCs outside the app, from the main thread (setLinkTags). A run can
   // have both, the program for the default controller's tags and a named controller's link for `Cell2::...` ones
   // (core/io/controllerTag.ts), so each keeps its own layer and neither replaces the other's.
-  private programTags: Record<string, number | boolean> = {}
-  private linkTags: Record<string, number | boolean> = {}
-  private inputTags: Record<string, number | boolean> = {}
+  private programTags: Record<string, number | boolean | string> = {}
+  private linkTags: Record<string, number | boolean | string> = {}
+  private inputTags: Record<string, number | boolean | string> = {}
   // Output ownership (ctx.tagDriven): tag keys the attached controller drives (its program outputs), pushed
   // once on attach / cleared on detach. Values are just `true`: behaviors read it with the same lookup as
   // the value table.
-  private drivenTags: Record<string, number | boolean> = {}
+  private drivenTags: Record<string, number | boolean | string> = {}
   // C-interaction: part ids "used" since the last tick; tickBehaviors delivers ctx.used()=true once, then clears.
   private readonly pendingUse = new Set<string>()
   /** parts asked for something from outside their inputs this tick (a magazine's Test): a waiting one is called */
@@ -51,14 +51,14 @@ export class BehaviorBus {
    *  Value-diffed: a push that changes nothing keeps the current table object. That matters because
    *  behaviors hold tag tables by reference (embeddedBehavior ref-swaps cur/prev, so replacing the object
    *  is the change signal). */
-  setInputTags(tags: Record<string, number | boolean>): void {
+  setInputTags(tags: Record<string, number | boolean | string>): void {
     if (flatRecEq(this.programTags, tags)) return
     this.programTags = tags
     this.joinInputs()
   }
 
   /** PLC→part from the links to PLCs outside the app: every tag they drive, as last written. Value-diffed the same way. */
-  setLinkTags(tags: Record<string, number | boolean>): void {
+  setLinkTags(tags: Record<string, number | boolean | string>): void {
     if (flatRecEq(this.linkTags, tags)) return
     this.linkTags = tags
     this.joinInputs()
@@ -72,19 +72,19 @@ export class BehaviorBus {
   }
 
   /** the tag table the current tick hands every behavior */
-  get tags(): Record<string, number | boolean> {
+  get tags(): Record<string, number | boolean | string> {
     return this.inputTags
   }
 
   /** Output ownership: hold the global tag keys the attached controller drives (ctx.tagDriven). */
   setDrivenTags(tags: string[]): void {
-    const rec: Record<string, number | boolean> = {}
+    const rec: Record<string, number | boolean | string> = {}
     for (const t of tags) rec[t] = true
     this.drivenTags = rec
   }
 
   /** the driven-key table the current tick hands every behavior */
-  get driven(): Record<string, number | boolean> {
+  get driven(): Record<string, number | boolean | string> {
     return this.drivenTags
   }
 
@@ -99,22 +99,22 @@ export class BehaviorBus {
   }
 
   /** part→PLC: hold the tags a part wrote on its call. Refused outside the parts phase. */
-  setPartTags(b: BehaviorRecord, tags: Record<string, number | boolean>): void {
+  setPartTags(b: BehaviorRecord, tags: Record<string, number | boolean | string>): void {
     if (!this.partsRunning) throw new Error("a part's tags are written in the parts phase of a step only (src/plc/DEVICE-IO.md, the program scans on a worker of its own)")
-    ;(b as { tags?: Record<string, number | boolean> }).tags = tags
+    ;(b as { tags?: Record<string, number | boolean | string> }).tags = tags
   }
 
   /** part→PLC: the tags behaviors wrote on the last step, flattened across parts in attach order, last wins,
    *  partId-gated (SimWorld.behaviorTagWrites) */
-  tagWrites(): Record<string, number | boolean> {
-    const flat: Record<string, number | boolean> = {}
+  tagWrites(): Record<string, number | boolean | string> {
+    const flat: Record<string, number | boolean | string> = {}
     for (const b of this.behaviors) if (b.partId && b.tags) Object.assign(flat, b.tags)
     return flat
   }
 
   /** {@link tagWrites}, one write at a time and in the same order, with no table built: a later write of a tag is
    *  the one that counts, as there. For a reader that keeps them elsewhere (sim/plcThread.ts). */
-  eachTagWrite(put: (name: string, value: number | boolean) => void): void {
+  eachTagWrite(put: (name: string, value: number | boolean | string) => void): void {
     for (const b of this.behaviors) {
       if (!b.partId || !b.tags) continue
       const tags = b.tags

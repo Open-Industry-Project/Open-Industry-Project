@@ -22,7 +22,7 @@ export class SimFlowFacts {
   // The tables handed to the tracker, kept from step to step: a part's entry is written when its beam readings or
   // its tags are a new object, which is when one of them changed (world.ts replaces both and writes neither in place).
   private readonly beamHits = new Map<string, Readonly<Record<string, FlowBeamReading>>>()
-  private readonly partTags = new Map<string, Readonly<Record<string, number | boolean>>>()
+  private readonly partTags = new Map<string, Readonly<Record<string, number | boolean | string>>>()
   /** what each behavior had on the last step, by its place in the bus's list */
   private seenParts: unknown[] = []
   private seenBeams: unknown[] = []

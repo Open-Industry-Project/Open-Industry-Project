@@ -164,7 +164,7 @@ export interface ParamSpec {
    * `'INT'`, a spawner's running count `'DINT'` (a 32-bit integer, room for a count that runs for days).
    * Required with {@link dir} on a `'tag'` param. Ignored for non-`'tag'` params.
    */
-  stType?: 'BOOL' | 'INT' | 'DINT' | 'REAL'
+  stType?: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING'
   /**
    * For a `'tag'` param: this tag commands the device - the script follows the auto-vs-hand convention
    * (`ctx.tagDriven(tag) ? readTag(tag) : manualLatch`), so while an attached program declares
@@ -785,6 +785,18 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
   tagDriven(name: string): boolean
   /** write a PLC tag the program reads as an input: a boolean for a BOOL tag, a finite number for INT/REAL */
   writeTag(name: string, value: boolean | number): void
+  /**
+   * Read a text PLC tag: a STRING variable the program writes (a label to print, a recipe name). An absent tag, or
+   * one that holds a bit or a number, reads as ''. Declare the tag param `stType: 'STRING'`.
+   */
+  readText(name: string): string
+  /**
+   * Write a text PLC tag the program reads as a STRING input (a scanner's barcode, a lot number). The program keeps
+   * as many characters as its variable is declared to hold (`STRING[n]`, 80 when it gives no length), and the host
+   * carries at most 1024. A value that is not a string writes nothing. `readTag` and `readNumber` read a text tag as
+   * false and 0: a text is neither.
+   */
+  writeText(name: string, value: string): void
   /** read a numeric PLC tag (INT/REAL) - e.g. a commanded setpoint or selector; absent reads as 0 */
   readNumber(name: string): number
   /** write a numeric PLC tag (INT/REAL), e.g. position or count feedback - the number-only form of {@link writeTag} */

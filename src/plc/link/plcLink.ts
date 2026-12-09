@@ -279,6 +279,16 @@ function cellRuns(ports: readonly TagPort[], pick: (cell: TagCell) => boolean): 
   return [...by].map(([cells, r]) => ({ cells, at: Uint32Array.from(r.at), of: Uint32Array.from(r.of), signed0: cells instanceof Float32Array || cells instanceof Float64Array }))
 }
 
+/** Which of `ports` hold text: no number in memory, and a string when read. One text beside a line's numbers must
+ *  not put every number on the handle path, which measured 118 ns an input and 60 ns an output, a scan. */
+function textPorts(ports: readonly TagPort[]): number[] {
+  const out: number[] = []
+  ports.forEach((p, i) => {
+    if (p.cell === undefined && typeof p.get() === 'string') out.push(i)
+  })
+  return out
+}
+
 /** The inputs as a scan stores them (LocalPlcLink.cycle). */
 class InputCopy {
   /** the caller's number for the inputs last looked up (PlcLink.step `inputsRev`); null when it gave none */
@@ -289,11 +299,14 @@ class InputCopy {
   readonly seen: (TagValue | undefined)[]
   readonly raw: Float64Array
   readonly runs: CellRun[]
-  /** Every input is a number in memory, and a scan stores the numbers: view by view, each view's in the list's order,
-   *  so of two names of one variable the later one is what the scan reads, as it is through the handles. Otherwise
-   *  (a STRING, or one bit of a word, which may be an input beside the word) each is stored through its handle, one by
-   *  one in the list's order. */
+  /** Every input is a number in memory or a text, and a scan stores the numbers: view by view, each view's in the
+   *  list's order, so of two names of one variable the later one is what the scan reads, as it is through the handles.
+   *  The texts follow through their handles, in the list's order: a text is never a number's variable, so the two
+   *  cannot write over each other. Otherwise (one bit of a word, which may be an input beside the word) each is stored
+   *  through its handle, one by one in the list's order. */
   readonly numbers: boolean
+  /** the inputs that hold text, which have no number to store */
+  readonly texts: number[]
 
   constructor(readonly ports: readonly TagPort[]) {
     const n = ports.length
@@ -301,7 +314,9 @@ class InputCopy {
     this.seen = new Array<TagValue | undefined>(n).fill(undefined)
     this.raw = new Float64Array(n)
     this.runs = cellRuns(ports, (c) => c.writes)
-    this.numbers = ports.every((p) => p.cell?.writes === true)
+    this.texts = textPorts(ports)
+    const text = new Set(this.texts)
+    this.numbers = ports.every((p, i) => p.cell?.writes === true || text.has(i))
   }
 }
 
@@ -547,8 +562,8 @@ export class LocalPlcLink implements PlcLink {
       if (given[i] === 1 && Object.is(v, seen[i])) continue
       given[i] = 1
       seen[i] = v
-      if (!c.numbers) continue
-      const cell = ports[i]!.cell!
+      const cell = ports[i]!.cell
+      if (!c.numbers || !cell) continue
       ports[i]!.set(v)
       raw[i] = cell.cells[cell.index]!
     }
@@ -565,6 +580,7 @@ export class LocalPlcLink implements PlcLink {
       const { cells, at, of } = run
       for (let k = 0; k < at.length; k++) if (given[of[k]!] === 1) cells[at[k]!] = raw[of[k]!]!
     }
+    for (const i of c.texts) if (given[i] === 1) ports[i]!.set(seen[i]!)
   }
 
   private cycle(inputs: Readonly<Record<string, TagValue>>, scan: () => void, inputsRev?: number): Record<string, TagValue> {
@@ -588,12 +604,14 @@ export class LocalPlcLink implements PlcLink {
   // The outputs as the numbers they are stored as (TagPort.cell), when every one is such a number: held against the
   // numbers of the scan before, which says the table stands without reading a value through a handle (60 ns an
   // output, a scan; 682 outputs and 4.5 scans a step on the line above). Null until they are worked out, false when
-  // an output is not a number.
-  #outCells: { runs: CellRun[]; raw: Float64Array } | false | null = null
+  // an output is neither a number nor a text. A text output has no number, so it is read and held against the text of
+  // the scan before.
+  #outCells: { runs: CellRun[]; raw: Float64Array; texts: number[]; ports: readonly TagPort[] } | false | null = null
 
   /** Whether every output holds the number it held when the table was built. */
-  #outputsStand(o: { runs: CellRun[]; raw: Float64Array }): boolean {
+  #outputsStand(o: { runs: CellRun[]; raw: Float64Array; texts: number[]; ports: readonly TagPort[] }): boolean {
     const raw = o.raw
+    for (const i of o.texts) if (o.ports[i]!.get() !== this.#outValues[i]) return false
     for (const run of o.runs) {
       const { cells, at, of } = run
       if (run.signed0) {
@@ -618,7 +636,11 @@ export class LocalPlcLink implements PlcLink {
   #outputTable(): Record<string, TagValue> {
     const outs = this.#outputs
     const ports = (this.#outPorts ??= outs.map((n) => this.prog.port(this.#resolve(n))))
-    const o = (this.#outCells ??= ports.every((p) => p.cell !== undefined) && { runs: cellRuns(ports, () => true), raw: new Float64Array(ports.length).fill(NaN) })
+    const o = (this.#outCells ??= ((): { runs: CellRun[]; raw: Float64Array; texts: number[]; ports: readonly TagPort[] } | false => {
+      const texts = textPorts(ports)
+      const text = new Set(texts)
+      return ports.every((p, i) => p.cell !== undefined || text.has(i)) && { runs: cellRuns(ports, () => true), raw: new Float64Array(ports.length).fill(NaN), texts, ports }
+    })())
     if (o && this.#outTable !== null && this.#outputsStand(o)) return this.#outTable as Record<string, TagValue>
     // a number changed, or none are held yet: the values, as before, and the numbers for the next scan
     if (o) for (const run of o.runs) for (let k = 0; k < run.at.length; k++) o.raw[run.of[k]!] = run.cells[run.at[k]!]!

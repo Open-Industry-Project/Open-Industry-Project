@@ -77,7 +77,7 @@ export interface ConnectionField {
   label: string
   /** fromPlc: the machine reads it (a command); toPlc: the machine writes it (a sensor); null when undeclared */
   dir: 'fromPlc' | 'toPlc' | null
-  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | null
+  type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
   /** the PLC variable it is wired to on this controller, '' when none */
   variable: string
   /** the controller it is wired to instead, when it names another one (null: the default one) */

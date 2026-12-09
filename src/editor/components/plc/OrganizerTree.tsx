@@ -222,7 +222,7 @@ export interface DeviceForcing {
   /** the running program's watch key for a tag a part names; null when there is none to force (stopped, a direct
    *  address, a name the program does not have) */
   keyOf: (tag: string) => string | null
-  forces: () => Readonly<Record<string, number | boolean>>
+  forces: () => Readonly<Record<string, number | boolean | string>>
   onForces: (cb: () => void) => () => void
   force: (key: string) => string | null
   release: (key: string) => void

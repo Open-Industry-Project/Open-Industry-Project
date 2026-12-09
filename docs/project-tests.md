@@ -100,6 +100,10 @@ A 64-bit integer (`LINT`, `ULINT`, `LWORD`) past 2^53 is written as its digits i
 different value, so `equals` and `notEquals` refuse a bare whole number that large. The other predicates take the
 quoted form too, and compare such values exactly. A range takes two plain numbers.
 
+A text (a `STRING` tag) is written `{"text": "..."}`, as an input's `value` and after `equals` / `notEquals`:
+`{ "at": 1, "tag": "Recipe", "value": {"text": "A-100"} }`, `{ "at": 5, "tag": "Label", "equals": {"text": "0012345"} }`.
+The wrapper keeps a text of digits apart from a number. The other predicates take no text.
+
 A `lasts` check states a duration: `{ "tag": "Step", "equals": 4, "lasts": { "min": 2.2, "max": 2.35 } }` says
 step 4 takes 2.2 to 2.35 s every time. A stretch runs from the first step the predicate holds to the first step it
 no longer does, so it is a whole number of sim steps. The window says where a stretch may begin, not where it must

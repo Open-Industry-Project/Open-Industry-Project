@@ -1487,8 +1487,14 @@ its `speedTag := 2.0` as two feet per minute; a newly dropped belt takes the sce
 - `dir` is the part's side: `'in'` when the part reads it (a program drives it, like a run command), `'out'`
   when the part writes it (a sensor's state). It lets the wiring check find a tag nothing drives, or two parts
   fighting over one.
-- `stType` is `'BOOL'`, `'INT'`, `'DINT'` or `'REAL'`. `DINT` is for 32-bit whole numbers (a count, a step
-  number); like a REAL it travels in a double-word address (`%QD0`).
+- `stType` is `'BOOL'`, `'INT'`, `'DINT'`, `'REAL'` or `'STRING'`. `DINT` is for 32-bit whole numbers (a count, a
+  step number); like a REAL it travels in a double-word address (`%QD0`).
+- A `'STRING'` tag carries text: a barcode, a recipe name, a message. The part uses `ctx.writeText(tag, text)` and
+  `ctx.readText(tag)` for it, never `writeTag` or `readNumber`. `readText` gives `''` for a tag nothing drives or one
+  that holds a bit or a number. A text is at most 1024 characters, and the program's variable keeps as much as it
+  declares room for (`STRING[16]` keeps 16). A text tag wires to a `STRING` or `WSTRING` variable by name. It has no
+  direct address, and it reaches only a program that runs in the app: `assign-io` leaves it out, and a link to an
+  external PLC refuses it.
 
 **`desc`** is the param's doc line, shown in the hover under the label. The host adds the range and default,
 so say what those can't: what the value means in the part's frame, what a toggle suppresses, which way a sign
@@ -1634,7 +1640,7 @@ never share one. There is no `ctx.state`.
 | Cargo | `spawn({ part, params, color, mass, offset, yaw, marks })` makes a product: the cargo part `part` names, as if placed, with `params` over its own, `yaw` how far it is turned about the vertical from the part's heading (radians) and `marks` the facts it starts with (a label's code, a destination) ([spawner](../examples/parts/box-spawner/behavior.ts)). The other form, `spawn({ kind, size, ... })` (`kind` `'box'`, the default, `'pallet'` or `'tote'`), makes a bare body. At most 8 a tick, the rest dropped. `despawn(zone)`. See cargo conservation below |
 | Product state | See below |
 | Lamps | `lamps.name = bool` (`setEmissive(name, on)` for a computed name) |
-| PLC tags | `readTag` (BOOL) / `readNumber` (INT/REAL), `writeTag` (a boolean or a number; `writeNumber` takes only a number), `rising` / `falling` edges |
+| PLC tags | `readTag` (BOOL) / `readNumber` (INT/REAL), `writeTag` (a boolean or a number; `writeNumber` takes only a number), `readText` / `writeText` (a `STRING` tag), `rising` / `falling` edges |
 | Ownership | `tagDriven(name)`: is the tag an attached program's output (a controller owns it)? |
 | Interaction | `used()`: one-tick pulse on pilot Use |
 | Reactive parts | `again()`: in `react`, call me on the next tick too |
@@ -1999,7 +2005,7 @@ and opening mid-stroke drops it in mid-air.
 | Mobile vehicle (root motion) | agv |
 | Sensors (presence / colour / distance) | diffuse-sensor, color-sensor, laser-sensor |
 | Safety device: several beams + a PLC-driven indicator | light-curtain (four `beam` links sized by `rangeParam`, one OSSD output, a muting lamp read from a tag. Muting is the safety program's job, not the part's; the demo's `MutingSeq` block is the example) |
-| Identify cargo once | barcode-scanner (a scan line across the conveyor reads each case's code off its marks onto a code tag, and `markHit`s the case it read, so a case held under the arch is read once; a one-shot good-read pulse) |
+| Identify cargo once | barcode-scanner (a scan line across the conveyor reads each case's code off its marks onto a code tag, and its text onto a label tag when the mark is text, and `markHit`s the case it read, so a case held under the arch is read once; a one-shot good-read pulse) |
 | Cargo lifecycle | box-spawner (the Spawner: a product, released at a steady interval or on each enable, with a cycle of colours and of one attribute's values for a mixed stream), despawner; palletSpawner (not in the catalog, kept for projects that use it); pallet-dispenser (stores real cargo: a gripper per magazine position posed with `setSubPose`, so a dispense releases only the bottom pallet; a zone interlock; a set-down stack gripped where it stands; stock authored through `holds`); stretch-wrapper (`dress` as the carriage climbs, then `join` + `mark`; a carriage eye moving with its link; a start / busy / done handshake) |
 | Param-driven structure, arrays | rack, fence, stairs, guardRail, platform |
 | Interaction + lamps | push-button, stack-light |

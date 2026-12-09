@@ -10,7 +10,7 @@ import type { WatchRange } from '../core/watchTable'
 import { controllerTags, identKey, isScalarType, passOrder, taskTable } from './program'
 import { bigOf, bool, is64, isInt, isString, low32, nsOf, num, roundEven, str, stringToBig, strLimit, tagOfBig, wrap, wrap64 } from './runtime'
 import type { Ast, BlockState, CompiledProgram, DataType, Decl, Expr, ScalarType, SourcePos, Stmt, TagPort, TagValue, Value, VarInfo, WatchPlan } from './types'
-import { isArray, isEnum, isStruct, StError, isStringType } from './types'
+import { isArray, isEnum, isStruct, StError } from './types'
 
 /** A stored value as a surface answers it (get, the watch table, outputs): a scalar, a 64-bit integer in the form a
  *  TagValue carries it, or undefined for an aggregate or nothing. Every surface that flattens the image goes through
@@ -285,14 +285,13 @@ const locatedKeys = (bindings: Map<string, LocatedBinding>, dir: LocatedBinding[
 
 /**
  * The bindable tag surface, which is narrower than "every I/O declaration". An enum counts (it is
- * an integer at runtime, so a scene tag drives it); a STRING does not - nothing in the scene
- * produces or consumes text, so listing one here would only make the device-IO check report it as
- * an unbound tag no part could ever wire. A STRING VAR_INPUT/VAR_OUTPUT is still an ordinary
- * variable, visible in the watch table. Nor does a 64-bit integer: a scene tag and every protocol client carry a
- * number, which holds one exactly only up to 2^53, so wiring one would be right until it was silently wrong.
+ * an integer at runtime, so a scene tag drives it), and so does a STRING or WSTRING: a part hands a program text
+ * (a scanner's label) and reads text from it (ctx.writeText, ctx.readText). A 64-bit integer does not: a scene tag
+ * and every protocol client carry a number, which holds one exactly only up to 2^53, so wiring one would be right
+ * until it was silently wrong.
  */
 function tagged(d: Decl): boolean {
-  return (isScalarType(d.type) && !isStringType(d.type) && !is64(d.type)) || isEnum(d.type)
+  return (isScalarType(d.type) && !is64(d.type)) || isEnum(d.type)
 }
 
 /**

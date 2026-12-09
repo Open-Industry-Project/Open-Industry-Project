@@ -303,18 +303,17 @@ describe('wiredBindings: a program tag a part is wired to binds, in the directio
     expect(unhandledProgramTags(parts, bound)).toEqual({ unbound: [], unwired: [] })
   })
 
-  it('leaves declared I/O, located variables, constants and text alone, and a name the program lacks unwired', () => {
+  it('leaves declared I/O, located variables and constants alone, and a name the program lacks unwired', () => {
     registerPackage(SENSOR)
     const src = `VAR_INPUT Start : BOOL; END_VAR
 VAR_OUTPUT Motor : BOOL; END_VAR
 VAR Lamp AT %QX0.0 : BOOL; END_VAR
 VAR CONSTANT Limit : BOOL := TRUE; END_VAR
-VAR Label : STRING; END_VAR
 Motor := Start AND Limit;
 Lamp := Motor;`
     const link = new LocalPlcLink(src)
     expect(link.bindable).toEqual([])
-    const parts = scene(...['Start', 'Motor', 'Lamp', 'Limit', 'Label', 'Ghost'].map((t) => part(`s-${t}`, 't.sensor', { tag: t })))
+    const parts = scene(...['Start', 'Motor', 'Lamp', 'Limit', 'Ghost'].map((t) => part(`s-${t}`, 't.sensor', { tag: t })))
     expect(wiredBindings(parts, link)).toEqual({ inputs: [], outputs: [] })
     expect(unhandledProgramTags(parts, link).unwired).toContain('Ghost')
   })

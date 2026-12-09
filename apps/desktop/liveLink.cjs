@@ -451,11 +451,13 @@ function badModule(b) {
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b.wasm)) return 'wasm is not base64'
   return null
 }
+// what a text tag carries at most (sim/plcThreadWire.ts TAG_TEXT_MAX)
+const MAX_TEXT = 1024
 function badValues(b) {
   const v = b.values
   const ok = isProgram(b) && typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length > 0 && Object.keys(v).length <= MAX_NAMES
   if (!ok) return 'the body is {"program": id, "values": {name: value}}'
-  if (!Object.entries(v).every(([n, x]) => isName(n) && (typeof x === 'boolean' || (typeof x === 'number' && Number.isFinite(x))))) return 'a value is true, false or a number'
+  if (!Object.entries(v).every(([n, x]) => isName(n) && (typeof x === 'boolean' || (typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && x.length <= MAX_TEXT)))) return `a value is true, false, a number, or a text of at most ${MAX_TEXT} characters`
   return null
 }
 

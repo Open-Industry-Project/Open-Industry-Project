@@ -424,7 +424,7 @@ export function stopProgram(p: ProgramState, ec: ProgramDeps): void {
 export type PlcWriteDeps = { ec: Pick<EditorController, 'plcProgramWatch' | 'sim'>; p: ProgramState }
 
 /** Replace the held forces and tell what shows them. */
-function setForces(p: ProgramState, sim: Pick<EditorController['sim'], 'setForces'>, forces: Readonly<Record<string, number | boolean>>): void {
+function setForces(p: ProgramState, sim: Pick<EditorController['sim'], 'setForces'>, forces: Readonly<Record<string, TagValue>>): void {
   sim.setForces(forces)
   for (const cb of p.forceWatchers) cb()
 }
@@ -434,7 +434,7 @@ function setForces(p: ProgramState, sim: Pick<EditorController['sim'], 'setForce
  * forced word (`Status.3` with `Status` held) changes the bit in the held word: a one-time write would be undone by
  * the word's force before the next scan.
  */
-function writeOrHold({ ec, p }: PlcWriteDeps, key: string, value: number | boolean): void {
+function writeOrHold({ ec, p }: PlcWriteDeps, key: string, value: TagValue): void {
   const forces = ec.sim.forces
   if (key in forces) {
     setForces(p, ec.sim, { ...forces, [key]: value })
@@ -482,11 +482,13 @@ export function announceDroppedForces(store: Pick<ProgramDeps['store'], 'showSav
 
 /** `forces` without the ones `watch` (a program's variable image) has no value of the same kind for; the same object
  *  when none goes. */
-export function keptForces(forces: Readonly<Record<string, number | boolean>>, watch: Readonly<Record<string, TagValue>>): Readonly<Record<string, number | boolean>> {
+export function keptForces(forces: Readonly<Record<string, TagValue>>, watch: Readonly<Record<string, TagValue>>): Readonly<Record<string, TagValue>> {
   const keys = Object.keys(forces)
   // (a 64-bit variable past 2^53 reads as digits, and is still the number its force holds it at)
   const kept = keys.filter((k) => {
     const cur = currentValue(watch, k)
+    // (a text is held as text, whatever its characters are)
+    if (typeof forces[k] === 'string') return typeof cur === 'string'
     return (isWideDigits(cur) ? 'number' : typeof cur) === typeof forces[k]
   })
   return kept.length === keys.length ? forces : Object.fromEntries(kept.map((k) => [k, forces[k]!]))
@@ -537,7 +539,7 @@ export function togglePlcBit(deps: PlcWriteDeps, key: string): boolean {
 }
 
 /** `text` as a value for `key` of the running program, or why it is not one. */
-function parsePlcValue(watch: Readonly<Record<string, TagValue>> | null, key: string, text: string): { value: number | boolean } | { error: string } {
+function parsePlcValue(watch: Readonly<Record<string, TagValue>> | null, key: string, text: string): { value: TagValue } | { error: string } {
   if (!watch) return { error: 'The program is not running' }
   const cur = currentValue(watch, key)
   if (cur === undefined) return { error: `'${key}' is not a value of the running program` }
@@ -547,7 +549,8 @@ function parsePlcValue(watch: Readonly<Record<string, TagValue>> | null, key: st
     if (/^(0|false|off)$/i.test(t)) return { value: false }
     return { error: `'${t}' is not 0 or 1` }
   }
-  if (typeof cur === 'number' || isWideDigits(cur)) {
+  // (digits past 2^53 may be a 64-bit integer or a text of digits: what is typed says which it is written as)
+  if (typeof cur === 'number' || (isWideDigits(cur) && /^[+-]?[0-9_#A-F]+$/i.test(t))) {
     const based = /^(2|8|16)#([0-9A-F_]+)$/i.exec(t)
     const value = based ? parseInt(based[2]!.replace(/_/g, ''), Number(based[1])) : Number(t.replace(/_/g, ''))
     if (t === '' || !Number.isFinite(value)) return { error: `'${t}' is not a number` }
@@ -558,11 +561,12 @@ function parsePlcValue(watch: Readonly<Record<string, TagValue>> | null, key: st
     if (exact !== null && BigInt(value) !== exact) return { error: `'${t}' is past 2^53, and a value written while running is exact only up to there` }
     return { value }
   }
-  return { error: 'Text is set in the declaration, not while running' }
+  // a text, as typed: the variable keeps as much of it as it has room for
+  return { value: text }
 }
 
 /** Show a written value now: the frame that carries it back is a step away (the worker coerces it to the tag's type). */
-function showWritten(ec: PlcWriteDeps['ec'], key: string, value: number | boolean): void {
+function showWritten(ec: PlcWriteDeps['ec'], key: string, value: TagValue): void {
   // (a block's own value is shown as the next frame has it: a held input is what a call gives, not what is there now)
   if (ec.sim.plcState && key in ec.sim.plcState.watch && !insideBlock(ec.sim.plcState.watch, key)) ec.sim.plcState = { ...ec.sim.plcState, watch: withWatchValue(ec.sim.plcState.watch, key, value) }
 }
@@ -591,13 +595,12 @@ export function forcePlcValue(deps: PlcWriteDeps, key: string, text?: string): s
   const watch = ec.plcProgramWatch
   const bit = /^(.+)\.[0-9]+$/.exec(key)
   if (bit && watch && watch[key] === undefined && !watchHoldsBits(watch, bit[1]!)) return `'${bit[1]!}' has no bits that can be forced`
-  let value: number | boolean
+  let value: TagValue
   if (text === undefined) {
     if (!watch) return 'The program is not running'
     const cur = currentValue(watch, key)
     if (cur === undefined) return `'${key}' is not a value of the running program`
     if (isWideDigits(cur)) return `'${key}' is past 2^53, and a force holds a value that is exact only up to there`
-    if (typeof cur === 'string') return 'Text is set in the declaration, not while running'
     value = cur
   } else {
     const parsed = parsePlcValue(watch, key, text)

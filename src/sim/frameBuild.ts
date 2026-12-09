@@ -52,7 +52,7 @@ export function buildFrame(
   let subPoses: Record<string, Record<string, SubPose>> | undefined
   let copySpeeds: Record<string, Record<string, number[]>> | undefined
   let lamps: Record<string, Record<string, boolean>> | undefined
-  let tags: Record<string, Record<string, number | boolean>> | undefined
+  let tags: Record<string, Record<string, number | boolean | string>> | undefined
   // C-drive: the live root pose of any part that has driven its base (ctx.drive), keyed by part id, so the
   // view can move the part visual's root (the saved scene pose stays put - only the running pose moves).
   let basePoses: Record<string, { pos: [number, number, number]; yaw: number }> | undefined
