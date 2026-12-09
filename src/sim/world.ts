@@ -1258,8 +1258,11 @@ export class SimWorld implements SimCore<BoxFrame> {
     } else if (pkg.geometry.kind === 'drawn') {
       // a non-conveying function part: realize its declared solids, collision:'box' submeshes as AABB
       // boxes, collision:'hull' ones as convex hulls (the general collision channel; a conveying belt
-      // instead gets the finer path-aware guard walls in spawnFromPackage). Neither declared ⇒ inert.
+      // instead gets the finer path-aware guard walls in spawnFromPackage). Neither declared ⇒ nothing solid.
       this.addFunctionStaticColliders(part, pkg)
+      // Its behavior runs like any other part's, with no body and no joints: a drawn sign or lamp reads and
+      // writes its tags.
+      if (!this.attachJointBehavior(part.id, pkg.behavior, JSON.stringify(part.params), part.position, part.rotationY)) this.reportAttachFailure(part)
     } else if (pkg.geometry.kind === 'rig') {
       // rig: a joint-emitting behavior + a kinematic collision body per link. tickBehaviors captures the
       // joints, RigDriver.drive runs FK (shared with the renderer) and MoveKinematic's each body so the
@@ -1429,7 +1432,8 @@ export class SimWorld implements SimCore<BoxFrame> {
     }
   }
 
-  /** Attach a joint-only rig behavior (no deck body/conveyor entry), tracked by part id for the frame. */
+  /** Attach a behavior with no deck body or conveyor entry (a rig's, or a drawn part's that conveys nothing),
+   *  tracked by part id for the frame. */
   private attachJointBehavior(partId: string, source: string, paramsJson: string, position: [number, number, number], rotationY: number, jointsJson?: string, arraysJson?: string): BehaviorRecord | null {
     const handle = this.createBehavior(source, paramsJson, jointsJson, arraysJson)
     if (handle <= 0) return null
