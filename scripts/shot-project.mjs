@@ -149,7 +149,11 @@ const written = []
 const notes = []
 let failed = false
 
-const { url, vite } = await startServer({ quiet: true })
+const { url, vite } = await startServer({ quiet: true }).catch((e) => {
+  console.error(`✗ the editor's dev server did not start (${e.message}).`)
+  console.error('  Vite runs one dev server per checkout. If `npm run dev` or another script has one up, use it: set OIP_SHARED_PORT to its port.')
+  process.exit(1)
+})
 let browser
 try {
   mkdirSync(outDir, { recursive: true })
