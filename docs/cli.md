@@ -22,7 +22,9 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   numbers, so placement, selection and the layout checks read the part at its default size), about a fixed solid
   standing up through a conveying deck inside its lane,
   and about decks that are not where the declared straight bed is, with the offset that fixes it (part authoring
-  guide, "A machine that conveys").
+  guide, "A machine that conveys"). Under the joints it notes a gripper the script moves through two or more joints
+  of its own, since the host's robot controller could run that arm from waypoints and jobs (part authoring guide,
+  "Robots: let the host run the controller"). That is a note, not a warning: a scripted handler is sometimes right.
 - **`npm run inspect-glb -- <file.glb>`** - a model's node tree: names, local TRS, materials, subtree boxes.
 - **`npm run import-model -- <file.step|.stp> [--out <file.glb>]`** - STEP to GLB through the app's own conversion:
   `--up z|y` (default guessed from the exporting program), `--detail normal|coarse`, `--min-part-mm <n>` (default

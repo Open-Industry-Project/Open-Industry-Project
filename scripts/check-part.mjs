@@ -75,6 +75,7 @@ try {
   const { laneObstructions, portsOffDeck, restDecks, straightBedMisfit } = await vite.ssrLoadModule('/src/core/rig/rigDecks.ts')
   const { partLocalPorts } = await vite.ssrLoadModule('/src/core/parts/partPorts.ts')
   const { footprintLag } = await vite.ssrLoadModule('/src/core/parts/footprintLag.ts')
+  const { scriptedArmJoints } = await vite.ssrLoadModule('/src/core/flow/robotCarries.ts')
   const { joinAssetFiles } = await vite.ssrLoadModule('/src/core/parts/partAssets.ts')
   const { PART_CATEGORIES, nearCategory } =await vite.ssrLoadModule('/src/core/parts/partCategory.ts')
   // the categories a part's could be a misspelling of: the standard four, and those the folders checked before it name
@@ -167,6 +168,9 @@ try {
       ...(pkg.useParam ? { useParam: pkg.useParam } : {}),
       ...(pkg.interactive ? { interactive: true } : {}),
     }
+    // an arm the script moves joint by joint: the host's robot controller could run it from data
+    const arm = scriptedArmJoints(pkg)
+    if (arm.length > 0) report.summary.scriptedArm = arm
     try {
       registerPackage(pkg)
       const fp = partFootprint(createSdkPart(pkg, 'check-part-probe', [0, 0, 0]))
@@ -423,6 +427,7 @@ if (asJson) {
     if (s.measured?.colliders) console.log(`    measured colliders at rest:                 ${box(s.measured.colliders)}`)
     for (const g of s.signals) console.log(`    signal  ${(g.dir ?? '?').padEnd(3)} ${(g.type ?? '?').padEnd(4)} ${g.name}${g.fixed ? ' (fixed name)' : ` = "${g.tag}"`}`)
     for (const j of s.joints) console.log(`    joint   ${j.name} (${j.type} on ${j.link}, ${j.range.join('..')})${j.servo ? `  servo: ${j.servo.maxVelocity}/s, ${j.servo.maxAccel}/s²${j.servo.modulo ? `, wraps at ${j.servo.modulo}` : ''}` : ''}`)
+    if (s.scriptedArm) console.log(`            (the script moves a gripper through ${s.scriptedArm.length} joints: ${s.scriptedArm.join(', ')}. Declared as a \`robot\`, the host's controller runs the arm from waypoints and jobs kept as params, and the line graph reads where it picks and places: docs/part-authoring-guide.md "Robots: let the host run the controller")`)
     const list = (label, xs) => xs.length > 0 && console.log(`    ${label.padEnd(8)}${xs.join(', ')}`)
     list('collide', s.colliders)
     list('conveys', s.conveys)

@@ -45,6 +45,27 @@ export function robotDeclOfPackage(pkg: PartPackage): RobotDecl | null {
 }
 
 /**
+ * The joints a part's own script moves its gripper through: the joints between a gripper link and the rig's root,
+ * leaving out a servo (an axis the program commands), a cosmetic joint and a mimic. Empty for a robot, for a part
+ * with no gripper and for one with fewer than two such joints (a lift). check-part reads it to say that the host's
+ * robot controller could run the arm.
+ */
+export function scriptedArmJoints(pkg: PartPackage): string[] {
+  const geo = pkg.geometry
+  if (geo.kind !== 'rig' || robotDeclOfPackage(pkg)) return []
+  const parentOf = new Map(geo.links.map((l) => [l.name, l.parent]))
+  let best: string[] = []
+  for (const link of geo.links) {
+    if (link.grip === undefined) continue
+    const chain = new Set<string>()
+    for (let n: string | undefined = link.name; n !== undefined && !chain.has(n); n = parentOf.get(n)) chain.add(n)
+    const joints = (geo.joints ?? []).filter((j) => chain.has(j.link) && !j.servo && !j.cosmetic && !j.mimic).map((j) => j.name)
+    if (joints.length > best.length) best = joints
+  }
+  return best.length >= 2 ? best : []
+}
+
+/**
  * Each carry a placed robot's jobs make: a grip on followed by a grip off. Null for a part that is not a robot. A
  * job that grips before its first move does so at the idle pose. A grip that is never let go, and a step whose
  * waypoint is gone, end that job's list, as they end the job in a run.

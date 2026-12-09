@@ -1962,7 +1962,10 @@ definePart({
 ### Robots: let the host run the controller
 
 An arm that picks and places (any number of joints) should be a **robot**: declare it, and the host runs the robot
-controller for it, the one every robot part shares, so a fix to it reaches every robot in every project.
+controller for it, the one every robot part shares, so a fix to it reaches every robot in every project. Its
+program is then data the Inspector edits and the line graph reads (where it picks and where it places), which a
+script that moves the joints itself does not give. `check-part` notes a part whose script moves a gripper through
+two or more joints and declares no robot.
 
 ```js
 definePart({
