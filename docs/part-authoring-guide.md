@@ -2005,7 +2005,7 @@ definePart({
 The six-axis robot, gantry and AGV all use this pattern:
 
 - an INT `command` tag selects what to run (on the six-axis robot, a job by number from its `jobs` table, or a
-  waypoint row when it has no jobs);
+  waypoint row when it has no jobs; a robot with jobs and no command tag runs job 1 on Execute);
 - a **rising edge** on `execute` starts the move (`ctx.rising` diffs the begin-of-tick snapshot, so an edge
   can't be lost over the async bus);
 - `done` reads true while idle;

@@ -318,7 +318,10 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
 
     // io.rising diffs the begin-of-tick snapshot, so an edge held over the async tag bus can't be lost
     if (io.rising(tagName(P.executeTag)) && !moving) {
-      const cmd = Math.round(io.readNumber(tagName(P.commandTag)))
+      // A robot with jobs and no command tag runs its first job: a cell with one program has a start signal and no
+      // program number. With a tag named, the number it reads is the job, and 0 is none.
+      const commandTag = tagName(P.commandTag)
+      const cmd = commandTag === '' && jobs > 0 ? 1 : Math.round(io.readNumber(commandTag))
       // a command with nothing behind it ignores the edge: stay put, Done stays true
       if (jobs > 0 && cmd >= 1 && cmd <= jobs) {
         job = cmd - 1

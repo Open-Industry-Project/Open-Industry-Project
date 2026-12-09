@@ -125,6 +125,17 @@ describe('six-axis robot jobs', () => {
     expect(near([...robotAt([0, MOVE, 3, 0, 50])], WAYPOINTS[3]!)).toBe(true)
   })
 
+  it('runs its first job on Execute alone when no command tag is named', () => {
+    const r = robot({ commandTag: '', jobs: [[0, MOVE, 3, 0], [1, MOVE, 1, 0]] })
+    r.run(0)
+    expect(r.tags['Done']).toBe(false)
+    expect(near(r.untilDone().at(-1)!, WAYPOINTS[3]!)).toBe(true)
+    // with no jobs and no tag, Execute still moves to the first waypoint row, as before
+    const bare = robot({ commandTag: '', pose: [WAYPOINTS[3]!] })
+    bare.run(0)
+    expect(near(bare.untilDone().at(-1)!, WAYPOINTS[0]!)).toBe(true)
+  })
+
   it('ignores a command with no job behind it, and a waypoint number once it has jobs', () => {
     const r = robot({ jobs: [[0, MOVE, 3, 0]] })
     for (const cmd of [0, 2, -1]) {

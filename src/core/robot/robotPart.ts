@@ -70,7 +70,7 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
     jobs: { type: 'numberList', arity: 5, default: [], program: { names: 'jobNames', ops }, label: 'Jobs', desc: 'The robot\'s own programs. The PLC runs one by number (the command tag) and the robot does the whole thing: moves, grip, waits, and the signals it sends back.' },
     jobNames: { type: 'string', default: '', hidden: true, label: 'Job names' },
     pose: { type: 'numberList', rows: 1, columns, arity, default: [home], label: 'Idle pose', group: 'Start state', desc: 'The pose the robot rests in until its first command.' },
-    commandTag: tag('in', 'INT', 'Command tag (job number)', 'Which job to run: 1 is the first job. A robot with no jobs takes a waypoint row here instead (0 is the first). Set it before pulsing Execute.'),
+    commandTag: tag('in', 'INT', 'Command tag (job number)', 'Which job to run: 1 is the first job. With no tag here, Execute runs job 1. A robot with no jobs takes a waypoint row here instead (0 is the first). Set it before pulsing Execute.'),
     executeTag: tag('in', 'BOOL', 'Execute tag (rising edge runs it)', 'Pulse this false to true to start the job. Holding it true does not repeat it.'),
     doneTag: tag('out', 'BOOL', 'Done tag (true while idle)', 'True whenever the robot is ready for the next command. Wait for it before pulsing Execute again.'),
     enableTag: { ...tag('in', 'BOOL', 'Enable tag', 'The robot moves only while this is true: drop it and the arm brakes to a stop and the job holds. Until a program drives it the robot is always enabled.'), onlyWhenDriven: true },
