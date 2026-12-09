@@ -7,7 +7,7 @@
 import { startServer } from './_server.mjs'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 
 const { port: PORT, vite } = await startServer()
 const URL = `http://localhost:${PORT}/app/`
@@ -16,7 +16,7 @@ let failures = 0
 const check = (name, ok, info = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${info ? `  (${info})` : ''}`) }
 
 async function main() {
-  const browser = await chromium.launch({ headless: false, args: ['--disable-gpu-vsync'] })
+  const browser = await launchWebGpu({ args: ['--disable-gpu-vsync'] })
   const page = await browser.newPage({ viewport: { width: 1600, height: 950 } })
   // keep the onboarding tour off (it re-arms after localStorage.clear() and overlays the viewport)
   await page.addInitScript(() => { try { localStorage.setItem('oip-web/tutorial-done', '1') } catch {} })

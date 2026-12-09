@@ -25,9 +25,9 @@
 // (`reordered` counts it), so the hazard is tested whatever the sort does. `DIRTY` must stay 0. With
 // the repair disabled (info.calls pinned) every check reads DIRTY: checked to bite.
 //
-// Run headed:  node e2e/verify-bundle-camera-integrity.mjs
+// Run:  node e2e/verify-bundle-camera-integrity.mjs
 /* global process, console, window, localStorage */
-import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { startServer } from './_server.mjs'
 
 const { port, vite } = await startServer()
@@ -174,10 +174,7 @@ async function exercise(page) {
 }
 
 async function main() {
-  const browser = await chromium.launch({
-    headless: false,
-    args: ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-features=CalculateNativeWinOcclusion'],
-  })
+  const browser = await launchWebGpu({ args: ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] })
   try {
     const { page, errors } = await boot(browser)
     const { webgpu } = await instrument(page)

@@ -26,14 +26,14 @@
 //     poolRebuild. Counts the merge once the meshes are in and again after a scene sync; if only the
 //     second pools, the async-attach rescan is missing.
 //
-// Headed real-GPU browser (asserts a WebGPU backend). Run: node e2e/verify-pool-glb-dressing.mjs
+// A browser with a WebGPU device (e2e/_webgpuBrowser.mjs; asserts a WebGPU backend). Run: node e2e/verify-pool-glb-dressing.mjs
 /* global process, console, window, document, performance, URL */
 // page-side helpers that HELPERS installs on globalThis
 /* global frames, dressingStats, partRoot, meshesIn */
 import { startServer } from './_server.mjs'
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { cleanShot } from './_shot.mjs'
 
 const { port: PORT, vite } = await startServer()
@@ -83,14 +83,6 @@ const MOVER = {
     bounds: BOUNDS,
   },
   assets: ASSETS,
-}
-
-async function launchHeaded() {
-  const args = ['--disable-features=CalculateNativeWinOcclusion', '--enable-unsafe-webgpu']
-  for (const channel of ['msedge', 'chrome', undefined]) {
-    try { return await chromium.launch({ headless: false, channel, args }) } catch { /* next */ }
-  }
-  throw new Error('no headed Chromium-family browser')
 }
 
 const GRID = []
@@ -177,7 +169,7 @@ const SETUP = async ({ pkgs, copies, helpers }) => {
 }
 
 async function measure(flag, shotName, pooled) {
-  const browser = await launchHeaded()
+  const browser = await launchWebGpu()
   const page = await browser.newPage({ viewport: { width: 1600, height: 950 } })
   try {
     await page.goto(BASE + flag)

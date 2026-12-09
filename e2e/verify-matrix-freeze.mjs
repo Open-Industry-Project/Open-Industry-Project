@@ -8,7 +8,7 @@ import { startServer } from './_server.mjs'
 import { clickDemo } from './_demo.mjs'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 
 const { port: PORT, vite } = await startServer()
 const URL = `http://localhost:${PORT}/app/`
@@ -17,7 +17,7 @@ let failures = 0
 const check = (name, ok, info = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${info ? `  (${info})` : ''}`) }
 
 async function main() {
-  const browser = await chromium.launch({ headless: false, args: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] })
+  const browser = await launchWebGpu({ args: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] })
   const page = await browser.newPage({ viewport: { width: 1600, height: 950 } })
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))

@@ -15,10 +15,10 @@
 // (3) is why this gate uses three racks: with two, a repaint leaves both alone in no pool and the
 // bug can't show. The third keeps a live 2-member pool whose head just left it.
 //
-// Needs a real WebGPU adapter -> launches headed; also runs the WebGL arm, which shares the pool.
+// Needs a WebGPU device (e2e/_webgpuBrowser.mjs); also runs the WebGL arm, which shares the pool.
 // Run: node e2e/verify-pool-repaint.mjs
 import { readFileSync } from 'node:fs'
-import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { startServer } from './_server.mjs'
 import { cleanShot } from './_shot.mjs'
 
@@ -141,7 +141,7 @@ const redness = (c) => (c ? c.r - (c.g + c.b) / 2 : 0)
 const dist = (a, b) => (a && b ? Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b) : Infinity)
 
 async function arm(label, query) {
-  const browser = await chromium.launch({ headless: false, args: ['--enable-unsafe-webgpu', '--disable-features=CalculateNativeWinOcclusion'] })
+  const browser = await launchWebGpu()
   const page = await browser.newPage({ viewport: { width: 1500, height: 950 } })
   await page.addInitScript(() => { try { localStorage.setItem('oip-web/tutorial-done', '1') } catch { /* */ } })
   const errors = []

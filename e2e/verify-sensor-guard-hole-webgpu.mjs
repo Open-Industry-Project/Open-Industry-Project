@@ -7,10 +7,10 @@
 // crosses (and none once the sensor is removed), as well as by pixels: a pixel-only check can't tell
 // "no hole" from "camera framing drifted".
 //
-// Run: node e2e/verify-sensor-guard-hole-webgpu.mjs [--headed]
-// Needs a real WebGPU adapter; headless Chromium usually has none, so the script
-// launches headed by default (like the other WebGPU gates) and skips if Dawn is absent.
-import { chromium } from 'playwright'
+// Run: node e2e/verify-sensor-guard-hole-webgpu.mjs
+// Needs a WebGPU device, which the headless shell cannot create, so the script launches through
+// e2e/_webgpuBrowser.mjs (like the other WebGPU gates) and skips if Dawn is absent.
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { startServer } from './_server.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -24,10 +24,7 @@ function check(name, ok, info = '') {
 }
 
 async function main() {
-  const browser = await chromium.launch({
-    headless: false, // a real adapter; headless Chromium reports none and the run would be void
-    args: ['--enable-unsafe-webgpu', '--disable-features=CalculateNativeWinOcclusion'],
-  })
+  const browser = await launchWebGpu()
   const page = await browser.newPage({ viewport: { width: 1600, height: 950 } })
   await page.addInitScript(() => { try { localStorage.setItem('oip-web/tutorial-done', '1') } catch { /* */ } })
   const errors = []

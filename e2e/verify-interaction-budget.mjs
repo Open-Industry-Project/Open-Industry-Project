@@ -32,7 +32,7 @@
 // is absent, like the WebGPU gates skip without an adapter.
 // Run: npm run build && node e2e/verify-interaction-budget.mjs
 /* global process, console, window, localStorage, performance, requestAnimationFrame, setTimeout */
-import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { serveDist, distIsBuilt } from './_edge-server.mjs'
 
 // a gesture's seam cost may grow this much when the scene doubles, plus a floor that absorbs
@@ -53,14 +53,11 @@ if (!distIsBuilt()) {
 }
 
 const { port, close } = await serveDist()
-const browser = await chromium.launch({
-  headless: false,
+const browser = await launchWebGpu({
   args: [
-    '--enable-unsafe-webgpu',
     // a headed window that loses focus gets its rAF throttled to ~1 Hz, which turns every frame
     // measurement below into a 1000 ms reading. These keep it rendering; the sanity guard on the
     // quiet median catches the case where the environment throttles it anyway.
-    '--disable-features=CalculateNativeWinOcclusion',
     '--disable-backgrounding-occluded-windows',
     '--disable-renderer-backgrounding',
   ],

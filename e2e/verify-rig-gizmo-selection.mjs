@@ -7,11 +7,12 @@
 // the demo's "Palletizer cell" group would never be the selection and never draw its gizmo. A double-click
 // drills into the group so the part can become the selection.
 //
-// Run: node e2e/verify-rig-gizmo-selection.mjs [--headed]
+// Run: node e2e/verify-rig-gizmo-selection.mjs
 /* global process, console, window, localStorage */
 import { startServer } from './_server.mjs'
 import { cleanShot } from './_shot.mjs'
 import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 
 const OUT = process.env.OUT_DIR ?? '.'
 const SHOTS = process.env.OIP_GIZMO_SHOTS === '1'
@@ -22,13 +23,10 @@ function check(name, ok, info = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${info ? `  (${info})` : ''}`)
 }
 
-// WebGPU (the shipping default) needs a headed browser; fall back to headless WebGL so CI still runs it.
+// WebGPU (the shipping default) needs a browser with a device; fall back to headless WebGL so CI still runs it.
 async function launch() {
-  for (const opts of [
-    { channel: 'msedge', headless: false, args: ['--enable-unsafe-webgpu', '--disable-features=CalculateNativeWinOcclusion'] },
-    { headless: false, args: ['--enable-unsafe-webgpu', '--disable-features=CalculateNativeWinOcclusion'] },
-    { headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
-  ]) { try { return await chromium.launch(opts) } catch { /* next */ } }
+  try { return await launchWebGpu() } catch { /* no display to open a window on */ }
+  try { return await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }) } catch { /* no browser */ }
   return null
 }
 

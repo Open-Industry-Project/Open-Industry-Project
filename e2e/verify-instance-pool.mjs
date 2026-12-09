@@ -19,30 +19,22 @@
 // Warm gate (WebGPU-only, hard-fails): after warm-up, a select/deselect + pooled-part-nudge cycle
 //   compiles 0 new pipelines, the purpose of the persistent pool (see instancePool.test.ts for the CPU cause).
 //
-// Headed real-GPU browser required (asserts WebGPUBackend). Run: node e2e/verify-instance-pool.mjs
+// A browser with a WebGPU device required (e2e/_webgpuBrowser.mjs; asserts WebGPUBackend). Run: node e2e/verify-instance-pool.mjs
 /* global process, console, window, document, performance, requestAnimationFrame */
 import { startServer } from './_server.mjs'
 import { spawn } from 'node:child_process'
-import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 
 const { port: PORT, vite } = await startServer()
 const BASE = `http://localhost:${PORT}/app/`
 const OUT = process.env.OUT_DIR || '.'
-
-async function launchHeaded() {
-  const args = ['--disable-features=CalculateNativeWinOcclusion', '--enable-unsafe-webgpu']
-  for (const channel of ['msedge', 'chrome', undefined]) {
-    try { return await chromium.launch({ headless: false, channel, args }) } catch { /* next */ }
-  }
-  throw new Error('no headed Chromium-family browser')
-}
 
 // grid of viewport-relative sample points (fractions), turned into client coords per page
 const GRID = []
 for (let gx = 1; gx < 8; gx++) for (let gy = 1; gy < 8; gy++) GRID.push([gx / 8, gy / 8])
 
 async function measure(flag, shotName, pooled) {
-  const browser = await launchHeaded()
+  const browser = await launchWebGpu()
   const page = await browser.newPage({ viewport: { width: 1600, height: 950 } })
   try {
     await page.goto(BASE + flag)

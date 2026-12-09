@@ -16,9 +16,9 @@
 // how the regression got past an earlier manual check. It runs the arm the bug affects (WebGPU +
 // bundles) plus the two arms it does not, so a future regression can be attributed.
 //
-// Needs a real WebGPU adapter -> launches headed, and skips the WebGPU arms if Dawn is absent.
+// Needs a WebGPU device (e2e/_webgpuBrowser.mjs), and skips the WebGPU arms if Dawn is absent.
 // Run: node e2e/verify-sensor-beam-overlay.mjs
-import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { startServer } from './_server.mjs'
 
 const { port: PORT, vite } = await startServer()
@@ -210,10 +210,7 @@ async function greenProfile(page, screen, want = 'green') {
 const ep2 = (s) => [s[0], s[1]]
 
 async function arm(label, query, expectWebGPU) {
-  const browser = await chromium.launch({
-    headless: false, // a real WebGPU adapter; headless Chromium reports none
-    args: ['--enable-unsafe-webgpu', '--disable-features=CalculateNativeWinOcclusion'],
-  })
+  const browser = await launchWebGpu()
   const page = await browser.newPage({ viewport: { width: 1500, height: 950 } })
   await page.addInitScript(() => { try { localStorage.setItem('oip-web/tutorial-done', '1') } catch { /* */ } })
   const errors = []

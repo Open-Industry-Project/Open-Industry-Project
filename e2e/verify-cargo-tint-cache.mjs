@@ -11,15 +11,12 @@
 // 2 and 3 drive apply() directly with a cloned frame, synchronously inside one evaluate, so the
 // worker's next real frame cannot land between the write and the assert.
 /* global process, console, window, localStorage */
-import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { startServer } from './_server.mjs'
 import { cleanShot } from './_shot.mjs'
 
 const { port, vite } = await startServer()
-const browser = await chromium.launch({
-  headless: false,
-  args: ['--disable-features=CalculateNativeWinOcclusion', '--enable-unsafe-webgpu'],
-})
+const browser = await launchWebGpu()
 let failed = false
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })

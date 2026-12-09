@@ -8,11 +8,11 @@
 //  3. no errors - console/page errors (WebGPU validation errors from a baked-but-disposed
 //     buffer would appear here).
 //  4. frame cost A/B - med/p95 frame time at the default and zoomed-out demo views.
-// Headed + occlusion flag + vsync off, per e2e frame-timing rules. Run:
+// A WebGPU device (e2e/_webgpuBrowser.mjs) with vsync off, per e2e frame-timing rules. Run:
 //   node e2e/verify-render-bundles.mjs
 /* global process, console, window, document, performance, requestAnimationFrame, Image, localStorage */
 import { readFileSync } from 'node:fs'
-import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { startServer } from './_server.mjs'
 import { cleanShot } from './_shot.mjs'
 
@@ -232,10 +232,7 @@ async function runMode(browser, bundle, firstBoot) {
 }
 
 async function main() {
-  const browser = await chromium.launch({
-    headless: false,
-    args: ['--disable-features=CalculateNativeWinOcclusion', '--disable-gpu-vsync', '--disable-frame-rate-limit'],
-  })
+  const browser = await launchWebGpu({ args: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] })
   try {
     const base = await runMode(browser, false, true)
     const bund = await runMode(browser, true, false)
