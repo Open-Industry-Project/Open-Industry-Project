@@ -475,7 +475,7 @@ export const checkPart: AgentTool = {
     type: 'object',
     properties: {
       id: { type: 'string', description: 'an existing part to start from' },
-      manifest: { type: 'object', description: 'manifest fields: name, category, geometry, snap, conveyor, commsParam, holds, materials' },
+      manifest: { type: 'object', description: 'manifest fields: name, category, description, attribution, geometry, snap, conveyor, commsParam, holds, materials' },
       behavior: { type: 'string', description: 'the behavior script: a definePart({...}) call' },
       ...PIECE_PROPERTIES,
     },
@@ -552,7 +552,7 @@ export const createPart: AgentTool = {
 export const editPartDefinition: AgentTool = {
   name: 'edit_part_definition',
   description:
-    'Change a part definition: its `behavior` script and/or `manifest` fields (name, category, geometry, snap, ' +
+    'Change a part definition: its `behavior` script and/or `manifest` fields (name, category, description, attribution, geometry, snap, ' +
     'conveyor, commsParam, holds, materials; a field given replaces that field whole). A large script or rig is ' +
     'changed by its pieces instead: `behaviorEdits` replaces text in the script, and `links` / `joints` change rig ' +
     'links and joints by name. Checked as check_part checks ' +

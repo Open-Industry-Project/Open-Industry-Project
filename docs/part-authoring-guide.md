@@ -38,6 +38,10 @@ A part is one portable, deterministic package:
 
 - **Geometry**, in the manifest: a rig of links and joints, or shapes drawn by a `geometry(g, params)`
   function (`kind: 'drawn'`) for swept and lofted forms.
+- **What it is to a reader**, in the manifest: `name`, `category`, and two optional lines of text. `description`
+  says what the part is and does, in a sentence or two; the catalog, the Inspector and an agent choosing a part
+  show it. `attribution` is the credit and licence owed for work in the part that is someone else's
+  (`"Model: Acme Conveyors, CC BY 4.0"`); it is shown wherever the part is and kept through edits and copies.
 - **What it is to the host**, declared in the manifest:
   - `conveyor`: what kind of conveyor it is, what cargo rides on, which params are its speed and reverse flag.
   - `commsParam` (optional, and usually left out): a boolean that switches its PLC link. Without one, each tag
@@ -1109,7 +1113,8 @@ the model on the node's origin like STEP. The choices:
 
 What it leaves out: physics values (mass, friction, colliders and joints: give the part its own), animation, lights, and
 geometry other than meshes and the basic shapes (curves, points). A model's own licence travels with it and the
-import does not record it: one that asks for credit (CC BY) still does. The reader runs only in the app (the
+import does not record it: one that asks for credit (CC BY) still does, so write the credit in the manifest's
+`attribution`. The reader runs only in the app (the
 browser or the desktop app), not in `import-model`; an agent uses `import_model`, which reads a `.usd` model file
 with the layers and images under its folder. Convert anything else first:
 

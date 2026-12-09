@@ -22,6 +22,10 @@ export function validatePartPackage(pkg: unknown): PackageProblem[] {
   )
   need(typeof p?.id === 'string' && p.id.length > 0, 'id', 'id must be a non-empty string')
   need(typeof p?.name === 'string' && p.name.length > 0, 'name', 'name must be a non-empty string')
+  for (const [field, max] of [['description', 600], ['attribution', 300]] as const) {
+    const v = (p as Record<string, unknown> | undefined)?.[field]
+    need(v === undefined || (typeof v === 'string' && v.trim() !== '' && v.length <= max), field, `${field} must be a non-empty string of at most ${max} characters`)
+  }
   need(typeof p?.behavior === 'string' && p.behavior.length > 0, 'behavior', 'behavior source is required')
   need(!!p?.params && typeof p.params === 'object', 'params', 'params schema is required (may be empty)')
   const assetIds = validateAssets((p as { assets?: unknown } | undefined)?.assets, problems)

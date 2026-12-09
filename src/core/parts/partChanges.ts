@@ -67,6 +67,8 @@ export function partChanges(from: PartPackage, to: PartPackage): PartChange[] {
 
   if (from.name !== to.name) add('wording', 'name', `Renamed from "${from.name}" to "${to.name}".`)
   if (from.category !== to.category) add('wording', 'category', 'Moved to a different catalog group.')
+  if (from.description !== to.description) add('wording', 'description', 'Its description changed.')
+  if (from.attribution !== to.attribution) add('wording', 'attribution', 'Its credit line changed.')
 
   return out.sort((a, b) => CHANGE_IMPACTS.indexOf(a.impact) - CHANGE_IMPACTS.indexOf(b.impact))
 }

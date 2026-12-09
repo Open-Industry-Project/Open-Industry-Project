@@ -1145,6 +1145,12 @@ export interface PartPackage {
   name: string
   /** optional catalog grouping */
   category?: string
+  /** What the part is and does, in a sentence or two. Shown with the part in the catalog and the Inspector, and
+   *  read by an agent choosing a part. */
+  description?: string
+  /** The credit and licence owed for work in the part that is someone else's (a model, a signal list), as one
+   *  line: "Model: Acme Conveyors, CC BY 4.0". Shown wherever the part is, and kept through edits and copies. */
+  attribution?: string
   /** exported params, baked from the behavior's definePart (so importers show the Inspector without running code) */
   params: ParamSchema
   /** the behavior script source - an import-free script that calls definePart(...) */
@@ -1513,6 +1519,12 @@ export interface PackageManifest {
   id: string
   name: string
   category?: string
+  /** What the part is and does, in a sentence or two. Shown with the part in the catalog and the Inspector, and
+   *  read by an agent choosing a part. */
+  description?: string
+  /** The credit and licence owed for work in the part that is someone else's (a model, a signal list), as one
+   *  line: "Model: Acme Conveyors, CC BY 4.0". Shown wherever the part is, and kept through edits and copies. */
+  attribution?: string
   geometry: PartPackageGeometry
   /** embedded GLB meshes referenced by mesh shapes (by id) - carried into the package so it stays self-contained */
   assets?: PartAsset[]
@@ -1550,6 +1562,8 @@ export function manifestOfPackage(pkg: PartPackage): PackageManifest {
     id: pkg.id,
     name: pkg.name,
     ...(pkg.category !== undefined ? { category: pkg.category } : {}),
+    ...(pkg.description !== undefined ? { description: pkg.description } : {}),
+    ...(pkg.attribution !== undefined ? { attribution: pkg.attribution } : {}),
     geometry: pkg.geometry,
     ...(pkg.assets !== undefined ? { assets: pkg.assets } : {}),
     ...(pkg.materials !== undefined ? { materials: pkg.materials } : {}),

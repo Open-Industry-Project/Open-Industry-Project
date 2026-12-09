@@ -55,6 +55,10 @@ export interface CatalogEntry {
   id: string
   name: string
   category?: string
+  /** what the part is and does, as its author wrote it */
+  description?: string
+  /** the credit and licence owed for work in the part that is someone else's */
+  attribution?: string
   geometry: string
   /** the conveyor bed / surface kind it declares, if any */
   conveyor?: { bed?: string; surface: string; speedParam?: string; frictionParam?: string }
@@ -172,6 +176,8 @@ export function catalogEntry(pkg: PartPackage, args?: ParamArgs): CatalogEntry {
     frame: {},
   }
   if (pkg.category !== undefined) entry.category = pkg.category
+  if (pkg.description !== undefined) entry.description = pkg.description
+  if (pkg.attribution !== undefined) entry.attribution = pkg.attribution
   if (pkg.conveyor) entry.conveyor = dataCopy(pkg.conveyor)
   if (pkg.interactive) entry.interactive = true
   if (pkg.useParam !== undefined) entry.useParam = pkg.useParam
@@ -277,7 +283,7 @@ function headerLine(e: CatalogEntry): string {
 
 /** One part, either briefly (the summary) or in full (descs, hidden params, every frame fact). */
 export function formatEntry(e: CatalogEntry, verbose: boolean): string[] {
-  const out = [headerLine(e), ...frameLines(e, verbose)]
+  const out = [headerLine(e), ...(e.description ? [`  ${e.description}`] : []), ...(verbose && e.attribution ? [`  credit: ${e.attribution}`] : []), ...frameLines(e, verbose)]
   if (e.signals.length > 0) {
     out.push('  PLC signals (tag name chosen at placement):')
     for (const s of e.signals) out.push(...signalLines(s, verbose))

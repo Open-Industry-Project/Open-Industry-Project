@@ -485,6 +485,17 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
             </p>
           )
         })()}
+      {/* what the part is and whose work is in it, as its author wrote them (PartPackage.description, attribution) */}
+      {!multi && pkg?.description && (
+        <p className="inspector-credit" data-testid="inspector-description">
+          {pkg.description}
+        </p>
+      )}
+      {pkg?.attribution && (
+        <p className="inspector-credit" data-testid="inspector-attribution">
+          {pkg.attribution}
+        </p>
+      )}
       {/* A stopped-scene Use (C, or E while walking) is operating this device: the viewport shows what the press left
           it doing, which is session state and not the saved design below. Said here so the two never silently
           disagree, with the way back. See controller useSessions. */}

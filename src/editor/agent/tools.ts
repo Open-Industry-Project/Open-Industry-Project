@@ -251,7 +251,7 @@ const getPart: AgentTool = {
 const listCatalog: AgentTool = {
   name: 'list_catalog',
   description:
-    'List the parts that can be placed: package id, name, category, and its PLC tag params (in = the PLC drives ' +
+    'List the parts that can be placed: package id, name, category, its description when it has one, and its PLC tag params (in = the PLC drives ' +
     'the part, out = the part reports to the PLC). Optional text filter. get_package has one part\'s full params.',
   inputSchema: {
     type: 'object',
@@ -266,7 +266,7 @@ const listCatalog: AgentTool = {
         const tags = Object.entries(p.params ?? {})
           .filter(([, spec]) => spec.type === 'tag' && !spec.hidden)
           .map(([key, spec]) => `${key} (${spec.dir ?? 'in'}${spec.stType ? ` ${spec.stType}` : ''})`)
-        return { id: p.id, name: p.name, ...(p.category ? { category: p.category } : {}), ...(tags.length > 0 ? { tags } : {}) }
+        return { id: p.id, name: p.name, ...(p.category ? { category: p.category } : {}), ...(p.description ? { description: p.description } : {}), ...(tags.length > 0 ? { tags } : {}) }
       })
   },
 }
@@ -294,7 +294,7 @@ const getPackageTool: AgentTool = {
     } catch (e) {
       frame = { frameError: e instanceof Error ? e.message : String(e) }
     }
-    return { id: pkg.id, name: pkg.name, ...(pkg.category ? { category: pkg.category } : {}), params: visibleParams(pkg), ...frame }
+    return { id: pkg.id, name: pkg.name, ...(pkg.category ? { category: pkg.category } : {}), ...(pkg.description ? { description: pkg.description } : {}), ...(pkg.attribution ? { attribution: pkg.attribution } : {}), params: visibleParams(pkg), ...frame }
   },
 }
 

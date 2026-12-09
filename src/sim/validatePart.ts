@@ -132,6 +132,8 @@ export function validatePart(manifest: PackageManifest, behaviorSource: string):
     geometry: manifest.geometry,
   }
   if (manifest.category !== undefined) pkg.category = manifest.category
+  if (manifest.description !== undefined) pkg.description = manifest.description
+  if (manifest.attribution !== undefined) pkg.attribution = manifest.attribution
   if (decl.interactive) pkg.interactive = true // C-interaction: the behavior reads ctx.used()
   // hand-state param (useParam): the boolean param that is the device's hand state, the state a run starts
   // from, set in the Inspector (Use operates the device and never writes it). Validated here so the editor can
