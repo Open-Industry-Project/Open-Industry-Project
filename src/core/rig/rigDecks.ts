@@ -1,0 +1,159 @@
+// Two checks of a rig's conveying decks at rest, for check-part. Both are mistakes an imported model makes, and
+// neither stops the part loading.
+//
+// A fixed solid standing up through a conveying surface, inside its lane: cargo riding the deck runs into it and
+// the run looks like a jam. The usual cause is a machine body boxed a centimetre taller than its belt.
+//
+// Decks that are not where the part's declared straight bed is: neighbours snap to the bed, not to the decks.
+
+import type { RigGeometry, RigLink } from '../parts/partPackage'
+import { linkHalfExtents, qApply, rigWorldPoses, type LinkPose, type RigParams, type Vec3 } from './rigPose'
+import { rigLinkEmitsBody } from './rigLinkBody'
+
+export interface LaneObstruction {
+  /** the solid link */
+  link: string
+  /** the conveying link it stands in */
+  deck: string
+  /** the deck's top, in part space (m) */
+  surfaceY: number
+  /** the solid's top, in part space (m) */
+  topY: number
+  /** how far the solid reaches into the deck in plan, on the shorter of the two axes (m) */
+  inset: number
+}
+
+export interface Box {
+  min: Vec3
+  max: Vec3
+}
+
+/** a step this low is ridden over like a seam between two conveyors */
+const RISE = 0.002
+/** a solid that only touches the deck's edge in plan is a frame or a guard beside it */
+const INSET = 0.02
+/** a solid rising more than this from the deck's edge is a wall cargo is guided along; lower is a lip it catches on */
+const WALL = 0.03
+
+function grow(min: Vec3, max: Vec3, p: Vec3): void {
+  min[0] = Math.min(min[0], p[0])
+  min[1] = Math.min(min[1], p[1])
+  min[2] = Math.min(min[2], p[2])
+  max[0] = Math.max(max[0], p[0])
+  max[1] = Math.max(max[1], p[1])
+  max[2] = Math.max(max[2], p[2])
+}
+
+function worldBox(half: Vec3, pose: LinkPose): Box {
+  const min: Vec3 = [Infinity, Infinity, Infinity]
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < 8; i++) {
+    const c = qApply(pose.quat, [i & 1 ? half[0] : -half[0], i & 2 ? half[1] : -half[1], i & 4 ? half[2] : -half[2]])
+    grow(min, max, [c[0] + pose.pos[0], c[1] + pose.pos[1], c[2] + pose.pos[2]])
+  }
+  return { min, max }
+}
+
+export interface RestDeck {
+  /** the conveying link */
+  name: string
+  /** its box at rest, in part space (m) */
+  box: Box
+}
+
+/** which links a joint moves: the joint's own link and everything under it */
+function movedBy(geo: RigGeometry): (l: RigLink) => boolean {
+  const byName = new Map(geo.links.map((l) => [l.name, l]))
+  const jointed = new Set(geo.joints.map((j) => j.link))
+  return (l) => {
+    for (let at: RigLink | undefined = l, n = 0; at && n <= geo.links.length; at = at.parent ? byName.get(at.parent) : undefined, n++) {
+      if (jointed.has(at.name)) return true
+    }
+    return false
+  }
+}
+
+/** A rig's fixed, level decks at rest: each `conveys` box link that lies flat, is not arrayed and no joint moves. */
+export function restDecks(geo: RigGeometry, params: RigParams, poses = rigWorldPoses(geo, {}, undefined, 1, params)): RestDeck[] {
+  const moves = movedBy(geo)
+  const decks: RestDeck[] = []
+  for (const l of geo.links) {
+    const pose = poses.get(l.name)
+    if (!l.conveys || l.array || l.shape.kind !== 'box' || !pose || moves(l)) continue
+    // a deck stood on its edge or tilted has no level top to stand above
+    if (qApply(pose.quat, [0, 1, 0])[1] < 0.999) continue
+    decks.push({ name: l.name, box: worldBox(linkHalfExtents(l, params), pose) })
+  }
+  return decks
+}
+
+export interface BedMisfit {
+  /** what to add to every top-level link's offset so the decks sit where the bed is (m) */
+  shift: Vec3
+  /** the decks' length along X and width along Z, taken together (m) */
+  length: number
+  width: number
+  /** true when the decks are not where a bed centred on the origin, with its top at y = 0, expects them */
+  offCentre: boolean
+  /** true when the decks' length differs from the bed's */
+  wrongLength: boolean
+}
+
+/**
+ * How a rig's fixed decks sit against a straight bed of `length`, or null when they fit or the rig has none.
+ * A straight bed is centred on the part's origin with its surface at y = 0, and neighbours butt its two ends. A
+ * model that keeps its own origin (the floor under one end) has its decks somewhere else, so a neighbour snaps to
+ * a point the cargo never reaches.
+ */
+export function straightBedMisfit(geo: RigGeometry, params: RigParams, length: number): BedMisfit | null {
+  const decks = restDecks(geo, params)
+  if (decks.length === 0) return null
+  const min: Vec3 = [Infinity, Infinity, Infinity]
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity]
+  for (const d of decks) {
+    grow(min, max, d.box.min)
+    grow(min, max, d.box.max)
+  }
+  const TOL = 0.01
+  const shift: Vec3 = [-(min[0] + max[0]) / 2, -max[1], -(min[2] + max[2]) / 2]
+  const offCentre = shift.some((v) => Math.abs(v) > TOL)
+  const wrongLength = Math.abs(max[0] - min[0] - length) > 2 * TOL
+  if (!offCentre && !wrongLength) return null
+  return { shift, length: max[0] - min[0], width: max[2] - min[2], offCentre, wrongLength }
+}
+
+/**
+ * The solids of a rig that stand in a conveying lane at rest, at these params.
+ *
+ * A deck is a `conveys` box link lying flat. A solid counts when it is a fixed collision body that starts at or
+ * below the deck's top, ends above it, and reaches into the deck in plan. Left out, since they are in the lane on
+ * purpose or not at rest: a link a joint moves (a stop blade, a pusher), a side guard or rail, an arrayed link,
+ * another deck, and a wall that comes in from the deck's edge (a frame member or a guide narrowing the lane).
+ */
+export function laneObstructions(geo: RigGeometry, params: RigParams): LaneObstruction[] {
+  const poses = rigWorldPoses(geo, {}, undefined, 1, params)
+  const moves = movedBy(geo)
+  const decks = restDecks(geo, params, poses)
+  if (decks.length === 0) return []
+  const out: LaneObstruction[] = []
+  for (const l of geo.links) {
+    const pose = poses.get(l.name)
+    if (!pose || l.array || l.sideGuard || l.sideRail || moves(l) || !rigLinkEmitsBody(l, params)) continue
+    const box = worldBox(linkHalfExtents(l, params), pose)
+    for (const d of decks) {
+      const top = d.box.max[1]
+      if (box.max[1] <= top + RISE || box.min[1] > top + RISE) continue
+      const ix = Math.min(box.max[0], d.box.max[0]) - Math.max(box.min[0], d.box.min[0])
+      const iz = Math.min(box.max[2], d.box.max[2]) - Math.max(box.min[2], d.box.min[2])
+      // reaching in less than INSET is an edge touch, unless the solid is that thin and wholly inside
+      const inX = ix > INSET || (ix > 0 && ix >= box.max[0] - box.min[0] - 1e-9)
+      const inZ = iz > INSET || (iz > 0 && iz >= box.max[2] - box.min[2] - 1e-9)
+      if (!inX || !inZ) continue
+      const fromEdge = box.min[0] <= d.box.min[0] || box.max[0] >= d.box.max[0] || box.min[2] <= d.box.min[2] || box.max[2] >= d.box.max[2]
+      if (fromEdge && box.max[1] > top + WALL) continue
+      out.push({ link: l.name, deck: d.name, surfaceY: top, topY: box.max[1], inset: Math.min(ix, iz) })
+      break
+    }
+  }
+  return out
+}

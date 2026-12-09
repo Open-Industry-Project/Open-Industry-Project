@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest'
+import { laneObstructions, straightBedMisfit } from './rigDecks'
+import type { RigGeometry, RigJoint, RigLink } from '../parts/partPackage'
+
+// a deck 2 m long and 0.6 m wide with its top at y = 0.4
+const deck: RigLink = { name: 'deck', shape: { kind: 'box', size: [2, 0.1, 0.6] }, offset: [0, 0.35, 0], conveys: true }
+const rig = (links: RigLink[], joints: RigJoint[] = []): RigGeometry => ({ kind: 'rig', links: [deck, ...links], joints })
+const box = (name: string, size: [number, number, number], offset: [number, number, number], more: Partial<RigLink> = {}): RigLink => ({ name, shape: { kind: 'box', size }, offset, ...more })
+
+describe('laneObstructions', () => {
+  it('reports a fixed solid that stands above the deck inside its lane', () => {
+    // a machine body boxed 13 mm taller than the belt it holds
+    const found = laneObstructions(rig([box('body', [1, 0.413, 0.5], [0, 0.2065, 0])]), {})
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ link: 'body', deck: 'deck' })
+    expect(found[0]!.surfaceY).toBeCloseTo(0.4, 9)
+    expect(found[0]!.topY).toBeCloseTo(0.413, 9)
+    expect(found[0]!.inset).toBeCloseTo(0.5, 9)
+  })
+
+  it('passes a solid at or under the deck top, beside the deck, or hung above it', () => {
+    expect(laneObstructions(rig([box('frame', [2, 0.4, 0.6], [0, 0.2, 0])]), {})).toEqual([])
+    expect(laneObstructions(rig([box('seam', [2, 0.4015, 0.6], [0, 0.20075, 0])]), {})).toEqual([])
+    // a side frame touching the deck's edge
+    expect(laneObstructions(rig([box('side', [2, 0.6, 0.05], [0, 0.3, 0.315])]), {})).toEqual([])
+    // a portal beam the cargo passes under
+    expect(laneObstructions(rig([box('portal', [0.1, 0.1, 0.8], [0, 0.95, 0])]), {})).toEqual([])
+  })
+
+  it('passes what is in the lane on purpose', () => {
+    const stop = box('stop', [0.02, 0.2, 0.5], [0.9, 0.45, 0])
+    const joint: RigJoint = { name: 'raise', link: 'stop', type: 'prismatic', axis: [0, 1, 0], min: -0.2, max: 0 }
+    expect(laneObstructions(rig([stop, box('pad', [0.02, 0.05, 0.4], [0, 0.1, 0], { parent: 'stop' })], [joint]), {})).toEqual([])
+    expect(laneObstructions(rig([box('wall', [2, 0.3, 0.05], [0, 0.45, 0.25], { sideGuard: 'left' })]), {})).toEqual([])
+    expect(laneObstructions(rig([box('ghost', [1, 0.5, 0.5], [0, 0.25, 0], { collision: 'none' })]), {})).toEqual([])
+    expect(laneObstructions(rig([box('option', [1, 0.5, 0.5], [0, 0.25, 0], { showParam: 'fitted' })]), { fitted: false })).toEqual([])
+  })
+
+  it('measures a turned solid by where it stands', () => {
+    // 0.4 m long, along the lane as drawn and across it once turned a quarter about Y
+    const bar = box('bar', [0.4, 0.5, 0.1], [0, 0.25, 0], { rotation: [0, Math.PI / 2, 0] })
+    expect(laneObstructions(rig([bar]), {})[0]!.inset).toBeCloseTo(0.1, 6)
+  })
+
+  it('passes a wall that comes in from the deck edge, and reports a low lip there', () => {
+    // a frame member 6 cm into the deck: 85 mm high it guides the cargo, 5 mm high it catches it
+    expect(laneObstructions(rig([box('member', [0.3, 0.485, 0.2], [0, 0.2425, 0.34])]), {})).toEqual([])
+    expect(laneObstructions(rig([box('lip', [0.3, 0.405, 0.2], [0, 0.2025, 0.34])]), {})).toHaveLength(1)
+    // the same wall standing clear of every edge blocks the lane
+    expect(laneObstructions(rig([box('post', [0.3, 0.485, 0.2], [0, 0.2425, 0])]), {})).toHaveLength(1)
+  })
+
+  it('reports a thin plate wholly inside the lane, and not one that only touches the edge', () => {
+    expect(laneObstructions(rig([box('plate', [0.01, 0.5, 0.3], [0, 0.25, 0])]), {})).toHaveLength(1)
+    expect(laneObstructions(rig([box('strip', [2, 0.405, 0.05], [0, 0.2025, 0.315])]), {})).toEqual([])
+  })
+})
+
+describe('straightBedMisfit', () => {
+  const at = (x: number, y: number, z: number, len = 2): RigGeometry => ({ kind: 'rig', links: [box('deck', [len, 0.1, 0.6], [x, y - 0.05, z], { conveys: true })], joints: [] })
+
+  it('passes decks centred on the origin with their top at y = 0', () => {
+    expect(straightBedMisfit(at(0, 0, 0), {}, 2)).toBeNull()
+    expect(straightBedMisfit({ kind: 'rig', links: [box('frame', [2, 0.4, 0.6], [0, -0.3, 0])], joints: [] }, {}, 2)).toBeNull()
+  })
+
+  it('gives the shift that puts a model with its own origin on the bed', () => {
+    // the model's origin is the floor under the bed, 0.2 m off to one side
+    const m = straightBedMisfit(at(0.03, 0.8, -0.2), {}, 2)!
+    expect(m.offCentre).toBe(true)
+    expect(m.wrongLength).toBe(false)
+    expect(m.shift[0]).toBeCloseTo(-0.03, 9)
+    expect(m.shift[1]).toBeCloseTo(-0.8, 9)
+    expect(m.shift[2]).toBeCloseTo(0.2, 9)
+  })
+
+  it('takes decks in a row as one bed, and reports a length the bed does not have', () => {
+    const row: RigGeometry = { kind: 'rig', links: [box('a', [1, 0.1, 0.6], [-0.5, -0.05, 0], { conveys: true }), box('b', [1, 0.1, 0.6], [0.5, -0.05, 0], { conveys: true })], joints: [] }
+    expect(straightBedMisfit(row, {}, 2)).toBeNull()
+    expect(straightBedMisfit(row, {}, 3)).toMatchObject({ offCentre: false, wrongLength: true, length: 2 })
+  })
+})

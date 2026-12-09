@@ -20,6 +20,10 @@
 //                  is a warning with the fix (an off-centre import, stale bounds, a missing bounds.bottom).
 //   4. host facts - a drawn part's host-fed params (src/core/parts/hostFacts.ts): one its own declarations say it
 //                  needs and it leaves out is a warning, since that fact then never reaches it.
+//   A rig's fixed solid standing up through a conveying deck, inside its lane, is a warning: cargo runs into it
+//   (src/core/rig/rigDecks.ts). A wall coming in from the deck's edge is read as a guide and passed.
+//   Decks that are not where the part's declared straight bed is are a warning with the offset that fixes it, and
+//   a rig that conveys with no bed declared says so in the readout: other conveyors snap to a bed, never to a deck.
 //   A category one or two letters off a standard one, or off one an earlier folder in the run names, is a warning
 //   too: any name is a catalog tab of its own (src/core/parts/partCategory.ts).
 //
@@ -68,6 +72,7 @@ try {
   const { instantiatePartScript } = await vite.ssrLoadModule('/src/core/parts/partScript.ts')
   const { compileRig } = await vite.ssrLoadModule('/src/core/rig/rigCompile.ts')
   const { hostFactWarnings } = await vite.ssrLoadModule('/src/core/parts/hostFacts.ts')
+  const { laneObstructions, restDecks, straightBedMisfit } = await vite.ssrLoadModule('/src/core/rig/rigDecks.ts')
   const { joinAssetFiles } = await vite.ssrLoadModule('/src/core/parts/partAssets.ts')
   const { PART_CATEGORIES, nearCategory } =await vite.ssrLoadModule('/src/core/parts/partCategory.ts')
   // the categories a part's could be a misspelling of: the standard four, and those the folders checked before it name
@@ -329,6 +334,27 @@ try {
         if (over.length > 0) report.warnings.push(`joint "${j.name}": ${over.map((k) => `${k} ${j[k]}`).join(', ')} is more than a full turn; a revolute joint's limits are in radians. If you meant degrees, that is ${over.map((k) => `${k} ${asRad(j[k])}`).join(', ')}`)
       }
     }
+    // A fixed solid standing up through a conveying deck stops the cargo riding it, and the run only shows a jam.
+    if (geo.kind === 'rig') {
+      try {
+        const defaults = Object.fromEntries(Object.entries(pkg.params ?? {}).map(([k, v]) => [k, v.default]))
+        for (const o of laneObstructions(geo, defaults)) {
+          report.warnings.push(`link "${o.link}" is solid up to y = ${round(o.topY)} inside the lane of the conveying link "${o.deck}" (top at y = ${round(o.surfaceY)}): cargo on the deck runs into it. Lower it to the deck top, move it out of the lane, or set \`collision: 'none'\` if it is only drawn`)
+        }
+        // Other conveyors snap to a declared bed, never to a deck. A straight bed is centred on the origin with its
+        // surface at y = 0, so a model that keeps its own origin has its decks somewhere else.
+        const fp = report.summary.footprint
+        if (pkg.conveyor?.bed === 'straight' && fp) {
+          const m = straightBedMisfit(geo, defaults, fp.x[1] - fp.x[0])
+          if (m?.offCentre) report.warnings.push(`the conveying decks are not where the straight bed is (the bed is centred on the origin, with its surface at y = 0): another conveyor would snap to the bed and miss them. Add [${m.shift.map(round).join(', ')}] to the offset of every top-level link`)
+          if (m?.wrongLength) report.warnings.push(`the conveying decks are ${round(m.length)} m long but the straight bed is ${round(fp.x[1] - fp.x[0])} m: another conveyor would butt an end the decks do not have. Set the length param's default (and min and max, when the model fixes it) to ${round(m.length)}`)
+        } else if (!pkg.conveyor?.bed && restDecks(geo, defaults).length > 0) {
+          report.summary.noBed = true
+        }
+      } catch (e) {
+        report.warnings.push(`could not check the conveying lanes: ${e.message}`)
+      }
+    }
     // A part with no collision body at all can't stop, carry or push anything - usually a mesh-only import.
     if (geo.kind === 'rig' && report.summary.colliders.length === 0 && report.summary.conveys.length === 0 && report.summary.zones.length === 0) {
       report.warnings.push('no link builds a collision body (mesh links are visual-only unless they declare `collision`): cargo will pass through this part')
@@ -374,6 +400,7 @@ if (asJson) {
     const list = (label, xs) => xs.length > 0 && console.log(`    ${label.padEnd(8)}${xs.join(', ')}`)
     list('collide', s.colliders)
     list('conveys', s.conveys)
+    if (s.noBed) console.log('            (no `conveyor.bed`, so other conveyors do not snap to this part: docs/part-authoring-guide.md "A machine that conveys")')
     list('beams', s.beams)
     list('zones', s.zones)
     list('weighs', s.loadCells)

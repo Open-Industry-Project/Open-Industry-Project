@@ -1341,6 +1341,39 @@ Drive the joint from a tag as a primitive rig does (`ctx.setJoint`, gated on `ta
 [Behavior](#behavior-the-ctx-surface)). Then run `npm run check-part` (the footprint should match the
 `inspect-glb` whole-model size) and the rest of [Verify it headless](#verify-it-headless).
 
+### A machine that conveys
+
+A model of a machine with a belt through it (a checkweigher, a detector, a wrapper) carries cargo on hidden
+`conveys` box links placed on its belts. That makes it run, and it does not yet join a line: other conveyors snap to
+a part's declared bed, never to a deck, so without one the machine can only be placed by coordinates. Give it a bed:
+
+1. Move the model so the part's origin is midway between the two ends of the deck, on the deck's top. Add the same
+   offset to every top-level link, and give `bounds` a negative `bottom` (the floor is now below the origin).
+2. Declare the bed and its two locked params, as [the smallest conveyor](#the-smallest-conveyor) describes for a
+   conveyor whose size is fixed by its model:
+
+   ```jsonc
+   "conveyor": { "bed": "straight", "surface": "belt", "speedParam": "speed" }
+   ```
+
+   ```js
+   length: { type: 'number', default: 3, min: 3, max: 3, hidden: true, handle: { kind: 'face', axis: 'x' }, desc: 'Bed length, fixed by the model.' },
+   width: { type: 'number', default: 0.4, min: 0.4, max: 0.4, hidden: true, handle: { kind: 'face', axis: 'z' }, desc: 'Bed width, fixed by the model.' },
+   ```
+
+3. Run `npm run check-part`. It warns when the decks are not where the bed is, with the offset that puts them there,
+   and when the bed's length is not the decks'. A rig that conveys with no bed declared says so in the readout.
+4. Run `npm run snap-part -- <folder> --onto oip.roller-conveyor --at 3,0,0` to see a neighbour's end meet the
+   machine's. In a line, seat the machine with `snap-part --write` like any conveyor.
+
+The bed has two ends, on the part's X axis. A machine with a side exit (a transfer) takes a neighbour on its flank as
+a side merge. A deck a joint moves (a lift table) is not part of the bed.
+
+`check-part` also warns about a fixed solid that stands up through a deck inside its lane. A machine body boxed a
+few millimetres taller than its belt stops every load, and the run only shows a jam. Lower the box to the deck's
+top or move it out of the lane. A wall that comes in from the deck's edge and stands more than 3 cm above it is read
+as a guide and passed.
+
 ## Params
 
 Params are declared in `definePart({ params: { … } })`. The Inspector renders them, instances override them,
