@@ -1973,9 +1973,11 @@ definePart({
 ```
 
 - The controller owns the robot's **jobs**: programs of steps taught in the Inspector (Move to a waypoint, stopping
-  or blending through it; Grip on or off; Wait; Wait for an input; Set an output). The PLC picks a job by number on
+  or blending through it, at a percent of the joint speed; Grip on or off; Wait; Wait for an input; Set an output). The PLC picks a job by number on
   the command tag, pulses Execute and waits for Done; an Enable input holds the arm while the cell is unsafe. A robot
-  with no jobs takes a waypoint row as the command and holds its grip from the gripper tag.
+  with no jobs takes a waypoint row as the command and holds its grip from the gripper tag. A step is the row
+  `[job, op, a, b, c]`; a Move is `[job, 1, waypoint, corner, speed]`, and a Move with no speed, or 0, runs at the
+  whole joint speed.
 - Motion is one coordinated trapezoidal profile per move over every joint, and blend points overlap two moves so
   each joint's speed changes smoothly.
 - It reads the part's params by fixed names, declared like any other params (the list is on `RobotController` in

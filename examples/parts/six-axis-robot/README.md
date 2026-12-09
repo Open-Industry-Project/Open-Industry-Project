@@ -12,7 +12,7 @@ joint pose.
 - **`part.js`** is the source to read. It declares a `robot`, so it runs the app's robot controller
   ([src/core/robot/robotController.ts](../../../src/core/robot/robotController.ts)), the one every robot part shares,
   with `ctx.robot.step()`. The robot owns its jobs: short programs of steps (Move to a named waypoint, stopping on it
-  or blending through it; Vacuum on/off; Wait; Wait for an input; Set an output) taught in the Inspector. A PLC runs a
+  or blending through it, at a percent of the joint speed; Vacuum on/off; Wait; Wait for an input; Set an output) taught in the Inspector. A PLC runs a
   job by number (command tag + an Execute edge) and waits for Done. An Enable input holds the arm where it is while
   the cell is unsafe. Motion is one coordinated trapezoidal profile per move, and blend points overlap two moves so
   each joint's speed changes smoothly instead of jumping. A robot with no jobs falls back to single moves (the

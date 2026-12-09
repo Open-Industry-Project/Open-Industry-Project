@@ -37,10 +37,11 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
     {
       code: ROBOT_OP.move,
       label: 'Move',
-      desc: 'Move the arm to a waypoint. Stop arrives exactly and stands still; Blend rounds the corner and carries on into the next move.',
+      desc: 'Move the arm to a waypoint. Stop arrives exactly and stands still; Blend rounds the corner and carries on into the next move. Speed is a percent of the joint speed: lower it to come down onto a pick or a place.',
       args: [
         { kind: 'row', of: 'waypoints', label: 'To' },
         { kind: 'choice', label: 'Corner', options: [{ value: 0, label: 'Stop' }, { value: 1, label: 'Blend' }] },
+        { kind: 'number', label: 'Speed', unit: '%', min: 1, max: 100, step: 5, default: 100 },
       ],
     },
     { code: ROBOT_OP.grip, label: 'Grip', desc: 'Close or open the gripper. The load is held from the step it closes to the step it opens.', args: [{ kind: 'choice', options: ON_OFF }] },
@@ -66,7 +67,7 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
     waypoints: { type: 'numberList', columns, arity, default: [home], rowNames: 'waypointNames', label: 'Waypoints', group: 'Motion', desc: 'The poses this robot knows, one row of joint positions each. Pose the arm with the viewport gizmo and use Capture Pose to add one.' },
     waypointNames: { type: 'string', default: 'Home', hidden: true, label: 'Waypoint names' },
     blendWaypoints: { type: 'numberList', rowsOf: 'waypoints', arity: 1, default: [], label: 'Pass-through waypoints (robots without jobs)', group: 'Motion', desc: 'For a robot with no jobs: the waypoints the arm only passes through, rounding the corner instead of stopping.' },
-    jobs: { type: 'numberList', arity: 4, default: [], program: { names: 'jobNames', ops }, label: 'Jobs', desc: 'The robot\'s own programs. The PLC runs one by number (the command tag) and the robot does the whole thing: moves, grip, waits, and the signals it sends back.' },
+    jobs: { type: 'numberList', arity: 5, default: [], program: { names: 'jobNames', ops }, label: 'Jobs', desc: 'The robot\'s own programs. The PLC runs one by number (the command tag) and the robot does the whole thing: moves, grip, waits, and the signals it sends back.' },
     jobNames: { type: 'string', default: '', hidden: true, label: 'Job names' },
     pose: { type: 'numberList', rows: 1, columns, arity, default: [home], label: 'Idle pose', group: 'Start state', desc: 'The pose the robot rests in until its first command.' },
     commandTag: tag('in', 'INT', 'Command tag (job number)', 'Which job to run: 1 is the first job. A robot with no jobs takes a waypoint row here instead (0 is the first). Set it before pulsing Execute.'),

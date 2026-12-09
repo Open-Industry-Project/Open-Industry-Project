@@ -86,6 +86,13 @@ function robot(overrides: Record<string, ParamValue> = {}) {
   }
 }
 
+/** where the arm stands when a one-step job is over */
+function robotAt(step: number[]): number[] {
+  const r = robot({ jobs: [step] })
+  r.run(1)
+  return r.untilDone().at(-1)!
+}
+
 const near = (q: readonly number[], pose: readonly number[], tol = 0.01) => q.every((v, i) => Math.abs(v - pose[i]!) < tol)
 
 describe('six-axis robot jobs', () => {
@@ -97,6 +104,25 @@ describe('six-axis robot jobs', () => {
     const poses = r.untilDone()
     expect(poses.some((q) => near(q, WAYPOINTS[1]!, 0.05))).toBe(true) // it stopped on the first move's pose
     expect(near(poses.at(-1)!, WAYPOINTS[3]!)).toBe(true)
+  })
+
+  it('moves a step at its own share of the joint speed, and a step with no speed at all of it', () => {
+    // home to above place turns j1 90 degrees; the joint speed is 120 deg/s
+    const run = (step: number[]): { ticks: number; top: number } => {
+      const r = robot({ jobs: [step] })
+      const poses = [r.run(1), ...r.untilDone()]
+      const top = Math.max(...poses.slice(1).map((q, i) => Math.abs(q[0]! - poses[i]![0]!) / DT))
+      return { ticks: poses.length, top }
+    }
+    const full = run([0, MOVE, 3, 0, 100])
+    expect(full.top).toBeCloseTo(120, 0)
+    // a row written before a Move had a speed, and one padded with 0 on load, run as they did
+    expect(run([0, MOVE, 3, 0])).toEqual(full)
+    expect(run([0, MOVE, 3, 0, 0])).toEqual(full)
+    const half = run([0, MOVE, 3, 0, 50])
+    expect(half.top).toBeCloseTo(60, 0)
+    expect(half.ticks).toBeGreaterThan(full.ticks * 1.5)
+    expect(near([...robotAt([0, MOVE, 3, 0, 50])], WAYPOINTS[3]!)).toBe(true)
   })
 
   it('ignores a command with no job behind it, and a waypoint number once it has jobs', () => {

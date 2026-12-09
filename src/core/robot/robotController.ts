@@ -21,7 +21,9 @@
 import { hostCopy } from '../hostCopy'
 import type { RobotDeclaration } from '../parts/partPackage'
 
-/** The job step vocabulary: a step is the row [job, op, a, b] of the `jobs` param. */
+/** The job step vocabulary: a step is the row [job, op, a, b, c] of the `jobs` param. A Move is [job, move, waypoint,
+ *  corner, speed], its speed a percent of the `speed` param; a row with no fifth value, or one not above 0, moves at
+ *  the whole of it, so a job written before a Move had a speed runs as it did. */
 export const ROBOT_OP = { move: 1, grip: 2, wait: 3, waitFor: 4, setOutput: 5 } as const
 /** robot inputs and outputs, as `in1Tag`..`in4Tag` and `out1Tag`..`out4Tag` */
 export const ROBOT_IO_COUNT = 4
@@ -162,8 +164,10 @@ export function robotJobCount(rows: readonly (readonly number[])[], names: unkno
   return rows.reduce((n, r) => Math.max(n, r[0]! + 1), splitNames(names).length)
 }
 
-/** One move: its start pose, the signed change per joint, the dominant joint's distance, progress and path speed. */
+/** One move: its start pose, the signed change per joint, the dominant joint's distance, progress and path speed,
+ *  and the share of the robot's joint speed it may reach (1 = all of it). */
 interface Segment {
+  scale: number
   from: number[]
   span: number[]
   len: number
@@ -194,7 +198,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
   // each grip joint's position: the tool's and the arm's own hand's, the one not gripping standing open
   const gripAt = new Map<string, number>()
   const outputs = new Array<boolean>(ROBOT_IO_COUNT).fill(false)
-  const segment = (start: readonly number[]): Segment => ({ from: start.slice(), span: new Array<number>(n).fill(0), len: 0, prog: 0, vel: 0 })
+  const segment = (start: readonly number[], scale = 1): Segment => ({ scale, from: start.slice(), span: new Array<number>(n).fill(0), len: 0, prog: 0, vel: 0 })
   let seg = segment(cur)
   // moves still finishing under the active one (a via-point move that handed off early)
   let tails: Segment[] = []
@@ -233,10 +237,10 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
 
   // Start a move to `tgt`, planned from where the previous move ENDS: a move still running becomes a tail and covers
   // the difference.
-  const startMove = (tgt: readonly number[]): void => {
+  const startMove = (tgt: readonly number[], scale = 1): void => {
     if (seg.prog < seg.len) tails.push(seg)
     const start = seg.from.map((f, i) => f + seg.span[i]!)
-    seg = segment(start)
+    seg = segment(start, scale)
     for (let i = 0; i < n; i++) {
       const s = spec[i]!
       // a revolute joint takes the shortest-angle landing while it stays inside the limits; otherwise the raw target,
@@ -260,7 +264,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
   // wait-for holds the job until it is done.
   const runJob = (io: RobotIo, poses: readonly (readonly number[])[], blend: number): void => {
     for (let guard = 0; guard < MAX_STEPS_PER_TICK && pc < steps.length; guard++) {
-      const [, op, a = 0, b = 0] = steps[pc]!.values
+      const [, op, a = 0, b = 0, c = 0] = steps[pc]!.values
       if (op === ROBOT_OP.move) {
         if (!started) {
           const pose = poses[a]
@@ -269,7 +273,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
             pc = steps.length
             return
           }
-          startMove(pose)
+          startMove(pose, c > 0 ? Math.min(c, 100) / 100 : 1)
           started = true
         }
         if (!moveOver(b === 1, blend)) return
@@ -336,16 +340,16 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     if (jobs === 0) gripClosed = io.readTag(tagName(P.gripperTag))
     if (job >= 0 && enabled) runJob(io, poses, blend)
 
-    // The tails' speeds come off the new move's cap, so no joint passes `speed` through a blend. Not enabled, every
-    // move brakes to a stop where it is.
+    // Each move is capped at its own share of `speed`. The tails' speeds come off the new move's cap, so no joint
+    // passes that through a blend. Not enabled, every move brakes to a stop where it is.
     const accel = num('accel', 720)
     const vMax = enabled ? num('speed', 120) : 0
     let tailVel = 0
     for (const t of tails) {
-      advance(t, vMax, accel, dt, io)
+      advance(t, vMax * t.scale, accel, dt, io)
       tailVel += t.vel
     }
-    advance(seg, Math.max(vMax - tailVel, 0), accel, dt, io)
+    advance(seg, Math.max(vMax * seg.scale - tailVel, 0), accel, dt, io)
     const u = fraction(seg)
     for (let i = 0; i < n; i++) cur[i] = seg.from[i]! + seg.span[i]! * u
     for (const t of tails) {
