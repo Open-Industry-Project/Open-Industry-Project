@@ -389,10 +389,7 @@ plugs []
 params reserved=[] tags=[tag:out:BOOL,mutingLampTag:in:BOOL]
 lamps [muting,ossd,stop] animates=false
   link field {shape:frame}
-  link beam1 {sensesBeam:true,shape:frame}
-  link beam2 {sensesBeam:true,shape:frame}
-  link beam3 {sensesBeam:true,shape:frame}
-  link beam4 {sensesBeam:true,shape:frame}
+  link beams {sensesBeam:true,shape:frame}
   drawn[0] {collision:static,material:housing}
   drawn[1] {collision:static,material:housing}
   drawn[2] {material:cap}

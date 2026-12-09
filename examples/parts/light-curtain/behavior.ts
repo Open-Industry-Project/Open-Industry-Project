@@ -1,5 +1,5 @@
 // Light Curtain — a multi-beam safety light grid guarding an opening: two slim columns, the emitter at local -X and
-// the receiver at +X, and four beams across the gap between them. Its output is the curtain's OSSD: TRUE while every
+// the receiver at +X, and a row of beams 0.1 m apart across the gap between them. Its output is the curtain's OSSD: TRUE while every
 // beam is clear, FALSE the moment anything breaks one, a load or a person alike. Fail-safe by construction: a curtain
 // that never publishes, or loses its wire, reads the same as a tripped one.
 //
@@ -10,18 +10,16 @@
 // arriving the way loads do and may be ignored. So the layout of those sensors, their wiring and the block's settings are all things an author
 // can get wrong, exactly as on a real line. The program lights the curtain's muting lamp through `mutingLampTag`.
 //
-// Demonstrates several beams on one part (ctx.sense per beam link), a beam-length param (`rangeParam`), an indicator
+// Demonstrates a row of beams as one link (a `beam` link with an `array`, read by one ctx.sense), a beam-length param (`rangeParam`), an indicator
 // lamp the PLC drives (`readTag`), and procedural hardware whose lamps (geometry() `lamps` submeshes) follow
 // param-driven column heights.
-
-const BEAMS = ['beam1', 'beam2', 'beam3', 'beam4']
 
 definePart({
   lamps: ['ossd', 'stop', 'muting'],
   params: {
     width: { type: 'number', default: 1.4, min: 0.3, max: 4, step: 0.01, label: 'Protected width (m)', desc: 'The clear gap between the two columns, which the beams span. The part origin is its centre, on the floor.' },
     fieldBottom: { type: 'number', default: 0.3, min: 0, max: 2, step: 0.01, label: 'Lowest beam (m)', desc: 'Height of the bottom beam above the floor. Where a conveyor passes through, put it just above the conveying surface: nothing can pass below that.' },
-    fieldHeight: { type: 'number', default: 0.9, min: 0.2, max: 2, step: 0.01, label: 'Beam span (m)', desc: 'From the lowest beam to the highest. The four beams are spread evenly across it, and the columns stand 0.1 m above the top one.' },
+    fieldHeight: { type: 'number', default: 0.9, min: 0.2, max: 2, step: 0.01, label: 'Beam span (m)', desc: 'From the lowest beam to the highest. The beams stand 0.1 m apart across it, and the columns stand 0.1 m above the top one.' },
     showBeam: { type: 'boolean', default: true, label: 'Show beams', desc: 'Draw the beams in the viewport. A viewing aid only - hiding them does not change what the curtain sees.' },
     tag: { type: 'tag', dir: 'out', stType: 'BOOL', default: '', label: 'OSSD tag (true = clear)', group: 'Comms', desc: 'The safety output: true while every beam is clear, false while anything interrupts one. Muting a load through is the program\'s job: feed this and the muting sensors to a muting block, and its output into the run permit.' },
     mutingLampTag: { type: 'tag', dir: 'in', stType: 'BOOL', default: '', label: 'Muting lamp tag', group: 'Comms', desc: 'Optional: the program lights the muting lamp on the emitter\'s cap with this while it is muting the curtain.' },
@@ -61,11 +59,9 @@ definePart({
   },
   react(ctx) {
     const w = ctx.params.width
-    let clear = true
-    for (const b of BEAMS) {
-      const s = ctx.sense(b)
-      if (s.hit && s.distance <= w) clear = false
-    }
+    // the row reads as one beam: its nearest hit, or clear when every ray is clear
+    const s = ctx.sense('beams')
+    let clear = !(s.hit && s.distance <= w)
     // a PLC that drives this tag is watching a real curtain (Watch only): the lamps show what that curtain reports
     if (ctx.params.tag && ctx.tagDriven(ctx.params.tag)) clear = !!ctx.readTag(ctx.params.tag)
     ctx.lamps.ossd = clear

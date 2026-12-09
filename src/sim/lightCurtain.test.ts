@@ -61,7 +61,7 @@ describe('light curtain', () => {
 
   it('drops its output for a load in the beams: it does not mute, the program does', () => {
     world = make()
-    world.spawnBoxAt(0, 0.5, 0, 0.3, 0.2, 0.2) // a case standing in the field, beams 1 and 2 through it
+    world.spawnBoxAt(0, 0.5, 0, 0.3, 0.2, 0.2) // a case standing in the field, the rays at 0.4 to 0.6 m through it
     expect(ossd(world)).toBe(false)
   })
 
