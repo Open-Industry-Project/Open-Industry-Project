@@ -64,7 +64,7 @@ function segmentBox(link: RigLink, axis: number, center: number, len: number): R
  *  whenever the gap covers the link origin (the "stair removes the entire railing side" bug). Exported for the
  *  renderer, which routes railing links between the instanced-array and split-mesh paths by the same test. */
 export function isMultiInstance(array: RigLink['array']): boolean {
-  return !!array && (array.grid !== undefined || array.distribute !== undefined || array.count !== undefined)
+  return !!array && (array.grid !== undefined || array.distribute !== undefined || array.count !== undefined || array.copies !== undefined)
 }
 
 /**

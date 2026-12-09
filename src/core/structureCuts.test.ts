@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyPlatformCut, applyStairLift } from './structureCuts'
+import { applyPlatformCut, applyStairLift, isMultiInstance } from './structureCuts'
 import type { PartPackage } from './parts/partPackage'
 
 type RigGeo = Extract<PartPackage['geometry'], { kind: 'rig' }>
@@ -132,6 +132,15 @@ function stairGeo(): RigGeo {
     ],
   } as unknown as RigGeo
 }
+
+describe('isMultiInstance', () => {
+  it('counts every array form that makes several instances, and not a bare switch', () => {
+    expect(isMultiInstance({ count: 'n', step: [1, 0, 0] })).toBe(true)
+    expect(isMultiInstance({ copies: 4, step: [1, 0, 0] })).toBe(true)
+    expect(isMultiInstance({})).toBe(false)
+    expect(isMultiInstance(undefined)).toBe(false)
+  })
+})
 
 describe('applyStairLift - raise the whole flight flush to the deck, keep the foot floor-seated', () => {
   const LIFT = 0.086
