@@ -63,8 +63,29 @@ next one.
 line (`dropRetiredSnapKinds`, run by `upgradeStoredPackage`). A device seats on a host with `mounts`, and a host
 offers a mount line with `surfaces`.
 
+A part's top-level `ports` are a different thing: see "Declared ports" below.
+
 Every snap kind has an entry in `SNAP_KIND_OWNER` (bundledPackageData.test.ts): the shipped part that declares it,
 or a deliberate SDK-only mark with its reason. A kind that only synthetic specimens would use has no place there.
+
+## Declared ports
+
+A part names the places cargo enters or leaves it that its bed cannot describe, in the manifest's top-level `ports`
+(`PartPort`, partPackage.ts). A port has a `name`, a point `at` in the part's frame (`atParams` moves it with a
+size param), a horizontal direction `out` that points away from the part, and optionally a `flow` (`in`, `out`,
+`both`), the `width` of the lane and the `frame` thickness a neighbour's end stays clear of. A bed's two ends and
+its flanks need no declaration.
+
+- `partPortsOf(part)` (core/parts/partPorts.ts) is the one resolver: ports in world space at the part's pose.
+- `snapPorts` (snapConveyor.ts) offers a conveyor end a seat at each port: centred on it, in line with `out`, the
+  end standing `frame` outside the point. An end that carries cargo the wrong way for the port's `flow` is refused.
+  The join is labelled `<end> -> port:<name>`.
+- A port seat outranks every other candidate on the same target (`snapTier`, snapFeatures.ts), since a declared
+  place is more specific than a flank. Away from the port the flank still takes the end as a side merge.
+- `joinPort(moving, proposed, target, name)` seats by name from anywhere, for a caller that knows which port it
+  means: `npm run snap-part -- <part> --onto <host> --port <name>`.
+
+`oip.chain-transfer` declares `side`, the end of its lanes on the discharge side (`chainTransferPort.test.ts`).
 
 ## Conveyor to conveyor
 

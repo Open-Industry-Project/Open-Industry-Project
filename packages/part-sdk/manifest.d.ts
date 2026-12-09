@@ -1055,6 +1055,31 @@ export interface ConveyorDecl {
     endRollerInset?: number;
 }
 
+/**
+ * A port: a place cargo enters or leaves a part, where a conveyor's end joins it. A bed already gives a conveyor its
+ * two ends. A port is for an exit or an entry the bed does not have: the side a transfer discharges to, a machine's
+ * second outfeed. The conveyor snap joins an end to a port by its name (`back -> port:side`), and a port within reach
+ * is taken before a place on a flank, so the neighbour stands square to the part and where its author put it.
+ */
+export interface PartPort {
+    /** its name on this part, unique among its ports (`side`): what a join and a tool call it */
+    name: string;
+    /** the part-local point on the conveying surface where cargo crosses: [x, y, z] */
+    at: Vec3Tuple;
+    /** entries that move `at` with the part's params, as a link's `offsetParams` do */
+    atParams?: SizeParamRef[];
+    /** the part-local direction out of the part at the port, in plan: [x, z]. A joined conveyor runs on along it. */
+    out: [number, number];
+    /** which way cargo passes: `out` leaves the part here, `in` enters it, `both` either. Default `both`. An `out`
+     *  port takes a conveyor's receiving end and an `in` port its discharging end. */
+    flow?: 'in' | 'out' | 'both';
+    /** the width of the conveying face at the port, m (the snap cue's size). Default 0.5. */
+    width?: number;
+    /** how far a frame stands out past the port, m: a conveyor end with a frame of its own stands outside it, as on
+     *  a bed's flank. Default 0. */
+    frame?: number;
+}
+
 export interface PartPackage {
     /** package format version, the literal of PACKAGE_FORMAT (spelled out, not `typeof`: the generated SDK carries
      *  this file's types but not its constants). A stored package of an older one is carried forward by
@@ -1097,6 +1122,8 @@ export interface PartPackage {
     snap?: SnapSpec;
     /** what kind of conveyor this part is, if any ({@link ConveyorDecl}) */
     conveyor?: ConveyorDecl;
+    /** where cargo enters or leaves it besides a bed's two ends ({@link PartPort}) */
+    ports?: PartPort[];
     /** the `boolean` param that switches this part's PLC link: while it is false the part's tags are disconnected
      *  (it runs on its authored params), and the PLC panel's comms toggle writes it. Usually omitted: a part without
      *  one is connected by each tag field that names a tag, and an empty field is a signal left unconnected, which is
@@ -1351,6 +1378,8 @@ export interface PackageManifest {
     thumbnail?: string;
     /** what kind of conveyor this part is, if any ({@link ConveyorDecl}) */
     conveyor?: ConveyorDecl;
+    /** where cargo enters or leaves it besides a bed's two ends ({@link PartPort}) */
+    ports?: PartPort[];
     /** the boolean param that switches this part's PLC link (see {@link PartPackage.commsParam}) */
     commsParam?: string;
     /** how this part connects to others: the snap engine's connectors ({@link SnapSpec}). Structure, like the rig: it

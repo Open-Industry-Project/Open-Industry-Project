@@ -61,6 +61,7 @@ export function partChanges(from: PartPackage, to: PartPackage): PartChange[] {
   if (!same(from.snap, to.snap)) add('placement', 'snap', 'How the part snaps onto other parts changed. Placed copies may no longer be seated where they were.')
   if (!same(from.geometry, to.geometry)) add('placement', 'geometry', 'The part\'s shape or colliders changed.')
   if (!same(from.conveyor, to.conveyor)) add('placement', 'conveyor', 'How the part joins other conveyors changed.')
+  if (!same(from.ports, to.ports)) add('placement', 'ports', 'Where cargo enters or leaves the part changed. A conveyor joined to a port may no longer stand on it.')
 
   assetChanges(from.assets ?? [], to.assets ?? [], add)
   if (!same(from.materials, to.materials)) add('appearance', 'materials', 'The part\'s materials changed.')

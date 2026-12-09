@@ -47,6 +47,10 @@ definePart({
     name: 'Chain Transfer',
     category: 'Equipment',
     conveyor: { surface: 'roller', speedParam: 'speed' },
+    // Where the chains discharge: the host bed's edge on the -Z side, at the height of its rollers. The lanes are
+    // fitted to the host bed's width, so half their length is that edge. A take-away conveyor joins here by name,
+    // square to the chains and centred on them, with its end outside the host's frame wall (0.01 m).
+    ports: [{ name: 'side', at: [0, REST_DROP, -1], atParams: [{ axis: 2, param: 'laneLength', scale: -0.5 }], out: [0, -1], flow: 'out', width: 0.5, frame: 0.01 }],
     // Declarative snap: the chain transfer seats onto a roller conveyor's bed by lane parity - odd chain counts
     // centre a lane in a roller gap, even counts on a station. The host adopts its roller pitch into 'distance' and
     // auto-fits 'laneLength' to the host bed width × fitWidthScale.

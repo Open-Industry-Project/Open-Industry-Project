@@ -1378,6 +1378,20 @@ The bed has two ends, on the part's X axis. A machine with a side exit (a transf
 a side merge. The neighbour's end stands against the side of the body the `bounds` declare, where that is further out
 than the bed's edge, so it never stands inside the machine's frame. A deck a joint moves (a lift table) is not part of the bed.
 
+Where the side exit is one fixed place, name it as a port. A port is a point in the part's frame, the direction that
+points away from the part there, and which way cargo crosses it:
+
+```js
+ports: [{ name: 'side', at: [0, 0, -0.5], out: [0, -1], flow: 'out', width: 0.5, frame: 0.01 }]
+```
+
+`at` is on the deck top at the edge cargo leaves by, and `atParams` moves it with a size param the way a link's
+`offsetParams` do. `out` is `[x, z]`. `flow` is `in`, `out` or `both` (the default); a neighbour's end that would
+carry cargo the wrong way is not offered the seat. `frame` is how far outside the point the neighbour's end stops.
+A conveyor end brought near the port seats on it, centred and square, ahead of the flank. `npm run catalog -- <id>`
+lists a part's ports, and `npm run snap-part -- <conveyor> --onto <part> --port side` seats on one by name.
+`oip.chain-transfer` is the example.
+
 `check-part` also warns about a fixed solid that stands up through a deck inside its lane. A machine body boxed a
 few millimetres taller than its belt stops every load, and the run only shows a jam. Lower the box to the deck's
 top or move it out of the lane. A wall that comes in from the deck's edge and stands more than 3 cm above it is read

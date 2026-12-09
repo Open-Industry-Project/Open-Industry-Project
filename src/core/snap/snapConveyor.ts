@@ -8,6 +8,8 @@ import { angleDiff, clamp, normalizeAngle } from '../math'
 import { rotateXZ as rotXZ } from '../transforms'
 import type { LocalEnd } from '../parts/partGeometry'
 import { bedBodyBounds, bedOf, bedView, conveyorEndsOf, conveyorLocalEnds, isConveyorLike, partFootprint, resolveInclineRad, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
+import { partPortsOf } from '../parts/partPorts'
+import type { WorldPort } from '../parts/partPorts'
 import { dirYaw, EPS, posedClone } from './snapShared'
 import type { SnapCandidate, SnapPose } from './snapFeatures'
 
@@ -64,6 +66,58 @@ export function snapConveyor(
     }
   }
   return best
+}
+
+/**
+ * A conveyor end onto a port the target declares (PartPort): the side a transfer discharges to, a machine's second
+ * outfeed. The end stands on the port's point, square to its direction. A port engages like an end join: its mating
+ * end moves at most the reach and the mover turns at most a quarter turn. The candidate is marked `port`, and
+ * findSnap takes a port within reach before any place on a flank, so a lane dragged along a bed catches the
+ * transfer seated in it.
+ */
+export function snapPorts(moving: PartInstance, proposed: SnapPose, target: PartInstance, holdJoin?: string): SnapCandidate | null {
+  const ports = partPortsOf(target)
+  if (ports.length === 0) return null
+  const reach = holdJoin !== undefined ? SNAP_CONVEYOR_RELEASE : SNAP_CONVEYOR_VISIBLE_THRESHOLD
+  let best: SnapCandidate | null = null
+  for (const port of ports) {
+    for (const e of conveyorLocalEnds(moving)) {
+      const m = portMate(moving, proposed, target, e, port)
+      if (m === null || (holdJoin !== undefined && m.cand.join !== holdJoin) || !engages(m, reach, SNAP_CONVEYOR_END_MAX_TURN)) continue
+      if (best === null || m.cand.cost < best.cost - 1e-9) best = m.cand
+    }
+  }
+  return best
+}
+
+/**
+ * The pose that joins `moving` to the port named `name` on `target`, from wherever it stands: what a tool that names
+ * the port asks for. Of the mover's ends the port takes, the one that turns the mover least is used. Null when the
+ * target has no such port or no end of the mover fits it.
+ */
+export function joinPort(moving: PartInstance, proposed: SnapPose, target: PartInstance, name: string): SnapCandidate | null {
+  const port = partPortsOf(target).find((p) => p.name === name)
+  if (!port) return null
+  let best: ConveyorMate | null = null
+  for (const e of conveyorLocalEnds(moving)) {
+    const m = portMate(moving, proposed, target, e, port)
+    if (m !== null && (best === null || m.turn < best.turn - 1e-9)) best = m
+  }
+  return best?.cand ?? null
+}
+
+/** end `e` of the mover on `port`, or null when the port's flow does not take that end */
+function portMate(moving: PartInstance, proposed: SnapPose, target: PartInstance, e: LocalEnd, port: WorldPort): ConveyorMate | null {
+  // cargo leaving the part enters the mover's receiving end, and cargo entering it comes off the discharging one
+  if (port.flow !== 'both' && (port.flow === 'out') === isOutputEnd(moving, e.end)) return null
+  // an end with a frame of its own stands outside the frame at the port, as on a flank
+  const merge = bedOf(moving)?.sideMerge() ?? null
+  const gap = merge === null ? 0 : (merge.gap ?? (merge.framedEnd ? port.frame : 0))
+  const m = conveyorMate(proposed, target, e, port.outX, port.outZ, port.x + port.outX * gap, port.z + port.outZ * gap, port.y, `${e.end} -> port:${port.name}`)
+  if (m === null) return null
+  m.cand.port = true
+  if (gap > 0) m.cand.junction = { x: port.x, y: port.y, z: port.z }
+  return m
 }
 
 /** one solved conveyor join, with what engaging it costs the mover */

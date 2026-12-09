@@ -49,6 +49,13 @@
       "description": "what kind of conveyor this part is, if any ({@link ConveyorDecl})",
       "$ref": "#/$defs/ConveyorDecl"
     },
+    "ports": {
+      "description": "where cargo enters or leaves it besides a bed's two ends ({@link PartPort})",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartPort"
+      }
+    },
     "commsParam": {
       "description": "the boolean param that switches this part's PLC link (see {@link PartPackage.commsParam})",
       "type": "string"
@@ -1829,6 +1836,63 @@
       "additionalProperties": false,
       "required": [
         "surface"
+      ]
+    },
+    "PartPort": {
+      "description": "A port: a place cargo enters or leaves a part, where a conveyor's end joins it. A bed already gives a conveyor its\ntwo ends. A port is for an exit or an entry the bed does not have: the side a transfer discharges to, a machine's\nsecond outfeed. The conveyor snap joins an end to a port by its name (`back -> port:side`), and a port within reach\nis taken before a place on a flank, so the neighbour stands square to the part and where its author put it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "its name on this part, unique among its ports (`side`): what a join and a tool call it",
+          "type": "string"
+        },
+        "at": {
+          "description": "the part-local point on the conveying surface where cargo crosses: [x, y, z]",
+          "$ref": "#/$defs/Vec3Tuple"
+        },
+        "atParams": {
+          "description": "entries that move `at` with the part's params, as a link's `offsetParams` do",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SizeParamRef"
+          }
+        },
+        "out": {
+          "description": "the part-local direction out of the part at the port, in plan: [x, z]. A joined conveyor runs on along it.",
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "flow": {
+          "description": "which way cargo passes: `out` leaves the part here, `in` enters it, `both` either. Default `both`. An `out`\nport takes a conveyor's receiving end and an `in` port its discharging end.",
+          "enum": [
+            "in",
+            "out",
+            "both"
+          ]
+        },
+        "width": {
+          "description": "the width of the conveying face at the port, m (the snap cue's size). Default 0.5.",
+          "type": "number"
+        },
+        "frame": {
+          "description": "how far a frame stands out past the port, m: a conveyor end with a frame of its own stands outside it, as on\na bed's flank. Default 0.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "at",
+        "out"
       ]
     },
     "SnapSpec": {

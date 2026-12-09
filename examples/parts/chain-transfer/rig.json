@@ -6,6 +6,30 @@
     "surface": "roller",
     "speedParam": "speed"
   },
+  "ports": [
+    {
+      "name": "side",
+      "at": [
+        0,
+        0.03,
+        -1
+      ],
+      "atParams": [
+        {
+          "axis": 2,
+          "param": "laneLength",
+          "scale": -0.5
+        }
+      ],
+      "out": [
+        0,
+        -1
+      ],
+      "flow": "out",
+      "width": 0.5,
+      "frame": 0.01
+    }
+  ],
   "snap": {
     "track": {
       "lanes": {

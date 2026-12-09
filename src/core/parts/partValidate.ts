@@ -45,6 +45,7 @@ export function validatePartPackage(pkg: unknown): PackageProblem[] {
   }
   validateSnap((p as { snap?: unknown } | undefined)?.snap, problems)
   validateConveyor(p as Record<string, unknown> | undefined, problems)
+  validatePorts(p as Record<string, unknown> | undefined, problems)
   validateSetpoints(p?.params, problems)
   validateTagSignals(p?.params, problems)
   validateAttributes(p?.params, problems)
@@ -782,6 +783,47 @@ const CONVEYOR_BED_RULE: Record<NonNullable<ConveyorDecl['bed']>, true> = {
 const CONVEYOR_BEDS: readonly string[] = Object.keys(CONVEYOR_BED_RULE)
 
 /** A conveyor declaration's rules ({@link ConveyorDecl}): each bed has the declaration that gives its geometry. */
+/** `ports` (PartPort): each a named point with a direction out of the part. A misspelt field or a second port of one
+ *  name would otherwise give a port nothing can join, with nothing said. */
+function validatePorts(p: Record<string, unknown> | undefined, problems: PackageProblem[]): void {
+  const ports = p?.ports
+  if (ports === undefined) return
+  if (!Array.isArray(ports)) {
+    problems.push({ field: 'ports', message: 'ports must be a list: [{ name, at: [x, y, z], out: [x, z], flow?, width?, frame?, atParams? }]' })
+    return
+  }
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+  const params = (p?.params ?? {}) as Record<string, { type?: unknown } | undefined>
+  const known = ['name', 'at', 'atParams', 'out', 'flow', 'width', 'frame']
+  const names = new Set<string>()
+  ports.forEach((raw: unknown, i: number) => {
+    const at = `ports[${i}]`
+    if (typeof raw !== 'object' || raw === null) {
+      problems.push({ field: at, message: `${at} must be an object: { name, at: [x, y, z], out: [x, z] }` })
+      return
+    }
+    const port = raw as Record<string, unknown>
+    for (const key of Object.keys(port)) if (!known.includes(key)) problems.push({ field: `${at}.${key}`, message: `${at}.${key} is not a field of a port (its fields: ${known.join(', ')})` })
+    if (typeof port.name !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(port.name)) problems.push({ field: `${at}.name`, message: `${at}.name must be a name of letters, digits, - and _, starting with a letter (a join is written \`port:<name>\`)` })
+    else if (names.has(port.name)) problems.push({ field: `${at}.name`, message: `${at}.name "${port.name}" is also another port's name: a port is joined by its name` })
+    else names.add(port.name)
+    if (!(Array.isArray(port.at) && port.at.length === 3 && port.at.every(num))) problems.push({ field: `${at}.at`, message: `${at}.at must be [x, y, z] in metres, part-local: the point on the conveying surface where cargo crosses` })
+    const out = port.out
+    if (!(Array.isArray(out) && out.length === 2 && out.every(num) && Math.hypot(out[0] as number, out[1] as number) > 1e-6)) problems.push({ field: `${at}.out`, message: `${at}.out must be [x, z], the part-local direction out of the part at the port (not zero)` })
+    if (port.flow !== undefined && port.flow !== 'in' && port.flow !== 'out' && port.flow !== 'both') problems.push({ field: `${at}.flow`, message: `${at}.flow must be 'in', 'out' or 'both'` })
+    if (port.width !== undefined && !(num(port.width) && port.width > 0)) problems.push({ field: `${at}.width`, message: `${at}.width must be a number of metres above 0` })
+    if (port.frame !== undefined && !(num(port.frame) && port.frame >= 0)) problems.push({ field: `${at}.frame`, message: `${at}.frame must be a number of metres, 0 or more` })
+    if (port.atParams !== undefined) {
+      if (!Array.isArray(port.atParams)) problems.push({ field: `${at}.atParams`, message: `${at}.atParams must be a list: [{ axis, param, scale?, add? }]` })
+      else port.atParams.forEach((ref: unknown, j: number) => {
+        const r = ref as { axis?: unknown; param?: unknown } | null
+        if (typeof r !== 'object' || r === null || (r.axis !== 0 && r.axis !== 1 && r.axis !== 2)) problems.push({ field: `${at}.atParams[${j}]`, message: `${at}.atParams[${j}].axis must be 0, 1 or 2` })
+        else if (typeof r.param !== 'string' || params[r.param]?.type !== 'number') problems.push({ field: `${at}.atParams[${j}].param`, message: `${at}.atParams[${j}].param must name a \`number\` param of this part` })
+      })
+    }
+  })
+}
+
 function validateConveyor(p: Record<string, unknown> | undefined, problems: PackageProblem[]): void {
   const comms = p?.commsParam
   if (comms !== undefined) {

@@ -4,7 +4,7 @@
 //          [--host-params k=v,...] [--host-at x,y,z] [--host-rot <deg>]
 //          [--at x,y,z [--local]] [--rot <deg>] [--params k=v,...] [--json]
 //   node scripts/snap-part.mjs <part | placed id> --project <folder> [--host <placed id>]
-//          [--at x,y,z [--local]] [--rot <deg>] [--params k=v,...] [--write [--id <new id>]] [--json]
+//          [--at x,y,z [--local]] [--rot <deg>] [--port <name>] [--params k=v,...] [--write [--id <new id>]] [--json]
 //
 // <part> is a built-in id (examples/parts/*), a part folder, or, with --project, a package in that project's
 // library or the id of a part already placed in its scene (which is then RE-seated).
@@ -21,6 +21,8 @@
 // catalog -- <part>` prints where a part's origin sits ("origin: x -X end, z centre" for a belt conveyor, whose origin
 // is its TAIL end), and a "no snap" says it too. Core's REAL snap engine answers: src/core/snap/snapFeatures.ts
 // `findSnap`, which the editor's live snap (controller.ts applyLiveSnap) calls on every pointer-move.
+// --port <name> joins a conveyor's end to that port of the host (a transfer's `side`), from wherever the mover is:
+// the join is named, so no --at is needed and nothing is searched. `npm run catalog -- <part>` lists a part's ports.
 // --params sets the mover's params before it snaps (a sensor's tag, a box size). Params are `k=v` pairs or a JSON
 // object; `length` / `width` / `height` on a part with no such param are extents through its resize handle (a
 // belt's `length=3` stretches its segments): core/parts/partParamArgs.ts.
@@ -60,13 +62,14 @@ const flag = (name) => {
   const i = argv.indexOf(name)
   return i >= 0 ? argv[i + 1] : undefined
 }
-const valued = new Set(['--onto', '--at', '--rot', '--host-params', '--host-at', '--host-rot', '--params', '--project', '--host', '--id'])
+const valued = new Set(['--onto', '--at', '--rot', '--host-params', '--host-at', '--host-rot', '--params', '--project', '--host', '--id', '--port'])
 const positional = argv.filter((a, i) => !a.startsWith('--') && !valued.has(argv[i - 1]))
 const moverArg = positional[0]
 const ontoArg = flag('--onto')
 const projectArg = flag('--project')
 const hostIdArg = flag('--host')
 const newIdArg = flag('--id')
+const portArg = flag('--port')
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
   const out = why === null ? console.log : console.error
@@ -99,6 +102,7 @@ if (!ontoArg === !projectArg) usage('give the host as --onto <part> (a fresh one
 if (ontoArg && (hostIdArg || write || newIdArg)) usage('--host, --write and --id need --project')
 if (projectArg && (flag('--host-params') !== undefined || flag('--host-at') !== undefined || flag('--host-rot') !== undefined)) usage('a --project host is the placed part as it stands: --host-params/--host-at/--host-rot are for --onto')
 const at = vec3('--at')
+if (portArg && !ontoArg && !hostIdArg) usage('--port names a port of the host: give --host (or --onto)')
 if (local && !at) usage('--local reads --at in the host frame: give --at')
 if (local && projectArg && !hostIdArg) usage('--local needs a host (--host)')
 const rotDeg = degrees('--rot')
@@ -129,6 +133,8 @@ try {
   const { partFootprint, isConveyorLike, toWorldXZ, toLocalXZ } = await vite.ssrLoadModule('/src/core/parts/partGeometry.ts')
   const { createSdkPart } = await vite.ssrLoadModule('/src/core/scene/scene.ts')
   const { findSnap } = await vite.ssrLoadModule('/src/core/snap/snapFeatures.ts')
+  const { joinPort } = await vite.ssrLoadModule('/src/core/snap/snapConveyor.ts')
+  const { partPortsOf } = await vite.ssrLoadModule('/src/core/parts/partPorts.ts')
   const { commitSnap } = await vite.ssrLoadModule('/src/core/snap/snapCommit.ts')
   const { subtreeIds } = await vite.ssrLoadModule('/src/core/scene/hierarchy.ts')
   const { computeStructureConnections } = await vite.ssrLoadModule('/src/core/structureConnections.ts')
@@ -243,7 +249,15 @@ try {
   const declared = Object.keys(snapDecl).filter((k) => snapDecl[k] !== undefined && snapDecl[k] !== false)
   const conveyor = isConveyorLike(mover)
 
-  const c = findSnap(mover, { position: proposedPos, rotationY }, candidates)
+  // --port: the join is named, so it is made from wherever the mover stands; nothing is searched
+  let c
+  if (portArg) {
+    const names = partPortsOf(host).map((p) => p.name)
+    if (!names.includes(portArg)) throw fail(`${host.id} has no port "${portArg}"${names.length ? ` (its ports: ${names.join(', ')})` : ' (it declares no ports)'}`, 2)
+    if (!conveyor) throw fail(`--port joins a conveyor's end to a port, and ${moverPkg.id} is not a conveyor`, 2)
+    c = joinPort(mover, { position: proposedPos, rotationY }, host, portArg)
+    if (c) c.via = 'conveyor'
+  } else c = findSnap(mover, { position: proposedPos, rotationY }, candidates)
   const target = c ? sceneParts.find((p) => p.id === c.targetId) : host
 
   // name the connectors that matched: the engine labels every candidate `<mover plug> -> <host socket>`

@@ -129,9 +129,10 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   - copy a station. Its subtree comes along, parent and partRef links inside the group follow the copies, links
   outside are kept, and tags are renamed. A second writer of a tag is a warning that `--strict` fails. Seam geometry
   is re-derived on load by core/scene/sceneResolve.ts, so there is nothing to copy.
-- **`npm run snap-part -- <part> --onto <host> [--host-params k=v,...] [--host-at x,y,z] [--host-rot deg] [--at x,y,z [--local]]`**
+- **`npm run snap-part -- <part> --onto <host> [--host-params k=v,...] [--host-at x,y,z] [--host-rot deg] [--at x,y,z [--local]] [--port <name>]`**
   - where the editor's snap engine would seat a part on a host with the params and pose you give, in world
-  coordinates plus the host's frame. `--at` is the mover's origin, which `npm run catalog -- <id>` locates (e.g. a
+  coordinates plus the host's frame. `--port` seats a conveyor's end on the host's declared port of that name
+  from anywhere (`npm run catalog -- <host>` lists them); it also works with `--project` and `--host`. `--at` is the mover's origin, which `npm run catalog -- <id>` locates (e.g. a
   belt's tail).
 - **`npm run snap-part -- <part | placed id> --project <folder> [--host <id>] [--at x,y,z [--local]] [--rot deg] [--params k=v,...] --write [--id <id>]`**
   - seats it against that project's placed part and writes the edit through core/snap/snapCommit.ts, the editor's own

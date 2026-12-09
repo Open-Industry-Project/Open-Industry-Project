@@ -11,6 +11,7 @@
 import type { ParamSpec } from './partApi'
 import { conveyorLocalEnds, isConveyorLike, partFootprint } from './partGeometry'
 import type { PartPackage } from './partPackage'
+import { partLocalPorts } from './partPorts'
 import { withParamArgs, type ParamArgs } from './partParamArgs'
 import { beamCopyOffsets, qApply, resolvedBeamRange, resolvedBoxSize, rigWorldPoses, type RigParams } from '../rig/rigPose'
 import { createSdkPart } from '../scene/scene'
@@ -43,6 +44,8 @@ export interface CatalogFrame {
   origin?: { x: string; z: string }
   /** conveying ends (part-local): 'back' feeds in and 'front' discharges while the speed is positive */
   ends?: { end: 'front' | 'back'; at: [number, number, number]; out: [number, number]; faceWidth: number }[]
+  /** the ports it declares (PartPort), part-local: where a conveyor joins it by name */
+  ports?: { name: string; at: [number, number, number]; out: [number, number]; flow: 'in' | 'out' | 'both' }[]
   /** detection zones (ctx.zone): centre and size in the part frame, axis-aligned with it, and the same box as its
    *  min / max corners (part-local: add the part's position at rotationY = 0). The sim tests a box's centre against
    *  it (sim/cargoSensing.ts pointInZone), so a zone acts on a box wherever it is, on a belt or not. */
@@ -131,6 +134,8 @@ export function catalogFrame(pkg: PartPackage, args?: ParamArgs): CatalogFrame {
   if (ends.length > 0) {
     frame.ends = ends.map((e) => ({ end: e.end, at: [r3(e.x), r3(e.y ?? 0), r3(e.z)], out: [r3(e.outX), r3(e.outZ)], faceWidth: r3(e.faceWidth) }))
   }
+  const ports = partLocalPorts(part)
+  if (ports.length > 0) frame.ports = ports.map((p) => ({ name: p.name, at: [r3(p.x), r3(p.y), r3(p.z)], out: [r3(p.outX), r3(p.outZ)], flow: p.flow }))
   const geo = pkg.geometry
   if (geo.kind === 'rig' && geo.links.some((l) => l.zone || l.beam)) {
     // the rest pose at the instance's params, as sim/cargoSensing.ts rigZones / rigBeams take it
@@ -270,6 +275,7 @@ function frameLines(e: CatalogEntry, verbose: boolean): string[] {
   if (f.footprint) out.push(`  footprint (m, part-local, ${at}): ${box(f.footprint)}`)
   if (f.origin) out.push(`  origin: x ${f.origin.x}, z ${f.origin.z}`)
   for (const end of f.ends ?? []) out.push(`  end ${end.end.padEnd(5)} at ${v3(end.at)} facing ${v3(end.out)} (x, z), ${end.faceWidth} m wide`)
+  for (const port of f.ports ?? []) out.push(`  port ${port.name}: at ${v3(port.at)} facing ${v3(port.out)} (x, z), cargo ${port.flow === 'both' ? 'either way' : port.flow}  (npm run snap-part -- <conveyor> --host <this part> --port ${port.name})`)
   const zones = f.zones ?? []
   out.push(...capped(zones, verbose, (z) => `  zone  ${z.name}: ${box({ x: [z.min[0], z.max[0]], y: [z.min[1], z.max[1]], z: [z.min[2], z.max[2]] })}  (centre ${v3(z.centre)}, size ${v3(z.size)})`, 'zones', e.id))
   if (zones.length > 0) out.push('        a zone acts on a box as soon as the box CENTRE is inside it, on a belt or not: add the part position (rotationY = 0) for world')

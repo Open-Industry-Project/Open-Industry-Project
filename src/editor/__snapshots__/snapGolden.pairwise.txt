@@ -1,7 +1,7 @@
 # golden.edge-mount-rail: 168 snapped probes
 # golden.two-mount-sensor: 9960 snapped probes
-# oip.belt-conveyor: 244 snapped probes
-# oip.belt-conveyor~incline: 244 snapped probes
+# oip.belt-conveyor: 256 snapped probes
+# oip.belt-conveyor~incline: 256 snapped probes
 # oip.blade-stop: 368 snapped probes
 # oip.chain-transfer: 368 snapped probes
 # oip.chain-transfer~4lanes: 368 snapped probes
@@ -22,17 +22,17 @@
 # oip.platform~tall: 184 snapped probes
 # oip.push-button: 9957 snapped probes
 # oip.rack: 3812 snapped probes
-# oip.roller-conveyor: 180 snapped probes
-# oip.roller-conveyor~short-narrow: 444 snapped probes
-# oip.roller-conveyor~tilt12: 180 snapped probes
+# oip.roller-conveyor: 184 snapped probes
+# oip.roller-conveyor~short-narrow: 456 snapped probes
+# oip.roller-conveyor~tilt12: 184 snapped probes
 # oip.safety-gate: 132 snapped probes
-# oip.spur-conveyor: 236 snapped probes
-# oip.spur-conveyor~splay: 218 snapped probes
-# oip.spur-roller-conveyor: 236 snapped probes
+# oip.spur-conveyor: 244 snapped probes
+# oip.spur-conveyor~splay: 226 snapped probes
+# oip.spur-roller-conveyor: 244 snapped probes
 # oip.stairs: 68 snapped probes
 # oip.stairs~short: 68 snapped probes
-# oip.turntable-conveyor: 428 snapped probes
-# oip.turntable-conveyor~turned: 428 snapped probes
+# oip.turntable-conveyor: 440 snapped probes
+# oip.turntable-conveyor~turned: 440 snapped probes
 golden.edge-mount-rail onto oip.platform: 84 36e04922851e7a8b
 golden.edge-mount-rail onto oip.platform~tall: 84 2751d62228555004
 golden.two-mount-sensor onto golden.edge-mount-rail: 184 e7fca58dc45ffdc7
@@ -91,6 +91,8 @@ golden.two-mount-sensor onto oip.unit-load: 184 9248f527411c1f09
 golden.two-mount-sensor onto oip.vision-camera: 184 5db249b7524b990c
 oip.belt-conveyor onto oip.belt-conveyor: 32 e72cc1424ccd3037
 oip.belt-conveyor onto oip.belt-conveyor~incline: 32 04089900ef9f4b74
+oip.belt-conveyor onto oip.chain-transfer: 6 0770d540c22ec20a
+oip.belt-conveyor onto oip.chain-transfer~4lanes: 6 ea02ad97f97e7284
 oip.belt-conveyor onto oip.curved-roller-conveyor: 2 3e1bf99dd2fd8c0b
 oip.belt-conveyor onto oip.roller-conveyor: 36 d9b052a37c1140ca
 oip.belt-conveyor onto oip.roller-conveyor~short-narrow: 40 f2ce5b6c7aa09027
@@ -102,6 +104,8 @@ oip.belt-conveyor onto oip.turntable-conveyor: 32 c8d190b971e4e786
 oip.belt-conveyor onto oip.turntable-conveyor~turned: 32 1dab6c4f11f77392
 oip.belt-conveyor~incline onto oip.belt-conveyor: 32 60b896a57e0157f7
 oip.belt-conveyor~incline onto oip.belt-conveyor~incline: 32 c9d84cb09355cf13
+oip.belt-conveyor~incline onto oip.chain-transfer: 6 2756c1de35da76aa
+oip.belt-conveyor~incline onto oip.chain-transfer~4lanes: 6 fabc251f40ed8a1c
 oip.belt-conveyor~incline onto oip.curved-roller-conveyor: 2 c5e2d30228bf652a
 oip.belt-conveyor~incline onto oip.roller-conveyor: 36 39afb237ee9d5bdb
 oip.belt-conveyor~incline onto oip.roller-conveyor~short-narrow: 40 0faeab58b5f6292e
@@ -310,6 +314,8 @@ oip.rack onto oip.unit-load: 80 69ed7326be84a08c
 oip.rack onto oip.vision-camera: 92 512a5ed25d6339d9
 oip.roller-conveyor onto oip.belt-conveyor: 24 a1f92b93fe752608
 oip.roller-conveyor onto oip.belt-conveyor~incline: 24 1c6effbf7e24d904
+oip.roller-conveyor onto oip.chain-transfer: 2 22c92353cdb3bb1b
+oip.roller-conveyor onto oip.chain-transfer~4lanes: 2 a3e7e375fab79238
 oip.roller-conveyor onto oip.curved-roller-conveyor~sweep45: 4 af80ebac4da9e06c
 oip.roller-conveyor onto oip.roller-conveyor: 32 5e70db4468e55e5a
 oip.roller-conveyor onto oip.roller-conveyor~short-narrow: 32 d94ce0f19ac81d29
@@ -320,6 +326,8 @@ oip.roller-conveyor onto oip.turntable-conveyor: 24 7460f621a1071fe5
 oip.roller-conveyor onto oip.turntable-conveyor~turned: 24 4a21f2f9fbbaf7cf
 oip.roller-conveyor~short-narrow onto oip.belt-conveyor: 72 f054421d0f326589
 oip.roller-conveyor~short-narrow onto oip.belt-conveyor~incline: 72 72a09deeb0a71f61
+oip.roller-conveyor~short-narrow onto oip.chain-transfer: 6 46116a35509f31e8
+oip.roller-conveyor~short-narrow onto oip.chain-transfer~4lanes: 6 8178457c682f3c1b
 oip.roller-conveyor~short-narrow onto oip.curved-roller-conveyor~sweep45: 4 1e58aeaa3bf5a473
 oip.roller-conveyor~short-narrow onto oip.roller-conveyor: 72 c2dcffe739d6f15b
 oip.roller-conveyor~short-narrow onto oip.roller-conveyor~short-narrow: 48 398ba451a295a487
@@ -331,6 +339,8 @@ oip.roller-conveyor~short-narrow onto oip.turntable-conveyor: 48 e88488f9ac03bb3
 oip.roller-conveyor~short-narrow onto oip.turntable-conveyor~turned: 48 c1bb08c9367b23cf
 oip.roller-conveyor~tilt12 onto oip.belt-conveyor: 24 00afb5314155c73b
 oip.roller-conveyor~tilt12 onto oip.belt-conveyor~incline: 24 b19b9f4163653f78
+oip.roller-conveyor~tilt12 onto oip.chain-transfer: 2 af02e2ffc5981f2e
+oip.roller-conveyor~tilt12 onto oip.chain-transfer~4lanes: 2 f1260c471e8c91b1
 oip.roller-conveyor~tilt12 onto oip.curved-roller-conveyor~sweep45: 4 ac68dd4b3c20760d
 oip.roller-conveyor~tilt12 onto oip.roller-conveyor: 32 b8123401576d8317
 oip.roller-conveyor~tilt12 onto oip.roller-conveyor~short-narrow: 32 aeeaa23a816d218d
@@ -343,6 +353,8 @@ oip.safety-gate onto oip.fence: 48 fa99b5cf6e0960b0
 oip.safety-gate onto oip.safety-gate: 84 a5dc0c1484256ff0
 oip.spur-conveyor onto oip.belt-conveyor: 40 ec45675353090f8d
 oip.spur-conveyor onto oip.belt-conveyor~incline: 40 c4e1a7261b27e045
+oip.spur-conveyor onto oip.chain-transfer: 4 3bd21158ff8494d2
+oip.spur-conveyor onto oip.chain-transfer~4lanes: 4 146522b6cbff01c3
 oip.spur-conveyor onto oip.curved-conveyor: 4 3bd25e98b61a1577
 oip.spur-conveyor onto oip.curved-conveyor~reversed: 4 5dbac71f2d133acf
 oip.spur-conveyor onto oip.curved-roller-conveyor: 4 411fcc5187f2410d
@@ -355,6 +367,8 @@ oip.spur-conveyor onto oip.turntable-conveyor: 24 eb1cd07c980f6260
 oip.spur-conveyor onto oip.turntable-conveyor~turned: 24 64ebc48ebb75a8c5
 oip.spur-conveyor~splay onto oip.belt-conveyor: 36 ff9673026a040a7a
 oip.spur-conveyor~splay onto oip.belt-conveyor~incline: 36 35e94e59585213fc
+oip.spur-conveyor~splay onto oip.chain-transfer: 4 e8791f8e94bb3f49
+oip.spur-conveyor~splay onto oip.chain-transfer~4lanes: 4 f281d7b43f25a871
 oip.spur-conveyor~splay onto oip.curved-conveyor: 4 74049dd35a2c9925
 oip.spur-conveyor~splay onto oip.curved-conveyor~reversed: 4 eba7b418c10e7370
 oip.spur-conveyor~splay onto oip.curved-roller-conveyor: 4 ac4bb8df88446410
@@ -368,6 +382,8 @@ oip.spur-conveyor~splay onto oip.turntable-conveyor: 24 0f53bdb2fc6e1c6b
 oip.spur-conveyor~splay onto oip.turntable-conveyor~turned: 24 6c89c18129b57307
 oip.spur-roller-conveyor onto oip.belt-conveyor: 40 40f79b84ad11f9c9
 oip.spur-roller-conveyor onto oip.belt-conveyor~incline: 40 967c58dbc87d61b8
+oip.spur-roller-conveyor onto oip.chain-transfer: 4 cc273e7134bf630a
+oip.spur-roller-conveyor onto oip.chain-transfer~4lanes: 4 dea209d827dde495
 oip.spur-roller-conveyor onto oip.curved-conveyor: 4 bdf3df19a17305bd
 oip.spur-roller-conveyor onto oip.curved-conveyor~reversed: 4 0773a05e95396ac3
 oip.spur-roller-conveyor onto oip.curved-roller-conveyor: 4 b7d07b8de0144a9b
@@ -382,6 +398,8 @@ oip.stairs onto oip.platform: 68 6f86f921058ac0a0
 oip.stairs~short onto oip.platform: 68 8ee3a6eddd37f314
 oip.turntable-conveyor onto oip.belt-conveyor: 72 3e54f8c00707e0f6
 oip.turntable-conveyor onto oip.belt-conveyor~incline: 72 58e2db5a44c4fd90
+oip.turntable-conveyor onto oip.chain-transfer: 6 e261669782c0b36e
+oip.turntable-conveyor onto oip.chain-transfer~4lanes: 6 8163858abe173db8
 oip.turntable-conveyor onto oip.curved-conveyor: 4 cc74bf0cc280f48f
 oip.turntable-conveyor onto oip.curved-conveyor~reversed: 4 45299cb3291004bd
 oip.turntable-conveyor onto oip.curved-roller-conveyor: 4 97eb60aebc40ee41
@@ -395,6 +413,8 @@ oip.turntable-conveyor onto oip.turntable-conveyor: 48 4324ffd3d9026eaa
 oip.turntable-conveyor onto oip.turntable-conveyor~turned: 48 93aaf5dbfacc3223
 oip.turntable-conveyor~turned onto oip.belt-conveyor: 72 32a6ca3f4ad2948a
 oip.turntable-conveyor~turned onto oip.belt-conveyor~incline: 72 b8094b513b3ab8d3
+oip.turntable-conveyor~turned onto oip.chain-transfer: 6 6c4cf5385cd9c7c8
+oip.turntable-conveyor~turned onto oip.chain-transfer~4lanes: 6 5e843ec44c9da220
 oip.turntable-conveyor~turned onto oip.curved-conveyor: 4 5a4c8ac2fbcb10bf
 oip.turntable-conveyor~turned onto oip.curved-conveyor~reversed: 4 103892dd8c63720a
 oip.turntable-conveyor~turned onto oip.curved-roller-conveyor: 4 e5c73cedfefe87a8

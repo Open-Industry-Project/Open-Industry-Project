@@ -186,6 +186,7 @@ export function validatePart(manifest: PackageManifest, behaviorSource: string):
     diagnostics.push({ kind: 'package', message: "exposes: retired with PLC tag scoping; a part's PLC interface is its 'tag' params, wired by name. Remove it" })
   }
   if (manifest.conveyor !== undefined) pkg.conveyor = manifest.conveyor // what kind of conveyor it is (declared, not inferred)
+  if (manifest.ports !== undefined) pkg.ports = manifest.ports // where cargo enters or leaves it besides a bed's ends
   if (manifest.commsParam !== undefined) pkg.commsParam = manifest.commsParam // the param that switches its PLC link
   if (manifest.holds !== undefined) pkg.holds = manifest.holds // the cargo it stores on its grippers
   if (manifest.assembly !== undefined) pkg.assembly = manifest.assembly // the components that snap onto it

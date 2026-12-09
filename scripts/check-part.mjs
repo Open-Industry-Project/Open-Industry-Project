@@ -161,6 +161,7 @@ try {
       colliders: links.filter((l) => l.collision !== 'none' && ['box', 'cylinder'].includes(l.shape.kind)).map((l) => l.name).concat(links.filter((l) => ['mesh', 'frame'].includes(l.shape.kind) && l.collision?.box).map((l) => l.name)),
       conveys: links.filter((l) => l.conveys).map((l) => l.name).concat('conveys' in geo && geo.conveys ? ['(whole part)'] : []),
       snap: pkg.snap ? Object.keys(pkg.snap).filter((k) => pkg.snap[k] !== undefined) : [],
+      ports: (pkg.ports ?? []).map((p) => p.name),
       ...(pkg.useParam ? { useParam: pkg.useParam } : {}),
       ...(pkg.interactive ? { interactive: true } : {}),
     }
@@ -406,6 +407,7 @@ if (asJson) {
     list('zones', s.zones)
     list('weighs', s.loadCells)
     list('snap', s.snap)
+    list('ports', s.ports)
     console.log(`    params  ${s.params.map((p) => p.key).join(', ') || '(none)'}`)
   }
   if (reports.some((r) => r.ok)) console.log('\nnext: prove it behaves - docs/part-authoring-guide.md "Verify it headless" (npm run add-part + test-project)')

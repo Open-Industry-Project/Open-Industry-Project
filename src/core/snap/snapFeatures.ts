@@ -8,7 +8,8 @@ import type { RollerGrid } from '../conveyor/rollerGrid'
 import { FACE_KIND, plugsOf } from './snapConnectors'
 import type { Plug } from './snapConnectors'
 import { snapOf } from './snapShared'
-import { snapConveyor } from './snapConveyor'
+import { partLocalPorts } from '../parts/partPorts'
+import { snapConveyor, snapPorts } from './snapConveyor'
 import { snapTrack } from './snapTrack'
 import { railSocketsOf, seatOnRail } from './snapRails'
 import { snapFaceFlush, snapFaceMount } from './snapFace'
@@ -60,6 +61,11 @@ export interface SnapCandidate {
    */
   override?: boolean
   /**
+   * Conveyor only: the join is onto a port the target declares (`join` ends `port:<name>`). A port within reach
+   * outranks every other candidate: its author named the place, and a flank beside it is always a shorter move.
+   */
+  port?: boolean
+  /**
    * Committing this snap also soft-parents the mover under the target in the scene tree (a `'face'`-mounted
    * button on its cabinet). Set by a mount declaring `attach: true`; the editor applies it with the pose
    * as the same one undo entry, skipping it if it would create a hierarchy cycle.
@@ -77,6 +83,11 @@ export interface SnapCandidate {
    * pose, which is how the live controller tells "sliding along it" from "switched to another".
    */
   join?: string
+}
+
+/** the one ranking rule's tiers: a declared port, then a body-overlap snap, then the rest; lower cost within one */
+function snapTier(c: SnapCandidate): number {
+  return c.port ? 2 : c.override ? 1 : 0
 }
 
 /**
@@ -130,12 +141,12 @@ export function findSnap(
     const rot = Math.abs(angleDiff(c.pose.rotationY, proposed.rotationY))
     // override-first rule: a body-overlap conveyor snap outranks any non-override
     // candidate; within a tier, the lower cost is chosen, ties broken by the smaller rotation.
-    const cOv = c.override ?? false
-    const bOv = best?.override ?? false
+    const cTier = snapTier(c)
+    const bTier = best === null ? -1 : snapTier(best)
     const better =
       best === null ||
-      (cOv && !bOv) ||
-      (cOv === bOv && (c.cost < best.cost - 1e-9 || (c.cost <= best.cost + 1e-9 && rot < bestRot)))
+      cTier > bTier ||
+      (cTier === bTier && (c.cost < best.cost - 1e-9 || (c.cost <= best.cost + 1e-9 && rot < bestRot)))
     if (better) {
       best = c
       bestRot = rot
@@ -176,9 +187,9 @@ function evalAgainst(
     if (c === null) return
     if (hold !== undefined && (via !== hold.via || c.join !== hold.join)) return
     c.via = via
-    const cOv = c.override ?? false
-    const bOv = best?.override ?? false
-    if (best === null || (cOv && !bOv) || (cOv === bOv && c.cost < best.cost)) best = c
+    const cTier = snapTier(c)
+    const bTier = best === null ? -1 : snapTier(best)
+    if (best === null || cTier > bTier || (cTier === bTier && c.cost < best.cost)) best = c
   }
 
   // Conveyor ends: the implicit connector every conveyor carries, mated conveyor-to-conveyor by the conveyor
@@ -192,6 +203,10 @@ function evalAgainst(
     xzDistToTargetBox(target, proposed.position[0], proposed.position[2]) <= SNAP_CONVEYOR_SEARCH_RADIUS + partReach(moving)
   ) {
     offer(snapConveyor(moving, proposed, target, hold?.via === 'conveyor' ? hold.join : undefined), 'conveyor')
+  }
+  // a port the target declares (a transfer's side exit): any part may have one, a conveyor or not
+  if (conveyor && partLocalPorts(target).length > 0 && xzDistToTargetBox(target, proposed.position[0], proposed.position[2]) <= SNAP_CONVEYOR_SEARCH_RADIUS + partReach(moving)) {
+    offer(snapPorts(moving, proposed, target, hold?.via === 'conveyor' ? hold.join : undefined), 'conveyor')
   }
 
   // Structural broadphase: distance from the proposed origin to the target's footprint
