@@ -17,6 +17,14 @@
     "category": {
       "type": "string"
     },
+    "description": {
+      "description": "What the part is and does, in a sentence or two. Shown with the part in the catalog and the Inspector, and\nread by an agent choosing a part.",
+      "type": "string"
+    },
+    "attribution": {
+      "description": "The credit and licence owed for work in the part that is someone else's (a model, a signal list), as one\nline: \"Model: Acme Conveyors, CC BY 4.0\". Shown wherever the part is, and kept through edits and copies.",
+      "type": "string"
+    },
     "geometry": {
       "$ref": "#/$defs/PartPackageGeometry"
     },
