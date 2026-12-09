@@ -651,7 +651,7 @@ describe('validateTestSpec - notEquals, a tag or probe on the right, windows, pa
   })
 
   it('rejects a window on an `at` check, one past the run, one that ends before it starts, and until with within', () => {
-    expect(errorsOf({ at: 1, from: 0, tag: 'x', equals: 1 }).join()).toMatch(/only for always or eventually/)
+    expect(errorsOf({ at: 1, from: 0, tag: 'x', equals: 1 }).join()).toMatch(/only for always, eventually or lasts/)
     expect(errorsOf({ always: true, until: 11, tag: 'x', equals: 1 }).join()).toMatch(/until \(11s\) is past the end of the run/)
     expect(errorsOf({ always: true, from: 10, tag: 'x', equals: 1 }).join()).toMatch(/not before the end of the run/)
     expect(errorsOf({ always: true, from: 5, until: 4, tag: 'x', equals: 1 }).join()).toMatch(/ends \(4s\) before it starts/)
@@ -857,5 +857,67 @@ describe('a range check: min and max together', () => {
     // an invariant over a window too
     const r = evalCheck({ always: true, tag: 'Kg', min: 9, max: 11 } as TestCheck, 2, [[0.5, { Kg: 10 }], [1, { Kg: 12 }]])
     expect(r.ok).toBe(false)
+  })
+})
+
+describe('TestEvaluator - lasts', () => {
+  // Step is 4 from t=1 to t=3.3, and again from t=6 to t=8.3
+  const steps = (...at: [number, number][]): [number, Record<string, SampleValue>][] => {
+    const out: [number, Record<string, SampleValue>][] = []
+    for (let i = 0; i <= 100; i++) {
+      const t = i / 10
+      out.push([t, { Step: at.some(([a, b]) => t >= a - 1e-9 && t < b - 1e-9) ? 4 : 0 }])
+    }
+    return out
+  }
+  const twice = steps([1, 3.3], [6, 8.3])
+
+  it('times each stretch the predicate holds, from its first step to the first step after it', () => {
+    const r = evalCheck({ tag: 'Step', equals: 4, lasts: { min: 2.2, max: 2.4 } }, 10, twice)
+    expect(r).toMatchObject({ ok: true, detail: 'Step = 4 held 2 times, for 2.3s each' })
+    expect(evalCheck({ tag: 'Step', equals: 4, lasts: { min: 2.3, max: 2.3 } }, 10, steps([1, 3.3])).detail).toBe('Step = 4 lasted 2.3s')
+  })
+
+  it('fails on the first stretch out of bounds, at the moment it ended', () => {
+    const r = evalCheck({ tag: 'Step', equals: 4, lasts: { max: 2 } }, 10, twice)
+    expect(r.ok).toBe(false)
+    expect(r.failedAt).toBeCloseTo(3.3)
+    expect(r.detail).toBe('Step was = 4 for 2.3s from t=1.00s (must last at most 2s)')
+    expect(evalCheck({ tag: 'Step', equals: 4, lasts: { min: 3 } }, 10, twice).ok).toBe(false)
+  })
+
+  it('judges only the stretches that begin inside the window', () => {
+    const long = steps([1, 3.3], [6, 9.5])
+    expect(evalCheck({ tag: 'Step', equals: 4, lasts: { max: 2.4 } }, 10, long).ok).toBe(false)
+    expect(evalCheck({ tag: 'Step', equals: 4, lasts: { max: 2.4 }, until: 5 }, 10, long).ok).toBe(true)
+    // a stretch that began before the window is not one of them
+    const r = evalCheck({ tag: 'Step', equals: 4, lasts: { max: 2.4 }, from: 2, until: 5 }, 10, long)
+    expect(r.ok).toBe(false)
+    expect(r.detail).toContain('never became = 4 between t=2s and t=5s')
+  })
+
+  it('fails when the predicate never holds, and when the run ends before the stretch does', () => {
+    expect(evalCheck({ tag: 'Step', equals: 5, lasts: { min: 1 } }, 10, twice).detail).toContain('never became = 5 during the run')
+    const open = steps([8, 99])
+    const r = evalCheck({ tag: 'Step', equals: 4, lasts: { min: 1, max: 5 } }, 10, open)
+    expect(r.ok).toBe(false)
+    expect(r.detail).toContain('was still = 4 when the run ended, 2s after t=8.00s, so how long it lasts is not known')
+    // with no max, a stretch that has already lasted long enough passes
+    expect(evalCheck({ tag: 'Step', equals: 4, lasts: { min: 1 } }, 10, open).ok).toBe(true)
+    expect(evalCheck({ tag: 'Step', equals: 4, lasts: { min: 3 } }, 10, open).ok).toBe(false)
+  })
+
+  it('is validated: bounds, their order, and no within', () => {
+    const errorsOf = (check: Record<string, unknown>): string[] => {
+      const res = validateTestSpec({ duration: 20, checks: [check] })
+      return res.ok ? [] : res.errors
+    }
+    expect(errorsOf({ tag: 'Step', equals: 4, lasts: { min: 2.2, max: 2.4 }, from: 1, until: 9 })).toEqual([])
+    expect(errorsOf({ tag: 'Step', equals: 4, lasts: {} }).join()).toMatch(/lasts must give min, max or both/)
+    expect(errorsOf({ tag: 'Step', equals: 4, lasts: 2 }).join()).toMatch(/lasts must be \{ "min"/)
+    expect(errorsOf({ tag: 'Step', equals: 4, lasts: { min: 3, max: 2 } }).join()).toMatch(/min \(3s\) is above max \(2s\)/)
+    expect(errorsOf({ tag: 'Step', equals: 4, lasts: { least: 2 } }).join()).toMatch(/lasts\.least is not a key here/)
+    expect(errorsOf({ tag: 'Step', equals: 4, lasts: { min: 1 }, within: 5 }).join()).toMatch(/within is for eventually/)
+    expect(errorsOf({ tag: 'Step', equals: 4, lasts: { min: 1 }, always: true }).join()).toMatch(/exactly one of at\/always\/eventually\/lasts/)
   })
 })

@@ -252,10 +252,12 @@ export type TestOperand = { tag: string } | { probe: TestProbe }
 /**
  * One assertion, with exactly one of each:
  *  - source: `tag` (a PLC/behavior tag) or `probe` (a world reading);
- *  - temporal mode: `at` (sample once at time t), `always` (invariant), or `eventually` (holds at some step);
+ *  - temporal mode: `at` (sample once at time t), `always` (invariant), `eventually` (holds at some step), or
+ *    `lasts` (how long it holds each time it becomes true);
  *  - predicate: `equals` / `notEquals` (exact), `min`/`max` (numeric bound), or `near` (± `tolerance`), each
  *    against a literal or a {@link TestOperand}; or a range, `min` and `max` together, both numbers.
- * `always` and `eventually` hold over the window [`from`, `until`] (default: the whole run).
+ * `always` and `eventually` hold over the window [`from`, `until`] (default: the whole run). `lasts` judges each
+ * stretch that begins inside it.
  */
 export interface TestCheck {
   // source (exactly one)
@@ -265,8 +267,10 @@ export interface TestCheck {
   at?: number
   always?: boolean
   eventually?: boolean
-  from?: number // window start for `always` / `eventually` (default 0)
-  until?: number // window end for `always` / `eventually` (default: the run's end)
+  /** how long the predicate holds, in sim seconds, each time it becomes true inside the window ({@link LastsBounds}) */
+  lasts?: LastsBounds
+  from?: number // window start for `always` / `eventually` / `lasts` (default 0)
+  until?: number // window end for `always` / `eventually` / `lasts` (default: the run's end)
   within?: number // the older spelling of `until`, for `eventually` only
   // predicate (exactly one)
   // a literal may be a 64-bit integer past 2^53 as quoted digits ({@link WideLiteral})
@@ -276,6 +280,17 @@ export interface TestCheck {
   max?: number | WideLiteral | TestOperand
   near?: number | WideLiteral | TestOperand
   tolerance?: number // modifier for `near` (defaults to 0)
+}
+
+/**
+ * The length of a stretch, in sim seconds: from the first step the predicate holds to the first step it no longer
+ * does. Every stretch that begins inside the check's window must be at least `min` and at most `max` long, and there
+ * must be one. A stretch still holding when the run ends has no known length: it passes only a check with no `max`
+ * whose `min` it has already reached. What states a cycle's step time ("Step equals 4 for 2.27 s") as one check.
+ */
+export interface LastsBounds {
+  min?: number
+  max?: number
 }
 
 /**
@@ -314,7 +329,7 @@ export interface TestResult {
   checks: CheckResult[]
 }
 
-const TEMPORAL_KEYS = ['at', 'always', 'eventually'] as const
+const TEMPORAL_KEYS = ['at', 'always', 'eventually', 'lasts'] as const
 const PREDICATE_KEYS = ['equals', 'min', 'max', 'near', 'notEquals'] as const
 type PredicateKey = (typeof PREDICATE_KEYS)[number]
 const SOURCE_KEYS = ['tag', 'probe'] as const
@@ -597,14 +612,14 @@ function checkPredicateTypes(at: string, pk: PredicateKey, probe: TestProbe | un
 }
 
 /**
- * The window of an `always` / `eventually`: `from` and `until` (or, for `eventually`, the older `within`). A window
+ * The window of an `always` / `eventually` / `lasts`: `from` and `until` (or, for `eventually`, the older `within`). A window
  * that starts or ends past the run, or ends before it starts, would hold over no step at all: refused, like a
  * reversed zone, because a check over nothing passes or fails for no reason.
  */
 function validateWindow(c: Record<string, unknown>, at: string, duration: number, errors: string[]): void {
   if (c?.from === undefined && c?.until === undefined) return
-  if (c.always === undefined && c.eventually === undefined) {
-    errors.push(`${at}: from/until are only for always or eventually (an "at" check samples one moment)`)
+  if (c.always === undefined && c.eventually === undefined && c.lasts === undefined) {
+    errors.push(`${at}: from/until are only for always, eventually or lasts (an "at" check samples one moment)`)
     return
   }
   if (c.until !== undefined && c.within !== undefined) errors.push(`${at}: give until or within, not both (within is the older spelling of until)`)
@@ -616,6 +631,23 @@ function validateWindow(c: Record<string, unknown>, at: string, duration: number
   else if (typeof until === 'number' && until > duration + EPS) errors.push(`${at}.until (${until}s) is past the end of the run (duration ${duration}s)`)
   const end = typeof until === 'number' ? until : c.within
   if (typeof from === 'number' && typeof end === 'number' && !(end > from)) errors.push(`${at}: the window ends (${end}s) before it starts (from ${from}s)`)
+}
+
+/** A `lasts`: `{ min?, max? }` in seconds, at least one of them, and no `within` (that is `eventually`'s). */
+function validateLasts(c: Record<string, unknown>, at: string, errors: string[]): void {
+  const l = c.lasts
+  if (typeof l !== 'object' || l === null || Array.isArray(l)) {
+    errors.push(`${at}.lasts must be { "min": seconds, "max": seconds }, with either or both`)
+    return
+  }
+  const b = l as Record<string, unknown>
+  refuseUnknownKeys(b, ['min', 'max'], `${at}.lasts`, errors)
+  if (b.min === undefined && b.max === undefined) errors.push(`${at}.lasts must give min, max or both`)
+  for (const k of ['min', 'max'] as const) {
+    if (b[k] !== undefined && (typeof b[k] !== 'number' || !Number.isFinite(b[k]) || b[k] < 0)) errors.push(`${at}.lasts.${k} must be a time ≥ 0`)
+  }
+  if (typeof b.min === 'number' && typeof b.max === 'number' && b.min > b.max) errors.push(`${at}.lasts: min (${b.min}s) is above max (${b.max}s)`)
+  if (c.within !== undefined) errors.push(`${at}: within is for eventually; a lasts check takes from / until`)
 }
 
 /**
@@ -754,6 +786,7 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
     if (temporal.length !== 1) errors.push(`${at} must have exactly one of ${TEMPORAL_KEYS.join('/')}`)
     if (c?.at !== undefined && (typeof c.at !== 'number' || c.at < 0)) errors.push(`${at}.at must be a time ≥ 0`)
     if (c?.within !== undefined && (typeof c.within !== 'number' || c.within <= 0)) errors.push(`${at}.within must be a positive time`)
+    if (c?.lasts !== undefined) validateLasts(c, at, errors)
     validateWindow(c, at, duration, errors)
     const given = PREDICATE_KEYS.filter((k) => c?.[k] !== undefined)
     // a range is `min` and `max` together, both numbers: checked here and then judged as one predicate
@@ -889,7 +922,7 @@ const EPS = 1e-9
 function windowOf(check: TestCheck, duration: number): { from: number; to: number } {
   if (check.at !== undefined) return { from: check.at, to: check.at }
   const from = check.from ?? 0
-  if (check.always) return { from, to: check.until ?? Infinity }
+  if (check.always || check.lasts) return { from, to: check.until ?? Infinity }
   return { from, to: check.until ?? check.within ?? duration }
 }
 
@@ -900,11 +933,20 @@ function describeWindow(check: TestCheck): string {
   return ` between t=${check.from ?? 0}s and t=${check.until}s`
 }
 
+/** `2.2..2.35s`, `at least 2s`, `at most 3s`. */
+function describeLasts(l: LastsBounds): string {
+  if (l.min !== undefined && l.max !== undefined) return `${l.min}..${l.max}s`
+  return l.min !== undefined ? `at least ${l.min}s` : `at most ${l.max}s`
+}
+
+/** A length in seconds to the millisecond, without trailing zeros. */
+const seconds = (t: number): string => `${Number(t.toFixed(3))}s`
+
 /**
  * Consumes a run's {@link sample} stream and finalizes a verdict per check. One instance per run.
  * `at` fires once at the first sample whose time reaches the target; `always` fails on the first
  * violating sample inside its window; `eventually` passes on the first satisfying sample inside its
- * window. A check whose source (or right-hand tag / probe) never appears in any sample fails with
+ * window; `lasts` times each stretch the predicate holds that begins inside its window. A check whose source (or right-hand tag / probe) never appears in any sample fails with
  * "never appeared" (catches typos), and an `always` that never once had both sides inside its window
  * fails too: it held over nothing.
  *
@@ -938,6 +980,15 @@ export class TestEvaluator {
     satisfied: boolean
     /** it held on the run's first sample */
     heldFirst: boolean
+    // lasts
+    /** when the stretch the predicate is holding over began, or null while it does not hold */
+    heldSince: number | null
+    /** that stretch began inside the window, so its length is judged */
+    judged: boolean
+    /** the stretches judged so far, and the shortest and longest of them */
+    stretches: number
+    shortest: number
+    longest: number
     outcome: boolean
     detail: string
   }[]
@@ -955,6 +1006,8 @@ export class TestEvaluator {
   private readonly seenTags = new Set<string>()
   /** the time of the run's first sample, once there is one */
   private firstTime: number | null = null
+  /** the time of the newest sample */
+  private lastTime = 0
   /** The sample-table keys the checks read, each once: a check's tag or probe, and a right-hand tag or probe. */
   readonly reads: readonly string[]
   /** per check: whether its source, and its right-hand side, is a tag (not a probe or a literal) */
@@ -981,6 +1034,11 @@ export class TestEvaluator {
       violatedAt: 0,
       satisfied: false,
       heldFirst: false,
+      heldSince: null,
+      judged: false,
+      stretches: 0,
+      shortest: Infinity,
+      longest: 0,
       outcome: false,
       detail: '',
     }))
@@ -1005,6 +1063,7 @@ export class TestEvaluator {
       }
     }
     this.firstTime ??= time
+    this.lastTime = time
     this.spec.checks.forEach((check, i) => {
       const st = this.states[i]!
       const key = this.keys[i]!
@@ -1059,8 +1118,34 @@ export class TestEvaluator {
         }
         return
       }
+
+      if (check.lasts) {
+        // a step without either side is a step the predicate does not hold on
+        const holds = both && predicateHolds(pred, value!, rhs)
+        if (holds && st.heldSince === null) {
+          st.heldSince = time
+          st.judged = inWindow
+        } else if (!holds && st.heldSince !== null) {
+          if (st.judged) this.endStretch(i, st.heldSince, time)
+          st.heldSince = null
+        }
+      }
     })
     if (this.namesNeeded) this.namesNeeded = this.tagSides.some((s, i) => (s.source && !this.states[i]!.sawTag) || (s.operand && !this.states[i]!.sawOperand))
+  }
+
+  /** One stretch of a `lasts` check ended at `end`: count it, and fail the check on the first one out of bounds. */
+  private endStretch(i: number, since: number, end: number): void {
+    const st = this.states[i]!
+    const { min, max } = this.spec.checks[i]!.lasts!
+    const length = end - since
+    st.stretches++
+    st.shortest = Math.min(st.shortest, length)
+    st.longest = Math.max(st.longest, length)
+    if (st.violated || ((min === undefined || length + EPS >= min) && (max === undefined || length <= max + EPS))) return
+    st.violated = true
+    st.violatedAt = end
+    st.detail = `${this.labels[i]} was ${describePredicate(this.preds[i]!)} for ${seconds(length)} from t=${since.toFixed(2)}s (must last ${describeLasts({ min, max })})`
   }
 
   /**
@@ -1124,6 +1209,26 @@ export class TestEvaluator {
           return { check, ok: false, detail: `${what}${describeWindow(check) || ' during the run'}, so "always ${describePredicate(pred)}" held over nothing`, failedAt: Math.min(this.windows[i]!.to, this.duration) }
         }
         return { check, ok: true, detail: `${label} stayed ${describePredicate(pred)} ${describeWindow(check) ? describeWindow(check).trimStart() : 'for the whole run'}` }
+      }
+      if (check.lasts) {
+        const what = `${label} ${describePredicate(pred)}`
+        if (st.violated) return { check, ok: false, detail: st.detail, failedAt: st.violatedAt }
+        if (st.heldSince !== null && st.judged) {
+          // still holding at the end of the run: its length is only known to be at least this
+          const soFar = this.lastTime - st.heldSince
+          const { min, max } = check.lasts
+          if (max !== undefined || soFar + EPS < min!) {
+            const over = max !== undefined && soFar > max + EPS
+            return { check, ok: false, detail: `${label} was still ${describePredicate(pred)} when the run ended, ${seconds(soFar)} after t=${st.heldSince.toFixed(2)}s${over ? '' : ', so how long it lasts is not known'} (must last ${describeLasts(check.lasts)})`, failedAt: this.lastTime }
+          }
+          st.stretches++
+          st.shortest = Math.min(st.shortest, soFar)
+          st.longest = Math.max(st.longest, soFar)
+        }
+        if (st.stretches === 0) return { check, ok: false, detail: `${label} never became ${describePredicate(pred)}${describeWindow(check) || ' during the run'}, so there was nothing to time`, failedAt: Math.min(this.windows[i]!.to, this.duration) }
+        if (st.stretches === 1) return { check, ok: true, detail: `${what} lasted ${seconds(st.shortest)}` }
+        const each = st.longest - st.shortest <= EPS ? seconds(st.shortest) : `${seconds(st.shortest)} to ${seconds(st.longest)}`
+        return { check, ok: true, detail: `${what} held ${st.stretches} times, for ${each} each` }
       }
       // eventually
       const win = this.windows[i]!

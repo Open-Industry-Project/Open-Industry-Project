@@ -87,7 +87,8 @@ Every check has exactly one **source**, one **temporal** mode, and one **predica
 | `at: t` | sample at simulated time `t`, apply the predicate once |
 | `always: true` | predicate must hold at every step of its window (default: the whole run) |
 | `eventually: true` | predicate must hold at some step of its window (default: the whole run) |
-| `from: t1`, `until: t2` | the window of `always` / `eventually`, both ends inclusive; either may be left out. `within: t` is another spelling of `until` for `eventually` |
+| `lasts: { min, max }` | each time the predicate becomes true inside the window, it must stay true for at least `min` and at most `max` seconds (either may be left out), and it must become true at least once |
+| `from: t1`, `until: t2` | the window of `always` / `eventually` / `lasts`, both ends inclusive; either may be left out. `within: t` is another spelling of `until` for `eventually` |
 
 Predicates: `equals` / `notEquals` (BOOL/INT exact), `min` / `max` (numeric bounds), `near` + `tolerance`
 (REAL), or `min` and `max` together for a range, both numbers (`"min": 9, "max": 11` holds from 9 to 11). The right-hand side is a literal, or **another tag or a probe**, read at the same step:
@@ -98,6 +99,12 @@ A 64-bit integer (`LINT`, `ULINT`, `LWORD`) past 2^53 is written as its digits i
 `"equals": "117095789334888449"`. JSON reads the bare number as the nearest one a number holds, which is a
 different value, so `equals` and `notEquals` refuse a bare whole number that large. The other predicates take the
 quoted form too, and compare such values exactly. A range takes two plain numbers.
+
+A `lasts` check states a duration: `{ "tag": "Step", "equals": 4, "lasts": { "min": 2.2, "max": 2.35 } }` says
+step 4 takes 2.2 to 2.35 s every time. A stretch runs from the first step the predicate holds to the first step it
+no longer does, so it is a whole number of sim steps. The window says where a stretch may begin, not where it must
+end: narrow it to time one cycle out of several. A stretch still holding when the run ends has no known length. It
+fails the check, unless the check gives only `min` and the stretch has already lasted that long.
 
 An `eventually` over a window that starts with the run, and already holds on its first sample, passes with a
 warning: nothing had to happen for it to pass. A fresh output reads false and a sensor starts clear, so
