@@ -8,6 +8,7 @@ import { PACKAGE_FORMAT } from './parts/partPackage'
 import { validatePartPackage } from './parts/partValidate'
 import type { PartPackage } from './parts/partPackage'
 import { clearPackages, registerPackage } from './parts/partRegistry'
+import { normalizePart } from './scene/scene'
 import type { PartInstance, SceneJSON, SdkPart } from './types'
 
 const HOLDER = 'acme.holder'
@@ -202,5 +203,25 @@ describe('holds (stored stock is authored cargo at the gripper positions)', () =
       expect(bad({ ...base, fit: [{ param: 'product', axis: 3 }] })).toEqual(['holds.fit[0].param', 'holds.fit[0].axis'])
       expect(bad({ ...base, fit: { param: 'gap' } })).toEqual(['holds.fit'])
     })
+  })
+})
+
+describe('a magazine that starts full keeps its starting amount on the placed copy', () => {
+  const withMagazine = (): PartPackage => {
+    const base = holder(null)
+    if (base.geometry.kind !== 'rig') throw new Error('rig expected')
+    const mag = { name: 'mag', shape: { kind: 'frame' }, offset: [0, 0, 0], grip: { zone: { size: [0.3, 0.1, 0.3] } }, array: { copies: 3, step: [0, 0.1, 0], posable: true }, magazine: { part: TOTE, travel: 0.1, startsFull: true } }
+    return { ...base, geometry: { ...base.geometry, links: [...base.geometry.links, mag as unknown as (typeof base.geometry.links)[number]] } }
+  }
+
+  it('through normalizePart, which a part read from a room goes through', () => {
+    registerPackage(withMagazine())
+    const part: SdkPart = { ...placed(), params: { capacity: 3, 'mag.stock': 2, 'other.stock': 1, typo: 5 } }
+    const params = normalizePart(part).params as Record<string, unknown>
+    expect(params['mag.stock']).toBe(2)
+    // only a magazine link the part has, and only a number of 0 or more
+    expect('other.stock' in params).toBe(false)
+    expect('typo' in params).toBe(false)
+    expect('mag.stock' in (normalizePart({ ...part, params: { 'mag.stock': -1 } }).params as Record<string, unknown>)).toBe(false)
   })
 })

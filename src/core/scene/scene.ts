@@ -388,13 +388,21 @@ export function normalizePart(part: PartInstance): PartInstance {
   // unregistered package yields no specs, so params pass through empty rather than crashing.
   let specs = PART_DEFS[part.type].params
   let packageId: string | undefined
+  let stock: Set<string> | undefined
   if (part.type === 'part') {
     packageId = (part as SdkPart).packageId
     const pkg = getPackage(packageId)
     specs = pkg ? packageParamSpecs(pkg) : []
+    if (pkg) stock = magazineStockKeys(pkg)
   }
   const params: Record<string, ParamValue> = {}
   for (const spec of specs) params[spec.key] = validateParam(spec, src[spec.key])
+  // a magazine's starting amount is not a declared param (see validateScene)
+  if (stock)
+    for (const key of stock) {
+      const amount = src[key]
+      if (isFiniteNumber(amount) && amount >= 0) params[key] = amount
+    }
   // openDoors rides alongside the spec params (see validateScene)
   const openDoors = validateDoorKeys(src.openDoors)
   if (openDoors.length > 0) params.openDoors = openDoors
