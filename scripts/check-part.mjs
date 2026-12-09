@@ -149,8 +149,9 @@ try {
       id: pkg.id,
       name: pkg.name,
       geometry: geo.kind,
-      // a declared conveyor bed's footprint is the bed itself (its length/width params), not `bounds`
-      footprintFrom: pkg.conveyor?.bed ? `the ${pkg.conveyor.bed} conveyor bed (its length/width params; bounds only sets their defaults)` : geo.kind === 'rig' ? (geo.bounds ? 'the declared bounds' : rigRestExtent(geo, resolvePartParams(pkg.params, {})) ? 'its links at rest (no bounds declared)' : 'a default 1 m box (no bounds declared, and a model link core cannot measure: declare bounds)') : null,
+      // a declared conveyor bed's plan is the bed itself (its length/width params). A machine's `bounds` (a negative
+      // `bottom`) extend the height and give the sides a neighbour merges onto (core bedBodyBounds)
+      footprintFrom: pkg.conveyor?.bed ? `the ${pkg.conveyor.bed} conveyor bed (its length/width params)${geo.kind === 'rig' && (geo.bounds?.bottom ?? 0) < 0 ? ". The bounds add the body's height, and their width is where a side merge stands" : ''}` : geo.kind === 'rig' ? (geo.bounds ? 'the declared bounds' : rigRestExtent(geo, resolvePartParams(pkg.params, {})) ? 'its links at rest (no bounds declared)' : 'a default 1 m box (no bounds declared, and a model link core cannot measure: declare bounds)') : null,
       params,
       signals,
       joints: geo.kind === 'rig' ? geo.joints.map((j) => ({ name: j.name, type: j.type, link: j.link, range: [j.min, j.max], ...(j.servo ? { servo: j.servo } : {}) })) : [],

@@ -150,7 +150,14 @@ export const partFootprint = memoByParams(function partFootprintUncached(part: P
       // A conveyor's footprint reflows with its bed's live params (a belt's segments, a straight's face handles, a
       // spur's splay, a curve's sweep), not the baked bounds, so selection, snap and drop-rest track a resized bed.
       const bed = bedOf(part)
-      if (bed) return bed.footprint(part)
+      if (bed) {
+        // A machine from a model declares a bed and its body's bounds. The bed gives the plan the snap and the layout
+        // check read. The bounds extend the height range: a bed alone reaches 0.4 m below its deck, and a machine whose
+        // deck stands 0.8 m up was rested 0.4 m into the floor.
+        const fp = bed.footprint(part)
+        const body = bedBodyBounds(part)
+        return body ? { ...fp, y0: Math.min(fp.y0, body.bottom), y1: Math.max(fp.y1, body.top) } : fp
+      }
       // C-cargo (a dynamic-cargo package): a centre-origin box reflowing with the instance's size params,
       // like the built-in box/pallet, so floorRest seats the underside on the floor and
       // the pick proxy sees the true box.
@@ -757,6 +764,19 @@ export function resolvedBounds(
     out.bottom = bounds.bottom ?? 0
   }
   return out
+}
+
+/**
+ * The declared bounds of a machine from a model: a part with a bed whose rig `bounds` put its underside below the
+ * origin (a negative `bottom`, as the origin is on the deck's top). Its body is taller and wider than the bed cargo
+ * rides through it on. Null for a conveyor, whose bed is its whole body: the built-in conveyors declare bounds too,
+ * with no bottom, and those are authoring defaults that do not describe a body.
+ */
+export function bedBodyBounds(part: PartInstance): ReturnType<typeof resolvedBounds> | null {
+  if (part.type !== 'part' || bedOf(part) === null) return null
+  const pkg = getPackage(part.packageId)
+  if (!pkg || pkg.geometry.kind !== 'rig' || !pkg.geometry.bounds || !((pkg.geometry.bounds.bottom ?? 0) < 0)) return null
+  return resolvedBounds(pkg.geometry.bounds, part.params as unknown as RigParams)
 }
 
 /** The name of a part's `rest: 'surfaceBelow'` param (a host-resolved placement fact - the host stands the

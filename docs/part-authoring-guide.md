@@ -1353,7 +1353,10 @@ A model of a machine with a belt through it (a checkweigher, a detector, a wrapp
 a part's declared bed, never to a deck, so without one the machine can only be placed by coordinates. Give it a bed:
 
 1. Move the model so the part's origin is midway between the two ends of the deck, on the deck's top. Add the same
-   offset to every top-level link, and give `bounds` a negative `bottom` (the floor is now below the origin).
+   offset to every top-level link, and give `bounds` a negative `bottom` (the floor is now below the origin): a
+   machine dropped on the floor rests on that underside. The negative `bottom` is also what tells the host the
+   bounds describe a body. Give `bounds` the body's own `width` (and `centerZ` when
+   the body is not centred on the deck), not the bed's.
 2. Declare the bed and its two locked params, as [the smallest conveyor](#the-smallest-conveyor) describes for a
    conveyor whose size is fixed by its model:
 
@@ -1372,7 +1375,8 @@ a part's declared bed, never to a deck, so without one the machine can only be p
    machine's. In a line, seat the machine with `snap-part --write` like any conveyor.
 
 The bed has two ends, on the part's X axis. A machine with a side exit (a transfer) takes a neighbour on its flank as
-a side merge. A deck a joint moves (a lift table) is not part of the bed.
+a side merge. The neighbour's end stands against the side of the body the `bounds` declare, where that is further out
+than the bed's edge, so it never stands inside the machine's frame. A deck a joint moves (a lift table) is not part of the bed.
 
 `check-part` also warns about a fixed solid that stands up through a deck inside its lane. A machine body boxed a
 few millimetres taller than its belt stops every load, and the run only shows a jam. Lower the box to the deck's

@@ -7,7 +7,7 @@ import { conveyorSpeedOf, isConveyorReversed, conveyorSpeedParams } from '../con
 import { angleDiff, clamp, normalizeAngle } from '../math'
 import { rotateXZ as rotXZ } from '../transforms'
 import type { LocalEnd } from '../parts/partGeometry'
-import { bedOf, bedView, conveyorEndsOf, conveyorLocalEnds, isConveyorLike, partFootprint, resolveInclineRad, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
+import { bedBodyBounds, bedOf, bedView, conveyorEndsOf, conveyorLocalEnds, isConveyorLike, partFootprint, resolveInclineRad, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
 import { dirYaw, EPS, posedClone } from './snapShared'
 import type { SnapCandidate, SnapPose } from './snapFeatures'
 
@@ -143,10 +143,18 @@ function straightFlanks(target: PartInstance): Flank[] {
   const { x0, x1, hw, frameOut } = flanks
   const l = rotXZ(0, -1, target.rotationY)
   const r = rotXZ(0, 1, target.rotationY)
-  return [
-    { side: 'left', x0, x1, z: -hw, outX: l.x, outZ: l.z, frameOut },
-    { side: 'right', x0, x1, z: hw, outX: r.x, outZ: r.z, frameOut },
-  ]
+  // A machine from a model is wider than its bed. Where its body stands out past the bed's frame wall, that side of
+  // the body is the flank, so a neighbour's end stands against the machine. On the bed's edge it stood inside the
+  // machine's frame.
+  const body = bedBodyBounds(target)
+  const flank = (side: 'left' | 'right', out: { x: number; z: number }): Flank => {
+    const sign = side === 'left' ? -1 : 1
+    const edge = body ? body.width / 2 + sign * body.centerZ : 0
+    return edge > hw + frameOut
+      ? { side, x0, x1, z: sign * edge, outX: out.x, outZ: out.z, frameOut: 0 }
+      : { side, x0, x1, z: sign * hw, outX: out.x, outZ: out.z, frameOut }
+  }
+  return [flank('left', l), flank('right', r)]
 }
 
 /**
