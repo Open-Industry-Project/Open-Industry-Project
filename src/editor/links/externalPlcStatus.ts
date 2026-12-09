@@ -46,7 +46,7 @@ export interface OpcUaHost {
   describe(opts: { nodeIds: string[] } & LinkOpt): Promise<{ error: string; nodes?: OpcUaNodeInfo[] }>
   /** `indexRange`: one element of a node that holds a whole array, counted from 0 (`3`, `2,3`); a read of one is `{nodeId, indexRange}` */
   exchange(
-    opts: { writes: { nodeId: string; builtin: number; value: boolean | number; indexRange?: string }[]; reads: (string | { nodeId: string; indexRange: string })[] } & LinkOpt,
+    opts: { writes: { nodeId: string; builtin: number; value: boolean | number | string; indexRange?: string }[]; reads: (string | { nodeId: string; indexRange: string })[] } & LinkOpt,
   ): Promise<{ error: string; writes?: string[]; reads?: { value: unknown; status: string }[] }>
   close(opts?: LinkOpt): Promise<void>
   onClosed(cb: (e: { why: string } & LinkOpt) => void): () => void
@@ -158,7 +158,7 @@ export interface ExternalPlcLink {
   /** open the link, with the scene's tags as they stand already in what the PLC first reads */
   start(initial: Readonly<Record<string, TagValue>>): Promise<void>
   /** one frame's exchange: the parts' tags in, what the PLC wrote out when it changed (null otherwise) */
-  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean> | null
+  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean | string> | null
   stop(): Promise<void>
   status(): ExternalPlcStatus
 }
@@ -189,13 +189,11 @@ export interface PlcTagList {
   error: string | null
 }
 
-/** Merge every part's tag map into one table, as the sim worker does for the in-process program. A text tag is left
- *  out: an external controller's link carries a bit or a number a tag. */
-export function flattenFrameTags(tags: Readonly<Record<string, Readonly<Record<string, number | boolean | string>>>> | undefined): Record<string, number | boolean> {
-  const out: Record<string, number | boolean> = {}
+/** Merge every part's tag map into one table, as the sim worker does for the in-process program. */
+export function flattenFrameTags(tags: Readonly<Record<string, Readonly<Record<string, number | boolean | string>>>> | undefined): Record<string, number | boolean | string> {
+  const out: Record<string, number | boolean | string> = {}
   for (const perPart of Object.values(tags ?? {})) for (const name in perPart) {
-    const v = perPart[name]!
-    if (typeof v !== 'string') out[name] = v
+    out[name] = perPart[name]!
   }
   return out
 }

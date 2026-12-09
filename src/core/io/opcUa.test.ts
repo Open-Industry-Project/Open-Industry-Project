@@ -214,8 +214,8 @@ describe('binding points to nodes', () => {
     )
     expect(r.bindings).toEqual([])
     expect(r.problems).toEqual([expect.stringMatching(/carry a bit, and .*Packer\.Run is Float/), expect.stringMatching(/does not let this client write .*Main\.Run \(a PLC's own inputs usually cannot be written/)])
-    const odd = bindOpcUaPoints([{ tag: 'Eye', dir: 'toPlc', type: null }], SHALLOW, () => ({ dataType: 'ns=0;i=12', access: 3 }))
-    expect(odd.problems).toEqual([expect.stringMatching(/not a single bit or number \(its type is ns=0;i=12\)/)])
+    const odd = bindOpcUaPoints([{ tag: 'Eye', dir: 'toPlc', type: null }], SHALLOW, () => ({ dataType: 'ns=0;i=13', access: 3 }))
+    expect(odd.problems).toEqual([expect.stringMatching(/not a single bit, number or text \(its type is ns=0;i=13\)/)])
   })
 
   it('binds one element of an array node by an index range counted from 0, and refuses what is not an element', () => {
@@ -255,7 +255,7 @@ describe('binding points to nodes', () => {
     expect(r.problems).toEqual([])
     expect(r.bindings.map((b) => b.builtin)).toEqual([6])
     const wide = bindOpcUaPoints([{ tag: 'Eye', dir: 'toPlc', type: 'DINT' }], SHALLOW, () => ({ dataType: 'ns=0;i=8', builtin: 8, access: 3 }))
-    expect(wide.problems).toEqual([expect.stringMatching(/not a single bit or number \(its type is Int64\)/)])
+    expect(wide.problems).toEqual([expect.stringMatching(/not a single bit, number or text \(its type is Int64\)/)])
   })
 })
 
@@ -279,7 +279,15 @@ describe('a discovery server where a PLC was expected', () => {
 
 describe('values on the wire', () => {
   it('knows the built-in types a scene value travels as', () => {
-    expect([builtinOf('ns=0;i=1'), builtinOf('i=10'), builtinOf('ns=0;i=12'), builtinOf('ns=3;i=1')]).toEqual([1, 10, null, null])
+    expect([builtinOf('ns=0;i=1'), builtinOf('i=10'), builtinOf('ns=0;i=12'), builtinOf('ns=0;i=13'), builtinOf('ns=3;i=1')]).toEqual([1, 10, 12, null, null])
+  })
+
+  it('carries a text as it is on a String node, empty for a tag or a node that holds none', () => {
+    expect(toOpcUaValue(12, '0012345')).toBe('0012345')
+    expect(toOpcUaValue(12, 5)).toBe('')
+    expect(toOpcUaValue(12, 'x'.repeat(2000))).toHaveLength(1024)
+    expect(fromOpcUaValue(12, 'A-100')).toBe('A-100')
+    expect(fromOpcUaValue(12, null)).toBe('')
   })
 
   it('writes a whole number rounded and held in its range, and reads a Boolean as a bit', () => {

@@ -64,7 +64,7 @@ export type MainToWorker =
   // behaviors as the tags they read (ctx.readTag/readNumber). The local program's scans do not route
   // through here (they interleave in-worker: 'runProgram'); this is the direct-injection seam for test
   // hooks and a remote PLC's per-frame process-image exchange.
-  | { type: 'setTags'; tags: Record<string, number | boolean> }
+  | { type: 'setTags'; tags: Record<string, number | boolean | string> }
   // one variable of the running program written between scans: the ladder's toggle bit (Ctrl+T)
   | { type: 'forceTag'; name: string; value: number | boolean | string }
   // the running program's held forces, the whole table each time ({} releases them all; PlcHost.setForces)

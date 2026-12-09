@@ -350,8 +350,9 @@ variable's browse path, so the same tag works whatever the server puts above it:
 server (a DI `DeviceSet` and a device object, a runtime object, a global-data folder, any depth), and the match
 assumes none of it. Case is ignored as IEC ignores it (an exact spelling wins a tie); a name that fits
 more than one variable is refused with the candidates listed; a NodeId written out is taken as it is. Each match
-is checked before use: a bit on a Boolean, a number on a numeric type, and the user's access level allowing
-the write or the read. The dock lists every tag against the node it found.
+is checked before use: a bit on a Boolean, a number on a numeric type, a text (a part's `STRING` tag) on a String,
+and the user's access level allowing the write or the read. A tag that holds no text is written as an empty
+String, and a null String reads as empty. The dock lists every tag against the node it found.
 
 **An array element** (`Lane[3]`, `Grid[2,3]`, `Recs[2].Ok`). OPC UA lets a server publish an array two ways, and
 the link takes both. Where each element is a node of its own, the browse lists it under some spelling of its index

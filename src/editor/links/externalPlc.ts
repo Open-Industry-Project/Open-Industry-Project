@@ -275,14 +275,14 @@ export class ExternalPlcSession implements ExternalPlcLink {
    * A PLC that has stopped answering ({@link POLL_TIMEOUT_MS}) hands over its outputs' off state instead,
    * so the line stops rather than running on a value nobody is driving.
    */
-  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean> | null {
+  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean | string> | null {
     this.io.writeSimTags(simTags)
     const stale = this.watchdogTripped()
     if (stale !== this.stale) {
       this.stale = stale
       this.onChange() // the dock says which state the link is in
     }
-    const out = (stale ? this.io.offTags() : this.io.plcTags()) as Record<string, number | boolean>
+    const out = (stale ? this.io.offTags() : this.io.plcTags()) as Record<string, number | boolean | string>
     const key = JSON.stringify(out)
     if (key === this.lastOut) return null
     this.lastOut = key
@@ -792,7 +792,7 @@ export class DeferredLink implements ExternalPlcLink {
     await link.start(this.latest)
   }
 
-  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean> | null {
+  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean | string> | null {
     if (this.inner) return this.inner.exchange(simTags)
     Object.assign(this.latest, simTags)
     return null

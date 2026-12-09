@@ -209,7 +209,7 @@ contextBridge.exposeInMainWorld('oipOpcUa', {
   browse: (opts) => ipcRenderer.invoke('opcua:browse', opts),
   /** @param {{nodeIds: string[]}} opts @returns {Promise<{error: string, nodes?: {dataType: string, access: number}[]}>} */
   describe: (opts) => ipcRenderer.invoke('opcua:describe', opts),
-  /** @param {{writes: {nodeId: string, builtin: number, value: boolean|number}[], reads: string[]}} opts */
+  /** @param {{writes: {nodeId: string, builtin: number, value: boolean|number|string}[], reads: string[]}} opts */
   exchange: (opts) => ipcRenderer.invoke('opcua:exchange', opts),
   /** @param {{link?: number}} [opts] */
   close: (opts) => ipcRenderer.invoke('opcua:close', opts),

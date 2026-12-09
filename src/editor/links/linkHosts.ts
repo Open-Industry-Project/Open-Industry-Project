@@ -23,7 +23,7 @@ export function controllerLink(inner: ExternalPlcLink, controller: string): Exte
     exchange(simTags) {
       const out = inner.exchange(tagsForController(simTags, controller))
       if (out === null) return null
-      const named: Record<string, number | boolean> = {}
+      const named: Record<string, number | boolean | string> = {}
       for (const key in out) named[controllerTag(controller, key)] = out[key]!
       return named
     },

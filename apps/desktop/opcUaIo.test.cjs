@@ -73,6 +73,8 @@ async function ownTypes(port, pki) {
   add('Delay', 'Duration', { dataType: DataType.Double, value: 250 })
   add('Level', 'Number', { dataType: DataType.Float, value: 0.5 })
   add('Count', 'Int64', { dataType: DataType.Int64, arrayType: VariantArrayType.Scalar, value: [0, 7] })
+  add('Label', 'String', { dataType: DataType.String, value: 'A-100' })
+  add('Blank', 'String', { dataType: DataType.String, value: null })
   await server.start()
   return server
 }
@@ -255,6 +257,13 @@ async function main() {
       const cycle = await link.exchange(writes, ids.slice(0, 4))
       assert.deepEqual(cycle.writes, ['Good', 'Good', 'Good', 'Good'])
       assert.deepEqual(cycle.reads.map((r) => r.value), [2, 7, 500, 0.25])
+      // a text: a String node is described as one, read as its text (null when the PLC set none) and written as text
+      const text = ['Label', 'Blank'].map((name) => variables.find((v) => v.path.at(-1) === name).nodeId)
+      assert.deepEqual((await link.describe(text)).map((n) => n.builtin), [12, 12])
+      assert.deepEqual((await link.exchange([], text)).reads, [{ value: 'A-100', status: 'Good' }, { value: null, status: 'Good' }])
+      const wrote = await link.exchange([{ nodeId: text[0], builtin: 12, value: '0012345' }, { nodeId: text[1], builtin: 12, value: '' }], text)
+      assert.deepEqual(wrote.writes, ['Good', 'Good'])
+      assert.deepEqual(wrote.reads.map((r) => r.value), ['0012345', ''])
       await link.close()
     } finally {
       await typed.shutdown(0)

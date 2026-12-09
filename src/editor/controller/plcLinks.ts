@@ -49,7 +49,7 @@ export class PlcLinkState {
   readonly namedStatus = new Map<string, ExternalPlcStatus>()
   // every link's outputs as last written, together: one link's change is sent with the others' values, since the
   // worker holds what it is sent as the whole of what the links drive
-  linkOut: Record<string, number | boolean> = {}
+  linkOut: Record<string, number | boolean | string> = {}
   readonly watchers = new Set<() => void>()
   // the PLC's tag names for the Inspector's tag picker: a run's last browse, kept after Stop, or a read while stopped
   plcTags: PlcTagList | null = null
@@ -553,7 +553,7 @@ export function exchangeFrame(l: PlcLinkState, sim: Pick<SimClient, 'setTags'>, 
  * One frame's exchange on every link of the run: the parts' tags in, and when any PLC wrote something new, what every
  * link drives, as last written (null when nothing changed).
  */
-export function exchangeLinks(l: PlcLinkState, simTags: Readonly<Record<string, number | boolean>>): Record<string, number | boolean> | null {
+export function exchangeLinks(l: PlcLinkState, simTags: Readonly<Record<string, number | boolean | string>>): Record<string, number | boolean | string> | null {
   let changed = false
   const main = l.externalSession ? l.externalSession.exchange(simTags) : null
   if (main) {

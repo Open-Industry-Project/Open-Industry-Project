@@ -847,7 +847,7 @@ export class SimWorld implements SimCore<BoxFrame> {
 
   /** PLC→part from the links to PLCs outside the app (the main thread's setTags): a layer of its own beside the
    *  program's, so a run with both keeps both (sim/behaviorBus.ts). */
-  setBehaviorLinkTags(tags: Record<string, number | boolean>): void {
+  setBehaviorLinkTags(tags: Record<string, number | boolean | string>): void {
     this.bus.setLinkTags(tags)
   }
 

@@ -1493,8 +1493,8 @@ its `speedTag := 2.0` as two feet per minute; a newly dropped belt takes the sce
   `ctx.readText(tag)` for it, never `writeTag` or `readNumber`. `readText` gives `''` for a tag nothing drives or one
   that holds a bit or a number. A text is at most 1024 characters, and the program's variable keeps as much as it
   declares room for (`STRING[16]` keeps 16). A text tag wires to a `STRING` or `WSTRING` variable by name. It has no
-  direct address, and it reaches only a program that runs in the app: `assign-io` leaves it out, and a link to an
-  external PLC refuses it.
+  direct address, so `assign-io` leaves it out. Beyond a program that runs in the app it travels over OPC UA, to
+  and from a String node; every other link to an external PLC leaves it out and says so.
 
 **`desc`** is the param's doc line, shown in the hover under the label. The host adds the range and default,
 so say what those can't: what the value means in the part's frame, what a toggle suppresses, which way a sign

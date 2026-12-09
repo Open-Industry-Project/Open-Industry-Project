@@ -75,9 +75,9 @@ export abstract class PolledLink implements ExternalPlcLink {
   /** Keep what the parts report, for the next write. */
   protected abstract latch(simTags: Readonly<Record<string, TagValue>>): void
   /** What the PLC last wrote, as scene tags. */
-  protected abstract outputs(): Record<string, number | boolean>
+  protected abstract outputs(): Record<string, number | boolean | string>
   /** Every tag the PLC drives, at the value it holds when nothing drives it. */
-  protected abstract offOutputs(): Record<string, number | boolean>
+  protected abstract offOutputs(): Record<string, number | boolean | string>
   /** Whether the PLC is reachable at all: connected, set up, its tags found. */
   protected abstract linkUp(): boolean
   /** Let go of the host's resources, after the loop has stopped. */
@@ -120,7 +120,7 @@ export abstract class PolledLink implements ExternalPlcLink {
    * drives. Not armed before the first answer: the outputs are off then anyway, and "waiting for the PLC" is what
    * the status already says.
    */
-  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean> | null {
+  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean | string> | null {
     this.latch(simTags)
     const stale = this.lastAnswerAt !== null && (!this.linkUp() || this.now() - this.lastAnswerAt > POLL_TIMEOUT_MS)
     if (stale !== this.stale) {
@@ -174,7 +174,7 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
   private readonly itemProblems = new Map<string, string>()
   /** what the parts last reported, and what the PLC's tags last held, by tag */
   protected readonly sim: Record<string, TagValue> = {}
-  protected readonly plc: Record<string, boolean | number> = {}
+  protected readonly plc: Record<string, number | boolean | string> = {}
   protected cycles = 0
 
   constructor(
@@ -255,7 +255,7 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
    * The PLC answered a cycle: each item's problem (null = answered well) and the values it read. Problems change the
    * dock only when they change; the error, if any, is cleared.
    */
-  protected cycled(notes: readonly (readonly [string, string | null])[], values: readonly (readonly [string, boolean | number])[]): void {
+  protected cycled(notes: readonly (readonly [string, string | null])[], values: readonly (readonly [string, boolean | number | string])[]): void {
     let changed = false
     for (const [tag, bad] of notes) {
       if ((this.itemProblems.get(tag) ?? null) === bad) continue
@@ -282,18 +282,18 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
   }
 
   /** A point's value when nothing drives it. */
-  protected offValue(p: P): boolean | number {
-    return p.type === 'BOOL' || p.type === null ? false : 0
+  protected offValue(p: P): boolean | number | string {
+    return p.type === 'STRING' ? '' : p.type === 'BOOL' || p.type === null ? false : 0
   }
 
-  protected outputs(): Record<string, number | boolean> {
-    const out: Record<string, number | boolean> = {}
+  protected outputs(): Record<string, number | boolean | string> {
+    const out: Record<string, number | boolean | string> = {}
     for (const p of this.points) if (p.dir === 'fromPlc') out[p.tag] = this.plc[p.tag] ?? this.offValue(p)
     return out
   }
 
-  protected offOutputs(): Record<string, number | boolean> {
-    const out: Record<string, number | boolean> = {}
+  protected offOutputs(): Record<string, number | boolean | string> {
+    const out: Record<string, number | boolean | string> = {}
     for (const p of this.points) if (p.dir === 'fromPlc') out[p.tag] = this.offValue(p)
     return out
   }
@@ -480,12 +480,12 @@ export abstract class SocketLink<P extends Poller> extends PolledLink {
     this.poller.writeSimTags(simTags)
   }
 
-  protected outputs(): Record<string, number | boolean> {
-    return this.poller.plcTags() as Record<string, number | boolean>
+  protected outputs(): Record<string, number | boolean | string> {
+    return this.poller.plcTags() as Record<string, number | boolean | string>
   }
 
-  protected offOutputs(): Record<string, number | boolean> {
-    return this.poller.offTags() as Record<string, number | boolean>
+  protected offOutputs(): Record<string, number | boolean | string> {
+    return this.poller.offTags() as Record<string, number | boolean | string>
   }
 
   protected linkUp(): boolean {

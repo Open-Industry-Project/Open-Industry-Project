@@ -100,7 +100,7 @@ export function cipTypeName(cip: number): string {
  * scene value travels as, and a bit on a number or the reverse. A bit member is a bit whatever its integer's type.
  */
 export function bindEipPoint(p: EipPoint, cip: number): { binding: EipBinding } | { error: string } {
-  if (p.type === 'STRING') return { error: `${p.tag}: the parts carry text, and this link carries a bit or a number a tag. A text tag reaches only a program that runs in the app` }
+  if (p.type === 'STRING') return { error: `${p.tag}: the parts carry text, and this link carries a bit or a number a tag. Text travels to a program that runs in the app, or over OPC UA` }
   const t = CIP[cip]
   if (!t) return { error: `${p.tag}: the controller holds it as ${cipTypeName(cip)}, not a single bit or number` }
   if (p.bit) {

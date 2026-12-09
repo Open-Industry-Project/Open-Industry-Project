@@ -143,7 +143,7 @@ export function adsRouteText(code: number, localNetId: string): string {
  * number or the reverse. An enumeration or a TIME arrives as its base integer, which is what it is on the wire.
  */
 export function bindAdsPoint(p: AdsPoint, adsType: number, size: number, typeName: string): { binding: AdsBinding } | { error: string } {
-  if (p.type === 'STRING') return { error: `${p.tag}: the parts carry text, and this link carries a bit or a number a tag. A text tag reaches only a program that runs in the app` }
+  if (p.type === 'STRING') return { error: `${p.tag}: the parts carry text, and this link carries a bit or a number a tag. Text travels to a program that runs in the app, or over OPC UA` }
   const t = ADST[adsType]
   if (!t) return { error: `${p.tag}: the PLC holds it as ${typeName || adsTypeName(adsType)}, not a single bit or number` }
   const bytes = adsBytes(adsType, size)

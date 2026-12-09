@@ -446,7 +446,7 @@ export class SimClient {
    *  So this is the direct-injection seam: test hooks driving tags with no program attached, and
    *  the per-frame process-image exchange a remote-PLC backend would need. While a
    *  local program is attached its scans overwrite these values, so don't mix the two. */
-  setTags(tags: Record<string, number | boolean>): void {
+  setTags(tags: Record<string, number | boolean | string>): void {
     if (!this._running) return
     this.post({ type: 'setTags', tags })
   }

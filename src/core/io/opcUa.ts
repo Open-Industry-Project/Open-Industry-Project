@@ -379,7 +379,7 @@ function editDistance(a: string, b: string, cap: number): number {
 }
 
 /** OPC UA built-in types a scene value can travel as, by id (Part 6, 5.1.2). */
-const BUILTIN: Record<number, { name: string; kind: 'bool' | 'int' | 'float'; min?: number; max?: number }> = {
+const BUILTIN: Record<number, { name: string; kind: 'bool' | 'int' | 'float' | 'text'; min?: number; max?: number }> = {
   1: { name: 'Boolean', kind: 'bool' },
   2: { name: 'SByte', kind: 'int', min: -128, max: 127 },
   3: { name: 'Byte', kind: 'int', min: 0, max: 255 },
@@ -389,13 +389,13 @@ const BUILTIN: Record<number, { name: string; kind: 'bool' | 'int' | 'float'; mi
   7: { name: 'UInt32', kind: 'int', min: 0, max: 4294967295 },
   10: { name: 'Float', kind: 'float' },
   11: { name: 'Double', kind: 'float' },
+  12: { name: 'String', kind: 'text' },
 }
 
 /** The other built-in types, which no scene value travels as, by id: named in a refusal. */
 const OTHER_BUILTIN: Record<number, string> = {
   8: 'Int64',
   9: 'UInt64',
-  12: 'String',
   13: 'DateTime',
   14: 'Guid',
   15: 'ByteString',
@@ -425,7 +425,7 @@ export function builtinName(id: number): string {
 /**
  * Bind the points to their nodes, given what the browse found and, for each match, what the node says of
  * itself. Refused, one problem each: a name the server does not hold (or holds more than once), a node that
- * is not a bit or number, an array named without an element (or an element of a node that holds one value, or one
+ * is not a bit, a number or a text, an array named without an element (or an element of a node that holds one value, or one
  * past its end), a bit on a number and the reverse, and a node the simulator may not write (or read).
  */
 export function bindOpcUaPoints(
@@ -446,15 +446,11 @@ export function bindOpcUaPoints(
       problems.push(`${p.tag}: the PLC did not describe ${m.variable.path.join('.')}`)
       continue
     }
-    if (p.type === 'STRING') {
-      problems.push(`${p.tag}: the parts carry text, and this link carries a bit or a number a tag. A text tag reaches only a program that runs in the app`)
-      continue
-    }
     const builtin = info.builtin ? (BUILTIN[info.builtin] ? info.builtin : null) : builtinOf(info.dataType)
     const where = m.variable.path.join('.')
     if (builtin === null) {
       const type = info.builtin ? builtinName(info.builtin) : info.dataType
-      problems.push(`${p.tag}: ${where} is not a single bit or number (its type is ${type})`)
+      problems.push(`${p.tag}: ${where} is not a single bit, number or text (its type is ${type})`)
       continue
     }
     // what the node holds: one value, or an array the tag must name one element of
@@ -485,8 +481,11 @@ export function bindOpcUaPoints(
       }
     }
     const kind = BUILTIN[builtin]!.kind
-    if ((p.type === 'BOOL') !== (kind === 'bool') && p.type !== null) {
-      problems.push(`${p.tag}: the parts carry a ${p.type === 'BOOL' ? 'bit' : 'number'}, and ${where} is ${builtinName(builtin)}`)
+    // a bit, a number and a text each travel only as themselves
+    const carried = p.type === 'BOOL' ? 'bool' : p.type === 'STRING' ? 'text' : 'number'
+    const held = kind === 'bool' || kind === 'text' ? kind : 'number'
+    if (p.type !== null && carried !== held) {
+      problems.push(`${p.tag}: the parts carry ${carried === 'bool' ? 'a bit' : carried === 'text' ? 'text' : 'a number'}, and ${where} is ${builtinName(builtin)}`)
       continue
     }
     const need = p.dir === 'toPlc' ? 2 : 1
@@ -519,9 +518,14 @@ export function discoveryServerMessage(endpoint: string, servers: readonly Disco
   return `${head}. It knows of ${list}. Put ${known.length === 1 ? 'that address' : 'one of those addresses'} in the Server field.`
 }
 
-/** A scene value as a node of `builtin` takes it: a bit as true/false, a whole number rounded and held in range. */
-export function toOpcUaValue(builtin: number, v: unknown): boolean | number {
+/** The most characters of a text tag (sim/plcThreadWire.ts TAG_TEXT_MAX). */
+const MAX_TEXT = 1024
+
+/** A scene value as a node of `builtin` takes it: a bit as true/false, a whole number rounded and held in range, a
+ *  text as it is (empty for a tag that holds none). */
+export function toOpcUaValue(builtin: number, v: unknown): boolean | number | string {
   const t = BUILTIN[builtin]
+  if (t?.kind === 'text') return typeof v === 'string' ? v.slice(0, MAX_TEXT) : ''
   const n = typeof v === 'number' ? v : typeof v === 'boolean' ? Number(v) : Number.NaN
   if (!t || t.kind === 'bool') return typeof v === 'string' ? v !== '' : Boolean(v)
   const x = Number.isFinite(n) ? n : 0
@@ -529,9 +533,11 @@ export function toOpcUaValue(builtin: number, v: unknown): boolean | number {
   return Math.min(t.max!, Math.max(t.min!, Math.round(x)))
 }
 
-/** A node's value as a scene tag: a Boolean node as true/false, any other as a number. */
-export function fromOpcUaValue(builtin: number, v: unknown): boolean | number {
+/** A node's value as a scene tag: a Boolean node as true/false, a String node as its text (a null String is empty),
+ *  any other as a number. */
+export function fromOpcUaValue(builtin: number, v: unknown): boolean | number | string {
   if (builtin === 1) return Boolean(v)
+  if (builtin === 12) return typeof v === 'string' ? v.slice(0, MAX_TEXT) : ''
   const n = typeof v === 'boolean' ? Number(v) : typeof v === 'number' ? v : Number(v)
   return Number.isFinite(n) ? n : 0
 }

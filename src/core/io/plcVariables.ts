@@ -24,9 +24,10 @@ export interface PlcVariableGroup {
 }
 
 /** Whether a variable can be wired to a tag field of `stType`: a bit to a BOOL field, a number to a numeric one. Unknown
- *  on either side fits. None fits a text field: a link to an external controller carries a bit or a number a tag. */
+ *  on either side fits. A text field takes only a variable whose source does not say what it is (an OPC UA browse, the
+ *  one link that carries text): a bit or a number is not a text. */
 export function variableFits(v: Pick<PlcVariable, 'kind'>, stType: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null): boolean {
-  if (stType === 'STRING') return false
+  if (stType === 'STRING') return v.kind === null
   return stType === null || v.kind === null || (stType === 'BOOL') === (v.kind === 'bool')
 }
 

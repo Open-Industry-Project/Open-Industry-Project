@@ -258,7 +258,7 @@ describe('the table a scene makes', () => {
 
 describe('supporting pieces', () => {
   it('flattens the frame the way the worker does', () => {
-    expect(flattenFrameTags({ a: { x: 1 }, b: { y: true, x: 2 } })).toEqual({ x: 2, y: true })
+    expect(flattenFrameTags({ a: { x: 1 }, b: { y: true, x: 2, z: 'A-100' } })).toEqual({ x: 2, y: true, z: 'A-100' })
     expect(flattenFrameTags(undefined)).toEqual({})
   })
 
@@ -437,7 +437,7 @@ describe('an OPC UA session', () => {
     dataType: string
     access: number
     /** an array node holds a value per element */
-    value: boolean | number | (boolean | number)[]
+    value: boolean | number | string | (boolean | number | string)[]
   }
 
   function uaServer() {
@@ -449,7 +449,7 @@ describe('an OPC UA session', () => {
     const byId = (id: string) => nodes.find((n) => n.nodeId === id)
     const closed = new Set<(e: { why: string }) => void>()
     const ctl = { refuse: 0, connects: 0, closes: 0, browses: 0, up: false }
-    const log = { writes: [] as { nodeId: string; builtin: number; value: boolean | number; indexRange?: string }[] }
+    const log = { writes: [] as { nodeId: string; builtin: number; value: boolean | number | string; indexRange?: string }[] }
     /** an array node's rank and length, as a server's ValueRank and ArrayDimensions say them */
     const shape = (n: Node | undefined): { rank?: number; dims?: number[] } => (n && Array.isArray(n.value) ? { rank: 1, dims: [n.value.length] } : {})
     const host: OpcUaHost = {
@@ -492,7 +492,7 @@ describe('an OPC UA session', () => {
           reads: reads.map((r) => {
             const n = byId(typeof r === 'string' ? r : r.nodeId)
             if (!n) return { value: null, status: 'BadNodeIdUnknown' }
-            if (typeof r === 'string' || !Array.isArray(n.value)) return { value: n.value as boolean | number, status: 'Good' }
+            if (typeof r === 'string' || !Array.isArray(n.value)) return { value: n.value as boolean | number | string, status: 'Good' }
             const v = n.value[Number(r.indexRange)]
             return v === undefined ? { value: null, status: 'BadIndexRangeNoData' } : { value: v, status: 'Good' }
           }),
@@ -539,6 +539,34 @@ describe('an OPC UA session', () => {
     await vi.advanceTimersByTimeAsync(CLIENT_POLL_MS)
     expect(session.exchange({ Eye: false })).toEqual({ 'Main.Run': true, Speed: 0.5 })
     expect(session.status().requests).toMatch(/^\d+ read\/write cycles$/)
+  })
+
+  it('carries text to and from String nodes, and refuses a text tag on a number or a number tag on a String', async () => {
+    const ua = uaServer()
+    ua.nodes.push(
+      { path: ['DeviceSet', 'PLC', 'Programs', 'Main', 'Label'], nodeId: 'ns=4;s=Main.Label', dataType: 'ns=0;i=12', access: 3, value: '' },
+      { path: ['DeviceSet', 'PLC', 'Programs', 'Main', 'Recipe'], nodeId: 'ns=4;s=Main.Recipe', dataType: 'ns=0;i=12', access: 3, value: 'A-100' },
+    )
+    const points: OpcUaPoint[] = [
+      { tag: 'Label', dir: 'toPlc', type: 'STRING' },
+      { tag: 'Recipe', dir: 'fromPlc', type: 'STRING' },
+      { tag: 'Speed', dir: 'fromPlc', type: 'STRING' },
+      { tag: 'Main.Label', dir: 'fromPlc', type: 'DINT' },
+    ]
+    const session = new ExternalPlcOpcUaSession(ua.host, 'opc.tcp://127.0.0.1:4840', points, [], () => {})
+    await session.start({ Label: '0012345' })
+    expect(ua.log.writes[0]).toEqual({ nodeId: 'ns=4;s=Main.Label', builtin: 12, value: '0012345' })
+    expect(session.exchange({ Label: '0012345' })).toEqual({ Recipe: 'A-100', Speed: '', 'Main.Label': 0 })
+    expect(session.status().problems).toEqual([
+      'Speed: the parts carry text, and DeviceSet.PLC.Programs.Main.Speed is Float',
+      'Main.Label: the parts carry a number, and DeviceSet.PLC.Programs.Main.Label is String',
+    ])
+    // a tag that holds no text yet is written as an empty one, and a String the PLC left null reads as empty
+    ua.byId('ns=4;s=Main.Recipe')!.value = null as unknown as string
+    session.exchange({})
+    await vi.advanceTimersByTimeAsync(CLIENT_POLL_MS)
+    expect(session.exchange({})).toMatchObject({ Recipe: '' })
+    await session.stop()
   })
 
   it('names a tag the PLC does not have, and one it will not let the simulator write, and runs the rest', async () => {
