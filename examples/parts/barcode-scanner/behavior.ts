@@ -25,6 +25,7 @@ const PULSE = 0.25 // s the good-read tag stays true after a read: several scans
 let count = 0
 let pulse = 0 // s left on the good-read pulse (and the green lamp)
 let code = 0 // the last code read
+let text = '' // the last label read, as it is printed
 
 /** a label's code as a whole number for a DINT tag: a number as it is, a numeric string parsed, anything else 0 */
 function codeOf(v) {
@@ -34,6 +35,13 @@ function codeOf(v) {
   return 0
 }
 
+/** a label as text for a STRING tag: text as it is, a number as its digits, anything else empty */
+function textOf(v) {
+  if (typeof v === 'string') return v
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v)
+  return ''
+}
+
 definePart({
   lamps: ['read', 'scan'],
   params: {
@@ -41,12 +49,13 @@ definePart({
     surfaceHeight: { type: 'number', default: 0.8, min: 0.2, max: 2, step: 0.01, label: 'Conveyor height (m)', desc: 'Height of the conveying surface under the arch: the bottom of the read zone.' },
     clearance: { type: 'number', default: 0.6, min: 0.2, max: 2, step: 0.01, label: 'Clearance (m)', desc: 'From the conveying surface up to the scanner head. The tallest load must pass under it; the read zone fills that height.' },
     readDepth: { type: 'number', default: 0.5, min: 0.1, max: 2, step: 0.05, label: 'Read depth (m)', desc: 'How far along the direction of travel (local Z) the read window reaches, centred under the head. A case is read as it crosses the scan line once its CENTRE is in the window, and the scan window lights while one is.' },
-    codeMark: { type: 'string', default: 'code', label: 'Code attribute', desc: 'The product attribute the label carries, read off each case into the code tag: a number, or digits in text. A case without it reads 0.' },
+    codeMark: { type: 'string', default: 'code', label: 'Code attribute', desc: 'The product attribute the label carries, read off each case into the label tag as it is printed, and into the code tag when it is a number or digits in text. A case without it reads an empty label and 0.' },
     showBeam: { type: 'boolean', default: false, label: 'Show scan line', desc: 'Draw the scan line across the conveyor. A viewing aid only.' },
     beamColor: { type: 'color', default: '#f2bd0f', label: 'Beam color', desc: 'Paint of the crossbeam the head hangs from.' },
     readTag: { type: 'tag', dir: 'out', stType: 'BOOL', default: '', label: 'Good read tag (pulse)', group: 'Comms', desc: 'Goes true for a quarter of a second each time a case is read. Take its rising edge to count or to act on a read.' },
     countTag: { type: 'tag', dir: 'out', stType: 'DINT', default: '', label: 'Read count tag', group: 'Comms', desc: 'Running total of cases read this run. It only ever climbs.' },
     codeTag: { type: 'tag', dir: 'out', stType: 'DINT', default: '', label: 'Code tag (the last code read)', group: 'Comms', desc: 'The code on the label of the last case read, set on the same scan the good-read pulse rises. It holds until the next read.' },
+    labelTag: { type: 'tag', dir: 'out', stType: 'STRING', default: '', label: 'Label tag (the last label read, as text)', group: 'Comms', desc: 'The label of the last case read as it is printed, letters and all, for a STRING variable. Set on the same scan the good-read pulse rises, and it holds until the next read.' },
   },
   geometry(g, p) {
     const width = typeof p.width === 'number' && p.width > 0 ? p.width : 1.0
@@ -128,7 +137,9 @@ definePart({
     if (unread > 0 && line.hit && !(line.marks && line.marks.scanned)) {
       count += 1
       pulse = PULSE
-      code = codeOf(line.marks ? line.marks[ctx.params.codeMark] : undefined)
+      const label = line.marks ? line.marks[ctx.params.codeMark] : undefined
+      code = codeOf(label)
+      text = textOf(label)
       ctx.markHit('scanLine', 'scanned', true)
     } else if (pulse > 0) {
       pulse = Math.max(0, pulse - ctx.dt)
@@ -139,5 +150,6 @@ definePart({
     if (ctx.params.readTag) ctx.writeTag(ctx.params.readTag, good)
     if (ctx.params.countTag) ctx.writeNumber(ctx.params.countTag, count)
     if (ctx.params.codeTag) ctx.writeNumber(ctx.params.codeTag, code)
+    if (ctx.params.labelTag) ctx.writeText(ctx.params.labelTag, text)
   },
 })

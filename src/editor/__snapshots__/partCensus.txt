@@ -25,7 +25,7 @@ lamps [beacon] animates=false
 class {}
 footprint {hx:0.5850,hz:0.1000,y0:0,y1:1.6600}
 plugs []
-params reserved=[] tags=[readTag:out:BOOL,countTag:out:DINT,codeTag:out:DINT]
+params reserved=[] tags=[readTag:out:BOOL,countTag:out:DINT,codeTag:out:DINT,labelTag:out:STRING]
 lamps [read,scan] animates=false
   link surface {shape:frame}
   link read {shape:frame,zone:true}
