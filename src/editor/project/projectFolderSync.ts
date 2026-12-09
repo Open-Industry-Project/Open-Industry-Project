@@ -346,12 +346,17 @@ async function round(reason: 'poll' | 'write'): Promise<void> {
  * would otherwise rebuild it from the folder and lose them (desktopProjectBridge.ts). A poll does not render the
  * project again while stuck: an edit made meanwhile brings a write round of its own.
  */
+/** The sync is waiting on the person (an error, a conflict, a change held while shared) and writes nothing. */
+function isStuck(s: EditorStore): boolean {
+  const { folderError, folderConflict, folderHeldWhileShared } = s.getState()
+  return folderError !== null || folderConflict !== null || folderHeldWhileShared !== null
+}
+
 function noteUnwritten(reason: 'poll' | 'write'): void {
   const l = link
   const s = store
   if (!l || !s || !mayWrite(s)) return
-  const { folderError, folderConflict, folderHeldWhileShared } = s.getState()
-  const stuck = folderError !== null || folderConflict !== null || folderHeldWhileShared !== null
+  const stuck = isStuck(s)
   if (stuck && reason === 'poll' && l.unwritten !== null) return
   const unwritten = stuck && !l.trustDisk && hasUnwrittenEdits()
   if (unwritten === l.unwritten) return
@@ -402,9 +407,12 @@ function onPersist(): void {
  */
 export function flushFolderSyncNow(): void {
   flushWrites()
-  // an edit from the last moment, which no round has seen: noteUnwritten, synchronously
+  // an edit from the last moment, which no round has recorded: noteUnwritten, synchronously. A stuck sync is
+  // asked even with nothing pending: a poll that found the folder changed has cleared `dirty` without recording
+  // the edit (noteUnwritten skips a poll while stuck), and its write round may not have run yet.
   const l = link
-  if (!l?.dirty || !l.api.rememberSync || !store || !mayWrite(store) || l.trustDisk) return
+  if (!l || !l.api.rememberSync || !store || !mayWrite(store) || l.trustDisk) return
+  if (!l.dirty && !isStuck(store)) return
   l.unwritten = hasUnwrittenEdits()
   l.api.rememberSync(l.docId, { unwritten: l.unwritten })
 }

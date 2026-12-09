@@ -406,6 +406,20 @@ describe('an edit made in the folder', () => {
     expect(shell.registry.get(DOC)?.unwritten).toBe(true)
   })
 
+  // The poll reads the folder once a second and an edit is written 800 ms after it is made. A poll that finds the
+  // conflict first clears the pending-edit mark without recording the edit, and the write round records it later.
+  it('marks an edit unwritten as the window closes after a poll found its conflict and before its write round', async () => {
+    const { store } = await openedFromFolder()
+    await syncFolderNow()
+    await vi.advanceTimersByTimeAsync(950) // the next poll is 50 ms away
+    store.commitProgram('Edit', { source: RUN.replace('Run', 'Mine') })
+    shell.put(ROOT, 'plc/program.st', RUN.replace('Run', 'Theirs'))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(store.getState().folderConflict).toEqual(['plc/program.st'])
+    flushFolderSyncNow()
+    expect(shell.registry.get(DOC)?.unwritten).toBe(true)
+  })
+
   it('remembers that a stuck sync holds edits the folder does not have, until they are settled', async () => {
     const { store } = await openedFromFolder()
     shell.put(ROOT, PROJECT_MANIFEST, '{ "half-written": ')
