@@ -134,7 +134,7 @@ export class CargoRegistry {
     if (!body) return -1
     const id = this.nextBoxId++
     this.boxesRev++
-    this.boxes.push({ id, body, key: bodyKey(body), hx, hy, hz, kind, partId, color, spawnTime: this.clock.step / this.hz, mass, friction, unit: null, local: null, marks: null, attrTypes: null, ownerId: null, product: own?.product ?? cargoKindProduct(kind), ...(own ? { shapeKey: own.key } : {}), caps })
+    this.boxes.push({ id, body, key: bodyKey(body), hx, hy, hz, kind, partId, color, spawnTime: this.clock.step / this.hz, mass, friction, unit: null, local: null, marks: null, attrTypes: null, ownerId: null, load: null, product: own?.product ?? cargoKindProduct(kind), ...(own ? { shapeKey: own.key } : {}), caps })
     this.relayer(this.boxes[this.boxes.length - 1]!)
     return id
   }

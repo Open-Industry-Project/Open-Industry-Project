@@ -63,7 +63,9 @@ a hand-written pose or param skips them.
   sets the spawner's product to `oip.unit-load`: the pallet's underside appears at that point.
 - A sink removes an item when the item's centre enters its volume. Put the volume over the last stretch of the lane
   it empties, at deck height, so the centre enters while the item still rides the conveyor. A sink on the floor
-  past the end takes a pallet only after it has tipped off, and what it carried slides.
+  past the end takes a pallet only after it has tipped off, and what it carried slides. A sink counts every body
+  it removes, so a unit load of a pallet and 16 cases adds 17; set its `countOnly` to the product (`oip.unit-load`)
+  to count loads.
 - A spawner over a belt the program starts and stops must be held with it (`conveyorId` + `keepSpacing`), or
   boxes stack on the stopped belt. `check-layout --strict` catches it.
 

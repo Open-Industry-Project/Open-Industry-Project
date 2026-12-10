@@ -583,7 +583,9 @@ export interface Servo {
  * Generic over the part's param schema `P` so `params` is strongly typed; defaults to the loose schema
  * for paramless parts and for the runtime, which is schema-agnostic.
  */
-/** Which cargo in a zone {@link PartContext.zone} counts: one product (a cargo part's package id) or one kind. */
+/** Which cargo in a zone {@link PartContext.zone} counts: one product (a cargo part's package id) or one kind. A unit
+ *  load is a product too: its package id counts each load once, by its anchor piece (the pallet), while the pieces
+ *  also count under their own ids. */
 export interface ZoneFilter {
     part?: string;
     kind?: 'box' | 'pallet' | 'tote';

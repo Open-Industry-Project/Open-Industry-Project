@@ -92,6 +92,23 @@ describe('spawning and counting products', () => {
     expect(w.frame().count).toBe(0)
   })
 
+  it('a Despawner set to count unit loads counts a pallet and its cases as one load', () => {
+    const load = (id: string, x: number) => ({ id, type: 'part', packageId: 'oip.unit-load', position: [x, 0, 0], rotationY: 0, params: { courses: 1 } })
+    const sink = (id: string, x: number, countOnly: string) => ({ id, type: 'part', packageId: 'oip.despawner', position: [x, 0, 0], rotationY: 0, params: { length: 2, width: 2, height: 2, countOnly } })
+    w = world([example('despawner'), example('unit-load'), example('pallet'), example('box')], [
+      sink('all', 0, ''), load('l1', 0),
+      sink('loads', 5, 'oip.unit-load'), load('l2', 5),
+      sink('pallets', 10, 'oip.pallet'), load('l3', 10),
+    ])
+    run(w, 0.2)
+    const displays = (w.frame().displays ?? {}) as Record<string, Record<string, unknown>>
+    // a pallet and one course of five cases
+    expect(displays.all?.count).toBe(6)
+    expect(displays.loads?.count).toBe(1)
+    expect(displays.pallets?.count).toBe(1)
+    expect(w.frame().count).toBe(0)
+  })
+
   it('a unit load given a mass shares it over its cases, the pallet keeping its own', () => {
     const load = (id: string, params: object) => ({ id, type: 'part', packageId: 'oip.unit-load', position: [0, 0, 0], rotationY: 0, params })
     w = world([example('unit-load'), example('pallet'), example('box')], [])

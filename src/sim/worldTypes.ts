@@ -68,6 +68,9 @@ export interface LiveBox {
   /** the unit load whose own piece this is (a load that stacks itself, core/frame unitPieces), else null. Such a piece
    *  is no scene part (partId null), but its frame row names the load, so a click on it selects the load. */
   ownerId: string | null
+  /** the package id of the unit load this piece anchors (the first piece of a load a unit-load part stacked or
+   *  holds), else null. ctx.zone's `part` filter matches it too, so a load counts once under its own product. */
+  load: string | null
   /** the product it is: the package id of the cargo part it was placed or spawned as (a kind-only spawn is the
    *  built-in part of its kind). What ctx.zone's `part` filter matches. */
   product: string

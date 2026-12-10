@@ -226,6 +226,8 @@ export class SensorRegistry {
         mix ??= { products: {}, kinds: {} }
         const held = holds.gripHeld(box)
         tally(mix.products, box.product, a, held)
+        // a unit load counts once under its own product, where its anchor stands
+        if (box.load) tally(mix.products, box.load, a, held)
         tally(mix.kinds, cargoKindName(box.kind), a, held)
         const mk = box.marks || box.unit ? marksOf(box) : null
         if (mk) {

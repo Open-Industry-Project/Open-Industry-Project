@@ -157,7 +157,7 @@ export class CargoFlow {
       if (member.length === 0) member = ownRows.get(part.id) ?? []
       // a load already joined (a mid-run rebuild of something else) is left as it is
       if (member.length === 0 || member.some((i) => this.boxes[i]!.unit)) continue
-      const rows = this.dressUnit(member, start, bodies)
+      const rows = this.dressUnit(member, start, bodies, part.type === 'part' ? part.packageId : null)
       if (start.join && rows.length > 1) joins.push({ rows, start, partId: part.id })
       else for (const r of rows) this.markPiece(this.boxes[r]!, start.marks)
     }
@@ -168,11 +168,13 @@ export class CargoFlow {
     }
   }
 
-  /** Dress a unit load of the rows `member` as `start` says, anchored on its lowest pallet. The rows, anchor first. */
-  private dressUnit(member: readonly number[], start: NonNullable<ReturnType<typeof unitStart>>, bodies: readonly WrapBody[]): number[] {
+  /** Dress a unit load of the rows `member` as `start` says, anchored on its lowest pallet, which is noted as the
+   *  anchor of a load of `product`. The rows, anchor first. */
+  private dressUnit(member: readonly number[], start: NonNullable<ReturnType<typeof unitStart>>, bodies: readonly WrapBody[], product: string | null): number[] {
     const a = wrapAnchor(member.map((i) => ({ index: i, y: bodies[i]!.pos[1], pallet: (this.boxes[i]!.caps & CARGO_CAP_LOAD_BASE) !== 0 })))
     const rows = [a, ...member.filter((i) => i !== a)]
     const anchor = this.boxes[a]!
+    anchor.load = product
     const box = fitLoad(a, rows, bodies as WrapBody[], (anchor.caps & CARGO_CAP_LOAD_BASE) !== 0)
     for (const d of start.dress) this.cargo.setDressing({ anchor: anchor.id, id: d.id, min: [...box.min], max: [...box.max], color: [...d.color], opacity: d.opacity })
     return rows
@@ -697,7 +699,7 @@ export class CargoFlow {
       this.boxes[this.boxes.length - 1]!.product = piece.packageId
       member.push(this.boxes.length - 1)
     }
-    const rows = this.dressUnit(member, start, this.cargo.wrapBodies())
+    const rows = this.dressUnit(member, start, this.cargo.wrapBodies(), load.type === 'part' ? load.packageId : null)
     if (start.join && rows.length > 1) this.joinUnit(rows, start)
     else for (const r of rows) this.markPiece(this.boxes[r]!, start.marks)
     return null
