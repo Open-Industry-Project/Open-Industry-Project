@@ -129,7 +129,8 @@ try {
       problem('io', 'not a folder')
       continue
     }
-    let manifest
+    let manifestText
+    let manifestLabel
     let behaviorSource
     let behaviorLabel = 'behavior'
     if (hasPartSource(target)) {
@@ -149,7 +150,8 @@ try {
             : `${f.name} differs from what part.js builds. If part.js changed, build again (\`npm run build-parts -- ${target}\`). If ${f.name} was edited (by hand, the Part Editor or an agent tool), move that change into part.js, or the next build undoes it`,
         )
       }
-      manifest = JSON.parse(built.files[1].text)
+      manifestText = built.files[1].text
+      manifestLabel = `built ${built.files[1].name}`
       behaviorSource = built.files[0].text
       behaviorLabel = `built ${built.files[0].name}`
       report.source = 'part.js'
@@ -159,22 +161,26 @@ try {
       if (!manifestPath) problem('io', 'no manifest.json (or rig.json) in the folder')
       if (!behaviorPath) problem('io', 'no behavior.js (or behavior.ts) in the folder')
       if (!manifestPath || !behaviorPath) continue
-      // a folder that keeps its models as files (assets/<sha256>.<ext>) is checked as the app reads it: joined
-      const joined = joinAssetFiles(readFileSync(manifestPath, 'utf8'), (path) => {
-        const file = join(target, path)
-        return existsSync(file) ? new Uint8Array(readFileSync(file)) : undefined
-      })
-      if (joined.error) {
-        problem('io', joined.error)
-        continue
-      }
-      try {
-        manifest = JSON.parse(joined.manifestJson)
-      } catch (e) {
-        problem('io', `${manifestPath} is not valid JSON: ${e.message}`)
-        continue
-      }
+      manifestText = readFileSync(manifestPath, 'utf8')
+      manifestLabel = manifestPath
       behaviorSource = readFileSync(behaviorPath, 'utf8')
+    }
+    // a folder that keeps its models as files (assets/<sha256>.<ext>) is checked as the app reads it: joined. A part.js
+    // build names the same files, so its manifest is joined from the folder too.
+    const joined = joinAssetFiles(manifestText, (path) => {
+      const file = join(target, path)
+      return existsSync(file) ? new Uint8Array(readFileSync(file)) : undefined
+    })
+    if (joined.error) {
+      problem('io', joined.error)
+      continue
+    }
+    let manifest
+    try {
+      manifest = JSON.parse(joined.manifestJson)
+    } catch (e) {
+      problem('io', `${manifestLabel} is not valid JSON: ${e.message}`)
+      continue
     }
     for (const e of checkManifestSchema(manifest)) problem('schema', e.message, e.path)
 
