@@ -2,8 +2,10 @@
 // and the part runs for a few seconds with nothing around it. What the cargo did is reported as facts with numbers,
 // never as a problem: a part alone has no neighbour to hand cargo to, and some parts wait for a signal.
 //
-// Each load runs with nothing wired first. When the cargo does not move, it runs again with every BOOL signal the
-// program would drive wired and held TRUE, so a part that waits for a run command still shows what it does.
+// Each load runs with nothing wired first. When the cargo does not move, it runs again once per BOOL signal the
+// program would drive, with that one signal wired and held TRUE, so a part that waits for a run command still shows
+// what it does. One at a time, because signals held together can cancel (run with reverse, run with stop). A small
+// program holds the signal, not a test input: a part that asks `ctx.tagDriven` answers only to a program's output.
 
 import { formatFlowFact } from '../../core/flow/flowFacts'
 import { partFootprint } from '../../core/parts/partGeometry'
@@ -12,7 +14,6 @@ import { registerPackage, withProbePackage } from '../../core/parts/partRegistry
 import { resolvePartParams } from '../../core/parts/partScript'
 import { PROJECT_VERSION, type ProjectJSON } from '../../core/project/project'
 import { cargoRows, type CargoRow } from '../../core/project/projectProbe'
-import type { TestInput } from '../../core/project/projectTest'
 import { restDecks } from '../../core/rig/rigDecks'
 import type { RigParams } from '../../core/rig/rigPose'
 import { createSdkPart } from '../../core/scene/scene'
@@ -85,18 +86,17 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
         say(`a ${load.name} (${r3(fp.hx * 2)} x ${r3(fp.hz * 2)} m) does not fit the deck "${deck.name}" (${r3(half[0] * 2)} x ${r3(half[1] * 2)} m), so it was not tried`)
         continue
       }
-      const once = (wired: boolean): { text: string; moved: boolean } => {
+      const once = (held: readonly string[]): { text: string; moved: boolean } => {
         const part = createSdkPart(tried, 'part', [0, lift, 0])
-        const inputs: TestInput[] = []
-        if (wired) {
-          for (const key of signals) {
-            const tag = `Trial_${key}` // i18n-ok: a tag name
-            part.params[key] = tag
-            inputs.push({ at: 0, tag, value: true })
-          }
-        }
+        const tags = held.map((key, i) => {
+          const tag = `Trial${i}` // i18n-ok: a tag name
+          part.params[key] = tag
+          return tag
+        })
+        // i18n-ok: IEC program text
+        const stProgram = tags.length === 0 ? undefined : ['PROGRAM Main', 'VAR_OUTPUT', ...tags.map((t) => `  ${t} : BOOL;`), 'END_VAR', ...tags.map((t) => `${t} := TRUE;`), 'END_PROGRAM'].join(String.fromCharCode(10))
         const item = createSdkPart(load.pkg, 'load', [centre[0], lift + top - fp.y0 + DROP, centre[1]], turn)
-        const project: ProjectJSON = { version: PROJECT_VERSION, name: 'trial', scene: { version: SCENE_VERSION, parts: [part, item] }, packages: [tried] }
+        const project: ProjectJSON = { version: PROJECT_VERSION, name: 'trial', scene: { version: SCENE_VERSION, parts: [part, item] }, packages: [tried], ...(stProgram ? { stProgram } : {}) }
         let rest: CargoRow | null = null
         let last: CargoRow | null = null
         let lowest = Infinity
@@ -104,7 +104,7 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
         const outcome = runProjectTest(
           Jolt,
           project,
-          { duration: SECONDS, inputs, checks: [] },
+          { duration: SECONDS, checks: [] },
           {
             onFrame: (frame, extras) => {
               const found = cargoRows(frame).find((r) => r.part === 'load')
@@ -145,11 +145,12 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
         return { text: `${seat}, ${travel}, ${end}${tilt}${also}${facts.length > 0 ? `. Flow facts: ${facts.join('; ')}` : ''}`, moved }
       }
 
-      const plain = once(false)
+      const plain = once([])
       say(`a ${load.name} set on the deck "${deck.name}" with nothing wired ${plain.text}`)
       if (!plain.moved && signals.length > 0) {
-        const held = once(true)
-        say(`a ${load.name} set on the deck "${deck.name}" with ${signals.join(', ')} held TRUE ${held.text}`)
+        const moving = signals.map((key) => ({ key, run: once([key]) })).filter((x) => x.run.moved)
+        for (const x of moving) say(`a ${load.name} set on the deck "${deck.name}" with ${x.key} held TRUE ${x.run.text}`)
+        if (moving.length === 0) say(`a ${load.name} set on the deck "${deck.name}" did not move with any one of ${signals.join(', ')} held TRUE either: the part may need more than one signal, or a program`)
       }
     } catch (e) {
       say(`a ${load.name} could not be tried: ${e instanceof Error ? e.message : String(e)}`)

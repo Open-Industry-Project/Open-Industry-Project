@@ -1,8 +1,9 @@
 import initJolt from 'jolt-physics'
 import { describe, expect, it } from 'vitest'
-import type { PartPackage, RigLink } from '../../core/parts/partPackage'
+import type { PackageManifest, PartPackage, RigLink } from '../../core/parts/partPackage'
 import { registerPackage } from '../../core/parts/partRegistry'
 import { shippedParts } from '../../sim/shippedParts.node'
+import { validatePart } from '../../sim/validatePart'
 import { trialPart } from './partTrial'
 
 const Jolt = await initJolt()
@@ -37,6 +38,48 @@ describe('a conveying part tried alone', () => {
     expect(first!.text).toMatch(/moved 0\.\d+ m toward \+X/)
     expect(first!.text).toContain('touching part (wall)')
     expect(first!.text).toContain('stalled')
+  })
+
+  it('holds one signal at a time from a program, so an interlock or a tagDriven gate does not hide a working drive', () => {
+    const belt = validatePart(
+      {
+        id: 'test.belt',
+        name: 'Belt',
+        conveyor: { surface: 'belt', speedParam: 'speed' },
+        geometry: { kind: 'rig', bounds: { length: 3, width: 0.8, top: 0.1, bottom: -0.8 }, links: [{ name: 'deck', shape: { kind: 'box', size: [3, 0.04, 0.8] }, offset: [0, -0.02, 0], conveys: true }], joints: [] },
+      } as unknown as PackageManifest,
+      [
+        'let v = 0',
+        'definePart({',
+        '  params: {',
+        "    speed: { type: 'number', default: 0.4 },",
+        "    runTag: { type: 'tag', dir: 'in', stType: 'BOOL', default: '' },",
+        "    revTag: { type: 'tag', dir: 'in', stType: 'BOOL', default: '' },",
+        "    lampTag: { type: 'tag', dir: 'in', stType: 'BOOL', default: '' },",
+        '  },',
+        '  step(ctx) {',
+        '    const fwd = !!ctx.params.runTag && ctx.tagDriven(ctx.params.runTag) && ctx.readTag(ctx.params.runTag)',
+        '    const rev = !!ctx.params.revTag && ctx.tagDriven(ctx.params.revTag) && ctx.readTag(ctx.params.revTag)',
+        '    v = fwd === rev ? 0 : fwd ? ctx.params.speed : -ctx.params.speed',
+        '    ctx.setSurfaceVelocity({ x: ctx.forward.x * v, y: 0, z: ctx.forward.z * v })',
+        '  },',
+        '})',
+      ].join(String.fromCharCode(10)),
+    )
+    expect(belt.diagnostics.map((d) => d.message)).toEqual([])
+    const texts = trialPart(Jolt, belt.package!, [cargo[0]!]).map((n) => n.text)
+    expect(texts).toHaveLength(3)
+    expect(texts[0]).toContain('with nothing wired rested on the deck top (y = 0), did not move')
+    expect(texts[1]).toMatch(/with runTag held TRUE .* moved \d\.\d+ m toward \+X/)
+    expect(texts[2]).toMatch(/with revTag held TRUE .* moved \d\.\d+ m toward -X/)
+  })
+
+  it('says so when no one signal moves the load', () => {
+    const roller = get('oip.roller-conveyor')
+    const still: PartPackage = { ...roller, id: 'test.still', params: { ...roller.params, speed: { ...roller.params!.speed!, default: 0 } } }
+    const texts = trialPart(Jolt, still, [cargo[0]!]).map((n) => n.text)
+    expect(texts[0]).toContain('did not move')
+    expect(texts[texts.length - 1]).toMatch(/did not move with any one of .* held TRUE either/)
   })
 
   it('says a load that does not fit was not tried', () => {

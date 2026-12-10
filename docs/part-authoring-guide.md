@@ -1393,9 +1393,10 @@ a part's declared bed, never to a deck, so without one the machine can only be p
    and when the bed's length is not the decks'. A rig that conveys with no bed declared says so in the readout.
    Its `trial` lines say what a case and a pallet did when set on the largest fixed deck with the part running
    alone: where each rested against the deck top, how far and which way it moved, where it ended and what it was
-   touching. A load that does not move is tried again with every BOOL signal the program drives held TRUE. The
-   lines are facts: a load riding off the end of a lone conveyor is expected, and one that rests above the deck,
-   stands still on a running deck or ends against a named link is a solid in its way.
+   touching. A load that does not move is tried again with each BOOL signal the program drives held TRUE, one at a time. The
+   lines are facts: a load riding off the end of a lone conveyor is expected, and one that rests above the deck
+   or ends against a named link has a solid in its way. A load that never moves may only be waiting for signals the
+   trial does not give together.
 4. Run `npm run snap-part -- <folder> --onto oip.roller-conveyor --at 3,0,0` to see a neighbour's end meet the
    machine's. In a line, seat the machine with `snap-part --write` like any conveyor.
 
