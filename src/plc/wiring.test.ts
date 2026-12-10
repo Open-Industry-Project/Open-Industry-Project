@@ -5,6 +5,9 @@ import { LocalPlcLink } from './link/plcLink'
 import { unhandledProgramTags } from './bindings'
 import { checkWiring, type WiringPart, wiredBindings } from './wiring'
 import { PACKAGE_FORMAT } from '../core/parts/partPackage'
+import { partAdvice } from '../core/parts/partAdvice'
+import { parseParamArgs, withParamArgs } from '../core/parts/partParamArgs'
+import { createSdkPart } from '../core/scene/scene'
 
 // The wiring check reads the declared signal on each tag param (dir + stType) - so unlike the
 // direction-blind walk in bindings.ts it can tell a driver from a reader, and catch the plumbing
@@ -473,6 +476,20 @@ describe('a robot whose job can fail a step', () => {
     expect(empty([[1, 1, 0, 0, 50], [1, 3, 0.5]])).toEqual([expect.objectContaining({ severity: 'warning', parts: ['rb'], message: expect.stringContaining('job 1 has no steps') })])
     expect(empty([[0, 1, 0, 0, 50], [1, 3, 0.5]])).toEqual([])
     expect(empty([])).toEqual([])
+  })
+
+  it('says the same where the table is written: --params on add-part / edit-part, and check-part on the defaults', () => {
+    registerPackage(ROBOT)
+    const given = (text: string) => {
+      const warnings: string[] = []
+      withParamArgs(createSdkPart(ROBOT, 'rb', [0, 0, 0]), parseParamArgs(text), warnings)
+      return warnings
+    }
+    expect(given('jobs=[[1,1,0,0,50],[1,3,0.5,0,0]]')).toEqual([expect.stringContaining('jobs: job 1 has no steps')])
+    expect(given('jobs=[[0,1,0,0,50]]')).toEqual([])
+    const counted1 = { ...ROBOT, params: { ...ROBOT.params, jobs: { type: 'numberList', arity: 5, default: [[1, 1, 0, 0, 50]] } } } as PartPackage
+    expect(partAdvice(counted1).warnings).toEqual(expect.arrayContaining([expect.stringContaining('the default `jobs`: job 1 has no steps')]))
+    expect(partAdvice(ROBOT).warnings.filter((w) => w.includes('`jobs`'))).toEqual([])
   })
 
   it('is quiet with a Fault tag or a Reset tag named, and for jobs with no step that can fail', () => {

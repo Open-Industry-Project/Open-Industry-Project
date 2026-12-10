@@ -28,6 +28,8 @@ import { packageParamSpecs, switchValue, visibleWhenHolds } from '../packagePara
 import { resizePart } from './partGeometry'
 import { getPackage } from './partRegistry'
 import { productSettingsOf } from '../heldStock'
+import { robotDeclOfPackage } from '../flow/robotCarries'
+import { robotEmptyJobText } from '../robot/robotController'
 import { productProblem } from './productCheck'
 import { partInUnits } from '../scene/sceneUnits'
 import { WALL_RULE_NUMBERS, WALL_VARIANTS } from '../types'
@@ -458,6 +460,12 @@ export function withParamArgs(part: SdkPart, args: ParamArgs, warnings?: string[
     const r = resizePart(next, axis, 1, value)
     next = { ...next, params: r.params as SdkPartParams }
   }
-  if (warnings) warnings.push(...hiddenParamArgs(next, args))
+  if (warnings) {
+    warnings.push(...hiddenParamArgs(next, args))
+    // a robot's job table written with jobs counted from 1 loads, and command 1 then runs nothing
+    const jobs = next.params.jobs
+    const emptyJob = 'jobs' in args && Array.isArray(jobs) && robotDeclOfPackage(pkg) ? robotEmptyJobText(jobs as unknown as number[][]) : null
+    if (emptyJob) warnings.push(`jobs: ${emptyJob}`)
+  }
   return next
 }

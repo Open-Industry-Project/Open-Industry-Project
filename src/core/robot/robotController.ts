@@ -196,6 +196,14 @@ export function robotEmptyJobs(rows: readonly (readonly number[])[]): number[] {
   return out
 }
 
+/** What an empty job before a used one means, for the first of {@link robotEmptyJobs}. check-wiring, check-part and the
+ *  param args (add-part / edit-part) all say it, so it reads the same wherever the table is written. */
+export function robotEmptyJobText(rows: readonly (readonly number[])[]): string | null {
+  const first = robotEmptyJobs(rows)[0]
+  if (first === undefined) return null
+  return `job ${first + 1} has no steps and a later job has, so command ${first + 1} runs nothing. A step row's first number is its job counted from 0: the rows of job ${first + 1} start with ${first}`
+}
+
 /** How many jobs there are: every one a step belongs to, and every one that has a name. */
 export function robotJobCount(rows: readonly (readonly number[])[], names: unknown): number {
   return rows.reduce((n, r) => Math.max(n, r[0]! + 1), splitNames(names).length)

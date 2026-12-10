@@ -43,7 +43,7 @@ import { labelHead, packageParamSpecs } from '../core/packageParams'
 import { commsOn } from '../core/conveyor/conveyorDirection'
 import { getPackage } from '../core/parts/partRegistry'
 import { robotDeclOfPackage } from '../core/flow/robotCarries'
-import { robotEmptyJobs, robotJobCanFail } from '../core/robot/robotController'
+import { robotEmptyJobText, robotJobCanFail } from '../core/robot/robotController'
 import type { TaggedPart } from './bindings'
 import type { PlcLink, WiredBindings } from './link/plcLink'
 import { valueKinds } from './link/plcLink'
@@ -186,17 +186,8 @@ export function checkWiring(parts: readonly WiringPart[], link?: Pick<PlcLink, '
     }
     // A job with no steps before one that has them: Execute for it runs nothing, and Busy drops at once with no fault.
     // The usual cause is a table whose rows count jobs from 1.
-    const emptyJobs = robotDeclOfPackage(pkg) && Array.isArray(params.jobs) ? robotEmptyJobs(params.jobs as number[][]) : []
-    if (emptyJobs.length > 0) {
-      const first = emptyJobs[0]!
-      problems.push({
-        severity: 'warning',
-        kind: 'empty-job',
-        tag: '',
-        message: `${p.name ?? p.id}: job ${first + 1} has no steps and a later job has, so command ${first + 1} runs nothing. A step row's first number is its job counted from 0: the rows of job ${first + 1} start with ${first}`,
-        parts: [p.id],
-      })
-    }
+    const emptyJob = robotDeclOfPackage(pkg) && Array.isArray(params.jobs) ? robotEmptyJobText(params.jobs as number[][]) : null
+    if (emptyJob) problems.push({ severity: 'warning', kind: 'empty-job', tag: '', message: `${p.name ?? p.id}: ${emptyJob}`, parts: [p.id] })
     for (const spec of specs) {
       if (spec.kind !== 'tagRef') continue
       const raw = params[spec.key]

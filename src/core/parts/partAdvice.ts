@@ -8,6 +8,7 @@ import { scriptedArmJoints } from '../flow/robotCarries'
 import { editDistance } from '../editDistance'
 import { evalPartGeometry } from '../geometry/geometryEval'
 import { laneObstructions, portsOffDeck, restDecks, straightBedMisfit } from '../rig/rigDecks'
+import { robotEmptyJobText } from '../robot/robotController'
 import { rigIdleJoints, robotDeclOfScript } from '../robot/robotIk'
 import { arrayInstanceDeltas, linkHalfExtents, qApply, resolvedMeshScale, rigWorldPoses, type LinkPose, type RigParams } from '../rig/rigPose'
 import { rigRestExtent } from '../rig/rigExtent'
@@ -86,6 +87,12 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
       kind: 'scriptedArm',
       text: `the script moves a gripper through ${arm.length} joints: ${arm.join(', ')}. Declared as a \`robot\`, the host's controller runs the arm from waypoints and jobs kept as params, and the line graph reads where it picks and places: docs/part-authoring-guide.md "Robots: let the host run the controller"`,
     })
+  }
+
+  // a default job table counted from 1 runs nothing for command 1 on every copy placed
+  if (robotDeclOfScript(pkg.behavior) && Array.isArray(defaults.jobs)) {
+    const empty = robotEmptyJobText(defaults.jobs as number[][])
+    if (empty) warn(`the default \`jobs\`: ${empty}`)
   }
 
   // A robot taught one job needs no job number: with the command tag left unnamed, Execute runs job 1. A line that
