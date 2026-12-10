@@ -110,7 +110,7 @@ describe('frame facts at given params (npm run catalog -- <id> --params k=v)', (
     expect(z.max).toEqual([0.3, 0.5, 1])
     const text = formatEntry(catalogEntry(pkg('oip.despawner')), true).join('\n')
     expect(text).toContain('zone  mouth: x -1..1  y 0..1  z -1..1')
-    expect(text).toMatch(/box CENTRE is inside it, on a belt or not/)
+    expect(text).toMatch(/box CENTRE is inside it \(any of the box, where it counts by overlap\), on a belt or not/)
   })
 
   it('reports a param the part does not have as a frame error, not silently', () => {

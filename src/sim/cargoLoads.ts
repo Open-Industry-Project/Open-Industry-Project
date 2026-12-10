@@ -1,6 +1,6 @@
 // Product state and unit loads, the stateless half: a piece's marks, the load standing in a zone, a film web's
 // path, and composing a unit's pieces into the pose rows. CargoRegistry (cargoRegistry.ts) holds the units, dressings and rows themselves.
-import { webCorner, wrapAnchor, wrapLoad } from '../core/cargoWrap'
+import { fitLoad, webCorner, wrapAnchor, wrapLoad } from '../core/cargoWrap'
 import type { WrapBody } from '../core/cargoWrap'
 import { CARGO_CAP_LOAD_BASE } from '../core/frame'
 import type { FrameDressing } from '../core/frame'
@@ -9,7 +9,8 @@ import { reportPartDiagnostic } from '../core/parts/partDiagnostics'
 import { getPackage } from '../core/parts/partRegistry'
 import { POSE_STRIDE, qApply, qConjugate, rigLinkIndex } from '../core/rig/rigPose'
 import type { Quat, Vec3 } from '../core/rig/rigPose'
-import { pointInZone } from './cargoSensing'
+import { bodyInZone } from './cargoSensing'
+import type { ZoneBox } from './cargoSensing'
 import type { BehaviorRecord, LiveBox, RigInstance, UnitLoad } from './worldTypes'
 
 /** every live cargo body as the load measure sees it (core/cargoWrap), row for row with boxes */
@@ -53,25 +54,27 @@ export function unitAttrTypes(unit: UnitLoad): Record<string, 'boolean' | 'numbe
   return out
 }
 
-/** rows whose centre is inside a zone */
-export function rowsInZone(z: { cx: number; cy: number; cz: number; hx: number; hy: number; hz: number; cos: number; sin: number }, bodies: WrapBody[]): number[] {
+/** the rows a zone holds (by centre, or by overlap when the zone counts so) */
+export function rowsInZone(z: ZoneBox, bodies: WrapBody[]): number[] {
   const out: number[] = []
   for (let i = 0; i < bodies.length; i++) {
-    const p = bodies[i]!.pos
-    if (pointInZone(z, p[0], p[1], p[2])) out.push(i)
+    const { pos: p, quat: q, half: h } = bodies[i]!
+    if (bodyInZone(z, p[0], p[1], p[2], q[0], q[1], q[2], q[3], h[0], h[1], h[2])) out.push(i)
   }
   return out
 }
 
-/** The load in a zone, found the same way by every product-state op: its anchor (the lowest pallet whose centre
- *  is in the zone, else the lowest body) and everything resting on it (core/cargoWrap wrapLoad), anchor first,
- *  with the box a dressing is fitted to (null for a bare anchor). Null when the zone holds no cargo. */
-export function loadInZone(z: { cx: number; cy: number; cz: number; hx: number; hy: number; hz: number; cos: number; sin: number }, bodies: WrapBody[], boxes: readonly LiveBox[]): { rows: number[]; box: { min: Vec3; max: Vec3 } | null } | null {
+/** The load in a zone, found the same way by every product-state op: its anchor (the lowest pallet the zone
+ *  holds, else the lowest body) and everything resting on it (core/cargoWrap wrapLoad), anchor first, with the box
+ *  a dressing is fitted to. A body with nothing on it is a load of one and is dressed over its own box (a load that
+ *  arrives as one body); a bare pallet is not a load, and its box is null. Null when the zone holds no cargo. */
+export function loadInZone(z: ZoneBox, bodies: WrapBody[], boxes: readonly LiveBox[]): { rows: number[]; box: { min: Vec3; max: Vec3 } | null } | null {
   const cands = rowsInZone(z, bodies).map((i) => ({ index: i, y: bodies[i]!.pos[1], pallet: (boxes[i]!.caps & CARGO_CAP_LOAD_BASE) !== 0 }))
   const a = wrapAnchor(cands)
   if (a < 0) return null
-  const w = wrapLoad(a, bodies, (boxes[a]!.caps & CARGO_CAP_LOAD_BASE) !== 0)
-  return { rows: [a, ...(w?.members ?? [])], box: w ? w.box : null }
+  const pallet = (boxes[a]!.caps & CARGO_CAP_LOAD_BASE) !== 0
+  const w = wrapLoad(a, bodies, pallet)
+  return { rows: [a, ...(w?.members ?? [])], box: w ? w.box : pallet ? null : fitLoad(a, [], bodies, false) }
 }
 
 /** one of a package's materials as a LINEAR rgb (what a dressing is drawn in); a light grey when it has no such material */

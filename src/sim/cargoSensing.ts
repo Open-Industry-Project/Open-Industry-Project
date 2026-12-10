@@ -6,28 +6,12 @@ import type { FrameBeamHit } from '../core/frame'
 import type { ParamValue } from '../core/parts/partApi'
 import type { PartPackage } from '../core/parts/partPackage'
 import { copyGripName } from '../core/parts/partPackage'
-import { beamCopyOffsets, qApply, qConjugate, resolvedBeamRange, resolvedBoxSize, rigWorldPoses } from '../core/rig/rigPose'
-import { partRootQuat, partTilted } from '../core/rig/partRoot'
+import { beamCopyOffsets, qApply, qConjugate, resolvedBeamRange, rigWorldPoses } from '../core/rig/rigPose'
+import { partRootQuat } from '../core/rig/partRoot'
 import type { Quat, RigParams, Vec3 } from '../core/rig/rigPose'
 import type { SdkPart } from '../core/types'
 import { marksOf } from './worldTypes'
 import type { BodyHolder, LiveBox } from './worldTypes'
-
-/** a sink part's world-space detection/removal zone: a box axis-aligned in the part's yaw frame (`cos`/`sin` of the
- *  yaw). A pitched or rolled part's zone carries `inv`, the turn from the world into the box's frame, and is tested
- *  with that. */
-export interface ZoneBox {
-  name: string
-  cx: number
-  cy: number
-  cz: number
-  hx: number
-  hy: number
-  hz: number
-  cos: number
-  sin: number
-  inv?: Quat
-}
 
 /** a sensor part's world-space beam ray, with the link-local `axis` it is re-aimed from when its link moves */
 export interface BeamEmitter {
@@ -66,42 +50,9 @@ export const PILOT_BODY_HEIGHT = 1.8
  *  than mistaking a person for a red box */
 export const PILOT_BEAM_COLOR: [number, number, number] = [0.35, 0.35, 0.35]
 
-// C-despawn: precompute the world-space detection/removal zone box for each `zone` link of a sink part (sinks are
-// static). Each tick countZone() feeds ctx.zone() and fulfillDespawns() removes cargo on ctx.despawn().
-export function rigZones(part: SdkPart, geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, scale: number): ZoneBox[] {
-  const zoned = geo.links.filter((l) => l.zone)
-  if (zoned.length === 0) return []
-  const partQuat = partRootQuat(part)
-  const inv = partTilted(part) ? qConjugate(partQuat) : undefined
-  const rest = rigWorldPoses(geo, {}, undefined, scale, part.params as RigParams)
-  const cos = Math.cos(part.rotationY)
-  const sin = Math.sin(part.rotationY)
-  const zones: ZoneBox[] = []
-  for (const link of zoned) {
-    const lp = rest.get(link.name)
-    if (!lp || !link.zone) continue
-    const wp = qApply(partQuat, lp.pos)
-    // C-paramgeo: resolve the zone box against the instance params so a resizable despawner's trigger
-    // volume tracks its length/height/width sliders (falls back to the static size when unparameterized).
-    const s = resolvedBoxSize(link.zone.size, link.zone.sizeParams, part.params as RigParams)
-    zones.push({ name: link.name, cx: part.position[0] + wp[0], cy: part.position[1] + wp[1], cz: part.position[2] + wp[2], hx: s[0] / 2, hy: s[1] / 2, hz: s[2] / 2, cos, sin, ...(inv ? { inv } : {}) })
-  }
-  return zones
-}
-
-// Is a world point inside a zone box (axis-aligned in the part's yaw frame, or turned by `inv` on a tilted part)?
-export function pointInZone(z: { cx: number; cy: number; cz: number; hx: number; hy: number; hz: number; cos: number; sin: number; inv?: Quat }, x: number, y: number, zc: number): boolean {
-  if (z.inv) {
-    const l = qApply(z.inv, [x - z.cx, y - z.cy, zc - z.cz])
-    return Math.abs(l[0]) <= z.hx && Math.abs(l[1]) <= z.hy && Math.abs(l[2]) <= z.hz
-  }
-  if (y < z.cy - z.hy || y > z.cy + z.hy) return false
-  const dx = x - z.cx
-  const dz = zc - z.cz
-  const lx = dx * z.cos - dz * z.sin
-  const lz = dx * z.sin + dz * z.cos
-  return Math.abs(lx) <= z.hx && Math.abs(lz) <= z.hz
-}
+// The zones themselves are core's (core/zoneBox.ts), shared with the stopped scene's counts.
+export { bodyInZone, pointInZone, zoneBoxes as rigZones } from '../core/zoneBox'
+export type { ZoneBox } from '../core/zoneBox'
 
 // C-sensing: the world-space ray (origin + unit dir) for each beam link of a sensor rig, at its rest pose. A static
 // sensor keeps it for the part's lifetime; a beam on a moving link is re-aimed by RigDriver.drive.

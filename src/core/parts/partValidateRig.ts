@@ -389,10 +389,11 @@ export function validateRig(g: { links?: unknown; joints?: unknown; posable?: un
     }
     const camera = (l as { camera?: unknown }).camera
     if (camera !== undefined) validateCamera(camera, `${at}.camera`, add)
-    const zone = (l as { zone?: unknown }).zone as { size?: unknown; sizeParams?: unknown } | undefined
+    const zone = (l as { zone?: unknown }).zone as { size?: unknown; sizeParams?: unknown; counts?: unknown } | undefined
     if (zone !== undefined) {
       if (!isVec3(zone.size) || zone.size.some((n) => n <= 0)) add(`${at}.zone.size`, 'zone.size must be 3 positive numbers')
       validateSizeParams(zone.sizeParams, `${at}.zone.sizeParams`, add)
+      if (zone.counts !== undefined && zone.counts !== 'centre' && zone.counts !== 'overlap') add(`${at}.zone.counts`, "zone.counts must be 'centre' or 'overlap'")
     }
     const loadCell = (l as { loadCell?: unknown }).loadCell
     if (loadCell !== undefined) {

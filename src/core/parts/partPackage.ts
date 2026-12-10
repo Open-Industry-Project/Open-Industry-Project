@@ -643,8 +643,14 @@ export interface RigLink {
    *  counts cargo inside it each tick (`ctx.zone(linkName)`) and removes that cargo when the behavior calls
    *  `ctx.despawn(linkName)`: an exit or sink that reports throughput and clears cargo from the line. `sizeParams`
    *  (same shape as a box's) makes the trigger volume resize with a param, so a despawner's
-   *  length, height and width sliders grow the detection box the way the built-in despawner's do. */
-  zone?: { size: Vec3Tuple; sizeParams?: SizeParamRef[] }
+   *  length, height and width sliders grow the detection box the way the built-in despawner's do. The box turns
+   *  with the link: its axes are the link's at the rig's rest pose.
+   *
+   *  `counts` says when the zone holds a body. `'centre'` (the default) holds it while its centre is inside, so a
+   *  body is in one zone at a time: right for a sink or a counter. `'overlap'` holds it while any of it is inside,
+   *  from its leading edge to its trailing edge: right for a detector head, a reader or a light curtain. Every zone
+   *  call (`ctx.zone`, `marked`, `mark`, `despawn`, ...) follows the zone's rule. */
+  zone?: { size: Vec3Tuple; sizeParams?: SizeParamRef[]; counts?: 'centre' | 'overlap' }
   /** This (box) link is a weighing platform: a load cell under it. The host reads the vertical force the cargo
    *  resting on it puts through it each tick, and the behavior reads it with `ctx.weight(linkName)`, in kg. The
    *  force comes from the physics: every body touching the link's top and everything stacked on it, at its own mass,

@@ -377,7 +377,7 @@
           "$ref": "#/$defs/RigCamera"
         },
         "zone": {
-          "description": "A box detection and removal zone (`size` = [w, h, d]) centred on this link's origin. The host\ncounts cargo inside it each tick (`ctx.zone(linkName)`) and removes that cargo when the behavior calls\n`ctx.despawn(linkName)`: an exit or sink that reports throughput and clears cargo from the line. `sizeParams`\n(same shape as a box's) makes the trigger volume resize with a param, so a despawner's\nlength, height and width sliders grow the detection box the way the built-in despawner's do.",
+          "description": "A box detection and removal zone (`size` = [w, h, d]) centred on this link's origin. The host\ncounts cargo inside it each tick (`ctx.zone(linkName)`) and removes that cargo when the behavior calls\n`ctx.despawn(linkName)`: an exit or sink that reports throughput and clears cargo from the line. `sizeParams`\n(same shape as a box's) makes the trigger volume resize with a param, so a despawner's\nlength, height and width sliders grow the detection box the way the built-in despawner's do. The box turns\nwith the link: its axes are the link's at the rig's rest pose.\n\n`counts` says when the zone holds a body. `'centre'` (the default) holds it while its centre is inside, so a\nbody is in one zone at a time: right for a sink or a counter. `'overlap'` holds it while any of it is inside,\nfrom its leading edge to its trailing edge: right for a detector head, a reader or a light curtain. Every zone\ncall (`ctx.zone`, `marked`, `mark`, `despawn`, ...) follows the zone's rule.",
           "type": "object",
           "properties": {
             "size": {
@@ -388,6 +388,12 @@
               "items": {
                 "$ref": "#/$defs/SizeParamRef"
               }
+            },
+            "counts": {
+              "enum": [
+                "centre",
+                "overlap"
+              ]
             }
           },
           "additionalProperties": false,

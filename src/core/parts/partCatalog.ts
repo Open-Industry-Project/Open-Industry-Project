@@ -46,10 +46,11 @@ export interface CatalogFrame {
   ends?: { end: 'front' | 'back'; at: [number, number, number]; out: [number, number]; faceWidth: number }[]
   /** the ports it declares (PartPort), part-local: where a conveyor joins it by name */
   ports?: { name: string; at: [number, number, number]; out: [number, number]; flow: 'in' | 'out' | 'both' }[]
-  /** detection zones (ctx.zone): centre and size in the part frame, axis-aligned with it, and the same box as its
-   *  min / max corners (part-local: add the part's position at rotationY = 0). The sim tests a box's centre against
-   *  it (sim/cargoSensing.ts pointInZone), so a zone acts on a box wherever it is, on a belt or not. */
-  zones?: { name: string; centre: [number, number, number]; size: [number, number, number]; min: [number, number, number]; max: [number, number, number] }[]
+  /** detection zones (ctx.zone): centre and size, and the part-frame box around it as its min / max corners
+   *  (part-local: add the part's position at rotationY = 0). The size is along the link's axes, so on a turned link
+   *  the corners are the box around the turned zone. The sim tests a box's centre against it, or the whole box when
+   *  `counts` is 'overlap' (core/zoneBox.ts), so a zone acts on a box wherever it is, on a belt or not. */
+  zones?: { name: string; centre: [number, number, number]; size: [number, number, number]; min: [number, number, number]; max: [number, number, number]; counts?: 'overlap' }[]
   /** sensor beams: origin, unit direction (part frame) and reach at the entry's params */
   /** `rays`: how many beams a row of them (a beam link with an `array`) has at these params; `origin` is the link's */
   beams?: { name: string; origin: [number, number, number]; dir: [number, number, number]; range: number; rays?: number }[]
@@ -148,12 +149,18 @@ export function catalogFrame(pkg: PartPackage, args?: ParamArgs): CatalogFrame {
       if (link.zone) {
         const s = resolvedBoxSize(link.zone.size, link.zone.sizeParams, params)
         const c = pose.pos
+        // the part-frame reach of the box along each axis: its three half-axes, turned with the link, summed
+        const ex = qApply(pose.quat, [s[0] / 2, 0, 0])
+        const ey = qApply(pose.quat, [0, s[1] / 2, 0])
+        const ez = qApply(pose.quat, [0, 0, s[2] / 2])
+        const h = [0, 1, 2].map((k) => Math.abs(ex[k]!) + Math.abs(ey[k]!) + Math.abs(ez[k]!))
         ;(frame.zones ??= []).push({
           name: link.name,
           centre: [r3(c[0]), r3(c[1]), r3(c[2])],
           size: [r3(s[0]), r3(s[1]), r3(s[2])],
-          min: [r3(c[0] - s[0] / 2), r3(c[1] - s[1] / 2), r3(c[2] - s[2] / 2)],
-          max: [r3(c[0] + s[0] / 2), r3(c[1] + s[1] / 2), r3(c[2] + s[2] / 2)],
+          min: [r3(c[0] - h[0]!), r3(c[1] - h[1]!), r3(c[2] - h[2]!)],
+          max: [r3(c[0] + h[0]!), r3(c[1] + h[1]!), r3(c[2] + h[2]!)],
+          ...(link.zone.counts === 'overlap' ? { counts: 'overlap' as const } : {}),
         })
       }
       if (link.beam) {
@@ -277,8 +284,8 @@ function frameLines(e: CatalogEntry, verbose: boolean): string[] {
   for (const end of f.ends ?? []) out.push(`  end ${end.end.padEnd(5)} at ${v3(end.at)} facing ${v3(end.out)} (x, z), ${end.faceWidth} m wide`)
   for (const port of f.ports ?? []) out.push(`  port ${port.name}: at ${v3(port.at)} facing ${v3(port.out)} (x, z), cargo ${port.flow === 'both' ? 'either way' : port.flow}  (npm run snap-part -- <conveyor> --host <this part> --port ${port.name})`)
   const zones = f.zones ?? []
-  out.push(...capped(zones, verbose, (z) => `  zone  ${z.name}: ${box({ x: [z.min[0], z.max[0]], y: [z.min[1], z.max[1]], z: [z.min[2], z.max[2]] })}  (centre ${v3(z.centre)}, size ${v3(z.size)})`, 'zones', e.id))
-  if (zones.length > 0) out.push('        a zone acts on a box as soon as the box CENTRE is inside it, on a belt or not: add the part position (rotationY = 0) for world')
+  out.push(...capped(zones, verbose, (z) => `  zone  ${z.name}: ${box({ x: [z.min[0], z.max[0]], y: [z.min[1], z.max[1]], z: [z.min[2], z.max[2]] })}  (centre ${v3(z.centre)}, size ${v3(z.size)}${z.counts ? ', counts by overlap' : ''})`, 'zones', e.id))
+  if (zones.length > 0) out.push('        a zone acts on a box as soon as the box CENTRE is inside it (any of the box, where it counts by overlap), on a belt or not: add the part position (rotationY = 0) for world')
   out.push(...capped(f.beams ?? [], verbose, (b) => `  beam  ${b.name}: from ${v3(b.origin)} along ${v3(b.dir)}, ${b.range} m${b.rays !== undefined ? `, a row of ${b.rays}` : ''}`, 'beams', e.id))
   if (e.frameError) out.push(`  frame: could not compute (${e.frameError})`)
   return out

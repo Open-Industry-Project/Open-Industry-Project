@@ -11,7 +11,7 @@ import type { SdkPart } from '../core/types'
 import type { BodyHolds } from './bodyHolds'
 import type { CargoRegistry } from './cargoRegistry'
 import { GRID_MIN_ROWS } from './cargoRegistry'
-import { castBeamRows, PILOT_BODY_RADIUS, pointInZone, rigBeams, rigZones } from './cargoSensing'
+import { bodyInZone, castBeamRows, PILOT_BODY_RADIUS, rigBeams, rigZones } from './cargoSensing'
 import type { BeamBounds, BeamEmitter, ZoneBox } from './cargoSensing'
 import type { PilotCapsule } from './pilotCapsule'
 import { marksOf } from './worldTypes'
@@ -193,7 +193,7 @@ export class SensorRegistry {
     return true
   }
 
-  // Count cargo whose centre is inside a zone (→ ctx.zone()), leaving their summed age in lastZoneAge.
+  // Count the cargo a zone holds (→ ctx.zone()), leaving their summed age in lastZoneAge.
   countZone(z: ZoneBox): number {
     let n = 0
     let age = 0
@@ -206,9 +206,12 @@ export class SensorRegistry {
     const snap = this.cargo.stepSnapshot()
     // only the rows standing in the floor cells under the zone's footprint (rowsNear), else all of them
     // a tilted zone's footprint is bounded by its half diagonal
+    // a zone that counts by overlap holds a body whose centre is up to that body's bounding radius outside it
+    if (z.overlap && boxes.length >= GRID_MIN_ROWS) this.cargo.ensureRowGrid(snap)
+    const grow = z.overlap ? this.cargo.maxRowRadius : 0
     const reach = z.inv ? Math.hypot(z.hx, z.hy, z.hz) : 0
-    const ex = z.inv ? reach : Math.abs(z.hx * z.cos) + Math.abs(z.hz * z.sin) + 1e-6
-    const ez = z.inv ? reach : Math.abs(z.hx * z.sin) + Math.abs(z.hz * z.cos) + 1e-6
+    const ex = (z.inv ? reach : Math.abs(z.hx * z.cos) + Math.abs(z.hz * z.sin) + 1e-6) + grow
+    const ez = (z.inv ? reach : Math.abs(z.hx * z.sin) + Math.abs(z.hz * z.cos) + 1e-6) + grow
     const near = this.cargo.rowsNear(snap, z.cx - ex, z.cz - ez, z.cx + ex, z.cz + ez)
     const rows = near ? near.length : boxes.length
     for (let k = 0; k < rows; k++) {
@@ -216,7 +219,7 @@ export class SensorRegistry {
       const box = boxes[i]
       if (!box || holds.personHeld(box)) continue
       const o = i * 7
-      if (pointInZone(z, snap[o] as number, snap[o + 1] as number, snap[o + 2] as number)) {
+      if (bodyInZone(z, snap[o] as number, snap[o + 1] as number, snap[o + 2] as number, snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number, box.hx, box.hy, box.hz)) {
         n++
         const a = now - box.spawnTime
         age += a

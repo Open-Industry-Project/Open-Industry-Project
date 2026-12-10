@@ -21,7 +21,7 @@ import { toteSizeOf } from '../core/tote'
 import type { BodyHolds } from './bodyHolds'
 import { filmWeb, loadInZone, markPiece, packageMaterialColor, rowsInZone } from './cargoLoads'
 import type { CargoRegistry } from './cargoRegistry'
-import { pointInZone } from './cargoSensing'
+import { bodyInZone } from './cargoSensing'
 import type { ZoneBox } from './cargoSensing'
 import type { CargoOp } from './embeddedBehavior'
 import type { SensorRegistry } from './sensorRegistry'
@@ -107,7 +107,7 @@ export class CargoFlow {
         const box = this.boxes[i]
         if (!box || this.holds.personHeld(box)) continue
         const o = i * 7
-        if (pointInZone(z, snap[o] as number, snap[o + 1] as number, snap[o + 2] as number)) {
+        if (bodyInZone(z, snap[o] as number, snap[o + 1] as number, snap[o + 2] as number, snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number, box.hx, box.hy, box.hz)) {
           this.completedCount++
           this.totalCycleSeconds += this.clock.step / this.hz - box.spawnTime
           this.cargo.removeBox(i)

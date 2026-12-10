@@ -687,7 +687,7 @@ Every field is data the host reads; no field changes what another means.
 |---|---|
 | `beam` | a sensor ray the behavior reads with `ctx.sense`. Every photoelectric sensor is this one ray: a diffuse eye, a retro-reflective eye and a through-beam pair all report the first target between the lens and the end of the range, so set the range to the reach (diffuse) or to the reflector or receiver (the other two), and draw the reflector or receiver as an ordinary link if the model has none. Cast from where its link stood at the end of the last step, so an eye on a moving link moves with it ([stretch-wrapper](../examples/parts/stretch-wrapper/)'s carriage eye). It sees cargo, the walking pilot, and a box the pilot carries. Length is the static `range`, or the `number` param named in `rangeParam` (what it senses and draws; a mount's `fitRangeParam` usually names the same one). `showParam` names a boolean that hides the drawn line. The host reads no param by its name: a param called `maxRange` does nothing until a beam names it. `axis` is the link-local direction (default +Z); `tint: 'hit'` colours a blocked beam with the cargo's tint instead of red (the colour sensor). With an `array` the link is a row of beams, one ray a copy: a light curtain is one link whose `array.pitch` fits as many rays as its height param allows, and a curtain of a fixed height is `array: { copies, step }`. `ctx.sense(name)` reads the row as one beam (its nearest hit, clear when every ray is clear) and `ctx.sense(name, i)` reads one ray. A placed part's pitch and roll turn its beams, zones and bodies with it, so an eye tilted to look down senses down. |
 | `camera` | a camera looking along the link's local +Z (local +Y up in the picture): `{ fovDeg, width, height, fps, near?, far? }`, each of the first four with an optional `*Param` naming a `number` param that sets it. The host renders the scene from there, without the editor's overlays, only while a program outside the app asks for pictures over the live link ([live-link.md](live-link.md), "Cameras"). The behavior cannot read it: a vision program finds what it finds outside the app and writes its result to the PLC (MQTT, OPC UA or the live link). Render-only. See [vision-camera](../examples/parts/vision-camera/) |
-| `zone` | a cargo volume for `ctx.zone` / `ctx.despawn`. Never counts the pilot or a box the pilot carries |
+| `zone` | a cargo volume for `ctx.zone` / `ctx.despawn`: `{ size, sizeParams?, counts? }`, a box centred on the link and turned with it. It holds a body while the body's centre is inside (`counts: 'centre'`, the default: a sink, a counter) or while any of the body is (`counts: 'overlap'`: a detector head, a reader, a light curtain). Never counts the pilot or a box the pilot carries |
 | `loadCell` | this box link is a weighing platform, read with `ctx.weight` in kg. The host measures the force from the physics: each body resting on the link and everything stacked on it, at its own mass and with its vertical acceleration, so a landing or a lift starting reads high for a moment. A load on the link alone counts in full, even hanging past its edge; one that also rests on something else (a case crossing onto it, a pallet bridging two scales) is shared by where its centre of gravity falls between the two. Works on a `conveys` deck (a weigh belt) or a plain solid box (a platform scale) |
 | `grip` | a gripper link's pickup volume: `{ zone: { size, offset?, sizeParams? } }` (an oriented box in the link's frame) or `{ radius, radiusParams? }` (a reach past the link's extents; default 0.2 m). Any link can be commanded to grip; this sizes what it takes. Add `forks: { spread \| spreadParam, bladeWidth, bladeThickness }` for a fork gripper whose blades run along the link's +X; taking a pallet through a face its blades don't fit is reported on the part ([agv](../examples/parts/agv/)) |
 
@@ -1724,9 +1724,15 @@ never share one. There is no `ctx.state`.
 the line). A machine that stores cargo and gives it back holds the real items with grippers, one per storage
 position, and never despawns them to spawn stand-ins ([pallet-dispenser](../examples/parts/pallet-dispenser/)).
 
-**Product state** acts on the cargo in a zone, applied after the tick. `mark` acts on every cargo body whose centre
-is in the zone. `dress` and `join` act on "the load": the lowest pallet in the zone and everything resting on it
-inside its footprint.
+**Product state** acts on the cargo in a zone, applied after the tick. `mark` acts on every cargo body the zone
+holds: by its centre, or by any of it in a zone declared `counts: 'overlap'`. `dress` and `join` act on "the load":
+the lowest pallet in the zone and everything resting on it inside its footprint. With no pallet the lowest body is
+the anchor, and a body with nothing on it is a load of one that `dress` fits by its own box. A bare pallet is not a
+load.
+
+A sensing field that must answer from a body's leading edge to its trailing edge (a metal detector's head, a code
+reader) is a zone with `counts: 'overlap'`, read with `marked(zone, key)`. A zone that counts by centre answers half
+a body late and lets go half a body early.
 
 - `mark(zone, key, value)` leaves a fact on each of them (`scanned`, `wrapped`), read back by `marked(zone, key)` (a
   count) and by a beam hit's `marks`.

@@ -971,7 +971,7 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
     /**
      * Count the cargo currently inside a detection/removal zone - the sink primitive (despawners, exits, counts).
      * `zone` is a rig link name that declares a `zone` box in the geometry; the host counts cargo whose centre is
-     * inside it this tick, never the pilot and never a box the pilot is carrying. Read-only + deterministic. Tally throughput from it, then call {@link despawn} to clear
+     * inside it this tick (any of it, in a zone declared with `counts: 'overlap'`), never the pilot and never a box the pilot is carrying. Read-only + deterministic. Tally throughput from it, then call {@link despawn} to clear
      * the counted cargo. An unknown zone reads 0.
      *
      * `filter` counts only some of it: `{ part: 'oip.tote' }` the cargo that is that product (a placed part of it, or
@@ -1020,7 +1020,8 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
      *   one apart (a hand lifting a piece out, or a piece leaving the world).
      *
      * "The load", for dress and join, is the lowest pallet in the zone (else the lowest body) and everything resting
-     * on it inside its footprint, course on course.
+     * on it inside its footprint, course on course. A body that is not a pallet and has nothing on it is a load of one:
+     * dress fits its own box. A bare pallet is not a load, and dress leaves it.
      *
      * To act on one body rather than on the cargo in a zone (a label on the case a pad touched), use {@link markHit}.
      */
@@ -1035,9 +1036,11 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
     markHit(beam: string, key: string, value: number | boolean | string): void;
     /**
      * How many cargo bodies in a zone carry a truthy mark `key` (counted like {@link zone}: every case of a unit load).
-     * A body counts while its centre is in the zone, so the answer comes on half a body late and goes off half a body
-     * early. A sensing field that must answer from a body's leading edge to its trailing edge (a detector head, a
-     * reader) is a beam across the lane: {@link sense} is hit while any of the body is in it and hands over its `marks`.
+     * In a zone that counts by centre (the default) a body counts while its centre is inside, so the answer comes on
+     * half a body late and goes off half a body early. A sensing field that must answer from a body's leading edge to
+     * its trailing edge (a detector head, a reader) is a zone declared with `counts: 'overlap'`, which holds a body
+     * while any of it is inside. A beam across the lane does the same for one line of sight: {@link sense} is hit while
+     * any of the body is in it and hands over its `marks`.
      */
     marked(zone: string, key: string): number;
     /**
