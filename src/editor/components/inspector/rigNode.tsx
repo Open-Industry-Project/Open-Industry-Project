@@ -127,7 +127,7 @@ const M = defineMessages('inspector.rigNode', {
   name: 'Name',
   jointNameTip: "The name the behavior script drives this joint by: ctx.setJoint('{name}', value), or ctx.joints.{name} = value.",
   jointNameFixed: "The behavior script uses “{name}”, so it can't be renamed here. Change it in the script first (Edit Behavior…), then here.",
-  jointNamePlc: "PLC control drives “{name}”, so it can't be renamed here. Set PLC control to None, rename it, then choose Two positions again.",
+  jointNamePlc: "PLC control drives “{name}”, so it can't be renamed here. Set PLC control to None, rename it, then set PLC control again.",
   jointNameFreeTip:
     "The name the behavior script drives this joint by: ctx.setJoint('{name}', value), or ctx.joints.{name} = value. The script doesn't use it yet, so it can be renamed freely.",
   jointNeedsName: 'A joint needs a name.',
@@ -175,11 +175,16 @@ const M = defineMessages('inspector.rigNode', {
   stopTest: 'Stop test',
   testMotionTip: 'Move the joint from Min to Max and back twice, then return it to rest, to check the axis and limits. Works while the simulation is stopped.',
   plcControl: 'PLC control',
-  plcControlTip: 'How a PLC drives this joint without code. Two positions and Spin write the behavior script for you; None leaves the script to you.',
+  plcControlTip: 'How a PLC drives this joint without code. Two positions, Spin and Position write the behavior script for you; None leaves the script to you.',
   plcNone: 'None (behavior code)',
   plcTwoPositions: 'Two positions',
   plcSpin: 'Spin',
   plcSpinHint: "On each placed copy, the Comms fields name the PLC variables: Run is a BOOL the program writes (TRUE spins), Speed (rpm) an optional REAL it writes (empty: the copy's own speed, up to {rpm} rpm, the Speed above), At speed a BOOL it reads. Example names: Run, Speed, AtSpeed, or Main.Run for one inside a program on an external PLC.",
+  plcPosition: 'Position',
+  plcPositionHint: "On each placed copy, the Comms fields name the PLC variables: Target (deg) is a REAL the program writes, the angle to turn to in degrees (the shortest way round), Speed (rpm) an optional REAL it writes (empty: the copy's own speed, up to {rpm} rpm, the Speed above), Actual (deg) a REAL it reads, In position a BOOL it reads. Example names: Target, Speed, Actual, InPosition, or Main.Target for one inside a program on an external PLC.",
+  plcMoveHint: "On each placed copy, the Comms fields name the PLC variables: Target ({unit}) is a REAL the program writes, the position to move to between Min and Max, Speed ({unit}/s) an optional REAL it writes (empty: the speed the Travel time gives), Actual ({unit}) a REAL it reads, In position a BOOL it reads. Example names: Target, Speed, Actual, InPosition, or Main.Target for one inside a program on an external PLC.",
+  travelTime: 'Travel time',
+  travelTimeTip: 'Time the joint takes from Min to Max. It sets the speed of a move when no speed tag is wired. Each placed copy can change it in its own Inspector.',
   strokeTime: 'Stroke time',
   strokeTimeTip: 'Time the joint takes from A to B, and back. Each placed copy can change it in its own Inspector.',
   plcHint: 'A is Min and B is Max. On each placed copy, the Comms fields name the PLC variables: Command (to B) is a BOOL the program writes, At A and At B are BOOLs it reads. Example names: ToB, AtA, AtB, or Main.ToB for one inside a program on an external PLC.',
@@ -655,6 +660,9 @@ export function RigNodePanel({
   const plcMode = joint ? (plcConfig?.[joint.name] ?? null) : null
   const twoPositions = plcMode?.mode === 'twoPositions' ? plcMode : null
   const spinPlc = plcMode?.mode === 'spin'
+  const positionPlc = plcMode?.mode === 'position'
+  // Position on a joint with limits: the script moves it, at the speed a travel time gives
+  const movePlc = plcMode?.mode === 'position' && !spinServo ? plcMode : null
   const setPlcControl = (mode: JointPlcMode | null): void => {
     if (joint) controller?.rig.setJointPlcControl(part.packageId, joint.name, mode, () => window.confirm(t(M.plcReplace)))
   }
@@ -1082,8 +1090,8 @@ export function RigNodePanel({
                   <>
                     <NumberField label={t(M.spinSpeed)} unit="rpm" tooltip={t(M.spinSpeedTip)} value={radToRpm(spinServo.maxVelocity)} decimals={0} step={10} min={1} disabled={!editable} onCommit={setSpinSpeed} />
                     <NumberField label={t(M.spinUp)} unit="s" tooltip={t(M.spinUpTip)} value={spinServo.maxVelocity / spinServo.maxAccel} decimals={2} step={0.1} min={0.01} disabled={!editable} onCommit={setSpinUp} />
-                    {/* with Spin as its PLC control the panel writes these lines itself (jointPlcControl.ts) */}
-                    {!spinPlc && (
+                    {/* with Spin or Position as its PLC control the panel writes the script itself (jointPlcControl.ts) */}
+                    {!spinPlc && !positionPlc && (
                       <>
                         <p className="inspector-hint" data-testid="spin-hint">
                           {t(M.spinHint)}
@@ -1146,10 +1154,20 @@ export function RigNodePanel({
                     data-testid="plc-control"
                     value={plcMode?.mode ?? 'none'}
                     disabled={!editable}
-                    onChange={(e) => setPlcControl(e.target.value === 'twoPositions' ? { mode: 'twoPositions', time: DEFAULT_STROKE_TIME } : e.target.value === 'spin' ? { mode: 'spin' } : null)}
+                    onChange={(e) => setPlcControl(e.target.value === 'twoPositions' ? { mode: 'twoPositions', time: DEFAULT_STROKE_TIME } : e.target.value === 'spin' ? { mode: 'spin' } : e.target.value === 'position' ? (spinServo ? { mode: 'position' } : { mode: 'position', time: DEFAULT_STROKE_TIME }) : null)}
                   >
                     <option value="none">{t(M.plcNone)}</option>
-                    {canSpin(joint) ? <option value="spin">{t(M.plcSpin)}</option> : <option value="twoPositions">{t(M.plcTwoPositions)}</option>}
+                    {canSpin(joint) ? (
+                      <>
+                        <option value="spin">{t(M.plcSpin)}</option>
+                        <option value="position">{t(M.plcPosition)}</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="twoPositions">{t(M.plcTwoPositions)}</option>
+                        <option value="position">{t(M.plcPosition)}</option>
+                      </>
+                    )}
                   </select>
                 </span>
               </label>
@@ -1165,6 +1183,20 @@ export function RigNodePanel({
             {spinPlc && spinServo && (
               <p className="inspector-hint" data-testid="plc-spin-hint">
                 {t(M.plcSpinHint, { rpm: Math.round(radToRpm(spinServo.maxVelocity)) })}
+              </p>
+            )}
+            {movePlc && (
+              <>
+                <NumberField label={t(M.travelTime)} unit="s" tooltip={t(M.travelTimeTip)} value={movePlc.time ?? DEFAULT_STROKE_TIME} decimals={2} step={0.1} min={0.05} disabled={!editable} onCommit={(v) => setPlcControl({ mode: 'position', time: Math.max(0.05, v) })} />
+                <p className="inspector-hint" data-testid="plc-move-hint">
+                  {/* i18n-ok: units, as the tag labels spell them */}
+                  {t(M.plcMoveHint, { unit: revolute ? 'deg' : 'm' })}
+                </p>
+              </>
+            )}
+            {positionPlc && spinServo && (
+              <p className="inspector-hint" data-testid="plc-position-hint">
+                {t(M.plcPositionHint, { rpm: Math.round(radToRpm(spinServo.maxVelocity)) })}
               </p>
             )}
             {poseRange &&

@@ -43,8 +43,10 @@ The first public source release. The [README](README.md#features) lists what it 
   can be merged back, any node can change **Parent** in place, **Test motion** sweeps a joint between its limits
   and **Position** drags it by hand, and a revolute joint can **spin endlessly** at a set rpm (a wrapping servo).
   A joint's **PLC control** can be set to **Two positions**, which writes a behavior with a BOOL command tag, two
-  end-position tags and a stroke time, so a PLC moves the joint with no code in the part, and a spinning joint's to
-  **Spin**, with a run tag, a speed tag in rpm and an at-speed tag.
+  end-position tags and a stroke time, so a PLC moves the joint with no code in the part, a spinning joint's to
+  **Spin**, with a run tag, a speed tag in rpm and an at-speed tag, and either kind of joint to
+  **Position**, with a target tag, a speed tag, an actual-position tag and an in-position tag (metres for a sliding
+  joint, degrees for a turning one).
   Editing a joint in the panel no longer drops its `servo`, `rest`, `cosmetic` or param-driven limits.
 - Part Editor: a node's **Grip area** makes a part a gripper without editing its manifest. **Add grip area** adds a
   node with a pickup box that is moved and sized in the Inspector and drawn over the part while it is selected, and
