@@ -215,6 +215,26 @@ export function buildMaterial(mat: PartMaterial, assets: readonly PartAsset[]): 
   return out
 }
 
+/**
+ * A model node's name as its file has it, which is how a manifest names it. The loader gives each object a cleaned
+ * name (a space becomes an underscore, a dot is dropped, a repeat is numbered) and keeps the file's in `userData.name`.
+ */
+function fileNodeName(o: Object3D): string {
+  return typeof o.userData.name === 'string' ? o.userData.name : o.name
+}
+
+/**
+ * The first object under `root`, itself included, that the model file names `name`. Failing that, the one the loader
+ * names so: a part written against the cleaned name keeps its look.
+ */
+function nodeNamed(root: Object3D, name: string): Object3D | undefined {
+  let found: Object3D | undefined
+  root.traverse((o) => {
+    if (!found && fileNodeName(o) === name) found = o
+  })
+  return found ?? root.getObjectByName(name)
+}
+
 // Attach an embedded GLB to a link group (async; visual-only). Unresolved/bad asset → nothing (the link
 // just has no visual, which validation already guards against for declared asset ids). `visualRoot` is the
 // part's top-level visual group (buildRig's `root`); its structureVersion is bumped once the mesh lands.
@@ -226,7 +246,7 @@ export function buildMaterial(mat: PartMaterial, assets: readonly PartAsset[]): 
 export function prepareMeshInstance(scene: Object3D, shape: CarvedMeshShape, material: Material | undefined, perMaterial: Map<string, Material> | undefined, siblingNodes: Set<string>): Object3D | null {
   // `node` selects one node of an articulated GLB; else the whole scene. A named node that isn't in the
   // GLB → nothing (the link stays visual-empty).
-  const source = shape.node ? scene.getObjectByName(shape.node) : scene
+  const source = shape.node ? nodeNamed(scene, shape.node) : scene
   if (!source) return null
   const inst = source.clone()
   // A per-node ref takes the node's geometry in its mesh-local frame: reset the authored node transform
@@ -240,7 +260,7 @@ export function prepareMeshInstance(scene: Object3D, shape: CarvedMeshShape, mat
     // at any depth: a node another link names is that link's, however far under this one it sits
     const elsewhere: Object3D[] = []
     inst.traverse((o) => {
-      if (o !== inst && o.name && siblingNodes.has(o.name)) elsewhere.push(o)
+      if (o !== inst && siblingNodes.has(fileNodeName(o))) elsewhere.push(o)
     })
     for (const o of elsewhere) o.removeFromParent()
     inst.position.set(0, 0, 0)
@@ -255,12 +275,12 @@ export function prepareMeshInstance(scene: Object3D, shape: CarvedMeshShape, mat
   // identically). Done before the material traverse so a removed mesh's material isn't recoloured here.
   // hideNodes: remove the named nodes and their subtrees (a housing keeping everything but a movable cap).
   if (shape.hideNodes) {
-    for (const name of shape.hideNodes) inst.getObjectByName(name)?.removeFromParent()
+    for (const name of shape.hideNodes) nodeNamed(inst, name)?.removeFromParent()
   }
   // keepNode: keep only the named node's subtree, re-based into the fitted frame; works even when the kept
   // node is nested under a multi-primitive housing node (the movable cap = just the GLB's 'Button' node).
   if (shape.keepNode) {
-    const n = inst.getObjectByName(shape.keepNode)
+    const n = nodeNamed(inst, shape.keepNode)
     if (n) {
       inst.updateMatrixWorld(true) // inst carries the fitHeight transform; n.matrixWorld is relative to it
       const rel = new Matrix4().copy(inst.matrixWorld).invert().multiply(n.matrixWorld)
@@ -271,8 +291,8 @@ export function prepareMeshInstance(scene: Object3D, shape: CarvedMeshShape, mat
   }
   // nodes another link of this asset keeps are drawn by that link (core/glbBox.ts drawnElsewhere)
   for (const name of shape.drawnElsewhere ?? []) {
-    const o = inst.getObjectByName(name)
-    if (o && o.name !== shape.keepNode) o.removeFromParent()
+    const o = nodeNamed(inst, name)
+    if (o && fileNodeName(o) !== shape.keepNode) o.removeFromParent()
   }
   const remap = (mat: Material): Material => (mat.name && perMaterial?.get(mat.name)) || mat
   inst.traverse((o) => {
