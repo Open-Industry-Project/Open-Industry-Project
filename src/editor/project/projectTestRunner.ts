@@ -198,6 +198,14 @@ export function runProjectTest(
   const { scene, stProgram, controller, stScanMs, hz } = prepareScene(project)
   const badProbes = probePartErrors(scene.parts, spec.checks)
   if (badProbes.length > 0) throw new Error(badProbes.join('; '))
+  // A use that could do nothing is an error, as a fault that touches nothing is: a check after it would pass or fail
+  // for a reason the test does not state. Refused here, before there is a world to free.
+  for (const [i, u] of (spec.uses ?? []).entries()) {
+    const part = scene.parts.find((p) => p.id === u.part)
+    if (!part) throw new Error(`uses[${i}]: no part "${u.part}" in the scene`)
+    const pkg = part.type === 'part' && part.packageId ? getPackage(part.packageId) : undefined
+    if (!pkg?.interactive) throw new Error(`uses[${i}]: part "${u.part}" does not answer Use (its script never reads ctx.used())`)
+  }
   // The scene's own step rate. It is the rate the editor's Play runs at, and a test
   // stepping at another one validates a different machine: sensors sampled coarser or finer, PLC
   // outputs landing a different number of milliseconds after the input that caused them.
@@ -290,6 +298,8 @@ export function runProjectTest(
   // scheduled inputs become a persistent overlay: each fires at its time and its value sticks until
   // a later input for the same tag replaces it. Sorted so we can drain by time.
   const queue = [...(spec.inputs ?? [])].sort((a, b) => a.at - b.at)
+  // an operator's Use of a part (TestUse), in time order
+  const useQueue = [...(spec.uses ?? [])].sort((a, b) => a.at - b.at)
   const overlay: Record<string, SampleValue> = {}
   // Nothing is scheduled yet and no fault is declared: each side reads the other's table as it stands, with no copy
   // of it made. False from the first scheduled input on.
@@ -318,6 +328,7 @@ export function runProjectTest(
         overlay[inp.tag] = isTestText(inp.value) ? inp.value.text : inp.value
         plain = false
       }
+      while (useQueue.length > 0 && useQueue[0]!.at <= time + EPS) world.usePart(useQueue.shift()!.part)
 
       // faults in effect this step, each side handed what it would read without them (a `hold` fault keeps that).
       // They are applied last on their side: a fault is the wire itself failing, so it outranks both what the device does

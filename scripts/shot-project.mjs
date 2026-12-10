@@ -147,7 +147,8 @@ let sceneText, sceneParts, projectName, inputs = [], testDuration = null
       const { all, bad } = collectTests(loaded, listedTestPaths(folder), readTestSpecs(folder), validateTestSpec)
       const { specs, ambiguous } = pickTests(all, bad, opt.test)
       if (specs.length !== 1) usage(`--test "${opt.test}": ${specs.length === 0 ? 'no such test' : `matches ${specs.length} tests`}${ambiguous?.length ? ` (${ambiguous.join(', ')})` : ''}`)
-      inputs = [...(specs[0].spec.inputs ?? [])].sort((a, b) => a.at - b.at)
+      // the test's timeline: its tag inputs, and the parts an operator uses (`uses`), in time order
+      inputs = [...(specs[0].spec.inputs ?? []), ...(specs[0].spec.uses ?? []).map((u) => ({ at: u.at, use: u.part }))].sort((a, b) => a.at - b.at)
       testDuration = specs[0].spec.duration
     }
     const m = projectToScene(project)
@@ -386,6 +387,10 @@ try {
       }
       for (; next < inputs.length && inputs[next].at <= now + 1e-9; next++) {
         const input = inputs[next]
+        if (input.use !== undefined) {
+          await page.evaluate((id) => window.__oip.controller.sim.usePart(id), input.use)
+          continue
+        }
         // An input stands until a later one for the same tag, as in test-project, so it is held and not written once:
         // a part wired to the tag (a push button at rest) would write over a single write on its next step.
         // a tag is held by its watch key: a program instance's variable answers to its bare name through the aliases

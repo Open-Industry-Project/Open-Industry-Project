@@ -986,7 +986,7 @@ const runTest: AgentTool = {
   name: 'run_test',
   description:
     'Run a project test headless and deterministic: step the scene\'s physics and PLC program for `duration` ' +
-    'simulated seconds, drive `inputs` at set times, fail devices, comms or cargo flow with `faults`, and evaluate `checks` on tags and world probes. The spec ' +
+    'simulated seconds, drive `inputs` at set times, use a part as an operator does with `uses`, fail devices, comms or cargo flow with `faults`, and evaluate `checks` on tags and world probes. The spec ' +
     'format is in get_guide. It runs the open scene as it is now, unsaved edits included. An input ' +
     'reaches the program only through its inputs (VAR_INPUT, or a variable a part is wired to). Without `spec` it ' +
     'runs every test the project keeps (save_test). This is how to prove a change works. ' +
@@ -1000,7 +1000,7 @@ const runTest: AgentTool = {
   inputSchema: {
     type: 'object',
     properties: {
-      spec: { type: 'object', description: 'a test spec: { name?, duration, inputs?, faults?, checks, scanMs? }' },
+      spec: { type: 'object', description: 'a test spec: { name?, duration, inputs?, uses?, faults?, checks, scanMs? }' },
       trace: { type: 'array', items: { type: 'string' }, description: 'tag names to record through the run' },
       cargo: { type: 'array', items: { type: 'number' }, description: `sim times (s) at which to list the cargo, at most ${CARGO_TIMES_MAX}` },
     },
@@ -1061,7 +1061,7 @@ const saveTest: AgentTool = {
     'run_test it first: this keeps it, it does not check it passes.',
   inputSchema: {
     type: 'object',
-    properties: { spec: { type: 'object', description: 'a test spec with a name: { name, duration, inputs?, faults?, checks }' } },
+    properties: { spec: { type: 'object', description: 'a test spec with a name: { name, duration, inputs?, uses?, faults?, checks }' } },
     required: ['spec'],
     additionalProperties: false,
   },

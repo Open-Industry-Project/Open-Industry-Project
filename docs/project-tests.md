@@ -63,6 +63,9 @@ that document splits on load (docs/projects.md "Splitting an older project"), an
     { "at": 0,  "tag": "StartPB", "value": true },
     { "at": 0.5, "tag": "StartPB", "value": false }
   ],
+  "uses": [                   // optional: an operator uses a part (strikes an E-stop, opens a door), once at `at`
+    { "at": 12, "part": "estop1" }
+  ],
   "checks": [
     { "at": 5,        "tag": "Conv1_Running", "equals": true },      // sampled at t=5
     { "always": true, "tag": "JamAlarm",      "equals": false },      // invariant, whole run
@@ -256,6 +259,23 @@ Two rules from that example, both worth copying:
 **Static parts are not probeable.** A conveyor doesn't move, so its pose is just scene JSON, which
 you can already assert by reading the file. Probes are for what the *simulation* decides.
 
+## An operator's hand
+
+A tag input cannot press what is not a tag. An emergency stop, a guard door or a selector on a machine is a hand
+state of the part: a person changes it with Use, and the part reports it to the program. `uses` does the same in a
+test. Each entry is one Use of a part at a time, read by the part's script as `ctx.used()` on that step, so a part
+that toggles on Use is struck by one entry and released by a second:
+
+```jsonc
+"uses": [
+  { "at": 12, "part": "wrapper" },   // the E-stop goes in
+  { "at": 15, "part": "wrapper" }    // and is pulled out again
+]
+```
+
+A use of a part that is not in the scene, or of one whose script never reads `ctx.used()`, stops the test as one
+that could not run. `shot-project --test` applies them on the way to its pictures.
+
 ## Faults
 
 A line is commissioned as much on what it does when something breaks as on what it does when
@@ -372,6 +392,8 @@ to see a case turn through a divert. It is the headless answer to "where
 are the boxes", which is what you need to place a `count` zone or a `passed` gate, and close-together times follow a
 box that tips or falls. `--json` carries it as `cargo` per test, and the agent's `run_test` takes the same times as
 `cargo` (core/project/projectProbe.ts `CargoSnapshots` serves both).
+The `touching` column names what each body's shape is within 5 mm of (sim/cargoContacts.ts), not what carries it: a
+body riding one deck also lists a second deck or a frame that lies up to 5 mm under it.
 
 **Why a check failed is printed with it.** A failed check says what was wrong; the cause is in the other tags
 just before (a stop went on, an eye saw a box). The run is deterministic, so a failed test is run a second time

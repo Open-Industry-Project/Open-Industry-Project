@@ -56,6 +56,7 @@ describe('validateTestSpec - what would run a different test than the one writte
     expect(errorsOf({ input: [{ at: 0, tag: 'Start', value: true }] }).join()).toContain('input is not a key of a test')
     expect(errorsOf({ inputs: [{ at: 0, tag: 'Start', value: true, hold: 2 }] }).join()).toContain('inputs[0].hold is not a key here')
     expect(errorsOf({ faults: [{ at: 1, kind: 'actuatorDead', part: 'm1', untill: 3 }] }).join()).toContain('faults[0].untill is not a key here')
+    expect(errorsOf({ uses: [{ at: 1, part: 'estop', value: true }] }).join()).toContain('uses[0].value is not a key here')
     // a filter one level too high would count all the cargo in the scene
     expect(errorsOf({ checks: [{ at: 1, probe: { count: {}, zone }, max: 3 }] }).join()).toContain('checks[0].probe.zone is not a key here')
     expect(errorsOf({ checks: [{ at: 1, probe: { pose: { part: 'agv', axis: 'x', frame: 'world' } }, max: 3 }] }).join()).toContain('probe.pose.frame is not a key here')
@@ -80,6 +81,8 @@ describe('validateTestSpec - what would run a different test than the one writte
 
   it('refuses an input or a fault that starts at or after the end of the run', () => {
     expect(errorsOf({ inputs: [{ at: 25, tag: 'Start', value: true }] }).join()).toContain('inputs[0].at (25s) is not before the end of the run')
+    expect(errorsOf({ uses: [{ at: 25, part: 'estop' }] }).join()).toContain('uses[0].at (25s) is not before the end of the run')
+    expect(errorsOf({ uses: [{ at: 1 }] }).join()).toContain('uses[0].part must be a part id')
     expect(errorsOf({ inputs: [{ at: 20, tag: 'Start', value: true }] }).join()).toContain('inputs[0].at')
     expect(errorsOf({ faults: [{ at: 25, kind: 'jam', zone }] }).join()).toContain('faults[0].at (25s) is not before the end of the run')
     expect(errorsOf({ inputs: [{ at: 19.9, tag: 'Start', value: true }], faults: [{ at: 19, until: 30, kind: 'jam', zone }] })).toEqual([])

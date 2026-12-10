@@ -36,6 +36,16 @@ export interface TestInput {
 }
 
 /**
+ * An operator's Use of a part during the run: a press of its button, a pull of its door, as the pilot's Use key does
+ * it. The part's script reads it as `ctx.used()` on the step at `at`. What a tag cannot do: an E-stop, a gate or a
+ * selector is a hand state of the part, not a signal the program or a test writes.
+ */
+export interface TestUse {
+  at: number
+  part: string
+}
+
+/**
  * What fails. Each kind is a real failure, applied where that failure happens on a real line:
  *  - `sensorStuck`: the device's BOOL outputs read `value` to the PLC whatever the device senses (a failed
  *    photo eye, a broken wire). The part itself still senses; only what reaches the program is stuck.
@@ -321,6 +331,8 @@ export interface TestSpec {
   /** PLC scan period in ms (defaults to the project's scan time, as Play scans) */
   scanMs?: number
   inputs?: TestInput[]
+  /** parts an operator uses during the run (an E-stop struck, a door opened), each once at `at` */
+  uses?: TestUse[]
   /** devices that fail during the run (sensor stuck, actuator dead), each from `at` until `until` */
   faults?: TestFault[]
   checks: TestCheck[]
@@ -351,8 +363,9 @@ const SOURCE_KEYS = ['tag', 'probe'] as const
 const PROBE_KINDS = ['count', 'pose', 'joint', 'lamp', 'passed', 'square'] as const
 const FAULT_KINDS: readonly FaultKind[] = ['sensorStuck', 'actuatorDead', 'commsLoss', 'jam']
 const POSE_AXES: readonly PoseAxis[] = ['x', 'y', 'z', 'yaw']
-const SPEC_KEYS = ['name', 'duration', 'scanMs', 'scene', 'inputs', 'faults', 'checks'] as const
+const SPEC_KEYS = ['name', 'duration', 'scanMs', 'scene', 'inputs', 'uses', 'faults', 'checks'] as const
 const INPUT_KEYS = ['at', 'tag', 'value'] as const
+const USE_KEYS = ['at', 'part'] as const
 const FAULT_KEYS = ['at', 'until', 'kind', 'part', 'zone', 'value', 'inputs', 'outputs', 'statusTag'] as const
 const CHECK_KEYS = [...SOURCE_KEYS, ...TEMPORAL_KEYS, 'from', 'until', 'within', ...PREDICATE_KEYS, 'tolerance'] as const
 
@@ -728,6 +741,20 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
       })
   }
 
+  const uses: TestUse[] = []
+  if (d.uses !== undefined) {
+    if (!Array.isArray(d.uses)) errors.push('uses must be an array')
+    else
+      d.uses.forEach((raw, i) => {
+        const r = raw as Record<string, unknown>
+        if (typeof r === 'object' && r !== null) refuseUnknownKeys(r, USE_KEYS, `uses[${i}]`, errors)
+        if (typeof r?.at !== 'number' || r.at < 0) errors.push(`uses[${i}].at must be a time ≥ 0`)
+        else if (r.at >= duration) errors.push(`uses[${i}].at (${r.at}s) is not before the end of the run (duration ${duration}s)`)
+        if (typeof r?.part !== 'string' || r.part === '') errors.push(`uses[${i}].part must be a part id`)
+        if (errors.length === 0) uses.push({ at: r.at as number, part: r.part as string })
+      })
+  }
+
   const faults: TestFault[] = []
   if (d.faults !== undefined) {
     if (!Array.isArray(d.faults)) errors.push('faults must be an array')
@@ -852,6 +879,7 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
       duration: d.duration as number,
       ...(typeof d.scanMs === 'number' ? { scanMs: d.scanMs } : {}),
       ...(inputs.length > 0 ? { inputs } : {}),
+      ...(uses.length > 0 ? { uses } : {}),
       ...(faults.length > 0 ? { faults } : {}),
       checks,
     },

@@ -542,6 +542,54 @@ function faultyProject(parts: SdkPart[] = [faultyPart()]): ProjectJSON {
   }
 }
 
+// A part with a hand state: Use toggles it, as an E-stop on a machine is struck and released, and the part reports it.
+const HAND = `
+let pressed = false
+definePart({
+  interactive: true,
+  params: { stopTag: { type: 'tag', dir: 'out', stType: 'BOOL', default: 'Released' } },
+  step(ctx) {
+    if (ctx.used()) pressed = !pressed
+    ctx.writeTag(ctx.params.stopTag, !pressed)
+  },
+})
+`
+
+function handProject(): ProjectJSON {
+  const pkg = buildPackage({ id: 'test.hand', name: 'Hand', geometry: { kind: 'rig', links: [{ name: 'base', shape: { kind: 'frame' }, offset: [0, 0, 0] }], joints: [] } }, HAND)
+  const part = { id: 'stop1', type: 'part', packageId: 'test.hand', position: [0, 0, 0], rotationY: 0, params: {} } as SdkPart
+  return { version: PROJECT_VERSION, name: 'Hand', packages: [pkg, faultyPackage()], scene: { version: SCENE_VERSION, parts: [part, faultyPart()] } }
+}
+
+describe('runProjectTest - an operator uses a part', () => {
+  afterEach(() => {
+    unregisterPackage('test.hand')
+    unregisterPackage('test.faulty')
+  })
+
+  it('uses: each entry is one Use of the part at its time', () => {
+    const result = runProjectTest(Jolt, handProject(), {
+      duration: 1,
+      uses: [
+        { at: 0.3, part: 'stop1' },
+        { at: 0.6, part: 'stop1' },
+      ],
+      checks: [
+        { at: 0.2, tag: 'Released', equals: true },
+        { always: true, from: 0.4, until: 0.55, tag: 'Released', equals: false },
+        { at: 0.8, tag: 'Released', equals: true },
+      ],
+    })
+    expect(result.checks.filter((c) => !c.ok).map((c) => c.detail)).toEqual([])
+  })
+
+  it('refuses a use that could do nothing', () => {
+    const run = (part: string) => () => runProjectTest(Jolt, handProject(), { duration: 1, uses: [{ at: 0.3, part }], checks: [{ at: 0.5, tag: 'Released', equals: true }] })
+    expect(run('nobody')).toThrow('uses[0]: no part "nobody" in the scene')
+    expect(run('d1')).toThrow('uses[0]: part "d1" does not answer Use')
+  })
+})
+
 describe('runProjectTest - device faults', () => {
   afterEach(() => {
     unregisterPackage('test.faulty')
