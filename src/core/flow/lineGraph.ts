@@ -18,7 +18,7 @@
 // geometry offers, not what the program does: a divert is listed whether or not anything pushes cargo down it.
 
 import { blankNonCode } from '../determinism'
-import { isConveyorLike, partFootprint, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
+import { bedBodyBounds, isConveyorLike, partFootprint, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
 import type { PartPackage } from '../parts/partPackage'
 import { getPackage } from '../parts/partRegistry'
 import { qApply, resolvedBoxSize, rigWorldPoses, type RigParams } from '../rig/rigPose'
@@ -236,6 +236,21 @@ function footprintBox(part: PartInstance): WorldBox | null {
   ])
 }
 
+/** A part's body as a world box: a machine's declared bounds, which are wider than the bed cargo crosses it on (a
+ *  reject tray beside the belt is inside them), else its footprint. */
+function bodyBox(part: PartInstance): WorldBox | null {
+  const b = bedBodyBounds(part)
+  if (!b) return footprintBox(part)
+  const hx = b.length / 2
+  const hz = b.width / 2
+  return boxAround(part, [
+    [b.centerX - hx, b.bottom, b.centerZ - hz],
+    [b.centerX + hx, b.bottom, b.centerZ - hz],
+    [b.centerX - hx, b.top, b.centerZ + hz],
+    [b.centerX + hx, b.top, b.centerZ + hz],
+  ])
+}
+
 /**
  * The volumes a sink removes cargo from: each zone of its rig at rest, sized by the part's params. A footprint is
  * not used when the rig has a zone, because a rig's declared bounds do not follow its params. A sink with no zone
@@ -271,6 +286,14 @@ const apart = (a0: number, a1: number, b0: number, b1: number): number => Math.m
 
 function reaches(a: WorldBox, b: WorldBox): boolean {
   return Math.hypot(apart(a.x0, a.x1, b.x0, b.x1), apart(a.z0, a.z1, b.z0, b.z1)) <= SINK_REACH && apart(a.y0, a.y1, b.y0, b.y1) <= SINK_REACH
+}
+
+/** boxes that share space count as overlapping past this much on every axis (m): two that only touch do not */
+const SINK_OVERLAP = 0.005
+
+function overlaps(a: WorldBox, b: WorldBox): boolean {
+  const shared = (a0: number, a1: number, b0: number, b1: number): number => Math.min(a1, b1) - Math.max(a0, b0)
+  return shared(a.x0, a.x1, b.x0, b.x1) > SINK_OVERLAP && shared(a.y0, a.y1, b.y0, b.y1) > SINK_OVERLAP && shared(a.z0, a.z1, b.z0, b.z1) > SINK_OVERLAP
 }
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000 || 0
@@ -374,12 +397,18 @@ export function lineGraph(parts: readonly PartInstance[]): LineGraph {
         if (to) add({ from: n.part.id, to: to.id, kind: 'places', at: [r3(carry.place[0]), r3(carry.place[1]), r3(carry.place[2])] })
       }
     } else if (n.role === 'sink') {
+      // A sink standing inside a part's body (a reject bin on a machine's own tray) empties that part. Only a sink
+      // that stands inside none is given to the parts it stands near: the end of a lane it sits just past.
       const boxes = sinkBoxes(n.part)
+      const near: { part: PartInstance; inside: boolean }[] = []
       for (const c of conveying) {
         const other = footprintBox(c.part)
-        if (!other || !boxes.some((box) => reaches(box, other))) continue
-        add({ from: c.part.id, to: n.part.id, kind: 'sinks', at })
+        const body = bodyBox(c.part)
+        if (!other || !body || !boxes.some((box) => reaches(box, other) || overlaps(box, body))) continue
+        near.push({ part: c.part, inside: boxes.some((box) => overlaps(box, body)) })
       }
+      const within = near.some((x) => x.inside)
+      for (const x of near) if (x.inside || !within) add({ from: x.part.id, to: n.part.id, kind: 'sinks', at })
     }
   }
 

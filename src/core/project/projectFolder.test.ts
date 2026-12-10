@@ -206,6 +206,15 @@ describe('folderFilesToProject', () => {
     expect(withManifest({ packages: 'parts/p' })).toContain('packages must be a list of part folders (an array of paths)')
   })
 
+  it('says a listed file is in a folder a project does not read, and "not found" for one it would read', () => {
+    const withTests = (tests: string[]): string[] => {
+      const files = projectToFolderFiles(sampleProject()).map((f) => (f.path === PROJECT_MANIFEST ? { ...f, contents: JSON.stringify({ ...JSON.parse(f.contents as string), tests }) } : f))
+      return expectErrors(folderFilesToProject(files, { bakePart: testBaker }))
+    }
+    expect(withTests(['controls/a.test.json'])[0]).toContain('tests[0]: file "controls/a.test.json" is in a folder a project does not read (it reads plc, scenes, parts, tests, tutorials, assemblies)')
+    expect(withTests(['tests/gone.test.json'])[0]).toContain('tests[0]: file "tests/gone.test.json" not found in the folder')
+  })
+
   it('reports a manifest that names no scene', () => {
     const errs = expectErrors(folderFilesToProject([{ path: PROJECT_MANIFEST, contents: JSON.stringify({ version: PROJECT_VERSION, name: 'x' }) }]))
     expect(errs.some((e) => e.includes('names no scene'))).toBe(true)

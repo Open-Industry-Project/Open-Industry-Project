@@ -37,6 +37,24 @@ export function validateSizeParams(sizeParams: unknown, at: string, add: (field:
   })
 }
 
+/** Validate a mesh link's `spinNodes` (see MeshNodeSpin). */
+function validateSpinNodes(spinNodes: unknown, at: string, add: (field: string, message: string) => void): void {
+  if (spinNodes === undefined) return
+  if (!Array.isArray(spinNodes) || spinNodes.length === 0) {
+    add(at, 'spinNodes must be a non-empty array of { nodes, axis, radius, speed? }')
+    return
+  }
+  spinNodes.forEach((raw, i) => {
+    const t = raw as { nodes?: unknown; axis?: unknown; radius?: unknown; speed?: unknown } | null
+    const where = `${at}[${i}]`
+    if (typeof t !== 'object' || t === null) return add(where, 'spinNodes entry must be { nodes, axis, radius, speed? }')
+    if (!Array.isArray(t.nodes) || t.nodes.length === 0 || t.nodes.some((n) => typeof n !== 'string' || n === '')) add(`${where}.nodes`, 'spinNodes.nodes must be a non-empty array of GLB node names')
+    if (!isVec3(t.axis) || !(Math.hypot(t.axis[0], t.axis[1], t.axis[2]) > 0)) add(`${where}.axis`, 'spinNodes.axis must be 3 finite numbers, not all 0')
+    if (!isFiniteNum(t.radius) || t.radius <= 0) add(`${where}.radius`, 'spinNodes.radius must be > 0')
+    if (t.speed !== undefined && (typeof t.speed !== 'string' || t.speed === '')) add(`${where}.speed`, 'spinNodes.speed must be a non-empty param or reported value name')
+  })
+}
+
 /** Validate a mesh link's `tileUv` (see MeshUvTile): each entry must re-tile an axis the link actually stretches. */
 function validateTileUv(tileUv: unknown, sizeParams: unknown, at: string, add: (field: string, message: string) => void): void {
   if (tileUv === undefined) return
@@ -175,6 +193,7 @@ function validateRigShape(shape: unknown, at: string, add: (field: string, messa
     if (s.scale !== undefined && (!isFiniteNum(s.scale) || s.scale <= 0)) add(`${at}.scale`, 'mesh.scale must be > 0')
     validateSizeParams(s.sizeParams, `${at}.sizeParams`, add)
     validateTileUv(s.tileUv, s.sizeParams, `${at}.tileUv`, add)
+    validateSpinNodes((s as { spinNodes?: unknown }).spinNodes, `${at}.spinNodes`, add)
     if (s.fitHeight !== undefined && (!isFiniteNum(s.fitHeight) || s.fitHeight <= 0)) add(`${at}.fitHeight`, 'mesh.fitHeight must be > 0')
     if (s.fitHeight !== undefined && s.node !== undefined) add(`${at}.fitHeight`, 'mesh.fitHeight applies to a whole-scene ref only (drop `node`)')
     if (s.material !== undefined && (typeof s.material !== 'string' || !materialIds.has(s.material))) add(`${at}.material`, 'mesh.material must reference a package material id')
@@ -452,6 +471,7 @@ export function validateRig(g: { links?: unknown; joints?: unknown; posable?: un
     if (l.rotation !== undefined && !isVec3(l.rotation)) add(`${at}.rotation`, 'rotation must be 3 finite numbers')
     if ((l as { quat?: unknown }).quat !== undefined && !isVec4((l as { quat?: unknown }).quat)) add(`${at}.quat`, 'quat must be 4 finite numbers (x, y, z, w)')
     validateRigShape(l.shape, `${at}.shape`, add, assetIds, materialIds)
+    if ((l.shape as { spinNodes?: unknown } | undefined)?.spinNodes !== undefined && (l as { array?: unknown }).array !== undefined) add(`${at}.shape.spinNodes`, 'spinNodes is not for an arrayed link: its copies are clones of one model, and a node of it has no copy of its own to turn')
   })
   // parent references must resolve to a declared link
   links.forEach((raw, i) => {

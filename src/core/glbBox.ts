@@ -142,6 +142,59 @@ export function nodeRefExtras(json: GltfJson, shape: MeshShapeLike): string[] {
 }
 
 /**
+ * The names of the nodes a mesh link holds once carved, as the host builds it: under a `node` ref that node and
+ * those below it, in a whole-scene ref the kept tree, less what `hideNodes` and other links take out.
+ */
+export function meshLinkNodeNames(json: GltfJson, shape: MeshShapeLike): Set<string> {
+  const nodes: GltfJson[] = json.nodes ?? []
+  const out = new Set<string>()
+  const hide = new Set(shape.hideNodes ?? [])
+  const elsewhere = new Set(shape.drawnElsewhere ?? [])
+  const top = shape.node ?? shape.keepNode
+  const visit = (i: number, kept: boolean): void => {
+    const n = nodes[i]
+    const here = kept || n.name === top
+    if (n.name !== top && (hide.has(n.name) || (here && elsewhere.has(n.name)))) return
+    if (here && typeof n.name === 'string' && n.name !== '') out.add(n.name)
+    for (const c of n.children ?? []) visit(c, here)
+  }
+  if (shape.node !== undefined) {
+    const root = nodes.findIndex((x) => x.name === shape.node)
+    if (root >= 0) visit(root, true)
+  } else {
+    for (const r of json.scenes?.[json.scene ?? 0]?.nodes ?? []) visit(r, top === undefined)
+  }
+  return out
+}
+
+/**
+ * The nodes a whole-scene link draws that `node` links of the same asset also draw. A whole-scene link leaves out
+ * what other whole-scene links keep, never what a `node` link names, so such a node is drawn twice: once where the
+ * model has it and once on the link that names it. `named` is the nodes those links name.
+ */
+export function wholeSceneDoubles(json: GltfJson, shape: MeshShapeLike, named: readonly string[]): string[] {
+  if (shape.node !== undefined || named.length === 0) return []
+  const nodes: GltfJson[] = json.nodes ?? []
+  const hide = new Set(shape.hideNodes ?? [])
+  const elsewhere = new Set(shape.drawnElsewhere ?? [])
+  const want = new Set(named)
+  const out: string[] = []
+  const hasMesh = (i: number): boolean => nodes[i].mesh != null || (nodes[i].children ?? []).some(hasMesh)
+  const visit = (i: number, keptAbove: boolean): void => {
+    const n = nodes[i]
+    const kept = keptAbove || n.name === shape.keepNode
+    if (hide.has(n.name) || (kept && n.name !== shape.keepNode && elsewhere.has(n.name))) return
+    if (kept && want.has(n.name) && hasMesh(i)) {
+      if (!out.includes(n.name)) out.push(n.name)
+      return
+    }
+    for (const c of n.children ?? []) visit(c, kept)
+  }
+  for (const r of json.scenes?.[json.scene ?? 0]?.nodes ?? []) visit(r, shape.keepNode === undefined)
+  return out
+}
+
+/**
  * The box a mesh link's GLB occupies in the LINK's frame, mirroring how the host builds it:
  * - `node`: that node and the nodes under it, in its MESH-LOCAL frame (its transform reset), less the subtrees
  *   `hideNodes` drops and those other links name (`drawnElsewhere`);

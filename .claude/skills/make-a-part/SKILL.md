@@ -84,7 +84,8 @@ snap to a declared bed, never to a `conveys` deck. The guide's "A machine that c
 at mid-deck on the deck top, `conveyor.bed: "straight"`, locked `length` and `width`). `check-part` says when a rig
 conveys with no bed, when the decks are not where the bed is, and when a solid stands in the lane. Its `trial`
 lines say what a case and a pallet did when set on the deck with the part running alone. Read them: a load that
-rests above the deck top, stands still, or ends against a named link has a solid in its way.
+rests above the deck top, stands still, or ends against a named link has a solid in its way. The model's own
+rollers, drums and sprockets turn with the drive when the mesh link names them in `spinNodes` (same guide section).
 
 ## 4. Prove it in a scene
 

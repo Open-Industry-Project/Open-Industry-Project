@@ -113,10 +113,10 @@ const productCase = buildPackage(
 const feeder = buildPackage(
   { id: 'acme.feeder', name: 'Feeder', geometry: { kind: 'rig', links: [{ name: 'origin', shape: { kind: 'frame' }, offset: [0, 0, 0] }], joints: [], bounds: { length: 0.2, width: 0.2, top: 0.2 } } },
   `let made = false
-definePart({ params: { wrapped: { type: 'boolean', default: true }, courses: { type: 'number', default: 2, min: 0, max: 4 } }, step(ctx) {
+definePart({ params: { wrapped: { type: 'boolean', default: true }, courses: { type: 'number', default: 2, min: 0, max: 4 }, size: { type: 'string', default: '1219x1016' } }, step(ctx) {
   if (made) return
   made = true
-  ctx.spawn({ part: 'oip.unit-load', params: { wrapped: ctx.params.wrapped, courses: ctx.params.courses, loadId: 'L-7' }, marks: { lane: 3 } })
+  ctx.spawn({ part: 'oip.unit-load', params: { wrapped: ctx.params.wrapped, courses: ctx.params.courses, size: ctx.params.size, loadId: 'L-7' }, marks: { lane: 3 } })
 } })`,
 )
 
@@ -376,7 +376,7 @@ describe('a unit load taken apart by what removes or takes hold of a piece', () 
     w.dispose()
   })
 
-  const feed = (params: Record<string, number | boolean>): PartInstance => ({ id: 'feed', type: 'part', packageId: 'acme.feeder', position: [0, DECK_Y + 0.002, 0], rotationY: 0, params }) as PartInstance
+  const feed = (params: Record<string, number | boolean | string>): PartInstance => ({ id: 'feed', type: 'part', packageId: 'acme.feeder', position: [0, DECK_Y + 0.002, 0], rotationY: 0, params }) as PartInstance
 
   it('spawns a wrapped unit load as one body: a pallet and its courses, filmed, carrying its attributes and the marks given', () => {
     const w = world([feed({})], false)
@@ -395,6 +395,20 @@ describe('a unit load taken apart by what removes or takes hold of a piece', () 
     const g = w.frame()
     expect(g.positions[0]! - x0).toBeGreaterThan(0.4)
     expect(units(w)).toBe(1)
+    w.dispose()
+  })
+
+  it('stacks on the pallet size asked for, with the layer that fits it: four cases a course on 1200 x 800 mm', () => {
+    const w = world([feed({ size: '1200x800' })], false)
+    steps(w, 60, { deck: 0 })
+    const f = w.frame()
+    expect(f.count).toBe(9)
+    expect(units(w)).toBe(1)
+    // nothing stands wider than the 0.8 m pallet, and the load rests on the deck
+    const zs = Array.from({ length: f.count }, (_, i) => f.positions[i * 3 + 2]!)
+    const z0 = zs.reduce((a, b) => a + b, 0) / zs.length
+    expect(Math.max(...zs.map((z) => Math.abs(z - z0)))).toBeLessThan(0.21)
+    expect(Math.min(...Array.from({ length: f.count }, (_, i) => f.positions[i * 3 + 1]!))).toBeCloseTo(DECK_Y + PALLET_H / 2, 2)
     w.dispose()
   })
 

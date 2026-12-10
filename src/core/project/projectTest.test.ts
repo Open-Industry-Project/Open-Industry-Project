@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeFault, faultActive, FaultInjector, formatTrace, operandProbeKey, probePartErrors, TestEvaluator, probeKey, TraceRecorder, validateTestSpec } from './projectTest'
+import { describeFault, describeProbe, faultActive, FaultInjector, formatTrace, operandProbeKey, probePartErrors, TestEvaluator, probeKey, TraceRecorder, validateTestSpec } from './projectTest'
 import type { ResolvedFault, SampleValue, TestCheck, TestValue } from './projectTest'
 
 /** Run a check against a scripted timeline of {time → tags} samples, return its single result. */
@@ -563,6 +563,13 @@ describe('TraceRecorder', () => {
     expect(enc).toContain('... 15 more ...')
     expect(enc!.startsWith('Enc  0 -> 0.100s 1 -> 0.200s 2 -> ... 15 more ... -> 1.800s 18 -> 1.900s 19')).toBe(true)
   })
+  it('formats one stretch of the run: the value going into it, then each change in it', () => {
+    const rec = new TraceRecorder('all')
+    for (let i = 0; i < 20; i++) rec.sample(i / 10, { Enc: i, Go: i >= 5 })
+    const [enc, go] = formatTrace(rec.result(), 4, [1, 1.25])
+    expect(enc).toBe('Enc  9 -> 1.000s 10 -> 1.100s 11 -> 1.200s 12')
+    expect(go).toBe('Go   TRUE')
+  })
   it('formats a 64-bit integer past 2^53 (held as its digits) and a STRING as they are', () => {
     const rec = new TraceRecorder('all')
     rec.sample(0, { W: 0, S: '' })
@@ -826,13 +833,16 @@ describe('probePartErrors: a count or passed probe names a placed part', () => {
 
 describe('validateTestSpec: the marked filter', () => {
   const spec = (marked: unknown) => validateTestSpec({ duration: 1, checks: [{ at: 1, min: 0, probe: { count: { marked } } }] })
-  it('takes a mark key, or one key and its value', () => {
+  it('takes a mark key, or keys and the value of each', () => {
     expect(spec('sealed').ok).toBe(true)
     expect(spec({ code: 2 }).ok).toBe(true)
     expect(spec({ sku: 'A-100' }).ok).toBe(true)
+    const both = spec({ metal: false, code: 'A' })
+    expect(both.ok).toBe(true)
+    if (both.ok) expect(describeProbe(both.spec.checks[0]!.probe!)).toContain('marked metal=false code=A')
   })
   it('refuses anything else, naming the two forms', () => {
-    for (const bad of ['', { a: 1, b: 2 }, {}, { code: [1] }, 3]) {
+    for (const bad of ['', { a: 1, b: [2] }, {}, { code: [1] }, 3]) {
       const r = spec(bad)
       expect(r.ok).toBe(false)
       if (!r.ok) expect(r.errors.join(' ')).toContain('marked must be a mark key')

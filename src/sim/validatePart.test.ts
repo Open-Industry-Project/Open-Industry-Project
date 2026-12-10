@@ -334,6 +334,14 @@ describe('validatePart', () => {
     expect(r.diagnostics[0]!.message).toMatch(/names material "band"/)
     expect(validatePart(fn, drawing("{ desc: g.box([1, 1, 1], [0, 0, 0]), material: 'paint' }")).ok).toBe(true)
   })
+  it("names a robot tool's undeclared materials apart, with the declarations to add", () => {
+    const r = validatePart(fn, drawing("{ desc: g.box([1, 1, 1], [0, 0, 0]), material: 'eoatPaint' }, { desc: g.box([1, 1, 1], [0, 0, 0]), material: 'eoatCup' }"))
+    expect(r.ok).toBe(false)
+    const about = r.diagnostics.filter((d) => /eoat/.test(d.message))
+    expect(about).toHaveLength(1)
+    expect(about[0]!.message).toContain(`the robot's tool`)
+    expect(about[0]!.message).toContain('{"id":"eoatCup","color":[')
+  })
 
   it('reports a spinning instanced bank whose axis is not local Z (the only axis a bank turns about)', () => {
     const bank = (axis: string): string => drawing(`{ desc: g.box([1, 1, 1], [0, 0, 0]), finish: 'roller', instances: [{ position: [0, 0, 0] }], spin: { axis: ${axis}, radius: 0.02, speed: 'rpm' } }`)

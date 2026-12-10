@@ -26,13 +26,13 @@ import { openProjectTests } from './lib/projectTestRun.mjs'
 const started = performance.now()
 const args = process.argv.slice(2)
 const USAGE =
-  'usage: npm run test-project -- <project-folder> [--only <file-or-name>] [--trace <tag,tag,...|all>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json]'
+  'usage: npm run test-project -- <project-folder> [--only <file-or-name>] [--trace <tag,tag,...|all>] [--between <from>,<to>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json]'
 // the exit codes (docs/project-tests.md "The runner")
 const EXIT_FAILED = 1
 const EXIT_USAGE = 2
 const EXIT_UNRUNNABLE = 3
 // flags that take a value, and the one that does not
-const valued = new Set(['--only', '--trace', '--context', '--cargo', '--jobs'])
+const valued = new Set(['--only', '--trace', '--between', '--context', '--cargo', '--jobs'])
 const flag = (name) => {
   const i = args.indexOf(name)
   return i >= 0 ? (args[i + 1] ?? null) : null
@@ -41,6 +41,10 @@ const only = flag('--only')
 // --trace: tags to follow through the WHOLE run (every change, with the time), or `all` of them
 const traceArg = flag('--trace')
 const traceTags = traceArg === null ? null : traceArg === 'all' ? 'all' : traceArg.split(',').map((t) => t.trim()).filter(Boolean)
+// --between: the stretch of the run (sim seconds, from and to) the printed trace covers. A long run changes a step
+// tag hundreds of times, and the whole-run line cuts its middle out
+const betweenArg = flag('--between')
+const between = betweenArg === null ? null : betweenArg.split(',').map((t) => Number(t.trim()))
 // --context: how many seconds before a failure to show every tag that changed in (0: none). A failed test is run a
 // second time to record them: the run is deterministic, so it is the same run
 const context = flag('--context') === null ? 3 : Number(flag('--context'))
@@ -69,6 +73,7 @@ if (
   context < 0 ||
   (jobs !== null && (!Number.isInteger(jobs) || jobs < 1)) ||
   (traceArg !== null && traceTags !== 'all' && traceTags.length === 0) ||
+  (between !== null && (traceArg === null || between.length !== 2 || between.some((t) => !Number.isFinite(t) || t < 0) || between[1] < between[0])) ||
   (cargoTimes !== null && (cargoTimes.length === 0 || cargoTimes.some((t) => !Number.isFinite(t) || t < 0)))
 ) {
   console.error(USAGE)
@@ -180,8 +185,9 @@ try {
     console.log(`    ${formatTiming(r.duration, r.timing)}`)
     if (r.trace) {
       const traced = r.trace
-      console.log(`    trace (${traced.length} tag${traced.length === 1 ? '' : 's'}, the whole run): value at the start -> each change`)
-      for (const line of indent(formatTrace(traced, 40))) console.log(line)
+      const span = between ? `${between[0]}s to ${between[1]}s` : 'the whole run'
+      console.log(`    trace (${traced.length} tag${traced.length === 1 ? '' : 's'}, ${span}): value at the start -> each change`)
+      for (const line of indent(formatTrace(traced, 40, between ?? undefined))) console.log(line)
       // a tag asked for by name that the run never published is a typo or a tag this scene does not have
       if (traceTags !== 'all') {
         const missing = traceTags.filter((t) => !traced.some((x) => x.tag === t))

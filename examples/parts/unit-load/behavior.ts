@@ -7,7 +7,7 @@
 // Or file nothing under it and it stacks the standard load itself, COURSES of it (three by default, so a load dropped
 // from the catalog is a full load, not an invisible empty container): a 48 x 40 in pallet under
 // courses of 0.6 x 0.4 x 0.4 cases, two laid straight beside three turned, each course turned a half-turn on the one
-// below. They are real cargo all the same (a truck lifts them, a sensor sees each case), just not a scene part per
+// below. Pallet size picks another footprint, and the layer that fits it (core/frame.ts unitLayerFor). They are real cargo all the same (a truck lifts them, a sensor sees each case), just not a scene part per
 // case, which is what makes a rack full of stock or a dock lane of loads cheap to author and to save. The origin is
 // the pallet's underside, so it seats on a floor, a deck or a rack beam. Cargo filed under it always wins.
 //
@@ -30,6 +30,18 @@ definePart({
     wrapped: { type: 'boolean', default: false, attribute: true, label: 'Stretch wrapped', desc: 'The load is stretch-wrapped: at Run it is one rigid body with film round it, and it carries the mark wrapped for anything downstream that checks. Off, its pieces start loose.' },
     loadId: { type: 'string', default: '', attribute: true, label: 'Load ID', desc: 'The label on the load (an SSCC, a licence plate). Carried as the mark loadId, so a scanner or a program can tell loads apart.' },
     courses: { type: 'number', default: 3, min: 0, max: 4, step: 1, label: 'Courses', group: 'Stack', desc: 'With no cargo filed under the load, it stacks this many courses of cases on a pallet itself (0.4 m each; three is a full load). 0 = the load is the pallet and cases filed under it.' },
+    size: {
+      type: 'enum', default: '1219x1016', label: 'Pallet size', group: 'Stack',
+      desc: 'Footprint of the pallet it stacks on, from the six of ISO 6780. The layer follows it: five cases on the two 1.2 x 1.0 m sizes, four laid straight on 1200 x 800 mm, four in a pinwheel on the square sizes.',
+      options: [
+        { value: '1219x1016', label: '48 x 40 in (1219 x 1016 mm)' },
+        { value: '1200x800', label: '1200 x 800 mm' },
+        { value: '1200x1000', label: '1200 x 1000 mm' },
+        { value: '1165x1165', label: '1165 x 1165 mm' },
+        { value: '1100x1100', label: '1100 x 1100 mm' },
+        { value: '1067x1067', label: '1067 x 1067 mm' },
+      ],
+    },
     caseColor: { type: 'color', default: '#ffffff', label: 'Case color', group: 'Stack', desc: 'Tint of the cases it stacks itself. White leaves the cardboard untinted.' },
     filmColor: { type: 'color', default: '#dcecf2', label: 'Film color', group: 'Film', desc: 'Colour of the stretch film: clear film has a faint blue, and loads are also wrapped in white or black film to hide what is inside.' },
     filmOpacity: { type: 'number', unit: '%', default: 0.42, min: 0.1, max: 1, step: 0.01, label: 'Film opacity', group: 'Film', desc: 'How see-through the film is. Clear film shows the cases through it; white or black film is nearly opaque.' },

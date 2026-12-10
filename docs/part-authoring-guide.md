@@ -1412,6 +1412,30 @@ lists a part's ports, and `npm run snap-part -- <conveyor> --onto <part> --port 
 `oip.chain-transfer` is the example. `check-part` warns when no conveying deck reaches a port, since a conveyor
 seated there would stand where cargo does not arrive.
 
+The decks move the cargo, and the model's own belt, drums and rollers stand still unless the part moves them too:
+
+- a belt that is one still strip of the model: draw the fabric over it in `geometry()` as a `finish: 'belt'` submesh,
+  a millimetre proud of the model's ([Things that move at a drive speed](#things-that-move-at-a-drive-speed): it runs at the conveyor's speed with no
+  code);
+- rollers, drums and sprockets that are nodes of the model: name them in the mesh link's `spinNodes`, and each
+  turns as modelled about its own axle, with no link or joint of its own:
+
+  ```jsonc
+  { "name": "body", "shape": { "kind": "mesh", "asset": "model",
+      "spinNodes": [{ "nodes": ["Roller_01", "Roller_02", "DriveDrum"], "axis": [0, 0, -1], "radius": 0.025 }] } }
+  ```
+
+  `axis` is in each node's own frame, through its origin, and the node turns at `speed / radius` rad/s,
+  right-handed for a positive speed: a roller whose axle lies along its local Z and carries cargo toward +X turns
+  about `[0, 0, -1]`. Nodes of another radius or axis take an entry of their own. The speed is the conveyor's
+  speed param, or the value `speed` names, read as [a drawn submesh's spin](#things-that-move-at-a-drive-speed)
+  reads it: what the behavior reports with `ctx.report` while the sim runs, else the param. So a machine the
+  program stops reports its running speed (`ctx.report('speed', running ? p.speed : 0)`) and its rollers stop
+  with it, and Stop puts every node back as modelled. It is drawn only: the `conveys` decks move the cargo.
+  `check-part` warns of a name the link does not draw.
+- a shaft the program positions, or whose angle the script needs (an arm, an indexing wheel): a link of its own
+  (`keepNode`) on a revolute joint with a `servo`.
+
 `check-part` also warns about a fixed solid that stands up through a deck inside its lane. A machine body boxed a
 few millimetres taller than its belt stops every load, and the run only shows a jam. Lower the box to the deck's
 top or move it out of the lane. A wall that comes in from the deck's edge and stands more than 3 cm above it is read
@@ -1721,7 +1745,8 @@ inside its footprint.
   children are the load (nothing inferred), it selects as one, and it starts a run joined and dressed as its
   params say ([unit-load](../examples/parts/unit-load/)). With nothing filed under it, a unit load with a
   `courses` param above 0 stacks the standard load itself (a 48 x 40 in pallet under courses of the
-  0.6 x 0.4 x 0.4 case layer) as real cargo. That is also what `ctx.spawn` makes of one, so a spawner set to a unit
+  0.6 x 0.4 x 0.4 case layer) as real cargo. A `size` param holding one of the pallet part's sizes puts it on that
+  pallet, with the layer that fits the footprint. That is also what `ctx.spawn` makes of one, so a spawner set to a unit
   load feeds a line loaded pallets, wrapped or not as its settings say.
 
 ### `react`: a part that only answers its inputs
@@ -1993,11 +2018,18 @@ definePart({
   the command tag, pulses Execute and waits for Done; an Enable input holds the arm while the cell is unsafe. A robot
   with no jobs takes a waypoint row as the command and holds its grip from the gripper tag. A step is the row
   `[job, op, a, b, c]`; a Move is `[job, 1, waypoint, corner, speed]`, and a Move with no speed, or 0, runs at the
-  whole joint speed.
+  whole joint speed. The row's `job` counts from 0 and the command tag from 1: command 1 runs the rows that start
+  with 0, and 0 on the command tag is no job. A command whose job has no rows runs nothing, and Busy drops at once
+  (`check-wiring` warns of a job left empty before one with steps).
+- **Done reads true whenever the robot is idle**, before its first job as well as after each one. A program that
+  pulses Execute and then waits for Done sees the old Done on the same scan, so wait for Busy to rise first (or for
+  Done to fall), then for Done.
 - **Status tags**, each optional, tell the program where the robot is without a timer: `readyTag` (enabled, idle and
   not in fault: it would take an Execute now), `busyTag` (from the Execute it takes until the job is over), `homeTag`
   (standing still at its first waypoint) and `faultTag`. For anything else a job reaches, such as "clear of the
-  conveyor", put a Set output step after the move that gets there and read that output in the program.
+  conveyor" or "the tool is closed", put a Set output step after the step that gets there and read that output in
+  the program (`out1Tag`..`out4Tag`). A robot with jobs has no tag for its tool: `gripperTag` is the input a robot
+  without jobs takes its grip from.
 - **A step can fail**, and the job stops at it: a Move whose waypoint is gone, a Wait for with a limit
   (`[job, 4, input, state, seconds]`) that waited longer, and a Grip told to check its hold (`[job, 2, 1, 1]`) that
   has nothing in it 0.3 s after closing. With `faultTag` or `resetTag` declared and named, the failure latches: Fault
@@ -2029,7 +2061,10 @@ definePart({
   width; holding nothing, they close fully. The tool
   frame has +Y toward the wrist with the tool hanging along -Y; the robot puts its gripper link (the grip zone) at the
   tools' grip point, and two finger links at the frame's origin on a `cosmetic` sliding joint (the `gripJoint`) and
-  its `mimic`, which the clamp's paddles ride. The six-axis robot carries all of it.
+  its `mimic`, which the clamp's paddles ride. The tools draw in six materials of their own, which the manifest's
+  `materials` must declare by these ids: `eoatPaint`, `eoatRail`, `eoatSteel`, `eoatCup`, `eoatPlastic`, `eoatLens`
+  (copy them from the six-axis robot's `part.js`; `check-part` refuses a part that leaves one out). The six-axis
+  robot carries all of it.
 - **A hand of its own**: `hand: { gripper, gripJoint }` is a second gripper and finger, the arm's own, used in place
   of `gripper` and `gripJoint` while the `tool` param is `'hand'` (which it must offer). The hand's links take
   `showParam: 'tool=hand'`, so picking a tool takes the hand off, and the grip point the pose gizmo's IK and the

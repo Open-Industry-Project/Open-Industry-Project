@@ -24,7 +24,10 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   of its own, since the host's robot controller could run that arm from waypoints and jobs (part authoring guide,
   "Robots: let the host run the controller"). That is a note, not a warning: a scripted handler is sometimes right. The footprint, the measure, the warnings and
   the notes are `core/parts/partAdvice.ts`, which the app's `check_part`, `create_part` and `edit_part_definition`
-  agent tools answer too; a new check goes there.
+  agent tools answer too; a new check goes there. A name the part's author gets wrong is reported, since the host
+  takes each without an error: a param the script reads that the part does not declare (also through
+  `const p = ctx.params` or a destructuring), a joint, lamp or gripper the script writes that the rig lacks, and a
+  model node or material a mesh link names (`node`, `keepNode`, `hideNodes`, `materials`) that the file does not have.
   A rig with a fixed conveying deck is also tried alone: a case and a pallet are set on the deck, the part runs for
   five seconds, and `trial` lines say where each rested, how it moved and what it ended against (notes of kind
   `trial` in `--json`; `--no-trial` skips it). They are facts, never problems, and only the CLI runs them.

@@ -3,8 +3,9 @@
 // thing. The check-part CLI and the agent's check_part, create_part and edit_part_definition all read this, so a new
 // check is written once. Advice never refuses a part.
 
-import { drawnElsewhere, emptyBox, growBox, isEmpty, meshLinkBox, nodeRefExtras, parseGlb, type Box3Like } from '../glbBox'
+import { drawnElsewhere, emptyBox, growBox, isEmpty, meshLinkBox, meshLinkNodeNames, nodeRefExtras, parseGlb, wholeSceneDoubles, type Box3Like } from '../glbBox'
 import { scriptedArmJoints } from '../flow/robotCarries'
+import { editDistance } from '../editDistance'
 import { evalPartGeometry } from '../geometry/geometryEval'
 import { laneObstructions, portsOffDeck, restDecks, straightBedMisfit } from '../rig/rigDecks'
 import { rigIdleJoints, robotDeclOfScript } from '../robot/robotIk'
@@ -140,6 +141,25 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
             place(box, { pos: [pose.pos[0] + d[0], pose.pos[1] + d[1], pose.pos[2] + d[2]], quat: pose.quat }, into)
           }
         }
+        // A node or a material a mesh link names that its model file does not have. None is an error to the host:
+        // the link draws nothing, hides nothing, or keeps its own material.
+        for (const l of rig.links) {
+          if (l.shape.kind !== 'mesh') continue
+          const json = glbOf(l.shape.asset)
+          if (!json) continue
+          const names = (list: unknown): string[] => (Array.isArray(list) ? list.flatMap((x: { name?: unknown }) => (typeof x?.name === 'string' && x.name !== '' ? [x.name] : [])) : [])
+          const nodes = names(json.nodes)
+          const missing = (field: string, name: string, known: readonly string[], what: string, effect: string): void => {
+            if (known.includes(name)) return
+            const near = known.find((k) => k.toLowerCase() === name.toLowerCase()) ?? known.find((k) => editDistance(k.toLowerCase(), name.toLowerCase()) <= 2)
+            warn(`link "${l.name}": ${field} names "${name}", which is not a ${what} of the model${near ? ` (did you mean "${near}"?)` : ''}: ${effect}`)
+          }
+          if (l.shape.node !== undefined) missing('node', l.shape.node, nodes, 'node', 'the link draws nothing')
+          if (l.shape.keepNode !== undefined) missing('keepNode', l.shape.keepNode, nodes, 'node', 'the link draws the whole model')
+          for (const n of l.shape.hideNodes ?? []) missing('hideNodes', n, nodes, 'node', 'it hides nothing')
+          const mats = names(json.materials)
+          for (const m of Object.keys(l.shape.materials ?? {})) missing('materials', m, mats, 'material', 'nothing is remapped')
+        }
         const model = emptyBox()
         const colliders = emptyBox()
         const childNodes: string[] = [] // per `node` link: the nodes under its own that it draws too
@@ -164,6 +184,19 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
             const carved = { ...l.shape, drawnElsewhere: drawnElsewhere(rig.links, l) }
             const b = json ? meshLinkBox(json, carved) : null
             const extras = json ? nodeRefExtras(json, carved) : []
+            // a spinNodes name the link does not draw turns nothing, with no error at run time
+            if (json && l.shape.spinNodes) {
+              const drawn = meshLinkNodeNames(json, carved)
+              const lost = [...new Set(l.shape.spinNodes.flatMap((sp) => sp.nodes))].filter((n) => !drawn.has(n))
+              if (lost.length > 0) warn(`link "${l.name}": spinNodes names ${lost.slice(0, 6).map((n) => `"${n}"`).join(', ')}${lost.length > 6 ? ` and ${lost.length - 6} more` : ''}, which this link does not draw (not a node of the model, or taken out by \`hideNodes\`, \`keepNode\` or another link), so nothing turns`)
+            }
+            // a whole-scene link still draws a node that a `node` link of the same model names
+            if (json && l.shape.node === undefined) {
+              const asset = l.shape.asset
+              const named = rig.links.flatMap((o) => (o !== l && o.shape.kind === 'mesh' && o.shape.asset === asset && o.shape.node !== undefined ? [o.shape.node] : []))
+              const twice = wholeSceneDoubles(json, carved, named)
+              if (twice.length > 0) warn(`link "${l.name}" draws the whole model, and with it ${twice.slice(0, 6).map((n) => `"${n}"`).join(', ')}${twice.length > 6 ? ` and ${twice.length - 6} more` : ''}, which a \`node\` link also draws: the piece shows twice, once where the model has it and once on its link. Add ${twice.length === 1 ? 'it' : 'them'} to this link's \`hideNodes\``)
+            }
             if (extras.length > 0) childNodes.push(`${l.name} (node ${l.shape.node}) also draws ${extras.slice(0, 6).join(', ')}${extras.length > 6 ? ` and ${extras.length - 6} more` : ''}`)
             // node scaling stretches the mesh about the link origin, per axis (a leg grown to the stand height)
             const f = l.shape.sizeParams ? resolvedMeshScale(l.shape.sizeParams, defaults) : [1, 1, 1]

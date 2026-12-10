@@ -160,7 +160,8 @@ takes the place of `tag`, and the temporal modes and predicates above apply to i
 
 `count` and `passed` also take `"marked"`: only the cargo carrying a mark, as a machine left it (`ctx.mark`,
 `markHit`) or as a product attribute. A key alone counts the cargo whose mark is truthy (`"marked": "sealed"`), and
-one key and a value counts the cargo with that value (`"marked": { "code": 2 }`). A `passed` probe judges it as the
+a key and a value counts the cargo with that value (`"marked": { "code": 2 }`). Several keys count the cargo that has
+every one (`"marked": { "metal": false, "code": "A" }`). A `passed` probe judges it as the
 cargo enters the zone, so a gate at the end of a line counts what reached it labelled.
 
 Every probe's `part` is a placed part's id in the scene (`box1`), never a part type (`oip.box`, which is what a
@@ -347,7 +348,7 @@ reset with a box standing at the eye), or delete the fault from the test, and it
 ## The runner
 
 ```
-npm run test-project -- <project-folder> [--only <file-or-name>] [--trace <tag,tag,...|all>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json]
+npm run test-project -- <project-folder> [--only <file-or-name>] [--trace <tag,tag,...|all>] [--between <from>,<to>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json]
 ```
 
 | exit | meaning |
@@ -378,7 +379,8 @@ with a `TraceRecorder` (core/project/projectTest.ts) recording every tag that ch
 3; 0 turns it off) before each check's `failedAt`, and those are listed under the check: each tag's value coming
 in, then each change with its time. Changes, not samples, because an encoder changes every step and a button once;
 a tag that changes too often to read is cut to its first and last changes. `--trace` follows chosen tags (or
-`all`) through the whole run instead, and names any it never saw published. `--json` prints the verdicts, the
+`all`) through the whole run instead, and names any it never saw published. With `--between 220,230` the printed
+trace covers those sim seconds only: each tag's value going in, then every change in them. `--json` prints the verdicts, the
 lead-up of each failed check and the trace as one object, for an agent to read rather than scrape. This is how an
 agent that cannot look at a running scene sees what the program did.
 

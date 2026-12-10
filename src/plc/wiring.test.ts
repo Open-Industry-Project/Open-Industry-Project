@@ -467,6 +467,14 @@ describe('a robot whose job can fail a step', () => {
     expect(unwatched({ jobs: LIMITED_WAIT })).toHaveLength(1)
   })
 
+  it('warns of a job with no steps before one that has them: rows that count jobs from 1', () => {
+    registerPackage(ROBOT)
+    const empty = (jobs: number[][]) => checkWiring(scene(part('rb', 't.robot', { jobs }))).problems.filter((p) => p.kind === 'empty-job')
+    expect(empty([[1, 1, 0, 0, 50], [1, 3, 0.5]])).toEqual([expect.objectContaining({ severity: 'warning', parts: ['rb'], message: expect.stringContaining('job 1 has no steps') })])
+    expect(empty([[0, 1, 0, 0, 50], [1, 3, 0.5]])).toEqual([])
+    expect(empty([])).toEqual([])
+  })
+
   it('is quiet with a Fault tag or a Reset tag named, and for jobs with no step that can fail', () => {
     registerPackage(ROBOT)
     expect(unwatched({ jobs: CHECKED_GRIP, faultTag: 'Fault' })).toEqual([])

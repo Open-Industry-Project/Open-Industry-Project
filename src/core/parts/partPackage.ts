@@ -300,14 +300,39 @@ export interface RigMeshShape {
    *  can recolour each one individually */
   materials?: Record<string, string>
   /** never draw these nodes and their subtrees (on a whole-scene ref, applied after `fitHeight`). A node another
-   *  link keeps or names needs no entry here: it is left out on its own. With `keepNode` or `node`, it takes nodes
-   *  out of that node's subtree (a collider mesh under a moving node). */
+   *  whole-scene link keeps (`keepNode`) needs no entry here, and neither does a node under a `node` link that
+   *  another `node` link names: each is left out on its own. The two kinds do not carve each other, so a
+   *  whole-scene link beside `node` links of the same model lists the nodes they name here, or it draws them a
+   *  second time (`check-part` warns). With `keepNode` or `node`, it takes nodes out of that node's subtree (a
+   *  collider mesh under a moving node). */
   hideNodes?: string[]
   /** whole-scene refs: keep only this one node's subtree, re-based into the fitted frame (works even when the
    *  node is nested under a housing node). Every other whole-scene link of the same asset then leaves the node out,
    *  and this link leaves out any node inside it that a further link keeps. A moving piece made of several sibling
    *  nodes can't be named here - use `hideNodes` listing everything else instead. */
   keepNode?: string
+  /** nodes of the model that turn with a drive, each about an axis through its own origin: a machine's rollers,
+   *  drums and sprockets, turned as modelled with no link, joint or servo each. Render-only: cargo is moved by the
+   *  `conveys` decks. Not on an arrayed link. See {@link MeshNodeSpin}. */
+  spinNodes?: MeshNodeSpin[]
+}
+
+/**
+ * One `spinNodes` entry on a mesh link: the model nodes that turn alike. Each named node, with what is under it,
+ * turns about `axis` (in the node's own frame, through its origin) at `speed / radius` rad/s, right-handed for a
+ * positive speed, while the sim runs. A roller whose axle lies along its local Z and carries cargo toward the
+ * part's +X turns about `[0, 0, -1]`.
+ */
+export interface MeshNodeSpin {
+  /** GLB node names among those the link draws */
+  nodes: string[]
+  /** the axle, in each node's own frame */
+  axis: Vec3Tuple
+  /** the radius at which the surface moves at `speed` (m): the roller's own radius for no slip */
+  radius: number
+  /** the value that drives it, in m/s: one the behavior reports (`ctx.report`), else the param of that name. Left
+   *  out, it is the conveyor's declared speed param; a part that is no conveyor must name it. */
+  speed?: string
 }
 
 /** One `tileUv` entry on a mesh link: which stretch axis re-tiles which UV channel, on which GLB materials. */

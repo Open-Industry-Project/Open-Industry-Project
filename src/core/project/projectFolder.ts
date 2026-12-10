@@ -466,8 +466,11 @@ export function folderFilesToProject(
       errors.push(`${at} must be a file path`)
       return undefined
     }
-    const text = byPath.get(normalizePath(ref))
-    if (text === undefined) errors.push(`${at}: file "${ref}" not found in the folder`)
+    const path = normalizePath(ref)
+    const text = byPath.get(path)
+    // a file in a folder of the person's own is never read, so "not found" would send them looking for a typo
+    const unread = path.includes('/') && !SUBDIR_PREFIXES.some((d) => path.startsWith(d))
+    if (text === undefined) errors.push(unread ? `${at}: file "${ref}" is in a folder a project does not read (it reads ${PROJECT_SUBDIRS.join(', ')}): move it into one of those` : `${at}: file "${ref}" not found in the folder`)
     else if (typeof text !== 'string') {
       errors.push(`${at}: file "${ref}" is not a text file`)
       return undefined

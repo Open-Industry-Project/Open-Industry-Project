@@ -187,6 +187,15 @@ export function robotJobCanFail(rows: readonly (readonly number[])[]): boolean {
   return rows.some((r) => (r[1] === ROBOT_OP.grip && r[2] === 1 && r[3] === 1) || (r[1] === ROBOT_OP.waitFor && (r[4] ?? 0) > 0))
 }
 
+/** The jobs with no step that stand before one with steps, from 0. A row's first number is its job counted from 0,
+ *  so a table written with jobs counted from 1 leaves job 0 empty, and Execute with command 1 runs nothing. */
+export function robotEmptyJobs(rows: readonly (readonly number[])[]): number[] {
+  const used = new Set(rows.map((r) => r[0]).filter((j): j is number => Number.isInteger(j) && j! >= 0))
+  const out: number[] = []
+  for (let j = 0, top = Math.max(-1, ...used); j < top; j++) if (!used.has(j)) out.push(j)
+  return out
+}
+
 /** How many jobs there are: every one a step belongs to, and every one that has a name. */
 export function robotJobCount(rows: readonly (readonly number[])[], names: unknown): number {
   return rows.reduce((n, r) => Math.max(n, r[0]! + 1), splitNames(names).length)

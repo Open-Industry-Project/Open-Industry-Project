@@ -227,7 +227,7 @@ function fileNodeName(o: Object3D): string {
  * The first object under `root`, itself included, that the model file names `name`. Failing that, the one the loader
  * names so: a part written against the cleaned name keeps its look.
  */
-function nodeNamed(root: Object3D, name: string): Object3D | undefined {
+export function nodeNamed(root: Object3D, name: string): Object3D | undefined {
   let found: Object3D | undefined
   root.traverse((o) => {
     if (!found && fileNodeName(o) === name) found = o

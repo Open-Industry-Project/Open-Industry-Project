@@ -4,7 +4,7 @@ import { hexToRgb, quatFromYXZ, quatToYXZ } from './math'
 import { getPackage, registryRevision } from './parts/partRegistry'
 import type { PartInstance } from './types'
 import { BOX_FRICTION, PALLET_FRICTION, PALLET_SIZE, TOTE_FRICTION, TOTE_MASS } from './types'
-import { PALLET_STANDARDS, palletStandardSize } from './pallet'
+import { DEFAULT_PALLET_STANDARD, PALLET_STANDARDS, palletStandardSize } from './pallet'
 import { TOTE_FOOT_H, TOTE_STANDARDS, toteStandardSize } from './tote'
 import { rotateXZ } from './transforms'
 import type { CargoMarkValue, PartPackage, RigGeometry } from './parts/partPackage'
@@ -219,10 +219,33 @@ export const UNIT_LAYER: readonly { dx: number; dz: number; turned: boolean }[] 
 export const UNIT_CASE: readonly [number, number, number] = [0.6, 0.4, 0.4]
 /** 1.2 m of case on a 1.22 m pallet: the load stands 13 mm off the pallet centre in x */
 const UNIT_LOAD_DX = 0.013
+/** the layer on a 1200 x 800 mm pallet: four cases laid straight, two by two, 1.2 x 0.8 of case */
+const UNIT_LAYER_NARROW: typeof UNIT_LAYER = [
+  { dx: -0.3, dz: 0.2, turned: false }, { dx: 0.3, dz: 0.2, turned: false },
+  { dx: -0.3, dz: -0.2, turned: false }, { dx: 0.3, dz: -0.2, turned: false },
+]
+/** the layer on a square pallet: four cases in a pinwheel round a 0.2 m gap, 1.0 x 1.0 of case, which every square
+ *  size carries */
+const UNIT_LAYER_SQUARE: typeof UNIT_LAYER = [
+  { dx: -0.2, dz: 0.3, turned: false }, { dx: 0.3, dz: 0.2, turned: true },
+  { dx: 0.2, dz: -0.3, turned: false }, { dx: -0.3, dz: -0.2, turned: true },
+]
 
 /**
- * The pieces of a unit load that stacks its own load: a pallet and `courses` courses of the standard layer, each course
- * turned a half-turn on the one below. Empty unless the part is a unit load (package `unit`) with a `courses` param
+ * The layer a unit load stacks on a pallet of this footprint (a pallet part's `size` value), and how far the load
+ * stands off the pallet centre in x. The default pallet and an unknown size take the standard layer where it has
+ * always stood, and 1200 x 1000 mm takes it centred.
+ */
+export function unitLayerFor(size: unknown): { layer: typeof UNIT_LAYER; dx: number } {
+  const [length, , width] = palletStandardSize(size)
+  if (size === undefined || size === DEFAULT_PALLET_STANDARD || !PALLET_STANDARDS.some((s) => s.value === size)) return { layer: UNIT_LAYER, dx: UNIT_LOAD_DX }
+  if (Math.abs(length - width) < 1e-6) return { layer: UNIT_LAYER_SQUARE, dx: 0 }
+  return { layer: width < 0.9 ? UNIT_LAYER_NARROW : UNIT_LAYER, dx: 0 }
+}
+
+/**
+ * The pieces of a unit load that stacks its own load: a pallet of its `size` and `courses` courses of the layer that
+ * footprint takes (unitLayerFor), each course turned a half-turn on the one below. Empty unless the part is a unit load (package `unit`) with a `courses` param
  * above 0 and NO cargo filed under it, because filed cargo is the load whenever there is any (unitMembers).
  *
  * The pieces are the load's own, authored by its params: nothing is inferred and nothing is saved per piece. Each is a
@@ -256,12 +279,17 @@ export function unitPieces(parts: readonly PartInstance[], unit: PartInstance, k
       params,
     } as PartInstance)
   }
-  add(pieces.pallet, [0, PALLET_SIZE[1] / 2, 0], 0, {})
+  // the pallet's footprint is the load's `size`, one of the pallet part's own sizes; a load with no such param
+  // stacks on the default pallet
+  const size = unit.params.size ?? pkg.params.size?.default
+  const sized = typeof size === 'string' && PALLET_STANDARDS.some((s) => s.value === size) && size !== DEFAULT_PALLET_STANDARD
+  const { layer, dx: loadDx } = unitLayerFor(sized ? size : undefined)
+  add(pieces.pallet, [0, PALLET_SIZE[1] / 2, 0], 0, sized ? { size } : {})
   for (let c = 0; c < courses; c++) {
     const flip = c % 2 === 1 ? -1 : 1
-    for (const { dx, dz, turned } of UNIT_LAYER) {
+    for (const { dx, dz, turned } of layer) {
       const turns = (turned ? -1 : 0) + (flip < 0 ? 2 : 0)
-      add(pieces.case, [UNIT_LOAD_DX + flip * dx, PALLET_SIZE[1] + UNIT_CASE[1] * (c + 0.5), flip * dz], turns * (Math.PI / 2), {
+      add(pieces.case, [loadDx + flip * dx, PALLET_SIZE[1] + UNIT_CASE[1] * (c + 0.5), flip * dz], turns * (Math.PI / 2), {
         length: UNIT_CASE[0], height: UNIT_CASE[1], width: UNIT_CASE[2], color: caseColor,
       })
     }

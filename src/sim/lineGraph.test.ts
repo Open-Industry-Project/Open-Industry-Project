@@ -111,6 +111,15 @@ describe('lineGraph', () => {
     expect(text.at(-1)).toBe('  at no conveying part: loose')
   })
 
+  it('gives a sink standing inside one conveyor to that one, not to the neighbour it is also near', () => {
+    let parts: PartInstance[] = [roller('a', [0, DECK, 0], 0, 2), roller('b', [2.05, DECK, 0], 0, 2)]
+    parts = seat(parts, 'b')
+    // a reject bin on a's own deck, 0.05 m short of b
+    const bin = createSdkPart(DESPAWNER, 'bin', [0.85, DECK - 0.3, 0], 0)
+    Object.assign(bin.params, { length: 0.2, width: 0.2, height: 0.6 })
+    expect(edges([...parts, bin])).toEqual(['a -> b end', 'a -> bin sinks'])
+  })
+
   it('joins a robot to the conveyor under each pick and each place of its jobs', () => {
     // the shipped waypoints: 0 home, 1 pick, 2 place. Job 0 takes at 1 and lets go at 2.
     const robot = createSdkPart(ROBOT, 'robot', [0, 1, 0], 0.4)

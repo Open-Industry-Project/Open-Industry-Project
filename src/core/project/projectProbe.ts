@@ -23,7 +23,7 @@ import type { CargoColor, CargoColorName, CountProbe, JointProbe, LampProbe, Mar
 /** each frame row's marks (SimWorld.cargoMarks), index-aligned with the frame; null for a row with none */
 export type RowMarks = readonly (Readonly<Record<string, number | boolean | string>> | null)[]
 
-/** Does a body carrying `m` match a mark filter: the key truthy, or the key equal to the value given? */
+/** Does a body carrying `m` match a mark filter: the key truthy, or every key equal to the value given? */
 function markMatches(filter: MarkFilter, m: Readonly<Record<string, number | boolean | string>> | null | undefined): boolean {
   if (typeof filter === 'string') {
     const v = m?.[filter]

@@ -20,7 +20,7 @@ skill is the procedure only.
 | What the person means | `get_context` (their selection, the POU and line they are on, and whether they kept or reverted your last edits) | (none: a folder has no person in it) |
 | Learn the parts | `list_catalog`, `get_package` | `npm run catalog`, `npm run catalog -- <id>` |
 | Place | `add_part` (with `onto`, placed and seated in one step), `snap_part` | `npm run add-part -- <folder> <id> --params ...`, `npm run snap-part -- ... --project <folder> --write` |
-| Retune | `update_part` | `npm run edit-part -- <folder> <partId> --params ...` |
+| Retune or move | `update_part` | `npm run edit-part -- <folder> <partId> --params ...` (`--at x,y,z` moves it, `--rot <deg>` turns it) |
 | Take out | `delete_parts` | `npm run remove-part -- <folder> <partId...>` |
 | Copy a station | `duplicate_parts` (offset + tag renames) | `npm run duplicate-parts -- <folder> <ids> --offset x,y,z --rename Old=New` |
 | Program | `set_program`, or one POU with `set_pou`; `check_program` checks without keeping | write `plc/*.st`, list it in `project.json`, then `npm run check-st -- <folder>` |
@@ -30,7 +30,7 @@ skill is the procedure only.
 | Read what feeds what | `get_line` | `npm run check-layout -- <folder> --graph` |
 | Check | `get_problems` | `npm run check-wiring -- <folder> --strict`, `npm run check-layout -- <folder> --strict` |
 | Test | `run_test`, `save_test` | `npm run test-project -- <folder>` (exit 1 = a check failed, 3 = could not run) |
-| See what happened | `capture_view`, `run` + `trace_tags` / `get_cargo` (live, wall-clock); at a known sim time, `run_test` with `cargo` and `trace` | `npm run check-flow -- <folder>`, `test-project --cargo 5,10`, `test-project --trace Step` (every change of a tag, with its time), `npm run shot-project -- <folder> --test <name> --at 5,10` (pictures at those sim times) or `--when Step=9` (at the first step a tag condition holds) |
+| See what happened | `capture_view`, `run` + `trace_tags` / `get_cargo` (live, wall-clock); at a known sim time, `run_test` with `cargo` and `trace` | `npm run check-flow -- <folder>`, `test-project --cargo 5,10`, `test-project --trace Step` (every change of a tag, with its time; `--between 220,230` prints that stretch of a long run), `npm run shot-project -- <folder> --test <name> --at 5,10` (pictures at those sim times) or `--when Step=9` (at the first step a tag condition holds) |
 | Files written in the folder | `sync_folder` (loads them now, says what loaded and whether that stopped the run) | (none: the CLIs read the folder) |
 
 A line needs a part the catalog lacks: that is the `make-a-part` skill. Look at what you built (`capture_view`, or
@@ -56,11 +56,14 @@ a hand-written pose or param skips them.
   just short of mating another. Run it after every placement.
 - A machine made from a model snaps like a conveyor once its part declares a bed. If `snap-part` answers "no snap"
   for one, fix the part (the `make-a-part` skill, "A machine that conveys" in the part guide), not the placement.
-- Set sizes through the params the catalog lists. A belt has no `length`; it is shaped by `segments`. A param
-  that does not exist changes nothing and reports nothing.
+- Set sizes through the params the catalog lists. A belt has no `length`; it is shaped by `segments`. `add-part`
+  and `edit-part` refuse a param the part does not have.
 - A spawner drops each item with its centre 0.2 m below the spawner's origin. Place the spawner so that point is
   above the belt: an item that appears inside the belt falls through it. A line that starts with loaded pallets
   sets the spawner's product to `oip.unit-load`: the pallet's underside appears at that point.
+- A sink removes an item when the item's centre enters its volume. Put the volume over the last stretch of the lane
+  it empties, at deck height, so the centre enters while the item still rides the conveyor. A sink on the floor
+  past the end takes a pallet only after it has tipped off, and what it carried slides.
 - A spawner over a belt the program starts and stops must be held with it (`conveyorId` + `keepSpacing`), or
   boxes stack on the stopped belt. `check-layout --strict` catches it.
 

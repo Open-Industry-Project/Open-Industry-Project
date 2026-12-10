@@ -177,7 +177,7 @@ export type CargoColor = CargoColorName | `#${string}`
 const COLOR_NAMES = ['red', 'green', 'blue', 'yellow'] as const
 
 /** A mark a body must carry (ctx.mark / markHit, or a product attribute): a key whose value is truthy (`"sealed"`), or
- *  one key and the value it must have (`{ "code": 2 }`). */
+ *  keys and the value each must have (`{ "code": 2 }`, `{ "metal": false, "code": "A" }`: all of them). */
 export type MarkFilter = string | Record<string, number | boolean | string>
 
 /** How many live cargo bodies match. Every filter is optional and a body must match all that are given; `{}`
@@ -392,7 +392,7 @@ export function describeProbe(p: TestProbe): string {
   if (f.color !== undefined) filters.push(f.color)
   if (f.kind !== undefined) filters.push(f.kind)
   if (f.product !== undefined) filters.push(`product ${f.product}`)
-  if (f.marked !== undefined) filters.push(typeof f.marked === 'string' ? `marked ${f.marked}` : `marked ${Object.entries(f.marked).map(([k, v]) => `${k}=${v}`).join('')}`)
+  if (f.marked !== undefined) filters.push(typeof f.marked === 'string' ? `marked ${f.marked}` : `marked ${Object.entries(f.marked).map(([k, v]) => `${k}=${v}`).join(' ')}`)
   if (f.zone) filters.push(`zone ${fmtVec(f.zone.min)}..${fmtVec(f.zone.max)}`)
   return `${'passed' in p ? 'passed' : 'square' in p ? 'square' : 'count'}(${filters.length > 0 ? filters.join(', ') : 'all cargo'})`
 }
@@ -514,9 +514,9 @@ function validateProbe(raw: unknown, path: string, errors: string[]): TestProbe 
       const m = f.marked
       const entries = typeof m === 'object' && m !== null && !Array.isArray(m) ? Object.entries(m) : null
       if (typeof m === 'string' && m !== '') out.marked = m
-      else if (entries && entries.length === 1 && entries[0]![0] !== '' && ['number', 'boolean', 'string'].includes(typeof entries[0]![1])) out.marked = { [entries[0]![0]]: entries[0]![1] as number | boolean | string }
+      else if (entries && entries.length >= 1 && entries.every(([k, v]) => k !== '' && ['number', 'boolean', 'string'].includes(typeof v))) out.marked = Object.fromEntries(entries) as Record<string, number | boolean | string>
       else {
-        errors.push(`${path}.${kind}.marked must be a mark key ("sealed": the mark is truthy) or one key and its value ({ "code": 2 })`)
+        errors.push(`${path}.${kind}.marked must be a mark key ("sealed": the mark is truthy) or keys and the value each has ({ "code": 2 }, { "metal": false, "code": "A" })`)
         ok = false
       }
     }
@@ -1351,15 +1351,18 @@ export class TraceRecorder {
 }
 
 /** A trace as lines of text, for a terminal or a log: `Stop  FALSE -> 3.100s TRUE`. A tag that changes too often to
- *  read (an encoder, a position) is cut to its first and last few changes, with the count between. */
-export function formatTrace(traces: readonly TagTrace[], maxChanges = 8): string[] {
+ *  read (an encoder, a position) is cut to its first and last few changes, with the count between. With `between`
+ *  (seconds, from and to) a line shows that stretch of the run only: the value going into it, then each change in it. */
+export function formatTrace(traces: readonly TagTrace[], maxChanges = 8, between?: readonly [number, number]): string[] {
   // a string is a 64-bit integer's digits or a STRING's text, shown as it is
   const show = (v: SampleValue): string => (typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : typeof v === 'string' || Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(6))))
   const at = (c: { t: number; v: SampleValue }): string => `${c.t.toFixed(3)}s ${show(c.v)}`
   const width = Math.max(0, ...traces.map((t) => t.tag.length))
   return traces.map((t) => {
-    const head = t.start === undefined ? '(none)' : show(t.start)
-    const cs = t.changes
+    const before = between ? t.changes.filter((c) => c.t < between[0]) : []
+    const start = before.length > 0 ? before[before.length - 1]!.v : t.start
+    const head = start === undefined ? '(none)' : show(start)
+    const cs = between ? t.changes.filter((c) => c.t >= between[0] && c.t <= between[1]) : t.changes
     const shown = cs.length <= maxChanges ? cs.map(at) : [...cs.slice(0, maxChanges / 2).map(at), `... ${cs.length - maxChanges} more ...`, ...cs.slice(-maxChanges / 2).map(at)]
     return `${t.tag.padEnd(width)}  ${[head, ...shown].join(' -> ')}`
   })

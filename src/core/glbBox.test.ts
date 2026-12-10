@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { drawnElsewhere, meshLinkBox, nodeRefExtras } from './glbBox'
+import { drawnElsewhere, meshLinkBox, meshLinkNodeNames, nodeRefExtras, wholeSceneDoubles } from './glbBox'
 
 // a GLB's JSON with three unit cubes: Body at x 0, Head at x 2 and, inside Head, Bit one further along x
 const cube = { attributes: { POSITION: 0 } }
@@ -65,5 +65,25 @@ describe('a node ref', () => {
     expect(nodeRefExtras(json, { node: 'Head', hideNodes: ['Bit'] })).toEqual([])
     expect(nodeRefExtras(json, { node: 'Head', drawnElsewhere: ['Bit'] })).toEqual([])
     expect(nodeRefExtras(json, { keepNode: 'Head' })).toEqual([])
+  })
+
+  it('lists the nodes a link holds once carved, which is where a spinNodes name must be', () => {
+    expect([...meshLinkNodeNames(json, {})]).toEqual(['Body', 'Head', 'Bit'])
+    expect([...meshLinkNodeNames(json, { hideNodes: ['Head'] })]).toEqual(['Body'])
+    expect([...meshLinkNodeNames(json, { keepNode: 'Head' })]).toEqual(['Head', 'Bit'])
+    expect([...meshLinkNodeNames(json, { keepNode: 'Head', drawnElsewhere: ['Bit'] })]).toEqual(['Head'])
+    expect([...meshLinkNodeNames(json, { node: 'Head', hideNodes: ['Bit'] })]).toEqual(['Head'])
+  })
+
+  it('names what a whole-scene link draws that a node link draws too', () => {
+    // the whole model beside node links for Head and Bit: Head is met first, and Bit rides it
+    expect(wholeSceneDoubles(json, {}, ['Head', 'Bit'])).toEqual(['Head'])
+    expect(wholeSceneDoubles(json, { hideNodes: ['Head'] }, ['Head', 'Bit'])).toEqual([])
+    expect(wholeSceneDoubles(json, { hideNodes: ['Bit'] }, ['Bit'])).toEqual([])
+    // a piece kept from the model draws only what is inside it
+    expect(wholeSceneDoubles(json, { keepNode: 'Body' }, ['Head'])).toEqual([])
+    expect(wholeSceneDoubles(json, { keepNode: 'Head' }, ['Bit'])).toEqual(['Bit'])
+    // a node link carves by its own rule
+    expect(wholeSceneDoubles(json, { node: 'Head' }, ['Bit'])).toEqual([])
   })
 })

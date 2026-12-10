@@ -16,10 +16,11 @@ import { posableArraysJson } from '../core/rig/rigPose'
 import { checkDeterminism } from '../core/determinism'
 import type { ParamSchema } from '../core/parts/partApi'
 import type { PartPackage } from '../core/parts/partPackage'
-import { checkGeometryRefs, checkParamSpecs, tagKindMismatches, undeclaredParamReads, unknownSensingNames } from '../core/parts/partAuthoringChecks'
+import { checkGeometryRefs, checkParamSpecs, tagKindMismatches, undeclaredParamReads, unknownCommandNames, unknownSensingNames } from '../core/parts/partAuthoringChecks'
 import { evalPartGeometry, geometryLampNames, resolvePartParams } from '../core/geometry/geometryEval'
 import { PACKAGE_FORMAT, rigLampNames, rigJointsJson } from '../core/parts/partPackage'
 import { ROBOT_PARAMS } from '../core/robot/robotController'
+import { ROBOT_TOOL_MATERIALS } from '../core/robot/robotTools'
 import { validatePartPackage, validateSnapParamRefs } from '../core/parts/partValidate'
 import { canonicalOrigin, canonicalSnap } from '../core/parts/partUpgrade'
 import type { PackageManifest } from '../core/parts/partPackage'
@@ -255,19 +256,48 @@ export function validatePart(manifest: PackageManifest, behaviorSource: string):
       column: r.column,
     })
   }
+  // A joint, lamp, gripper or servo the script names that the part lacks: the write moves nothing and lights nothing.
+  // A drawn part has lamps only.
+  const WHAT = { joints: 'joint', lamps: 'lamp', grips: 'link', servos: 'servo joint' } as const
+  for (const r of unknownCommandNames(behaviorSource, { lamps: [...lampNames], ...(geo.kind === 'rig' ? { joints: [...jointNames], grips: [...linkNames], servos: [...servoNames] } : {}) })) {
+    // a copy of an arrayed gripper is named `link#n`, which is never written as a bare member
+    const hint = r.near ? ` (did you mean "${r.near}"?)` : r.known.length > 0 && r.known.length <= 12 ? ` (it has: ${r.known.join(', ')})` : r.known.length === 0 ? ' (it has none)' : ''
+    diagnostics.push({
+      kind: 'rig',
+      message: `ctx.${r.bag}.${r.name}: the part has no ${WHAT[r.bag]} "${r.name}", so ${r.bag === 'servos' ? 'it reads undefined' : 'the write does nothing'}${hint}`,
+      line: r.line,
+      column: r.column,
+    })
+  }
   // What geometry() draws, at default params: problems the package can't show, because they only exist in the
   // script's output. A submesh naming a material the manifest doesn't declare still draws, in the host's neutral
   // grey, which reads as a rendering bug rather than a typo. A spinning instanced bank turns its grain about each
   // instance's local Z (the only axis the host can turn a bank about); any other axis would silently hold still.
   const matIds = new Set((manifest.materials ?? []).map((m) => m.id))
   const drawn = evalPartGeometry(behaviorSource, resolvePartParams(params, {})) ?? []
-  for (const id of new Set(drawn.flatMap((p) => (p.material ? [p.material] : [])))) {
+  const undeclared = [...new Set(drawn.flatMap((p) => (p.material ? [p.material] : [])))].filter((id) => !matIds.has(id))
+  // The robot's tools are drawn by the app, in materials of fixed ids the part must declare. Blaming geometry() for
+  // them sends an author looking through a script that names none, so they are named apart, ready to paste.
+  const toolMats = ROBOT_TOOL_MATERIALS.filter((m) => undeclared.includes(m.id))
+  if (toolMats.length > 0) {
+    diagnostics.push({ kind: 'package', message: `the robot's tool (the link \`robot.tool\` names) draws in ${toolMats.map((m) => `"${m.id}"`).join(', ')}, which the manifest's \`materials\` do not declare. Add: ${toolMats.map((m) => JSON.stringify(m)).join(', ')}` })
+  }
+  for (const id of undeclared) {
+    if (toolMats.some((m) => m.id === id)) continue
     if (!matIds.has(id)) diagnostics.push({ kind: 'package', message: `geometry(): a submesh names material "${id}", which the manifest's \`materials\` do not declare (it would draw in the host's neutral grey)` })
   }
   // A scroll or spin that names no speed turns with the conveyor's declared speed param; on a part that is no
   // conveyor there is nothing to turn with, and it would sit frozen while the sim runs.
   const unnamed = pkg.conveyor?.speedParam === undefined && drawn.some((p) => (p.spin && p.spin.speed === undefined) || (p.scroll && p.scroll.speed === undefined))
   if (unnamed) diagnostics.push({ kind: 'package', message: "geometry(): a submesh's spin or scroll names no speed, and this part declares no conveyor speed param to turn with; name the param that drives it (spin: { ..., speed: 'fanSpeed' })" })
+  // The same rule for a mesh link's spinNodes, which turn nodes of the model.
+  if (pkg.conveyor?.speedParam === undefined && manifest.geometry.kind === 'rig') {
+    for (const l of manifest.geometry.links) {
+      if (l.shape.kind === 'mesh' && l.shape.spinNodes?.some((sp) => sp.speed === undefined)) {
+        diagnostics.push({ kind: 'rig', message: `link "${l.name}": a spinNodes entry names no speed, and this part declares no conveyor speed param to turn with; name the param that drives it (spinNodes: [{ ..., speed: 'fanSpeed' }])` })
+      }
+    }
+  }
   // A bank turns its material's grain, not its geometry: one with no grain to turn would hold still.
   const objectGrain = new Set((manifest.materials ?? []).filter((m) => m.triplanar?.space === 'object').map((m) => m.id))
   for (const p of drawn) {

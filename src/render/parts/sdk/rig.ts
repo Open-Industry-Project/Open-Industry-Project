@@ -39,6 +39,8 @@ import { buildRigGizmo } from './rigGizmo'
 import { paintLamp, SQUASH_TAU } from './rigLamps'
 import type { LampMat } from './rigLamps'
 import { createProcGeometry } from './rigProcedural'
+import { advanceNodeSpins, collectNodeSpins, restNodeSpins } from './nodeSpin'
+import type { NodeSpin } from './nodeSpin'
 import { createRigPlacement } from './rigPlacement'
 import { placePosedArray } from './rigArrayPose'
 import type { PosedArray } from './rigArrayPose'
@@ -293,6 +295,9 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
   const paramMeshes: { group: Group; sizeParams: NonNullable<Extract<RigShape, { kind: 'mesh' }>['sizeParams']> }[] = []
   // ...and those of them that re-tile a repeating texture along the stretch instead of smearing it (tileUv)
   const tiledMeshLinks: TiledMeshLink[] = []
+  // spinNodes: the model nodes that turn with a drive (nodeSpin.ts), collected as each link's model arrives
+  const nodeSpins: NodeSpin[] = []
+  const hasNodeSpins = geo.links.some((l) => l.shape.kind === 'mesh' && l.shape.spinNodes !== undefined && !l.array)
   // a param-driven offset (C-paramgeo) or a whole-bed incline makes the refresh re-place the links (placeLinks)
   const paramPose = !!geo.inclineParam || geo.links.some((l) => !!l.offsetParams || !!l.rotationParams)
   // C-emissive: a link with a lamp (`lamps`) gets its own material so it can be lit per-tick. `off` is the
@@ -513,7 +518,13 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
         }
       } else {
         const poolable = poolableLink(link)
-        attachMesh(g, root, meshShape, assets, single, perMat, referencedNodes, poolable || tiled ? (inst) => { prepareTiled(inst); if (poolable) tagPoolLeaves(inst) } : undefined)
+        const spinNodes = link.shape.spinNodes
+        attachMesh(g, root, meshShape, assets, single, perMat, referencedNodes, poolable || tiled || spinNodes ? (inst) => {
+          prepareTiled(inst)
+          if (poolable) tagPoolLeaves(inst)
+          // after the pool tags: a turning node's meshes come back out of the pool
+          if (spinNodes) nodeSpins.push(...collectNodeSpins(inst, spinNodes, pkg.conveyor?.speedParam))
+        } : undefined)
       }
       if (!link.lamps?.length && link.colorParam && !link.finish && link.shape.material) {
         // C-paramgeo colour on a plain mesh link: tints its single package-material override (a `finish`'s shared
@@ -817,13 +828,39 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
     : undefined
   const conveyorSpeedKey = pkg.conveyor?.speedParam
   const procTick = proc.tick
-  const tick = rollerTick || squashTick || procTick
+  // spinNodes turn at a value the behavior reports while the sim runs (a program-commanded speed), else at the
+  // part's param of that name: the rule geometry()'s spin and scroll follow (rigProcedural.ts)
+  let nodeSpinValues: Record<string, number | boolean> | null = null
+  let nodeSpinParams: Record<string, ParamValue> = hasNodeSpins ? resolvePartParams(paramSpecs, {}) : {}
+  const nodeSpinSpeed = (key: string): number => {
+    if (key === '') return 0
+    const live = nodeSpinValues?.[key]
+    if (typeof live === 'number') return live
+    const p = nodeSpinParams[key]
+    return typeof p === 'number' ? p : 0
+  }
+  const nodeSpinTick = hasNodeSpins
+    ? (dt: number, running: boolean): boolean => {
+        if (!running) {
+          nodeSpinValues = null // a stale reported speed must not outlive the run
+          // Stop puts the nodes back as modelled. A paused run still counts as running, so it keeps its angles.
+          const reset = restNodeSpins(nodeSpins)
+          if (reset) bumpPoseRev()
+          return reset
+        }
+        const moved = advanceNodeSpins(nodeSpins, nodeSpinSpeed, dt)
+        if (moved) bumpPoseRev()
+        return moved
+      }
+    : undefined
+  const tick = rollerTick || squashTick || procTick || nodeSpinTick
     ? (dt: number, running: boolean): boolean => {
         // no short-circuit: every sub-tick must run each frame; OR their mutation reports
         let mutated = false
         if (rollerTick?.(dt, running)) mutated = true
         if (squashTick?.(dt, running)) mutated = true
         if (procTick?.(dt, running)) mutated = true
+        if (nodeSpinTick?.(dt, running)) mutated = true
         return mutated
       }
     : undefined
@@ -854,6 +891,7 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
       // cache the belt/roller speed for the spin tick (before any early-out) so a static roller bed still spins
       const sp = conveyorSpeedKey !== undefined ? (p.params as Record<string, unknown>)[conveyorSpeedKey] : undefined
       rollerSpeed = typeof sp === 'number' ? sp : 0
+      if (hasNodeSpins) nodeSpinParams = resolvePartParams(paramSpecs, p.params as Record<string, ParamValue>)
       // keep the spin radius tracking a radius-parametric roller cylinder (default-resolved like the speed)
       if (spinTicks.length > 0) rollerSpinRadius = rigRollerSpinRadius(geo, resolvePartParams(paramSpecs, p.params as Record<string, ParamValue>) as RigParams)
       // cache the beam draw params + paint idle param-bound lamps (also before the early-out - a static
@@ -1039,7 +1077,7 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
     ...(rollerTick ? { applyConveyorSpeed: (v: number): void => { liveRollerSpeed = v } } : {}),
     // geometry() channels take the behavior's reported values (a program-commanded speed), not the deck's surface
     // speed: a chain transfer's deck runs across its chains while raised, so frame.conveyorSpeeds reads 0 exactly then
-    ...(procTick ? { applyValues: proc.applyValues } : {}),
+    ...(procTick || nodeSpinTick ? { applyValues: (v: Record<string, number | boolean>): void => { proc.applyValues(v); nodeSpinValues = v } } : {}),
     ...(probeTick ? { probeTick } : {}),
     ...(cameraLinks.length > 0 ? { cameras: cameraLinks.map((c) => c.group) } : {}),
     ...(gizmo ? { gizmo: gizmo.api, applyIdlePose } : {}),
