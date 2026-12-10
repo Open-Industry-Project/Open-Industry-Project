@@ -446,8 +446,9 @@ export function jointPlcBehavior(rawPartName: string, config: JointPlcConfig, jo
       `  const next = Math.abs(goal - now) <= stepSize * 1.001 ? goal : now + Math.sign(goal - now) * stepSize`,
       `  ctx.setJoint(joint, next)`,
       `  if (actual) ctx.writeNumber(actual, next * scale)`,
-      `  // a target outside the limits is never reached`,
-      `  if (inPosition) ctx.writeTag(inPosition, Math.abs(next - asked) <= 1e-9)`,
+      `  // A target outside the limits is never reached. The margin is what a REAL loses: a PLC's 0.2 is 0.2000000030,`,
+      `  // which is past a limit of 0.2 by less than this.`,
+      `  if (inPosition) ctx.writeTag(inPosition, Math.abs(next - asked) <= 1e-6 * Math.max(1, Math.abs(asked)))`,
       `}`,
       ``,
     )

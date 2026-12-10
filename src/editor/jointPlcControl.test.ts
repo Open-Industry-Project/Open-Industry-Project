@@ -448,6 +448,24 @@ describe('jointPlcControl: Position on a joint with limits', () => {
     end()
   })
 
+  it('is in position at a limit the PLC sends as a REAL, which is a little past it', () => {
+    // A 32-bit REAL holds 0.2 as 0.2000000030, which is past a limit of 0.2. (It holds 0.05 as 0.0500000007, too
+    // close to tell, so this joint goes to 0.2.)
+    const h = create(jointPlcBehavior('Drill', config, [{ ...feed, max: 0.2 }]), JSON.stringify({ feedTarget: 'Target', feedActual: 'Actual', feedInPosition: 'InPos', feedTime: 0.5 }))
+    const tick = (tags: Record<string, unknown>): { joints: Record<string, number>; tags: Record<string, unknown> } => JSON.parse(step(h, JSON.stringify({ simTime: 0, tags }), 1 / 60))
+    const max = Math.fround(0.2)
+    expect(max - 0.2).toBeGreaterThan(1e-9)
+    let out = tick({ Target: max })
+    for (let i = 0; i < 40; i++) out = tick({ Target: max })
+    expect(out.joints.feed).toBeCloseTo(0.2, 9)
+    expect(out.tags.InPos).toBe(true)
+    // a target that is really outside the limit is still not reached
+    for (let i = 0; i < 5; i++) out = tick({ Target: 0.201 })
+    expect(out.joints.feed).toBeCloseTo(0.2, 9)
+    expect(out.tags.InPos).toBe(false)
+    destroy(h)
+  })
+
   it('moves at the PLC\'s speed when a speed tag is wired, and stays still with no target', () => {
     const { tick, end } = run({ feedSpeed: 'Speed' })
     let out = tick({ Target: 0.05, Speed: 0.01 })
