@@ -178,6 +178,11 @@ const splitNames = (s: unknown): string[] => (typeof s === 'string' && s !== '' 
 const numberRows = (v: unknown): number[][] => (Array.isArray(v) ? (v as number[][]) : [])
 const tagName = (v: unknown): string => (typeof v === 'string' ? v : '')
 
+/** Can a step of these jobs fail on its own terms: a Grip that checks its hold, or a Wait for with a limit? */
+export function robotJobCanFail(rows: readonly (readonly number[])[]): boolean {
+  return rows.some((r) => (r[1] === ROBOT_OP.grip && r[2] === 1 && r[3] === 1) || (r[1] === ROBOT_OP.waitFor && (r[4] ?? 0) > 0))
+}
+
 /** How many jobs there are: every one a step belongs to, and every one that has a name. */
 export function robotJobCount(rows: readonly (readonly number[])[], names: unknown): number {
   return rows.reduce((n, r) => Math.max(n, r[0]! + 1), splitNames(names).length)

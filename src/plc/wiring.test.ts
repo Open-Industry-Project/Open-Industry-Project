@@ -446,3 +446,31 @@ Motor := PE;`)
     expect(r.problems).toEqual([expect.objectContaining({ severity: 'error', kind: 'controller', tag: 'cell2', parts: ['b'] })])
   })
 })
+
+describe('a robot whose job can fail a step', () => {
+  const ROBOT: PartPackage = {
+    ...pkg('t.robot', {
+      jobs: { type: 'numberList', arity: 5, default: [] },
+      doneTag: { type: 'tag', dir: 'out', stType: 'BOOL', default: '' },
+      faultTag: { type: 'tag', dir: 'out', stType: 'BOOL', default: '' },
+      resetTag: { type: 'tag', dir: 'in', stType: 'BOOL', default: '' },
+    }),
+    behavior: 'definePart({ robot: true, step(ctx) { ctx.robot.step() } })',
+  }
+  const CHECKED_GRIP = [[0, 2, 1, 1]]
+  const LIMITED_WAIT = [[0, 4, 0, 1, 5]]
+  const unwatched = (params: Record<string, unknown>) => checkWiring(scene(part('rb', 't.robot', params))).problems.filter((p) => p.kind === 'unwatched-fault')
+
+  it('warns when no Fault or Reset tag is named', () => {
+    registerPackage(ROBOT)
+    expect(unwatched({ jobs: CHECKED_GRIP })).toEqual([expect.objectContaining({ severity: 'warning', parts: ['rb'] })])
+    expect(unwatched({ jobs: LIMITED_WAIT })).toHaveLength(1)
+  })
+
+  it('is quiet with a Fault tag or a Reset tag named, and for jobs with no step that can fail', () => {
+    registerPackage(ROBOT)
+    expect(unwatched({ jobs: CHECKED_GRIP, faultTag: 'Fault' })).toEqual([])
+    expect(unwatched({ jobs: CHECKED_GRIP, resetTag: 'Reset' })).toEqual([])
+    expect(unwatched({ jobs: [[0, 2, 1], [0, 4, 0, 1], [0, 1, 0, 0, 50]] })).toEqual([])
+  })
+})

@@ -42,6 +42,8 @@ import type { IoSize } from '../core/io/iecAddress'
 import { labelHead, packageParamSpecs } from '../core/packageParams'
 import { commsOn } from '../core/conveyor/conveyorDirection'
 import { getPackage } from '../core/parts/partRegistry'
+import { robotDeclOfPackage } from '../core/flow/robotCarries'
+import { robotJobCanFail } from '../core/robot/robotController'
 import type { TaggedPart } from './bindings'
 import type { PlcLink, WiredBindings } from './link/plcLink'
 import { valueKinds } from './link/plcLink'
@@ -52,7 +54,7 @@ export interface WiringPart extends TaggedPart {
   name?: string
 }
 
-export type WiringKind = 'contested' | 'type-clash' | 'program-type' | 'undriven' | 'unread' | 'undeclared' | 'address' | 'overlap' | 'controller'
+export type WiringKind = 'contested' | 'type-clash' | 'program-type' | 'undriven' | 'unread' | 'undeclared' | 'address' | 'overlap' | 'controller' | 'unwatched-fault'
 
 export interface WiringProblem {
   severity: 'error' | 'warning'
@@ -170,6 +172,18 @@ export function checkWiring(parts: readonly WiringPart[], link?: Pick<PlcLink, '
     }
     if (!commsOn(p as { type: string; packageId?: string; params: unknown })) continue
     const specs = packageParamSpecs(pkg)
+    // A robot whose job can fail a step, with no Fault or Reset tag named, ends the job there and reads Done: the
+    // program carries on as if the job had run.
+    const named1 = (key: string): boolean => typeof params[key] === 'string' && params[key].trim() !== ''
+    if (specs.some((sp) => sp.key === 'faultTag' && sp.kind === 'tagRef') && !named1('faultTag') && !named1('resetTag') && robotDeclOfPackage(pkg) && Array.isArray(params.jobs) && robotJobCanFail(params.jobs as number[][])) {
+      problems.push({
+        severity: 'warning',
+        kind: 'unwatched-fault',
+        tag: '',
+        message: `${p.name ?? p.id}: a job step can fail (a Grip that checks its hold, or a Wait for with a limit) and no Fault tag is named, so a failed step ends the job and Done reads true. Name the Fault tag and read it in the program`,
+        parts: [p.id],
+      })
+    }
     for (const spec of specs) {
       if (spec.kind !== 'tagRef') continue
       const raw = params[spec.key]
