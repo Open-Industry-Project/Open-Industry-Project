@@ -237,7 +237,12 @@ export function prepareMeshInstance(scene: Object3D, shape: CarvedMeshShape, mat
   // per-primitive meshes (e.g. the Blade Stop's sections), and dropping those would render nothing. A
   // whole-scene ref keeps the model as is.
   if (shape.node) {
-    for (const child of inst.children.slice()) if (child.name && siblingNodes.has(child.name)) inst.remove(child)
+    // at any depth: a node another link names is that link's, however far under this one it sits
+    const elsewhere: Object3D[] = []
+    inst.traverse((o) => {
+      if (o !== inst && o.name && siblingNodes.has(o.name)) elsewhere.push(o)
+    })
+    for (const o of elsewhere) o.removeFromParent()
     inst.position.set(0, 0, 0)
     inst.quaternion.set(0, 0, 0, 1)
     inst.scale.setScalar(1)

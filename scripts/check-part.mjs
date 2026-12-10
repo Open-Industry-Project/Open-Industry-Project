@@ -198,6 +198,8 @@ if (asJson) {
     for (const g of s.signals) console.log(`    signal  ${(g.dir ?? '?').padEnd(3)} ${(g.type ?? '?').padEnd(4)} ${g.name}${g.fixed ? ' (fixed name)' : ` = "${g.tag}"`}`)
     for (const j of s.joints) console.log(`    joint   ${j.name} (${j.type} on ${j.link}, ${j.range.join('..')})${j.servo ? `  servo: ${j.servo.maxVelocity}/s, ${j.servo.maxAccel}/s²${j.servo.modulo ? `, wraps at ${j.servo.modulo}` : ''}` : ''}`)
     const note = (kind) => r.notes?.find((n) => n.kind === kind)
+    if (note('oneTurnJoint')) console.log(`            (${note('oneTurnJoint').text})`)
+    if (note('nodeDrawsChildren')) console.log(`            (${note('nodeDrawsChildren').text})`)
     if (note('scriptedArm')) console.log(`            (${note('scriptedArm').text})`)
     const list = (label, xs) => xs.length > 0 && console.log(`    ${label.padEnd(8)}${xs.join(', ')}`)
     list('collide', s.colliders)

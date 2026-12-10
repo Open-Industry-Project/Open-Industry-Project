@@ -91,7 +91,7 @@ export interface MeshShapeLike {
   keepNode?: string
   fitHeight?: number
   scale?: number
-  /** nodes other links of the same asset keep (drawnElsewhere), left out of what this one keeps */
+  /** nodes other links of the same asset draw (drawnElsewhere), left out of what this one draws */
   drawnElsewhere?: readonly string[]
 }
 
@@ -101,26 +101,50 @@ interface CarvingLink {
 }
 
 /**
- * The GLB nodes other mesh links keep (`keepNode`) out of the asset `link` draws. Each node is drawn by one link,
- * the nearest that keeps it, so `link` leaves these out of whatever it keeps: a whole-scene link leaves out every
- * piece split from it, and a piece leaves out a piece split from inside it. Undefined when there are none, and for
- * a `node` ref, which draws one mesh as it is.
+ * The GLB nodes other mesh links draw out of the asset `link` draws. Each node is drawn by one link, the nearest
+ * that names it, so `link` leaves these out of whatever it draws: a whole-scene link leaves out every piece split
+ * from it (`keepNode`), a piece leaves out a piece split from inside it, and a `node` ref leaves out the nodes
+ * under its own that other links name as their `node`. Undefined when there are none.
  */
 export function drawnElsewhere(links: readonly CarvingLink[], link: CarvingLink): string[] | undefined {
   const s = link.shape
-  if (s.kind !== 'mesh' || s.node !== undefined) return undefined
+  if (s.kind !== 'mesh') return undefined
   const out: string[] = []
   for (const l of links) {
     const o = l.shape
-    if (l === link || o.kind !== 'mesh' || o.asset !== s.asset || o.node !== undefined || !o.keepNode || o.keepNode === s.keepNode) continue
-    if (!out.includes(o.keepNode)) out.push(o.keepNode)
+    if (l === link || o.kind !== 'mesh' || o.asset !== s.asset) continue
+    // a `node` ref and a whole-scene ref carve apart: each kind leaves out what its own kind names
+    const named = s.node !== undefined ? o.node : o.node === undefined ? o.keepNode : undefined
+    if (named === undefined || named === (s.node ?? s.keepNode)) continue
+    if (!out.includes(named)) out.push(named)
   }
   return out.length > 0 ? out : undefined
 }
 
 /**
+ * The nodes with a mesh that a `node` ref draws besides its own: those under it that neither another link names
+ * nor `hideNodes` takes out. A model's collider cubes parented to a moving node are the usual case.
+ */
+export function nodeRefExtras(json: GltfJson, shape: MeshShapeLike): string[] {
+  const nodes: GltfJson[] = json.nodes ?? []
+  const root = nodes.find((x) => x.name === shape.node)
+  if (shape.node === undefined || !root) return []
+  const skip = new Set([...(shape.hideNodes ?? []), ...(shape.drawnElsewhere ?? [])])
+  const out: string[] = []
+  const visit = (i: number): void => {
+    const n = nodes[i]
+    if (skip.has(n.name)) return
+    if (n.mesh != null) out.push(typeof n.name === 'string' && n.name !== '' ? n.name : `node ${i}`)
+    for (const c of n.children ?? []) visit(c)
+  }
+  for (const c of root.children ?? []) visit(c)
+  return out
+}
+
+/**
  * The box a mesh link's GLB occupies in the LINK's frame, mirroring how the host builds it:
- * - `node`: that node's mesh alone, in its MESH-LOCAL frame (its transform reset);
+ * - `node`: that node and the nodes under it, in its MESH-LOCAL frame (its transform reset), less the subtrees
+ *   `hideNodes` drops and those other links name (`drawnElsewhere`);
  * - whole scene: the full tree, normalised by `fitHeight` (scale to height, XZ-centred, underside on y=0) using
  *   the FULL scene's box, then carved - `hideNodes` drops subtrees, `keepNode` keeps one subtree, and
  *   `drawnElsewhere` drops the subtrees other links keep from inside it;
@@ -130,8 +154,17 @@ export function meshLinkBox(json: GltfJson, shape: MeshShapeLike): Box3Like | nu
   const box = emptyBox()
   const nodes: GltfJson[] = json.nodes ?? []
   if (shape.node !== undefined) {
-    const n = nodes.find((x) => x.name === shape.node)
-    if (n?.mesh != null) growMesh(json, n.mesh, ident(), box)
+    const root = nodes.find((x) => x.name === shape.node)
+    const skip = new Set([...(shape.hideNodes ?? []), ...(shape.drawnElsewhere ?? [])])
+    const under = (i: number, parent: readonly number[]): void => {
+      const n = nodes[i]
+      if (skip.has(n.name)) return
+      const world = mul(parent, nodeMatrix(n))
+      if (n.mesh != null) growMesh(json, n.mesh, world, box)
+      for (const c of n.children ?? []) under(c, world)
+    }
+    if (root?.mesh != null) growMesh(json, root.mesh, ident(), box)
+    for (const c of root?.children ?? []) under(c, ident())
   } else {
     const hide = new Set(shape.hideNodes ?? [])
     const elsewhere = new Set(shape.drawnElsewhere ?? [])

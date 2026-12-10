@@ -259,9 +259,12 @@ export interface RigFrameShape {
  * mesh / primitive collider split every built-in uses.
  *
  * Two ways to take geometry from the GLB, and they place it differently:
- * - **`node`** takes one named node's geometry in its mesh-local frame (its node transform is reset), so the
- *   link's `offset`/`rotation` alone place it. One GLB of an articulated model (a robot) supplies a mesh per rig
- *   link this way; you transcribe each node's transform into the rig.
+ * - **`node`** takes one named node in its mesh-local frame (its node transform is reset), so the link's
+ *   `offset`/`rotation` alone place it. One GLB of an articulated model (a robot) supplies a mesh per rig link
+ *   this way; you transcribe each node's transform into the rig. The nodes under it are drawn with it, where the
+ *   model has them, except a node another link names as its own `node` (the next link of the arm), which that link
+ *   draws. `hideNodes` takes out the rest that are not part of the piece: a model's collider meshes parented to a
+ *   moving node.
  * - **Whole scene** (no `node`): the GLB as authored, optionally normalised by `fitHeight`, then carved by
  *   `hideNodes` / `keepNode`. Carved pieces keep identical scale and placement, so links cut from the same GLB
  *   line up without transcribing anything. This is the simplest route for an imported device: put each moving
@@ -300,9 +303,9 @@ export interface RigMeshShape {
     /** remap per GLB material name → a PartPackage.materials[].id, so a model that ships several named materials
      *  can recolour each one individually */
     materials?: Record<string, string>;
-    /** whole-scene refs: never draw these nodes and their subtrees (applied after `fitHeight`). A node another link
-     *  keeps needs no entry here: it is left out on its own. With `keepNode`, it takes nodes out of the kept subtree
-     *  (a collider mesh under a moving node). */
+    /** never draw these nodes and their subtrees (on a whole-scene ref, applied after `fitHeight`). A node another
+     *  link keeps or names needs no entry here: it is left out on its own. With `keepNode` or `node`, it takes nodes
+     *  out of that node's subtree (a collider mesh under a moving node). */
     hideNodes?: string[];
     /** whole-scene refs: keep only this one node's subtree, re-based into the fitted frame (works even when the
      *  node is nested under a housing node). Every other whole-scene link of the same asset then leaves the node out,

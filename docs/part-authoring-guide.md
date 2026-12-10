@@ -1248,6 +1248,9 @@ from the `inspect-glb` boxes before choosing the range.
 - Each node is drawn by one link, the nearest that keeps it. A node a `keepNode` link keeps is left out of the
   other whole-scene links of that asset without a `hideNodes` entry, and a piece kept from inside another piece
   (a bit inside a motor head) is left out of that piece too. `hideNodes` is for nodes no link should draw.
+- A per-node ref (`node`) works the same way: it draws the node and the nodes under it, leaves out any that another
+  link names as its `node`, and takes `hideNodes` for the rest. `check-part` lists what a `node` link draws besides
+  its own node.
 - A link may take both: `keepNode` keeps one subtree and `hideNodes` takes nodes out of it. Use it for a model that
   carries nodes no link should draw inside a piece you keep (collider meshes under a moving node), and rebuild
   those colliders as hidden box links.

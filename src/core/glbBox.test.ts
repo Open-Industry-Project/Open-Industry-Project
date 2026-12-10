@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { drawnElsewhere, meshLinkBox } from './glbBox'
+import { drawnElsewhere, meshLinkBox, nodeRefExtras } from './glbBox'
 
 // a GLB's JSON with three unit cubes: Body at x 0, Head at x 2 and, inside Head, Bit one further along x
 const cube = { attributes: { POSITION: 0 } }
@@ -45,5 +45,25 @@ describe('meshLinkBox with keepNode and hideNodes', () => {
   it('takes a hidden node out of the kept piece', () => {
     expect(meshLinkBox(json, { keepNode: 'Head' })).toEqual({ min: [2, 0, 0], max: [4, 1, 1] })
     expect(meshLinkBox(json, { keepNode: 'Head', hideNodes: ['Bit'] })).toEqual({ min: [2, 0, 0], max: [3, 1, 1] })
+  })
+})
+
+describe('a node ref', () => {
+  const node = (name: string) => ({ shape: { kind: 'mesh', asset: 'm', node: name } })
+
+  it('draws the nodes under its own, in its own frame, less those another link names and those it hides', () => {
+    // Head with its transform reset, and Bit one along x under it
+    expect(meshLinkBox(json, { node: 'Head' })).toEqual({ min: [0, 0, 0], max: [2, 1, 1] })
+    expect(meshLinkBox(json, { node: 'Head', hideNodes: ['Bit'] })).toEqual({ min: [0, 0, 0], max: [1, 1, 1] })
+    const links = [node('Head'), node('Bit'), mesh('Body')]
+    expect(drawnElsewhere(links, links[0]!)).toEqual(['Bit'])
+    expect(meshLinkBox(json, { node: 'Head', drawnElsewhere: ['Bit'] })).toEqual({ min: [0, 0, 0], max: [1, 1, 1] })
+  })
+
+  it('names what it draws besides its own node, so an unwanted one can be hidden', () => {
+    expect(nodeRefExtras(json, { node: 'Head' })).toEqual(['Bit'])
+    expect(nodeRefExtras(json, { node: 'Head', hideNodes: ['Bit'] })).toEqual([])
+    expect(nodeRefExtras(json, { node: 'Head', drawnElsewhere: ['Bit'] })).toEqual([])
+    expect(nodeRefExtras(json, { keepNode: 'Head' })).toEqual([])
   })
 })

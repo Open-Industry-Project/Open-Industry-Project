@@ -3,7 +3,7 @@
 // thing. The check-part CLI and the agent's check_part, create_part and edit_part_definition all read this, so a new
 // check is written once. Advice never refuses a part.
 
-import { drawnElsewhere, emptyBox, growBox, isEmpty, meshLinkBox, parseGlb, type Box3Like } from '../glbBox'
+import { drawnElsewhere, emptyBox, growBox, isEmpty, meshLinkBox, nodeRefExtras, parseGlb, type Box3Like } from '../glbBox'
 import { scriptedArmJoints } from '../flow/robotCarries'
 import { evalPartGeometry } from '../geometry/geometryEval'
 import { laneObstructions, portsOffDeck, restDecks, straightBedMisfit } from '../rig/rigDecks'
@@ -28,7 +28,7 @@ export interface PartAdvice {
   /** something that is probably a mistake, each with the fix */
   warnings: string[]
   /** a choice the author may have made on purpose, and what the other choice gives */
-  notes: { kind: 'noBed' | 'scriptedArm'; text: string }[]
+  notes: { kind: 'noBed' | 'scriptedArm' | 'nodeDrawsChildren' | 'oneTurnJoint'; text: string }[]
   /** the part at default params as placement, snapping and the Inspector see it, and what that is read from */
   footprint?: AdviceBox
   footprintFrom?: string
@@ -114,6 +114,7 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
         }
         const model = emptyBox()
         const colliders = emptyBox()
+        const childNodes: string[] = [] // per `node` link: the nodes under its own that it draws too
         // a posable array's copies stand wherever the behavior puts them (round a sorter's chain), so their rest row
         // says nothing about the part's size: they and what geometry() hangs on them are left out of the measure
         const shown = (l: RigLink): boolean => (!l.showParam || defaults[l.showParam] !== false) && !l.array?.posable
@@ -124,7 +125,10 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
           if (!pose || !shown(l)) continue
           if (l.shape.kind === 'mesh') {
             const json = glbOf(l.shape.asset)
-            const b = json ? meshLinkBox(json, { ...l.shape, drawnElsewhere: drawnElsewhere(rig.links, l) }) : null
+            const carved = { ...l.shape, drawnElsewhere: drawnElsewhere(rig.links, l) }
+            const b = json ? meshLinkBox(json, carved) : null
+            const extras = json ? nodeRefExtras(json, carved) : []
+            if (extras.length > 0) childNodes.push(`${l.name} (node ${l.shape.node}) also draws ${extras.slice(0, 6).join(', ')}${extras.length > 6 ? ` and ${extras.length - 6} more` : ''}`)
             // node scaling stretches the mesh about the link origin, per axis (a leg grown to the stand height)
             const f = l.shape.sizeParams ? resolvedMeshScale(l.shape.sizeParams, defaults) : [1, 1, 1]
             if (b) place({ min: b.min.map((v, k) => v * f[k]!) as Box3Like['min'], max: b.max.map((v, k) => v * f[k]!) as Box3Like['max'] }, pose, model)
@@ -168,6 +172,12 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
         const fpBox = { min: [fp.x[0], fp.y[0], fp.z[0]], max: [fp.x[1], fp.y[1], fp.z[1]] }
         const fmt = (b: Box3Like): AdviceBox => ({ x: [round(b.min[0]!), round(b.max[0]!)], y: [round(b.min[1]!), round(b.max[1]!)], z: [round(b.min[2]!), round(b.max[2]!)] })
         if (!isEmpty(model)) advice.measured = { model: fmt(model) }
+        if (childNodes.length > 0) {
+          advice.notes.push({
+            kind: 'nodeDrawsChildren',
+            text: `a mesh link that names a \`node\` draws the nodes under it too: ${childNodes.join('; ')}. List under the link's \`hideNodes\` any that are not part of the piece (a model's collider meshes), or give a moving one a link of its own`,
+          })
+        }
         // A declared conveyor bed's footprint is the bed (its length and width params), and bounds do not change it,
         // so advice to edit bounds could never clear. Hardware past the bed (a guard lip, an indicator head) is in the
         // measured box and left to the author.
