@@ -85,6 +85,21 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
   }
 
   if (rig) {
+    // A revolute joint limited to 0..one turn is usually a shaft that turns without end (a drum, a roller, a
+    // rotor): a model's exporter writes such a joint with limits of one turn. Posed from the script, its angle has to
+    // be wrapped by hand. A joint limited to half a turn each way (a door, a wrist) is positioned, and left alone.
+    const TURN = Math.PI * 2
+    const turning = rig.joints.filter((j) => j.type === 'revolute' && !j.servo && !j.mimic && Math.abs(j.min) < 0.05 && Math.abs(j.max - TURN) < 0.05).map((j) => j.name)
+    if (turning.length > 0) {
+      const one = turning.length === 1
+      advice.notes.push({
+        kind: 'oneTurnJoint',
+        text: `${turning.join(', ')}: limited to 0..one turn. If ${one ? 'it turns' : 'they turn'} without end, give ${one ? 'it' : 'each'} a \`servo\` with \`modulo\` 6.283185307179586 and run it with \`ctx.servos.<name>.moveVelocity\`: the host wraps the angle and ramps the speed, so the script keeps no angle of its own (docs/part-authoring-guide.md "Servos: let the host run the motion")`,
+      })
+    }
+  }
+
+  if (rig) {
     // what geometry() draws at default params: measured below, and checked for solids a rig cannot have
     const drawn = evalPartGeometry(pkg.behavior, resolvePartParams(pkg.params, {})) ?? []
     const fp = advice.footprint

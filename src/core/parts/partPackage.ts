@@ -774,7 +774,10 @@ export interface RigJoint {
    *  then held to its own limits. A gripper's second finger is the usual case. The host poses it everywhere the
    *  leader is posed (the sim, the rendered FK, the teach gizmo), so the behavior commands only the leader, and
    *  `ctx.setJoint` on a follower changes nothing. The leader must be another joint of the rig that follows none.
-   *  The teach gizmo and the PLC panel leave a follower out. */
+   *  The teach gizmo and the PLC panel leave a follower out. A follower cannot gear to a joint that turns without
+   *  end (a pinion on a rotor, a tail drum at another diameter): the leader's position wraps each turn and the
+   *  follower is held to its limits. Make such a follower a servo with `modulo` of its own and run both from the
+   *  behavior, the follower at the ratio (`ctx.servos.<name>.moveVelocity`). */
   mimic?: { joint: string; multiplier?: number; offset?: number }
   /** The settled (idle/held) value the behavior slews this joint to, as a param binding: resolves
    *  `params[param] × scale + add` in the joint's native unit (revolute radians, prismatic metres) - e.g. a

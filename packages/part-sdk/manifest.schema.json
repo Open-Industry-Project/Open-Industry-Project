@@ -1425,7 +1425,7 @@
           "type": "boolean"
         },
         "mimic": {
-          "description": "This joint follows another: it is posed at the leader's value × `multiplier` (default 1) + `offset` (default 0),\nthen held to its own limits. A gripper's second finger is the usual case. The host poses it everywhere the\nleader is posed (the sim, the rendered FK, the teach gizmo), so the behavior commands only the leader, and\n`ctx.setJoint` on a follower changes nothing. The leader must be another joint of the rig that follows none.\nThe teach gizmo and the PLC panel leave a follower out.",
+          "description": "This joint follows another: it is posed at the leader's value × `multiplier` (default 1) + `offset` (default 0),\nthen held to its own limits. A gripper's second finger is the usual case. The host poses it everywhere the\nleader is posed (the sim, the rendered FK, the teach gizmo), so the behavior commands only the leader, and\n`ctx.setJoint` on a follower changes nothing. The leader must be another joint of the rig that follows none.\nThe teach gizmo and the PLC panel leave a follower out. A follower cannot gear to a joint that turns without\nend (a pinion on a rotor, a tail drum at another diameter): the leader's position wraps each turn and the\nfollower is held to its limits. Make such a follower a servo with `modulo` of its own and run both from the\nbehavior, the follower at the ratio (`ctx.servos.<name>.moveVelocity`).",
           "type": "object",
           "properties": {
             "joint": {
