@@ -388,6 +388,22 @@ try {
     const l = toLocalXZ(about, pose.position[0], pose.position[2])
     return { position: [r4(l.x), r4(pose.position[1] - about.position[1]), r4(l.z)], rotationYDeg: deg(pose.rotationY - (about.rotationY ?? 0)) }
   }
+  // How far the snap carried the part along its host from the point asked, and whether that point was past the
+  // host's end: a sensor asked for beyond a belt's end seats at the end, and the line's timing moves with it.
+  let carried = null
+  if (c && target && at) {
+    const asked = toLocalXZ(target, proposedPos[0], proposedPos[2])
+    const got = toLocalXZ(target, c.pose.position[0], c.pose.position[2])
+    const along = got.x - asked.x
+    if (Math.abs(along) > 0.001) {
+      const tfp = partFootprint(target)
+      const x0 = (tfp.cx ?? 0) - tfp.hx
+      const x1 = (tfp.cx ?? 0) + tfp.hx
+      const past = asked.x > x1 ? asked.x - x1 : asked.x < x0 ? x0 - asked.x : 0
+      carried = { along: r4(along), hostSpan: [r4(x0), r4(x1)], askedAt: r4(asked.x), ...(past > 0.001 ? { pastEnd: r4(past) } : {}) }
+    }
+  }
+
   // A 'face' mount seats on a face of the host's footprint box. Name the one the point chose, in the host's own axes.
   const faceSide = c?.face ?? null
 
@@ -406,6 +422,7 @@ try {
           join: c.join ?? null,
           pose: { position: c.pose.position.map(r4), rotationY: r4(c.pose.rotationY), rotationYDeg: deg(c.pose.rotationY), ...tiltOf(c.pose, r4) },
           poseInHost: localPose(c.pose, target),
+          ...(carried ? { carried } : {}),
           fits: fitted,
           hostFits: hostFitted,
           ...(faceSide ? { face: faceSide } : {}),
@@ -432,6 +449,10 @@ try {
       console.log(`✓ snapped: ${feature}${c.join ? `  [${c.join}]` : ''}${host ? '' : `  onto ${c.targetId}`}`)
       console.log(`  pose      position (${report.pose.position.join(', ')})  rotationY ${report.pose.rotationY} rad (${report.pose.rotationYDeg} deg)${report.pose.rotationX ? `  rotationX ${report.pose.rotationX} rad` : ''}${report.pose.rotationZ ? `  rotationZ ${report.pose.rotationZ} rad` : ''}  [world]`)
       console.log(`  in host   position (${report.poseInHost.position.join(', ')})  yaw ${report.poseInHost.rotationYDeg} deg  [${report.onto}'s frame: x along, y up from its origin, z across]`)
+      if (carried) {
+        const why = carried.pastEnd !== undefined ? `the point asked (x ${carried.askedAt} in its frame) is ${carried.pastEnd} m past its end, and the part seats on the nearest point of it` : 'the feature it seats on is not at the point asked'
+        console.log(`  moved     ${Math.abs(carried.along)} m along ${report.onto} from the point asked (its footprint runs x ${carried.hostSpan.join('..')} in its frame): ${why}`)
+      }
       for (const p of fitted) console.log(`  fits      ${p.key} = ${p.value}  (was ${p.default})`)
       for (const p of hostFitted) console.log(`  host fits ${p.key} = ${p.value}  (was ${p.default})`)
       if (faceSide) console.log(`  face      ${report.onto}'s ${faceSide === 'top' ? 'top' : `${faceSide} side`} (its own axes). A point over the host, at its top or above, takes the top. A point beside a face, or under the top, takes the nearest side`)

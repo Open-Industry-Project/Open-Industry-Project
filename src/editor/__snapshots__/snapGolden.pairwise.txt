@@ -17,7 +17,7 @@
 # oip.floor-marking~small: 368 snapped probes
 # oip.guard-rail: 158 snapped probes
 # oip.guard-rail~2m: 176 snapped probes
-# oip.laser-sensor: 944 snapped probes
+# oip.laser-sensor: 976 snapped probes
 # oip.platform: 180 snapped probes
 # oip.platform~tall: 184 snapped probes
 # oip.push-button: 10117 snapped probes
@@ -40,8 +40,8 @@ golden.two-mount-sensor onto golden.guard-stand: 184 13d8e5483f798a5b
 golden.two-mount-sensor onto golden.two-mount-sensor: 184 00dd0e54aea065fa
 golden.two-mount-sensor onto oip.agv: 184 cfc852f98c69937b
 golden.two-mount-sensor onto oip.barcode-scanner: 184 d64aedb5a59e1b9c
-golden.two-mount-sensor onto oip.belt-conveyor: 184 dcf1284a47139f4f
-golden.two-mount-sensor onto oip.belt-conveyor~incline: 184 132123f271fd6743
+golden.two-mount-sensor onto oip.belt-conveyor: 184 132b99728002ba3f
+golden.two-mount-sensor onto oip.belt-conveyor~incline: 184 35bd04b2eca65dfc
 golden.two-mount-sensor onto oip.blade-stop: 184 e18a3d44e805259b
 golden.two-mount-sensor onto oip.bollards: 184 0eaacbe39749cf91
 golden.two-mount-sensor onto oip.box-spawner: 184 f8986067a1b52736
@@ -122,8 +122,8 @@ oip.chain-transfer onto oip.roller-conveyor~short-narrow: 184 3f8af816c290d15b
 oip.chain-transfer~4lanes onto oip.roller-conveyor: 184 64ead11fc1305431
 oip.chain-transfer~4lanes onto oip.roller-conveyor~short-narrow: 184 5721de00e37bad9d
 oip.color-sensor onto golden.guard-stand: 120 47c363686ffbc9a8
-oip.color-sensor onto oip.belt-conveyor: 120 5e44e7651c715112
-oip.color-sensor onto oip.belt-conveyor~incline: 120 4d92a5c071b063f8
+oip.color-sensor onto oip.belt-conveyor: 120 14fff479b1b29115
+oip.color-sensor onto oip.belt-conveyor~incline: 120 bcc97f1515b70586
 oip.color-sensor onto oip.roller-conveyor: 120 e27dba89febebf16
 oip.color-sensor onto oip.roller-conveyor~short-narrow: 120 ac616e3af02d16aa
 oip.color-sensor onto oip.roller-conveyor~tilt12: 120 d549b97aab7e2e8e
@@ -164,8 +164,8 @@ oip.curved-roller-conveyor~sweep45 onto oip.curved-roller-conveyor~sweep45: 2 9c
 oip.curved-roller-conveyor~sweep45 onto oip.turntable-conveyor: 12 fe45b729024aaeb4
 oip.curved-roller-conveyor~sweep45 onto oip.turntable-conveyor~turned: 12 3d588ede0a50209c
 oip.diffuse-sensor onto golden.guard-stand: 120 f7bab91c8708d82a
-oip.diffuse-sensor onto oip.belt-conveyor: 120 fe99b3dd5b1198b5
-oip.diffuse-sensor onto oip.belt-conveyor~incline: 120 1486d18abb7e6c42
+oip.diffuse-sensor onto oip.belt-conveyor: 120 9de02368b88384c6
+oip.diffuse-sensor onto oip.belt-conveyor~incline: 120 804479598b52bb56
 oip.diffuse-sensor onto oip.roller-conveyor: 120 8faa0684717c87c2
 oip.diffuse-sensor onto oip.roller-conveyor~short-narrow: 120 b1a53d4192d6c153
 oip.diffuse-sensor onto oip.roller-conveyor~tilt12: 120 49f2312de0975352
@@ -173,8 +173,8 @@ oip.diffuse-sensor onto oip.spur-conveyor: 104 12c6d6e79e12ca81
 oip.diffuse-sensor onto oip.spur-conveyor~splay: 104 2b388e226f55d07f
 oip.diffuse-sensor onto oip.spur-roller-conveyor: 104 72890d289dbe424e
 oip.diverter onto golden.guard-stand: 42 345016f322a7d6d8
-oip.diverter onto oip.belt-conveyor: 42 4a6fdaaf7fe0c9ce
-oip.diverter onto oip.belt-conveyor~incline: 42 a5628d707cd178de
+oip.diverter onto oip.belt-conveyor: 42 38ff2a744ba5366b
+oip.diverter onto oip.belt-conveyor~incline: 42 1a89f8dea13c2d7b
 oip.diverter onto oip.roller-conveyor: 42 bad3266dda25fafd
 oip.diverter onto oip.roller-conveyor~short-narrow: 42 a4af4da6d0c0bfa2
 oip.diverter onto oip.roller-conveyor~tilt12: 42 f63cc9e99127d128
@@ -192,8 +192,8 @@ oip.guard-rail onto oip.guard-rail~2m: 84 aec3ca6e02407b94
 oip.guard-rail~2m onto oip.guard-rail: 84 7f134c04fbd3f7db
 oip.guard-rail~2m onto oip.guard-rail~2m: 92 1843a1dfe185b731
 oip.laser-sensor onto golden.guard-stand: 116 84018b1f9b35b959
-oip.laser-sensor onto oip.belt-conveyor: 100 203906286d3356a7
-oip.laser-sensor onto oip.belt-conveyor~incline: 100 8f4490fbe8e19c97
+oip.laser-sensor onto oip.belt-conveyor: 116 3021baf89d211345
+oip.laser-sensor onto oip.belt-conveyor~incline: 116 be0931d8e8baacd8
 oip.laser-sensor onto oip.roller-conveyor: 116 ea6371037e0744bb
 oip.laser-sensor onto oip.roller-conveyor~short-narrow: 116 dca12fdde755dd60
 oip.laser-sensor onto oip.roller-conveyor~tilt12: 116 6b548066ca9d1c3a

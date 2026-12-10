@@ -6,7 +6,7 @@ import type { PartInstance } from '../types'
 import { forwardXZ, normalizeAngle } from '../math'
 import { rotateXZ as rotXZ } from '../transforms'
 import type { SnapMount, SnapSurface } from '../parts/partApi'
-import { bedView, isTailOriginConveyor, rectangleBedOf, resolveInclineRad, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
+import { bedView, isTailOriginConveyor, partFootprint, rectangleBedOf, resolveInclineRad, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
 import { beltHorizontalExtent, beltXToS, buildBeltPath, sampleBeltPath } from '../conveyor/beltPath'
 import { bodyOverlapsXZ, closestOnSegXZ, numParamOf, posedClone, snapOf } from './snapShared'
 import type { SnapCandidate, SnapPose } from './snapFeatures'
@@ -60,11 +60,15 @@ type SurfaceYAt = (localX: number) => number
  * roller/belt and a belt-like or straight custom/SDK conveyor, so an SDK sensor mounts on any of them (and a
  * device mounts on an SDK conveyor). Returns null for a non-conveyor target - the `'conveyorGuard'` surface a
  * mount accepts. */
-function straightGuardHost(target: PartInstance): { bedLen: number; width: number; surfaceYAt: SurfaceYAt | null } | null {
+function straightGuardHost(target: PartInstance): { bedLen: number; width: number; surfaceYAt: SurfaceYAt | null; frame?: [number, number] } | null {
   const bl = bedView(target, 'path')
   if (bl) {
     const path = buildBeltPath(bl.segments, bl.height)
-    return { bedLen: Math.max(beltHorizontalExtent(bl.segments), 1e-3), width: bl.width, surfaceYAt: (x) => sampleBeltPath(path, beltXToS(path, x)).y }
+    // A belt's frame runs past its bed by the end drums, and an eye at the discharge end stands there, on the
+    // frame: where the belt hands over to the next conveyor. So the rail runs the frame's length, not the bed's.
+    const fp = partFootprint(target)
+    const frame: [number, number] = [(fp.cx ?? 0) - fp.hx, (fp.cx ?? 0) + fp.hx]
+    return { bedLen: Math.max(beltHorizontalExtent(bl.segments), 1e-3), width: bl.width, surfaceYAt: (x) => sampleBeltPath(path, beltXToS(path, x)).y, frame }
   }
   const sv = rectangleBedOf(target)
   if (sv) {
@@ -117,7 +121,9 @@ export function railSocketsOf(target: PartInstance, kind: string): RailSocket[] 
     const conv = straightGuardHost(target)
     if (conv) {
       const tail = isTailOriginConveyor(target)
-      out.push(railPair(target, 'conveyorGuard', tail ? 0 : -conv.bedLen / 2, tail ? conv.bedLen : conv.bedLen / 2, conv.width, conv.surfaceYAt))
+      const x0 = tail ? 0 : -conv.bedLen / 2
+      const x1 = tail ? conv.bedLen : conv.bedLen / 2
+      out.push(railPair(target, 'conveyorGuard', Math.min(x0, conv.frame?.[0] ?? x0), Math.max(x1, conv.frame?.[1] ?? x1), conv.width, conv.surfaceYAt))
     }
   }
   const snap = snapOf(target)
