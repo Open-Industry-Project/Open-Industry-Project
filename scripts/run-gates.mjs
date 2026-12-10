@@ -297,6 +297,10 @@ const GATES = [
     why: 'a sensor dropped beside a conveyor live-snaps onto its guard, slides along the rail, and auto-fits maxRange',
   },
   {
+    script: 'verify-face-snap.mjs',
+    why: 'a push button dropped beside a host mounts on its side and rides it, dropped on its top lies face up, and dropped beside it again stands upright, each one undo step - the only browser test of a snap that tilts a part',
+  },
+  {
     script: 'verify-sim-speed-ladder.mjs',
     why: 'the speed ladder cycles 0.5x-8x both ways, and a boosted run either holds the requested rate or SAYS it cannot (the step loop sheds backlog silently)',
   },

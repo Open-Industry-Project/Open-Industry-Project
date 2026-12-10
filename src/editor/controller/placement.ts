@@ -12,6 +12,7 @@ import { PART_DEFS } from '../../core/types'
 import type { PartInstance, PartType, SceneJSON } from '../../core/types'
 import { surfaceAlignPose } from '../../core/snap/snapSurfacePose'
 import type { SnapCandidate, SnapPose } from '../../core/snap/snapFeatures'
+import { withSnapPose } from '../../core/snap/snapCommit'
 import type { EditorController } from '../controller'
 
 // --- placement -----------------------------------------------------------
@@ -147,12 +148,7 @@ export function computePlacing(pl: PlacementState, ec: PlacementDeps, type: Part
   // A snap can raise the draft to the target conveyor's belt height (a non-default floor plane); re-resolve
   // its rest:'surfaceBelow' param so the preview legs already reach the floor (WYSIWYG), matching what the
   // commit writes. Exclude the draft's own id from the downward raycast. No-op for non-legged parts.
-  const part = ec.resurfaceRest({
-    ...draft,
-    position: [...candidate.pose.position] as [number, number, number],
-    rotationY: candidate.pose.rotationY,
-    params: { ...draft.params, ...(candidate.paramOverrides ?? {}) },
-  } as PartInstance, session.exclude)
+  const part = ec.resurfaceRest({ ...withSnapPose(draft, candidate.pose), params: { ...draft.params, ...(candidate.paramOverrides ?? {}) } } as PartInstance, session.exclude)
   return { part, candidate, clientX, clientY }
 }
 

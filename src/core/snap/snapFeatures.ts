@@ -18,9 +18,10 @@ import { snapChain, snapEdgeMount, snapEdgeMountInto, snapTile } from './snapEdg
 export interface SnapPose {
   position: [number, number, number]
   rotationY: number
-  /** full-orientation tilt (YXZ euler, see PartInstance.rotationX/Z) - set only by the explicit surface
-   *  alignment ({@link surfaceAlignPose}); when present the pose applier writes them (0 clears a previous
-   *  tilt), when absent the part keeps its own tilt. The ambient snap engine never emits them. */
+  /** full-orientation tilt (YXZ euler, see PartInstance.rotationX/Z). Set by the explicit surface alignment
+   *  ({@link surfaceAlignPose}) and by a `'face'` mount, which lays a device on a host's top and stands it
+   *  upright on a side. When present the pose applier writes them (0 clears a previous tilt), when absent the
+   *  part keeps its own tilt (snapCommit.ts withSnapPose). No other snap emits them. */
   rotationX?: number
   rotationZ?: number
 }
@@ -83,7 +84,15 @@ export interface SnapCandidate {
    * pose, which is how the live controller tells "sliding along it" from "switched to another".
    */
   join?: string
+  /**
+   * A `'face'` mount only: the face of the host's footprint box it took, in the host's own axes. Diagnostic, like
+   * `via`: a tool says which face a drop point chose.
+   */
+  face?: SnapFaceName
 }
+
+/** a face of a part's footprint box, in the part's own axes */
+export type SnapFaceName = 'top' | '+X' | '-X' | '+Z' | '-Z'
 
 /** the one ranking rule's tiers: a declared port, then a body-overlap snap, then the rest; lower cost within one */
 function snapTier(c: SnapCandidate): number {

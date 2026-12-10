@@ -1958,7 +1958,7 @@
           "maxItems": 3
         },
         "accepts": {
-          "description": "the surface kind this mounts on - a tag the host surface advertises. `'conveyorGuard'` is a conveyor's\nside rail (advertised implicitly by every conveyor). `'face'` is reserved: every part implicitly\nadvertises the four vertical side faces of its footprint box, and a `'face'` mount seats anywhere on the\nnearest face - sliding both along it and in height (clamped to the face rect) - a push button or HMI\npanel landing on a cabinet, a column, a machine frame. Any other tag matches a host's declared\n{@link SnapSurface} of that kind.",
+          "description": "the surface kind this mounts on - a tag the host surface advertises. `'conveyorGuard'` is a conveyor's\nside rail (advertised implicitly by every conveyor). `'face'` is reserved: every part implicitly\nadvertises the four vertical side faces of its footprint box and its top, and a `'face'` mount seats anywhere\non one, sliding over it (clamped to the face rect): a push button or HMI panel landing on a cabinet, a\ncolumn, a machine frame, a console's desk. A drop over the host, at its top or above, takes the top, and the\ndevice lies with local +Z up (`face: 'out'`) or down. Any other drop takes the nearest side. A conveyor has no\ntop face. Any other tag matches a host's declared\n{@link SnapSurface} of that kind.",
           "type": "string"
         },
         "face": {

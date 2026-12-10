@@ -1,7 +1,8 @@
 // Verify the face engine end-to-end: (1) a generic box dragged near another box ends up flush against its
 // face (the no-declared-snap fallback); (2) a push button dragged near a rack face-mounts onto it and
 // attaches (soft-parents under the host, one undo entry with the pose); (3) moving the host carries the
-// attached button; undo unwinds the carry and then the attachment. Run: node e2e/verify-face-snap.mjs [--headed]
+// attached button; undo unwinds the carry and then the attachment; (3b) the button dropped on a desk's top lies
+// on it face up, and dropped beside it stands on the side again. Run: node e2e/verify-face-snap.mjs [--headed]
 /* global process, console, window */
 import { startServer } from './_server.mjs'
 import { spawn } from 'node:child_process'
@@ -10,6 +11,8 @@ import { chromium } from 'playwright'
 const { port: PORT, vite } = await startServer()
 const URL = `http://localhost:${PORT}/app/`
 const HEADED = process.argv.includes('--headed')
+/** the desk a button is laid on: a box at (2, 0, -6), its origin on the floor */
+const DESK = { length: 1.2, width: 0.8, height: 0.9 }
 
 async function waitForApp(page) {
   await page.waitForFunction(() => !!(window.__oip?.store && window.__oip.view && window.__oip.sim && window.__oip.controller), { timeout: 20000 })
@@ -79,7 +82,7 @@ async function reposition(page, id, wx, wz, wy = 0) {
   await page.waitForTimeout(150)
   const candidate = await page.evaluate(() => {
     const c = window.__oip.controller.snap.candidate
-    return c ? { targetId: c.targetId, attach: c.attach ?? null } : null
+    return c ? { targetId: c.targetId, attach: c.attach ?? null, face: c.face ?? null } : null
   })
   await page.mouse.down(); await page.mouse.up()
   await page.waitForTimeout(200)
@@ -110,7 +113,7 @@ async function main() {
 
     // Scene: two cargo boxes (A target, B mover), a rack (the button's host), a push button, and
     // an inclined roller conveyor (the flank-flush host). Parts built from registered packages' defaults.
-    const setup = await page.evaluate(() => {
+    const setup = await page.evaluate((desk) => {
       const st = window.__oip.store
       // No shipped part declares ambient face-flush (on box/pallet/rack, cargo tiles itself against every
       // neighbour, which is too eager). So the gate builds a synthetic declarer, a plain box clone plus the
@@ -138,13 +141,14 @@ async function main() {
         mk('test.flush-box', 'box_b', [2.5, 0.2, 0.1]),
         mk('oip.rack', 'rack1', [5, 0, -2]),
         mk('oip.push-button', 'btn1', [2, 0, -4]),
+        mk('oip.shape', 'desk1', [2, 0, -6], 0, desk),
         mk('oip.stack-light', 'sl1', [3, 0, 5]),
         roller,
       ]
       if (parts.some((p) => !p) || !rackB || !slB) return { ok: false }
       st.loadScene({ version: st.getState().scene.version, parts }, { persist: false })
       return { ok: true, rackHx: rackB.length / 2, rollerHw: (roller.params.width ?? 0.6) / 2, slHz: slB.width / 2 }
-    })
+    }, DESK)
     check('scene loaded (2 boxes, rack, button, stack light, inclined roller)', setup.ok, `rack hx=${setup.rackHx}`)
     await page.waitForTimeout(1200)
     // a session with the PLC editor floated (e.g. a stored layout) has that panel
@@ -208,14 +212,21 @@ async function main() {
     }
     check('plain drop seats corner-first ON the true roller surface', Math.abs(minContact) < 0.01, `contact=${minContact.toFixed(4)}, pos=${overBed.position.map((n) => n.toFixed(3))}`)
 
-    // --- Phase 2: face mount + attach - steer the button next to the rack's +X face ---
-    const bx = 5 + setup.rackHx + 0.3 // on the floor just off the rack's +X face
-    const r2 = await reposition(page, 'btn1', bx, -2)
+    // --- Phase 2: face mount + attach - steer the button to the floor in front of the rack's +Z face, the one
+    // the camera looks at (a point beside either end is hidden behind the rack) ---
+    // the face is the footprint's, read from the app
+    const rackZ1 = await page.evaluate(async () => {
+      const g = await import('/src/core/parts/partGeometry.ts')
+      const rack = window.__oip.store.getState().scene.parts.find((p) => p.id === 'rack1')
+      const fp = g.partFootprint(rack)
+      return rack.position[2] + (fp.cz ?? 0) + fp.hz
+    })
+    const r2 = await reposition(page, 'btn1', 3.5, rackZ1 + 0.3)
     check('button gesture ran', r2.ok, r2.why)
-    check('face-mount snap engaged on the rack with attach', r2.candidate?.targetId === 'rack1' && r2.candidate?.attach === true, JSON.stringify(r2.candidate))
+    check('face-mount snap engaged on the rack with attach', r2.candidate?.targetId === 'rack1' && r2.candidate?.attach === true && r2.candidate?.face === '+Z', JSON.stringify(r2.candidate))
     const btn = await page.evaluate(() => window.__oip.store.getState().scene.parts.find((p) => p.id === 'btn1'))
-    const wantX = 5 + setup.rackHx + 0.03 // back plate (local z −0.03) on the face plane
-    check('button back plate seats ON the face plane', btn && Math.abs(btn.position[0] - wantX) < 0.02, `x=${btn?.position?.[0]}, want=${wantX}`)
+    const wantZ = rackZ1 + 0.03 // back plate (local z −0.03) on the face plane
+    check('button back plate seats ON the face plane', btn && Math.abs(btn.position[2] - wantZ) < 0.02, `pos=${btn?.position}, yaw=${btn?.rotationY}, want z=${wantZ}`)
     check('button ATTACHED (soft-parented under the rack)', btn?.parent === 'rack1', `parent=${btn?.parent}`)
 
     // --- Phase 3: the host carries the attached button; undo unwinds carry, then attachment ---
@@ -241,6 +252,44 @@ async function main() {
     const undone = await page.evaluate(() => window.__oip.store.getState().scene.parts.find((p) => p.id === 'btn1'))
     check('undo restored the button pose', Math.abs(undone.position[0] - 2) < 0.02 && Math.abs(undone.position[2] - -4) < 0.02, `pos=${undone.position}`)
     check('undo detached the button (parent gone with the same entry)', undone.parent === undefined, `parent=${undone.parent}`)
+
+    // --- Phase 3b: a face mount takes a host's top when dropped on it, and a side again when dropped beside it.
+    // The camera is put on the desk for this phase and back afterwards, so the later phases see what they did.
+    const camWas = await page.evaluate(() => {
+      const v = window.__oip.view
+      const p = v.camera.position
+      const t = v.controls.target
+      return { px: p.x, py: p.y, pz: p.z, tx: t.x, ty: t.y, tz: t.z }
+    })
+    await page.evaluate(() => window.__oip.view.setCameraPose({ px: 2.6, py: 3.4, pz: -2.6, tx: 2, ty: 0.9, tz: -6 }, { instant: true }))
+    await page.waitForTimeout(300)
+    const rTop = await reposition(page, 'btn1', 2, -6, DESK.height) // a point on the desk's top
+    check('top gesture ran', rTop.ok, rTop.why)
+    check('face mount engaged on the desk', rTop.candidate?.targetId === 'desk1' && rTop.candidate?.attach === true, JSON.stringify(rTop.candidate))
+    const onTop = await page.evaluate(() => window.__oip.store.getState().scene.parts.find((p) => p.id === 'btn1'))
+    check('button LIES on the top, face up (rotationX ≈ -90°)', Math.abs((onTop?.rotationX ?? 0) + Math.PI / 2) < 1e-6, `rotationX=${onTop?.rotationX}`)
+    // its back plate (local z -0.03) is on the top, so its origin is 0.03 above it
+    check('button back plate seats ON the top', onTop && Math.abs(onTop.position[1] - (DESK.height + 0.03)) < 0.005, `y=${onTop?.position?.[1]}`)
+    check('button is over the desk', onTop && Math.abs(onTop.position[0] - 2) < DESK.length / 2 && Math.abs(onTop.position[2] + 6) < DESK.width / 2, `pos=${onTop?.position}`)
+    check('button ATTACHED to the desk', onTop?.parent === 'desk1', `parent=${onTop?.parent}`)
+
+    const rSide = await reposition(page, 'btn1', 2 + DESK.length / 2 + 0.25, -6) // the floor beside its +X side
+    check('side gesture ran', rSide.ok, rSide.why)
+    const onSide = await page.evaluate(() => window.__oip.store.getState().scene.parts.find((p) => p.id === 'btn1'))
+    check('button STANDS UPRIGHT again on the side (tilt cleared)', onSide && onSide.rotationX === undefined && onSide.rotationZ === undefined, `rotationX=${onSide?.rotationX}`)
+    check('button back plate seats ON the +X side', onSide && Math.abs(onSide.position[0] - (2 + DESK.length / 2 + 0.03)) < 0.02, `x=${onSide?.position?.[0]}`)
+    check('button faces out of the +X side (yaw ≈ 90°)', onSide && Math.abs(onSide.rotationY - Math.PI / 2) < 1e-6, `rot=${onSide?.rotationY}`)
+
+    await page.keyboard.press('Control+z') // the side mount
+    await page.waitForTimeout(150)
+    const backOnTop = await page.evaluate(() => window.__oip.store.getState().scene.parts.find((p) => p.id === 'btn1'))
+    check('undo lays the button back on the top (tilt with the pose, one entry)', Math.abs((backOnTop?.rotationX ?? 0) + Math.PI / 2) < 1e-6, `rotationX=${backOnTop?.rotationX}`)
+    await page.keyboard.press('Control+z') // the top mount
+    await page.waitForTimeout(150)
+    const off = await page.evaluate(() => window.__oip.store.getState().scene.parts.find((p) => p.id === 'btn1'))
+    check('undo takes the button off the desk, upright and unparented', off && off.rotationX === undefined && off.parent === undefined && Math.abs(off.position[0] - 2) < 0.02 && Math.abs(off.position[2] + 4) < 0.02, `pos=${off?.position}, parent=${off?.parent}`)
+    await page.evaluate((p) => window.__oip.view.setCameraPose(p, { instant: true }), camWas)
+    await page.waitForTimeout(300)
 
     // --- Phase 4: Shift+G + Alt face snap (collision-reposition alignment) - an undeclared part
     // (stack light) backs onto a crate's face at the picked height, and Z picks the alignment axis.

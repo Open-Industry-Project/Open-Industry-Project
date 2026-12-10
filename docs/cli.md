@@ -156,6 +156,11 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   the scene on load, never written. A new part is proposed at `--at` (default: the host's centre); a placed part
   being re-seated is proposed where it stands, at its own yaw, unless `--at` / `--rot` say otherwise. Without
   `--host`, a new part needs `--at`.
+  - a device that mounts on a `face` (a push button, an HMI) seats on a face of the host's footprint box. A point
+  over the host, at its top or above, takes the top, and the device lies face up. A point beside the host, or under
+  its top, takes the nearest side. The `face` line of the report names the face it took (`top`, `+X`, `-X`, `+Z`,
+  `-Z`, in the host's own axes). To put several devices on one side, give each a point beside that face, outside
+  the host.
 - **`npm run rename-tag -- <project-folder> <from> <to> [--pou <name>]`** - rename a PLC tag in the program files and
   every part wired to it, the PLC panel's rename. `--pou` names the POU that declares it (none = a top-level tag). A
   name that would collide is refused with the reason. Tests are not changed; it warns about each one that still

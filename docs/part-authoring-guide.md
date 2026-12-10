@@ -1018,10 +1018,12 @@ The manifest's `snap` declares how the part connects to others:
 
 - **`mounts`** seats a device on a host surface (a sensor or diverter onto a conveyor guard), with `yOffset` /
   `outwardOffset` standoffs and `fitRangeParam` auto-fitting a beam range across the belt.
-  - `accepts: 'face'` seats on the nearest vertical face of any part's footprint box. Every part advertises its
-    four side faces, and the seat is 2-D: it slides along the face and in height with the drag, clamped to the
-    face (a push button or HMI panel on a cabinet's flank; see
-    [push-button/part.js](../examples/parts/push-button/part.js)).
+  - `accepts: 'face'` seats on a face of any part's footprint box. Every part advertises its four side faces and
+    its top, and the seat is 2-D: it slides over the face with the drag, clamped to it (a push button or HMI panel
+    on a cabinet's flank, or on a console's desk; see [push-button/part.js](../examples/parts/push-button/part.js)).
+    A drop over the host, at its top or above, takes the top: the device lies with local +Z up (`face: 'out'`), at
+    the quarter turn about the host nearest its yaw. A drop beside the host, or under its top, takes the nearest
+    side. A conveyor has no top face, since its top is the bed.
   - `attach: true` soft-parents the device under its host on commit, so moving the host carries it (detach is
     the tree's "Unparent").
   - `mounts` is a list and every entry is tried. The best fit is taken, whatever the declaration order. A device that seats

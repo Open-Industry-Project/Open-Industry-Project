@@ -111,6 +111,8 @@ const hostRotDeg = degrees('--host-rot')
 
 const r4 = (n) => Math.round(n * 1e4) / 1e4
 const r6 = (n) => Math.round(n * 1e6) / 1e6
+// the tilt a snap sets (a face mount lays a device on a host's top), rounded like the rest of the pose
+const tiltOf = (pose, r) => ({ ...(pose.rotationX !== undefined ? { rotationX: r(pose.rotationX) } : {}), ...(pose.rotationZ !== undefined ? { rotationZ: r(pose.rotationZ) } : {}) })
 // degrees in (-180, 180]
 const deg = (rad) => {
   const d = r4((rad * 180) / Math.PI) % 360
@@ -302,7 +304,7 @@ try {
   // written file keeps it.
   let committed = null
   if (c) {
-    const pose = { position: c.pose.position.map(r6), rotationY: r6(c.pose.rotationY) }
+    const pose = { position: c.pose.position.map(r6), rotationY: r6(c.pose.rotationY), ...tiltOf(c.pose, r6) }
     const base = existing ? sceneParts.map((p) => (p.id === mover.id ? mover : p)) : [...sceneParts, mover]
     committed = commitSnap(base, mover.id, { ...c, pose })
   }
@@ -352,7 +354,7 @@ try {
       for (const [k, v] of Object.entries(mover.params)) if (JSON.stringify(v) !== JSON.stringify(before.params[k])) rawMover.params = { ...rawMover.params, [k]: v }
     }
     const round = (o) => (o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? r6(v) : v])) : o)
-    const pose = { position: c.pose.position.map(r6), rotationY: r6(c.pose.rotationY) }
+    const pose = { position: c.pose.position.map(r6), rotationY: r6(c.pose.rotationY), ...tiltOf(c.pose, r6) }
     lib.scene.parts = [...commitSnap(raw, mover.id, { ...c, pose, paramOverrides: round(c.paramOverrides), targetParamOverrides: round(c.targetParamOverrides) })]
     lib.save()
     wrote = { project: projectArg, id: mover.id, added: !existing }
@@ -385,6 +387,9 @@ try {
     const l = toLocalXZ(about, pose.position[0], pose.position[2])
     return { position: [r4(l.x), r4(pose.position[1] - about.position[1]), r4(l.z)], rotationYDeg: deg(pose.rotationY - (about.rotationY ?? 0)) }
   }
+  // A 'face' mount seats on a face of the host's footprint box. Name the one the point chose, in the host's own axes.
+  const faceSide = c?.face ?? null
+
   const report = {
     mover: moverPkg.id,
     ...(existing ? { reseats: existing.id } : {}),
@@ -398,10 +403,11 @@ try {
           onto: c.targetId === 'host' ? hostReport.id : c.targetId,
           via: c.via ?? null,
           join: c.join ?? null,
-          pose: { position: c.pose.position.map(r4), rotationY: r4(c.pose.rotationY), rotationYDeg: deg(c.pose.rotationY) },
+          pose: { position: c.pose.position.map(r4), rotationY: r4(c.pose.rotationY), rotationYDeg: deg(c.pose.rotationY), ...tiltOf(c.pose, r4) },
           poseInHost: localPose(c.pose, target),
           fits: fitted,
           hostFits: hostFitted,
+          ...(faceSide ? { face: faceSide } : {}),
           attach: c.attach ?? false,
           override: c.override ?? false,
           cost: r4(c.cost),
@@ -423,10 +429,11 @@ try {
     if (!c) console.log(`✗ no snap - ${reason}`)
     else {
       console.log(`✓ snapped: ${feature}${c.join ? `  [${c.join}]` : ''}${host ? '' : `  onto ${c.targetId}`}`)
-      console.log(`  pose      position (${report.pose.position.join(', ')})  rotationY ${report.pose.rotationY} rad (${report.pose.rotationYDeg} deg)  [world]`)
+      console.log(`  pose      position (${report.pose.position.join(', ')})  rotationY ${report.pose.rotationY} rad (${report.pose.rotationYDeg} deg)${report.pose.rotationX ? `  rotationX ${report.pose.rotationX} rad` : ''}${report.pose.rotationZ ? `  rotationZ ${report.pose.rotationZ} rad` : ''}  [world]`)
       console.log(`  in host   position (${report.poseInHost.position.join(', ')})  yaw ${report.poseInHost.rotationYDeg} deg  [${report.onto}'s frame: x along, y up from its origin, z across]`)
       for (const p of fitted) console.log(`  fits      ${p.key} = ${p.value}  (was ${p.default})`)
       for (const p of hostFitted) console.log(`  host fits ${p.key} = ${p.value}  (was ${p.default})`)
+      if (faceSide) console.log(`  face      ${report.onto}'s ${faceSide === 'top' ? 'top' : `${faceSide} side`} (its own axes). A point over the host, at its top or above, takes the top. A point beside a face, or under the top, takes the nearest side`)
       if (c.attach) console.log('  attach    soft-parents the mover under the host')
       console.log(`  junction  (${report.junction.join(', ')})  cost ${report.cost}${c.override ? '  [body-overlap override]' : ''}`)
       const o = onCommit

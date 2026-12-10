@@ -544,6 +544,9 @@ function seat(
       ...(c.join ? { join: c.join } : {}),
       position: seated.position.map(round),
       rotationY: round(seated.rotationY),
+      ...(seated.rotationX ? { rotationX: round(seated.rotationX) } : {}),
+      ...(seated.rotationZ ? { rotationZ: round(seated.rotationZ) } : {}),
+      ...(c.face ? { face: c.face } : {}),
       ...(c.paramOverrides ? { fits: c.paramOverrides } : {}),
       ...(c.targetParamOverrides ? { hostFits: c.targetParamOverrides } : {}),
       ...(parent ? { parent } : {}),
@@ -558,7 +561,9 @@ const snapPart: AgentTool = {
     'or merged into its side, a sensor on a belt guard, a blade stop on a roller bed, a button on a cabinet face. ' +
     'Give `onto` (the host part id) and/or `near` ([x,y,z] where it is dropped; default: the host\'s top centre, or ' +
     'the part\'s own position). The pose, any params the snap fits (e.g. a sensor\'s range across the belt) and a ' +
-    'mount\'s parenting are applied as ONE undo step. Use it after add_part instead of guessing a mounting pose.',
+    'mount\'s parenting are applied as ONE undo step. Use it after add_part instead of guessing a mounting pose. ' +
+    'A button or a panel that mounts on a face takes the host\'s top when `near` is over the host (the default), ' +
+    'lying face up, and the nearest side when `near` is beside it or under its top. The result names the `face`.',
   inputSchema: {
     type: 'object',
     properties: {

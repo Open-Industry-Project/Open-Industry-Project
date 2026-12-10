@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ARC_END_EXT, CHAIN_FIT_WIDTH_FACTOR, CURVED_ROLLER_END_EXT, ROLLER_CLASSES, SNAP_FENCE_VISIBLE_THRESHOLD, SNAP_VISIBLE_THRESHOLD, SPUR_SIDE_GAP, STAIRS_STANDARD_RISE, STAIRS_STANDARD_TREAD } from '../types'
 import type { SdkPart } from '../types'
 import { findSnap, findSnapToTarget } from './snapFeatures'
+import { commitSnap } from './snapCommit'
 import { surfaceAlignPose, surfaceRestPose } from './snapSurfacePose'
 import type { SnapPose } from './snapFeatures'
 import { clearPackages, registerPackage } from '../parts/partRegistry'
@@ -1595,6 +1596,66 @@ describe("'face' mounts (a button onto any part's implicit footprint faces)", ()
     const snap = findSnap(button('b'), pose(0.9, 1, 0.3, 0), [cab])
     expect(snap).not.toBeNull()
     expect(snap!.pose.position[2]).toBeCloseTo(0.3 - 0.06, 6)
+  })
+
+  it("lays the device on the host's top, face up, when the seat is over the host at its top or above", () => {
+    registerPackage(cratePkg('acme.desk', 2, 1, 1))
+    registerPackage(buttonPkg())
+    const desk = crate('desk', 'acme.desk', 0, 0, 0, 0.3) // top at y 1
+    const snap = findSnap(button('b'), pose(0.2, 1, 0.1, 0.4), [desk])
+    expect(snap).not.toBeNull()
+    expect(snap!.face).toBe('top')
+    expect(snap!.attach).toBe(true)
+    // lying on its back, at the host's quarter turn nearest the yaw proposed
+    expect(snap!.pose.rotationX).toBeCloseTo(-Math.PI / 2, 9)
+    expect(snap!.pose.rotationZ).toBe(0)
+    expect(snap!.pose.rotationY).toBeCloseTo(0.3, 9)
+    const e = { x: snap!.pose.rotationX!, y: snap!.pose.rotationY, z: 0 }
+    // its front (+Z) looks up, and its back plate lies on the top, under the point given
+    const front = applyYXZ(e, [0, 0, 1])
+    expect(front[1]).toBeCloseTo(1, 9)
+    const plate = applyYXZ(e, [0, 0.09, -0.06])
+    expect(snap!.pose.position[1] + plate[1]).toBeCloseTo(1, 9)
+    expect(snap!.junction.y).toBeCloseTo(1, 9)
+    expect(snap!.pose.position[0] + plate[0]).toBeCloseTo(snap!.junction.x, 9)
+    expect(snap!.pose.position[2] + plate[2]).toBeCloseTo(snap!.junction.z, 9)
+    // seated again from where it lies, it stays: the commit and the layout check agree
+    const lying = { ...button('b'), position: snap!.pose.position, rotationY: snap!.pose.rotationY, rotationX: snap!.pose.rotationX } as SdkPart
+    const again = findSnap(lying, { position: lying.position, rotationY: lying.rotationY }, [desk])
+    expect(again!.face).toBe('top')
+    for (let k = 0; k < 3; k++) expect(again!.pose.position[k]).toBeCloseTo(snap!.pose.position[k]!, 9)
+    // another quarter turn about the host when the yaw proposed is nearer it
+    expect(findSnap(button('b'), pose(0.2, 1, 0.1, 0.3 + 1.5), [desk])!.pose.rotationY).toBeCloseTo(0.3 + Math.PI / 2, 9)
+  })
+
+  it('takes a side under the top or beside the host, stood upright again, and names the side', () => {
+    registerPackage(cratePkg('acme.desk', 2, 1, 1))
+    registerPackage(buttonPkg())
+    const desk = crate('desk', 'acme.desk', 0, 0, 0)
+    // inside the host in plan, but well under its top: the nearest side, as a drop at floor level always did
+    const low = findSnap(button('b'), pose(0.9, 0.3, 0, 0), [desk])
+    expect(low!.face).toBe('+X')
+    expect(low!.pose.rotationX).toBe(0)
+    // a device lying on the top, dragged off beside the -Z side
+    const lying = { ...button('b'), rotationX: -Math.PI / 2 } as SdkPart
+    const side = findSnap(lying, pose(0, 0.5, -0.7, 0), [desk])
+    expect(side!.face).toBe('-Z')
+    expect(side!.pose.rotationX).toBe(0)
+    const parts = commitSnap([desk, lying], 'b', side!)
+    expect((parts[1] as SdkPart).rotationX).toBeUndefined()
+    const onTop = commitSnap([desk, button('b')], 'b', findSnap(button('b'), pose(0, 1, 0, 0), [desk])!)
+    expect((onTop[1] as SdkPart).rotationX).toBeCloseTo(-Math.PI / 2, 9)
+    expect((onTop[1] as SdkPart).parent).toBe('desk')
+  })
+
+  it('has no top face on a conveyor: its top is the bed', () => {
+    registerPackage(customRollerPkg())
+    registerPackage(buttonPkg('acme.button2', false))
+    const host = customRoller('rc_t', 0, 0) // faces span world y 0.35..0.8
+    const snap = findSnap(button('b', 'acme.button2'), pose(0, 0.8, 0, 0), [host])
+    expect(snap).not.toBeNull()
+    expect(snap!.face).not.toBe('top')
+    expect(snap!.pose.rotationX).toBe(0)
   })
 
   it('also mounts on a conveyor face (an e-stop on the frame), and stays pose-only without `attach`', () => {

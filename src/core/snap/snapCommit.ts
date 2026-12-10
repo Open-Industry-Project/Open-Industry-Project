@@ -2,7 +2,7 @@
 // withSnapOverrides), the agent door's snap_part and the headless `npm run snap-part --write` all apply a
 // findSnap candidate through this, so the three cannot drift.
 //
-// A committed snap writes four things and only these: the mover's pose, the params the snap fits on the mover
+// A committed snap writes four things and only these: the mover's pose (with its tilt, when the snap sets one), the params the snap fits on the mover
 // (`paramOverrides`, e.g. an eye's range across the belt), the params it fits on the host
 // (`targetParamOverrides`, e.g. a barrier's corner-partner post), and, for an `attach` mount, the soft parent
 // (skipped where it would make a hierarchy cycle). Everything else a snap "does" (a guard opening where a conveyor
@@ -10,13 +10,30 @@
 // the seam resolvers each time it resolves (core/scene/sceneResolve.ts), so it is never written.
 
 import { wouldCreateCycle } from '../scene/hierarchy'
-import type { SnapCandidate } from './snapFeatures'
+import type { SnapCandidate, SnapPose } from './snapFeatures'
 import type { PartInstance } from '../types'
 
 export interface CommitSnapOptions {
   /** also write the candidate's pose onto the mover (default true). The editor's live drag leaves it off: its
    *  gesture already moved the part to the pose it previews. */
   pose?: boolean
+}
+
+/**
+ * `part` at `pose`. A pose that carries a tilt writes it, and a tilt of 0 clears the part's own (a device moved from
+ * a host's top to its side stands upright again). A pose with no tilt leaves the part's as it is.
+ */
+export function withSnapPose<T extends PartInstance>(part: T, pose: SnapPose): T {
+  const next = { ...part, position: [...pose.position] as [number, number, number], rotationY: pose.rotationY }
+  if (pose.rotationX !== undefined) {
+    if (pose.rotationX !== 0) next.rotationX = pose.rotationX
+    else delete next.rotationX
+  }
+  if (pose.rotationZ !== undefined) {
+    if (pose.rotationZ !== 0) next.rotationZ = pose.rotationZ
+    else delete next.rotationZ
+  }
+  return next
 }
 
 /** Whether committing `c` for `movingId` soft-parents it under the snap target (an `attach` mount, no cycle). */
@@ -35,7 +52,7 @@ export function commitSnap(parts: readonly PartInstance[], movingId: string, c: 
   return parts.map((p) => {
     if (p.id === movingId) {
       let next = p
-      if (pose) next = { ...next, position: [...c.pose.position] as [number, number, number], rotationY: c.pose.rotationY } as PartInstance
+      if (pose) next = withSnapPose(next, c.pose)
       if (c.paramOverrides) next = { ...next, params: { ...(next as { params?: object }).params, ...c.paramOverrides } } as PartInstance
       if (attach && next.parent !== c.targetId) next = { ...next, parent: c.targetId } as PartInstance
       return next

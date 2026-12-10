@@ -50,6 +50,7 @@ import type { DisplayUnits } from '../../core/units'
 import { FLOOR_SURFACE_Y } from '../../core/types'
 import type { BeltGuardOpeningSpec, SdkPart, PartInstance, SceneJSON } from '../../core/types'
 import type { SnapPose } from '../../core/snap/snapFeatures'
+import { withSnapPose } from '../../core/snap/snapCommit'
 import type { GizmoConstraint, GizmoHandle, GizmoSnap, GuardOpeningHandle, GuardWallPoint, ResizeHandle, RobotHandle } from '../../render/api'
 import { guardOpeningsTarget } from '../store/store'
 import type { EditorState } from '../store/store'
@@ -506,7 +507,7 @@ export function moveBand(ec: EditorController, drag: Drag & { kind: 'band' }, e:
 }
 
 /** pure: a copy of `start` with the given poses applied (no transient side effect). A pose that carries
- *  the full-orientation tilt (rotationX/Z - only the Alt surface alignment emits them) writes it, zeros
+ *  the full-orientation tilt (rotationX/Z: the Alt surface alignment, a face mount) writes it, zeros
  *  included (an aligned wall pose clears a previous tilt); a pose without keeps the part's own tilt. */
 export function posedScene(start: SceneJSON, poses: Map<string, SnapPose>): SceneJSON {
   return {
@@ -514,16 +515,7 @@ export function posedScene(start: SceneJSON, poses: Map<string, SnapPose>): Scen
     parts: start.parts.map((p) => {
       const pose = poses.get(p.id)
       if (!pose) return p
-      const next = { ...p, position: pose.position, rotationY: pose.rotationY } as PartInstance
-      if (pose.rotationX !== undefined) {
-        if (pose.rotationX !== 0) next.rotationX = pose.rotationX
-        else delete next.rotationX
-      }
-      if (pose.rotationZ !== undefined) {
-        if (pose.rotationZ !== 0) next.rotationZ = pose.rotationZ
-        else delete next.rotationZ
-      }
-      return next
+      return withSnapPose(p, pose)
     }),
   }
 }

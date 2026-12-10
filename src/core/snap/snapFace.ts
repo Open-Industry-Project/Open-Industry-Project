@@ -3,12 +3,13 @@
 
 import { SNAP_FACE_MIN_Y_OVERLAP, SNAP_FACE_THRESHOLD, SNAP_ROTATION_COST_WEIGHT } from '../types'
 import type { PartInstance } from '../types'
-import { angleDiff, clamp, normalizeAngle } from '../math'
-import { rotateXZ as rotXZ } from '../transforms'
+import { angleDiff, clamp, normalizeAngle, quatFromYXZ } from '../math'
+import { rotateXZ as rotXZ, toLocalXZ } from '../transforms'
 import type { SnapMount } from '../parts/partApi'
 import { isConveyorLike, partFootprint, toWorldXZ } from '../parts/partGeometry'
+import { qApply } from '../rig/rigPose'
 import { bodyOverlapsXZ, flushOnEdges, nearestRectEdge, posedClone, rectMoverFaces, type WorldEdge } from './snapShared'
-import type { SnapCandidate, SnapPose } from './snapFeatures'
+import type { SnapCandidate, SnapFaceName, SnapPose } from './snapFeatures'
 
 // --- the face engine: implicit footprint faces ('face' mounts + generic flush) ---
 
@@ -18,7 +19,7 @@ import type { SnapCandidate, SnapPose } from './snapFeatures'
  * footprint is degenerate (a group container, an unresolved package, a flat decal thinner than the overlap
  * minimum), which is what keeps those out of the face engine entirely.
  */
-function footprintWorldEdges(part: PartInstance): { edges: WorldEdge[]; y0: number; y1: number } | null {
+function footprintWorldEdges(part: PartInstance): { edges: WorldEdge[]; y0: number; y1: number; cx: number; cz: number; hx: number; hz: number } | null {
   const fp = partFootprint(part)
   if (fp.hx < 0.01 || fp.hz < 0.01) return null
   const y0 = part.position[1] + fp.y0
@@ -38,15 +39,24 @@ function footprintWorldEdges(part: PartInstance): { edges: WorldEdge[]; y0: numb
     const o = rotXZ(e.out.x, e.out.z, part.rotationY)
     return { ax: a.x, az: a.z, bx: b.x, bz: b.z, outX: o.x, outZ: o.z }
   })
-  return { edges, y0, y1 }
+  return { edges, y0, y1, cx, cz, hx: fp.hx, hz: fp.hz }
 }
 
+/** the side faces, in the order footprintWorldEdges lists them */
+const SIDE_NAMES: readonly SnapFaceName[] = ['+X', '-X', '+Z', '-Z']
+
+/** how far under a host's top a seat still counts as on it (m) */
+const TOP_REACH = 0.01
+
 /**
- * A `'face'` mount: the device seats on the nearest vertical face of the target's footprint box. Every part
- * advertises its four side faces implicitly, with no host declaration. Unlike the rail mount (seatOnRail, a
+ * A `'face'` mount: the device seats on a face of the target's footprint box. Every part advertises its four
+ * side faces and its top implicitly, with no host declaration. A seat over the host in plan, at its top or above,
+ * takes the top (a console's desk): the device lies with local +Z up (`face: 'out'`) or down, turned to the
+ * quarter turn about the host nearest the proposed yaw. A conveyor has no top face, since its top is the bed.
+ * Otherwise it takes the nearest side face. Unlike the rail mount (seatOnRail, a
  * point-to-segment seat at a fixed elevation), a face seat is 2-D: the contact slides along the face with the
  * cursor and in height, both clamped to the face rect. A push button can sit anywhere on a cabinet's flank,
- * and a Y-handle drag moves it up and down the face. The device basis is yaw-only: local +Z faces the host
+ * and a Y-handle drag moves it up and down the face. On a side the device basis is yaw-only: local +Z faces the host
  * (`face: 'in'`, default) or away (`'out'`, the usual wall-mounted-button authoring; its front looks out).
  * `fitRangeParam` is ignored (a face has no span to fit). A mount declaring `attach: true` marks the
  * candidate so the commit soft-parents the device under its host (the button moves with the cabinet).
@@ -62,13 +72,44 @@ export function snapFaceMount(
   if (!host) return null
   // the mount point at the proposed pose steers the seat (not the origin) - an offset contact picks the face
   // it is actually over, matching how seatOnRail gates on the seat
-  const seat = toWorldXZ(posedClone(moving, proposed), mount.at[0], mount.at[2])
-  const seatY = proposed.position[1] + mount.at[1] + (mount.yOffset ?? 0)
+  const tiltX = proposed.rotationX ?? moving.rotationX ?? 0
+  const tiltZ = proposed.rotationZ ?? moving.rotationZ ?? 0
+  const point: [number, number, number] = [mount.at[0], mount.at[1] + (mount.yOffset ?? 0), mount.at[2]]
+  let seat = toWorldXZ(posedClone(moving, proposed), mount.at[0], mount.at[2])
+  let seatY = proposed.position[1] + point[1]
+  if (tiltX !== 0 || tiltZ !== 0) {
+    // a device lying on a top: its mount point is where its own orientation puts it
+    const at = qApply(quatFromYXZ(tiltX, proposed.rotationY, tiltZ), point)
+    seat = { x: proposed.position[0] + at[0], z: proposed.position[2] + at[2] }
+    seatY = proposed.position[1] + at[1]
+  }
+  const off = mount.outwardOffset ?? 0
+  const local = toLocalXZ(target, seat.x, seat.z)
+  const overTop = Math.abs(local.x - host.cx) <= host.hx && Math.abs(local.z - host.cz) <= host.hz && seatY >= host.y1 - TOP_REACH
+  if (overTop && !isConveyorLike(target)) {
+    const quarter = Math.PI / 2
+    const yaw = normalizeAngle(target.rotationY + Math.round(angleDiff(proposed.rotationY, target.rotationY) / quarter) * quarter)
+    const tilt = mount.face === 'out' ? -quarter : quarter
+    const at = qApply(quatFromYXZ(tilt, yaw, 0), point)
+    const x = seat.x - at[0]
+    const y = host.y1 - at[1] + off
+    const z = seat.z - at[2]
+    // over the host in plan, so it mounts from any height above, as a body overlapping a host mounts on a side
+    const turn = Math.abs(angleDiff(yaw, proposed.rotationY))
+    return {
+      pose: { position: [x, y, z], rotationY: yaw, rotationX: tilt, rotationZ: 0 },
+      targetId: target.id,
+      cost: Math.hypot(x - proposed.position[0], y - proposed.position[1], z - proposed.position[2]) + SNAP_ROTATION_COST_WEIGHT * turn,
+      junction: { x: seat.x, y: host.y1, z: seat.z },
+      override: true,
+      face: 'top',
+      ...(mount.attach ? { attach: true } : {}),
+    }
+  }
   const { edge, cx, cz } = nearestRectEdge(host.edges, seat.x, seat.z)
   const contactY = clamp(seatY, host.y0, host.y1)
   const dirZ = mount.face === 'out' ? { x: edge.outX, z: edge.outZ } : { x: -edge.outX, z: -edge.outZ }
   const yaw = normalizeAngle(Math.atan2(dirZ.x, dirZ.z))
-  const off = mount.outwardOffset ?? 0
   const r = rotXZ(mount.at[0], mount.at[2], yaw)
   const x = cx - r.x + edge.outX * off
   const z = cz - r.z + edge.outZ * off
@@ -82,11 +123,13 @@ export function snapFaceMount(
   const rot = Math.abs(angleDiff(yaw, proposed.rotationY))
   const rankDist = Math.hypot(x - proposed.position[0], y - proposed.position[1], z - proposed.position[2])
   return {
-    pose: { position: [x, y, z], rotationY: yaw },
+    // a side seat stands upright: the zeros clear the tilt of a device that lay on a top
+    pose: { position: [x, y, z], rotationY: yaw, rotationX: 0, rotationZ: 0 },
     targetId: target.id,
     cost: rankDist + SNAP_ROTATION_COST_WEIGHT * rot,
     junction: { x: cx, y: contactY, z: cz },
     override,
+    face: SIDE_NAMES[host.edges.indexOf(edge)]!,
     ...(mount.attach ? { attach: true } : {}),
   }
 }

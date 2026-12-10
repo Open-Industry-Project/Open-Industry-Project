@@ -1561,9 +1561,11 @@ export interface SnapMount {
     at: [number, number, number];
     /** the surface kind this mounts on - a tag the host surface advertises. `'conveyorGuard'` is a conveyor's
      *  side rail (advertised implicitly by every conveyor). `'face'` is reserved: every part implicitly
-     *  advertises the four vertical side faces of its footprint box, and a `'face'` mount seats anywhere on the
-     *  nearest face - sliding both along it and in height (clamped to the face rect) - a push button or HMI
-     *  panel landing on a cabinet, a column, a machine frame. Any other tag matches a host's declared
+     *  advertises the four vertical side faces of its footprint box and its top, and a `'face'` mount seats anywhere
+     *  on one, sliding over it (clamped to the face rect): a push button or HMI panel landing on a cabinet, a
+     *  column, a machine frame, a console's desk. A drop over the host, at its top or above, takes the top, and the
+     *  device lies with local +Z up (`face: 'out'`) or down. Any other drop takes the nearest side. A conveyor has no
+     *  top face. Any other tag matches a host's declared
      *  {@link SnapSurface} of that kind. */
     accepts: string;
     /** does local +Z face toward the host (a sensor's beam across the belt) or away (a diverter's body, a
