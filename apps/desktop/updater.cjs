@@ -12,15 +12,29 @@
 // where the same app with no dialog up quits in a second. Dialogs are kept for checks the user asked for.
 //
 // An unpackaged shell never checks: it has no app-update.yml, and it is not an installation to update.
+//
+// A copy installed for all users (`Setup.exe /S /allusers`, installer.nsh) never updates itself. Whoever installed
+// it owns its version, and the person using it usually cannot write to its folder. It checks only when asked, and
+// then says which version is out and who installs it. The installer marks such a copy with a file beside the exe.
+
+const { existsSync } = require('node:fs')
+const { dirname, join } = require('node:path')
+
+/** installer.nsh's OIP_ALL_USERS_FILE */
+const ALL_USERS_FILE = 'all-users.txt'
+
+/** Whether the copy at `exePath` was installed for all users of the computer. */
+const installedForAllUsers = (exePath, exists = existsSync) => exists(join(dirname(exePath), ALL_USERS_FILE))
 
 const UPDATE_DELAY_MS = 15 * 1000
 const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000
 
 /**
  * Wire the updater. `getWindow()` is the app window dialogs belong to (or null). Returns
- * { checkInteractive(win) } for the menu item; a no-op object when not packaged.
+ * { checkInteractive(win) } for the menu item; a no-op object when not packaged. `autoUpdater` and `allUsers` are
+ * given by the unit test only.
  */
-function setupUpdater({ app, dialog, getWindow, notifyReady }) {
+function setupUpdater({ app, dialog, getWindow, notifyReady, autoUpdater, allUsers }) {
   const say = (win, opts) => {
     const parent = win && !win.isDestroyed() ? win : getWindow()
     return parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts)
@@ -40,10 +54,38 @@ function setupUpdater({ app, dialog, getWindow, notifyReady }) {
     }
   }
 
-  const { autoUpdater } = require('electron-updater')
+  autoUpdater ??= require('electron-updater').autoUpdater
+  autoUpdater.logger = { info: (m) => console.log('[update]', m), warn: (m) => console.warn('[update]', m), error: (m) => console.error('[update]', m), debug: () => {} }
+
+  if (allUsers ?? installedForAllUsers(process.execPath)) {
+    autoUpdater.autoDownload = false
+    autoUpdater.autoInstallOnAppQuit = false
+    return {
+      readyVersion: () => null,
+      install: () => {},
+      async checkInteractive(win) {
+        try {
+          const result = await autoUpdater.checkForUpdates()
+          if (!result || !result.isUpdateAvailable) {
+            await say(win, { type: 'info', title: 'Check for Updates', message: "You're up to date.", detail: `Version ${app.getVersion()} is the latest.`, buttons: ['OK'] })
+          } else {
+            await say(win, {
+              type: 'info',
+              title: 'Check for Updates',
+              message: `Version ${result.updateInfo.version} is available.`,
+              detail: `This copy (version ${app.getVersion()}) is installed for all users of this computer, so it does not update itself. Ask whoever manages this computer to install the new version.`,
+              buttons: ['OK'],
+            })
+          }
+        } catch (e) {
+          await say(win, { type: 'error', title: 'Check for Updates', message: 'Could not check for updates.', detail: String(e?.message ?? e), buttons: ['OK'] })
+        }
+      },
+    }
+  }
+
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
-  autoUpdater.logger = { info: (m) => console.log('[update]', m), warn: (m) => console.warn('[update]', m), error: (m) => console.error('[update]', m), debug: () => {} }
 
   // the version downloaded and waiting to install, announced to the page once per version
   let prompted = null
@@ -53,8 +95,8 @@ function setupUpdater({ app, dialog, getWindow, notifyReady }) {
     notifyReady(info.version)
   })
   // Silent, and relaunch after: quitAndInstall() with no arguments runs the installer's full wizard (install for
-  // me or for everyone, the folder ...) in the middle of an update. The installer is one-click per-user anyway
-  // (package.json `nsis`), so there is nothing to ask. Install-on-quit is silent by default.
+  // me or for everyone, the folder ...) in the middle of an update. The installer is one-click (package.json
+  // `nsis`) and this copy is per-user, so there is nothing to ask. Install-on-quit is silent by default.
   const install = () => setImmediate(() => autoUpdater.quitAndInstall(true, true))
 
   const quietCheck = () => autoUpdater.checkForUpdates().catch((e) => console.warn('[update] check failed:', e?.message ?? e))
@@ -99,4 +141,4 @@ function setupUpdater({ app, dialog, getWindow, notifyReady }) {
   }
 }
 
-module.exports = { setupUpdater }
+module.exports = { setupUpdater, installedForAllUsers, ALL_USERS_FILE }

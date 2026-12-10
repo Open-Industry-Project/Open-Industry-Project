@@ -176,11 +176,35 @@ What a packaged app does differently from `npm start` is all in [main.cjs](../ap
 
 ## Installing and updating
 
-The Windows installer is one-click and per-user (`nsis.oneClick`). It installs to
-`%LOCALAPPDATA%\Programs\open-industry-project` with no wizard and no admin rights, so there is no UAC prompt on
-every update, which an all-users install would need.
+The Windows installer is one-click (`nsis.oneClick`) and installs for the current user unless told otherwise. It
+installs to `%LOCALAPPDATA%\Programs\open-industry-project` with no wizard and no admin rights, so there is no UAC
+prompt on every update, which an all-users install would need.
 
-Installed apps update themselves from the release feed (`build.publish`: Cloudflare R2 at
+**For all users of a computer**, an administrator runs the same installer with two switches:
+
+```
+Open-Industry-Project-Setup-<version>.exe /S /allusers
+```
+
+That installs under `%ProgramFiles%\open-industry-project`, with the shortcuts, the uninstall entry, the file
+types and the `openindustry://` link in the machine's own places. It is what a school's or a company's software
+management runs, usually as the system account. Running the next version the same way updates it, and the entry's
+own uninstall command (`... /allusers /S`) removes it. Without an administrator the installer stops with exit code
+740 and changes nothing. Each person's projects and settings stay in their own profile either way. A copy someone
+installed for themself earlier is a separate install and is left alone, apart from the administrator's own.
+
+A copy installed for all users does not update itself: whoever installed it owns its version, and the people
+using it usually cannot write to its folder. Help > Check for Updates... still checks, and names the new version
+and who installs it. The installer marks such a copy with `all-users.txt` beside the exe, which is what
+[updater.cjs](../apps/desktop/updater.cjs) reads.
+
+The one-click installer has no all-users mode of its own, so [installer.nsh](../apps/desktop/installer.nsh) sets
+it from variables electron-builder's templates read at run time. The Desktop workflow's "Install for all users"
+step ([scripts/desktop-allusers-check.mjs](../scripts/desktop-allusers-check.mjs)) installs, launches and
+uninstalls that way before a release is published, and `node --test apps/desktop/updater.test.cjs` covers the
+updater's side.
+
+Apps installed for one user update themselves from the release feed (`build.publish`: Cloudflare R2 at
 `downloads.openindustryproject.org/desktop/`) through [updater.cjs](../apps/desktop/updater.cjs). The app checks
 quietly at launch and every few hours, downloads in the background, then shows a notice in the page
 (`DesktopUpdateToast`) with a Restart button. It never shows a dialog, because a dialog that waits for an answer
@@ -211,6 +235,16 @@ repository secrets `SM_API_KEY`, `SM_CLIENT_CERT_FILE_B64` (the client certifica
 As a fallback, `npm run desktop:release` (`-- --upload`) builds, signs and publishes Windows alone from a machine
 with smctl set up. It uploads over that machine's own connection.
 
+## WinGet
+
+WinGet is Windows' package manager, and software management tools can install and update from its catalogue
+([microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)). The catalogue hosts nothing: each version of
+an app is three small files naming the installer's address in the release feed, its SHA-256 and how to run it.
+`node scripts/desktop-winget.mjs <version> --out <dir>` writes them for a published version, and
+`winget validate --manifest <folder>` checks them. They list the installer once for each scope: `user` is the
+plain silent install, and `machine` adds `/allusers`. Sending them is a pull request to the catalogue, made by a
+person after the release is live, so the catalogue can never hold up a release.
+
 ## Installers and collaboration rooms
 
 A collab room is claimed by the newest build that joins it, and older clients go view-only
@@ -224,7 +258,8 @@ push and a reload loads it. An installer carries its build, so it does not:
   shared room. `npm run pack` is unchecked, for trying a build locally.
 - An older installed app in a newer room is told to update the app, not to reload, because a reload loads the
   same version and the banner comes straight back. That is `NewerBuildBanner`'s desktop variant. Its button runs
-  the shell's own update check (`getDesktopUpdate` in `src/editor/desktop/desktopMenuBridge.ts`, then
+  the shell's own update check, which in a copy installed for all users says who installs the new version
+  (`getDesktopUpdate` in `src/editor/desktop/desktopMenuBridge.ts`, then
   [updater.cjs](../apps/desktop/updater.cjs)). `DESKTOP_UPDATE_URL` (the site, opened in the OS browser) is only
   the fallback for a shell with no update bridge.
 
