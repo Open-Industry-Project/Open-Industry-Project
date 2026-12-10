@@ -2037,9 +2037,16 @@ definePart({
   whole joint speed. The row's `job` counts from 0 and the command tag from 1: command 1 runs the rows that start
   with 0, and 0 on the command tag is no job. A command whose job has no rows runs nothing, and Busy drops at once
   (`check-wiring` warns of a job left empty before one with steps).
-- **Done reads true whenever the robot is idle**, before its first job as well as after each one. A program that
-  pulses Execute and then waits for Done sees the old Done on the same scan, so wait for Busy to rise first (or for
-  Done to fall), then for Done.
+- **A robot with jobs and no command tag runs job 1 on Execute.** A cell whose robot has one program needs a start
+  signal and no job number, so leave `commandTag` unnamed there.
+- **Done reads true once a job has ended**, and stays true until the robot takes the next Execute. It is false
+  before the first job, while a job runs and in fault, so a program that starts the first job and waits for Done
+  never reads one left from before. The robot takes an Execute on its next step, so on a second job a program still
+  reads the last job's Done on the scan that raises Execute: start waiting for Done from the scan after. To hold a
+  start until the robot can take it, read `readyTag`, not Done.
+- **A Move's percent scales its speed, not its acceleration.** A move at 50 % tops out at half the joint speed and
+  still ramps at the joint's full `accel` (or its `jointAccels` entry). To match a data sheet whose slower moves
+  also ramp slower, lower `accel` for the whole robot.
 - **Status tags**, each optional, tell the program where the robot is without a timer: `readyTag` (enabled, idle and
   not in fault: it would take an Execute now), `busyTag` (from the Execute it takes until the job is over), `homeTag`
   (standing still at its first waypoint) and `faultTag`. For anything else a job reaches, such as "clear of the
@@ -2095,7 +2102,8 @@ The six-axis robot, gantry and AGV all use this pattern:
   waypoint row when it has no jobs; a robot with jobs and no command tag runs job 1 on Execute);
 - a **rising edge** on `execute` starts the move (`ctx.rising` diffs the begin-of-tick snapshot, so an edge
   can't be lost over the async bus);
-- `done` reads true while idle;
+- `done` tells the program the move is over (on the six-axis robot, true once a job has ended and until the next
+  Execute is taken; on the gantry and the AGV, true while idle);
 - device tags (vacuum, forks) drive effectors.
 
 Copy it from [six-axis-robot/part.js](../examples/parts/six-axis-robot/part.js). Parts write PLC inputs

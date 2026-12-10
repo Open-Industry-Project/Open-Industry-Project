@@ -231,6 +231,9 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
   let seeded = false
   let cur = new Array<number>(n).fill(0)
   let moving = false
+  // a job or a move has ended since the last start was taken: what Done reports. False before the first one, so a
+  // program that pulses Execute and waits for Done never reads a Done left from before.
+  let ended = false
   let gripClosed = false
   // each grip joint's position: the tool's and the arm's own hand's, the one not gripping standing open
   const gripAt = new Map<string, number>()
@@ -402,13 +405,17 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     const resetTag = tagName(P.resetTag)
     const execute = io.rising(tagName(P.executeTag))
     // Reset clears a fault. A robot with no Reset tag clears it on the next Execute, which then starts.
-    if (fault && (resetTag === '' ? execute : io.rising(resetTag))) fault = false
+    if (fault && (resetTag === '' ? execute : io.rising(resetTag))) {
+      fault = false
+      // the job that failed did not finish
+      ended = false
+    }
     if (execute && !moving && !fault) {
       // A robot with jobs and no command tag runs its first job: a cell with one program has a start signal and no
       // program number. With a tag named, the number it reads is the job, and 0 is none.
       const commandTag = tagName(P.commandTag)
       const cmd = commandTag === '' && jobs > 0 ? 1 : Math.round(io.readNumber(commandTag))
-      // a command with nothing behind it ignores the edge: stay put, Done stays true
+      // a command with nothing behind it ignores the edge: stay put, Done stays as it was
       if (jobs > 0 && cmd >= 1 && cmd <= jobs) {
         job = cmd - 1
         steps = []
@@ -418,11 +425,13 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
         pc = 0
         started = false
         moving = true
+        ended = false
         busySec = 0
       } else if (jobs === 0 && cmd >= 0 && cmd < poses.length) {
         target = cmd
         startMove(poses[target]!)
         moving = true
+        ended = false
         busySec = 0
       }
     }
@@ -458,6 +467,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     const over = job >= 0 ? pc >= steps.length : moveOver(numberRows(P.blendWaypoints).some((r) => r[0] === target), blend)
     if (moving && over && busySec >= MIN_MOVE_SEC) {
       moving = false
+      ended = true
       job = -1
     }
 
@@ -485,7 +495,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     // the lamp is the tool's: a hand gripping leaves it dark
     if (decl.lamp) io.lamps[decl.lamp] = gripClosed && !ownHand
     const doneTag = tagName(P.doneTag)
-    if (doneTag) io.writeTag(doneTag, !moving && !fault)
+    if (doneTag) io.writeTag(doneTag, ended && !moving && !fault)
     const readyTag = tagName(P.readyTag)
     if (readyTag) io.writeTag(readyTag, enabled && !moving && !fault)
     const busyTag = tagName(P.busyTag)

@@ -32,7 +32,7 @@ export interface PartAdvice {
   /** something that is probably a mistake, each with the fix */
   warnings: string[]
   /** a choice the author may have made on purpose, and what the other choice gives */
-  notes: { kind: 'noBed' | 'scriptedArm' | 'nodeDrawsChildren' | 'oneTurnJoint'; text: string }[]
+  notes: { kind: 'noBed' | 'scriptedArm' | 'nodeDrawsChildren' | 'oneTurnJoint' | 'oneJobRobot'; text: string }[]
   /** the part at default params as placement, snapping and the Inspector see it, and what that is read from */
   footprint?: AdviceBox
   footprintFrom?: string
@@ -86,6 +86,19 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
       kind: 'scriptedArm',
       text: `the script moves a gripper through ${arm.length} joints: ${arm.join(', ')}. Declared as a \`robot\`, the host's controller runs the arm from waypoints and jobs kept as params, and the line graph reads where it picks and places: docs/part-authoring-guide.md "Robots: let the host run the controller"`,
     })
+  }
+
+  // A robot taught one job needs no job number: with the command tag left unnamed, Execute runs job 1. A line that
+  // names a tag for it has to write 1 there from the program, a tag the machine's own interface may not have.
+  if (pkg.params.commandTag && robotDeclOfScript(pkg.behavior)) {
+    const rows = defaults.jobs
+    const jobs = new Set(Array.isArray(rows) ? rows.map((r) => (Array.isArray(r) ? r[0] : undefined)) : [])
+    if (jobs.size === 1) {
+      advice.notes.push({
+        kind: 'oneJobRobot',
+        text: 'the robot has one job: with `commandTag` left unnamed on the placed part, Execute runs it, and the program writes no job number',
+      })
+    }
   }
 
   if (rig) {

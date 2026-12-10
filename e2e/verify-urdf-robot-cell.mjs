@@ -122,7 +122,7 @@ try {
   })
   await page.evaluate(() => window.__oip.controller.closePartScene?.())
   await call('add_part', { package: 'oip.platform', position: [0, BASE, 0], name: 'Riser', params: { length: 0.5, width: 0.5, height: BASE, deckSurface: 'deck', showRailings: false } })
-  const robot = await call('add_part', { package: pkgId, position: [0, BASE, 0], name: 'Arm', params: { commandTag: 'Cmd', executeTag: 'Exec', doneTag: 'Done' } })
+  const robot = await call('add_part', { package: pkgId, position: [0, BASE, 0], name: 'Arm', params: { commandTag: 'Cmd', executeTag: 'Exec', readyTag: 'Done' } })
   const idle = await call('get_robot_pose', { id: robot.id })
   const homeRow = await call('get_robot_pose', { id: robot.id, waypoint: 0 })
   check('A  the import idles with the tool straight down', idle.tiltFromDownDeg < 0.5, `tilt ${idle.tiltFromDownDeg}°, row ${idle.row.join(' ')}`)

@@ -256,6 +256,7 @@ if (asJson) {
     if (note('oneTurnJoint')) console.log(`            (${note('oneTurnJoint').text})`)
     if (note('nodeDrawsChildren')) console.log(`            (${note('nodeDrawsChildren').text})`)
     if (note('scriptedArm')) console.log(`            (${note('scriptedArm').text})`)
+    if (note('oneJobRobot')) console.log(`            (${note('oneJobRobot').text})`)
     const list = (label, xs) => xs.length > 0 && console.log(`    ${label.padEnd(8)}${xs.join(', ')}`)
     list('collide', s.colliders)
     list('conveys', s.conveys)

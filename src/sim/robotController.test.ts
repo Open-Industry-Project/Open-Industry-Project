@@ -69,7 +69,7 @@ describe('a URDF robot', () => {
     expect(h).toBeGreaterThan(0)
     const tick = (tags: Record<string, number | boolean>) => stepDirect(h, { simTime: 0, tags }, DT)!
     const idle = tick({ Cmd: 1, Exec: false })
-    expect(idle.tags.Done).toBe(true)
+    expect(idle.tags.Done).toBe(false) // no job has ended yet
     expect(idle.joints.fa).toBe(0.03) // open while the grip is off
     const started = tick({ Cmd: 1, Exec: true })
     expect(started.tags.Done).toBe(false)

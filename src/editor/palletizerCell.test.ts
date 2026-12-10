@@ -164,7 +164,7 @@ describe('palletizer cell waypoints', () => {
     for (const job of [1, 2 + course]) {
       tags[params.commandTag as string] = job
       exec = true
-      for (let n = 0; n === 0 || tags[params.doneTag as string] !== true; n++) {
+      for (let n = 0; n === 0 || tags[params.readyTag as string] !== true; n++) {
         const pose = tick()
         exec = false
         const step = jobs[row]

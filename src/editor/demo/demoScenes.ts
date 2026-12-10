@@ -2409,7 +2409,8 @@ export function createPlcDemoScene(): SceneJSON {
     cupPitchZ: 0.2,
     commandTag: 'ArmCmd',
     executeTag: 'ArmExec',
-    doneTag: 'ArmIdle',
+    // Ready, not Done: the program reads it as "idle", true before the first job too
+    readyTag: 'ArmIdle',
     enableTag: 'ArmEnable',
     waypoints: [P.home, ...P.waypoints.map((w) => w.pose)],
     waypointNames: PALLETIZER_WAYPOINT_NAMES.join('\n'),

@@ -74,7 +74,7 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
     pose: { type: 'numberList', rows: 1, columns, arity, default: [home], label: 'Idle pose', group: 'Start state', desc: 'The pose the robot rests in until its first command.' },
     commandTag: tag('in', 'INT', 'Command tag (job number)', 'Which job to run: 1 is the first job. With no tag here, Execute runs job 1. A robot with no jobs takes a waypoint row here instead (0 is the first). Set it before pulsing Execute.'),
     executeTag: tag('in', 'BOOL', 'Execute tag (rising edge runs it)', 'Pulse this false to true to start the job. Holding it true does not repeat it.'),
-    doneTag: tag('out', 'BOOL', 'Done tag (true while idle)', 'True whenever the robot is ready for the next command. Wait for it before pulsing Execute again. It stays false while the robot is in fault.'),
+    doneTag: tag('out', 'BOOL', 'Done tag (the last job has ended)', 'True once a job or a move has ended, until the robot takes the next Execute. False before the first one and while the robot is in fault. To hold a start until the robot can take it, read Ready.'),
     readyTag: tag('out', 'BOOL', 'Ready tag', 'True while the robot would take an Execute now: enabled, idle and not in fault.', 'Comms/Status'),
     busyTag: tag('out', 'BOOL', 'Busy tag', 'True from the Execute the robot takes until its job or move is over.', 'Comms/Status'),
     homeTag: tag('out', 'BOOL', 'At home tag', 'True while the arm stands still at its first waypoint.', 'Comms/Status'),

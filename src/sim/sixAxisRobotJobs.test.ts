@@ -105,7 +105,7 @@ const near = (q: readonly number[], pose: readonly number[], tol = 0.01) => q.ev
 describe('six-axis robot jobs', () => {
   it('runs a job by number, all of its moves, and reports Done only when it is over', () => {
     const r = robot({ jobs: [[0, MOVE, 1, 0], [0, MOVE, 3, 0]], jobNames: 'Swing' })
-    expect(r.tags['Done']).toBe(true)
+    expect(r.tags['Done']).toBe(false) // no job has ended yet
     r.run(1)
     expect(r.tags['Done']).toBe(false)
     const poses = r.untilDone()
@@ -147,7 +147,7 @@ describe('six-axis robot jobs', () => {
     const r = robot({ jobs: [[0, MOVE, 3, 0]] })
     for (const cmd of [0, 2, -1]) {
       r.run(cmd)
-      expect(r.tags['Done']).toBe(true)
+      expect(r.tags['Done']).toBe(false)
     }
     expect(near(r.tick(), WAYPOINTS[0]!)).toBe(true)
   })
@@ -336,7 +336,8 @@ describe('six-axis robot jobs', () => {
       expect(near(r.tick(), WAYPOINTS[0]!)).toBe(true)
       r.tags['Reset'] = true
       r.tick()
-      expect([r.tags['Fault'], r.tags['Done'], r.tags['Ready']]).toEqual([false, true, true])
+      // the job that failed did not finish, so Done stays false until one does
+      expect([r.tags['Fault'], r.tags['Done'], r.tags['Ready']]).toEqual([false, false, true])
       r.run(1)
       expect(near(r.untilDone().at(-1)!, WAYPOINTS[3]!)).toBe(true)
     })
