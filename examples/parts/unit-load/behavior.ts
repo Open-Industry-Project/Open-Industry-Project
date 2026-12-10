@@ -29,7 +29,8 @@ definePart({
   params: {
     wrapped: { type: 'boolean', default: false, attribute: true, label: 'Stretch wrapped', desc: 'The load is stretch-wrapped: at Run it is one rigid body with film round it, and it carries the mark wrapped for anything downstream that checks. Off, its pieces start loose.' },
     loadId: { type: 'string', default: '', attribute: true, label: 'Load ID', desc: 'The label on the load (an SSCC, a licence plate). Carried as the mark loadId, so a scanner or a program can tell loads apart.' },
-    courses: { type: 'number', default: 3, min: 0, max: 4, step: 1, label: 'Courses', group: 'Stack', desc: 'With no cargo filed under the load, it stacks this many courses of cases on a pallet itself (0.4 m each; three is a full load). 0 = the load is the pallet and cases filed under it.' },
+    courses: { type: 'number', default: 3, min: 0, max: 4, step: 1, label: 'Courses', group: 'Stack', desc: 'With no cargo filed under the load, it stacks this many courses of cases on a pallet itself (each as tall as Case height; three of 0.4 m is a full load). 0 = the load is the pallet and cases filed under it.' },
+    caseHeight: { type: 'number', unit: 'm', default: 0.4, min: 0.05, max: 1, step: 0.005, label: 'Case height', group: 'Stack', desc: 'Height of each case it stacks itself. The load stands the pallet (0.135 m) plus Courses times this tall, so a load of a given height is its height less the pallet, divided by the courses.' },
     size: {
       type: 'enum', default: '1219x1016', label: 'Pallet size', group: 'Stack',
       desc: 'Footprint of the pallet it stacks on, from the six of ISO 6780. The layer follows it: five cases on the two 1.2 x 1.0 m sizes, four laid straight on 1200 x 800 mm, four in a pinwheel on the square sizes.',

@@ -245,7 +245,8 @@ export function unitLayerFor(size: unknown): { layer: typeof UNIT_LAYER; dx: num
 
 /**
  * The pieces of a unit load that stacks its own load: a pallet of its `size` and `courses` courses of the layer that
- * footprint takes (unitLayerFor), each course turned a half-turn on the one below. Empty unless the part is a unit load (package `unit`) with a `courses` param
+ * footprint takes (unitLayerFor), each course turned a half-turn on the one below and `caseHeight` tall (0.4 m
+ * without the param). Empty unless the part is a unit load (package `unit`) with a `courses` param
  * above 0 and NO cargo filed under it, because filed cargo is the load whenever there is any (unitMembers).
  *
  * The pieces are the load's own, authored by its params: nothing is inferred and nothing is saved per piece. Each is a
@@ -260,6 +261,9 @@ export function unitPieces(parts: readonly PartInstance[], unit: PartInstance, k
   const cv = unit.params.courses ?? pkg.params.courses?.default
   const courses = typeof cv === 'number' ? Math.min(8, Math.max(0, Math.round(cv))) : 0
   if (courses === 0 || unitMembers(parts, unit.id, kids).length > 0) return []
+  // a load whose courses are not the standard 0.4 m: the case's height, so a load of a given height can be stacked
+  const ch = unit.params.caseHeight ?? pkg.params.caseHeight?.default
+  const caseHeight = typeof ch === 'number' && ch > 0 ? Math.min(1, Math.max(0.05, ch)) : UNIT_CASE[1]
   const col = unit.params.caseColor ?? pkg.params.caseColor?.default
   const caseColor = typeof col === 'string' ? col : '#ffffff'
   const uq = partQuat(unit)
@@ -289,8 +293,8 @@ export function unitPieces(parts: readonly PartInstance[], unit: PartInstance, k
     const flip = c % 2 === 1 ? -1 : 1
     for (const { dx, dz, turned } of layer) {
       const turns = (turned ? -1 : 0) + (flip < 0 ? 2 : 0)
-      add(pieces.case, [loadDx + flip * dx, PALLET_SIZE[1] + UNIT_CASE[1] * (c + 0.5), flip * dz], turns * (Math.PI / 2), {
-        length: UNIT_CASE[0], height: UNIT_CASE[1], width: UNIT_CASE[2], color: caseColor,
+      add(pieces.case, [loadDx + flip * dx, PALLET_SIZE[1] + caseHeight * (c + 0.5), flip * dz], turns * (Math.PI / 2), {
+        length: UNIT_CASE[0], height: caseHeight, width: UNIT_CASE[2], color: caseColor,
       })
     }
   }
