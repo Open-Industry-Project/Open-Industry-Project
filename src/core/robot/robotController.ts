@@ -142,6 +142,8 @@ export interface RobotIo {
 export interface RobotHost {
   /** how far the load `gripper` holds reaches from it along its X, either side (m); undefined when it holds none */
   heldReach?(gripper: string): number | undefined
+  /** the part holds the robot this tick (`ctx.robot.step({ hold: true })`): it acts as it does with Enable off */
+  hold?: boolean
 }
 
 export interface Robot {
@@ -349,7 +351,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     const jobRows = numberRows(P.jobs)
     const jobs = robotJobCount(jobRows, P.jobNames)
     const enableTag = tagName(P.enableTag)
-    const enabled = !io.tagDriven(enableTag) || io.readTag(enableTag)
+    const enabled = host?.hold !== true && (!io.tagDriven(enableTag) || io.readTag(enableTag))
     const dt = io.dt
     const blend = num('blendDeg', 12)
 

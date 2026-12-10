@@ -47,6 +47,8 @@ function robot(overrides: Record<string, ParamValue> = {}) {
   let before: Record<string, number | boolean> = {}
   // what the vacuum holds, as the sim would report it: how far the load reaches, or undefined for nothing
   const held: { reach: number | undefined } = { reach: undefined }
+  // the part holds the robot, as its own step would with ctx.robot.step({ hold: true })
+  const hold = { on: false }
   const ctx = {
     params, dt: DT, joints, grips, lamps: {},
     rising: (t: string) => (t === 'Exec' ? exec && !prevExec : tags[t] === true && before[t] !== true),
@@ -61,7 +63,7 @@ function robot(overrides: Record<string, ParamValue> = {}) {
   }
   // the host's controller, over the rig's joints, as sim/embeddedBehavior.ts gives it to the part
   const controller = createRobot(def.robot === true ? {} : def.robot, JOINTS)
-  ctx.robot = { step: () => controller.step(ctx, { heldReach: () => held.reach }) }
+  ctx.robot = { step: () => controller.step(ctx, { heldReach: () => held.reach, hold: hold.on }) }
   const tick = (): number[] => {
     def.step!(ctx as never)
     prevExec = exec
@@ -70,7 +72,7 @@ function robot(overrides: Record<string, ParamValue> = {}) {
   }
   tick()
   return {
-    tags, reported, grips, held, tick,
+    tags, reported, grips, held, hold, tick,
     /** set the command, pulse Execute for one tick, and return the poses of that tick */
     run(cmd: number): number[] {
       tags['Cmd'] = cmd
@@ -298,6 +300,23 @@ describe('six-axis robot jobs', () => {
       r.tags['Safe'] = true
       r.tick()
       expect(r.tags['Ready']).toBe(true)
+    })
+
+    it('held by its part, brakes to a stop and is not Ready, then carries on', () => {
+      const r = robot({ ...STATUS, jobs: [[0, MOVE, 3, 0]] })
+      r.run(1)
+      ticks(r, 40)
+      r.hold.on = true
+      ticks(r, 120)
+      const stopped = r.tick()
+      expect(r.tick()).toEqual(stopped)
+      expect(near(stopped, WAYPOINTS[3]!)).toBe(false)
+      expect([r.tags['Ready'], r.tags['Busy']]).toEqual([false, true])
+      r.hold.on = false
+      expect(near(r.untilDone().at(-1)!, WAYPOINTS[3]!)).toBe(true)
+      r.hold.on = true
+      r.tick()
+      expect(r.tags['Ready']).toBe(false)
     })
 
     it('faults on a Wait for that runs past its limit, and holds the fault until Reset', () => {

@@ -1996,6 +1996,8 @@ definePart({
   them, so the program's recovery is Reset and then a job that takes the arm home. With neither tag named the job
   ends at the failed step and Done reads true, so name a Fault tag on any robot whose jobs check a grip or limit a
   wait. Enable is not a fault: dropping it holds the job, and raising it carries on.
+- **A stop the part owns** (an E-stop on the robot's own control box, a door switch in its base) goes in as
+  `ctx.robot.step({ hold: ctx.params.eStopPressed })`. A held robot acts as it does with Enable off.
 - **A Move goes to the angle taught.** A joint with more than a turn of range ends on the turn the waypoint names,
   so a waypoint at 190° and one at -170° are different poses of that joint. A taught angle outside the joint's limits
   lands a whole turn away when that is inside them.

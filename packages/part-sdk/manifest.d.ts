@@ -891,9 +891,15 @@ export interface RobotDeclaration {
  * reads true, Done and Ready false, and Execute is ignored until Reset rises (with no `resetTag`, the next Execute
  * clears it and starts). With neither named the job ends at that step. Every tag is optional. Positions are degrees
  * for a revolute joint and millimetres for a prismatic one. The six-axis robot declares them all.
+ *
+ * `step({ hold: true })` holds the robot for that tick as an Enable tag reading false does: the arm brakes to a stop,
+ * the job and its clocks wait, and Ready reads false. It is for a stop the part itself owns, such as an E-stop on its
+ * own control box.
  */
 export interface RobotController {
-    step(): void;
+    step(options?: {
+        hold?: boolean;
+    }): void;
 }
 
 export interface RigServo {

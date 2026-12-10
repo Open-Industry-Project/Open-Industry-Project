@@ -665,7 +665,13 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
         },
       }),
       servos: servoHandles,
-      robot: robot ? Object.freeze({ step: () => robot.step(ctx, { heldReach: (g: string) => heldWidths.v?.[g] }) }) : undefined,
+      // `opts` is part code's object: only its `hold` is read, and only as a boolean
+      robot: robot
+        ? Object.freeze({
+            step: (opts?: unknown) =>
+              robot.step(ctx, { heldReach: (g: string) => heldWidths.v?.[g], hold: typeof opts === 'object' && opts !== null && (opts as { hold?: unknown }).hold === true }),
+          })
+        : undefined,
       servo: (name: string) => (typeof name === 'string' && Object.hasOwn(servoHandles, name) ? servoHandles[name] : undefined),
       // closed-loop reads of the host-applied state (previous tick). Read-only: writes go through the
       // command bags (`ctx.joints` / `ctx.grips`); a write here is silently ignored, not an error.
