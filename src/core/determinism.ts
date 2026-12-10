@@ -210,7 +210,7 @@ export function checkDeterminism(source: string): DeterminismViolation[] {
     const start = m.index
     const before = prevNonSpace(code, start - 1)
     const isMember = before.char === '.'
-    if (!isMember && name in BANNED_GLOBALS && !own.has(name)) {
+    if (!isMember && Object.hasOwn(BANNED_GLOBALS, name) && !own.has(name)) {
       violations.push({ name, reason: BANNED_GLOBALS[name]!, ...lineColOf(source, start) })
     } else if (name === 'random' && isMember) {
       // confirm the object of `.random` is `Math` (the char before the dot is the object's last char)

@@ -57,6 +57,10 @@ describe('checkDeterminism', () => {
     expect(checkDeterminism(`const doublet = 1; doublet\nwindow.x = 1`).map((v) => v.name)).toEqual(['window'])
   })
 
+  it('passes a helper named like an Object.prototype member', () => {
+    expect(checkDeterminism('function valueOf(c) { return c }; const toString = 1; valueOf(toString)')).toEqual([])
+  })
+
   it('ignores banned words inside strings and comments', () => {
     expect(checkDeterminism(`definePart({ step(){ const s = 'Date.now() and fetch()' } })`)).toEqual([])
     expect(checkDeterminism(`definePart({ /* uses Date and Math.random historically */ step(){} })`)).toEqual([])
