@@ -1672,7 +1672,7 @@ never share one. There is no `ctx.state`.
 | Grippers | `grips.name = bool` (`setGrip(name, on)` for a computed name), `measured.grips` (true = actually carrying). If something takes the load out of a closed gripper (the walking pilot, a drag), it drops its whole load, reads false, and stays open until you command it false again |
 | Mobility | `drive(forward, turn)` moves the live root; steer closed-loop off `position` / `forward` |
 | Sensing | `sense(beam)` → `{ hit, distance, color }` (hits cargo and the walking pilot, whose `color` is a mid grey that reads as no colour), `zone(name, filter?)` → cargo count (never the pilot or a box it carries; `{ part }` counts one product, `{ kind }` one kind), `zoneAge(name, filter?)` → that cargo's summed age (s), `weight(link)` → kg on a `loadCell` link |
-| Cargo | `spawn({ part, params, color, mass, offset, yaw, marks })` makes a product: the cargo part `part` names, as if placed, with `params` over its own, `yaw` how far it is turned about the vertical from the part's heading (radians) and `marks` the facts it starts with (a label's code, a destination) ([spawner](../examples/parts/box-spawner/behavior.ts)). The other form, `spawn({ kind, size, ... })` (`kind` `'box'`, the default, `'pallet'` or `'tote'`), makes a bare body. At most 8 a tick, the rest dropped. `despawn(zone)`. See cargo conservation below |
+| Cargo | `spawn({ part, params, color, mass, offset, yaw, marks })` makes a product: the cargo part `part` names, as if placed, with `params` over its own, `yaw` how far it is turned about the vertical from the part's heading (radians) and `marks` the facts it starts with (a label's code, a destination) ([spawner](../examples/parts/box-spawner/behavior.ts)). A unit load spawns as the load it stacks itself, its pallet's underside at the point (`spawn({ part: 'oip.unit-load', params: { courses: 3, wrapped: true } })`). The other form, `spawn({ kind, size, ... })` (`kind` `'box'`, the default, `'pallet'` or `'tote'`), makes a bare body. At most 8 a tick, the rest dropped. `despawn(zone)`. See cargo conservation below |
 | Product state | See below |
 | Lamps | `lamps.name = bool` (`setEmissive(name, on)` for a computed name) |
 | PLC tags | `readTag` (BOOL) / `readNumber` (INT/REAL), `writeTag` (a boolean or a number; `writeNumber` takes only a number), `readText` / `writeText` (a `STRING` tag), `rising` / `falling` edges |
@@ -1718,7 +1718,8 @@ inside its footprint.
   children are the load (nothing inferred), it selects as one, and it starts a run joined and dressed as its
   params say ([unit-load](../examples/parts/unit-load/)). With nothing filed under it, a unit load with a
   `courses` param above 0 stacks the standard load itself (a 48 x 40 in pallet under courses of the
-  0.6 x 0.4 x 0.4 case layer) as real cargo.
+  0.6 x 0.4 x 0.4 case layer) as real cargo. That is also what `ctx.spawn` makes of one, so a spawner set to a unit
+  load feeds a line loaded pallets, wrapped or not as its settings say.
 
 ### `react`: a part that only answers its inputs
 

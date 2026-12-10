@@ -52,4 +52,17 @@ describe('a product param', () => {
     // the default's part is gone from the project
     expect(productFindings([feed({})] as PartInstance[]).map((f) => f.product)).toEqual([CRATE])
   })
+
+  it('takes a unit load on a spawner, and reports one on a part that stores single items', () => {
+    const LOAD = 'acme.load'
+    const RACK = 'acme.rack'
+    registerPackage(pkg(LOAD, { unit: {} }))
+    registerPackage(pkg(RACK, { holds: { part: CRATE, partParam: 'product' } as PartPackage['holds'], params: { product: { type: 'string', product: true, default: CRATE } } as PartPackage['params'] }))
+    expect(productProblem(LOAD)).toBeNull()
+    expect(editPartParams(feed({}), `product=${LOAD}`).params.product).toBe(LOAD)
+    const rack = { ...feed({ product: LOAD }), id: 'r', packageId: RACK }
+    const found = productFindings([feed({ product: LOAD }), rack] as PartInstance[])
+    expect(found.map((f) => f.partId)).toEqual(['r'])
+    expect(found[0]!.why).toMatch(/is a unit load, and this part stores single items/)
+  })
 })

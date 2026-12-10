@@ -10,7 +10,9 @@
 // A mixed stream: `mixAttribute` names a product attribute and `mixValues` the values handed out one per item, in
 // order (or at random with Random order). They start as the item's marks (ctx.spawn `marks`), the way a label printed
 // upstream does, so a scanner reads them and a program routes by them. The value list and the colour list advance
-// together: item n takes value n and colour n, so a code can be seen by its colour.
+// together: item n takes value n and colour n, so a code can be seen by its colour. Several attributes vary together:
+// name them comma-separated ("metal, code") and give each item its values in that order joined by "|"
+// ("false|A1, true|A2"), so a pack can be contaminated and carry a barcode at once.
 //
 // Release says what reopening the gate does.
 // - Steady interval: a hopper, PACED. What the author sets is the INTERVAL BETWEEN items, so that is what a hold
@@ -64,12 +66,31 @@ function palette(csv) {
 }
 // parse a comma-separated value list: numbers as numbers, true / false as booleans, anything else as text. Digits with
 // a leading zero (a barcode, a postcode: 0012345) stay text, since the number would drop the zeros
+function valueOf(c) {
+  if (c === 'true' || c === 'false') return c === 'true'
+  if (/^[+-]?0[0-9]/.test(c)) return c
+  const n = Number(c)
+  return Number.isFinite(n) ? n : c
+}
 function valueList(csv) {
-  return (csv || '').split(',').map((c) => c.trim()).filter((c) => c !== '').map((c) => {
-    if (c === 'true' || c === 'false') return c === 'true'
-    if (/^[+-]?0[0-9]/.test(c)) return c
-    const n = Number(c)
-    return Number.isFinite(n) ? n : c
+  return (csv || '').split(',').map((c) => c.trim()).filter((c) => c !== '').map(valueOf)
+}
+// the attribute names of a mixed stream: one, or several comma-separated
+function attributeNames(csv) {
+  return (csv || '').split(',').map((c) => c.trim()).filter((c) => c !== '')
+}
+// One item's marks per entry of the value list. With one attribute an entry is its value, whole. With several an
+// entry is their values joined by "|", in the order the attributes are named; one left empty is not set on that item.
+function markList(names, csv) {
+  if (names.length === 0) return []
+  if (names.length === 1) return valueList(csv).map((v) => ({ [names[0]]: v }))
+  return (csv || '').split(',').map((c) => c.trim()).filter((c) => c !== '').map((entry) => {
+    const cells = entry.split('|').map((c) => c.trim())
+    const marks = {}
+    names.forEach((name, i) => {
+      if (cells[i] !== undefined && cells[i] !== '') marks[name] = valueOf(cells[i])
+    })
+    return marks
   })
 }
 
@@ -78,12 +99,12 @@ definePart({
   params: {
     boxesPerMinute: { type: 'number', unit: '/min', default: 45, min: 0, max: 1000, step: 1, label: 'Feed rate', desc: 'Items per minute. 0 halts the feed without pausing the part, so the timer restarts cleanly when you raise it again.' },
     fixedRate: { type: 'boolean', default: true, label: 'Fixed rate (off = ±50% jitter)', desc: 'On, items arrive on an exact metronome. Off, each gap is randomised between half and one-and-a-half times the nominal period, which is what an untidy real feed looks like downstream.' },
-    product: { type: 'string', product: true, settings: 'productSettings', default: 'oip.box', label: 'Product', desc: 'The cargo part every item is, from the parts in the project: dropped as if placed, with its own size, colour, mass and product attributes. An item appears with its centre 0.2 m below the origin of the spawner, so place the spawner with that point above the conveyor. Its settings show below it. A Box takes the size, colour and mass under Box instead.' },
+    product: { type: 'string', product: true, settings: 'productSettings', default: 'oip.box', label: 'Product', desc: 'The cargo part every item is, from the parts in the project: dropped as if placed, with its own size, colour, mass and product attributes. An item appears with its centre 0.2 m below the origin of the spawner, so place the spawner with that point above the conveyor. A Unit Load is a loaded pallet, and it appears with the underside of the pallet there. Its settings show below it. A Box takes the size, colour and mass under Box instead.' },
     productSettings: { type: 'string', hidden: true, default: '', label: 'Product settings', desc: 'Settings of the chosen product, as JSON. Edited under Product.' },
     boxColor: { type: 'color', default: '#ffffff', label: 'Box color', group: 'Box', visibleWhen: { param: 'product', is: 'oip.box' }, desc: 'Tint for every spawned box. Ignored once the cycle list below is non-empty.' },
     boxColors: { type: 'color', list: true, default: '', label: 'Colors (cycle)', desc: 'Colors handed out one per item, in order, overriding the colour of the product (or the Box color). Useful for telling sorted lanes apart at a glance. Leave empty to use the single colour.' },
-    mixAttribute: { type: 'string', default: '', label: 'Vary attribute', desc: 'A product attribute each item starts with, from the values below: a label code, a destination. A scanner reads it, and a program routes by it. Empty for none.' },
-    mixValues: { type: 'string', default: '', label: 'Values (cycle)', desc: 'The values handed out one per item, comma-separated, in order: "1, 2, 2, 3". Numbers stay numbers, true and false are booleans, anything else is text. Digits with a leading zero (0012345) stay text, as a label prints them. They advance with the colour cycle, so item n takes value n and colour n.' },
+    mixAttribute: { type: 'string', default: '', label: 'Vary attribute', desc: 'A product attribute each item starts with, from the values below: a label code, a destination. A scanner reads it, and a program routes by it. Empty for none. For several at once, name them comma-separated: "metal, code".' },
+    mixValues: { type: 'string', default: '', label: 'Values (cycle)', desc: 'The values handed out one per item, comma-separated, in order: "1, 2, 2, 3". Numbers stay numbers, true and false are booleans, anything else is text. Digits with a leading zero (0012345) stay text, as a label prints them. They advance with the colour cycle, so item n takes value n and colour n. With several attributes named, each item is their values in that order joined by "|": "false|A1, false|A2, true|A3".' },
     randomColors: { type: 'boolean', default: false, label: 'Random order', desc: 'Give each item a colour and a value drawn at random from the cycle lists instead of walking them in order.' },
     length: { type: 'number', default: 0.6, min: 0.1, step: 0.05, label: 'Box length (m)', group: 'Box', visibleWhen: { param: 'product', is: 'oip.box' }, desc: 'Extent along local X of each spawned box. Ignored while Random size is on.' },
     width: { type: 'number', default: 0.4, min: 0.1, step: 0.05, label: 'Box width (m)', group: 'Box', visibleWhen: { param: 'product', is: 'oip.box' }, desc: 'Extent along local Z of each spawned box. Ignored while Random size is on.' },
@@ -130,7 +151,7 @@ definePart({
     } else if (!started) { started = true; countdown = 0 }
     countdown -= ctx.dt
     const pal = palette(p.boxColors)
-    const values = p.mixAttribute ? valueList(p.mixValues) : []
+    const values = markList(attributeNames(p.mixAttribute), p.mixValues)
     let n = 0
     while (countdown <= 0 && n < 8) {
       countdown += p.fixedRate ? period : Math.max(ctx.dt, period * (0.5 + ctx.rng()))
@@ -151,7 +172,7 @@ definePart({
         }
       }
       const color = pal.length > 0 ? pal[ci] : p.product === 'oip.box' ? hexRgb(p.boxColor) : undefined
-      const marks = values.length > 0 ? { [p.mixAttribute]: values[vi] } : undefined
+      const marks = values.length > 0 ? values[vi] : undefined
       // only a spread draws from the random stream
       const turned = p.turn + (p.turnSpread > 0 ? (ctx.rng() * 2 - 1) * p.turnSpread : 0)
       const yaw = turned !== 0 ? { yaw: (turned * Math.PI) / 180 } : {}

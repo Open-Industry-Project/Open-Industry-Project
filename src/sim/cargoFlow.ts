@@ -2,7 +2,7 @@
 // completions measurements() counts), the product state behaviors put on it (ctx.mark / dress / join), and authored
 // unit loads seeded at the first step. It works on the cargo through the registry and finds each part's zones in the
 // sensor registry. SimWorld owns one; tickBehaviors hands it each behavior's requests in call order.
-import { CARGO_CAP_LOAD_BASE, CARGO_KIND_BOX, CARGO_KIND_PALLET, CARGO_KIND_TOTE, DEFAULT_DRESS_OPACITY, cargoRefKey, kindSpawnRef, cargoFriction, cargoView, partChildren, unitMembers, unitStart } from '../core/frame'
+import { CARGO_CAP_LOAD_BASE, CARGO_KIND_BOX, CARGO_KIND_PALLET, CARGO_KIND_TOTE, DEFAULT_DRESS_OPACITY, cargoRefKey, kindSpawnRef, cargoFriction, cargoView, partChildren, partQuat, unitMembers, unitPieces, unitStart } from '../core/frame'
 import type { FrameDressing } from '../core/frame'
 import { aabbOverlap, assemblyMarks, becomesLocal, bodyAabb, composePose, isAssembled, openSlots, reachesSlot, slotLocal, slotTarget, slotWorld } from '../core/cargoAssembly'
 import type { Pose } from '../core/cargoAssembly'
@@ -157,23 +157,35 @@ export class CargoFlow {
       if (member.length === 0) member = ownRows.get(part.id) ?? []
       // a load already joined (a mid-run rebuild of something else) is left as it is
       if (member.length === 0 || member.some((i) => this.boxes[i]!.unit)) continue
-      const a = wrapAnchor(member.map((i) => ({ index: i, y: bodies[i]!.pos[1], pallet: (this.boxes[i]!.caps & CARGO_CAP_LOAD_BASE) !== 0 })))
-      const rows = [a, ...member.filter((i) => i !== a)]
-      const anchor = this.boxes[a]!
-      const box = fitLoad(a, rows, bodies, (anchor.caps & CARGO_CAP_LOAD_BASE) !== 0)
-      for (const d of start.dress) this.cargo.setDressing({ anchor: anchor.id, id: d.id, min: [...box.min], max: [...box.max], color: [...d.color], opacity: d.opacity })
+      const rows = this.dressUnit(member, start, bodies)
       if (start.join && rows.length > 1) joins.push({ rows, start, partId: part.id })
       else for (const r of rows) this.markPiece(this.boxes[r]!, start.marks)
     }
     // joined last: a join re-bodies the pieces, and every fit above read the loose bodies' poses
     for (const j of joins) {
-      const unit = this.cargo.joinRows(j.rows)
-      if (unit) {
-        Object.assign(unit.marks, j.start.marks)
-        unit.attrTypes = j.start.types
-        unit.partId = j.partId
-      } else for (const r of j.rows) this.markPiece(this.boxes[r]!, j.start.marks)
+      const unit = this.joinUnit(j.rows, j.start)
+      if (unit) unit.partId = j.partId
     }
+  }
+
+  /** Dress a unit load of the rows `member` as `start` says, anchored on its lowest pallet. The rows, anchor first. */
+  private dressUnit(member: readonly number[], start: NonNullable<ReturnType<typeof unitStart>>, bodies: readonly WrapBody[]): number[] {
+    const a = wrapAnchor(member.map((i) => ({ index: i, y: bodies[i]!.pos[1], pallet: (this.boxes[i]!.caps & CARGO_CAP_LOAD_BASE) !== 0 })))
+    const rows = [a, ...member.filter((i) => i !== a)]
+    const anchor = this.boxes[a]!
+    const box = fitLoad(a, rows, bodies as WrapBody[], (anchor.caps & CARGO_CAP_LOAD_BASE) !== 0)
+    for (const d of start.dress) this.cargo.setDressing({ anchor: anchor.id, id: d.id, min: [...box.min], max: [...box.max], color: [...d.color], opacity: d.opacity })
+    return rows
+  }
+
+  /** Join `rows` into one unit carrying the load's attributes. When they cannot be joined, each piece is marked instead. */
+  private joinUnit(rows: number[], start: NonNullable<ReturnType<typeof unitStart>>): ReturnType<CargoRegistry['joinRows']> {
+    const unit = this.cargo.joinRows(rows)
+    if (unit) {
+      Object.assign(unit.marks, start.marks)
+      unit.attrTypes = start.types
+    } else for (const r of rows) this.markPiece(this.boxes[r]!, start.marks)
+    return unit
   }
 
   /**
@@ -615,8 +627,11 @@ export class CargoFlow {
         this.cargo.createDynamicBox(wx, wy, wz, size[0] / 2, size[1] / 2, size[2] / 2, yaw, s.mass ?? BOX_MASS, BOX_FRICTION, CARGO_KIND_BOX, null, s.color ?? [1, 1, 1], kindOwn(CARGO_KIND_BOX, size)) // (SimWorld.spawnBoxAt's defaults)
       }
       // the facts it starts with, over the attributes a product starts with (and checked against their types)
-      const born = this.boxes.length > before ? this.boxes[this.boxes.length - 1] : undefined
-      if (born && s.marks) this.markPiece(born, s.marks, b)
+      // A spawned unit load is several rows: joined, they share one set of marks, and loose, each piece is marked.
+      if (s.marks && this.boxes.length > before) {
+        const end = this.boxes[before]!.unit ? before + 1 : this.boxes.length
+        for (let i = before; i < end; i++) this.markPiece(this.boxes[i]!, s.marks, b)
+      }
     }
   }
 
@@ -624,7 +639,8 @@ export class CargoFlow {
    * One spawn of a product (`ctx.spawn({ part })`): the body that part would be if placed here, from its definition
    * through core/frame cargoView (size, mass, colour, kind and its friction, product attributes as marks), with the
    * request's `params` over the part's own (only params it declares, of their declared type) and its `color` and
-   * `mass` over those. Anything that is not a cargo part in this run spawns nothing and is reported on the spawner.
+   * `mass` over those. A unit load is the load it stacks itself, standing with its underside at the point (spawnUnit).
+   * Anything that is not a cargo part in this run spawns nothing and is reported on the spawner.
    */
   private spawnProduct(b: BehaviorRecord, s: SpawnRequest, x: number, y: number, z: number, yaw: number): void {
     const pkg = getPackage(s.part!)
@@ -632,14 +648,17 @@ export class CargoFlow {
       if (b.partId) reportPartDiagnostic({ source: 'step', partId: b.partId, message: `spawn of '${s.part}' skipped: ${why}`, simTime: this.clock.step / this.hz })
     }
     if (!pkg) return refuse('no such part in this project')
-    if (pkg.unit) return refuse('a unit load cannot be spawned yet')
-    if (!isCargoPackage(pkg)) return refuse('it is not cargo')
     const params: Record<string, number | boolean | string> = {}
     for (const [k, v] of Object.entries(s.params ?? {})) {
       const t = pkg.params[k]?.type
       const want = t === 'number' ? 'number' : t === 'boolean' ? 'boolean' : t === 'string' || t === 'enum' || t === 'color' ? 'string' : null
       if (want !== null && typeof v === want) params[k] = v
     }
+    if (pkg.unit) {
+      const why = this.spawnUnit({ id: '', type: 'part', packageId: pkg.id, position: [x, y, z], rotationY: yaw, params } as PartInstance)
+      return why === null ? undefined : refuse(why)
+    }
+    if (!isCargoPackage(pkg)) return refuse('it is not cargo')
     const view = cargoView({ id: '', type: 'part', packageId: pkg.id, position: [x, y, z], rotationY: yaw, params } as PartInstance)
     if (!view) return refuse('it is not cargo')
     const [hx, hy, hz] = view.halfExtents
@@ -655,6 +674,33 @@ export class CargoFlow {
       born.attrTypes = view.attributeTypes
       if (Object.keys(view.attributes).length) born.marks = { ...view.attributes }
     }
+  }
+
+  /**
+   * One spawn of a unit load: the pallet and courses `load` stacks itself (core/frame unitPieces), then dressed, joined
+   * and marked as a placed load starts a run (unitStart). `load.position` is the pallet's underside. The request's
+   * `color` and `mass` do not apply: a load's are its pieces'. Null, or why nothing was made.
+   */
+  private spawnUnit(load: PartInstance): string | null {
+    const start = unitStart(load)
+    const pieces = unitPieces([load], load)
+    if (!start || pieces.length === 0) return 'this unit load stacks nothing of its own: give it `courses` above 0'
+    const member: number[] = []
+    for (const piece of pieces) {
+      const view = cargoView(piece)
+      if (!view || piece.type !== 'part') return `its piece '${piece.type === 'part' ? piece.packageId : piece.type}' is not cargo in this project`
+      const own = view.body ? { key: view.body.key, pieces: view.body.pieces, product: piece.packageId, params: view.body.params } : { key: cargoRefKey(piece.packageId, piece.params as Record<string, number | string>), product: piece.packageId, params: piece.params as Record<string, number | string> }
+      const [px, py, pz] = piece.position
+      const id = this.cargo.createDynamicBox(px, py, pz, view.halfExtents[0], view.halfExtents[1], view.halfExtents[2], partQuat(piece), view.mass, view.body?.friction ?? cargoFriction(view.kind), view.kind, null, hexToRgb(view.color), own, view.caps)
+      // no room for another body: what was made stays, as loose cargo
+      if (id < 0) return 'the run has no room for more cargo'
+      this.boxes[this.boxes.length - 1]!.product = piece.packageId
+      member.push(this.boxes.length - 1)
+    }
+    const rows = this.dressUnit(member, start, this.cargo.wrapBodies())
+    if (start.join && rows.length > 1) this.joinUnit(rows, start)
+    else for (const r of rows) this.markPiece(this.boxes[r]!, start.marks)
+    return null
   }
 }
 

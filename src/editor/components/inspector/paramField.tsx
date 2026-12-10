@@ -4,7 +4,8 @@ import { lazy, Suspense, useContext, useEffect, useMemo, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import type { BuildingWallRule, EnumParamSpec, ParamSpec, ParamValue, PartInstance } from '../../../core/types'
 import { labelHead, partParamSpecs } from '../../../core/packageParams'
-import { listPackages } from '../../../core/parts/partRegistry'
+import { getPackage, listPackages } from '../../../core/parts/partRegistry'
+import { storesItems } from '../../../core/parts/productCheck'
 import { isCargoPackage } from '../../../core/parts/partPackage'
 import { canonicalAddress, looksLikeAddress, parseDirectAddress } from '../../../core/io/iecAddress'
 import { controllerOf, controllerTag, splitControllerTag } from '../../../core/io/controllerTag'
@@ -356,8 +357,11 @@ export function ParamField({
         // a product (ParamSpec.product): a dropdown of the cargo parts the project can use. Choosing one the library
         // lacks is fine: the run is handed it (forSim) and the next write copies it in (store completeLibrary).
         const current = mixed ? '' : typeof shared === 'string' ? shared : spec.default
+        // a unit load is a spawner's product, never one a magazine or a holder stores
+        const owner = parts[0]?.type === 'part' ? getPackage(parts[0].packageId) : undefined
+        const items = owner ? storesItems(owner, spec.key) : true
         const products = listPackages()
-          .filter((p) => isCargoPackage(p) && !p.unit)
+          .filter((p) => isCargoPackage(p) || (p.unit !== undefined && !items))
           .sort((a, b) => a.name.localeCompare(b.name))
         const dangling = current !== '' && !products.some((p) => p.id === current)
         // choosing another product clears the settings kept for the last one (they name its params, not this one's)

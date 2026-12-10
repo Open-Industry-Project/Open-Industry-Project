@@ -44,7 +44,7 @@ definePart({
     // rather than replacing it, so any non-white default makes a dispensed pallet a different colour from
     // every hand-placed one beside it. It used to default to '#8a5a2b', which is why the demo's magazine
     // dropped visibly dark pallets onto a build deck stocked with pale ones.
-    product: { type: 'string', product: true, default: 'oip.pallet', label: 'Product', desc: 'The cargo part every drop is, from the parts in the project: dispensed as if placed, with its own size, colour, mass and product attributes. A Pallet takes the size, colour and mass below.' },
+    product: { type: 'string', product: true, default: 'oip.pallet', label: 'Product', desc: 'The cargo part every drop is, from the parts in the project: dispensed as if placed, with its own size, colour, mass and product attributes. A Unit Load is a loaded pallet, and it appears with the underside of the pallet 0.2 m below the origin. A Pallet takes the size, colour and mass below.' },
     palletSize: {
       type: 'enum', default: '1219x1016', label: 'Pallet size', group: 'Pallet', visibleWhen: { param: 'product', is: 'oip.pallet' },
       desc: 'Footprint of every dispensed pallet, from the six of ISO 6780 (the same choice as the Size of a placed Pallet).',

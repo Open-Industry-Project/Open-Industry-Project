@@ -94,6 +94,15 @@ describe('a mixed stream read by code (spawner marks, scanner code tag)', () => 
     w.dispose()
   })
 
+  it('starts each case with several attributes when the spawner names several', () => {
+    const w = world({ mixAttribute: 'code, metal', mixValues: '7|false, 9|true, 11|' })
+    const codes = codesRead(w, 20)
+    expect(codes.slice(0, 3)).toEqual([7, 9, 11])
+    const marks = w.cargoMarks().filter((m) => m?.scanned === true)
+    expect(marks.slice(0, 3).map((m) => [m!.code, m!.metal])).toEqual([[7, false], [9, true], [11, undefined]])
+    w.dispose()
+  })
+
   it('reads 0 for a case with no code, and counts it all the same', () => {
     const w = world({})
     const codes = codesRead(w, 16)

@@ -5,16 +5,27 @@
 // the value is checked where it is written (add-part, edit-part, the agent door) and where it stands (Problems,
 // validate-project).
 
-import { isCargoPackage } from './partPackage'
+import { isCargoPackage, type PartPackage } from './partPackage'
 import { getPackage } from './partRegistry'
 import type { PartInstance } from '../types'
+
+/** Whether a part can be a product: cargo, or a unit load, which a spawner makes as the load it stacks itself. */
+export function isProductPackage(pkg: PartPackage): boolean {
+  return isCargoPackage(pkg) || pkg.unit !== undefined
+}
+
+/** Whether `key` is the product param of something that stores items (`holds`, a magazine link). It takes no unit load. */
+export function storesItems(pkg: PartPackage, key: string): boolean {
+  if (pkg.holds?.partParam === key) return true
+  return pkg.geometry.kind === 'rig' && pkg.geometry.links.some((l) => l.magazine?.partParam === key)
+}
 
 /** Why `id` cannot be a product, or null when it can. '' is no product and is fine. */
 export function productProblem(id: string): string | null {
   if (id === '') return null
   const pkg = getPackage(id)
   if (!pkg) return `"${id}" is not a part of this project. A product is the id of a cargo part the project holds (its parts/ folder, listed in project.json)`
-  if (!isCargoPackage(pkg)) return `"${id}" (${pkg.name}) is not cargo. A product is a cargo part: a box, a pallet, a tote, or a part that declares \`cargo\``
+  if (!isProductPackage(pkg)) return `"${id}" (${pkg.name}) is not cargo. A product is a cargo part: a box, a pallet, a tote, a part that declares \`cargo\`, or a unit load`
   return null
 }
 
@@ -39,7 +50,8 @@ export function productFindings(parts: readonly PartInstance[]): ProductFinding[
       if (spec.type !== 'string' || spec.product !== true) continue
       const value = (part.params as Record<string, unknown>)[key] ?? spec.default
       if (typeof value !== 'string') continue
-      const why = productProblem(value)
+      const held = getPackage(value)
+      const why = held?.unit && storesItems(pkg, key) ? `"${value}" (${held.name}) is a unit load, and this part stores single items. A spawner makes a unit load` : productProblem(value)
       if (why !== null) out.push({ partId: part.id, ...(typeof part.name === 'string' && part.name !== '' ? { partName: part.name } : {}), key, product: value, why })
     }
   }

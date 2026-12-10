@@ -935,8 +935,9 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
      * {@link ParamSpec.product} param), and the spawned body is that part, as if placed: its size, mass, colour,
      * physics and product attributes come from the part's definition, with `params` overriding the part's own (only
      * params it declares, of their declared type). `color` and `mass`, when given, override the part's. A unit load
-     * product cannot be spawned yet; a part that is not cargo, or is not in the project, spawns nothing and is reported
-     * on the spawner.
+     * spawns as the load it stacks itself (its `courses` param): a pallet with its underside at the point and the cases
+     * on it, joined and dressed as its params say, with `marks` on the load. `color` and `mass` do not apply to one. A
+     * part that is neither cargo nor a unit load, or is not in the project, spawns nothing and is reported on the spawner.
      *
      * `marks` are facts the item starts its life with, as if a machine had already left them ({@link mark}): the code
      * printed on its label, its destination. A product's own attributes start the same way, and a mark of one of them

@@ -108,6 +108,17 @@ const productCase = buildPackage(
   }, step() {} })`,
 )
 
+/** Spawns one unit load at its origin on the first step, with the params its `wrapped` and `courses` params give. */
+const feeder = buildPackage(
+  { id: 'acme.feeder', name: 'Feeder', geometry: { kind: 'rig', links: [{ name: 'origin', shape: { kind: 'frame' }, offset: [0, 0, 0] }], joints: [], bounds: { length: 0.2, width: 0.2, top: 0.2 } } },
+  `let made = false
+definePart({ params: { wrapped: { type: 'boolean', default: true }, courses: { type: 'number', default: 2, min: 0, max: 4 } }, step(ctx) {
+  if (made) return
+  made = true
+  ctx.spawn({ part: 'oip.unit-load', params: { wrapped: ctx.params.wrapped, courses: ctx.params.courses, loadId: 'L-7' }, marks: { lane: 3 } })
+} })`,
+)
+
 /** a pallet at the origin with two courses of four 0.6 x 0.4 x 0.4 cases, touching, on it */
 function load(): PartInstance[] {
   const parts: PartInstance[] = [{ id: 'pal', type: 'part', packageId: 'oip.pallet', position: [0, DECK_Y + PALLET_H / 2, 0], rotationY: 0, params: {} }]
@@ -129,7 +140,7 @@ function world(extra: PartInstance[] = [], withLoad = true): SimWorld {
   const unitLoad = loadExample('unit-load')
   const res = validateScene({
     version: SCENE_VERSION,
-    packages: [deck, station, lift, productCase, buildPackage(pallet.manifest, pallet.behavior), buildPackage(box.manifest, box.behavior), buildPackage(eye.manifest, eye.behavior), buildPackage(unitLoad.manifest, unitLoad.behavior)],
+    packages: [deck, station, lift, feeder, productCase, buildPackage(pallet.manifest, pallet.behavior), buildPackage(box.manifest, box.behavior), buildPackage(eye.manifest, eye.behavior), buildPackage(unitLoad.manifest, unitLoad.behavior)],
     parts: [
       { id: 'deck', type: 'part', packageId: 'acme.deck', position: [0, DECK_Y, 0], rotationY: 0, params: {} },
       { id: 'st', type: 'part', packageId: 'acme.station', position: [0, DECK_Y, 0], rotationY: 0, params: {} },
@@ -361,5 +372,41 @@ describe('a unit load taken apart by what removes or takes hold of a piece', () 
     expect(units(w)).toBe(0)
     w.holdBody('c7', false)
     w.dispose()
+  })
+
+  const feed = (params: Record<string, number | boolean>): PartInstance => ({ id: 'feed', type: 'part', packageId: 'acme.feeder', position: [0, DECK_Y + 0.002, 0], rotationY: 0, params }) as PartInstance
+
+  it('spawns a wrapped unit load as one body: a pallet and its courses, filmed, carrying its attributes and the marks given', () => {
+    const w = world([feed({})], false)
+    steps(w, 3, { deck: 0 })
+    const f = w.frame()
+    expect(f.count).toBe(11)
+    expect(units(w)).toBe(1)
+    expect((f.dressings ?? []).length).toBe(1)
+    const marks = w.cargoMarks()
+    expect(marks.every((m) => m?.wrapped === true && m.loadId === 'L-7' && m.lane === 3)).toBe(true)
+    // it rides the deck as one piece
+    const y0 = Math.min(...Array.from({ length: f.count }, (_, i) => f.positions[i * 3 + 1]!))
+    expect(y0).toBeCloseTo(DECK_Y + PALLET_H / 2, 2)
+    const x0 = f.positions[0]!
+    steps(w, 120, { deck: 0.3 })
+    const g = w.frame()
+    expect(g.positions[0]! - x0).toBeGreaterThan(0.4)
+    expect(units(w)).toBe(1)
+    w.dispose()
+  })
+
+  it('spawns an unwrapped unit load as loose pieces, each carrying the marks, and nothing for a load with no courses', () => {
+    const w = world([feed({ wrapped: false, courses: 1 })], false)
+    steps(w, 3, { deck: 0 })
+    expect(w.frame().count).toBe(6)
+    expect(units(w)).toBe(0)
+    expect(w.frame().dressings ?? []).toEqual([])
+    expect(w.cargoMarks().every((m) => m?.wrapped === false && m.lane === 3)).toBe(true)
+    w.dispose()
+    const none = world([feed({ courses: 0 })], false)
+    steps(none, 3, { deck: 0 })
+    expect(none.frame().count).toBe(0)
+    none.dispose()
   })
 })
