@@ -752,6 +752,8 @@ export class SimWorld implements SimCore<BoxFrame> {
           this.flow.fulfillSpawns(b, parsed.spawns)
           if (this.flowFacts && b.partId) this.flowFacts.spawned(before, b.partId) // a fact about the box can name where it came from
         }
+        // a robot job that ended on a failed step: a fact saying which step and why
+        if (parsed.robotFailed && this.flowFacts && b.partId) this.flowFacts.robotFailed(b.partId, b.pos, parsed.robotFailed)
         // C-despawn: remove cargo in the requested zones (a sink)
         if (parsed.despawns && parsed.despawns.length > 0) this.flow.fulfillDespawns(b, parsed.despawns)
         // product state: mark / dress / join / split the cargo in a zone (ctx.mark etc.), in call order

@@ -291,8 +291,11 @@ describe('the clamp gripper in the sim', () => {
     w.setBehaviorInputTags({ X: true })
     for (let i = 0; i < 60; i++) w.step()
     const tags = w.frame().tags?.r ?? {}
+    // the Fault tag says only that it failed: the run's flow facts say which step and why
+    const failed = w.flowFactsOf().facts.filter((f) => f.kind === 'failed')
     w.dispose()
     expect(tags.F).toBe(!withCase)
     expect(tags.Held).toBe(withCase)
+    expect(failed.map((f) => [f.part, f.message])).toEqual(withCase ? [] : [['r', expect.stringMatching(/job 1 step 1 \(checked grip\) failed: the gripper held nothing 0\.3 s after it closed\. The job ended there$/)]])
   })
 })

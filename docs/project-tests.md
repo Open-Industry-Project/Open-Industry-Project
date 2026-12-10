@@ -497,6 +497,7 @@ listed too, for the reader to weigh; a fact never fails a test and never changes
 | `tipped` | a body's up axis passes 40 degrees from vertical; again only after it has righted itself (under 20) | the conveyor under it, the angle |
 | `flicker` | a sensor beam's raw hit (before any normally-closed inversion) reads clear for under 100 ms between two blocked periods by the same body. A short gap between two different boxes is not one; repeats within 1 s are one record with a `count` | the sensor part and beam link, the gap, and the part's BOOL tags that toggled during it (what the program saw) |
 | `stalled` | a box sits still (within 1 cm) for 1 s on a conveyor whose live commanded speed is not zero. One fact per conveyor per stall: boxes backing up one after another are one record (`boxes` = the most at once) until the conveyor has held none for 2 s; reported when it starts and again, same `id`, with its `duration` when it ends (`ongoing` when the run ended first) | the conveyor, its speed |
+| `failed` | a robot's job ends on a failed step: a checked Grip that held nothing 0.3 s after it closed, a Wait for whose limit ran out, a Move to a waypoint the robot lacks. The robot's Fault tag says only that it failed | the robot, the job and step (both counted from 1), and why |
 
 Each record is `{ id, kind, t, at: [x, y, z], cargo?, cargoPart?, part?, ...detail, message }` (`FlowFact` in
 `src/core/flow/flowFacts.ts`, where every threshold is a named constant with its reason). The tracker is pure and

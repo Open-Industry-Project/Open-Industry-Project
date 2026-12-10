@@ -148,6 +148,9 @@ export interface RobotHost {
   heldReach?(gripper: string): number | undefined
   /** the part holds the robot this tick (`ctx.robot.step({ hold: true })`): it acts as it does with Enable off */
   hold?: boolean
+  /** a job step failed and ended its job: which step, and why. The sim records it as a flow fact, since a Fault tag
+   *  alone does not say which step or why. */
+  failed?(message: string): void
 }
 
 export interface Robot {
@@ -333,7 +336,8 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
   // wait-for holds the job until it is done.
   const runJob = (io: RobotIo, poses: readonly (readonly number[])[], blend: number, host: RobotHost | undefined): void => {
     // a failed step ends the job there, and latches when the part names a tag that shows or clears it
-    const fail = (): void => {
+    const fail = (what: string, why: string): void => {
+      host?.failed?.(`job ${job + 1} step ${pc + 1} (${what}) failed: ${why}. The job ended there`)
       pc = steps.length
       started = false
       fault = tagName(io.params.faultTag) !== '' || tagName(io.params.resetTag) !== ''
@@ -344,7 +348,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
         if (!started) {
           const pose = poses[a]
           // a step whose waypoint is gone fails: the arm stays put rather than guessing a pose
-          if (!Number.isInteger(a) || !pose) return fail()
+          if (!Number.isInteger(a) || !pose) return fail(`move to waypoint ${a}`, `the robot has no waypoint ${a} (it has ${poses.length})`)
           startMove(pose, c > 0 ? Math.min(c, 100) / 100 : 1)
           started = true
         }
@@ -362,7 +366,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
           }
           if (host.heldReach(gripper) === undefined) {
             if (waitLeft > 1e-9) return
-            return fail()
+            return fail('checked grip', `the gripper held nothing ${GRIP_SEC} s after it closed`)
           }
         }
       } else if (op === ROBOT_OP.wait) {
@@ -378,7 +382,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
           started = true
         }
         if ((tag ? io.readTag(tag) : false) !== (b === 1)) {
-          if (c > 0 && waitLeft <= 1e-9) return fail()
+          if (c > 0 && waitLeft <= 1e-9) return fail(`wait for input ${a + 1}${tag ? ` ${tag}` : ''} ${b === 1 ? 'on' : 'off'}`, `it was not ${b === 1 ? 'on' : 'off'} within the ${c} s limit`)
           return
         }
       } else if (op === ROBOT_OP.setOutput) {

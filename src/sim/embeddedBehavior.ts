@@ -68,6 +68,7 @@ interface Instance {
     deckSpeed: number | number[] | null
     copySpeeds: Record<string, number[]> | null
     travel: TravelAsk | null
+    robotFailed: string | null
   }
   /** host tag tables held by reference (never copied): cur = this tick's, prev = last tick's (backs
    *  ctx.rising/falling), driven = the controller's output-ownership set. Safe to share because hosts
@@ -329,6 +330,9 @@ export interface BehaviorOutput {
   /** ctx.countTravel: the surface travel the host is to count from this tick on (sim/travelCount.ts). Present only
    *  when the part asked on this tick. */
   travel?: TravelAsk
+  /** the part's robot controller ended a job on a failed step this tick: which step and why (RobotHost.failed).
+   *  Present only on that tick. */
+  robotFailed?: string
   /** a reactive part (definePart's `react`) that did not ask to be called again: the host calls it next when
    *  something it is handed changes (partSleep.ts). Never set for a part with `step`. */
   idle?: boolean
@@ -457,6 +461,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       deckSpeed: null as number | number[] | null,
       copySpeeds: null as Record<string, number[]> | null,
       travel: null as TravelAsk | null,
+      robotFailed: null as string | null,
     }
     // host tag tables by reference (cur = this tick, prev = last tick, driven = output ownership) - the
     // ctx closures below read through this box, so stepDirect retargets the references each tick (same
@@ -669,7 +674,13 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       robot: robot
         ? Object.freeze({
             step: (opts?: unknown) =>
-              robot.step(ctx, { heldReach: (g: string) => heldWidths.v?.[g], hold: typeof opts === 'object' && opts !== null && (opts as { hold?: unknown }).hold === true }),
+              robot.step(ctx, {
+                heldReach: (g: string) => heldWidths.v?.[g],
+                hold: typeof opts === 'object' && opts !== null && (opts as { hold?: unknown }).hold === true,
+                failed: (message: string) => {
+                  out.robotFailed = message
+                },
+              }),
           })
         : undefined,
       servo: (name: string) => (typeof name === 'string' && Object.hasOwn(servoHandles, name) ? servoHandles[name] : undefined),
@@ -1082,6 +1093,7 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
     inst.out.deckSpeed = null
     inst.out.copySpeeds = null
     inst.out.travel = null
+    inst.out.robotFailed = null
     inst.again.v = false
     inst.readSpeeds.v = false
     const t2 = timed ? now() : 0
@@ -1132,6 +1144,7 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
       deckSpeed: o.deckSpeed ?? undefined,
       copySpeeds: o.copySpeeds ?? undefined,
       travel: o.travel ?? undefined,
+      robotFailed: o.robotFailed ?? undefined,
       // a servo is the host's to move every step, so a part with one is never idle
       // (both absent when false, like the fields above: the string boundary's output is then what it was)
       idle: inst.def.react !== undefined && !inst.again.v && inst.servos.size === 0 ? true : undefined,

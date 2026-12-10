@@ -15,10 +15,10 @@ import { conveyingSurfaceAt } from '../conveyor/conveyorSurface'
 import { CARGO_CAP_HEAVY, capsOfKind, cargoKindName } from '../frame'
 import type { PartInstance } from '../types'
 
-export type FlowFactKind = 'dropped' | 'tipped' | 'stalled' | 'flicker' | 'lost'
+export type FlowFactKind = 'dropped' | 'tipped' | 'stalled' | 'flicker' | 'lost' | 'failed'
 
 /** The kinds, in the order a report lists them. */
-export const FLOW_FACT_KINDS: readonly FlowFactKind[] = ['dropped', 'lost', 'tipped', 'flicker', 'stalled']
+export const FLOW_FACT_KINDS: readonly FlowFactKind[] = ['dropped', 'lost', 'tipped', 'flicker', 'stalled', 'failed']
 
 /**
  * One physical fact about the run. `id` is the fact's own: a fact that is still unfolding (a stall) is reported when
@@ -321,6 +321,12 @@ export class FlowFactTracker {
       message: `${st ? cargoKindName(st.kind) : 'cargo'} ${id} fell off the world (below the ground) at x ${fmt(x)} z ${fmt(z)}${over ? `, last over ${this.label(over)}` : part ? `, from ${this.label(part)}` : ''}`,
     })
     if (st) this.forget(id, st, t)
+  }
+
+  /** a robot's job ended on a failed step: a grip that held nothing, a wait whose limit ran out. It is the cargo's
+   *  story too (the case was not there to pick), and the robot's Fault tag alone does not say which step or why. */
+  failed(part: string, t: number, at: readonly number[], message: string): void {
+    this.emit({ kind: 'failed', t, at: [round3(at[0] ?? 0), round3(at[1] ?? 0), round3(at[2] ?? 0)], part, message: `${this.label(part)}: ${message}` })
   }
 
   /** feed one step */

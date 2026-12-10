@@ -115,6 +115,11 @@ export class SimFlowFacts {
     this.tracker.lost(box.id, this.clock.step / this.hz, x, y, z, box.partId)
   }
 
+  /** a robot's job ended on a failed step (RobotHost.failed), the robot standing at `at` */
+  robotFailed(part: string, at: readonly number[], message: string): void {
+    this.tracker.failed(part, this.clock.step / this.hz, at, message)
+  }
+
   /** the beam's blocked point, and the cargo body whose box holds it (nearest centre wins) */
   private targetOf(part: string, link: string, distance: number): FlowBeamTarget | undefined {
     const e = this.sensors.beamsOf(part)?.find((b) => b.name === link)
