@@ -49,6 +49,7 @@
     "add-module": "node scripts/add-module.mjs",
     "check-module": "node scripts/check-module.mjs",
     "snap-part": "node scripts/snap-part.mjs",
+    "solve-robot-pose": "node scripts/solve-robot-pose.mjs",
     "shot-part": "node scripts/shot-part.mjs",
     "shot-project": "node scripts/shot-project.mjs",
     "capabilities": "node scripts/capabilities.mjs",

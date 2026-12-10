@@ -172,6 +172,14 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   its top, takes the nearest side. The `face` line of the report names the face it took (`top`, `+X`, `-X`, `+Z`,
   `-Z`, in the host's own axes). To put several devices on one side, give each a point beside that face, outside
   the host.
+- **`npm run solve-robot-pose -- <project-folder> <robotId> --at x,y,z [--free] [--yaw <deg>] [--from <n> | --start a,b,...] [--any-config] [--json]`**
+  - the joint row that puts a placed robot's grip point at a world point, by the MCP tool `solve_robot_pose`'s
+  solver (core/robot/robotPoseSolve.ts). The tool points straight down unless `--free`. The arm keeps the
+  configuration of its start: waypoint `--from`, a row given with `--start`, or the idle pose. Elbow up stays elbow
+  up and the wrist keeps its side, so `--start` with an elbow-up row teaches an elbow-up pose. Where that
+  configuration cannot reach the point it prints the closest pose and says whether another configuration reaches
+  it, which `--any-config` allows. Exit 1 when not reached. It writes nothing: put the row into `waypoints` with
+  `edit-part`. Without `--at` it prints where the grip point is for `--row`, waypoint `--from`, or every waypoint.
 - **`npm run rename-tag -- <project-folder> <from> <to> [--pou <name>]`** - rename a PLC tag in the program files and
   every part wired to it, the PLC panel's rename. `--pou` names the POU that declares it (none = a top-level tag). A
   name that would collide is refused with the reason. Tests are not changed; it warns about each one that still

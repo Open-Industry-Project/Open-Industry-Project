@@ -3,96 +3,28 @@
 // the scene into joint angles, which these do with core's inverse kinematics (core/robot/robotIk.ts).
 
 import { getPackage } from '../../core/parts/partRegistry'
-import { resolvePartParams } from '../../core/parts/partScript'
-import type { ParamValue } from '../../core/parts/partApi'
-import { qApply, rigWorldPoses, type RigParams, type Vec3 } from '../../core/rig/rigPose'
-import { robotUnit } from '../../core/robot/robotController'
-import { IK_REACHED, robotKinematics, solveRobotIkFrom, solveRobotIkKeeping, type RobotIkResult, type RobotKinematics } from '../../core/robot/robotIk'
+import { placedRobotOf, robotRowColumns, robotStartRow, robotToolAt, RobotPoseError, solveRobotPoseFor, type PlacedRobot } from '../../core/robot/robotPoseSolve'
+import type { Vec3 } from '../../core/rig/rigPose'
+import { robotKinematics } from '../../core/robot/robotIk'
 import type { SdkPart } from '../../core/types'
-import { AgentToolError, assertEditable, findPart, optBool, optNum, round, str, type AgentTool, type AgentToolContext } from './toolKit'
+import { AgentToolError, assertEditable, findPart, optBool, optNum, str, type AgentTool, type AgentToolContext } from './toolKit'
 import { addNewPart } from '../controller/partAuthoring'
 import { XacroError, xacroArgChoices } from '../../core/xacro'
 
-/** A placed robot: its kinematics, resolved params, and where it stands. */
-interface PlacedRobot {
-  kin: RobotKinematics
-  params: Record<string, ParamValue>
-  scale: number
-  position: Vec3
-  rotationY: number
+/** core's answer, with a question it cannot answer as asked turned into the tool's own error */
+function asked<T>(f: () => T): T {
+  try {
+    return f()
+  } catch (e) {
+    if (e instanceof RobotPoseError) throw new AgentToolError(e.message)
+    throw e
+  }
 }
 
 function placedRobot({ store }: AgentToolContext, id: string): PlacedRobot {
   const part = findPart(store.getState().scene, id)
   const pkg = part.type === 'part' ? getPackage((part as SdkPart).packageId) : undefined
-  if (!pkg || pkg.geometry.kind !== 'rig') throw new AgentToolError(`${id} is not a robot (it has no rig)`)
-  const params = resolvePartParams(pkg.params, part.params as Record<string, ParamValue>)
-  // the grip point is the tool's the robot carries (an arm with its own hand may carry an app tool instead)
-  const kin = robotKinematics(pkg.geometry, pkg.behavior, params)
-  if (!kin) throw new AgentToolError(`${id} is not a robot: its part declares no robot controller`)
-  const scale = typeof params.scale === 'number' && params.scale > 0 ? params.scale : 1
-  return { kin, params, scale, position: [...part.position], rotationY: part.rotationY }
-}
-
-// the part's frame from the world's and back: turned rotationY about +Y, then placed at its position
-const toLocal = (r: PlacedRobot, w: Vec3): Vec3 => {
-  const d: Vec3 = [w[0] - r.position[0], w[1] - r.position[1], w[2] - r.position[2]]
-  const c = Math.cos(r.rotationY)
-  const s = Math.sin(r.rotationY)
-  return [c * d[0] - s * d[2], d[1], s * d[0] + c * d[2]]
-}
-const toWorldDir = (r: PlacedRobot, v: Vec3): Vec3 => {
-  const c = Math.cos(r.rotationY)
-  const s = Math.sin(r.rotationY)
-  return [c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]]
-}
-const toWorld = (r: PlacedRobot, v: Vec3): Vec3 => {
-  const d = toWorldDir(r, v)
-  return [d[0] + r.position[0], d[1] + r.position[1], d[2] + r.position[2]]
-}
-
-/** A waypoint row (Inspector units: degrees, millimetres for a sliding joint) as native joint values, and back. */
-const rowToValues = (kin: RobotKinematics, row: readonly number[]): Record<string, number> =>
-  Object.fromEntries(kin.joints.map((j, i) => [j.name, (row[i] ?? 0) / robotUnit(j.type)]))
-const valuesToRow = (kin: RobotKinematics, values: Readonly<Record<string, number>>): number[] =>
-  kin.joints.map((j) => Math.round((values[j.name] ?? 0) * robotUnit(j.type) * 100) / 100)
-
-/** The row a call starts from: a waypoint by index, else the idle pose. */
-function startRow(r: PlacedRobot, waypoint: number | undefined): number[] {
-  const rows = (key: string): number[][] => (Array.isArray(r.params[key]) ? (r.params[key] as unknown as number[][]) : [])
-  if (waypoint !== undefined) {
-    const row = rows('waypoints')[waypoint]
-    if (!row) throw new AgentToolError(`waypoint ${waypoint} does not exist (the robot has ${rows('waypoints').length})`)
-    return row
-  }
-  return rows('pose')[0] ?? r.kin.joints.map(() => 0)
-}
-
-/** The tool's X axis (the plate's length, the clamp's closing direction, a TCP's X), in its approach link's frame:
- *  which way the tool faces, read and set as a yaw */
-const FACE_AXIS: Vec3 = [1, 0, 0]
-
-/** A heading in the world's horizontal plane, degrees counter-clockwise seen from above from +X (90 = -Z), as a
- *  direction in the part's frame. */
-const yawToLocal = (r: PlacedRobot, deg: number): Vec3 => {
-  const a = (deg * Math.PI) / 180 - r.rotationY
-  return [Math.cos(a), 0, -Math.sin(a)]
-}
-
-/** Where a pose puts the grip point and which way the tool points and faces, in the world. */
-function toolAt(r: PlacedRobot, values: Readonly<Record<string, number>>) {
-  const poses = rigWorldPoses(r.kin.geometry, values, undefined, r.scale, r.params as RigParams)
-  const grip = poses.get(r.kin.end)!
-  const ap = r.kin.approach ? poses.get(r.kin.approach.link) : undefined
-  const dir = ap && r.kin.approach ? toWorldDir(r, qApply(ap.quat, r.kin.approach.axis)) : null
-  const face = ap ? toWorldDir(r, qApply(ap.quat, FACE_AXIS)) : null
-  // a yaw only means something while the tool's X lies near the horizontal (a tool pointing down, or sideways)
-  const yaw = face && Math.hypot(face[0], face[2]) > 0.5 ? round((Math.atan2(-face[2], face[0]) * 180) / Math.PI) : undefined
-  return {
-    grip: toWorld(r, grip.pos).map(round),
-    ...(dir ? { approach: dir.map(round), tiltFromDownDeg: round((Math.acos(Math.max(-1, Math.min(1, -dir[1]))) * 180) / Math.PI) } : {}),
-    ...(yaw !== undefined ? { yawDeg: yaw } : {}),
-  }
+  return asked(() => placedRobotOf(id, pkg, part as SdkPart))
 }
 
 const vec = (args: Record<string, unknown>, key: string): Vec3 => {
@@ -127,45 +59,17 @@ export const solveRobotPose: AgentTool = {
   },
   run: (ctx, args) => {
     const r = placedRobot(ctx, str(args, 'id'))
-    const down = optBool(args, 'down') ?? true
-    if (down && !r.kin.approach) throw new AgentToolError('this robot has no tool frame to point down: call again with down: false')
     const yawDeg = optNum(args, 'yawDeg')
-    if (yawDeg !== undefined && !(down && r.kin.approach)) throw new AgentToolError('yawDeg sets which way a tool pointing down faces: call it with down left true, on a robot with a tool frame')
-    // the given start first, then the robot's other waypoints (another configuration is looked for among them and the
-    // solver's own spread of starts)
-    const from = optNum(args, 'from')
-    const waypoints = Array.isArray(r.params.waypoints) ? (r.params.waypoints as unknown as number[][]) : []
-    const starts = [startRow(r, from), ...waypoints.filter((_, i) => i !== from)].map((row) => rowToValues(r.kin, row))
-    const goal: Parameters<typeof solveRobotIkKeeping>[0] = {
-      geometry: r.kin.geometry,
-      params: r.params as RigParams,
-      scale: r.scale,
-      joints: r.kin.joints.map((j) => j.name),
-      end: r.kin.end,
-      target: toLocal(r, vec(args, 'target')),
-      ...(down && r.kin.approach ? { approach: { ...r.kin.approach, toward: [0, -1, 0] as Vec3 } } : {}),
-      ...(yawDeg !== undefined && r.kin.approach ? { face: { link: r.kin.approach.link, axis: FACE_AXIS, toward: yawToLocal(r, yawDeg) } } : {}),
-    }
-    const hits = (x: RobotIkResult): boolean => x.miss < IK_REACHED.miss && x.turn < IK_REACHED.turn
-    // the start's configuration first; another only when asked for, or to say whether one exists
-    const kept = solveRobotIkKeeping(goal, starts[0]!)
-    const other = hits(kept) ? null : solveRobotIkFrom(goal, starts)
-    const switched = other !== null && hits(other) && optBool(args, 'anyConfiguration') === true
-    const result = switched ? other : kept
-    const reached = hits(result)
+    const result = asked(() =>
+      solveRobotPoseFor(r, { target: vec(args, 'target'), down: optBool(args, 'down'), from: optNum(args, 'from'), yawDeg, anyConfiguration: optBool(args, 'anyConfiguration') }),
+    )
+    const { otherConfigurationReaches, ...answer } = result
+    if (result.reached) return answer
     return {
-      row: valuesToRow(r.kin, result.values),
-      columns: r.kin.joints.map((j) => `${j.name} ${j.type === 'prismatic' ? 'mm' : '°'}`),
-      reached,
-      missMm: round(result.miss * 1000),
-      ...(down ? { tiltDeg: round((result.turn * 180) / Math.PI) } : {}),
-      ...toolAt(r, result.values),
-      ...(reached ? { configuration: switched ? 'changed' : 'kept' } : {}),
-      ...(reached
-        ? {}
-        : other && hits(other)
-          ? { note: "not reachable in the start's arm configuration: this is its closest pose. Another configuration reaches it: call again with anyConfiguration: true (the arm swings over to it), or start from a waypoint nearer the point." }
-          : { note: 'not reachable as asked: this is the closest pose. Check the point is within reach, or try down: false or another starting waypoint.' }),
+      ...answer,
+      note: otherConfigurationReaches
+        ? "not reachable in the start's arm configuration: this is its closest pose. Another configuration reaches it: call again with anyConfiguration: true (the arm swings over to it), or start from a waypoint nearer the point."
+        : 'not reachable as asked: this is the closest pose. Check the point is within reach, or try down: false or another starting waypoint.',
     }
   },
 }
@@ -189,8 +93,8 @@ export const getRobotPose: AgentTool = {
     const r = placedRobot(ctx, str(args, 'id'))
     const given = args.row
     if (given !== undefined && (!Array.isArray(given) || !given.every((x) => typeof x === 'number' && Number.isFinite(x)))) throw new AgentToolError('row must be numbers')
-    const row = Array.isArray(given) ? (given as number[]) : startRow(r, optNum(args, 'waypoint'))
-    return { row, columns: r.kin.joints.map((j) => `${j.name} ${j.type === 'prismatic' ? 'mm' : '°'}`), ...toolAt(r, rowToValues(r.kin, row)) }
+    const row = Array.isArray(given) ? (given as number[]) : asked(() => robotStartRow(r, optNum(args, 'waypoint')))
+    return { row, columns: robotRowColumns(r), ...asked(() => robotToolAt(r, row)) }
   },
 }
 
