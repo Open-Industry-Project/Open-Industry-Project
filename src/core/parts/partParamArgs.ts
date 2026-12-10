@@ -400,6 +400,13 @@ function withProductSettings(part: SdkPart, args: ParamArgs, specs: readonly Par
     if (whole !== undefined && whole !== '' && (whole === null || typeof whole !== 'object' || Array.isArray(whole))) {
       throw new Error(`params: ${key}=${shown(args[key])} is not a JSON object. Give the product's params one at a time instead: ${key}.<param>=value`)
     }
+    // A setting the part also declares as its own param, shown for this product (a spawner's Box length for oip.box),
+    // is one the part reads from itself, not from the settings: it would be stored and never take effect.
+    const given = [...(whole !== undefined && whole !== '' ? Object.keys(whole as Record<string, unknown>) : []), ...dotted.map((k) => k.slice(key.length + 1))]
+    for (const name of given) {
+      const own = specs.find((s) => s.key === name && s.visibleWhen?.param === productSpec.key && visibleWhenHolds(s.visibleWhen, product as string))
+      if (own) throw new Error(`params: ${key}.${name}: while ${productSpec.key}=${shown(product)}, ${part.packageId} sets it with its own param: give ${name}=<value> instead`)
+    }
     // a whole object replaces what was there; dotted values lie over it, or over the part's own while the product stays
     const settings: Record<string, unknown> = whole !== undefined ? (whole === '' ? {} : { ...(whole as Record<string, unknown>) }) : product === before ? { ...productSettingsOf(part.params[key]) } : {}
     for (const k of dotted) settings[k.slice(key.length + 1)] = args[k]

@@ -48,4 +48,12 @@ describe('product settings as --params', () => {
     expect(() => apply(part, 'productSettings.mass=5000')).toThrow(/productSettings\.mass=5000 does not fit/)
     expect(() => apply(part, 'productSettings={size:1200x800}')).toThrow(/one at a time instead: productSettings\.<param>=value/)
   })
+
+  it('refuses a setting the spawner takes from its own param for this product, which would be stored and never read', () => {
+    // a Box is sized by the spawner's own Box length / width / height / mass, not by its settings
+    expect(() => apply(fresh(), 'productSettings.length=0.162')).toThrow(/productSettings\.length: while product="oip\.box", oip\.box-spawner sets it with its own param: give length=<value> instead/)
+    expect(() => apply(fresh(), 'productSettings={"mass":1}')).toThrow(/give mass=<value> instead/)
+    // the same names are the product's own settings once it is another product
+    expect(JSON.parse(apply(fresh(), 'product=oip.pallet,productSettings.mass=20').params.productSettings as string)).toEqual({ mass: 20 })
+  })
 })
