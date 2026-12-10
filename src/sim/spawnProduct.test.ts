@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import initJolt from 'jolt-physics'
 import { afterEach, describe, expect, it } from 'vitest'
-import { CARGO_KIND_TOTE } from '../core/frame'
+import { CARGO_KIND_TOTE, unitPieces } from '../core/frame'
 import { clearPackages } from '../core/parts/partRegistry'
 import { partDiagnosticsFor, clearPartDiagnostics } from '../core/parts/partDiagnostics'
 import { validateScene } from '../core/scene/scene'
@@ -22,9 +22,9 @@ const Jolt = await initJolt()
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 function example(dir: string): PartPackage {
-  const rig = JSON.parse(readFileSync(join(repo, 'examples', 'parts', dir, 'rig.json'), 'utf8')) as { id: string; name: string; category?: string; geometry: PackageManifest['geometry'] }
+  const rig = JSON.parse(readFileSync(join(repo, 'examples', 'parts', dir, 'rig.json'), 'utf8')) as { id: string; name: string; category?: string; geometry: PackageManifest['geometry']; materials?: PackageManifest['materials'] }
   const behavior = readFileSync(join(repo, 'examples', 'parts', dir, 'behavior.ts'), 'utf8')
-  return buildPackage({ id: rig.id, name: rig.name, category: rig.category, geometry: rig.geometry }, behavior)
+  return buildPackage({ id: rig.id, name: rig.name, category: rig.category, geometry: rig.geometry, ...(rig.materials ? { materials: rig.materials } : {}) }, behavior)
 }
 
 /** A part of the Containers library (libraries/containers), from its source. */
@@ -90,5 +90,15 @@ describe('spawning and counting products', () => {
     expect(count('all')).toBe(2)
     expect(count('totes')).toBe(1)
     expect(w.frame().count).toBe(0)
+  })
+
+  it('a unit load given a mass shares it over its cases, the pallet keeping its own', () => {
+    const load = (id: string, params: object) => ({ id, type: 'part', packageId: 'oip.unit-load', position: [0, 0, 0], rotationY: 0, params })
+    w = world([example('unit-load'), example('pallet'), example('box')], [])
+    const cases = (params: object): unknown[] => unitPieces([], load('l', params) as never).slice(1).map((p) => (p as { params: { mass?: number } }).params.mass)
+    // 600 kg on a 1200 x 800 pallet with four courses of four: 580 kg over 16 cases
+    expect(cases({ courses: 4, size: '1200x800', mass: 600 })).toEqual(new Array(16).fill(36.25))
+    expect(cases({ courses: 1 })).toEqual(new Array(5).fill(undefined))
+    expect(cases({ courses: 1, mass: 10 })).toEqual(new Array(5).fill(0.5))
   })
 })

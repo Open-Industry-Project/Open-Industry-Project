@@ -217,6 +217,9 @@ export const UNIT_LAYER: readonly { dx: number; dz: number; turned: boolean }[] 
 ]
 /** the case the standard layer is made of (length x height x width, m) */
 export const UNIT_CASE: readonly [number, number, number] = [0.6, 0.4, 0.4]
+/** the pallet a load stacks on weighs this (the pallet part's default mass, kg), and no case less than the box part's least */
+const UNIT_PALLET_MASS = 20
+const UNIT_CASE_MIN_MASS = 0.5
 /** 1.2 m of case on a 1.22 m pallet: the load stands 13 mm off the pallet centre in x */
 const UNIT_LOAD_DX = 0.013
 /** the layer on a 1200 x 800 mm pallet: four cases laid straight, two by two, 1.2 x 0.8 of case */
@@ -288,13 +291,16 @@ export function unitPieces(parts: readonly PartInstance[], unit: PartInstance, k
   const size = unit.params.size ?? pkg.params.size?.default
   const sized = typeof size === 'string' && PALLET_STANDARDS.some((s) => s.value === size) && size !== DEFAULT_PALLET_STANDARD
   const { layer, dx: loadDx } = unitLayerFor(sized ? size : undefined)
+  // a load given a mass: the pallet keeps its own and the cases share the rest
+  const lm = unit.params.mass ?? pkg.params.mass?.default
+  const caseMass = typeof lm === 'number' && lm > 0 && courses * layer.length > 0 ? { mass: Math.max(UNIT_CASE_MIN_MASS, (lm - UNIT_PALLET_MASS) / (courses * layer.length)) } : {}
   add(pieces.pallet, [0, PALLET_SIZE[1] / 2, 0], 0, sized ? { size } : {})
   for (let c = 0; c < courses; c++) {
     const flip = c % 2 === 1 ? -1 : 1
     for (const { dx, dz, turned } of layer) {
       const turns = (turned ? -1 : 0) + (flip < 0 ? 2 : 0)
       add(pieces.case, [loadDx + flip * dx, PALLET_SIZE[1] + caseHeight * (c + 0.5), flip * dz], turns * (Math.PI / 2), {
-        length: UNIT_CASE[0], height: caseHeight, width: UNIT_CASE[2], color: caseColor,
+        length: UNIT_CASE[0], height: caseHeight, width: UNIT_CASE[2], color: caseColor, ...caseMass,
       })
     }
   }
