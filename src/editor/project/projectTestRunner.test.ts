@@ -169,6 +169,49 @@ function ownedProject(): ProjectJSON {
   }
 }
 
+// A normally closed input: the part publishes TRUE from its first step, and the program's copy of it starts FALSE
+// until the first scan, which follows that step. A check reads the part's tag until then, so "always TRUE" holds.
+describe('runProjectTest - before the first scan', () => {
+  afterEach(() => unregisterPackage('test.nc'))
+  const ncProject = (): ProjectJSON => {
+    const pkg = buildPackage(
+      {
+        id: 'test.nc',
+        name: 'Chain',
+        geometry: {
+          kind: 'rig',
+          links: [
+            { name: 'base', shape: { kind: 'frame' }, offset: [0, 0, 0] },
+            { name: 'arm', parent: 'base', shape: { kind: 'box', size: [0.1, 0.1, 0.1] }, offset: [0, 0.2, 0] },
+          ],
+          joints: [{ name: 'j1', link: 'arm', type: 'revolute', axis: [0, 1, 0], min: -1, max: 1 }],
+        },
+      },
+      `definePart({ joints: ['j1'], step(ctx) { ctx.writeTag('Chain', true) } })`,
+    )
+    return {
+      version: PROJECT_VERSION,
+      name: 'Normally closed',
+      packages: [pkg],
+      scene: { version: SCENE_VERSION, parts: [{ id: 'c', type: 'part', packageId: 'test.nc', position: [0, 0, 0], rotationY: 0, params: {} } as SdkPart] },
+      stProgram: 'VAR_INPUT Chain : BOOL; END_VAR\nVAR_OUTPUT Ok : BOOL; Seen : BOOL; END_VAR\nOk := Chain;\nIF NOT Chain THEN Seen := TRUE; END_IF;',
+    }
+  }
+
+  it('a normally closed tag reads TRUE from the first sample, and the program never sees it FALSE', () => {
+    const result = runProjectTest(Jolt, ncProject(), {
+      duration: 0.5,
+      checks: [
+        { always: true, tag: 'Chain', equals: true },
+        { always: true, tag: 'Seen', equals: false },
+        { eventually: true, tag: 'Ok', equals: true },
+      ],
+    })
+    expect(result.checks.map((c) => c.detail)).toEqual([expect.stringContaining('stayed'), expect.stringContaining('stayed'), expect.stringContaining('reached')])
+    expect(result.ok).toBe(true)
+  })
+})
+
 describe('runProjectTest - output ownership', () => {
   afterEach(() => unregisterPackage('test.owned'))
 

@@ -302,6 +302,9 @@ export function runProjectTest(
   // The parts' tags as Play's scan reads them (sim/plcHost.ts): a fresh table each step, never written again.
   let worldTags: Readonly<Record<string, SampleValue>> = world.behaviorTagWrites()
   let plcOut: Readonly<Record<string, SampleValue>> = {}
+  // No program has scanned yet. Until one has, a program's copy of a part's tag is the variable's start value, not
+  // what the part published, so the part's own tag is the one a check reads (a normally closed input reads TRUE).
+  let unscanned = true
   let flow: { facts: readonly FlowFact[]; overflow: number }
   const tLoop = performance.now()
   let simMs = 0
@@ -331,9 +334,13 @@ export function runProjectTest(
         const scanned = scheduler.advance(dt).scans > 0
         // the link's own table: frozen, and the same one until an output changes (LocalPlcLink)
         if (scanned) plcOut = ctl.processImage.outputs as Readonly<Record<string, SampleValue>>
+        if (scanned) unscanned = false
         for (const o of others) {
           o.ctl.setExternalInputs(tagsForController(inputs, o.name))
-          if (o.scheduler.advance(dt).scans > 0) o.out = named(o.ctl.processImage.outputs, o.name) as Record<string, SampleValue>
+          if (o.scheduler.advance(dt).scans > 0) {
+            o.out = named(o.ctl.processImage.outputs, o.name) as Record<string, SampleValue>
+            unscanned = false
+          }
         }
         if (ls && lsCtl && lsScheduler && plc && lsPlc) {
           lsCtl.setExternalInputs(inputs)
@@ -370,7 +377,7 @@ export function runProjectTest(
       simMs += performance.now() - t1
 
       // sample after the step: the table the checks see = part tags, then the PLC's own
-      // variables (its view is authoritative on a name clash), then the test stimulus, then the
+      // variables (its view is authoritative on a name clash once it has scanned), then the test stimulus, then the
       // world probes read off the same frame. Probes are written last and under NUL-prefixed keys, so
       // nothing a scene or program can name is able to shadow them (core/project/projectTest probeKey).
       const frame = needsFrame ? world.frame() : null
@@ -384,9 +391,10 @@ export function runProjectTest(
       let sample: Record<string, SampleValue>
       if (!narrow || evaluator.needsNames) {
         sample = {
-          ...worldTags,
+          ...(unscanned ? {} : worldTags),
           ...(plc ? (plc.tagView as Record<string, SampleValue>) : {}),
           ...Object.assign({}, ...others.map((o) => named(o.link.tagView, o.name))),
+          ...(unscanned ? worldTags : {}),
           ...overlay,
           ...faultToPlc,
           ...probed,
@@ -402,6 +410,7 @@ export function runProjectTest(
           if (Object.hasOwn(faultToPlc, key)) v = faultToPlc[key]
           else if (Object.hasOwn(overlay, key)) v = overlay[key]
           else {
+            if (unscanned && Object.hasOwn(worldTags, key)) v = worldTags[key]
             for (let o = fromOthers.length - 1; o >= 0 && v === undefined; o--) v = fromOthers[o]![k]
             if (v === undefined && fromPlc) v = fromPlc[k]
             if (v === undefined && Object.hasOwn(worldTags, key)) v = worldTags[key]

@@ -411,6 +411,9 @@ detections/state as tags, so it runs headless, and the runner wires:
 - **part → PLC:** `world.behaviorTagWrites()` (every part's writes, in the order Play's scan reads them) as the ST
   program's inputs;
 - **PLC → part:** the ST outputs (plus scheduled test `inputs`) pushed via `setBehaviorInputTags`;
+- **Before the program's first scan** (the run's first step) a tag a part publishes reads as the part published it,
+  not as the program's copy of it, which still holds the variable's start value. So a normally closed input reads
+  TRUE from the first sample and `always` + `equals: true` holds over the whole run.
 - **checks** sample the union of part tags + the PLC's own variables (`link.watch`) + the test
   stimulus, so a check can assert on a sensor detection, a conveyor's running flag, or an ST coil
   by name.
