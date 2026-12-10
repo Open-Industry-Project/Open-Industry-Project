@@ -1315,7 +1315,13 @@ The Part Editor writes the same carving for you. Import the model onto a node (*
    take it, since the script writes Min and Max as numbers. On each placed copy the Comms fields name the PLC variables (`ToB`
    for the built-in PLC, `MAIN.ToB` over ADS). On a joint that spins endlessly the mode is **Spin** instead: a BOOL
    `Run` tag in (TRUE spins), an optional REAL `Speed (rpm)` tag in (empty: the copy's own Speed, up to the joint's
-   Speed), and a BOOL `At speed` tag out; the host runs the servo. The script keeps its settings on an `// oip-panel` line and is
+   Speed), and a BOOL `At speed` tag out; the host runs the servo. **Position** sends either kind of joint where a
+   PLC says: a REAL `Target` tag in, an optional REAL `Speed` tag in, a REAL `Actual` tag out and a BOOL
+   `In position` tag out, and the joint stays still while no target tag is set. A joint with limits takes metres,
+   or degrees when it turns, and moves at a constant speed: the Speed tag's (m/s or deg/s), else the one its
+   **Travel time** (Min to Max, s) gives. A target outside the limits is held at the limit, and In position stays
+   FALSE. A joint that spins endlessly takes degrees (Actual is 0 to 360) and a speed in rpm as Spin does, and turns
+   to each new target the shortest way round with its Spin-up time as the ramp. The script keeps its settings on an `// oip-panel` line and is
    written again when a joint's PLC control or limits change or its node is deleted or merged back. Each joint's
    param keys are kept on that line too, so a placed copy's tag names stay bound when other joints change. A
    script you wrote is replaced only after a confirm, and is kept in the new one on an `// oip-previous` line:

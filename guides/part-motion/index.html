@@ -269,7 +269,9 @@ END_PROGRAM</code></pre>
             A piece that turns works the same way: a revolute joint, Min and Max in degrees, and Two positions for a gate or
             a flap. For a shaft or a motor that turns without end, tick <span class="ui">Spins endlessly</span> and set
             <span class="ui">PLC control</span> to <b>Spin</b>: the copy then gets a Run tag, and an optional speed tag in
-            rpm.
+            rpm. To send a joint to any position, not only its two ends, choose <b>Position</b>: the copy gets a target
+            tag (metres for a slide, degrees for a piece that turns), an optional speed tag, and tags for where it is
+            and for when it is in position.
           </p>
         </div>
         <p>
