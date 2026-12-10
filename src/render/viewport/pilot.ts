@@ -14,6 +14,8 @@ const PITCH_LIMIT = (89 * Math.PI) / 180
 // head camera at y = 1.6 (the eye), measured up from the feet: an average adult's eye height
 export const PILOT_EYE_HEIGHT = 1.6
 const MOVE_SPEED = 3.5
+/** walking speed while Shift is held, m/s. A long line is 50 to 100 m, about half a minute at a walk. */
+const SPRINT_SPEED = 7
 const GRAVITY = 16
 const RADIUS = 0.3
 const STEP_HEIGHT = 0.3
@@ -313,7 +315,7 @@ export class Pilot {
       // a keyboard diagonal (len √2) or an over-pushed stick clamps to full speed; a gentle
       // stick keeps its smaller magnitude for analog walking
       if (wishLenSq > 1) wish.normalize()
-      wish.multiplyScalar(this.speedLimit === null ? MOVE_SPEED : Math.min(MOVE_SPEED, this.speedLimit))
+      wish.multiplyScalar(this.speedLimit === null ? this.walkSpeed() : Math.min(this.walkSpeed(), this.speedLimit))
       this.moveHorizontal(this.tmpDisp.set(wish.x * dt, 0, wish.z * dt))
     }
 
@@ -408,9 +410,17 @@ export class Pilot {
     const target = this.pos.y
     const lag = target - this.viewY
     if (lag === 0) return
-    const max = Math.max(VIEW_CATCH_UP, Math.abs(lag) / VIEW_CATCH_UP_TAU) * dt
+    // the rate scales with the pace: running climbs a flight twice as fast, and at the walking
+    // rate the eye would reach the one-step cap and pop a riser at a time again
+    const rate = (VIEW_CATCH_UP * this.walkSpeed()) / MOVE_SPEED
+    const max = Math.max(rate, Math.abs(lag) / VIEW_CATCH_UP_TAU) * dt
     const y = this.viewY + Math.max(-max, Math.min(max, lag))
     this.viewY = Math.max(target - STEP_HEIGHT, Math.min(target + STEP_HEIGHT, y))
+  }
+
+  /** full walking speed, m/s: running while Shift is held */
+  private walkSpeed(): number {
+    return this.keys.has('pilot.sprint') ? SPRINT_SPEED : MOVE_SPEED
   }
 
   /** the heading you are looking along: the body yaw, plus in a headset where the head faces on the rig */

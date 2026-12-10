@@ -214,6 +214,7 @@ export const KEY_BINDINGS = [
   { id: 'pilot.back', mode: 'pilot', group: 'Pilot mode', label: 'Walk back', keys: ['KeyS'], anyModifiers: true },
   { id: 'pilot.left', mode: 'pilot', group: 'Pilot mode', label: 'Strafe left', keys: ['KeyA'], anyModifiers: true },
   { id: 'pilot.right', mode: 'pilot', group: 'Pilot mode', label: 'Strafe right', keys: ['KeyD'], anyModifiers: true },
+  { id: 'pilot.sprint', mode: 'pilot', group: 'Pilot mode', label: 'Run', keys: ['Shift'], match: 'logical', anyModifiers: true, hint: 'hold' },
   { id: 'pilot.interact', mode: 'pilot', group: 'Pilot mode', label: 'Use / pick up', keys: ['KeyE', 'KeyF'], anyModifiers: true },
   { id: 'pilot.exit', mode: 'pilot', group: 'Pilot mode', label: 'Leave pilot mode', keys: ['Escape', 'KeyP'] },
 ] as const satisfies readonly KeyBinding[]

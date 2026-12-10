@@ -157,6 +157,9 @@ describe('modifier strictness', () => {
     // Shift's own press sets shiftKey; the boost binding must still resolve
     expect(resolveKeyAction({ code: 'ShiftLeft', key: 'Shift', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false }, 'fly')).toBe('fly.boost')
     expect(resolveKeyAction(press('Space', ' '), 'fly')).toBe('fly.boost')
+    expect(resolveKeyAction({ code: 'ShiftLeft', key: 'Shift', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false }, 'pilot')).toBe('pilot.sprint')
+    // the keyup carries shiftKey false, and must resolve too, or the walk keeps running
+    expect(resolveKeyAction({ code: 'ShiftRight', key: 'Shift', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }, 'pilot')).toBe('pilot.sprint')
   })
 })
 

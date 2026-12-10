@@ -131,6 +131,28 @@ async function main() {
     // the camera is the smoothed height, not the raw feet
     check('camera renders from the smoothed height', up.camOff < 1e-6 && down.camOff < 1e-6, `off by ${f(Math.max(up.camOff, down.camOff))} m`)
 
+    // the same flight at a run (Shift held): half the frames must still cover it, and the eye still
+    // ramps. Running climbs at ~4.5 m/s, so the eye needs about that, a bigger share of the feet's
+    // per-riser jump than at a walk.
+    await page.evaluate(() => {
+      const p = window.__oip.view.pilot
+      p.pos.set(-0.6, 0, 0)
+      p.viewY = 0
+      p.velY = 0
+      p.keys.add('pilot.sprint')
+    })
+    const runUp = stats(await walk(page, -Math.PI / 2, 28))
+    console.log(`RUN UP    feet peak ${f(runUp.feetPeak)} m/s | eye peak ${f(runUp.eyePeak)} m/s | max lag ${f(runUp.lag)} m | climbed ${f(runUp.climbed)} m`)
+    const runDown = stats(await walk(page, Math.PI / 2, 35))
+    console.log(`RUN DOWN  feet peak ${f(runDown.feetPeak)} m/s | eye peak ${f(runDown.eyePeak)} m/s | max lag ${f(runDown.lag)} m | airborne ${(runDown.airFrac * 100).toFixed(0)}% | descended ${f(runDown.climbed)} m`)
+    await page.evaluate(() => window.__oip.view.pilot.keys.delete('pilot.sprint'))
+    check('running climbs the flight in half the frames', runUp.climbed > 1.5, `climbed ${f(runUp.climbed)} m`)
+    check('running comes back down in half the frames', runDown.climbed < -1.5, `descended ${f(runDown.climbed)} m`)
+    check('eye ramps up the flight at a run', runUp.eyePeak < runUp.feetPeak * 0.5, `eye ${f(runUp.eyePeak)} vs feet ${f(runUp.feetPeak)} m/s`)
+    check('eye ramps down the flight at a run', runDown.eyePeak < runDown.feetPeak * 0.5, `eye ${f(runDown.eyePeak)} vs feet ${f(runDown.feetPeak)} m/s`)
+    check('eye lag stays within one step at a run', Math.max(runUp.lag, runDown.lag) <= STEP_HEIGHT + 1e-6, `lag ${f(Math.max(runUp.lag, runDown.lag))} m`)
+    check('feet stay on the treads running down', runDown.airFrac < 0.1, `airborne ${(runDown.airFrac * 100).toFixed(0)}%`)
+
     check('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '))
   } finally {
     await browser.close()
