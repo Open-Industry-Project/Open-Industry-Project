@@ -643,8 +643,10 @@ its remapped materials.
   rails do this on `Trim`, whose `u` runs 0..1 along the 4 m authored span, so the bolt holes keep their
   spacing on a 20 m frame. List only materials whose UVs repeat along the axis; an island sampling one spot
   of an atlas (an end cap) would wander off it.
-- Its lamps are the link's `lamps`, each naming the material it lights by the model's own name for it (the key in
-  `materials`, not the package material id it maps to). A panel whose lenses share
+- Its lamps are the link's `lamps`, each naming the material it lights by the model's own name for it (not a
+  package material id). A name `materials` remaps lights the package material it maps to. Any other name lights
+  the part's own copy of the model's material, which the host makes, so the same model on another part stays
+  dark; its dark colour is the model material's, or the lamp's `offColor`. A panel whose lenses share
   a node carries one lamp per lens: `hideNodes` / `keepNode` carve by node and cannot split one mesh's
   materials.
 
@@ -691,7 +693,7 @@ Every field is data the host reads; no field changes what another means.
 
 | Lamps | |
 |---|---|
-| `lamps` | `[{ emissive, offColor?, name?, material?, opacity?, param? }]`, each a `ctx.lamps` entry. `emissive` is lit, `offColor` dark (default: the host's dark neutral on a primitive, the material's own colour on a mesh). `name` defaults to the link's and is unique across the rig. A primitive link carries at most one, as its own material, so it takes no `color`. On a mesh link each names the remapped GLB `material` it lights. `opacity` makes the lit state a translucent lens; `param` names a boolean that lights it at rest |
+| `lamps` | `[{ emissive, offColor?, name?, material?, opacity?, param? }]`, each a `ctx.lamps` entry. `emissive` is lit, `offColor` dark (default: the host's dark neutral on a primitive, the material's own colour on a mesh). `name` defaults to the link's and is unique across the rig. A primitive link carries at most one, as its own material, so it takes no `color`. On a mesh link each names the GLB `material` it lights (remapped or the model's own). `opacity` makes the lit state a translucent lens; `param` names a boolean that lights it at rest |
 | `squash` | `{ amount, lamp? }`: a mesh link compresses along its local Y while `lamp` is lit, anchored at its rim (suction cups collapsing as the vacuum grips). A `geometry()` submesh uses `MeshPart.squash`, as the six-axis EOAT's cups do |
 
 | Layout and motion | |

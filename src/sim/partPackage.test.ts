@@ -189,8 +189,10 @@ describe('custom-part packages (External IDE + SDK model)', () => {
     const at = 'geometry.links[0].lamps'
     // valid: two lenses of one mesh, each a remapped material with its own name + lit colour
     expect(validatePartPackage(pkg(mesh([{ material: 'LensA', name: 'red', emissive: [1, 0, 0] }, { material: 'LensB', name: 'green', emissive: [0, 1, 0] }])))).toEqual([])
-    // a lamp must light a material the link actually remaps; an un-remapped GLB material isn't this part's to repaint
-    expect(fields(mesh([{ material: 'LensC', name: 'red', emissive: [1, 0, 0] }]))).toContain(`${at}[0].material`)
+    // a material the link does not remap is the model's own: the host lights this part's copy of it
+    expect(validatePartPackage(pkg(mesh([{ material: 'LensC', name: 'red', emissive: [1, 0, 0] }])))).toEqual([])
+    expect(validatePartPackage(pkg({ kind: 'mesh', asset: 'glb', lamps: [{ material: 'LensC', emissive: [1, 0, 0] }] }))).toEqual([])
+    expect(fields(mesh([{ material: '', name: 'red', emissive: [1, 0, 0] }]))).toContain(`${at}[0].material`)
     // a lit colour is required (a lamp with nothing to light is a silent no-op - the bug this whole block fixes)
     expect(fields(mesh([{ material: 'LensA', name: 'red' }]))).toContain(`${at}[0].emissive`)
     // names must be present and unique - two lamps sharing one name would collide in ctx.lamps

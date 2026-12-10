@@ -274,7 +274,6 @@ function validateLinkLamps(l: { name?: unknown; shape?: { kind?: unknown; materi
       const mesh = l.shape?.kind === 'mesh'
       if (!mesh && l.lamps.length > 1) add(`${at}.lamps`, "a primitive link carries at most one lamp (its own material); several lamps need a mesh link's materials")
       if (!mesh && l.color !== undefined) add(`${at}.color`, "a lamp link's colours are its lamp's: the lit `emissive` and the dark `offColor` (package format 3 took the link's color for offColor)")
-      const remap = (l.shape?.materials ?? {}) as Record<string, unknown>
       l.lamps.forEach((raw: unknown, i: number) => {
         const lamp = raw as { name?: unknown; emissive?: unknown; offColor?: unknown; material?: unknown; opacity?: unknown; param?: unknown } | null
         const la = `${at}.lamps[${i}]`
@@ -286,11 +285,9 @@ function validateLinkLamps(l: { name?: unknown; shape?: { kind?: unknown; materi
         if (!isVec3(lamp?.emissive)) add(`${la}.emissive`, 'lamp emissive must be 3 finite numbers (the lit colour, r/g/b in 0..1)')
         if (lamp?.offColor !== undefined && !isVec3(lamp.offColor)) add(`${la}.offColor`, 'lamp offColor must be 3 finite numbers (the dark colour, r/g/b in 0..1)')
         if (mesh) {
-          // a lamp may only light a material this link remaps: an un-remapped GLB material is shared with every
-          // other part using the model, so repainting it would light their lenses too
-          if (typeof lamp?.material !== 'string' || lamp.material === '' || !(lamp.material in remap)) {
-            add(`${la}.material`, 'a mesh lamp names the GLB material it lights, one this link remaps (a key of `materials`)')
-          }
+          // the model's material by name: one the link remaps, or one of the model's own, which the host copies
+          // for this part (a model's material is shared by every part that uses the model)
+          if (typeof lamp?.material !== 'string' || lamp.material === '') add(`${la}.material`, 'a mesh lamp names the GLB material it lights')
         } else if (lamp?.material !== undefined) add(`${la}.material`, "lamp material is for a mesh link; a primitive's lamp is its own material")
         if (lamp?.opacity !== undefined && (!isFiniteNum(lamp.opacity) || lamp.opacity <= 0 || lamp.opacity > 1)) add(`${la}.opacity`, 'lamp opacity must be in (0, 1]')
         if (lamp?.param !== undefined && (typeof lamp.param !== 'string' || lamp.param === '')) add(`${la}.param`, 'lamp param must be a non-empty string (a boolean param key)')

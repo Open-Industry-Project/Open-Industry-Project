@@ -1157,7 +1157,7 @@
           "$ref": "#/$defs/Vec3Tuple"
         },
         "material": {
-          "description": "Mesh links only, and required there: the GLB material this lamp lights, a key of the shape's `materials`\nremap (an un-remapped material is shared with every part using the model, so lighting it would light theirs)",
+          "description": "Mesh links only, and required there: the GLB material this lamp lights, by the model's own name for it. When\nthe shape's `materials` remaps that name, the lamp lights the package material it maps to. Otherwise the host\ngives the part its own copy of the model's material and lights that, so other parts using the model stay dark",
           "type": "string"
         },
         "opacity": {

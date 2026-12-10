@@ -151,4 +151,18 @@ describe('a model node or material a mesh link names', () => {
     expect(warnings([{}, { keepNode: 'Wrist' }])).toEqual(['link "l1": keepNode names "Wrist", which is not a node of the model: the link draws the whole model'])
     expect(warnings([{ materials: { Piant: 'red' } }])).toEqual(['link "l0": materials names "Piant", which is not a material of the model (did you mean "Paint"?): nothing is remapped'])
   })
+
+  it("warns about a lamp on a material the model does not have", () => {
+    const lit = (material: string, materials?: Record<string, string>): string[] => {
+      const m = part([materials ? { materials } : {}])
+      const link = (m.geometry as unknown as { links: Record<string, unknown>[] }).links[0]!
+      link.lamps = [{ material, emissive: [1, 0, 0] }]
+      const r = validatePart(m, 'definePart({ step() {} })')
+      expect(r.diagnostics).toEqual([])
+      return partAdvice(r.package!, (a) => (a.data ? Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0)) : null)).warnings.filter((w) => w.includes('of the model'))
+    }
+    expect(lit('Paint')).toEqual([])
+    expect(lit('Paint', { Paint: 'red' })).toEqual([])
+    expect(lit('Piant')).toEqual(['link "l0": lamp material names "Piant", which is not a material of the model (did you mean "Paint"?): lamp "l0" lights nothing'])
+  })
 })

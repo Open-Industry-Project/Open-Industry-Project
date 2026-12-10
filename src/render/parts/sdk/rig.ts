@@ -26,6 +26,7 @@ import { removeSensorBeam } from '../../sensorBeamOverlay'
 import type { Content } from './types'
 import { FN_NEUTRAL } from './shared'
 import { attachMesh, buildMaterial, loadMeshAsset, prepareMeshInstance } from './materials'
+import type { OwnedModelMaterial } from './materials'
 import type { CarvedMeshShape } from './materials'
 import { drawnElsewhere } from '../../../core/glbBox'
 import { LampBank, lampBankMaterial } from '../lampBank'
@@ -36,7 +37,7 @@ import { bumpStructureVersion } from '../structureRev'
 import { retireGeometry, retireInstancedMeshOnly, retireTexture } from '../../gpuRetire'
 import { bumpPoseRev as bumpVisualPoseRev } from '../poseRev'
 import { buildRigGizmo } from './rigGizmo'
-import { paintLamp, SQUASH_TAU } from './rigLamps'
+import { LAMP_OFF_COLOR, ownedMeshLamp, paintLamp, SQUASH_TAU } from './rigLamps'
 import type { LampMat } from './rigLamps'
 import { createProcGeometry } from './rigProcedural'
 import { advanceNodeSpins, collectNodeSpins, restNodeSpins } from './nodeSpin'
@@ -61,7 +62,6 @@ const unitCylinderFine = new CylinderGeometry(1, 1, 1, 64)
 const FINE_CYLINDER_RADIUS = 0.2
 const cylinderGeoFor = (radius: number): CylinderGeometry => (radius >= FINE_CYLINDER_RADIUS ? unitCylinderFine : unitCylinder)
 const unitCone = new ConeGeometry(1, 1, 20) // apex +Y, base −Y, scale (r, h, r) - a downward cue rotates the link
-const LAMP_OFF_COLOR = 0x2a2d31 // dark neutral an unlit lamp link shows when its lamp authors no `offColor`
 
 /**
  * Rendered roller radius (m) of a rig's spinning-roller links. The no-slip visual spin rate is
@@ -297,6 +297,20 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
   const tiledMeshLinks: TiledMeshLink[] = []
   // spinNodes: the model nodes that turn with a drive (nodeSpin.ts), collected as each link's model arrives
   const nodeSpins: NodeSpin[] = []
+  const tintColorParam = (cm: { mat: MeshStandardMaterial; param: string; lamp?: LampMat }, params: RigParams): void => {
+    const v = params[cm.param]
+    // 8-digit #rrggbbaa (an alpha:true param) → strip alpha for the RGB-only .color.set
+    if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(v)) return
+    if (cm.lamp) {
+      // a mesh lamp: retint the unlit base and the lit colour, then repaint in the lamp's current state
+      // (read from the material - lit mid-run keeps glowing in the new colour, off recolours the cap)
+      cm.lamp.off.set(v.slice(0, 7))
+      cm.lamp.color.set(v.slice(0, 7))
+      paintLamp(cm.lamp, cm.lamp.mat.emissiveIntensity > 0)
+    } else {
+      cm.mat.color.set(v.slice(0, 7))
+    }
+  }
   const hasNodeSpins = geo.links.some((l) => l.shape.kind === 'mesh' && l.shape.spinNodes !== undefined && !l.array)
   // a param-driven offset (C-paramgeo) or a whole-bed incline makes the refresh re-place the links (placeLinks)
   const paramPose = !!geo.inclineParam || geo.links.some((l) => !!l.offsetParams || !!l.rotationParams)
@@ -334,6 +348,8 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
   // the last refreshed params/seam, so a GLB that resolves after the first refresh lays its instances out on the
   // right grid (the async load can't see refresh's locals otherwise).
   let lastParams: RigParams = {}
+  // the default-resolved params the colorParam tints were last painted from (set on every refresh, static rig or not)
+  let lastTintParams: RigParams = {}
   let lastSeam: SeamContext | undefined
   // the last applied neighbour-cut inputs (guard openings + platform structure cut). A change reshapes draws
   // that live inside a recorded WebGPU render bundle (instanced segment/post counts, strip children) on a part
@@ -478,8 +494,23 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
       // can't split into links. Off = that material's matte base colour (an unlit cap stays its own colour, not
       // a dead grey). Registered before attachMesh so tagPoolLeaves already sees these materials as lit-per-tick
       // and leaves them out of the static pool (a pooled copy would drag its twins' colour).
+      // A lamp on a model material the link does not remap lights a material of this part's own, filled from the
+      // model's when the model loads (ownedMeshLamp): the model's material is shared with every part that uses it.
+      let owned: Map<string, OwnedModelMaterial> | undefined
       for (const lamp of link.lamps ?? []) {
-        const lampMat = matById.get(link.shape.materials?.[lamp.material ?? ''] ?? '')
+        const glbName = lamp.material ?? ''
+        if (glbName !== '' && link.shape.materials?.[glbName] === undefined) {
+          if (owned?.has(glbName)) continue // a second lamp on one material: the first holds it
+          const { lm, adopt } = ownedMeshLamp(lamp, lamp.name ?? link.name)
+          allMaterials.push(lm.mat)
+          lampMats.push(lm)
+          const tint = link.colorParam && link.lamps!.length === 1 ? { mat: lm.mat, param: link.colorParam, lamp: lm } : undefined
+          if (tint) colorParamMats.push(tint)
+          // the model's colours arrive after the first refresh, so the colorParam tint is put back over them
+          ;(owned ??= new Map()).set(glbName, { mat: lm.mat, adopt: (source: Material) => { adopt(source); if (tint) tintColorParam(tint, lastTintParams) } })
+          continue
+        }
+        const lampMat = matById.get(link.shape.materials?.[glbName] ?? '')
         if (!lampMat) continue
         if (lamp.offColor) lampMat.color.setRGB(lamp.offColor[0], lamp.offColor[1], lamp.offColor[2]) // authored dark colour, else the material's own
         const lm: LampMat = { name: lamp.name ?? link.name, mat: lampMat, color: new Color(lamp.emissive[0], lamp.emissive[1], lamp.emissive[2]), off: lampMat.color.clone(), ...(lamp.opacity !== undefined ? { opacity: lamp.opacity } : {}) }
@@ -503,7 +534,7 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
         if (asset) {
           void loadMeshAsset(asset)
             .then((scene) => {
-              entry.template = prepareMeshInstance(scene, entry.shape, single, perMat, referencedNodes)
+              entry.template = prepareMeshInstance(scene, entry.shape, single, perMat, referencedNodes, owned)
               if (!entry.template) return
               prepareTiled(entry.template) // before the clones: they share the template's (now owned) geometry
               if (entry.squash) {
@@ -524,7 +555,7 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
           if (poolable) tagPoolLeaves(inst)
           // after the pool tags: a turning node's meshes come back out of the pool
           if (spinNodes) nodeSpins.push(...collectNodeSpins(inst, spinNodes, pkg.conveyor?.speedParam))
-        } : undefined)
+        } : undefined, owned)
       }
       if (!link.lamps?.length && link.colorParam && !link.finish && link.shape.material) {
         // C-paramgeo colour on a plain mesh link: tints its single package-material override (a `finish`'s shared
@@ -930,21 +961,8 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
         // C-paramgeo colour: repaint each colorParam link from its (default-resolved) hex, read as sRGB so a
         // `#f2bd0f` default matches the built-in's linear steel. Runs before the param-geo early-out, so a
         // purely-static barrier (colours but no reflow) still re-tints.
-        for (const cm of colorParamMats) {
-          const v = rp[cm.param]
-          // 8-digit #rrggbbaa (an alpha:true param) → strip alpha for the RGB-only .color.set
-          if (typeof v === 'string' && /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(v)) {
-            if (cm.lamp) {
-              // a mesh lamp: retint the unlit base and the lit colour, then repaint in the lamp's current state
-              // (read from the material - lit mid-run keeps glowing in the new colour, off recolours the cap)
-              cm.lamp.off.set(v.slice(0, 7))
-              cm.lamp.color.set(v.slice(0, 7))
-              paintLamp(cm.lamp, cm.lamp.mat.emissiveIntensity > 0)
-            } else {
-              cm.mat.color.set(v.slice(0, 7))
-            }
-          }
-        }
+        lastTintParams = rp as RigParams
+        for (const cm of colorParamMats) tintColorParam(cm, lastTintParams)
       }
       // rigSize handles: keep the dots + tool outline at the resolved param values (default-resolved, so a
       // sparse instance shows the package defaults; streamed transient params track a live gizmo drag)

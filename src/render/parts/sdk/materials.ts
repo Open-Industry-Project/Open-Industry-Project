@@ -238,12 +238,18 @@ export function nodeNamed(root: Object3D, name: string): Object3D | undefined {
 // Attach an embedded GLB to a link group (async; visual-only). Unresolved/bad asset → nothing (the link
 // just has no visual, which validation already guards against for declared asset ids). `visualRoot` is the
 // part's top-level visual group (buildRig's `root`); its structureVersion is bumped once the mesh lands.
+/** A model material one part draws through its own copy: `adopt` fills the copy from the model's material. */
+export interface OwnedModelMaterial {
+  mat: Material
+  adopt: (source: Material) => void
+}
+
 // Prepare one loaded GLB scene as a mesh link's visual instance: node selection, transform normalisation,
 // GLB carving (hideNodes/keepNode), then the material remap/override + shadow flags. Returns null when a
 // named node isn't in the GLB (the link stays visual-empty). Shared by attachMesh (one instance under the
 // link group) and the arrayed-mesh path (the instance becomes a template cloned per array delta - the EOAT
 // suction-cup grid).
-export function prepareMeshInstance(scene: Object3D, shape: CarvedMeshShape, material: Material | undefined, perMaterial: Map<string, Material> | undefined, siblingNodes: Set<string>): Object3D | null {
+export function prepareMeshInstance(scene: Object3D, shape: CarvedMeshShape, material: Material | undefined, perMaterial: Map<string, Material> | undefined, siblingNodes: Set<string>, owned?: ReadonlyMap<string, OwnedModelMaterial>): Object3D | null {
   // `node` selects one node of an articulated GLB; else the whole scene. A named node that isn't in the
   // GLB → nothing (the link stays visual-empty).
   const source = shape.node ? nodeNamed(scene, shape.node) : scene
@@ -295,6 +301,14 @@ export function prepareMeshInstance(scene: Object3D, shape: CarvedMeshShape, mat
     if (o && fileNodeName(o) !== shape.keepNode) o.removeFromParent()
   }
   const remap = (mat: Material): Material => (mat.name && perMaterial?.get(mat.name)) || mat
+  // a model material the part holds its own copy of (a mesh lamp on a material the link does not remap)
+  const own = (mat: Material): Material | undefined => {
+    const o = mat.name ? owned?.get(mat.name) : undefined
+    if (!o) return undefined
+    o.adopt(mat)
+    return o.mat
+  }
+  const dress = (mat: Material): Material => own(mat) ?? (perMaterial ? remap(mat) : (material ?? mat))
   inst.traverse((o) => {
     const m = o as Mesh
     if (!m.isMesh) return
@@ -302,7 +316,8 @@ export function prepareMeshInstance(scene: Object3D, shape: CarvedMeshShape, mat
     m.receiveShadow = true
     // the authored GLB material name, kept for anything keyed by it after the remap replaces the material (tileUv)
     if (!Array.isArray(m.material) && m.material.name) m.userData.glbMaterial = m.material.name
-    if (perMaterial) m.material = Array.isArray(m.material) ? m.material.map(remap) : remap(m.material)
+    if (owned) m.material = Array.isArray(m.material) ? m.material.map(dress) : dress(m.material)
+    else if (perMaterial) m.material = Array.isArray(m.material) ? m.material.map(remap) : remap(m.material)
     else if (material) m.material = material // override the GLB's own material with the package material
     // else the GLB keeps its own materials. They aren't de-metalled here: metals reflect the sky
     // (metalEnvironment.ts), so an untextured metal doesn't render near-black
@@ -312,14 +327,15 @@ export function prepareMeshInstance(scene: Object3D, shape: CarvedMeshShape, mat
 
 // `material` overrides every mesh with one package material; `perMaterial` remaps individual GLB materials by
 // name (the data-driven form of a built-in's per-material recolour). `perMaterial` wins when both are present.
+// `owned` names the model materials the part draws through a copy of its own; it wins over both.
 // `onPrepared` sees the finished instance just before it is attached: the seam the caller uses to tag the
 // loaded subtree (rig.ts pool opt-in), which can't be done at call time because the GLB resolves later.
-export function attachMesh(group: Group, visualRoot: Group, shape: CarvedMeshShape, assets: readonly PartAsset[], material: Material | undefined, perMaterial: Map<string, Material> | undefined, siblingNodes: Set<string>, onPrepared?: (inst: Object3D) => void): void {
+export function attachMesh(group: Group, visualRoot: Group, shape: CarvedMeshShape, assets: readonly PartAsset[], material: Material | undefined, perMaterial: Map<string, Material> | undefined, siblingNodes: Set<string>, onPrepared?: (inst: Object3D) => void, owned?: ReadonlyMap<string, OwnedModelMaterial>): void {
   const asset = assets.find((a) => a.id === shape.asset)
   if (!asset) return
   void loadMeshAsset(asset)
     .then((scene) => {
-      const inst = prepareMeshInstance(scene, shape, material, perMaterial, siblingNodes)
+      const inst = prepareMeshInstance(scene, shape, material, perMaterial, siblingNodes, owned)
       if (!inst) return
       onPrepared?.(inst)
       group.add(inst)

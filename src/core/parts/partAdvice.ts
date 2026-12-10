@@ -159,6 +159,9 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
           for (const n of l.shape.hideNodes ?? []) missing('hideNodes', n, nodes, 'node', 'it hides nothing')
           const mats = names(json.materials)
           for (const m of Object.keys(l.shape.materials ?? {})) missing('materials', m, mats, 'material', 'nothing is remapped')
+          for (const lamp of l.lamps ?? []) {
+            if (lamp.material !== undefined && lamp.material !== '' && l.shape.materials?.[lamp.material] === undefined) missing('lamp material', lamp.material, mats, 'material', `lamp "${lamp.name ?? l.name}" lights nothing`)
+          }
         }
         const model = emptyBox()
         const colliders = emptyBox()

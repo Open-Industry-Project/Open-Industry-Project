@@ -61,8 +61,9 @@ export interface RigLamp {
    *  neutral on a primitive link, or the material's own base colour on a mesh link (an unlit cap stays its colour).
    *  Package format 3 took a primitive lamp link's `color` for this. */
   offColor?: Vec3Tuple
-  /** Mesh links only, and required there: the GLB material this lamp lights, a key of the shape's `materials`
-   *  remap (an un-remapped material is shared with every part using the model, so lighting it would light theirs) */
+  /** Mesh links only, and required there: the GLB material this lamp lights, by the model's own name for it. When
+   *  the shape's `materials` remaps that name, the lamp lights the package material it maps to. Otherwise the host
+   *  gives the part its own copy of the model's material and lights that, so other parts using the model stay dark */
   material?: string
   /** lit-state opacity (0..1] for a lens-style lamp: when lit it goes translucent at this opacity (tinted glass
    *  over an inner core, the stack light's optics). Omit for an opaque lamp. Off is always opaque */
