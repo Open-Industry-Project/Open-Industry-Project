@@ -119,6 +119,8 @@ Never hand-edit scene.json; these go through the same checks the editor does.
 
 - **`npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,...] [--id <id>] [--at x,z | x,y,z] [--rot <deg>] [--tilt p,r]... [--place]`**
   - The options after a part apply to that part, and place it: a part given any of them is placed without `--place`.
+  - It writes the folder's `AGENTS.md` (the project's own guide: its tags, part extents and file formats) from what
+    it saved, as `snap-part --write`, `edit-part`, `remove-part` and `duplicate-parts` do.
   - `--at x,z` rests the part on the floor there by the editor's drop rule (its underside on the floor, a legged deck
     at its stand height), as does a placed part with no `--at`. `--at x,y,z` puts its origin exactly there.
   - `--tilt p,r` pitches the part about its own X and rolls it about its own Z, in degrees, after the yaw (a photo
@@ -192,7 +194,8 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   `--write` removes from a project folder's scene file the param keys loading drops (one a part's newer version no
   longer declares) and changes nothing else.
 - **`npm run check-st -- <path...>`** - ST compiles. A project's program files are checked together, as the program
-  they make, and each error is reported at its own file and line.
+  they make, and each error is reported at its own file and line. A `.st` file in a project folder that the
+  manifest's `program` does not list is checked alone, with a note that the project does not run it.
 - **`npm run check-wiring -- <path>`** - tags connect. The project's tests count, so a tag a test checks is read and
   one a test input drives is written; `--strict` fails on warnings.
 - **`npm run check-layout -- <path> [--strict] [--graph] [--json]`** - parts that declare they seat on something actually do. It reports

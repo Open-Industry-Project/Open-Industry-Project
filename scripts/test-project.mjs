@@ -112,6 +112,11 @@ try {
     note(`note: this folder holds ${projects.length} scenes, from before a project held one; each runs as the project it becomes:`)
     for (const p of projects) note(`  - "${p.name}"`)
   }
+  // A project with no program runs with every tag undriven: a spawner released by a tag runs free, a machine waits.
+  // The usual cause is a program file that project.json does not list, which no other output of the run shows.
+  for (const p of projects) {
+    if (!(p.stProgram ?? '').trim() && !p.module) note(`note: "${p.name}" has no program (project.json lists none under "program"), so no tag is driven in these runs`)
+  }
   if (ambiguous.length > 0) {
     console.error(`note: no test is named exactly "${only}", and ${ambiguous.length} contain it; running all of them:`)
     for (const n of ambiguous) console.error(`  - ${n}`)

@@ -60,6 +60,7 @@ try {
   const removed = scene.parts.filter((p) => gone.has(p.id))
   scene.parts = scene.parts.filter((p) => !gone.has(p.id))
   lib.save()
+  await lib.writeGuide()
   for (const p of removed) console.log(`- ${p.id} (${p.packageId ?? p.type})${ids.includes(p.id) ? '' : `  (under ${p.parent})`}`)
   // a param that holds a removed id (a partRef: a spawner's conveyor, a device's host) now names nothing
   for (const p of scene.parts) {

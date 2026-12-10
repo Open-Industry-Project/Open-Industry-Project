@@ -189,6 +189,7 @@ try {
   }
   if (edits) {
     lib.save()
+    await lib.writeGuide()
     console.log(`${partId} (${part.packageId ?? part.type}):`)
     for (const l of lines) console.log(l)
   }

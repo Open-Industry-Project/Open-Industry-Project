@@ -79,7 +79,7 @@ const unique = [...new Set(files)]
 // reported at the file and line it was written at. A program may be written for a dialect this version does not
 // have (`stDialect`, core/dialect.ts): it is refused with the reason, never checked as IEC. The NEAREST project.json
 // above a file decides, and only when it names the file; a loose file, or one no manifest names, is checked alone as
-// IEC text.
+// IEC text. One that stands in a project folder without being listed gets a note, since the project does not run it.
 const manifests = new Map()
 function manifestIn(dir) {
   if (!manifests.has(dir)) {
@@ -111,7 +111,8 @@ function programOf(abs) {
           return { key: `${dir}#${i}`, files: refs, dialect: typeof entry.stDialect === 'string' ? entry.stDialect : undefined }
         }
       }
-      break
+      // inside a project that does not list it: the project never runs this file
+      return { key: abs, files: [abs], dialect: undefined, unlistedIn: dir }
     }
     const up = dirname(dir)
     if (up === dir) break
@@ -206,9 +207,15 @@ try {
   const bad = results.filter((r) => !r.ok)
   const total = bad.reduce((n, r) => n + r.diagnostics.filter((d) => d.severity !== 'warning').length, 0)
 
+  // A file in a project folder that the manifest does not list was checked alone. Say so: it compiling, or failing on
+  // a block another file declares, says nothing about the program the project runs.
+  const notes = [...programs.values()]
+    .filter((p) => p.unlistedIn)
+    .map((p) => `${shown(p.files[0])} is not in the "program" list of ${shown(join(p.unlistedIn, 'project.json'))}: it was checked alone, and the project does not run it`)
   if (asJson) {
-    console.log(JSON.stringify({ ok: bad.length === 0, files: results.length, errors: total, results }, null, 2))
+    console.log(JSON.stringify({ ok: bad.length === 0, files: results.length, errors: total, results, notes }, null, 2))
   } else {
+    for (const n of notes) console.error(`note: ${n}`)
     for (const r of results) {
       for (const d of r.diagnostics) if (!r.ok || d.severity === 'warning') console.error(`${r.path}:${d.line}:${d.col}: ${d.severity === 'warning' ? 'warning: ' : ''}${d.message}`)
     }

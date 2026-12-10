@@ -357,6 +357,7 @@ try {
     const pose = { position: c.pose.position.map(r6), rotationY: r6(c.pose.rotationY), ...tiltOf(c.pose, r6) }
     lib.scene.parts = [...commitSnap(raw, mover.id, { ...c, pose, paramOverrides: round(c.paramOverrides), targetParamOverrides: round(c.targetParamOverrides) })]
     lib.save()
+    await lib.writeGuide()
     wrote = { project: projectArg, id: mover.id, added: !existing }
   }
 

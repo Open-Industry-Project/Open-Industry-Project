@@ -8,6 +8,7 @@
 //   lib.addPart(arg)            // the same, then copied into or listed in the library
 //   lib.place(packageId, id?)   // a fresh scene part at the origin (not yet pushed)
 //   lib.save()                  // scene.json + project.json, in the current format
+//   await lib.writeGuide()      // the folder's AGENTS.md, from what save() wrote
 
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -273,7 +274,28 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
     writeJson(manifestPath, out)
   }
 
-  return { project, scene, scenePath, manifestPath, bundled, resolvePart, addPart, place, save }
+  /**
+   * Writes the folder's AGENTS.md from what save() left on disk: the guide the app writes with a project
+   * (core/agentGuide.ts), so a project made or changed by the CLIs alone has one too. Call it after save(). A guide
+   * that cannot be made is a note, never a failed edit.
+   */
+  const writeGuide = async () => {
+    try {
+      const { declareBuiltIns } = await import('./builtIns.mjs')
+      await declareBuiltIns(vite)
+      const loaded = await loadProject(vite, folder)
+      if (loaded.errors) return
+      const { projectToFolderFiles, AGENT_GUIDE } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
+      const guide = projectToFolderFiles(loaded.project).find((f) => f.path === AGENT_GUIDE)
+      if (typeof guide?.contents !== 'string') return
+      const at = join(folder, AGENT_GUIDE)
+      if (!existsSync(at) || readFileSync(at, 'utf8') !== guide.contents) writeFileSync(at, guide.contents)
+    } catch (e) {
+      log(`note: ${folder}: AGENTS.md was not written (${e instanceof Error ? e.message : String(e)})`)
+    }
+  }
+
+  return { project, scene, scenePath, manifestPath, bundled, resolvePart, addPart, place, save, writeGuide }
 }
 
 /**

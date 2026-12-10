@@ -141,6 +141,7 @@ try {
   }
   scene.parts.push(...r.copies)
   lib.save()
+  await lib.writeGuide()
   const newTags = [...new Set(r.tags.filter((t) => t.tag !== t.from).map((t) => t.tag))]
   console.log(`+ ${r.copies.length} part(s) written: ${r.copies.map((c) => c.id).join(', ')}`)
   if (newTags.length) console.log(`  new tags (declare them in the program to use them): ${newTags.join(', ')}`)

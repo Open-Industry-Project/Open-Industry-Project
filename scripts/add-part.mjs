@@ -249,7 +249,7 @@ try {
         // is not mistaken for "ignored"
         for (const [k, v] of Object.entries(args)) {
           if (!(k in pkg.params) || !same(next.params[k], base.params[k])) continue
-          console.log(`  ${arg} --params: ${k}=${JSON.stringify(v)} is ${same(next.params[k], defaults.get(k)) ? 'the default' : 'what a placed part has already'}, not stored`)
+          console.log(`  ${arg} --params: ${k}=${JSON.stringify(v)} is ${same(next.params[k], defaults.get(k)) ? 'the default' : 'what a part placed in this scene starts with'}, not stored`)
         }
       } catch (e) {
         fail(`${arg} --params: ${e.message.replace(/^params: /, '')}`)
@@ -294,6 +294,7 @@ try {
     if (step.part) lib.scene.parts.push(step.part)
   }
   lib.save()
+  await lib.writeGuide()
   for (const s of plan.filter((s) => s.building)) {
     const { lengthSections: L, widthSections: W } = s.part.params
     const doors = buildingEdit.dockDoors(s.part)
