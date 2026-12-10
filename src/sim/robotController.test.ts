@@ -85,6 +85,39 @@ describe('a URDF robot', () => {
     destroy(h)
   })
 
+  it('paces a move by the joint whose own speed needs the longest', () => {
+    const { geometry, behavior } = robotPart()
+    // yaw turns 90° and reach slides 45 mm: the dominant joint is yaw, at 90 °/s the move takes about a second
+    const seconds = (extra: Record<string, unknown>): number => {
+      const params = { executeTag: 'Exec', doneTag: 'Done', speed: 90, accel: 3000, waypoints: [[0, 0], [90, 45]], jobs: [[0, ROBOT_OP.move, 1, 0]], ...extra }
+      const h = create(behavior, JSON.stringify(params), rigJointsJson(geometry))
+      const tick = (Exec: boolean) => stepDirect(h, { simTime: 0, tags: { Exec } }, DT)!
+      tick(false)
+      let out = tick(true)
+      let ticks = 0
+      for (; ticks < 60 * 20 && out.tags.Done !== true; ticks++) out = tick(true)
+      expect(out.joints.yaw).toBeCloseTo(Math.PI / 2, 9)
+      expect(out.joints.reach).toBeCloseTo(0.045, 9)
+      destroy(h)
+      return ticks * DT
+    }
+    const plain = seconds({})
+    expect(plain).toBeGreaterThan(0.95)
+    expect(plain).toBeLessThan(1.15)
+    // a row of zeros leaves every joint at the joint speed, tick for tick
+    expect(seconds({ jointSpeeds: [[0, 0]], jointAccels: [[0, 0]] })).toBe(plain)
+    // reach limited to 15 mm/s needs 3 s for its 45 mm, so the whole move takes that long
+    const slowReach = seconds({ jointSpeeds: [[0, 15]] })
+    expect(slowReach).toBeGreaterThan(2.95)
+    expect(slowReach).toBeLessThan(3.15)
+    // yaw allowed 180 °/s halves the move: reach still has the joint speed, and 45 mm at 90 mm/s is no limit
+    const fastYaw = seconds({ jointSpeeds: [[180, 0]] })
+    expect(fastYaw).toBeGreaterThan(0.45)
+    expect(fastYaw).toBeLessThan(0.65)
+    // a joint's own acceleration stretches the ramps the same way
+    expect(seconds({ jointAccels: [[90, 0]] })).toBeGreaterThan(1.9)
+  })
+
   it('gives an arm without a hand the app tools: a mount along tool0 +Z, a vacuum plate or a clamp that opens with the grip', () => {
     const r = parseUrdf(URDF.replace(/<joint name="f[ab]"[\s\S]*?<\/joint>/g, ''))
     const rig = urdfToRig(r, { drawn: new Set() })

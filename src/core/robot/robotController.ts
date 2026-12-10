@@ -19,6 +19,8 @@
 // It reads its settings from the part's params by fixed names (ROBOT_PARAMS), which the part declares in definePart
 // like any other params. Positions are in the Inspector's units: degrees for a revolute joint, millimetres for a
 // prismatic one, so `speed` and `accel` are degrees (or millimetres) per second along the dominant joint.
+// `jointSpeeds` and `jointAccels` (one row, a value per joint) give a joint a limit of its own in place of `speed` or
+// `accel`. A move then runs as fast as its slowest joint allows: the joint that needs the longest sets the pace.
 //
 // Motion is one scalar per move driving every joint (coordinated: they start and arrive together) on a trapezoidal
 // profile with tick-exact braking. A corner is blended by overlap: a move to a via point reports done early, the next
@@ -42,6 +44,8 @@ export const ROBOT_IO_COUNT = 4
 export const ROBOT_PARAMS = {
   speed: 'number',
   accel: 'number',
+  jointSpeeds: 'numberList',
+  jointAccels: 'numberList',
   blendDeg: 'number',
   waypoints: 'numberList',
   waypointNames: 'string',
@@ -282,6 +286,22 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     }
   }
 
+  // The most a move's dominant joint may do (a speed or an acceleration) so that no joint passes its own limit.
+  // `own` is the joints' own limits (a value not above 0 stands for `all`). Every joint covers its share of the
+  // move in the same time, so a joint with a small share may let the dominant one run faster than `all`, never the
+  // other way round with no limits given: the dominant joint's share is 1.
+  const moveLimit = (s: Segment, own: readonly number[] | undefined, all: number): number => {
+    if (!own || s.len <= 0) return all
+    let most = Infinity
+    for (let i = 0; i < n; i++) {
+      const share = Math.abs(s.span[i]!)
+      if (share <= 0) continue
+      const v = own[i]
+      most = Math.min(most, ((typeof v === 'number' && v > 0 ? v : all) * s.len) / share)
+    }
+    return Number.isFinite(most) ? most : all
+  }
+
   // A move is over at a via point once inside the blend window (capped at a third of the move, so a short via leg
   // can't hand off before it has begun), and at a stop once everything is still.
   const moveOver = (via: boolean, blend: number): boolean => {
@@ -403,13 +423,16 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     // Each move is capped at its own share of `speed`. The tails' speeds come off the new move's cap, so no joint
     // passes that through a blend. Not enabled, every move brakes to a stop where it is.
     const accel = num('accel', 720)
-    const vMax = enabled ? num('speed', 120) : 0
+    const speed = num('speed', 120)
+    const ownSpeeds = numberRows(P.jointSpeeds)[0]
+    const ownAccels = numberRows(P.jointAccels)[0]
+    const vMaxOf = (s: Segment): number => (enabled ? moveLimit(s, ownSpeeds, speed) : 0)
     let tailVel = 0
     for (const t of tails) {
-      advance(t, vMax * t.scale, accel, dt, io)
+      advance(t, vMaxOf(t) * t.scale, moveLimit(t, ownAccels, accel), dt, io)
       tailVel += t.vel
     }
-    advance(seg, Math.max(vMax * seg.scale - tailVel, 0), accel, dt, io)
+    advance(seg, Math.max(vMaxOf(seg) * seg.scale - tailVel, 0), moveLimit(seg, ownAccels, accel), dt, io)
     const u = fraction(seg)
     for (let i = 0; i < n; i++) cur[i] = seg.from[i]! + seg.span[i]! * u
     for (const t of tails) {

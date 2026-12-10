@@ -828,7 +828,9 @@ export interface RobotDeclaration {
  * `ctx.robot`, for a part that declares `robot`: the host's robot controller (core/robot/robotController.ts).
  * `step()`, called once from the part's step(), takes the PLC's command, runs the job, moves the arm on a coordinated
  * profile, and writes the joints, grip, lamp, Done tag and outputs. It reads the part's params by fixed names, which the
- * part declares like any other params: `speed`, `accel`, `blendDeg`, `waypoints`, `waypointNames`, `blendWaypoints`,
+ * part declares like any other params: `speed`, `accel`, `jointSpeeds` and `jointAccels` (optional, one row with a
+ * value per joint: that joint's own limit in place of `speed` or `accel`, 0 for none; a move runs as fast as its
+ * slowest joint allows), `blendDeg`, `waypoints`, `waypointNames`, `blendWaypoints`,
  * `jobs` (rows `[job, op, a, b, c]`: op 1 Move to waypoint a, b = 1 to blend, c the percent of `speed`; 2 Grip, a = 1
  * on, b = 1 to fail when it closes on nothing; 3 Wait a seconds; 4 Wait for input a + 1 to read b, failing after c
  * seconds when c is above 0; 5 Set output a + 1 to b), `jobNames`, `pose` (the idle pose), and the tags `commandTag`,

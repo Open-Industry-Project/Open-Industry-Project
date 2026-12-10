@@ -63,6 +63,8 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
   const params: Record<string, unknown> = {
     speed: { type: 'number', default: 60, min: 1, max: 360, step: 1, label: 'Joint speed (°/s)', group: 'Motion', desc: 'Top speed along the joint-space path, in degrees per second (millimetres for a sliding joint). Every joint is driven from one path, so they start and arrive together.' },
     accel: { type: 'number', default: 360, min: 10, max: 3000, step: 10, label: 'Joint accel (°/s²)', group: 'Motion', desc: 'How hard the arm ramps to and from the joint speed.' },
+    jointSpeeds: { type: 'numberList', rows: 1, columns, arity, default: [joints.map(() => 0)], label: 'Speed per joint (°/s)', group: 'Motion', desc: 'A top speed for each joint, where the arm has joints slower or faster than the rest. 0 leaves a joint at the Joint speed. A move runs as fast as its slowest joint allows.' },
+    jointAccels: { type: 'numberList', rows: 1, columns, arity, default: [joints.map(() => 0)], label: 'Accel per joint (°/s²)', group: 'Motion', desc: 'An acceleration for each joint. 0 leaves a joint at the Joint accel.' },
     blendDeg: { type: 'number', unit: '°', default: 10, min: 0, max: 60, step: 1, label: 'Corner blend', group: 'Motion', desc: 'How far before a via point the arm starts cutting the corner. The arm caps it at a third of the move.' },
     waypoints: { type: 'numberList', columns, arity, default: [home], rowNames: 'waypointNames', label: 'Waypoints', group: 'Motion', desc: 'The poses this robot knows, one row of joint positions each. Pose the arm with the viewport gizmo and use Capture Pose to add one.' },
     waypointNames: { type: 'string', default: 'Home', hidden: true, label: 'Waypoint names' },

@@ -2008,7 +2008,10 @@ definePart({
   so a waypoint at 190° and one at -170° are different poses of that joint. A taught angle outside the joint's limits
   lands a whole turn away when that is inside them.
 - Motion is one coordinated trapezoidal profile per move over every joint, and blend points overlap two moves so
-  each joint's speed changes smoothly.
+  each joint's speed changes smoothly. `speed` and `accel` are the limits of every joint. An arm whose data sheet
+  gives each joint its own declares `jointSpeeds` and `jointAccels` as well, each a `numberList` with `rows: 1` and
+  a column per joint (0 leaves a joint at `speed` or `accel`). A move then takes as long as its slowest joint
+  needs, so a move's time is the largest of `travel / speed` over the joints, plus the ramps.
 - It reads the part's params by fixed names, declared like any other params (the list is on `RobotController` in
   the SDK). Waypoints are in degrees for a revolute joint and millimetres for a prismatic one.
 - `robot: true` drives every joint that is not a servo, cosmetic or mimic, in rig order. An object names the `joints`
