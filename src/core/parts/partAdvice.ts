@@ -7,9 +7,9 @@ import { drawnElsewhere, emptyBox, growBox, isEmpty, meshLinkBox, nodeRefExtras,
 import { scriptedArmJoints } from '../flow/robotCarries'
 import { evalPartGeometry } from '../geometry/geometryEval'
 import { laneObstructions, portsOffDeck, restDecks, straightBedMisfit } from '../rig/rigDecks'
-import { linkHalfExtents, qApply, resolvedMeshScale, rigRestExtent, rigWorldPoses, type LinkPose, type RigParams } from '../rig/rigPose'
+import { linkHalfExtents, qApply, resolvedMeshScale, rigWorldPoses, type LinkPose, type RigParams } from '../rig/rigPose'
+import { rigRestExtent } from '../rig/rigExtent'
 import { createSdkPart } from '../scene/scene'
-import { footprintLag } from './footprintLag'
 import { hostFactWarnings } from './hostFacts'
 import { partFootprint } from './partGeometry'
 import type { PartAsset, PartPackage, RigLink } from './partPackage'
@@ -66,7 +66,7 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
   // A declared conveyor bed's plan is the bed itself (its length and width params). A machine's bounds (a negative
   // `bottom`) add the body's height and give the sides a neighbour merges onto (core bedBodyBounds).
   if (pkg.conveyor?.bed) advice.footprintFrom = `the ${pkg.conveyor.bed} conveyor bed (its length/width params)${rig && (rig.bounds?.bottom ?? 0) < 0 ? ". The bounds add the body's height, and their width is where a side merge stands" : ''}`
-  else if (rig) advice.footprintFrom = rig.bounds ? 'the declared bounds' : rigRestExtent(rig, defaults) ? 'its links at rest (no bounds declared)' : 'a default 1 m box (no bounds declared, and a model link core cannot measure: declare bounds)'
+  else if (rig) advice.footprintFrom = rig.bounds ? 'the declared bounds, each side moving with the links as params resize them' : rigRestExtent(rig, defaults) ? 'its links at rest (no bounds declared)' : 'a default 1 m box (no bounds declared, and a model link core cannot measure: declare bounds)'
   try {
     const fp = partFootprint(probe)
     const cx = fp.cx ?? 0
@@ -253,22 +253,6 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
       // a joint may turn more than once (a drum, a spool), so only a whole number past a turn reads as degrees
       const over = (['min', 'max'] as const).filter((k) => typeof j[k] === 'number' && Math.abs(j[k]) > TURN && Number.isInteger(j[k]) && !j.servo?.modulo)
       if (over.length > 0) warn(`joint "${j.name}": ${over.map((k) => `${k} ${j[k]}`).join(', ')} is more than a full turn; a revolute joint's limits are in radians. If you meant degrees, that is ${over.map((k) => `${k} ${asRad(j[k])}`).join(', ')}`)
-    }
-
-    // A param that resizes the links while the footprint stays: placement, selection and the layout checks then read
-    // the part as standing where it does not.
-    try {
-      const SIDE = { x0: 'the -X side', x1: 'the +X side', y0: 'the underside', y1: 'the top', z0: 'the -Z side', z1: 'the +Z side' }
-      const FIELD = { x0: 'length and centerX', x1: 'length and centerX', y0: 'bottom', y1: 'top', z0: 'width and centerZ', z1: 'width and centerZ' }
-      const lags = footprintLag(pkg)
-      for (const param of new Set(lags.map((l) => l.param))) {
-        const mine = lags.filter((l) => l.param === param)
-        const sides = mine.map((l) => `${SIDE[l.side]} by ${round(Math.abs(l.links))} m`).join(', ')
-        const fields = [...new Set(mine.map((l) => FIELD[l.side]))].join(', ')
-        warn(`param "${param}" (${mine[0]!.from} to ${mine[0]!.to}) moves ${sides} of the links, but the footprint does not follow: placement, selection and the layout checks read the part at its default size. Tie the bounds to the param (in a part.js, write bounds ${fields} from p.${param}; in a manifest, a geometry.bounds.params entry)`)
-      }
-    } catch (e) {
-      failed('check the footprint against the links', e)
     }
 
     try {

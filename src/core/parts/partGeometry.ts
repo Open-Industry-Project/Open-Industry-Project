@@ -11,8 +11,9 @@ import { beltHorizontalExtent, beltSegmentAngles } from '../conveyor/beltPath'
 import { flexStations } from '../conveyor/flexPath'
 import { cargoView } from '../frame'
 import { getPackage } from './partRegistry'
-import { resolvedParam } from './partScript'
-import { foldedRef, rigRestExtent, type RigParams } from '../rig/rigPose'
+import { resolvePartParams, resolvedParam } from './partScript'
+import { foldedRef, type RigParams } from '../rig/rigPose'
+import { rigMeasuredExtent, rigRestExtent } from '../rig/rigExtent'
 import type { PartBounds } from './partPackage'
 import { rotateXZ, toLocalXZ, toWorldXZ } from '../transforms'
 import { memoByParams, memoByPkg } from './partMemo'
@@ -212,7 +213,9 @@ export const partFootprint = memoByParams(function partFootprintUncached(part: P
         // not lifted, since it declares no bottom.
         // Fields the bounds tie to the part's own params (PartBounds.params) follow the instance: a pusher's
         // length and centre track its stroke, its bottom its stand height.
+        // A side no entry ties follows the rig's links, so bounds written as fixed numbers still fit a resized part.
         const rb = resolvedBounds(bounds, part.params as unknown as RigParams)
+        if (pkg.geometry.kind === 'rig') followLinks(pkg, part, rb)
         const y0 = rb.bottom
         // A resizable part (floor-marking, fence, resized rack…) drives its true length/width from its
         // `face`-handle params; the baked `bounds` are only the authoring default. Read statically, they give
@@ -764,6 +767,79 @@ export function resolvedBounds(
     out.bottom = bounds.bottom ?? 0
   }
   return out
+}
+
+/** a rig's params at their defaults, and the box its measurable links fill there, which is where its declared bounds were written */
+const defaultLinkExtent = memoByPkg((pkg) => {
+  if (pkg.geometry.kind !== 'rig') return null
+  const params = resolvePartParams(pkg.params, {})
+  const extent = rigMeasuredExtent(pkg.geometry, params as unknown as RigParams)
+  return extent ? { params, extent } : null
+})
+
+/**
+ * Moves each side of a rig's declared footprint box with the instance's params, as its links moved (core
+ * rigMeasuredExtent, default params against the instance's). When core can measure every link, a side moves as far
+ * as the links moved it, in or out, and the declared box keeps the margin it was written with. When the rig has a
+ * link core cannot measure (a mesh, a label, a leg, an array), that link may be what the declared side covers, so a
+ * side only moves out, and only as far as covers the measured links. Left alone: a side a `bounds.params` entry
+ * ties, an axis a `face` handle sizes, and an inclined rig.
+ */
+function followLinks(pkg: NonNullable<ReturnType<typeof getPackage>>, part: PartInstance, rb: ReturnType<typeof resolvedBounds>): void {
+  if (pkg.geometry.kind !== 'rig') return
+  const tied = new Set(pkg.geometry.bounds?.params?.map((r) => r.field))
+  const resize = effectiveResize(part)
+  const freeX = !tied.has('length') && !tied.has('centerX') && !resize.x
+  const freeZ = !tied.has('width') && !tied.has('centerZ') && !resize.z
+  const freeTop = !tied.has('top') && !resize.y
+  const freeBottom = !tied.has('bottom')
+  if (!freeX && !freeZ && !freeTop && !freeBottom) return
+  const at = defaultLinkExtent(pkg)
+  if (!at) return
+  // The params the package declares, as the instance sets them. One it does not declare has no default to measure a
+  // move from. An instance at its defaults has moved nothing, and most parts are.
+  const params: Record<string, unknown> = {}
+  let changed = false
+  for (const k of Object.keys(pkg.params)) {
+    const v = resolvedParam(pkg.params, part.params as Record<string, unknown>, k)
+    params[k] = v
+    if (v !== at.params[k]) changed = true
+  }
+  if (!changed) return
+  const from = at.extent
+  const to = rigMeasuredExtent(pkg.geometry, params as unknown as RigParams)
+  if (!to) return
+  const whole = from.whole && to.whole
+  // One axis of the declared box after the links moved, low and high side. Null when neither side moved: the box is
+  // then left as written, since putting it back together from its sides changes its last digit, and a snap that
+  // ties on it changes with that.
+  const follow = (axis: 0 | 1 | 2, lo: number, hi: number): [number, number] | null => {
+    const dLo = to.min[axis] - from.min[axis]
+    const dHi = to.max[axis] - from.max[axis]
+    const movedLo = whole ? Math.abs(dLo) > 1e-9 : dLo < -1e-9 && to.min[axis] < lo
+    const movedHi = whole ? Math.abs(dHi) > 1e-9 : dHi > 1e-9 && to.max[axis] > hi
+    if (!movedLo && !movedHi) return null
+    return [movedLo ? (whole ? lo + dLo : to.min[axis]) : lo, movedHi ? (whole ? hi + dHi : to.max[axis]) : hi]
+  }
+  const x = freeX ? follow(0, rb.centerX - rb.length / 2, rb.centerX + rb.length / 2) : null
+  if (x && x[1] > x[0]) {
+    rb.length = x[1] - x[0]
+    rb.centerX = (x[0] + x[1]) / 2
+  }
+  const z = freeZ ? follow(2, rb.centerZ - rb.width / 2, rb.centerZ + rb.width / 2) : null
+  if (z && z[1] > z[0]) {
+    rb.width = z[1] - z[0]
+    rb.centerZ = (z[0] + z[1]) / 2
+  }
+  const y = freeTop || freeBottom ? follow(1, rb.bottom, rb.top) : null
+  if (y) {
+    const bottom = freeBottom ? y[0] : rb.bottom
+    const top = freeTop ? y[1] : rb.top
+    if (top > bottom) {
+      rb.bottom = bottom
+      rb.top = top
+    }
+  }
 }
 
 /**

@@ -58,8 +58,8 @@ carrier number instead of repeating the part's geometry.
 - Run `check_part` on every draft. It reports a misspelt manifest field that the bake would silently ignore, a
   script that breaks the determinism rules (no `Math.random`, `Date`, timers), broken rig or snap references, and
   a `ctx.sense` or `ctx.zone` naming a beam or zone the rig lacks (the host would read it as clear or empty).
-  A draft that bakes also comes back with `warnings` and `notes`, over MCP and the CLI alike: a footprint that does
-  not follow a param, a model outside its bounds, a solid in a conveying lane. Read them and fix each, or know why not.
+  A draft that bakes also comes back with `warnings` and `notes`, over MCP and the CLI alike: a model outside its
+  bounds, a solid in a conveying lane. Read them and fix each, or know why not.
 - Read and change a large part by its pieces. `get_part_source` outlines one (a conveyor's script is 50 to 100
   thousand characters): read the script with `part: 'behavior'` and `lines`, and change it with
   `edit_part_definition`'s `behaviorEdits` and `links` / `joints`, not by sending the whole script or rig back.
@@ -76,8 +76,6 @@ test cannot see:
 
 - the model sits inside the footprint `get_part_source` reports; a rig's `bounds` are declared, not measured,
   so an imported model can float above or sink below them. Fix `geometry.bounds`, not the model;
-- the footprint follows every param that resizes the part: write `bounds` from the params, not as fixed numbers.
-  `check-part` warns when a param moves the links and the footprint stays;
 - the part faces the way the line flows, and a sensor or a mount faces its host;
 - moving links turn about the right point: drive a joint from the behavior and look again.
 

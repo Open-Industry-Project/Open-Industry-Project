@@ -223,12 +223,11 @@ stale bounds, a missing `bottom`), when a collider sits well outside the model, 
 with no `bounds` takes the box its box, cylinder and cone links fill at rest. One with a model, label or leg link,
 an array or an incline can't be measured that way and gets a 1 m box, so declare its bounds.
 
-It also warns when a param resizes the rig's links and the footprint stays as it was: it tries each number param
-at a second value and compares how far each side of the links' box moved with how far the footprint moved it. The
-cause is `bounds` written as fixed numbers. In a `part.js`, write the bounds from the params
-(`bounds: { length: p.length, ... }`) and the build ties them; in a manifest, add a `bounds.params` entry
-([Carve it into links](#3-carve-it-into-links) lists the fields). A part with a conveyor bed is not checked, because its
-footprint is read from the bed.
+The declared box is the footprint at the default params. When a param resizes the rig, each side of the box moves
+as far as that side of the box, cylinder and cone links moved, so bounds written as fixed numbers still fit, and
+keep the margin they were written with. When the rig also has a link core can't measure (a model, a label, a leg,
+an array), a side only moves outward, since that link may still stand where the others left. An inclined rig's box
+does not follow. A part with a conveyor bed reads its plan from the bed.
 
 ### 2. Put it in a test scene
 
@@ -1271,7 +1270,8 @@ from the `inspect-glb` boxes before choosing the range.
   is the belt surface), give a negative `bottom` so a floor drop rests the underside on the floor. (A cargo box
   states its centred `size` instead.)
 - When the origin is a mount point, give the box's centre with `centerX` / `centerZ` (m from the origin). When
-  the part's size is a param, tie the box to it with `bounds.params`: each entry sets one field (`length`,
+  a param moves a side in a way the links do not show (a model that is scaled, a stroke), tie the box to it with
+  `bounds.params`, which takes that side over from the links: each entry sets one field (`length`,
   `width`, `top`, `bottom`, `centerX`, `centerZ`) to a linear map of a param, with the same rule as
   `sizeParams` (`param`, `scale`, `add`, `mulParam`, `min`, `max`, and `plus` to add a second param's term). Snapping, selection and drop-rest then see
   the part at every setting. The [diverter](../examples/parts/diverter/rig.json) does both: its origin sits
