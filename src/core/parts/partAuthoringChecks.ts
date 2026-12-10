@@ -222,7 +222,9 @@ export function checkGeometryRefs(geometry: PartPackageGeometry, params: ParamSc
   const out: AuthoringProblem[] = []
   const ref = (field: string, name: unknown, want: Want): void => refCheck(params, field, name, want, out)
   const refs = (field: string, list: readonly Pick<SizeParamRef, 'param' | 'mulParam'>[] | undefined): void =>
-    (list ?? []).forEach((r, i) => {
+    // a list of the wrong shape is validatePartPackage's to report
+    (Array.isArray(list) ? list : []).forEach((r: Pick<SizeParamRef, 'param' | 'mulParam'> | null, i: number) => {
+      if (!r || typeof r !== 'object') return
       ref(`${field}[${i}].param`, r.param, 'number')
       if (r.mulParam !== undefined) ref(`${field}[${i}].mulParam`, r.mulParam, 'number')
     })
@@ -365,34 +367,122 @@ export interface UndeclaredParamRead {
   near?: string
 }
 
+/** A member of a `ctx` bag (`ctx.params`, `ctx.joints`, ...) the behavior names, and where. */
+interface BagMember {
+  name: string
+  /** offset of the name in the source */
+  index: number
+}
+
+const IDENT = String.raw`[A-Za-z_$][\w$]*`
+
 /**
- * Every `ctx.params.<name>` (or `ctx.params['<name>']`) the behavior reads that `params` does not declare. Such a read
- * gets `undefined` with no error, so a misspelt name leaves the part silently ignoring its Inspector field; the
- * TypeScript types catch it only when the script is type-checked, which a `.js` behavior never is. Lexical, like
- * checkDeterminism: comments and strings are blanked first (core/determinism.ts blankNonCode), and a read through
- * another name (`const p = ctx.params; p.x`, destructuring) is not seen.
+ * Every member the behavior names on `ctx.<bag>`: `ctx.<bag>.<name>`, `ctx.<bag>['<name>']`, the same through a
+ * name the bag is bound to (`const p = ctx.params; p.x`), and the keys of a destructuring (`const { x } = ctx.params`).
+ * Lexical: `code` is the source with comments and strings blanked (core/determinism.ts blankNonCode). A bound name
+ * that the script also binds to something else (a callback's parameter, a loop variable) is left alone, since a
+ * read through it cannot be told apart.
+ */
+function bagMembers(source: string, code: string, bag: string): BagMember[] {
+  const out: BagMember[] = []
+  const base = String.raw`ctx\s*\.\s*${bag}`
+  // names bound to the bag, less those bound again elsewhere
+  const bound = new Set<string>()
+  const binding = new RegExp(String.raw`\b(?:const|let|var)\s+(${IDENT})\s*=\s*${base}\b(?!\s*[.?[(])`, 'g')
+  for (const m of code.matchAll(binding)) bound.add(m[1]!)
+  for (const name of [...bound]) {
+    const esc = name.replace(/\$/g, String.raw`\$`)
+    const declared = [...code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s+${esc}(?![\w$])`, 'g'))].length
+    const aliased = [...code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s+${esc}\s*=\s*${base}\b(?!\s*[.?[(])`, 'g'))].length
+    // a parameter: `name =>`, or in a list that opens a function body or an arrow
+    const asArrow = new RegExp(String.raw`(?<![\w$.])${esc}\s*=>`).test(code)
+    const asParam = [...code.matchAll(/\(([^()]*)\)\s*(?:=>|\{)/g)].some((m) => m[1]!.split(',').some((p) => p.trim().split(/[\s=]/)[0] === name))
+    if (declared !== aliased || asArrow || asParam) bound.delete(name)
+  }
+  const roots = [base, ...[...bound].map((n) => String.raw`(?<![\w$.])${n.replace(/\$/g, String.raw`\$`)}(?![\w$])`)]
+  for (const root of roots) {
+    // a call (`p.hasOwnProperty(...)`) is not a member read of the bag
+    for (const m of code.matchAll(new RegExp(String.raw`${root}\s*(?:\?\.|\.)\s*(${IDENT})(?![\w$])(?!\s*\()`, 'g'))) out.push({ name: m[1]!, index: m.index + m[0].length - m[1]!.length })
+    // a bracketed literal: the key is blanked in `code`, so it is read from the source at the same position
+    // (no trailing \s* on the code side: the blanked literal is spaces there, and it would be swallowed)
+    for (const m of code.matchAll(new RegExp(String.raw`${root}\s*(?:\?\.)?\s*\[`, 'g'))) {
+      const lit = new RegExp(String.raw`^(\s*)(['"\`])(${IDENT})\2\s*\]`).exec(source.slice(m.index + m[0].length))
+      if (lit) out.push({ name: lit[3]!, index: m.index + m[0].length + lit[1]!.length + 1 })
+    }
+  }
+  // destructuring: `const { a, b: local, c = 1 } = ctx.params` (or a bound name); a rest element names nothing
+  const from = [base, ...[...bound].map((n) => n.replace(/\$/g, String.raw`\$`) + String.raw`(?![\w$])`)].join('|')
+  for (const m of code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s*\{([^{}]*)\}\s*=\s*(?:${from})\s*(?![.?[(\w$])`, 'g'))) {
+    const open = m.index + m[0].indexOf('{') + 1
+    let at = 0
+    for (const piece of m[1]!.split(',')) {
+      const key = new RegExp(String.raw`^(\s*)(${IDENT})`).exec(piece)
+      if (key && !piece.trim().startsWith('...')) out.push({ name: key[2]!, index: open + at + key[1]!.length })
+      at += piece.length + 1
+    }
+  }
+  return out.sort((a, b) => a.index - b.index)
+}
+
+/** 1-based line and column of an offset in `source` */
+function placeOf(source: string, index: number): { line: number; column: number } {
+  const before = source.slice(0, index)
+  return { line: before.split('\n').length, column: index - before.lastIndexOf('\n') }
+}
+
+/**
+ * Every param the behavior reads off `ctx.params` that `params` does not declare: `ctx.params.<name>`,
+ * `ctx.params['<name>']`, a read through a name bound to it (`const p = ctx.params; p.x`) and a destructured key.
+ * Such a read gets `undefined` with no error, so a misspelt name leaves the part silently ignoring its Inspector
+ * field; the TypeScript types catch it only when the script is type-checked, which a `.js` behavior never is.
+ * Lexical, like checkDeterminism ({@link bagMembers}).
  */
 export function undeclaredParamReads(source: string, params: ParamSchema): UndeclaredParamRead[] {
-  const code = blankNonCode(source)
   const out: UndeclaredParamRead[] = []
-  const at = (index: number): { line: number; column: number } => {
-    const before = source.slice(0, index)
-    const nl = before.lastIndexOf('\n')
-    return { line: before.split('\n').length, column: index - nl }
-  }
-  const report = (name: string, index: number): void => {
-    if (Object.prototype.hasOwnProperty.call(params, name)) return
-    const near = Object.keys(params).find((k) => editDistance(k.toLowerCase(), name.toLowerCase()) <= 2)
-    out.push({ name, ...at(index), ...(near ? { near } : {}) })
-  }
-  for (const m of code.matchAll(/\bctx\s*\.\s*params\s*(\?\.|\.)\s*([A-Za-z_$][\w$]*)/g)) report(m[2]!, m.index! + m[0].length - m[2]!.length)
-  // a bracketed literal: the key is blanked in `code`, so it is read from the source at the same position
-  // (no trailing \s* on the code side: the blanked literal is spaces there, and it would be swallowed)
-  for (const m of code.matchAll(/\bctx\s*\.\s*params\s*(\?\.)?\s*\[/g)) {
-    const lit = /^(\s*)(['"`])([A-Za-z_$][\w$]*)\2\s*\]/.exec(source.slice(m.index! + m[0].length))
-    if (lit) report(lit[3]!, m.index! + m[0].length + lit[1]!.length + 1)
+  for (const m of bagMembers(source, blankNonCode(source), 'params')) {
+    if (Object.prototype.hasOwnProperty.call(params, m.name)) continue
+    const near = Object.keys(params).find((k) => editDistance(k.toLowerCase(), m.name.toLowerCase()) <= 2)
+    out.push({ name: m.name, ...placeOf(source, m.index), ...(near ? { near } : {}) })
   }
   return out
+}
+
+/** The bags a behavior commands a rig through by name. */
+export type CommandBag = 'joints' | 'lamps' | 'grips' | 'servos'
+
+/** A joint, lamp, gripper or servo the behavior names that the part does not have, where the script names it. */
+export interface UnknownCommandName {
+  bag: CommandBag
+  name: string
+  /** 1-based */
+  line: number
+  /** 1-based */
+  column: number
+  /** a name the part has one or two edits away, when there is one */
+  near?: string
+  /** the names the part has */
+  known: string[]
+}
+
+/**
+ * Every `ctx.joints.<name>`, `ctx.lamps.<name>`, `ctx.grips.<name>` and `ctx.servos.<name>` whose name is not in
+ * `known` for that bag. A write to such a joint, lamp or gripper moves nothing and lights nothing, and the run only
+ * says so once the part is placed and played. Lexical, like {@link undeclaredParamReads}; a bag left out of `known`
+ * is not checked.
+ */
+export function unknownCommandNames(source: string, known: Partial<Record<CommandBag, readonly string[]>>): UnknownCommandName[] {
+  const code = blankNonCode(source)
+  const out: UnknownCommandName[] = []
+  for (const bag of ['joints', 'lamps', 'grips', 'servos'] as const) {
+    const names = known[bag]
+    if (!names) continue
+    for (const m of bagMembers(source, code, bag)) {
+      if (names.includes(m.name)) continue
+      const near = names.find((k) => editDistance(k.toLowerCase(), m.name.toLowerCase()) <= 2)
+      out.push({ bag, name: m.name, ...placeOf(source, m.index), ...(near ? { near } : {}), known: [...names] })
+    }
+  }
+  return out.sort((a, b) => a.line - b.line || a.column - b.column)
 }
 
 /** A beam or zone the behavior names that the rig does not have, where the script names it. */
