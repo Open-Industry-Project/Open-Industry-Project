@@ -391,13 +391,11 @@ export class SimWorld implements SimCore<BoxFrame> {
     // a (re)build starts this part's runtime diagnostics fresh - anything still wrong re-reports
     clearPartDiagnostics(part.id)
     this.bodies.begin(part.id, group)
-    // track any speed-bearing part's commanded speed so a spawner can interlock against it
-    // ("pause when conveyor stopped"). Rewritten on every rebuild, incl. PLC speed edits.
-    // the speed param is the one the conveyor declares (conveyor.speedParam) - this seed only covers the window
-    // before the behavior's first tick overwrites it with the live commanded speed.
-    const speedKey = conveyorSpeedParams(part).speed
-    const speedParam = speedKey ? (part.params as Record<string, unknown>)[speedKey] : undefined
-    if (typeof speedParam === 'number') this.bus.setConveyorSpeed(part.id, speedParam)
+    // Track any speed-bearing part's commanded speed so a spawner can interlock against it ("pause when conveyor
+    // stopped"). A conveyor reads stopped until its behavior first commands a speed: its speed param says how fast
+    // it would run, not that it runs. Seeded with the param, a spawner dropped one item on the first step onto a
+    // belt its program had not started.
+    if (conveyorSpeedParams(part).speed) this.bus.setConveyorSpeed(part.id, 0)
     // the bus and the rig list only append, so what this build attaches is what lands past these marks
     const behaviorsFrom = this.bus.behaviors.length
     const rigsFrom = this.rigDriver.rigs.length

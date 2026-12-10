@@ -322,6 +322,27 @@ describe('SDK spawner sim parity (first-tick / colours / random size / jitter / 
     return new SimWorld(Jolt, res.scene)
   }
 
+  // A conveyor is stopped until its behavior commands a speed. Its speed param says how fast it would run, so a
+  // spawner interlocked to a belt a program has not started yet must not drop on the first step.
+  it('holds from the first step while the conveyor it is interlocked to has not been started', () => {
+    const { manifest, behavior } = loadExample('box-spawner')
+    const belt = JSON.parse(readFileSync(join(repo, 'examples', 'parts', 'belt-conveyor', 'rig.json'), 'utf8')) as PackageManifest
+    const res = validateScene({
+      version: SCENE_VERSION,
+      packages: [buildPackage(belt, readFileSync(join(repo, 'examples', 'parts', 'belt-conveyor', 'behavior.ts'), 'utf8')), buildPackage(manifest, behavior), buildPackage(loadExample('box').manifest, loadExample('box').behavior)],
+      parts: [
+        { id: 'belt', type: 'part', packageId: belt.id, position: [0, 1, 0], rotationY: 0, params: { runTag: 'BeltRun' } },
+        { id: 'sp', type: 'part', packageId: manifest.id, position: [0.5, 1.5, 0], rotationY: 0, params: { boxesPerMinute: 60, conveyorId: 'belt' } },
+      ],
+    })
+    if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
+    world = new SimWorld(Jolt, res.scene)
+    world.setBehaviorDrivenTags(['BeltRun'])
+    expect(runTo(world, 2)).toBe(0)
+    world.setBehaviorInputTags({ BeltRun: true })
+    expect(runTo(world, 2.2)).toBe(1)
+  })
+
   it('release, steady interval: pulses quicker than the interval drop on every other one, keeping the gap', () => {
     world = pulsedSpawner('interval')
     expect([1, 4, 7, 10].map((t) => runTo(world!, t))).toEqual([1, 1, 2, 2])
