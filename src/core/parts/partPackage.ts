@@ -445,6 +445,10 @@ export interface PartPattern {
  *  - `url`: referenced - points at an app-served asset (e.g. "/models/foo.glb"). For first-party bundled
  *    examples that reuse already-shipped public/ assets, so they don't duplicate megabytes into the bundle.
  * Exactly one of `data` / `url` is set.
+ *
+ * A part folder on disk has a third way to write one: `"file": "assets/<sha256>.glb"` in its `manifest.json`, with the
+ * bytes in that file beside it. It is not a member of this type: whatever reads the folder joins the file back as
+ * `data` (partAssets.ts), so a package in memory never has it.
  */
 export interface PartAsset {
   /** referenced by a mesh RigShape's `asset` (or a material's albedo/orm/normal) */

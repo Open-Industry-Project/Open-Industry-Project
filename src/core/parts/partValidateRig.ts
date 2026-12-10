@@ -522,7 +522,9 @@ export function validateRig(g: { links?: unknown; joints?: unknown; posable?: un
     }
     if (j?.rest !== undefined) {
       const rest = j.rest as { param?: unknown; scale?: unknown; add?: unknown }
-      if (typeof rest?.param !== 'string' || rest.param === '') add(`${at}.rest.param`, 'joint rest.param must be a non-empty param name')
+      // a bare number is the natural first guess, and "must be a param name" does not say what to do instead
+      if (typeof j.rest === 'number') add(`${at}.rest`, 'joint rest must be { param, scale?, add? }: it names the number param the joint rests at. A joint has no fixed rest value of its own: its 0 is the pose the link is drawn in, so move the link (its offset) to rest it elsewhere')
+      else if (typeof rest?.param !== 'string' || rest.param === '') add(`${at}.rest.param`, 'joint rest.param must be a non-empty param name')
       if (rest?.scale !== undefined && !isFiniteNum(rest.scale)) add(`${at}.rest.scale`, 'joint rest.scale must be a finite number')
       if (rest?.add !== undefined && !isFiniteNum(rest.add)) add(`${at}.rest.add`, 'joint rest.add must be a finite number')
     }

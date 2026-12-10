@@ -325,7 +325,7 @@ what the connection does once committed: a railing gap or deck notch, the lift t
 opening where a conveyor meets another's side. `--at x,y,z` and `--rot <deg>` set where and at what yaw the
 drop is proposed; `--json` prints JSON.
 
-**Looks.** `npm run shot-part -- ./my-part [--pose lift=0]` renders the part through the real renderer from
+**Looks.** `npm run shot-part -- ./my-part [--pose lift=0,door=-1.2]` renders the part through the real renderer from
 four sides, at rest and posed, as PNGs: use it for a texture, a carve or a lamp, which no probe reads.
 `--sub-pose 'carriage={"position":[0,0.2,0]}'` poses a link the way `ctx.setSubPose` does (`slat[3]=...` for one
 copy of a posable array), once per link.

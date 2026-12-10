@@ -73,6 +73,16 @@ const cases: [string, (m: M) => unknown, string][] = [
   ['drawn friction on a rig (render-only)', (m) => m, `definePart({ params: ${P()}, joints: ['lift'], lamps: ['lamp'], geometry(g) { return [{ desc: g.box([1, 1, 1], [0, 0.5, 0]), collision: 'hull', friction: 0.1 }] }, step(ctx) {} })`],
 ]
 
+describe('a joint rest', () => {
+  it('says what a rest is when it is given as a number', () => {
+    const m = base()
+    ;(m.geometry as { joints: { rest?: unknown }[] }).joints[0]!.rest = -0.007
+    const text = validatePart(m, beh()).diagnostics.map((d) => d.message).join(' ')
+    expect(text).toContain('joint rest must be { param, scale?, add? }')
+    expect(text).toContain('move the link')
+  })
+})
+
 describe('a solid surface friction', () => {
   const drawn = (): PackageManifest => ({ id: 'acme.slide', name: 'Slide', geometry: { kind: 'drawn', bounds: { length: 1, width: 1, top: 1 } } }) as PackageManifest
   const src = (submesh: string): string => `definePart({ geometry(g) { return [{ desc: g.box([1, 0.1, 1], [0, 0.05, 0]), ${submesh} }] }, step() {} })`

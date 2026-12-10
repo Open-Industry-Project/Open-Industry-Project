@@ -1700,7 +1700,7 @@
       ]
     },
     "PartAsset": {
-      "description": "A binary asset (a GLB mesh or a texture) a part references by id. Two flavors:\n - `data` (base64): embedded - the part is self-contained/portable (a shared third-party part).\n - `url`: referenced - points at an app-served asset (e.g. \"/models/foo.glb\"). For first-party bundled\n   examples that reuse already-shipped public/ assets, so they don't duplicate megabytes into the bundle.\nExactly one of `data` / `url` is set.",
+      "description": "A binary asset (a GLB mesh or a texture) a part references by id. Two flavors:\n - `data` (base64): embedded - the part is self-contained/portable (a shared third-party part).\n - `url`: referenced - points at an app-served asset (e.g. \"/models/foo.glb\"). For first-party bundled\n   examples that reuse already-shipped public/ assets, so they don't duplicate megabytes into the bundle.\nExactly one of `data` / `url` is set.\n\nA part folder on disk has a third way to write one: `\"file\": \"assets/<sha256>.glb\"` in its `manifest.json`, with the\nbytes in that file beside it. It is not a member of this type: whatever reads the folder joins the file back as\n`data` (partAssets.ts), so a package in memory never has it.",
       "type": "object",
       "properties": {
         "id": {

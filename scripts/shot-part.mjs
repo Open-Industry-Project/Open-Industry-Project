@@ -59,9 +59,9 @@ for (let i = 0; i < argv.length; i++) {
     if (v === undefined) usage(`${a} needs a value`)
     if (a === '--out') outDir = v
     else if (a === '--sub-pose') subPoseArgs.push(v)
-    else if (a === '--pose') poseArg = v
+    else if (a === '--pose') poseArg = poseArg ? `${poseArg},${v}` : v // a repeated --pose adds its joints
     else if (a === '--focus') focusArg = v
-    else paramsArg = v
+    else paramsArg = paramsArg ? `${paramsArg},${v}` : v
   } else if (a.startsWith('--')) usage(`unknown option ${a}`)
   else if (folder === null) folder = a
   else usage(`one part folder only (got ${folder} and ${a})`)

@@ -298,9 +298,19 @@ export function formatEntry(e: CatalogEntry, verbose: boolean): string[] {
   }
   const shown = e.params.filter((p) => p.type !== 'tag' && (verbose || !p.hidden))
   const hidden = e.params.filter((p) => p.type !== 'tag' && p.hidden && !verbose).length
+  // a param that holds another param's product settings is JSON; the CLIs take its fields one at a time
+  const settingsOf = new Map<string, string>()
+  for (const p of e.params) {
+    const settings = (p as { settings?: unknown }).settings
+    if (typeof settings === 'string') settingsOf.set(settings, p.key)
+  }
   for (const [group, ps] of groupParams(shown)) {
     out.push(`  ${group === UNGROUPED ? 'params' : group}:`)
-    for (const p of ps) out.push(...paramLines(p, verbose))
+    for (const p of ps) {
+      out.push(...paramLines(p, verbose))
+      const of = settingsOf.get(p.key)
+      if (of !== undefined && verbose) out.push(`      With --params, set one setting at a time: ${p.key}.<param>=value, where <param> is a param of the part named by ${of} (${p.key}.size=1200x800).`)
+    }
   }
   if (hidden > 0) out.push(`  (+${hidden} hidden param(s): npm run catalog -- ${e.id})`)
   return out

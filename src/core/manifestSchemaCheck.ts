@@ -12,6 +12,9 @@ export interface SchemaProblem {
   message: string
 }
 
+/** What a built package has and a manifest.json does not: the build takes them from the behavior script. */
+const BAKED_FIELDS: readonly string[] = ['format', 'params', 'interactive']
+
 type Schema = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any -- a JSON Schema document
 
 export function checkManifestAgainst(manifest: unknown, schema: Schema): SchemaProblem[] {
@@ -49,7 +52,9 @@ export function checkManifestAgainst(manifest: unknown, schema: Schema): SchemaP
         else if (s.additionalProperties === false) {
           const known = Object.keys(s.properties ?? {})
           const near = known.find((k) => k.toLowerCase() === key.toLowerCase() || editDistance(k, key) <= 2)
-          out.push({ path: `${path}.${key}`, message: `is not a known field${near ? ` (did you mean "${near}"?)` : ''} - it would be IGNORED` })
+          // a field of the built package, which an author reading PartPackage instead of PackageManifest writes by hand
+          if (path === 'manifest' && BAKED_FIELDS.includes(key)) out.push({ path: `${path}.${key}`, message: 'is baked from the behavior script when the part is built, so a manifest.json leaves it out (a manifest follows PackageManifest, not PartPackage)' })
+          else out.push({ path: `${path}.${key}`, message: `is not a known field${near ? ` (did you mean "${near}"?)` : ''} - it would be IGNORED` })
         } else if (typeof s.additionalProperties === 'object') out.push(...run(s.additionalProperties, v, `${path}.${key}`))
       }
     }
