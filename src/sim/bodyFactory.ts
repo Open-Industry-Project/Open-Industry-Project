@@ -17,26 +17,6 @@ import type { JoltModule } from './worldTypes'
 export const GROUND_FRICTION = 0.6
 export const BUILDING_FRICTION = 0.5
 
-// Solver iterations for any island holding a pallet, as a per-body override. Jolt runs an island at the
-// highest override among its bodies, and cargo riding a conveyor forms its own island (static and kinematic
-// decks never join one), so only islands with a pallet run the extra iterations. The defaults (10 velocity /
-// 2 position) cannot hold a loaded pallet. It stands on nine 0.1 m blocks under a load up to ~75x its own 20 kg,
-// and on a running deck the surface-velocity friction competes for the same iterations. With the defaults the
-// blocks sink into the deck until the pallet's top board rests on it, ~12 cm down, where the rollers can no
-// longer drive it. It is not a thin-collider push-through: a 0.2 m deck sinks the same way. Measured on a running
-// roller deck: with the defaults 1050 kg sank at 60 Hz and 600 kg at 45 and 75 Hz (and the demo cell's
-// 150 kg stalled its line at 29-40 Hz); with 40/10, 150-1500 kg held at every rate from 60 to 500 Hz, worst
-// 1.2 cm at 60 Hz / 1500 kg. The velocity iterations are what matter (10/10 sank exactly like the
-// defaults), yet 40/2 still sank 1500 kg at 60 Hz (5.7 cm), 30/6 left 2.8 cm there, and 20/4 did not hold.
-// 40/10 held only from some start positions: over 48 placed 2 mm apart, 1500 kg at 60 Hz sank past 4 cm from 13-20
-// of them and went through the deck from 1-3, with or without cargo damping. 60/10 holds from all 48, worst 1.4 cm,
-// for ~6% more solver time on that scene than 40/10. At 75 Hz 40/10 already held from all 48 (worst 1.0 cm).
-// Cost of 40/10 over the defaults on the demo cell, whose bodies are mostly cases standing on pallets: solver
-// ~8.5 -> ~13 ms and the whole step ~17 -> ~20 ms per sim-second at 60 Hz, headless. Below 60 Hz heavy loads sink
-// even with this, which is why MIN_SIM_HZ is 60. palletLoad.test.ts guards it, with a control that sinks without it.
-const PALLET_VELOCITY_STEPS = 60
-const PALLET_POSITION_STEPS = 10
-
 /**
  * The pallet's collision shape: a top deck slab on nine blocks and three runners, leaving the fork channels open.
  * It is read off the same pieces the drawn pallet is built from (core/pallet.ts), and it lets a fork truck get
@@ -319,7 +299,6 @@ export function makeCargoBody(
   rotation: number | [number, number, number, number],
   mass: number,
   friction: number,
-  heavyIsland: boolean,
   separateManifolds = false,
 ): Jolt.Body | null {
   const pos = new J.RVec3(x, y, z)
@@ -347,17 +326,10 @@ export function makeCargoBody(
   bcs.mMotionQuality = J.EMotionQuality_LinearCast
   bcs.mOverrideMassProperties = J.EOverrideMassProperties_CalculateInertia
   bcs.mMassPropertiesOverride.mMass = mass
-  // A pallet carries a stack many times its own mass on nine small blocks: its island needs more solver
-  // iterations than the defaults or the load sinks it into the deck (see PALLET_VELOCITY_STEPS). Kept on the
-  // body, so a gizmo freeze (SetMotionType) round-trips it. A unit load stands on the same nine blocks.
   // Manifold reduction merges the contacts of sub-shapes whose normals agree, keeping one depth for them all. A
   // tote's floor hovers 15 mm over the ground beside its foot, inside the speculative contact distance, so the merged
   // contact read the foot as barely touching and the tote sank 8-13 mm into what it stood on (toteCollider.test.ts).
   if (separateManifolds) bcs.mUseManifoldReduction = false
-  if (heavyIsland) {
-    bcs.mNumVelocityStepsOverride = PALLET_VELOCITY_STEPS
-    bcs.mNumPositionStepsOverride = PALLET_POSITION_STEPS
-  }
   const body = bodyInterface.CreateBody(bcs)
   J.destroy(bcs)
   // Nothing caps cargo: a line with no outlet piles up in the sim the way it would on a real floor, and

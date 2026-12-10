@@ -1,14 +1,12 @@
 import type { PackageManifest } from '../core/parts/partPackage'
 // A loaded pallet must stay on the deck it rides.
 //
-// A pallet stands on nine 0.1 m blocks under a load many times its own mass. With Jolt's default solver
-// iterations that does not hold on a running conveyor: the blocks sink into the deck until the pallet's top
-// board rests on it, ~12 cm down, where the rollers can no longer drive it. Measured with the defaults: the
-// demo cell stalls at 29-40 Hz, and a 1050 kg load sinks at the default 60 Hz, a load a real EUR pallet carries
-// routinely.
-// SimWorld gives every pallet body a per-body solver iteration override (bodyFactory.ts PALLET_VELOCITY_STEPS);
-// these pin that it holds across the step-rate range, and that the failure is still visible without it, so
-// a green run means the override is doing the work rather than the scenario having gone easy.
+// A pallet stands on nine 0.1 m blocks under a load many times its own mass. With the true masses that does not hold
+// on a running conveyor: the blocks sink into the deck until the pallet's top board rests on it, where the rollers can
+// no longer drive it, or the pallet goes through the deck.
+// The engine's contact listener has the lower body of a stack take the contact as a heavier one
+// (conveyorContacts.ts STACK_MASS_FACTOR). These pin that a load holds across the step-rate range, and that the
+// failure is still visible without the factor, so a green run means the factor is doing the work.
 
 import initJolt from 'jolt-physics'
 import { describe, expect, it } from 'vitest'
@@ -55,17 +53,23 @@ const PALLET_REST_Y = DECK_Y + 0.0675 // deck top + half the 0.135 m pallet
 const START_Z = 2.5
 
 /**
- * A pallet carrying `load` kg in fifteen cases, riding a running 8 m roller deck for 4 s at `hz`, set down `shift` m
- * further along the deck than START_Z. Returns how far below its resting height the pallet ever got.
- * `withoutOverride` clears the pallet's solver override after build - the control that shows what the override is
- * holding back.
+ * A pallet carrying `load` kg, riding a running 8 m roller deck for 4 s at `hz`, set down `shift` m further along the
+ * deck than START_Z. The load is fifteen cases in three courses, or `oneCase`: a single 0.8 m case of the whole mass.
+ * Returns how far below its resting height the pallet ever got, cm. `trueMasses` turns the stack mass factor off
+ * after build: the control that shows what it is holding back.
  */
-function loadedPallet(hz: SimRate, load: number, withoutOverride = false, shift = 0): number {
+function loadedPallet(hz: SimRate, load: number, o: { trueMasses?: boolean; shift?: number; oneCase?: boolean } = {}): number {
+  const shift = o.shift ?? 0
   const deck = createSdkPart(ROLLER_PKG, 'deck', [0, DECK_Y, 0], Math.PI / 2)
   Object.assign(deck.params, { length: 8, width: 1.35, standHeight: DECK_Y, speed: 0.4, leftGuard: false, rightGuard: false })
   const pallet = createSdkPart(PALLET_PKG, 'pallet', [0, PALLET_REST_Y, START_Z + shift], 0)
   const parts: PartInstance[] = [deck, pallet]
-  for (let course = 0; course < 3; course++) {
+  if (o.oneCase) {
+    const box = createSdkPart(BOX_PKG, 'c1', [0, PALLET_REST_Y + 0.0675 + 0.4, START_Z + shift], 0)
+    Object.assign(box.params, { mass: load, length: 0.8, width: 0.8, height: 0.8 })
+    parts.push(box)
+  }
+  for (let course = 0; course < (o.oneCase ? 0 : 3); course++) {
     const flip = course % 2 === 1 ? -1 : 1
     for (const c of LAYER) {
       const box = createSdkPart(BOX_PKG, `c${parts.length}`, [flip * c.dx, PALLET_REST_Y + 0.2675 + course * CASE_H, START_Z + shift + flip * c.dz], ((c.turned ? -1 : 0) + (flip < 0 ? 2 : 0)) * (Math.PI / 2))
@@ -74,13 +78,9 @@ function loadedPallet(hz: SimRate, load: number, withoutOverride = false, shift 
     }
   }
   const world = new SimWorld(Jolt, { version: SCENE_VERSION, parts, packages: [ROLLER_PKG, BOX_PKG, PALLET_PKG] }, { hz })
-  if (withoutOverride) {
-    type Body = { GetMotionProperties(): { SetNumVelocityStepsOverride(n: number): void; SetNumPositionStepsOverride(n: number): void } }
-    for (const b of (world as unknown as { boxes: { body: Body; kind: number }[] }).boxes) {
-      if (b.kind !== CARGO_KIND_PALLET) continue
-      b.body.GetMotionProperties().SetNumVelocityStepsOverride(0)
-      b.body.GetMotionProperties().SetNumPositionStepsOverride(0)
-    }
+  if (o.trueMasses) {
+    type Inner = { facets: { nativeConveyor: { SetStackMassFactor(factor: number): void } } }
+    ;(world as unknown as Inner).facets.nativeConveyor.SetStackMassFactor(0)
   }
   let lowest = Infinity
   for (let i = 0; i < hz * 4; i++) {
@@ -94,31 +94,32 @@ function loadedPallet(hz: SimRate, load: number, withoutOverride = false, shift 
 }
 
 describe('a loaded pallet on a running roller deck', () => {
+  // measured: 0.00-0.02 cm at every rate and load here; a sunk pallet reads 13 cm, and one gone through the deck 100
   it.each([MIN_SIM_HZ, 75, 144, MAX_SIM_HZ])('holds 1500 kg of cases at %i Hz without sinking into the deck', (hz) => {
-    // measured with the override and blocks that stop at the deck's underside: worst 1.2 cm (60 Hz); a sunk
-    // pallet reads ~13 cm. With full-height block columns (palletStack.test.ts) the 60 Hz run bobs a little
-    // deeper as it crosses the rollers (0.7-1.8 cm, one 3.0 cm dip) while riding at full belt speed the whole way;
-    // 75-1000 Hz stays at ~0.5 cm. The line is set against the failure, which stalls the pallet at 13 cm or worse.
-    expect(loadedPallet(hz, 1500)).toBeLessThan(4)
+    expect(loadedPallet(hz, 1500)).toBeLessThan(0.5)
   }, 60000)
 
   it('holds 1500 kg at 60 Hz from wherever it is set down', SLOW, () => {
-    // 60 Hz is the marginal rate, and whether a load sinks there depends on where the pallet's blocks meet the
-    // rollers when the contacts first load. One start position can pass by luck: with 40 velocity iterations 9 of
-    // these 24 sank 4.2-6.2 cm (and 1-3 of 48 placements 2 mm apart went through the deck). So the claim is checked
-    // over 10 cm of placements.
+    // Whether a load sinks depends on where the pallet's blocks meet the rollers when the contacts first load, so
+    // one start position can pass by luck. The claim is checked over 10 cm of placements.
     const sunk: string[] = []
     for (let k = 0; k < 24; k++) {
-      const cm = loadedPallet(MIN_SIM_HZ, 1500, false, k * 0.0042)
-      if (cm >= 4) sunk.push(`${(k * 4.2).toFixed(1)} mm: ${cm.toFixed(1)} cm`)
+      const cm = loadedPallet(MIN_SIM_HZ, 1500, { shift: k * 0.0042 })
+      if (cm >= 0.5) sunk.push(`${(k * 4.2).toFixed(1)} mm: ${cm.toFixed(1)} cm`)
     }
     expect(sunk).toEqual([])
   })
 
-  it('sinks without the solver override, so the test above is watching the real failure', SLOW, () => {
-    // measured at 1050 kg with blocks that stop at the deck's underside: 13.0 cm, the blocks all the way in and the
-    // top board resting on the deck. Block columns resist that load better without the override (6.2 cm), so this uses the load the
-    // test above holds: without the override it goes clean through the deck (100 cm), with it < 4 cm.
-    expect(loadedPallet(MIN_SIM_HZ, 1500, true)).toBeGreaterThan(10)
+  it('holds 3000 kg of cases, and 2000 kg in one case, the heaviest a box may be', SLOW, () => {
+    for (let k = 0; k < 6; k++) {
+      expect(loadedPallet(MIN_SIM_HZ, 3000, { shift: k * 0.017 })).toBeLessThan(0.5)
+      expect(loadedPallet(MIN_SIM_HZ, 2000, { shift: k * 0.017, oneCase: true })).toBeLessThan(0.5)
+    }
+  })
+
+  it('goes through the deck with the true masses, so the tests above are watching the real failure', SLOW, () => {
+    // measured: 100 cm for both, the pallet on the floor under the deck
+    expect(loadedPallet(MIN_SIM_HZ, 1500, { trueMasses: true })).toBeGreaterThan(10)
+    expect(loadedPallet(MIN_SIM_HZ, 2000, { trueMasses: true, oneCase: true })).toBeGreaterThan(10)
   })
 })

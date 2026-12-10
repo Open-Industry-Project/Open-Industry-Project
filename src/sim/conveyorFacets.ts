@@ -4,7 +4,7 @@
 // reads them. The gates' constants and the table's layout live in conveyorContacts.ts.
 import type Jolt from 'jolt-physics'
 import type { ConveyorEntry } from '../core/geometry/collisionShapes'
-import { allocFacets, CONVEYOR_TAG, FACET_CAPACITY, FACET_STRIDE, FLANK_PROTECT_COS, freeFacets, pressureCenterOn, FRICTION_COUPLING, GHOST_MIN_SEPARATION, GHOST_RAM_DEPTH, GHOST_RAM_UP_DOT, GHOST_SPEC_UP_DOT, SEAM_EDGE_DEPTH, SEAM_EDGE_FLAT_COS, seamEdgeNormalCos, SURFACE_GATE_COS, syncFacet, syncFacetBlock, writeFacetAxes } from './conveyorContacts'
+import { allocFacets, CONVEYOR_TAG, FACET_CAPACITY, FACET_STRIDE, FLANK_PROTECT_COS, freeFacets, pressureCenterOn, FRICTION_COUPLING, GHOST_MIN_SEPARATION, GHOST_RAM_DEPTH, GHOST_RAM_UP_DOT, GHOST_SPEC_UP_DOT, SEAM_EDGE_DEPTH, SEAM_EDGE_FLAT_COS, seamEdgeNormalCos, STACK_MASS_FACTOR, SURFACE_GATE_COS, syncFacet, syncFacetBlock, writeFacetAxes } from './conveyorContacts'
 import type { FacetAxes } from './conveyorContacts'
 import type { JoltModule } from './worldTypes'
 
@@ -46,6 +46,8 @@ export class ConveyorFacets {
       : null
     if (this.nativeConveyor) {
       this.nativeConveyor.SetFrictionCoupling(FRICTION_COUPLING)
+      // without this a load many times the mass of its pallet presses the pallet into the deck
+      this.nativeConveyor.SetStackMassFactor(STACK_MASS_FACTOR)
       // without this a box sliding on two decks at once is turned (FRICTION_AT_PRESSURE_CENTER)
       ;(this.nativeConveyor as unknown as { SetFrictionAtPressureCenter: (on: boolean) => void }).SetFrictionAtPressureCenter(pressureCenterOn())
       // without these every contact is conveyed and every flank gated

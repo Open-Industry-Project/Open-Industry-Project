@@ -70,6 +70,18 @@ export const FRICTION_COUPLING = 1
 // Applied to driven deck facets only. false restores stock Jolt exactly.
 export const FRICTION_AT_PRESSURE_CENTER = true
 
+// Stack mass factor (forked Jolt, ConveyorContactListener::SetStackMassFactor). Where one dynamic body rests on
+// another, the lower one takes that contact as if it weighed this many times the upper one. A pallet stands on nine
+// small blocks under a load up to a hundred times its own 20 kg. With the true masses the solver's passes run out
+// before the contacts under the pallet balance the ones on top, and the blocks sink into the deck until the top
+// board rests on it, where the rollers can no longer drive it. Scaled, the contact under the pallet only has to hold
+// the pallet. Measured on a running roller deck at 60 Hz over 24 placements: 1500 kg and 3000 kg in fifteen cases
+// and 2000 kg in one case all ride within 0.1 mm of the deck top, where the true masses put each through the deck.
+// A factor of 1 left 12 mm, 2 left 0.3 mm, and 4, 15 and a lower body that does not yield at all gave the same.
+// The lower body answers a push from its load as the heavier body would, so a load does not shove its carrier.
+// 0 restores stock Jolt exactly. palletLoad.test.ts guards it, with a control that sinks without it.
+export const STACK_MASS_FACTOR = 4
+
 /** {@link SEAM_EDGE_NORMAL_COS}, or -1 (the gate off) when a probe switched it off for a comparison */
 export function seamEdgeNormalCos(): number {
   return (globalThis as { __oipNoSeamGate?: boolean }).__oipNoSeamGate === true ? -1 : SEAM_EDGE_NORMAL_COS

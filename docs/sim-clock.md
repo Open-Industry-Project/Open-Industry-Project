@@ -96,17 +96,16 @@ opened, run or tested. Three things follow it:
 - **The project test runner**, which reads the project's `simHz` (`projectTestRunner.ts` `prepareScene`). A test
   stepping at another rate than Play would validate a different machine.
 
-**60 Hz is the floor because of a correctness limit.** A pallet stands on nine 0.1 m blocks under a load many times
-its own mass. With Jolt's default solver iterations (10 velocity, 2 position) on a running roller deck, the blocks
-sink in until the pallet's top board rests on the deck, about 12 cm down, and the rollers can no longer drive it. With
-the defaults the demo cell's 150 kg pallet stalls its line at every rate from 29 to 40 Hz, and a 1050 kg load sinks
-even at 60 Hz. Only more velocity iterations hold it. So every pallet body runs its island at 40 velocity and 10
-position iterations (`PALLET_VELOCITY_STEPS` in [bodyFactory.ts](../src/sim/bodyFactory.ts)), which holds 150 to 1500
-kg from 60 to 1000 Hz. The floor stays at 60 Hz because even with the override, 600 kg still sinks at 30 Hz and 1500
-kg at 45 Hz. [palletLoad.test.ts](../src/sim/palletLoad.test.ts) checks that a pallet carrying 1500 kg stays within 4
-cm of the deck at rates from 60 to 1000 Hz (a sunk pallet reads about 13 cm), and that the load sinks without the
-override. Light cargo is not affected by the rate. A heavy stack on something other than a pallet (box on box) is
-untested.
+**60 Hz is the floor.** A slower step makes the PLC react later and lets fast cargo travel further between contact
+checks, and nothing but the loaded pallet is measured below it. A pallet stands on nine 0.1 m blocks under a load many
+times its own mass. With the true masses the solver cannot hold that up: the blocks sink in until the pallet's top
+board rests on the deck, where the rollers can no longer drive it. So where one moving body rests on another, the
+lower one takes the contact as if it weighed four times the upper one (`STACK_MASS_FACTOR` in
+[conveyorContacts.ts](../src/sim/conveyorContacts.ts), applied in the engine's contact listener). The contact under
+the pallet then only has to hold the pallet. With it 1500 kg and 3000 kg in fifteen cases and 2000 kg in one case ride
+a running roller deck within 1 mm of its top from 20 to 1000 Hz, sink 4 cm at 15 Hz and fall through at 10.
+[palletLoad.test.ts](../src/sim/palletLoad.test.ts) checks those loads from 60 to 1000 Hz, and that the load sinks
+without the factor. The same holds for any heavy body on a lighter one, not only for a pallet.
 
 **1000 Hz is the ceiling** because a 1 ms step matches the shortest scan (`MIN_SCAN_MS`). A faster step lowers no
 I/O latency and only costs CPU. The cost grows linearly with the rate, so the speed ladder above applies at `60 / hz`

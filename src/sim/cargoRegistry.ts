@@ -3,7 +3,7 @@
 // is created, removed, joined and split only here, and every add/remove bumps `boxesRev`, which is what keys the
 // caches: nothing outside can change the list behind them. SimWorld owns one.
 import type Jolt from 'jolt-physics'
-import { CARGO_CAP_HEAVY, CARGO_CAP_SEPARATE_CONTACTS, CARGO_KIND_PALLET, CARGO_KIND_TOTE, capsOfKind, cargoKindProduct } from '../core/frame'
+import { CARGO_CAP_SEPARATE_CONTACTS, CARGO_KIND_PALLET, CARGO_KIND_TOTE, capsOfKind, cargoKindProduct } from '../core/frame'
 import type { CargoShapeRef, FrameDressing } from '../core/frame'
 import { composePose, relativePose } from '../core/cargoAssembly'
 import type { ParamValue } from '../core/parts/partApi'
@@ -130,7 +130,7 @@ export class CargoRegistry {
       if (own.pieces) this.partShapes.set(own.key, this.keep(buildPartCargoShape(this.J, own.pieces)))
       this.shapeRefs.set(own.key, { packageId: own.product, params: own.params })
     }
-    const body = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(kind, hx, hy, hz, own?.key), x, y, z, rotation, mass, friction, (caps & CARGO_CAP_HEAVY) !== 0, (caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+    const body = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(kind, hx, hy, hz, own?.key), x, y, z, rotation, mass, friction, (caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
     if (!body) return -1
     const id = this.nextBoxId++
     this.boxesRev++
@@ -274,13 +274,13 @@ export class CargoRegistry {
     const spin: Vec3 = [av.GetX(), av.GetY(), av.GetZ()]
     // the loose bodies go before the unit is added, or it would be created overlapping all of them
     for (const p of pieces) destroyBody(this.bodyInterface, p.body)
-    const body = makeCargoBody(this.J, this.bodyInterface, this.axisY, shape, a.pos[0], a.pos[1], a.pos[2], a.quat, mass, anchor.friction, true)
+    const body = makeCargoBody(this.J, this.bodyInterface, this.axisY, shape, a.pos[0], a.pos[1], a.pos[2], a.quat, mass, anchor.friction)
     if (!body) {
       // Jolt's body table is full: put the pieces back as they were rather than lose them
       for (let k = 0; k < pieces.length; k++) {
         const piece = pieces[k]!
         const b = bodies[rows[k]!]!
-        const own = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(piece.kind, piece.hx, piece.hy, piece.hz, piece.shapeKey), b.pos[0], b.pos[1], b.pos[2], b.quat, piece.mass, piece.friction, (piece.caps & CARGO_CAP_HEAVY) !== 0, (piece.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+        const own = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(piece.kind, piece.hx, piece.hy, piece.hz, piece.shapeKey), b.pos[0], b.pos[1], b.pos[2], b.quat, piece.mass, piece.friction, (piece.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
         if (own) {
           piece.body = own
           piece.key = bodyKey(own)
@@ -489,8 +489,8 @@ export class CargoRegistry {
     // over what the product stands on. Merged manifolds would read the product as barely touching and sink it, as
     // they did a tote (bodyFactory makeCargoBody), so an assembled load keeps its contacts apart.
     const body = shape
-      ? makeCargoBody(J, this.bodyInterface, this.axisY, shape, at[0], at[1], at[2], turn, mass, base.friction, true, true)
-      : makeCargoBody(J, this.bodyInterface, this.axisY, this.cargoShape(base.kind, base.hx, base.hy, base.hz, base.shapeKey), at[0], at[1], at[2], turn, base.mass, base.friction, (base.caps & CARGO_CAP_HEAVY) !== 0, (base.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+      ? makeCargoBody(J, this.bodyInterface, this.axisY, shape, at[0], at[1], at[2], turn, mass, base.friction, true)
+      : makeCargoBody(J, this.bodyInterface, this.axisY, this.cargoShape(base.kind, base.hx, base.hy, base.hz, base.shapeKey), at[0], at[1], at[2], turn, base.mass, base.friction, (base.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
     shape?.Release()
     // Jolt's body table cannot be full here when a piece came on (two bodies left for one). Taking pieces off needs
     // more bodies than it frees, so on a full table a piece that gets none is put back loose below, as splitUnit does.
@@ -527,7 +527,7 @@ export class CargoRegistry {
       delete m.seatOn
       this.holds.forget(m.id)
       const d = qApply(turn, l.p)
-      const mine = makeCargoBody(J, this.bodyInterface, this.axisY, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), at[0] + d[0], at[1] + d[1], at[2] + d[2], qMul(turn, l.q), m.mass, m.friction, (m.caps & CARGO_CAP_HEAVY) !== 0, (m.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+      const mine = makeCargoBody(J, this.bodyInterface, this.axisY, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), at[0] + d[0], at[1] + d[1], at[2] + d[2], qMul(turn, l.q), m.mass, m.friction, (m.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
       if (!mine) continue
       m.body = mine
       m.key = bodyKey(mine)
@@ -569,7 +569,7 @@ export class CargoRegistry {
       delete m.seatOn
       if (Object.keys(left).length) m.marks = { ...(m.marks ?? {}), ...left }
       if (!pose) continue
-      const own = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), pose.pos[0], pose.pos[1], pose.pos[2], pose.quat, m.mass, m.friction, (m.caps & CARGO_CAP_HEAVY) !== 0, (m.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+      const own = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), pose.pos[0], pose.pos[1], pose.pos[2], pose.quat, m.mass, m.friction, (m.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
       if (!own) continue
       m.body = own
       m.key = bodyKey(own)

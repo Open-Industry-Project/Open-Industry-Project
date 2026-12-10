@@ -59,7 +59,8 @@ const station = buildPackage(
       kind: 'rig',
       links: [
         { name: 'z', shape: { kind: 'box', size: [1.6, 1.6, 1.4] }, offset: [0, 0.8, 0], hidden: true, collision: 'none', zone: { size: [1.6, 1.6, 1.4] } },
-        { name: 'eye', shape: { kind: 'frame' }, offset: [0, 0.35, 1.2], beam: { range: 3, axis: [0, 0, -1] } },
+        // off x = 0, the seam between two cases, where whether the beam hits one turns on microns
+        { name: 'eye', shape: { kind: 'frame' }, offset: [0.15, 0.35, 1.2], beam: { range: 3, axis: [0, 0, -1] } },
       ],
       joints: [],
       bounds: { length: 1.6, width: 1.4, top: 1.6 },
@@ -334,9 +335,10 @@ describe('product attributes (params flagged `attribute`)', () => {
 
 describe('a real sensor reading a mark (oip.diffuse-sensor, "Only marked targets")', () => {
   it('reads clear on an unmarked load in its beam, and blocked once the load is marked', () => {
-    // across the load at the lower course, beam (local +Z) turned to point -z; its lens is 0.1 m up the housing
+    // across the load at the lower course, beam (local +Z) turned to point -z; its lens is 0.1 m up the housing.
+    // Off x = 0, the seam between two cases
     const sensor: PartInstance = {
-      id: 'eye', type: 'part', packageId: 'oip.diffuse-sensor', position: [0, DECK_Y + PALLET_H + 0.1, 1.2], rotationY: Math.PI,
+      id: 'eye', type: 'part', packageId: 'oip.diffuse-sensor', position: [0.15, DECK_Y + PALLET_H + 0.1, 1.2], rotationY: Math.PI,
       params: { maxRange: 2, mark: 'wrapped', enableComms: true, tag: 'Seen' },
     }
     const w = world([sensor])

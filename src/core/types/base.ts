@@ -676,11 +676,10 @@ export const MAX_BOXES = 200
  */
 export const DEFAULT_SIM_HZ = 60
 /**
- * The slowest step rate a project may choose. A correctness floor, not a performance one: below it a loaded
- * pallet cannot be held up. Measured on a running roller deck, even with the pallet solver override
- * (sim/bodyFactory.ts PALLET_VELOCITY_STEPS) 600 kg sank into the deck at 30 Hz and 1500 kg at 45 Hz, while every
- * load to 1500 kg holds from 60 Hz up. (Without that override the demo cell's own 150 kg load stalls its line
- * at 29-40 Hz, and 1050 kg sinks even at 60.) A slower step also makes the PLC react later.
+ * The slowest step rate a project may choose. A slower step makes the PLC react later and lets fast cargo travel
+ * further between contact checks. A loaded pallet is not what sets it: 1500 kg and 3000 kg of cases on a pallet ride
+ * a roller deck within 1 mm from 20 Hz up, sink 4 cm at 15 Hz and fall through at 10 (sim/conveyorContacts.ts
+ * STACK_MASS_FACTOR). Nothing else is measured below 60.
  */
 export const MIN_SIM_HZ = 60
 /**

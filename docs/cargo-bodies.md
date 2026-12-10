@@ -71,7 +71,7 @@ it, as bits on the body (core/frame.ts `CARGO_CAP_*`, `cargoCapsOf`), declared u
 | Capability | What reads it | A built-in that has it |
 |---|---|---|
 | `forkPockets` | a fork's fit check, which says when the spread does not fit a face (sim/rigDriver.ts, core/pallet.ts) | pallet |
-| `heavy` | the firmer solver island for a body that bears loads (sim/bodyFactory.ts makeCargoBody), and flow facts, which never count it dropped or tipped | pallet |
+| `heavy` | flow facts, which never count a body that bears loads as dropped or tipped | pallet |
 | `loadBase` | the stretch wrap, whose film starts at its mid-height, and the anchor of a unit load (core/cargoWrap.ts) | pallet |
 | `separateContacts` | manifold reduction off, so a floor hovering over a foot does not sink (sim/bodyFactory.ts) | tote |
 | `nestDepth` | placement: a body of the same shape set on it sits this much lower (core/frame.ts cargoSeatOn) | tote (its foot) |

@@ -2,20 +2,21 @@
 
 ## jolt-physics (a fork of JoltPhysics.js)
 
-`vendor/jolt-physics-1.1.1-oip.15.tgz` is the physics engine the app runs: a build of
+`vendor/jolt-physics-1.1.1-oip.16.tgz` is the physics engine the app runs: a build of
 [JoltPhysics.js](https://github.com/jrouwe/JoltPhysics.js) (MIT) with additions this project needs, installed through a
 `file:` dependency in the root `package.json`. `npm install jolt-physics` from the registry gives upstream's build,
 which the app can run but only on its slower JavaScript fallbacks. `vendor/jolt-physics/` holds the unpacked package
 files the tarball is made from.
 
 **Source:** upstream commit `c43eabb4c90f4db4cb292f88a0d768efe896c3ca` ("Update to Jolt v5.7.0", three commits after
-the `1.1.1` tag; upstream has not tagged a release with Jolt 5.7.0) plus the nine patches in
+the `1.1.1` tag; upstream has not tagged a release with Jolt 5.7.0) plus the ten patches in
 `vendor/jolt-physics-src/`. `node scripts/jolt-src.mjs <dir>` fetches upstream at that commit and applies them as
 commits on a branch `oip/1.1.1-jolt-5.7.0`. What the build adds:
 
 - `ConveyorContactListener`, a native contact listener that applies conveyor surface velocity and the running-surface
-  and flank gates in C++, and keeps a box on a running deck from falling asleep (the app feature-detects it and falls
-  back to a JavaScript listener without it);
+  and flank gates in C++, keeps a box on a running deck from falling asleep, and has the lower body of a stack take
+  the contact as a heavier one, so a load many times the mass of its pallet does not press the pallet into the deck
+  (the app feature-detects it and falls back to a JavaScript listener without it);
 - `ConveyorSeams`, which has the engine remove the edge between two conveyor bodies that meet at a seam, as it does
   between two faces of one body (the app feature-detects it, and leaves every seam to the listener's gate without it);
 - `BodySnapshot`, a batched reader for body positions and rotations;
@@ -43,6 +44,7 @@ The patches are source only; the compiled files exist only in this tarball.
 | `0007-ConveyorSeams-remove-the-edge-between-...` | `ConveyorSeams`: the step's body-against-body collision, replaced for a linked conveyor body so the rider is collided against it and its neighbours into one internal-edge-removing collector |
 | `0008-Take-both-ends-of-the-line-where-...` | the third Jolt patch (contact along parallel edges) |
 | `0009-ConveyorContactListener-let-an-arc-...` | an arc facet adds its own linear velocity to its turn, so a deck that turns and climbs drives cargo along the slope at belt speed instead of the horizontal turn alone. A level curve writes zero and is unchanged |
+| `0010-ConveyorContactListener-let-the-lower-...` | a resting contact between two dynamic bodies scales the lower body's inverse mass and inertia, so it takes the contact as if it weighed a set multiple of the upper body (`SetStackMassFactor`). 0, the default, changes nothing |
 
 ### Changing the engine
 

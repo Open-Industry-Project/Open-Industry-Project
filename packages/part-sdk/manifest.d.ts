@@ -1208,8 +1208,8 @@ export interface PartSdkStamp {
  * none has the ones its kind always had:
  * - `forkPockets`: it has a block pallet's fork channels at its footprint, so forks that take it are told when their
  *   spread does not fit a face. A pallet's.
- * - `heavy`: it bears loads (a pallet under a stack). The physics solver works harder on it so a stack does not sink
- *   into it, and it is never counted as dropped or tipped. A pallet's.
+ * - `heavy`: it bears loads (a pallet under a stack). It is set down and lifted by machines as a matter of course,
+ *   so it is never counted as dropped or tipped. A pallet's.
  * - `loadBase`: a load is wrapped from it (a stretch wrapper's film starts at its mid-height), and
  *   it anchors a unit load before any other piece. A pallet's.
  * - `separateContacts`: its sub-shapes keep their own contacts, so a floor that hovers over its foot does not sink

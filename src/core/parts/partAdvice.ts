@@ -6,7 +6,7 @@
 import { drawnElsewhere, emptyBox, growBox, isEmpty, meshLinkBox, nodeRefExtras, parseGlb, type Box3Like } from '../glbBox'
 import { scriptedArmJoints } from '../flow/robotCarries'
 import { evalPartGeometry } from '../geometry/geometryEval'
-import { laneDrags, laneObstructions, portsOffDeck, restDecks, straightBedMisfit } from '../rig/rigDecks'
+import { laneObstructions, portsOffDeck, restDecks, straightBedMisfit } from '../rig/rigDecks'
 import { rigIdleJoints, robotDeclOfScript } from '../robot/robotIk'
 import { linkHalfExtents, qApply, resolvedMeshScale, rigWorldPoses, type LinkPose, type RigParams } from '../rig/rigPose'
 import { rigRestExtent } from '../rig/rigExtent'
@@ -270,21 +270,6 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
       // A fixed solid standing up through a conveying deck stops the cargo riding it, and the run only shows a jam.
       for (const o of laneObstructions(rig, defaults)) {
         warn(`link "${o.link}" is solid up to y = ${round(o.topY)} inside the lane of the conveying link "${o.deck}" (top at y = ${round(o.surfaceY)}): cargo on the deck runs into it. Lower it to the deck top, move it out of the lane, or set \`collision: 'none'\` if it is only drawn`)
-      }
-      // A solid just under a deck's top is out of a case's way and in a heavy pallet's: the load rides into the deck.
-      const drags = new Map<string, { links: string[]; least: number; most: number }>()
-      for (const o of laneDrags(rig, defaults)) {
-        const mm = Math.round((o.surfaceY - o.topY) * 1000)
-        const d = drags.get(o.deck) ?? { links: [], least: mm, most: mm }
-        d.links.push(o.link)
-        d.least = Math.min(d.least, mm)
-        d.most = Math.max(d.most, mm)
-        drags.set(o.deck, d)
-      }
-      for (const [deck, d] of drags) {
-        const names = d.links.slice(0, 4).map((n) => `"${n}"`).join(', ') + (d.links.length > 4 ? ` and ${d.links.length - 4} more` : '')
-        const depth = d.least === d.most ? `${d.least} mm` : `${d.least} to ${d.most} mm`
-        warn(`${d.links.length === 1 ? 'link' : 'links'} ${names}: solid ${depth} under the top of the conveying link "${deck}", inside its lane. A heavy pallet load rides up to 12 mm into a deck, so it would rest there and stop. Lower the top to 15 mm or more under the deck top, move it out of the lane, or set \`collision: 'none'\` if it is only drawn`)
       }
       // Other conveyors snap to a declared bed, never to a deck. A straight bed is centred on the origin with its
       // surface at y = 0, so a model that keeps its own origin has its decks somewhere else.

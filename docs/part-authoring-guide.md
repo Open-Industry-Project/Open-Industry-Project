@@ -727,7 +727,7 @@ More fields, each documented in [`manifest.d.ts`](../packages/part-sdk/manifest.
   links' bounds are centred on the origin, as every cargo is. Mass comes from `massParam` (default `mass`, else
   10 kg). A Spawner whose Product is the part spawns it as its shape.
 - **What cargo is to the machines around it:** `cargo` also takes `forkPockets` (forks are checked against a block
-  pallet's channels at its footprint), `heavy` (it bears loads: a firmer solver, and never counted as dropped),
+  pallet's channels at its footprint), `heavy` (it bears loads: never counted as dropped),
   `loadBase` (a wrap starts from it and it anchors a unit load), `separateContacts` (a hollow body standing on a foot)
   and `nestDepth` (another of its shape set on it sits this many metres lower). A plastic pallet is a rig with
   `cargo: { forkPockets: true, heavy: true, loadBase: true }`. The built-in pallet and tote have these by kind
@@ -1411,10 +1411,6 @@ seated there would stand where cargo does not arrive.
 few millimetres taller than its belt stops every load, and the run only shows a jam. Lower the box to the deck's
 top or move it out of the lane. A wall that comes in from the deck's edge and stands more than 3 cm above it is read
 as a guide and passed.
-
-It warns too about a fixed solid whose top is 1 to 15 mm under a deck's top inside the lane. A case never touches it,
-but a heavy pallet load rides up to 12 mm into a deck, comes to rest on that solid and stops. Keep a frame 15 mm or
-more under the deck top where pallets run.
 
 ## Params
 

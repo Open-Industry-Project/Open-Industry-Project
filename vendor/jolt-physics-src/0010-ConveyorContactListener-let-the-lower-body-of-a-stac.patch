@@ -1,0 +1,106 @@
+From f1a32f36bbde3380d3229e863fb40254923e6c8e Mon Sep 17 00:00:00 2001
+From: ryevdokimov <105675984+ryevdokimov@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 23:33:16 -0500
+Subject: [PATCH] ConveyorContactListener: let the lower body of a stack take
+ the contact as a heavier one
+
+A load many times the mass of what carries it (cases on a pallet, a heavy part on a light carrier) presses the
+carrier into what it stands on: the solver's passes run out before the contacts under the carrier balance the ones
+on top of it. SetStackMassFactor(f) scales the lower body's inverse mass and inertia in a resting contact between
+two dynamic bodies, so it takes that contact as if it weighed f times the upper body. The contact under the
+carrier then only has to hold the carrier. 0, the default, leaves every contact as it was.
+---
+ JoltJS.h   | 42 ++++++++++++++++++++++++++++++++++++++++++
+ JoltJS.idl |  1 +
+ 2 files changed, 43 insertions(+)
+
+diff --git a/JoltJS.h b/JoltJS.h
+index af24ca3..1b3e334 100644
+--- a/JoltJS.h
++++ b/JoltJS.h
+@@ -964,6 +964,13 @@ public:
+ 		mFrictionCoupling = inCoupling;
+ 	}
+ 
++	/// How heavy the lower body of a resting contact between two dynamic bodies acts, as a multiple of the upper
++	/// one's mass (see ScaleStack). 0 = off, stock Jolt behavior.
++	void					SetStackMassFactor(float inFactor)
++	{
++		mStackMassFactor = inFactor;
++	}
++
+ 	/// Apply friction on DRIVEN deck contacts at the contact's center of pressure instead of the plain
+ 	/// average of its points (see ContactSettings::mFrictionAtPressureCenter). Off = stock Jolt behavior.
+ 	/// Cargo sliding on two decks at once, or hanging over a deck's end, is otherwise turned by a couple
+@@ -1148,6 +1155,37 @@ private:
+ 		return &mFacets[((size_t)base + (size_t)u - 1) * cStride];
+ 	}
+ 
++	/// A body resting on a lighter one: the lower body takes this contact as if it weighed mStackMassFactor times the
++	/// upper one. The solver then holds the stack up in the passes it has, where the true masses leave the lower
++	/// body pressed into what it stands on.
++	void					ScaleStack(const Body &inBody1, const Body &inBody2, const ContactManifold &inManifold, ContactSettings &ioSettings) const
++	{
++		if (mStackMassFactor <= 0.0f || !inBody1.IsDynamic() || !inBody2.IsDynamic())
++			return;
++		// mWorldSpaceNormal points from body 1 to body 2, so body 2 is the upper one when it points up
++		float ny = inManifold.mWorldSpaceNormal.GetY();
++		if (abs(ny) < 0.7f)
++			return;
++		bool lower1 = ny > 0.0f;
++		float inv_lower = (lower1 ? inBody1 : inBody2).GetMotionPropertiesUnchecked()->GetInverseMass();
++		float inv_upper = (lower1 ? inBody2 : inBody1).GetMotionPropertiesUnchecked()->GetInverseMass();
++		if (inv_lower <= 0.0f)
++			return;
++		float scale = inv_upper / (inv_lower * mStackMassFactor);
++		if (scale >= 1.0f)
++			return;
++		if (lower1)
++		{
++			ioSettings.mInvMassScale1 = scale;
++			ioSettings.mInvInertiaScale1 = scale;
++		}
++		else
++		{
++			ioSettings.mInvMassScale2 = scale;
++			ioSettings.mInvInertiaScale2 = scale;
++		}
++	}
++
+ 	void					HandleContact(const Body &inBody1, const Body &inBody2, const ContactManifold &inManifold, ContactSettings &ioSettings)
+ 	{
+ 		uint64 u1 = inBody1.GetUserData();
+@@ -1155,7 +1193,10 @@ private:
+ 		bool conveyor1 = (u1 & cConveyorTag) != 0;
+ 		bool conveyor2 = (u2 & cConveyorTag) != 0;
+ 		if (!conveyor1 && !conveyor2)
++		{
++			ScaleStack(inBody1, inBody2, inManifold, ioSettings);
+ 			return;
++		}
+ 
+ 		// Resolved before the gates, not after, so a facet can say which of its faces this is.
+ 		const double *e1 = conveyor1 ? ResolveFacet(inBody1, u1, inManifold.mSubShapeID1) : nullptr;
+@@ -1269,6 +1310,7 @@ private:
+ 	float					mGhostRamUpDot;
+ 	float					mFrictionCoupling = 0.0f;
+ 	bool					mFrictionAtPressureCenter = false;
++	float					mStackMassFactor = 0.0f;
+ 	float					mSeamNormalCos = -1.0f;
+ 	float					mSeamFlatCos = 1.0f;
+ 	float					mSeamDepth = 0.0f;
+diff --git a/JoltJS.idl b/JoltJS.idl
+index 0f9c1e9..3df1525 100644
+--- a/JoltJS.idl
++++ b/JoltJS.idl
+@@ -2220,6 +2220,7 @@ interface ConveyorContactListener {
+ 	unsigned long GetFacetTablePtr();
+ 	void SetFrictionCoupling(float inCoupling);
+ 	void SetFrictionAtPressureCenter(boolean inOn);
++	void SetStackMassFactor(float inFactor);
+ 	void SetSeamEdgeGate(float inNormalCos, float inFlatCos, float inDepth);
+ 	void SetSurfaceGateCos(float inCos);
+ 	void SetFlankProtectCos(float inCos);
+-- 
+2.53.0.windows.2
+

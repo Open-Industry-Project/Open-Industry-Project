@@ -34,8 +34,6 @@ const RISE = 0.002
 const INSET = 0.02
 /** a solid rising more than this from the deck's edge is a wall cargo is guided along; lower is a lip it catches on */
 const WALL = 0.03
-/** how far a heavy pallet load rides into the deck under it: 12 mm measured at 1500 kg and 60 Hz (sim/palletLoad.test.ts) */
-const SINK = 0.015
 
 function grow(min: Vec3, max: Vec3, p: Vec3): void {
   min[0] = Math.min(min[0], p[0])
@@ -176,19 +174,6 @@ export function straightBedMisfit(geo: RigGeometry, params: RigParams, length: n
  * another deck, and a wall that comes in from the deck's edge (a frame member or a guide narrowing the lane).
  */
 export function laneObstructions(geo: RigGeometry, params: RigParams): LaneObstruction[] {
-  return laneSolids(geo, params, false)
-}
-
-/**
- * The fixed solids of a rig whose top is just under a deck's top inside its lane (between 1 mm and {@link SINK}
- * below it), with the same exceptions as {@link laneObstructions}. A light case never touches one. A heavy pallet
- * load rides a little into the deck, comes to rest on the solid, which does not convey, and stops there.
- */
-export function laneDrags(geo: RigGeometry, params: RigParams): LaneObstruction[] {
-  return laneSolids(geo, params, true)
-}
-
-function laneSolids(geo: RigGeometry, params: RigParams, under: boolean): LaneObstruction[] {
   const poses = rigWorldPoses(geo, {}, undefined, 1, params)
   const moves = movedBy(geo)
   const decks = restDecks(geo, params, poses)
@@ -197,11 +182,10 @@ function laneSolids(geo: RigGeometry, params: RigParams, under: boolean): LaneOb
   for (const l of geo.links) {
     const pose = poses.get(l.name)
     if (!pose || l.array || l.sideGuard || l.sideRail || moves(l) || !rigLinkEmitsBody(l, params)) continue
-    if (under && l.conveys) continue
     const box = worldBox(linkHalfExtents(l, params), pose)
     for (const d of decks) {
       const top = d.box.max[1]
-      if (under ? box.max[1] > top - 0.001 || box.max[1] < top - SINK + 0.0005 : box.max[1] <= top + RISE || box.min[1] > top + RISE) continue
+      if (box.max[1] <= top + RISE || box.min[1] > top + RISE) continue
       const ix = Math.min(box.max[0], d.box.max[0]) - Math.max(box.min[0], d.box.min[0])
       const iz = Math.min(box.max[2], d.box.max[2]) - Math.max(box.min[2], d.box.min[2])
       // reaching in less than INSET is an edge touch, unless the solid is that thin and wholly inside
@@ -209,7 +193,7 @@ function laneSolids(geo: RigGeometry, params: RigParams, under: boolean): LaneOb
       const inZ = iz > INSET || (iz > 0 && iz >= box.max[2] - box.min[2] - 1e-9)
       if (!inX || !inZ) continue
       const fromEdge = box.min[0] <= d.box.min[0] || box.max[0] >= d.box.max[0] || box.min[2] <= d.box.min[2] || box.max[2] >= d.box.max[2]
-      if (!under && fromEdge && box.max[1] > top + WALL) continue
+      if (fromEdge && box.max[1] > top + WALL) continue
       out.push({ link: l.name, deck: d.name, surfaceY: top, topY: box.max[1], inset: Math.min(ix, iz) })
       break
     }
