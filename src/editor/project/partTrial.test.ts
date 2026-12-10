@@ -82,6 +82,24 @@ describe('a conveying part tried alone', () => {
     expect(texts[texts.length - 1]).toMatch(/did not move with any one of .* held TRUE either/)
   })
 
+  it('does not try a load that would stand in the guides, and tries one that fits between them', () => {
+    const roller = get('oip.roller-conveyor')
+    if (roller.geometry.kind !== 'rig') throw new Error('the roller conveyor is a rig')
+    const guide = (name: string, z: number): RigLink => ({ name, shape: { kind: 'box', size: [1, 0.1, 0.02] }, offset: [0, 0.05, z] }) as RigLink
+    const narrow: PartPackage = { ...roller, id: 'test.narrow', geometry: { ...roller.geometry, links: [...roller.geometry.links, guide('guideA', 0.13), guide('guideB', -0.13)] } }
+    const box = get('oip.box')
+    const sized = (length: number, width: number, height: number): PartPackage => {
+      const params = { ...box.params! }
+      for (const [k, v] of Object.entries({ length, width, height })) params[k] = { ...params[k]!, default: v }
+      return { ...box, id: 'test.pack', params }
+    }
+    const texts = trialPart(Jolt, narrow, [cargo[0]!, { name: 'pack', pkg: sized(0.16, 0.22, 0.12) }]).map((n) => n.text)
+    expect(texts).toHaveLength(2)
+    expect(texts[0]).toMatch(/^a case \(.* m\) does not fit on the deck "deck": set on its centre it stands in "guideA", "guideB", so it was not tried\. Try the load the part is made for with --load/)
+    expect(texts[1]).toContain('a pack set on the deck "deck" with nothing wired rested on the deck top')
+    expect(texts[1]).toMatch(/moved \d\.\d+ m toward \+X/)
+  })
+
   it('says a load that does not fit was not tried', () => {
     const roller = get('oip.roller-conveyor')
     const narrow: PartPackage = { ...roller, id: 'test.narrow', params: { ...roller.params, width: { ...roller.params!.width!, default: 0.5 } } }

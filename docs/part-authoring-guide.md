@@ -1396,7 +1396,8 @@ a part's declared bed, never to a deck, so without one the machine can only be p
    touching. A load that does not move is tried again with each BOOL signal the program drives held TRUE, one at a time. The
    lines are facts: a load riding off the end of a lone conveyor is expected, and one that rests above the deck
    or ends against a named link has a solid in its way. A load that never moves may only be waiting for signals the
-   trial does not give together.
+   trial does not give together. A case too big for the lane is not tried, and the line names the links it would
+   stand in: give the machine's own product with `--load <length>x<width>x<height>` (m).
 4. Run `npm run snap-part -- <folder> --onto oip.roller-conveyor --at 3,0,0` to see a neighbour's end meet the
    machine's. In a line, seat the machine with `snap-part --write` like any conveyor.
 

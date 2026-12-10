@@ -1,6 +1,6 @@
 // Check one part folder, headless - the inner loop of authoring a part:
 //
-//   npm run check-part -- <part-folder...> [--json] [--no-trial]
+//   npm run check-part -- <part-folder...> [--json] [--no-trial] [--load <length>x<width>x<height>]
 //
 // A part folder is manifest.json (or an example's rig.json) + behavior.js (or behavior.ts). A folder that also holds
 // a part.js (a part written as one file, docs/part-authoring-guide.md "Writing a part as one `part.js`") is built in
@@ -32,7 +32,8 @@
 //
 // A rig with a fixed conveying deck is then tried alone (src/editor/project/partTrial.ts): a case and a pallet are
 // set on the deck and the part runs for five seconds. What they did is printed as `trial` lines and carried as
-// notes of kind `trial`. They are facts, never problems. `--no-trial` skips it.
+// notes of kind `trial`. They are facts, never problems. `--no-trial` skips it. `--load 0.16x0.22x0.12` tries a box
+// of that size (m) in their place: the product the part is made for, when the case does not fit its lane.
 //
 // Before this existed a part could only be checked by building a whole project folder around it and running
 // validate-project (in two agent trials, both routed through a project just to see a bake error).
@@ -52,11 +53,27 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const asJson = argv.includes('--json')
 const noTrial = argv.includes('--no-trial')
-const targets = argv.filter((a) => !a.startsWith('--'))
-if (targets.length === 0) {
-  console.error('usage: npm run check-part -- <part-folder...> [--json] [--no-trial]   (a folder holding manifest.json + behavior.js, or a part.js)')
+const USAGE = 'usage: npm run check-part -- <part-folder...> [--json] [--no-trial] [--load <length>x<width>x<height>]   (a folder holding manifest.json + behavior.js, or a part.js)'
+const usage = (why) => {
+  if (why) console.error(why)
+  console.error(USAGE)
   process.exit(2)
 }
+const targets = []
+/** the boxes to try in place of the case and the pallet, as [length, width, height] in m */
+const loads = []
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i]
+  if (a === '--load' || a.startsWith('--load=')) {
+    const v = a === '--load' ? argv[++i] : a.slice('--load='.length)
+    const size = (v ?? '').split('x').map(Number)
+    if (size.length !== 3 || size.some((n) => !(n > 0))) usage(`--load takes a size in metres, <length>x<width>x<height> (got ${v ?? 'nothing'})`)
+    loads.push(size)
+  } else if (a === '--json' || a === '--no-trial') continue
+  else if (a.startsWith('--')) usage(`unknown option ${a}`)
+  else targets.push(a)
+}
+if (targets.length === 0) usage()
 
 const pick = (dir, names) => names.map((n) => join(dir, n)).find((p) => existsSync(p))
 
@@ -87,10 +104,20 @@ try {
     const { packages } = await declareBuiltIns(vite)
     const { trialPart } = await vite.ssrLoadModule('/src/editor/project/partTrial.ts')
     const Jolt = await (await vite.ssrLoadModule('jolt-physics')).default()
-    const cargo = [['case', 'oip.box'], ['pallet', 'oip.pallet']].flatMap(([name, id]) => {
-      const pkg = packages.find((p) => p.id === id)
-      return pkg ? [{ name, pkg }] : []
-    })
+    const box = packages.find((p) => p.id === 'oip.box')
+    // a box of a given size is the app's case with other defaults, under an id of its own
+    const sized = ([length, width, height], i) => {
+      const params = { ...box.params }
+      for (const [k, v] of Object.entries({ length, width, height })) params[k] = { ...params[k], default: v }
+      return { name: `${length} x ${width} x ${height} m box`, pkg: { ...box, id: `__trial.load${i}`, params } }
+    }
+    const cargo =
+      loads.length > 0 && box
+        ? loads.map(sized)
+        : [['case', 'oip.box'], ['pallet', 'oip.pallet']].flatMap(([name, id]) => {
+            const pkg = packages.find((p) => p.id === id)
+            return pkg ? [{ name, pkg }] : []
+          })
     return (trial = (pkg) => trialPart(Jolt, pkg, cargo))
   }
 

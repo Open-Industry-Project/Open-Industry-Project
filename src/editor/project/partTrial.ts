@@ -15,7 +15,8 @@ import { resolvePartParams } from '../../core/parts/partScript'
 import { PROJECT_VERSION, type ProjectJSON } from '../../core/project/project'
 import { cargoRows, type CargoRow } from '../../core/project/projectProbe'
 import { restDecks } from '../../core/rig/rigDecks'
-import type { RigParams } from '../../core/rig/rigPose'
+import { qApply, type RigParams } from '../../core/rig/rigPose'
+import { rigSolids } from '../../core/rig/rigSolids'
 import { createSdkPart } from '../../core/scene/scene'
 import { SCENE_VERSION } from '../../core/types'
 import { runProjectTest } from './projectTestRunner'
@@ -30,6 +31,8 @@ const DROP = 0.002
 const CLEAR = 0.5
 /** plan travel under this is standing still, m */
 const MOVED = 0.05
+/** a load this close to a solid still fits beside it, m */
+const SLACK = 0.002
 
 export interface PartTrialNote {
   kind: 'trial'
@@ -63,6 +66,21 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
   const half: [number, number] = [(deck.box.max[0] - deck.box.min[0]) / 2, (deck.box.max[2] - deck.box.min[2]) / 2]
   // the part under an id of its own, so the copy tried is never the one a scene runs
   const tried: PartPackage = { ...pkg, id: `__trial.${++trials}` }
+  // The part's fixed solids as boxes along its axes, to tell a load that does not fit between them (guides, an
+  // arch) from one the part fails to carry. The moving copies of a posable row are left out.
+  const solids = rigSolids(geo, defaults, defaults as unknown as Record<string, unknown>)
+    .filter((b) => !b.posable)
+    .map((b) => {
+      const axes = [qApply(b.quat, [b.he[0], 0, 0]), qApply(b.quat, [0, b.he[1], 0]), qApply(b.quat, [0, 0, b.he[2]])]
+      const half = [0, 1, 2].map((i) => Math.abs(axes[0]![i]!) + Math.abs(axes[1]![i]!) + Math.abs(axes[2]![i]!))
+      return { link: b.link, min: b.pos.map((v, i) => v - half[i]!), max: b.pos.map((v, i) => v + half[i]!) }
+    })
+  /** the solids a load of this plan size and height stands in when set on the deck centre, by link */
+  const inTheWay = (hx: number, hz: number, height: number): string[] => {
+    const lo = [centre[0] - hx + SLACK, top + 0.005, centre[1] - hz + SLACK]
+    const hi = [centre[0] + hx - SLACK, top + height, centre[1] + hz - SLACK]
+    return [...new Set(solids.filter((b) => [0, 1, 2].every((i) => b.min[i]! < hi[i]! && b.max[i]! > lo[i]!)).map((b) => b.link))]
+  }
   const signals = Object.entries(pkg.params ?? {}).flatMap(([key, s]) => (s.type === 'tag' && s.dir === 'in' && (s.stType === undefined || s.stType === 'BOOL') ? [key] : []))
   // The part stands on the floor, raised further when that leaves its deck near the floor (a deck-top origin with
   // drawn legs). Positions are reported in the part's own frame.
@@ -81,11 +99,21 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
       const fp = partFootprint(createSdkPart(load.pkg, 'size', [0, 0, 0]))
       // set down square to the deck, turned a quarter when only that way fits
       const fits = (hx: number, hz: number): boolean => hx <= half[0] + 0.02 && hz <= half[1] + 0.02
-      const turn = fits(fp.hx, fp.hz) ? 0 : fits(fp.hz, fp.hx) ? Math.PI / 2 : null
-      if (turn === null) {
+      const ways = ([[0, fp.hx, fp.hz], [Math.PI / 2, fp.hz, fp.hx]] as const).filter(([, hx, hz]) => fits(hx, hz))
+      if (ways.length === 0) {
         say(`a ${load.name} (${r3(fp.hx * 2)} x ${r3(fp.hz * 2)} m) does not fit the deck "${deck.name}" (${r3(half[0] * 2)} x ${r3(half[1] * 2)} m), so it was not tried`)
         continue
       }
+      const height = fp.y1 - fp.y0
+      const clear = ways.find(([, hx, hz]) => inTheWay(hx, hz, height).length === 0)
+      if (!clear) {
+        const [, hx, hz] = ways[0]!
+        const links = inTheWay(hx, hz, height)
+        const named = `${links.slice(0, 4).map((l) => `"${l}"`).join(', ')}${links.length > 4 ? ` and ${links.length - 4} more` : ''}`
+        say(`a ${load.name} (${r3(fp.hx * 2)} x ${r3(fp.hz * 2)} x ${r3(height)} m) does not fit on the deck "${deck.name}": set on its centre it stands in ${named}, so it was not tried. Try the load the part is made for with --load <length>x<width>x<height>`)
+        continue
+      }
+      const turn = clear[0]
       const once = (held: readonly string[]): { text: string; moved: boolean } => {
         const part = createSdkPart(tried, 'part', [0, lift, 0])
         const tags = held.map((key, i) => {

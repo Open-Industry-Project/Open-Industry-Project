@@ -30,7 +30,10 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   model node or material a mesh link names (`node`, `keepNode`, `hideNodes`, `materials`) that the file does not have.
   A rig with a fixed conveying deck is also tried alone: a case and a pallet are set on the deck, the part runs for
   five seconds, and `trial` lines say where each rested, how it moved and what it ended against (notes of kind
-  `trial` in `--json`; `--no-trial` skips it). They are facts, never problems, and only the CLI runs them.
+  `trial` in `--json`; `--no-trial` skips it). They are facts, never problems, and only the CLI runs them. A load
+  that would stand in a guide or under an arch is not tried, and the line names the links it does not fit between.
+  `--load 0.16x0.22x0.12` tries a box of that size (length x width x height, m) in place of the case and the pallet:
+  the product a narrow machine is made for.
 - **`npm run inspect-glb -- <file.glb>`** - a model's node tree: names, local TRS, materials, subtree boxes.
 - **`npm run import-model -- <file.step|.stp> [--out <file.glb>]`** - STEP to GLB through the app's own conversion:
   `--up z|y` (default guessed from the exporting program), `--detail normal|coarse`, `--min-part-mm <n>` (default
