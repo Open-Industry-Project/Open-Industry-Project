@@ -956,7 +956,12 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
    * this tick, in call order with the zone calls.
    */
   markHit(beam: string, key: string, value: number | boolean | string): void
-  /** How many cargo bodies in a zone carry a truthy mark `key` (counted like {@link zone}: every case of a unit load). */
+  /**
+   * How many cargo bodies in a zone carry a truthy mark `key` (counted like {@link zone}: every case of a unit load).
+   * A body counts while its centre is in the zone, so the answer comes on half a body late and goes off half a body
+   * early. A sensing field that must answer from a body's leading edge to its trailing edge (a detector head, a
+   * reader) is a beam across the lane: {@link sense} is hit while any of the body is in it and hands over its `marks`.
+   */
   marked(zone: string, key: string): number
   /**
    * Fit a dressing to the load in a zone (see {@link mark}). `id` names it on the load, so dressing again under the
