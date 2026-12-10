@@ -362,6 +362,25 @@ describe('jointPlcControl: Position', () => {
     expect(out.tags.InPos).toBe(false)
     destroy(h)
   })
+
+  it('is not in position at a new target it has not turned to, a speed of 0 holding it', () => {
+    const source = jointPlcBehavior('Drill', config, [table])
+    const h = create(source, JSON.stringify({ tableJointTarget: 'Target', tableJointSpeed: 'Speed', tableJointActual: 'Actual', tableJointInPosition: 'InPos' }), JSON.stringify([table]))
+    let i = 0
+    const tick = (target: number, speed: number): { tags: Record<string, unknown> } => JSON.parse(step(h, JSON.stringify({ simTime: i++ / 60, tags: { Target: target, Speed: speed } }), 1 / 60))
+    let out = tick(90, 60)
+    for (let n = 0; n < 60; n++) out = tick(90, 60)
+    expect(out.tags.InPos).toBe(true)
+    // the joint stands still at 90, and 180 is asked for
+    for (let n = 0; n < 10; n++) out = tick(180, 0)
+    expect(out.tags.Actual as number).toBeCloseTo(90, 2)
+    expect(out.tags.InPos).toBe(false)
+    // the speed comes back: it turns there
+    for (let n = 0; n < 90; n++) out = tick(180, 60)
+    expect(out.tags.Actual as number).toBeCloseTo(180, 2)
+    expect(out.tags.InPos).toBe(true)
+    destroy(h)
+  })
 })
 
 describe('jointPlcControl: Position on a joint with limits', () => {

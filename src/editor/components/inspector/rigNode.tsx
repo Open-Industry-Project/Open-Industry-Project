@@ -1157,17 +1157,8 @@ export function RigNodePanel({
                     onChange={(e) => setPlcControl(e.target.value === 'twoPositions' ? { mode: 'twoPositions', time: DEFAULT_STROKE_TIME } : e.target.value === 'spin' ? { mode: 'spin' } : e.target.value === 'position' ? (spinServo ? { mode: 'position' } : { mode: 'position', time: DEFAULT_STROKE_TIME }) : null)}
                   >
                     <option value="none">{t(M.plcNone)}</option>
-                    {canSpin(joint) ? (
-                      <>
-                        <option value="spin">{t(M.plcSpin)}</option>
-                        <option value="position">{t(M.plcPosition)}</option>
-                      </>
-                    ) : (
-                      <>
-                        <option value="twoPositions">{t(M.plcTwoPositions)}</option>
-                        <option value="position">{t(M.plcPosition)}</option>
-                      </>
-                    )}
+                    {canSpin(joint) ? <option value="spin">{t(M.plcSpin)}</option> : <option value="twoPositions">{t(M.plcTwoPositions)}</option>}
+                    <option value="position">{t(M.plcPosition)}</option>
                   </select>
                 </span>
               </label>
