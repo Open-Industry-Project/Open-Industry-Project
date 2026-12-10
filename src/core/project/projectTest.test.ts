@@ -661,7 +661,7 @@ describe('validateTestSpec - notEquals, a tag or probe on the right, windows, pa
   })
 
   it('rejects a window on an `at` check, one past the run, one that ends before it starts, and until with within', () => {
-    expect(errorsOf({ at: 1, from: 0, tag: 'x', equals: 1 }).join()).toMatch(/only for always, eventually or lasts/)
+    expect(errorsOf({ at: 1, from: 0, tag: 'x', equals: 1 }).join()).toMatch(/only for always, eventually, lasts or every/)
     expect(errorsOf({ always: true, until: 11, tag: 'x', equals: 1 }).join()).toMatch(/until \(11s\) is past the end of the run/)
     expect(errorsOf({ always: true, from: 10, tag: 'x', equals: 1 }).join()).toMatch(/not before the end of the run/)
     expect(errorsOf({ always: true, from: 5, until: 4, tag: 'x', equals: 1 }).join()).toMatch(/ends \(4s\) before it starts/)
@@ -874,6 +874,51 @@ describe('a range check: min and max together', () => {
     // an invariant over a window too
     const r = evalCheck({ always: true, tag: 'Kg', min: 9, max: 11 } as TestCheck, 2, [[0.5, { Kg: 10 }], [1, { Kg: 12 }]])
     expect(r.ok).toBe(false)
+  })
+})
+
+describe('TestEvaluator - every', () => {
+  // Step is 1 for half a second, starting at each of these times
+  const cycles = (...starts: number[]): [number, Record<string, SampleValue>][] => {
+    const out: [number, Record<string, SampleValue>][] = []
+    for (let i = 0; i <= 200; i++) {
+      const t = i / 10
+      out.push([t, { Step: starts.some((a) => t >= a - 1e-9 && t < a + 0.5 - 1e-9) ? 1 : 3 }])
+    }
+    return out
+  }
+
+  it('times the interval from one time the predicate becomes true to the next', () => {
+    const r = evalCheck({ tag: 'Step', equals: 1, every: { min: 7.9, max: 8.1 } }, 20, cycles(1, 9, 17))
+    expect(r).toMatchObject({ ok: true, detail: 'Step = 1 came 3 times, 8s apart' })
+    expect(evalCheck({ tag: 'Step', equals: 1, every: { max: 8 } }, 20, cycles(1, 9)).detail).toBe('Step = 1 came twice, 8s apart')
+  })
+
+  it('fails on the first interval out of bounds, where it ended', () => {
+    const r = evalCheck({ tag: 'Step', equals: 1, every: { max: 8.1 } }, 20, cycles(1, 9, 18.5))
+    expect(r).toMatchObject({ ok: false, failedAt: 18.5 })
+    expect(r.detail).toMatch(/9\.5s after the time before \(t=9\.00s; must be at most 8\.1s apart\)/)
+  })
+
+  it('needs two occurrences: one, or none, leaves no interval to time', () => {
+    expect(evalCheck({ tag: 'Step', equals: 1, every: { min: 1 } }, 20, cycles(4)).detail).toMatch(/became = 1 only once \(t=4\.00s\).*no interval to time/)
+    expect(evalCheck({ tag: 'Step', equals: 1, every: { min: 1 } }, 20, cycles()).detail).toMatch(/never became = 1.*no interval to time/)
+  })
+
+  it('judges the intervals that end inside the window', () => {
+    // the first interval is 8 s and the second 6 s; a window from 12 s holds only the second
+    const run = cycles(1, 9, 15)
+    expect(evalCheck({ tag: 'Step', equals: 1, every: { min: 7 } }, 20, run).ok).toBe(false)
+    expect(evalCheck({ tag: 'Step', equals: 1, every: { max: 7 }, from: 12 }, 20, run)).toMatchObject({ ok: true, detail: 'Step = 1 came twice, 6s apart' })
+  })
+
+  it('is refused without bounds, and with within', () => {
+    const errorsOf = (check: Record<string, unknown>): string[] => {
+      const res = validateTestSpec({ duration: 20, checks: [check] })
+      return res.ok ? [] : res.errors
+    }
+    expect(errorsOf({ tag: 'x', equals: 1, every: {} }).join()).toMatch(/every must give min, max or both/)
+    expect(errorsOf({ tag: 'x', equals: 1, every: { min: 1 }, within: 5 }).join()).toMatch(/an every check takes from \/ until/)
   })
 })
 

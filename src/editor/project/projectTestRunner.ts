@@ -311,6 +311,10 @@ export function runProjectTest(
   let lastFrame: BoxFrame | null = needsFrame ? world.frame() : null
   // The parts' tags as Play's scan reads them (sim/plcHost.ts): a fresh table each step, never written again.
   let worldTags: Readonly<Record<string, SampleValue>> = world.behaviorTagWrites()
+  // The last value each part tag was written with. A part may write a tag on some steps only (a reader writes its
+  // code while a case is in front of it), and a check reads the tag as a tag table holds it: until it is written
+  // again. Without this a check at a time found such a tag absent while the trace, which keeps the last value, showed it.
+  const heldTags: Record<string, SampleValue> = {}
   let plcOut: Readonly<Record<string, SampleValue>> = {}
   // No program has scanned yet. Until one has, a program's copy of a part's tag is the variable's start value, not
   // what the part published, so the part's own tag is the one a check reads (a normally closed input reads TRUE).
@@ -401,11 +405,12 @@ export function runProjectTest(
       // to say. A dead actuator's command reads what the PLC commanded: the program's own view, from its watch.
       let sample: Record<string, SampleValue>
       if (!narrow || evaluator.needsNames) {
+        Object.assign(heldTags, worldTags)
         sample = {
-          ...(unscanned ? {} : worldTags),
+          ...(unscanned ? {} : heldTags),
           ...(plc ? (plc.tagView as Record<string, SampleValue>) : {}),
           ...Object.assign({}, ...others.map((o) => named(o.link.tagView, o.name))),
-          ...(unscanned ? worldTags : {}),
+          ...(unscanned ? heldTags : {}),
           ...overlay,
           ...faultToPlc,
           ...probed,
@@ -417,14 +422,15 @@ export function runProjectTest(
         const fromOthers = otherReads.map((read) => read!())
         for (let k = 0; k < wanted!.length; k++) {
           const key = wanted![k]!
+          if (Object.hasOwn(worldTags, key)) heldTags[key] = worldTags[key]!
           let v: unknown
           if (Object.hasOwn(faultToPlc, key)) v = faultToPlc[key]
           else if (Object.hasOwn(overlay, key)) v = overlay[key]
           else {
-            if (unscanned && Object.hasOwn(worldTags, key)) v = worldTags[key]
+            if (unscanned && Object.hasOwn(heldTags, key)) v = heldTags[key]
             for (let o = fromOthers.length - 1; o >= 0 && v === undefined; o--) v = fromOthers[o]![k]
             if (v === undefined && fromPlc) v = fromPlc[k]
-            if (v === undefined && Object.hasOwn(worldTags, key)) v = worldTags[key]
+            if (v === undefined && Object.hasOwn(heldTags, key)) v = heldTags[key]
           }
           if (v !== undefined) sample[key] = v as SampleValue
         }

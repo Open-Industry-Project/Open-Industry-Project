@@ -91,7 +91,8 @@ Every check has exactly one **source**, one **temporal** mode, and one **predica
 | `always: true` | predicate must hold at every step of its window (default: the whole run) |
 | `eventually: true` | predicate must hold at some step of its window (default: the whole run) |
 | `lasts: { min, max }` | each time the predicate becomes true inside the window, it must stay true for at least `min` and at most `max` seconds (either may be left out), and it must become true at least once |
-| `from: t1`, `until: t2` | the window of `always` / `eventually` / `lasts`, both ends inclusive; either may be left out. `within: t` is another spelling of `until` for `eventually` |
+| `every: { min, max }` | each time the predicate becomes true inside the window, the time since it last became true must be at least `min` and at most `max` seconds (either may be left out), and there must be at least one such interval |
+| `from: t1`, `until: t2` | the window of `always` / `eventually` / `lasts` / `every`, both ends inclusive; either may be left out. `within: t` is another spelling of `until` for `eventually` |
 
 Predicates: `equals` / `notEquals` (BOOL/INT exact), `min` / `max` (numeric bounds), `near` + `tolerance`
 (REAL), or `min` and `max` together for a range, both numbers (`"min": 9, "max": 11` holds from 9 to 11). The right-hand side is a literal, or **another tag or a probe**, read at the same step:
@@ -112,6 +113,11 @@ step 4 takes 2.2 to 2.35 s every time. A stretch runs from the first step the pr
 no longer does, so it is a whole number of sim steps. The window says where a stretch may begin, not where it must
 end: narrow it to time one cycle out of several. A stretch still holding when the run ends has no known length. It
 fails the check, unless the check gives only `min` and the stretch has already lasted that long.
+
+An `every` check states a cycle time: `{ "tag": "Step", "equals": 1, "every": { "min": 8.0, "max": 8.3 } }` says the
+machine comes back to step 1 every 8.0 to 8.3 s. An interval runs from one step the predicate becomes true to the
+next, and is judged where it ends, so the window picks the cycles that finish inside it. The predicate has to become
+true twice for there to be an interval; once, or never, fails the check.
 
 An `eventually` over a window that starts with the run, and already holds on its first sample, passes with a
 warning: nothing had to happen for it to pass. A fresh output reads false and a sensor starts clear, so
@@ -451,7 +457,8 @@ program (`ctx.tagDriven`). The runner marks driven exactly the program's outputs
 in projectTestRunner.ts), as Play does. A test input is not a driver. So the part ignores an input on a command tag
 that no program output drives, and stays in hand mode: a belt keeps running at its authored speed, a diverter
 keeps its `diverted` param. To command a device from a test, drive a program input that the program turns into that
-output. Tags that are not commands are read whenever the param names one and comms are on, driven or not: an analog
+output. Holding a source is the common case: to stop a spawner so the line drains before the last checks, give the
+program a hold input (`Packs_Run := Line_Auto AND NOT Feed_Hold;`) and set it from the test. Tags that are not commands are read whenever the param names one and comms are on, driven or not: an analog
 setpoint (`setpointFor`, a conveyor's `speedTag`) or a despawner's `blockTag`, which is why a test can block a
 despawner directly. A blank tag param un-wires the part: it reads and writes nothing, the wiring check leaves it out,
 and a blank command tag is never driven, so that part runs on its own params whatever the program does.
