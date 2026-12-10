@@ -220,6 +220,8 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
     }
     const ref = homeOf(pkg.id)
     const dest = join(folder, ref)
+    // what happened to the project's copy, for the line printed below
+    let copy = ''
     if (resolve(dest) !== resolve(from.dir)) {
       if (inParts(from.dir)) {
         // the project's own part under another folder name: moved, with its part.js and assets, to where the app
@@ -229,6 +231,7 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
         project.packages = project.packages.filter((p) => p !== old)
         log(`  ${pkg.id}: moved ${old}/ to ${ref}/, the folder the app keeps it in`)
       } else {
+        if (existsSync(join(dest, 'manifest.json'))) copy = ', its files replaced from the folder given'
         mkdirSync(dest, { recursive: true })
         copyFileSync(from.baked.manifestPath, join(dest, 'manifest.json'))
         copyFileSync(from.baked.behaviorPath, join(dest, 'behavior.js'))
@@ -238,7 +241,7 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
     }
     const listedBefore = project.packages.includes(ref)
     if (!listedBefore) project.packages.push(ref)
-    log(`${listedBefore ? '=' : '+'} ${pkg.id}: authored part → ${ref}/ (${listedBefore ? 'already listed' : 'listed'} in project.json "packages")`)
+    log(`${listedBefore ? '=' : '+'} ${pkg.id}: authored part → ${ref}/ (${listedBefore ? 'already listed' : 'listed'} in project.json "packages"${copy})`)
     copyNamed(pkg)
     return { pkg }
   }
