@@ -1,11 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { laneObstructions, portsOffDeck, straightBedMisfit } from './rigDecks'
+import { laneDrags, laneObstructions, portsOffDeck, straightBedMisfit } from './rigDecks'
 import type { RigGeometry, RigJoint, RigLink } from '../parts/partPackage'
 
 // a deck 2 m long and 0.6 m wide with its top at y = 0.4
 const deck: RigLink = { name: 'deck', shape: { kind: 'box', size: [2, 0.1, 0.6] }, offset: [0, 0.35, 0], conveys: true }
 const rig = (links: RigLink[], joints: RigJoint[] = []): RigGeometry => ({ kind: 'rig', links: [deck, ...links], joints })
 const box = (name: string, size: [number, number, number], offset: [number, number, number], more: Partial<RigLink> = {}): RigLink => ({ name, shape: { kind: 'box', size }, offset, ...more })
+
+describe('laneDrags', () => {
+  it('reports a fixed solid a few millimetres under the deck top, and nothing flush, deep, moving or conveying', () => {
+    // a machine frame boxed 5 mm under the belt it holds: a heavy pallet rides into the belt and rests on it
+    const found = laneDrags(rig([box('frame', [1, 0.395, 0.5], [0, 0.1975, 0])]), {})
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ link: 'frame', deck: 'deck' })
+    expect(found[0]!.surfaceY - found[0]!.topY).toBeCloseTo(0.005, 9)
+    expect(laneDrags(rig([box('flush', [2, 0.4, 0.6], [0, 0.2, 0])]), {})).toEqual([])
+    expect(laneDrags(rig([box('deep', [1, 0.38, 0.5], [0, 0.19, 0])]), {})).toEqual([])
+    expect(laneDrags(rig([box('atLimit', [1, 0.385, 0.5], [0, 0.1925, 0])]), {})).toEqual([])
+    expect(laneDrags(rig([box('above', [1, 0.413, 0.5], [0, 0.2065, 0])]), {})).toEqual([])
+    expect(laneDrags(rig([box('beside', [2, 0.395, 0.05], [0, 0.1975, 0.315])]), {})).toEqual([])
+    expect(laneDrags(rig([box('chains', [1, 0.395, 0.5], [0, 0.1975, 0], { conveys: true })]), {})).toEqual([])
+    expect(laneDrags(rig([box('ghost', [1, 0.395, 0.5], [0, 0.1975, 0], { collision: 'none' })]), {})).toEqual([])
+  })
+})
 
 describe('laneObstructions', () => {
   it('reports a fixed solid that stands above the deck inside its lane', () => {

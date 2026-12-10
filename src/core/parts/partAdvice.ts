@@ -6,7 +6,8 @@
 import { drawnElsewhere, emptyBox, growBox, isEmpty, meshLinkBox, nodeRefExtras, parseGlb, type Box3Like } from '../glbBox'
 import { scriptedArmJoints } from '../flow/robotCarries'
 import { evalPartGeometry } from '../geometry/geometryEval'
-import { laneObstructions, portsOffDeck, restDecks, straightBedMisfit } from '../rig/rigDecks'
+import { laneDrags, laneObstructions, portsOffDeck, restDecks, straightBedMisfit } from '../rig/rigDecks'
+import { rigIdleJoints, robotDeclOfScript } from '../robot/robotIk'
 import { linkHalfExtents, qApply, resolvedMeshScale, rigWorldPoses, type LinkPose, type RigParams } from '../rig/rigPose'
 import { rigRestExtent } from '../rig/rigExtent'
 import { createSdkPart } from '../scene/scene'
@@ -105,12 +106,14 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
     const fp = advice.footprint
 
     // Measure the rig apart from `bounds`: for a rig the footprint is the declared bounds, so it cannot say the model
-    // sits somewhere else. Rest-pose FK at default params places each collider box and everything drawn: each mesh
+    // sits somewhere else. FK at default params, in the pose the part stands in until it is commanded (a joint's
+    // `rest`, a posable rig's idle pose, else 0), places each collider box and everything drawn: each mesh
     // link's GLB box, each visible box and cylinder link, and what geometry() draws on the link it rides (the root
     // when it names none, as the host does). An arrayed link counts its first copy only.
     if (fp) {
       try {
-        const poses = rigWorldPoses(rig, {}, undefined, 1, defaults)
+        const idle = rigIdleJoints(rig, rig.posable === true ? robotDeclOfScript(pkg.behavior) : null, defaults)
+        const poses = rigWorldPoses(rig, idle, undefined, 1, defaults)
         const assets = new Map((pkg.assets ?? []).map((a) => [a.id, a]))
         const glbs = new Map<string, ReturnType<typeof parseGlb>['json'] | null>()
         const glbOf = (id: string): ReturnType<typeof parseGlb>['json'] | null => {
@@ -134,11 +137,19 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
         // says nothing about the part's size: they and what geometry() hangs on them are left out of the measure
         const shown = (l: RigLink): boolean => (!l.showParam || defaults[l.showParam] !== false) && !l.array?.posable
         const posable = rig.links.filter((l) => l.array?.posable).map((l) => l.name)
+        // `hidden` hides a link's render group, so the link and every link under it draw nothing. They still collide.
+        const byName = new Map(rig.links.map((l) => [l.name, l]))
+        const drawnLink = (l: RigLink): boolean => {
+          for (let at: RigLink | undefined = l, hops = 0; at && hops <= rig.links.length; at = at.parent !== undefined ? byName.get(at.parent) : undefined, hops++) {
+            if (at.hidden) return false
+          }
+          return true
+        }
         if (posable.length > 0) advice.posableRows = posable
         for (const l of rig.links) {
           const pose = poses.get(l.name)
           if (!pose || !shown(l)) continue
-          if (l.shape.kind === 'mesh') {
+          if (l.shape.kind === 'mesh' && drawnLink(l)) {
             const json = glbOf(l.shape.asset)
             const carved = { ...l.shape, drawnElsewhere: drawnElsewhere(rig.links, l) }
             const b = json ? meshLinkBox(json, carved) : null
@@ -152,7 +163,7 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
           const primitive = l.shape.kind === 'box' || l.shape.kind === 'cylinder'
           const h = linkHalfExtents(l, defaults)
           const own: Box3Like = { min: [-h[0], -h[1], -h[2]], max: [h[0], h[1], h[2]] }
-          if (primitive && !l.hidden) place(own, pose, model)
+          if (primitive && drawnLink(l)) place(own, pose, model)
           if (collides(l)) place(own, pose, colliders)
         }
         // geometry(): each submesh's box in its link's frame (an instanced bank: the template's box at every instance,
@@ -161,7 +172,7 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
         const linkByName = new Map(rig.links.map((l) => [l.name, l]))
         for (const part of drawn) {
           const at = part.link !== undefined ? linkByName.get(part.link) : undefined
-          if (at && !shown(at)) continue
+          if (at && (!shown(at) || !drawnLink(at))) continue
           const pose = at ? poses.get(at.name) : ROOT
           if (!pose) continue
           const own = emptyBox()
@@ -259,6 +270,21 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
       // A fixed solid standing up through a conveying deck stops the cargo riding it, and the run only shows a jam.
       for (const o of laneObstructions(rig, defaults)) {
         warn(`link "${o.link}" is solid up to y = ${round(o.topY)} inside the lane of the conveying link "${o.deck}" (top at y = ${round(o.surfaceY)}): cargo on the deck runs into it. Lower it to the deck top, move it out of the lane, or set \`collision: 'none'\` if it is only drawn`)
+      }
+      // A solid just under a deck's top is out of a case's way and in a heavy pallet's: the load rides into the deck.
+      const drags = new Map<string, { links: string[]; least: number; most: number }>()
+      for (const o of laneDrags(rig, defaults)) {
+        const mm = Math.round((o.surfaceY - o.topY) * 1000)
+        const d = drags.get(o.deck) ?? { links: [], least: mm, most: mm }
+        d.links.push(o.link)
+        d.least = Math.min(d.least, mm)
+        d.most = Math.max(d.most, mm)
+        drags.set(o.deck, d)
+      }
+      for (const [deck, d] of drags) {
+        const names = d.links.slice(0, 4).map((n) => `"${n}"`).join(', ') + (d.links.length > 4 ? ` and ${d.links.length - 4} more` : '')
+        const depth = d.least === d.most ? `${d.least} mm` : `${d.least} to ${d.most} mm`
+        warn(`${d.links.length === 1 ? 'link' : 'links'} ${names}: solid ${depth} under the top of the conveying link "${deck}", inside its lane. A heavy pallet load rides up to 12 mm into a deck, so it would rest there and stop. Lower the top to 15 mm or more under the deck top, move it out of the lane, or set \`collision: 'none'\` if it is only drawn`)
       }
       // Other conveyors snap to a declared bed, never to a deck. A straight bed is centred on the origin with its
       // surface at y = 0, so a model that keeps its own origin has its decks somewhere else.

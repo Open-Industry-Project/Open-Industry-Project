@@ -149,6 +149,10 @@ describe('agent tools: part definitions', () => {
     const fresh = (await ok(c, 'check_part', { manifest: { geometry }, behavior: 'definePart({ step(ctx) {} })' })) as Record<string, unknown>
     expect(fresh).toMatchObject({ ok: true, footprint: { length: 2, width: 1, bottom: 0, top: 1 }, measured: { model: { x: [-1, 1], y: [0, 1], z: [-0.5, 0.5] } } })
     expect(fresh.warnings).toBeUndefined()
+    // a hidden link hides the links under it too, so none of them is model; they are still colliders
+    const under = { kind: 'rig', links: [...geometry.links, { name: 'aux', shape: { kind: 'frame' }, offset: [1, 0, 0], hidden: true }, { name: 'stop', parent: 'aux', shape: { kind: 'box', size: [0.2, 1, 1] }, offset: [0, 0.5, 0] }], joints: [] }
+    const hid = (await ok(c, 'check_part', { manifest: { geometry: under }, behavior: 'definePart({ step(ctx) {} })' })) as Record<string, unknown>
+    expect(hid).toMatchObject({ ok: true, measured: { model: { x: [-1, 1] }, colliders: { x: [-1, 1.1] } } })
     off()
     expect(heard).not.toHaveBeenCalled()
     expect(registryRevision()).toBe(rev)

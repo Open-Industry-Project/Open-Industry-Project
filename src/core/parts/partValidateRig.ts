@@ -93,7 +93,7 @@ function validateArray(array: unknown, at: string, add: (field: string, message:
   const forms = (hasDistribute ? 1 : 0) + (hasCount ? 1 : 0) + (hasGrid ? 1 : 0) + (hasPitch ? 1 : 0)
   if (forms === 0 && a.enabledParam !== undefined) return // reported above: the whole array was only a gate
   if (forms !== 1) {
-    add(at, 'array needs exactly one of `distribute`, `pitch`, `count`+`step`, or `grid` (a link that only switches on and off needs no array: use `showParam`)')
+    add(at, 'array needs exactly one of `distribute`, `pitch`, `count`+`step` (a param), `copies`+`step` (a fixed number), or `grid` (a link that only switches on and off needs no array: use `showParam`)')
     return
   }
   if (a.posable !== undefined && typeof a.posable !== 'boolean') add(`${at}.posable`, 'posable must be a boolean')
@@ -110,7 +110,7 @@ function validateArray(array: unknown, at: string, add: (field: string, message:
     const p = a.pitch!
     if (a.stepParams !== undefined) add(`${at}.stepParams`, 'stepParams applies to the `count`+`step` form only')
     if (p.axis !== 0 && p.axis !== 1 && p.axis !== 2) add(`${at}.pitch.axis`, 'axis must be 0, 1 or 2')
-    if (typeof p.spanParam !== 'string' || p.spanParam === '') add(`${at}.pitch.spanParam`, 'spanParam must be a non-empty string')
+    if (typeof p.spanParam !== 'string' || p.spanParam === '') add(`${at}.pitch.spanParam`, 'spanParam must name the number param the span follows. For a row that never changes, use the fixed form instead: array: { copies, step }')
     if (p.spanScale !== undefined && !isFiniteNum(p.spanScale)) add(`${at}.pitch.spanScale`, 'spanScale must be a number (the span param is multiplied by it)')
     if (p.spanAdd !== undefined && !isFiniteNum(p.spanAdd)) add(`${at}.pitch.spanAdd`, 'spanAdd must be a number (metres added to the span)')
     if (p.spanTerms !== undefined) {
@@ -137,7 +137,7 @@ function validateArray(array: unknown, at: string, add: (field: string, message:
     const d = a.distribute!
     if (a.stepParams !== undefined) add(`${at}.stepParams`, 'stepParams applies to the `count`+`step` form only')
     if (d.axis !== 0 && d.axis !== 1 && d.axis !== 2) add(`${at}.distribute.axis`, 'axis must be 0, 1 or 2')
-    if (typeof d.spanParam !== 'string' || d.spanParam === '') add(`${at}.distribute.spanParam`, 'spanParam must be a non-empty string')
+    if (typeof d.spanParam !== 'string' || d.spanParam === '') add(`${at}.distribute.spanParam`, 'spanParam must name the number param the span follows. For a row that never changes, use the fixed form instead: array: { copies, step }')
     if (d.spanAdd !== undefined && !isFiniteNum(d.spanAdd)) add(`${at}.distribute.spanAdd`, 'spanAdd must be a number (metres added to the span)')
     if (!isFiniteNum(d.maxSpacing) || d.maxSpacing <= 0) add(`${at}.distribute.maxSpacing`, 'maxSpacing must be > 0')
     if (d.worldPhase !== undefined && typeof d.worldPhase !== 'boolean') add(`${at}.distribute.worldPhase`, 'worldPhase must be a boolean')
@@ -190,8 +190,8 @@ function validateRigShape(shape: unknown, at: string, add: (field: string, messa
     if (s.hideNodes !== undefined) {
       if (!Array.isArray(s.hideNodes) || s.hideNodes.some((n) => typeof n !== 'string' || n === '')) {
         add(`${at}.hideNodes`, 'mesh.hideNodes must be an array of non-empty GLB node names')
-      } else if (s.node !== undefined) {
-        add(`${at}.hideNodes`, 'mesh.hideNodes applies to a whole-scene ref only (drop `node`)')
+      } else if (typeof s.node === 'string' && s.hideNodes.includes(s.node)) {
+        add(`${at}.hideNodes`, 'mesh.hideNodes names the node mesh.node draws, so the link would draw nothing')
       }
     }
     if (s.keepNode !== undefined) {

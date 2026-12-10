@@ -400,6 +400,28 @@ export function rigPoseColumns(geometry: RigGeometry, decl: RobotDecl | null): R
   return geometry.joints.filter((j) => !j.cosmetic && !j.mimic).map((joint) => ({ joint, unit: joint.type === 'revolute' ? 180 / Math.PI : 1 }))
 }
 
+/**
+ * The joint values a rig stands at until something commands it, native units by joint name: each joint's `rest`
+ * binding, then the first row of a posable rig's `pose` param (its idle pose, in {@link rigPoseColumns}). A joint
+ * with neither is left out, and stands at 0. The stopped scene draws this pose, and check-part measures the part in it.
+ */
+export function rigIdleJoints(geometry: RigGeometry, decl: RobotDecl | null, params: Readonly<Record<string, unknown>>): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const j of geometry.joints) {
+    const v = j.rest ? params[j.rest.param] : undefined
+    if (j.rest && typeof v === 'number') out[j.name] = v * (j.rest.scale ?? 1) + (j.rest.add ?? 0)
+  }
+  const pose = params.pose
+  const row = geometry.posable === true && Array.isArray(pose) && Array.isArray(pose[0]) ? (pose[0] as unknown[]) : undefined
+  if (row) {
+    rigPoseColumns(geometry, decl).forEach(({ joint, unit }, i) => {
+      const d = row[i]
+      if (typeof d === 'number' && Number.isFinite(d)) out[joint.name] = d / unit
+    })
+  }
+  return out
+}
+
 /** The kinematics of a rig driven by robot declaration `decl` (see robotKinematics), or null when it names no joint. */
 export function robotKinematicsOf(geometry: RigGeometry, decl: RobotDecl, params?: Readonly<Record<string, unknown>>): RobotKinematics | null {
   const names = decl.joints ?? defaultRobotJoints(geometry.joints)

@@ -613,7 +613,9 @@ export interface RigLink {
      *  both, so an Inspector slider (or a snap's auto-fit, `mount.fitRangeParam`) reaches the part's real
      *  detection distance; `range` is the length without one, and the fallback when the param is not > 0.
      *  `showParam` names a `boolean` param that hides the drawn line when false (a viewing aid only: sensing is
-     *  unchanged). A beam sees cargo and the walking pilot, never the part's own links. Package format 4 had no
+     *  unchanged). A beam sees cargo and the walking pilot, never the part's own links. A diffuse eye, a
+     *  retro-reflective eye and a through-beam pair are all this one ray (the first target before the end of the
+     *  range): a reflector or a receiver is only drawn. Package format 4 had no
      *  `showParam`, and drew to a param that happened to be named `maxRange` / hid on one named `showBeam`. */
     beam?: {
         range: number;
