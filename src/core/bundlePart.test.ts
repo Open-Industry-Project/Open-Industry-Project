@@ -95,7 +95,10 @@ describe('bundlePart', () => {
 
   it('refuses the import forms it does not join: packages and renames', () => {
     const entry = tree({ 'shared/a.js': 'export const x = 1\n', 'p/part.js': "import three from 'three'\nimport { x as y } from '../shared/a.js'\n" })
-    expect(bundlePart(entry, root).problems!.filter((p) => p.includes('only `import { a, b }'))).toHaveLength(2)
+    const problems = bundlePart(entry, root).problems!
+    expect(problems.filter((p) => p.includes('only `import { a, b }'))).toHaveLength(1)
+    // a rename is named, with why: the modules share one scope, so it could not keep a clash apart
+    expect(problems.filter((p) => p.includes('`x as y`: an import keeps its name'))).toHaveLength(1)
   })
 
   it('refuses the export forms it does not join: lists and defaults', () => {

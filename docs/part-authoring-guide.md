@@ -155,7 +155,8 @@ coarser: the build checks each fit to 1e-7, and a value rounded to 6 decimals re
 `import { legPieces } from '../_shared/legs.js'`. The build joins each imported module into `behavior.js`, so the
 shipped part carries its own copy and stays complete. The joined subset is small: `import { a, b } from './x.js'`
 (no `as`, no default import), and `export function` / `export const` (no `export {}` lists, no default export). A
-top-level name must be unique across the joined files. In a project, keep shared modules in `parts/_shared/`. The app
+top-level name must be unique across the joined files, since they share one scope: to change a shared list, give the
+changed copy in your part another name (`const MY_COLS = COLS.map(...)`). In a project, keep shared modules in `parts/_shared/`. The app
 reads and writes only a part folder's `manifest.json`, `behavior.js` and asset files, so it never changes or removes
 a `part.js` or anything else under `parts/`.
 

@@ -98,7 +98,16 @@ function readModule(path, repo, stripBuildKeys) {
     if (ts.isImportDeclaration(st)) {
       const from = st.moduleSpecifier.text
       const named = st.importClause?.namedBindings
-      if (!from.startsWith('.') || st.importClause?.name || !named || !ts.isNamedImports(named) || named.elements.some((e) => e.propertyName)) {
+      const renamed = named && ts.isNamedImports(named) ? named.elements.find((e) => e.propertyName) : undefined
+      if (renamed) {
+        // the joined modules share one scope, so a rename could not keep two things called by one name apart
+        const [was, as] = [renamed.propertyName.text, renamed.name.text]
+        problems.push(
+          `${where}:${line}: \`${was} as ${as}\`: an import keeps its name, because the build joins the modules into one scope. Import \`${was}\`, and give this file's own declaration that clashes with it another name`,
+        )
+        continue
+      }
+      if (!from.startsWith('.') || st.importClause?.name || !named || !ts.isNamedImports(named)) {
         problems.push(`${where}:${line}: only \`import { a, b } from './relative.js'\` is supported`)
         continue
       }
