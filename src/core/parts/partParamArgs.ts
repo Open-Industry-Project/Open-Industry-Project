@@ -13,6 +13,11 @@
 // silently in the app, so a typo here would only surface later in validate-project. A number or boolean given to a
 // string-valued param (text, tag, part ref, enum) is read as its text.
 //
+// A product's settings (the hidden param a product param names as its `settings`) are the product's own params. They
+// are given one at a time as `<settings>.<param>=value` (`productSettings.size=1200x800,productSettings.mass=100`),
+// which needs no quoting in any shell, or whole as a JSON object. Each is checked against the product's param of
+// that name and the lot is stored as the JSON text the part reads (withProductSettings).
+//
 // `length` / `width` / `height` given to a part that has no param of that name are extents: they go through the
 // resize handle's own path (partGeometry.ts resizePart), which is how a belt, whose length lives in its
 // `segments`, takes `length=3` (its last segment stretches, the tail stays put).
@@ -22,6 +27,7 @@ import { isHexColor, isHexColorA } from '../math'
 import { packageParamSpecs, switchValue, visibleWhenHolds } from '../packageParams'
 import { resizePart } from './partGeometry'
 import { getPackage } from './partRegistry'
+import { productSettingsOf } from '../heldStock'
 import { productProblem } from './productCheck'
 import { partInUnits } from '../scene/sceneUnits'
 import { WALL_RULE_NUMBERS, WALL_VARIANTS } from '../types'
@@ -365,6 +371,55 @@ function withSwitchesFollowed(part: SdkPart, args: ParamArgs, specs: readonly Pa
 }
 
 /**
+ * `args` with every product-settings arg folded into its settings param as the JSON text the part reads. A settings
+ * param is the one a product param names (`settings`). It takes `<settings>.<param>=value`, laid over the settings
+ * the part has while the product stays the same, or a whole JSON object, which replaces them. Each value is checked
+ * against the product's own param of that name (paramArgValue). A name the product lacks is an error, since the
+ * part would read it as nothing.
+ */
+function withProductSettings(part: SdkPart, args: ParamArgs, specs: readonly ParamSpec[]): ParamArgs {
+  let out = args
+  for (const productSpec of specs) {
+    if (productSpec.kind !== 'text' || !productSpec.settings) continue
+    const key = productSpec.settings
+    const dotted = Object.keys(args).filter((k) => k.startsWith(`${key}.`))
+    if (!(key in args) && dotted.length === 0) continue
+    const before = part.params[productSpec.key] ?? productSpec.default
+    const product = args[productSpec.key] ?? before
+    const productPkg = typeof product === 'string' && product !== '' ? getPackage(product) : undefined
+    if (!productPkg) throw new Error(`params: ${key} sets the product's own params, and ${productSpec.key}=${shown(product)} names no part of this project`)
+    const productSpecs = packageParamSpecs(productPkg)
+    let whole: unknown = args[key]
+    if (typeof whole === 'string' && whole.trim() !== '') {
+      try {
+        whole = JSON.parse(whole)
+      } catch {
+        throw new Error(`params: ${key}=${shown(whole)} is not a JSON object. Give the product's params one at a time instead: ${key}.<param>=value`)
+      }
+    }
+    if (whole !== undefined && whole !== '' && (whole === null || typeof whole !== 'object' || Array.isArray(whole))) {
+      throw new Error(`params: ${key}=${shown(args[key])} is not a JSON object. Give the product's params one at a time instead: ${key}.<param>=value`)
+    }
+    // a whole object replaces what was there; dotted values lie over it, or over the part's own while the product stays
+    const settings: Record<string, unknown> = whole !== undefined ? (whole === '' ? {} : { ...(whole as Record<string, unknown>) }) : product === before ? { ...productSettingsOf(part.params[key]) } : {}
+    for (const k of dotted) settings[k.slice(key.length + 1)] = args[k]
+    for (const [name, value] of Object.entries(settings)) {
+      const spec = productSpecs.find((sp) => sp.key === name)
+      if (!spec) throw new Error(`params: ${key}.${name}: ${productPkg.id} has no param "${name}" (it has ${productSpecs.filter((sp) => !sp.hidden).map((sp) => sp.key).join(', ') || 'none'})`)
+      try {
+        settings[name] = paramArgValue(spec, value)
+      } catch (e) {
+        throw new Error((e as Error).message.replace(/^params: /, `params: ${key}.`), { cause: e })
+      }
+    }
+    if (out === args) out = { ...args }
+    for (const k of dotted) delete out[k]
+    out[key] = Object.keys(settings).length === 0 ? '' : JSON.stringify(settings)
+  }
+  return out
+}
+
+/**
  * `part` with `args` applied: a declared param is checked against its spec (paramArgValue) and set; an undeclared
  * `length`/`width`/`height` is an extent through the resize path; any other undeclared key is an error (a typo
  * must not pass silently). The part keeps its position: the extents only change params here. A given param that
@@ -374,6 +429,7 @@ export function withParamArgs(part: SdkPart, args: ParamArgs, warnings?: string[
   const pkg = getPackage(part.packageId)
   if (!pkg) throw new Error(`params: ${part.packageId} is not registered`)
   const specs = packageParamSpecs(pkg)
+  args = withProductSettings(part, args, specs)
   let next: SdkPart = { ...part, params: { ...part.params } }
   if (opts.followSwitches) next = withSwitchesFollowed(next, args, specs, opts.notes)
   // declared params first, so an extent resizes the part as those params leave it

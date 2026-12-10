@@ -56,7 +56,8 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
-import { bakeBundled, bakeFolder, freshParams, isFolder, projectLibrary } from './lib/projectLibrary.mjs'
+import { declareBuiltIns } from './lib/builtIns.mjs'
+import { bakeBundled, bakeFolder, freshParams, isFolder, loadProject, projectLibrary } from './lib/projectLibrary.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
@@ -141,6 +142,10 @@ try {
     scene = emptyScene()
     bundled = await bakeBundled(vite)
   }
+  // A --params value may name another part (a spawner's product). The registry holds what it can name: the app's
+  // built-ins, and over them the parts this project has already. A built-in a param names is copied in on save.
+  await declareBuiltIns(vite)
+  if (lib) await loadProject(vite, folder)
   const { registerPackage } = await vite.ssrLoadModule('/src/core/parts/partRegistry.ts')
   const { createSdkPart } = await vite.ssrLoadModule('/src/core/scene/scene.ts')
   const { parseParamArgs, withParamArgs } = await vite.ssrLoadModule('/src/core/parts/partParamArgs.ts')

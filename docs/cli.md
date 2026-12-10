@@ -116,7 +116,11 @@ Never hand-edit scene.json; these go through the same checks the editor does.
     that needs a switch setting turns the switch and says so (`speedFpm=200` sets `fpmUnits=true`). One equal to
     what the part already has is printed as not stored. A list is one comma-joined value:
     `--params 'boxColors=#e33,#3e3,width=1'`. A value that parses as JSON is read as JSON, so a `numberList` is
-    written as one: `--params 'segments=[[3,0],[1,10]]'`.
+    written as one: `--params 'segments=[[3,0],[1,10]]'`. A spawner's product may be any cargo part the project
+    holds or the app ships (a built-in is copied in), and the product's own params are given one at a time under
+    the settings param, which needs no quoting in any shell:
+    `--params product=oip.pallet,productSettings.size=1200x800,productSettings.mass=100`. Each is checked against the
+    product's param of that name.
   - All or nothing: any bad part or value writes nothing and lists every error.
   - A built-in needs only its id (checked, then placed); an authored part is baked and added to the library. Creates
     the project if missing. A part in the project's `parts/` is named by its id, listed or not. A folder already in
