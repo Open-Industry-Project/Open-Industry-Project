@@ -262,11 +262,14 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     seg = segment(start, scale)
     for (let i = 0; i < n; i++) {
       const s = spec[i]!
-      // a revolute joint takes the shortest-angle landing while it stays inside the limits; otherwise the raw target,
-      // clamped: the host clamps the drawn joint anyway, and planning past a limit would time out on travel it lacks
+      // A joint goes to the angle taught, so a joint with more than a turn of range ends on the turn it was taught on
+      // and the next move starts from there. A taught angle outside the limits lands on the same angle a whole turn
+      // away when that is inside them, and is clamped otherwise: the host clamps the drawn joint anyway, and planning
+      // past a limit would time out on travel it lacks.
       const raw = tgt[i] ?? start[i]!
+      const inside = (v: number): boolean => v >= s.min && v <= s.max
       const wrapped = s.revolute ? shortestPath(start[i]!, raw) : raw
-      const goal = wrapped >= s.min && wrapped <= s.max ? wrapped : Math.min(Math.max(raw, s.min), s.max)
+      const goal = inside(raw) ? raw : inside(wrapped) ? wrapped : Math.min(Math.max(raw, s.min), s.max)
       seg.span[i] = goal - start[i]!
       seg.len = Math.max(seg.len, Math.abs(seg.span[i]!))
     }

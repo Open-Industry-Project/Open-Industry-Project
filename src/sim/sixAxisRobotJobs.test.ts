@@ -396,6 +396,17 @@ describe('six-axis robot jobs', () => {
     })
   })
 
+  it('moves a joint to the angle taught, on the turn it was taught on, and wraps only an angle outside the limits', () => {
+    // j6 turns from -360 to 360: 350 is a taught angle, not 10 short of zero the other way
+    const taught = robot({ waypoints: [...WAYPOINTS, [0, -45, 90, 25, 75, 350]], jobs: [[0, MOVE, 4, 0]] })
+    taught.run(1)
+    expect(taught.untilDone().at(-1)![5]).toBeCloseTo(350, 3)
+    // j1 stops at 180 either way: 350 can only be the same angle a turn back
+    const wrapped = robot({ waypoints: [...WAYPOINTS, [350, -45, 90, 25, 75, 0]], jobs: [[0, MOVE, 4, 0]] })
+    wrapped.run(1)
+    expect(wrapped.untilDone().at(-1)![0]).toBeCloseTo(-10, 3)
+  })
+
   it('without jobs, still takes a waypoint number and the vacuum tag (single-move mode)', () => {
     const r = robot({ gripperTag: 'Vac' })
     r.tags['Vac'] = true
