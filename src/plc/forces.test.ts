@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { memoryTable } from '../core/watchTable'
 import { CONFORMANCE_CASES } from './conformanceCases'
-import { compile as compileNow, setScanEngine } from './interpreter'
+import { compile as compileNow } from './compile'
+import { setScanEngine } from './walker'
 import { compareEngines, randomForces, seeded } from './scanEngineOracle'
 import type { CompiledProgram, TagValue } from './types'
 

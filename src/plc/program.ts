@@ -1,5 +1,5 @@
 // The program model both halves of the engine share: the checker (checker.ts), which resolves
-// and type-checks a parsed program, and the interpreter (interpreter.ts), which runs the result.
+// and type-checks a parsed program, and the interpreter (walker.ts), which runs the result.
 //
 // Neither half owns what is here. These are facts about a checked program (how names fold, what a
 // type is, what holds state) rather than about IEC's rules or about running one, which is the

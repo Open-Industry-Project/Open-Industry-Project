@@ -5,8 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { controllerFor, runnableSource } from '../../plc/controller'
-import { compile } from '../../plc/interpreter'
-import { codegenFallbacks } from '../../plc/scanCodegen'
+import { compile } from '../../plc/compile'
 import { compareEngines, randomWrites, seeded, type OracleStep } from '../../plc/scanEngineOracle'
 import type { TagValue } from '../../plc/types'
 import { DEMO_REFERENCE_PROGRAM, ST_REFERENCE_CONTROLLER } from './demoReference'
@@ -40,7 +39,6 @@ describe("the demo's program scans the same on both engines", () => {
       const written = compareEngines(src, drive(src, 12), { between: randomWrites(seeded(13), 3) })
       expect(written.refused).toBeUndefined()
       expect(written.diffs).toEqual([])
-      expect(codegenFallbacks).toEqual([]) // a body that fell back runs on the walker, and the comparison would be vacuous
     })
   }
 })

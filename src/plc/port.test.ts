@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { CONFORMANCE_CASES } from './conformanceCases'
-import { compile } from './interpreter'
+import { compile } from './compile'
 import { seeded } from './scanEngineOracle'
 import type { CompiledProgram, TagValue } from './types'
 

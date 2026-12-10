@@ -1,6 +1,7 @@
 // A checked program on the typed engine: every POU placed in one arena (the globals first), the program built by the
 // same builders the walker's POUs are (pou.ts), then the arena made and every POU started. A construct the typed
-// engine cannot run yet throws TypedUnsupported while this runs, so a program is accepted whole or refused whole.
+// engine cannot run yet throws TypedUnsupported while this runs, so a program is accepted whole or refused whole,
+// and a refused one does not compile (compile.ts).
 // docs/plc-typed-storage.md.
 
 import { controllerTags, identKey, methodDecls } from '../program'
@@ -60,7 +61,7 @@ export function compileTyped(ast: Ast, fbDefs: FbDefMap, funcDefs: FuncDefMap, s
       tp.fns.set(key, new TypedFn(tp, def))
     } catch (e) {
       if (!(e instanceof TypedUnsupported)) throw e
-      tp.fns.set(key, e.message.replace(/^the typed engine does not run /, '').replace(/ yet$/, ''))
+      tp.fns.set(key, e.what)
     }
   }
   // a region of its own for every call site of a function whose result is a whole array or struct (typed/calls.ts)

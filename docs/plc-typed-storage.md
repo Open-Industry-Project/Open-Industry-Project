@@ -1,8 +1,9 @@
 # PLC typed storage - a controller's memory as one typed arena
 
-> Every program runs on the `typed` engine. The AST walker is its reference and its fallback.
+> Every program runs on the `typed` engine. The AST walker is the reference it is tested against, and runs no
+> program a person runs.
 > Related: [typed/](../src/plc/typed/) (layout, arena, POU, blocks, compiler), [scanCodegen.ts](../src/plc/scanCodegen.ts)
-> (the generator), [interpreter.ts](../src/plc/interpreter.ts) (the walker, `compile`), [pou.ts](../src/plc/pou.ts)
+> (the generator), [compile.ts](../src/plc/compile.ts) (`compile`), [walker.ts](../src/plc/walker.ts) (the walker), [pou.ts](../src/plc/pou.ts)
 > (the `Pou` interface both engines implement), [scanEngineOracle.ts](../src/plc/scanEngineOracle.ts) (the oracle).
 
 ## Why
@@ -25,8 +26,8 @@ typed:walker ratio.
 
 | engine | storage | role |
 |---|---|---|
-| `typed` | the arena | every program, by default (`compile`) |
-| `walker` | JS records (`buildPou`) | the reference and the fallback, with no expiry |
+| `typed` | the arena | every program (`compile`) |
+| `walker` | JS records (`buildPou`) | the reference, for the tests and for telling an engine fault from a program's |
 
 **The walker stays on JS records on purpose.** The danger particular to an arena is silent corruption: a wrong offset
 or a wrong stride writes a neighbour, and nothing throws. If both engines read one layout, a layout bug corrupts both
@@ -35,10 +36,20 @@ layout bug into a difference on the first scan that touches it.
 
 - Both engines implement `Pou` ([pou.ts](../src/plc/pou.ts)); the program builders (`implicitProgram`,
   `configuredProgram`) speak only to a `Pou`, so they are shared.
-- The typed engine has no per-node fallback (the walker reads records). A construct its emitter cannot write refuses
-  the whole program (`TypedUnsupported`), never runs part of it. `compile` then builds it on the walker, says so once,
-  and records why (`typedRefusals`). A host that will not run a WebAssembly module also gets the walker. No program
-  this repository compiles is refused (the engine tests assert both lists stay empty).
+- **Nothing falls back on the walker.** A construct the emitter cannot write refuses the whole program
+  (`TypedUnsupported`, which names the construct), never runs part of it, and `compile` throws it. The program worker
+  compiles on the typed engine as Play does, so the Problems panel shows the refusal as the program's error before
+  Play. A program that ran slowly on another engine, with one line in the console, hid the gap in the emitter. The
+  oracle reports a refusal as a difference, so no program of the tests is refused.
+- **What loads the walker.** The specs, the oracle, `bench-sim --engine walker`, and the sim worker when the page
+  asks with `?plcengine=walker` (it is fetched then). `setScanEngine` (walker.ts) hands `compile` the walker's
+  builder. [walkerUse.test.ts](../src/plc/walkerUse.test.ts) holds the list.
+- **What the walker is for, beside the external compilers.** MATIEC and STruC++ are held to every variable of
+  every corpus case they can build (`npm run st-oracle -- --execute`), and they are the check on what the language
+  means: where both engines share a wrong reading of the standard, only they differ. The walker is the check on the
+  emitter's mechanics (an address, a width, a sign, a copy made the wrong way) for what no compiler here runs: object
+  orientation, arrays of block instances, scan faults, the rules that are this engine's own, forced values, a
+  restart, writes between scans, and the random programs of the fuzz.
 
 ## WebAssembly bodies
 
@@ -192,7 +203,7 @@ the layout, each chosen so that nothing else in it moves:
   call site's own, as a FUNCTION's is (typed/calls.ts).
 - **An ARRAY of an interface** is an array of those U32 addresses (`ScalarLayout.pointer`).
 
-The walker keeps its own model of each (interpreter.ts): an instance records its class (`UserFb.def`), a method runs as a
+The walker keeps its own model of each (walker.ts): an instance records its class (`UserFb.def`), a method runs as a
 POU of its own over the instance's variables (`instanceStore`), a re-entrant call gets a POU of its own, and a reference
 is a `RefCell` (the record holding the place and its key, or 0 for NULL). So the oracle compares two
 implementations of each rule, not one read twice.

@@ -183,7 +183,7 @@ async function loadOurs() {
       ...(await m('/src/plc/exchange/exportText.ts')),
       ...(await m('/src/plc/exchange/importText.ts')),
       ...(await m('/src/plc/exchange/importXml.ts')),
-      ...(await m('/src/plc/interpreter.ts')),
+      ...(await m('/src/plc/compile.ts')),
       ...(await m('/src/plc/scanEngine.ts')),
       ...(await m('/src/plc/checker.ts')),
     }

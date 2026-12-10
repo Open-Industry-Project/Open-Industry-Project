@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { CONFORMANCE_CASES } from './conformanceCases'
 import { controllerFor, runnableSource } from './controller'
-import { compile, setScanEngine } from './interpreter'
+import { compile } from './compile'
+import { setScanEngine } from './walker'
 import { boundNames, LocalPlcLink } from './link/plcLink'
 import { surfaceOf } from './programSurface'
 

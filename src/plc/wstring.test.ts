@@ -4,9 +4,9 @@
 
 import { describe, expect, it } from 'vitest'
 import { diagnostics } from './index'
-import { compile, setScanEngine, type ScanEngine, typedRefusals } from './interpreter'
+import { compile } from './compile'
+import { setScanEngine, type ScanEngine } from './walker'
 import { lex } from './lexer'
-import { codegenFallbacks } from './scanCodegen'
 import { compareEngines } from './scanEngineOracle'
 import { listTags } from './tags'
 import type { CompiledProgram, TagValue } from './types'
@@ -313,10 +313,5 @@ describe('a WSTRING program on both engines', () => {
       expect(p.get('log'), engine).toBe('abab01234567')
       expect(p.get('n'), engine).toBe(12)
     }
-  })
-
-  it('no program here is refused by the typed engine', () => {
-    expect(typedRefusals).toEqual([])
-    expect(codegenFallbacks).toEqual([])
   })
 })

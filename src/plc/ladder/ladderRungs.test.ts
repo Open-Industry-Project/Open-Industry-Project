@@ -1,7 +1,7 @@
 // Ladder as a view edits it (ladderRungs.ts): rungs out of the program text and back into it.
 
 import { describe, expect, it } from 'vitest'
-import { compile } from '../interpreter'
+import { compile } from '../compile'
 import { declareInstance, freshInstanceName, newItem, operandProblem, parseRungText, printRung, readLadder, writeLadder } from './ladderRungs'
 import type { Diagnostic } from '../types'
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { setScanEngine } from '../../plc/interpreter'
+import { setScanEngine } from '../../plc/walker'
 import { LocalPlcLink } from '../../plc/link/plcLink'
 import type { TagValue } from '../../plc/types'
 import { memoryTable } from '../../core/watchTable'

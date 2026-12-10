@@ -18,7 +18,7 @@ import {
   runnableSource,
 } from './controller'
 import { exportProgram, toPlcopenXml } from './exchange/export'
-import { compile } from './interpreter'
+import { compile } from './compile'
 import { StError } from './types'
 
 const PROGRAMS = `PROGRAM Counter

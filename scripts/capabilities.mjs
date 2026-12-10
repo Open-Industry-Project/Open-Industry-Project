@@ -470,7 +470,7 @@ let manifest
 try {
   // Narrow module loads: the ST engine is the subject, and pulling in
   // src/plc/index.ts would drag the link/scan-engine graph in for nothing.
-  const { compile } = await vite.ssrLoadModule('/src/plc/interpreter.ts')
+  const { compile } = await vite.ssrLoadModule('/src/plc/compile.ts')
   // the blocks a person writes: AXIS_KERNEL is the motion blocks' kernel, not one of them
   const { SCALAR_TYPES, USER_FB_TYPES: FB_TYPES } = await vite.ssrLoadModule('/src/plc/types.ts')
   const { BUILTIN_FUNCTIONS, isBuiltinFunc } = await vite.ssrLoadModule('/src/plc/builtins.ts')
@@ -704,7 +704,7 @@ END_PROGRAM
     manifest: 'oip-web PLC language capabilities',
     version: 1,
     generatedBy: 'npm run capabilities -- --write',
-    generatedFrom: 'the engine itself: every verdict below is the engine in src/plc (checker.ts and interpreter.ts) answering, not prose transcribed from a doc',
+    generatedFrom: 'the engine itself: every verdict below is the engine in src/plc (checker.ts and compile.ts) answering, not prose transcribed from a doc',
     language: {
       name: 'IEC 61131-3 Structured Text and Ladder Diagram',
       status: 'a subset, deliberately',

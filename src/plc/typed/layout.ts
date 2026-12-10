@@ -10,11 +10,15 @@ import type { EnumDefMap, FbDefMap, StructDefMap } from '../program'
 import type { ArrayDim, DataType, Decl, FbType, ScalarType, StructDef } from '../types'
 import { DEFAULT_STRING_LEN, isArray, isEnum, isInterface, isRef, isStruct, isUserFb } from '../types'
 
-/** A construct the typed engine cannot run yet: the program is refused by name, never run in part. */
+/** A construct the typed engine cannot run yet: the program is refused by name, never run in part. `compile` throws
+ *  this, and a caller reports it as a compile error, so the message is one a program's author reads. */
 export class TypedUnsupported extends Error {
+  /** the construct, as the message names it */
+  readonly what: string
   constructor(what: string) {
-    super(`the typed engine does not run ${what} yet`)
+    super(`the PLC engine does not run ${what} yet`)
     this.name = 'TypedUnsupported'
+    this.what = what
   }
 }
 

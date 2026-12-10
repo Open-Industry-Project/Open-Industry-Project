@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { CONFORMANCE_CASES } from './conformanceCases'
-import { compile, typedRefusals } from './interpreter'
+import { compile } from './compile'
 import { TaskScheduler } from './scanEngine'
 import { randomWrites, seeded, type OracleStep } from './scanEngineOracle'
 import type { CompiledProgram, TagValue } from './types'
@@ -78,7 +78,6 @@ describe('a restarted program is the program as compiled', () => {
     const diffs = cases.flatMap((c) => restartDiffs(c.name, c.src, c.steps.map((s) => ({ in: s.in, dt: s.dt ?? 0.1 }))))
     expect(diffs).toEqual([])
     expect(cases.length).toBeGreaterThan(150) // not vacuous: the corpus really was run
-    expect(typedRefusals).toEqual([])
   })
 
   it('a timer part-way through its time starts again from nothing', () => {

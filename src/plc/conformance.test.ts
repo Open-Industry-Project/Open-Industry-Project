@@ -8,13 +8,14 @@
 // corpus module is the ledger of them.
 //
 // Each case is held to its goldens on both scan engines: the typed one every program runs on, and the AST walker,
-// its reference (interpreter.ts). scanEngines.test.ts holds the two to each other as well, on everything each holds
+// its reference (walker.ts). scanEngines.test.ts holds the two to each other as well, on everything each holds
 // after every scan, golden or not.
 
 import { describe, expect, it } from 'vitest'
 import type { Case } from './conformanceCases'
 import { CONFORMANCE_CASES, CONFORMANCE_GROUPS } from './conformanceCases'
-import { compile, setScanEngine, type ScanEngine } from './interpreter'
+import { compile } from './compile'
+import { setScanEngine, type ScanEngine } from './walker'
 import { TaskScheduler } from './scanEngine'
 import type { CompiledProgram } from './types'
 

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { withWatchValue } from '../core/watchKeys'
 import { forEachWatchValue, memoryTable, overlayTable, readUnlistedArray, watchElementKey, watchElementsUnder } from '../core/watchTable'
 import { CONFORMANCE_CASES } from './conformanceCases'
-import { compile, setScanEngine } from './interpreter'
+import { compile } from './compile'
+import { setScanEngine } from './walker'
 import type { CompiledProgram, TagValue } from './types'
 
 // A frame carries a copy of the typed engine's memory and not its watch table (core/watchTable.ts), and the editor

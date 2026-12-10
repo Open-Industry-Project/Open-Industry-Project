@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { defaultController, runnableSource } from './controller'
-import { compile } from './interpreter'
+import { compile } from './compile'
 import { watchInstances, watchScopes } from './watchScope'
 
 const SRC = `VAR_GLOBAL

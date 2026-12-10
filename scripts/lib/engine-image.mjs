@@ -29,7 +29,7 @@ registerHooks({
 })
 
 const { CONFORMANCE_CASES } = await import('../../src/plc/conformanceCases.ts')
-const { compile } = await import('../../src/plc/interpreter.ts')
+const { compile } = await import('../../src/plc/compile.ts')
 const { TaskScheduler } = await import('../../src/plc/scanEngine.ts')
 
 /** The types a compiler's driver can print and a number or a string here can be held to. An enumeration is held as

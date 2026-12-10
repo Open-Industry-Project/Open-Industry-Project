@@ -4,7 +4,7 @@ import type { TagValue } from '../../plc'
 import { forceKeyOf } from './plcForces'
 import { resolveWatch } from './plcWatchList'
 import { memoryTable } from '../../core/watchTable'
-import { compile } from '../../plc/interpreter'
+import { compile } from '../../plc/compile'
 import { imageKey, keysByUpper } from './stLang'
 
 // A running program's table is a new object on every send, with the same keys (core/watchKeys.ts). What these readers

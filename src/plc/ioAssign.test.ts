@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { diagnostics } from './checker'
-import { compile } from './interpreter'
+import { compile } from './compile'
 import { locateTags, parseIoList, planIoAssignment, planIoImport, type IoTagUse, type IoTarget } from './ioAssign'
 import { locatedVariables } from './locatedIndex'
 

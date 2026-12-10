@@ -4,8 +4,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { memoryTable, watchKeysOf } from '../core/watchTable'
-import { compile, setScanEngine, type ScanEngine, typedRefusals } from './interpreter'
-import { codegenFallbacks } from './scanCodegen'
+import { compile } from './compile'
+import { setScanEngine, type ScanEngine } from './walker'
 import { compareEngines } from './scanEngineOracle'
 import type { CompiledProgram, TagValue } from './types'
 
@@ -395,11 +395,6 @@ ${src}`).toBe(3)
     }
     expect(checked).toBeGreaterThan(10000)
   })
-
-  it('no program here is refused by the typed engine', () => {
-    expect(typedRefusals).toEqual([])
-    expect(codegenFallbacks).toEqual([])
-  })
 })
 
 // IEC's typed counters: CTU, CTD and CTUD with PV and CV of a wider type than INT. `clk` rises on scans 1, 3, 5...
@@ -460,12 +455,5 @@ done := up.Q; empty := dn.Q;`,
   it('a positional call, an output binding, and a PV of the wrong type refused', () => {
     after(3, 'VAR c : CTU_LINT; clk : BOOL; n : LINT; q : BOOL; END_VAR\nclk := NOT clk;\nc(clk, FALSE, 2);\nc(CU := clk, Q => q, CV => n);', { n: 2, q: true })
     expect(() => compile('VAR c : CTU_DINT; big : LINT; END_VAR\nc(CU := TRUE, PV := big);')).toThrow(/cannot assign LINT to CTU_DINT input 'PV' of type DINT/)
-  })
-})
-
-describe('64-bit integers, afterwards', () => {
-  it('no program here is refused by the typed engine', () => {
-    expect(typedRefusals).toEqual([])
-    expect(codegenFallbacks).toEqual([])
   })
 })

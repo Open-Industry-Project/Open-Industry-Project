@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { diagnostics } from './checker'
 import { exportProgram, toPlcopenXml } from './exchange/export'
 import { renderIecText } from './exchange/exportText'
-import { compile } from './interpreter'
+import { compile } from './compile'
 import { TaskScheduler } from './scanEngine'
 import type { TaskInfo } from './types'
 

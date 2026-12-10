@@ -25,7 +25,7 @@ import {
 } from './controllerEdits'
 import { flattenDocument, parseDocument } from './document'
 import { exportProgram } from './exchange/export'
-import { compile } from './interpreter'
+import { compile } from './compile'
 import { lex } from './lexer'
 import { parse } from './parser'
 

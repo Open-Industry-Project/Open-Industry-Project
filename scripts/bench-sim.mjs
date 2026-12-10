@@ -8,7 +8,7 @@
 // .bench-sim/results.jsonl (gitignored), so "before" and "after" sit side by side. The fingerprint - every box pose,
 // the completions and every PLC value at the end - must match across a change that is meant to preserve behaviour.
 // --hz / --scan-ms are what-ifs: they override the scene's step rate and every task's interval, so a fingerprint taken
-// with them compares only with runs taken with the same pair. --engine picks the PLC scan engine (plc/interpreter.ts
+// with them compares only with runs taken with the same pair. --engine picks the PLC scan engine (plc/walker.ts
 // setScanEngine); the fingerprint must NOT change with it, since every engine runs the same program the same way.
 // Exit 0 = ran, 1 = the run failed, 2 = usage.
 

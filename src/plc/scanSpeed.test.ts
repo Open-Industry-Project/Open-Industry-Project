@@ -10,7 +10,8 @@
 // lost optimisation leaves (each one measured to fall below its floor when the thing it guards was switched off).
 
 import { describe, expect, it } from 'vitest'
-import { compile, setScanEngine, type ScanEngine } from './interpreter'
+import { compile } from './compile'
+import { setScanEngine, type ScanEngine } from './walker'
 import type { CompiledProgram } from './types'
 
 /** Struct traffic across several UDT types, with integer arithmetic, bits and branches: the shape of a large
@@ -99,7 +100,7 @@ const LONG = (() => {
 })()
 
 /** A POU with more variables than one V8 record keeps in fast mode (~1000), the shape of a large controller's
- *  controller-scope tags: it stays fast only while interpreter.ts splits its image into chunks (CHUNK_FIELDS). */
+ *  controller-scope tags: it stays fast only while walker.ts splits its image into chunks (CHUNK_FIELDS). */
 const WIDE = (() => {
   const n = 700 // x 2 = 1400 variables
   const decls = Array.from({ length: n }, (_, k) => `a${k} : DINT; b${k} : BOOL;`).join(' ')

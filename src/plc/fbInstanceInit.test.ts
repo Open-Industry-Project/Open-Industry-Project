@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { diagnostics } from './checker'
-import { compile } from './interpreter'
+import { compile } from './compile'
 
 // `Inst : Block := (Param := value)`: what one instance starts with, in place of what the block declares. IEC allows it.
 const BLOCK = `FUNCTION_BLOCK Scale

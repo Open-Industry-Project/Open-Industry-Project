@@ -8,7 +8,7 @@
 
 import type { Controller } from '../../core/controller'
 import { controllerDiagnostics, controllerRuns, controllerSource, runnableSource, type ControllerDiagnostics } from '../../plc/controller'
-import { compile } from '../../plc/interpreter'
+import { compile } from '../../plc/compile'
 import { LocalPlcLink, valueKinds, type ValueKind } from '../../plc/link/plcLink'
 import { moduleDeclarations, type PlcModule } from '../../plc/moduleProgram'
 import { surfaceOf, type ProgramSurface } from '../../plc/programSurface'

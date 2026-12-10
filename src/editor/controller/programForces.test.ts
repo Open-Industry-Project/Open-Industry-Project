@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { memoryTable } from '../../core/watchTable'
-import { compile } from '../../plc/interpreter'
+import { compile } from '../../plc/compile'
 import { announceDroppedForces, forcePlcValue, keptForces, ProgramState, releasePlcForces, togglePlcBit, writePlcValue, type PlcWriteDeps } from './program'
 
 // The controller's side of forcing (controller/program.ts): what a write to a forced variable does, and which forces

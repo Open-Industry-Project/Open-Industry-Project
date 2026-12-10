@@ -64,7 +64,7 @@ export {
 export type { TagRename } from './controllerEdits'
 // ...and the same table read as an organizer tree: tasks, the programs each runs, the unscheduled
 export { taskTree, type TaskTree, type TaskTreeProgram, type TaskTreeTask } from './taskTree'
-export { compile } from './interpreter'
+export { compile } from './compile'
 // Not re-exported here: giving the controller's tags I/O addresses (Assign I/O, Import I/O list), ./ioAssign. Only
 // those commands use it and they load it when run; a re-export here would put it in the first frame
 export { locatedVariables } from './locatedIndex'

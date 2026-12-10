@@ -130,7 +130,7 @@ export class SimClient {
     // ?plcthread puts the controller on a worker of its own whatever the program's size, ?plcthread=0 keeps it on
     // the sim worker (sim/plcThread.ts). Without either it goes there wherever it can.
     const plcThread = !params?.has('plcthread') ? '' : params.get('plcthread') === '0' ? '-noplcthread' : '-plcthread'
-    // ?plcengine=walker runs the program on the walker, the typed engine's reference (plc/interpreter.ts), to tell a
+    // ?plcengine=walker runs the program on the walker, the typed engine's reference (plc/walker.ts), to tell a
     // fault of a device's WebAssembly engine from one of the program
     const walker = params?.get('plcengine') === 'walker' ? '-walker' : ''
     const name = `jolt${joltThreadsToken(params)}${params?.has('joltraw') ? '-raw' : ''}${params?.has('perfparts') ? '-perfparts' : ''}${plcThread}${walker}`

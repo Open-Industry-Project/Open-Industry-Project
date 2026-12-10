@@ -15,8 +15,8 @@
 // MUL() and `*` disagreeing, MUX with a negative selector.
 
 import { describe, expect, it } from 'vitest'
-import { compile, setScanEngine, typedRefusals } from '../interpreter'
-import { codegenFallbacks } from '../scanCodegen'
+import { compile } from '../compile'
+import { setScanEngine } from '../walker'
 import { compareEngines, randomForces, randomWrites, seeded, type OracleStep } from '../scanEngineOracle'
 import { generateRefProgram } from './stExprRef'
 import { generateProgram } from './stFuzzGen'
@@ -86,14 +86,11 @@ describe('differential fuzzing: random ST programs scan alike on the walker and 
       for (const [m, s] of [...faults].sort((a, b) => b[1].length - a[1].length).slice(0, 10)) console.log(`  fault ${s.length} x ${m} (seeds ${s.slice(0, 5).join(', ')})`)
     }
     expect(failures.join('\n')).toBe('')
-    // compile() builds a program the typed engine refuses on the walker instead, which would compare the walker with
-    // itself: none may be refused
-    expect(typedRefusals).toEqual([])
-    expect(codegenFallbacks).toEqual([])
+    // a program the typed engine refuses does not compile, and nothing of it is compared: none may be refused
+    expect(refused).toEqual([])
     if (one === undefined) {
       // not vacuous: nearly every program compiles, runs on the typed engine and is compared
       expect(errorCount).toBeLessThan(seeds.length * 0.05)
-      expect(refused.length).toBeLessThan(seeds.length * 0.02 + 1)
       expect(ran).toBeGreaterThan(seeds.length * 0.9)
       expect(compared).toBeGreaterThan(ran * 100)
     }

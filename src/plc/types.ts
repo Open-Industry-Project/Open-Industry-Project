@@ -309,7 +309,7 @@ export type Expr =
   // integer the bit lives in, which is what a store needs to wrap the word back to its own width.
   | { node: 'bit'; obj: Expr; bit: number; pos: SourcePos; t?: ScalarType }
   | { node: 'unary'; op: UnOp; expr: Expr; pos: SourcePos; t?: ScalarType }
-  // AND / OR evaluate both operands, which is this engine's rule, since IEC 61131-3 leaves it open (interpreter.ts)
+  // AND / OR evaluate both operands, which is this engine's rule, since IEC 61131-3 leaves it open (walker.ts)
   | { node: 'binary'; op: BinOp; left: Expr; right: Expr; pos: SourcePos; t?: ScalarType }
   // `enum` is set when a user FUNCTION returns an enumeration, the way it is on a place. `names`
   // holds the parameter each argument names in a formal call (`Scale(hi := 10, v := x)`); the

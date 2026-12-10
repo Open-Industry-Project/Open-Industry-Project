@@ -197,10 +197,11 @@ eslint enforces both.
   one). Their tests fail otherwise.
 - **Edit `scripts/optimize-assets.mjs` only when the optimizer itself changes.** Asset versions hash its bytes, so any
   edit, even a comment, re-versions every model and texture for every visitor and needs a part-asset re-bake.
-- **The PLC runs on the typed engine; the walker is its reference and fallback.** Read
+- **The PLC runs on the typed engine; the walker is its reference, and nothing falls back on it.** Read
   [docs/plc-typed-storage.md](docs/plc-typed-storage.md) first. A body is written as a WebAssembly module, so a
-  new AST node is written in [scanWasm.ts](src/plc/scanWasm.ts) (there is no per-node fallback; an unsupported
-  construct refuses the whole program onto the walker). `typedRefusals` and `codegenFallbacks` must stay empty.
+  new AST node is written in [scanWasm.ts](src/plc/scanWasm.ts) and, for the comparison, in
+  [walker.ts](src/plc/walker.ts). A construct the emitter cannot write is a compile error that names it. Only the
+  tests, the oracle and `?plcengine=walker` load the walker (`walkerUse.test.ts`).
   Program text from a room is never evaluated: a name or a literal reaches a body through the constants its imports
   read by index (`wk`), never as code. Measure with `npm run bench-sim -- <project> [--engine walker]`
   (fingerprint must not move), A/B in one process for anything under ~20%, and never lower a
@@ -216,7 +217,7 @@ eslint enforces both.
   question is a function of the ask in [programWorkerAsk.ts](src/editor/program/programWorkerAsk.ts), which the worker
   and the page's fallback both call. All three go to one worker ([programService.ts](src/editor/program/programService.ts)),
   one at a time with the lint first, so the program is read once for all of them; a new kind of question joins that
-  queue. The worker runs the walker, so nothing from the program is evaluated there. Play
+  queue. The worker compiles on the typed engine, as Play does. Play
   still compiles on the page, once per attach.
 - **A running program's value table (`plcWatch`) may be a Proxy over a copy of the controller's memory**
   ([core/watchTable.ts](src/core/watchTable.ts), docs/plc-typed-storage.md "The watch table"). `table[key]` and

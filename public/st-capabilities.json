@@ -2,7 +2,7 @@
   "manifest": "oip-web PLC language capabilities",
   "version": 1,
   "generatedBy": "npm run capabilities -- --write",
-  "generatedFrom": "the engine itself: every verdict below is the engine in src/plc (checker.ts and interpreter.ts) answering, not prose transcribed from a doc",
+  "generatedFrom": "the engine itself: every verdict below is the engine in src/plc (checker.ts and compile.ts) answering, not prose transcribed from a doc",
   "language": {
     "name": "IEC 61131-3 Structured Text and Ladder Diagram",
     "status": "a subset, deliberately",

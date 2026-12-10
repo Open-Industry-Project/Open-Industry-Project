@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { lazyTable, memoryTable, overlayTable, putWatchValue, watchElementKey, watchElementsUnder, watchHas, watchHoldsBits, watchKeysOf, watchReadOnly } from '../core/watchTable'
-import { compile } from './interpreter'
+import { compile } from './compile'
 import { FB_POSITIONAL } from './runtime'
 import { BLOCKS } from './typed/layout'
 import type { CompiledProgram, FbType, TagValue } from './types'

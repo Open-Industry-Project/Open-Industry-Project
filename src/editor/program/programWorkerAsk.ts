@@ -3,7 +3,7 @@
 
 import type { Controller } from '../../core/controller'
 import { controllerDiagnostics, controllerFor, controllerSource, type ControllerDiagnostics } from '../../plc/controller'
-import { compile } from '../../plc/interpreter'
+import { compile } from '../../plc/compile'
 import type { PlcModule } from '../../plc/moduleProgram'
 import { surfaceOf, type ProgramSurface } from '../../plc/programSurface'
 import { programFactsOf, type Build, type FactsArgs, type ProgramFacts } from './programFacts'

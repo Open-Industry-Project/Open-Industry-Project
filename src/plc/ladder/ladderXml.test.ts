@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { CONFORMANCE_CASES } from '../conformanceCases'
 import { toPlcopenXml } from '../exchange/export'
 import { importPlcopenXml, parseXml } from '../exchange/importXml'
-import { compile } from '../interpreter'
+import { compile } from '../compile'
 import { readLdBody } from './ladderXml'
 import type { TagValue } from '../types'
 

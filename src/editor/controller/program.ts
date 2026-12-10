@@ -516,7 +516,7 @@ export function togglePlcBit(deps: PlcWriteDeps, key: string): boolean {
   if (!(key in ec.sim.forces) && writeRefusal(watch, key) !== null) return false
   const cur = watch?.[key]
   // `Status.3`: one bit of a word. The watch holds the word, so the bit is read out of it here and
-  // the write goes by the bit's own name, which the program's setInput understands (interpreter.ts)
+  // the write goes by the bit's own name, which the program's setInput understands (walker.ts)
   const bit = /^(.+)\.([0-9]+)$/.exec(key)
   const word = bit ? watch?.[bit[1]!] : undefined
   const on = cur === undefined && bit ? watchBit(word, Number(bit[2])) : undefined

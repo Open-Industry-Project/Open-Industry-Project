@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { memoryTable } from '../../core/watchTable'
-import { compile } from '../../plc/interpreter'
+import { compile } from '../../plc/compile'
 import type { DeviceTags } from '../../plc/bindings'
 import { devicesWiredTo, forcedDeviceIds, forceKeyOf } from './plcForces'
 

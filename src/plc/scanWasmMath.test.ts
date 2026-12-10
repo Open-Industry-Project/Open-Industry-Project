@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { compile, setScanEngine, typedRefusals } from './interpreter'
+import { compile } from './compile'
+import { setScanEngine } from './walker'
 import type { CompiledProgram } from './types'
 
 // scanWasmMath.ts writes these functions as instructions. The walker calls evalBuiltin for each, so the two must answer
@@ -14,7 +15,6 @@ const LONGS = ['LINT', 'ULINT', 'LWORD'] as const
 const same = (a: unknown, b: unknown): boolean => Object.is(a, b)
 
 function engines(src: string): [CompiledProgram, CompiledProgram] {
-  const refused = typedRefusals.length
   const made = (['walker', 'typed'] as const).map((engine) => {
     const was = setScanEngine(engine)
     try {
@@ -23,7 +23,6 @@ function engines(src: string): [CompiledProgram, CompiledProgram] {
       setScanEngine(was)
     }
   })
-  expect(typedRefusals.length).toBe(refused)
   return made as [CompiledProgram, CompiledProgram]
 }
 

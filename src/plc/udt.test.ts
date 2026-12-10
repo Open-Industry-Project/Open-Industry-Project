@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compile } from './interpreter'
+import { compile } from './compile'
 import { addUdt, deleteUdt, listUdts, setUdt, udtError } from './udt'
 
 describe('user-defined data types', () => {

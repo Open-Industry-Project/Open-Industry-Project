@@ -6,8 +6,8 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { diagnostics } from './checker'
-import { compile, setScanEngine, type ScanEngine, typedRefusals } from './interpreter'
-import { codegenFallbacks } from './scanCodegen'
+import { compile } from './compile'
+import { setScanEngine, type ScanEngine } from './walker'
 import { compareEngines } from './scanEngineOracle'
 import type { CompiledProgram, TagValue } from './types'
 
@@ -18,13 +18,10 @@ afterEach(() => {
 /** The program built on `on`, the engine every program normally runs on being the typed one. */
 function build(src: string, on: ScanEngine): CompiledProgram {
   const was = setScanEngine(on)
-  const refused = typedRefusals.length + codegenFallbacks.length
   try {
     return compile(src)
   } finally {
     setScanEngine(was)
-    // a program the typed engine refuses runs on the walker, which would make "both engines agree" vacuous
-    expect([...typedRefusals, ...codegenFallbacks].slice(refused), 'the typed engine refused it').toEqual([])
   }
 }
 
@@ -123,6 +120,33 @@ big := m.Split(v := 3, twice => t, neg => n, acc := acc, tab := arr);
 m.Split(v := 1, acc := acc, tab := arr);`,
       1,
       { t: 6, n: -3, acc: 14, 'arr[2]': 2, big: true },
+    )
+  })
+
+  it('reads and writes a STRING VAR_IN_OUT through: a variable, a struct field, an array element, by name and by position', () => {
+    run(
+      `TYPE Rec : STRUCT n : INT; s : STRING[10]; END_STRUCT; END_TYPE
+FUNCTION_BLOCK Box
+  VAR calls : INT; END_VAR
+  METHOD Tag : INT
+    VAR_INPUT mark : STRING[2]; END_VAR
+    VAR_IN_OUT s : STRING[10]; END_VAR
+    s := CONCAT(s, mark);
+    calls := calls + 1;
+    Tag := LEN(s);
+  END_METHOD
+END_FUNCTION_BLOCK
+VAR b : Box; t : STRING[10] := 'a'; r : Rec; a : ARRAY [1..3] OF STRING[10]; i : INT := 2; n : INT; full : STRING[10] := '123456789'; END_VAR
+n := b.Tag(mark := 'x', s := t);
+b.Tag('y', t);
+b.Tag(mark := 'r', s := r.s);
+b.Tag(mark := 'e', s := a[i]);
+i := 3;
+b.Tag(mark := 'zz', s := a[i]);
+b.Tag(mark := 'zz', s := full);`,
+      2,
+      // the second scan appends again; a text past the parameter's ten characters is cut, as any store cuts it
+      { t: 'axyxy', 'r.s': 'rr', 'a[2]': 'e', 'a[3]': 'zzezz', full: '123456789z', n: 4 },
     )
   })
 

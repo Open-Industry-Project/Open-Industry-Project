@@ -9,8 +9,8 @@ import { diagnostics } from './checker'
 import { exportProgram } from './exchange/export'
 import { canonicalSyntax } from './exchange/exportText'
 import { importPlcopenXml } from './exchange/importXml'
-import { compile, setScanEngine, type ScanEngine, typedRefusals } from './interpreter'
-import { codegenFallbacks } from './scanCodegen'
+import { compile } from './compile'
+import { setScanEngine, type ScanEngine } from './walker'
 import { compareEngines } from './scanEngineOracle'
 import type { CompiledProgram, TagValue } from './types'
 
@@ -20,12 +20,10 @@ afterEach(() => {
 
 function build(src: string, on: ScanEngine): CompiledProgram {
   const was = setScanEngine(on)
-  const refused = typedRefusals.length + codegenFallbacks.length
   try {
     return compile(src)
   } finally {
     setScanEngine(was)
-    expect([...typedRefusals, ...codegenFallbacks].slice(refused), 'the typed engine refused it').toEqual([])
   }
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { setScanEngine } from '../plc/interpreter'
+import { setScanEngine } from '../plc/walker'
 import { PlcGroup, samePrograms, type PlcRun } from './plcGroup'
 import type { PlcWorldPort } from './plcHost'
 

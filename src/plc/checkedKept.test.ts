@@ -1,7 +1,7 @@
 // One reading of a program for its problems and its compile (checker.ts keepCheckedPrograms).
 import { afterEach, describe, expect, it } from 'vitest'
 import { diagnostics, keepCheckedPrograms, parseAndCheck } from './checker'
-import { compile } from './interpreter'
+import { compile } from './compile'
 
 const IEC = `
 PROGRAM Main

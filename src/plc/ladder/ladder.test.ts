@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { diagnostics } from '../checker'
 import { exportProgram } from '../exchange/export'
-import { compile } from '../interpreter'
+import { compile } from '../compile'
 import { ladderExportCaveats, expandLadder } from './ladder'
 import { lex } from '../lexer'
 import { parse } from '../parser'

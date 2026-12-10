@@ -1,16 +1,17 @@
-// The differential oracle for the two scan engines (interpreter.ts): the AST walker, which is the reference, and the
+// The differential oracle for the two scan engines (walker.ts): the AST walker, which is the reference, and the
 // typed engine every program runs on (typed/, scanCodegen.ts; docs/plc-typed-storage.md). The same program is built
 // on each, driven through the same inputs, and everything each holds - array elements, struct members and the inside
 // of every function block instance (`deepMemory`) - is compared after every scan, every value also held to its
-// declared type's form (`inForm`). A fault must be the same fault. A program the typed engine refuses is reported
-// (`refused`), with nothing compared: a caller must not read that as agreement. Optional writes between scans go
+// declared type's form (`inForm`). A fault must be the same fault. A program the typed engine refuses is a difference,
+// and is named (`refused`): nothing of it was compared. Optional writes between scans go
 // through the tag surface the scene, an HMI and the tag editor use (setInput, which reaches struct fields, array
 // elements and bits), which is what catches generated code that kept hold of something a write replaced.
 //
 // Test support, not app code: nothing outside the specs imports it.
 
 import { isStringType } from './types'
-import { compile, setScanEngine, type ScanEngine } from './interpreter'
+import { compile } from './compile'
+import { setScanEngine, type ScanEngine } from './walker'
 import { TaskScheduler } from './scanEngine'
 import { TypedUnsupported } from './typed/layout'
 import { is64, isInt, tagOfBig, wrap, wrap64 } from './runtime'
@@ -43,7 +44,7 @@ export interface OracleResult {
   held?: number
   /** the fault both engines stopped on, if the run ended in one */
   fault: string | null
-  /** set when the typed engine refused the program (TypedUnsupported): nothing was compared */
+  /** set when the typed engine refused the program (TypedUnsupported): nothing was compared, and `diffs` says so */
   refused?: string
 }
 
@@ -63,7 +64,7 @@ export function compareEngines(src: string, steps: readonly OracleStep[], opts: 
   const max = opts.maxDiffs ?? 8
   const walker = build('walker', src)
   const generated = build('typed', src)
-  if (generated instanceof TypedUnsupported) return { diffs: [], scans: 0, compared: 0, fault: null, refused: generated.message }
+  if (generated instanceof TypedUnsupported) return { diffs: [`compile: ${generated.message}`], scans: 0, compared: 0, fault: null, refused: generated.message }
   if (walker instanceof Error || generated instanceof Error) {
     const a = walker instanceof Error ? walker.message : 'compiled'
     const b = generated instanceof Error ? generated.message : 'compiled'

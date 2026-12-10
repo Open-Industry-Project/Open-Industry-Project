@@ -33,7 +33,7 @@ function spansOverlap(a: MemorySpan, b: MemorySpan): boolean {
  * controller's memory (`Count AT %MW0 : INT`).
  *
  * An I/O address is how the variable meets the world: the scene, and any external controller, reach it
- * by address rather than by name (interpreter.ts), so an %I variable is an input and a %Q one an
+ * by address rather than by name (walker.ts), so an %I variable is an input and a %Q one an
  * output wherever it is declared. A memory address (%M) is storage the program keeps: no part binds it
  * (pou.ts `locatedBindings` leaves it out), and it reads and writes like any variable. Real programs
  * carry them (OpenPLC keeps a SCADA's values at %MW / %MD), so refusing them refused those programs.

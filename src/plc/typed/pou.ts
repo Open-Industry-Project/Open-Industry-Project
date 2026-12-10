@@ -61,9 +61,7 @@ export interface TypedProgram {
 
 /** A body for the bodies in use: the plain ones, or the ones that hold forced values. */
 function bodyFor(tp: TypedProgram, body: Stmt[], scope: GenScope): GenBody {
-  const made = generateBody(body, scope, tp.internals, tp.holding ? { ...tp.extra!, holding: true } : tp.extra!)
-  if (!made) throw new TypedUnsupported('a program on a host that will not run a WebAssembly module')
-  return made
+  return generateBody(body, scope, tp.internals, tp.holding ? { ...tp.extra!, holding: true } : tp.extra!)
 }
 
 /** Run the bodies that hold forced values, or the plain ones. They share the memory, so no state moves. */
@@ -465,7 +463,7 @@ export class TypedFn {
 }
 
 /** Whether a declaration's starting value is made only of literals and enumeration members: the same on every reset
- *  (interpreter.ts isLiteralInit, and its arrays and structures). */
+ *  (walker.ts isLiteralInit, and its arrays and structures). */
 function literalInits(d: Decl): boolean {
   const lit = (e: Initializer): boolean => {
     switch (e.node) {
@@ -546,7 +544,7 @@ function initInstances(tp: TypedProgram, layout: TypeLayout, addr: number): void
 }
 
 /**
- * A definition's declarations at `base` to their starting values, in the walker's order (interpreter.ts buildPou):
+ * A definition's declarations at `base` to their starting values, in the walker's order (walker.ts buildPou):
  * first each declaration holding a function block - its instances built (each running its own definition's), then an
  * initializer written over them - then the plain data, in declaration order. The region is already zeroed.
  */

@@ -8,7 +8,7 @@ import { exportProgram, toPlcopenXml } from './exchange/export'
 import { renderIecText } from './exchange/exportText'
 import { importIecText } from './exchange/importText'
 import { importPlcopenXml } from './exchange/importXml'
-import { compile } from './interpreter'
+import { compile } from './compile'
 import { LocalPlcLink } from './link/plcLink'
 
 const CONVEYOR = `VAR

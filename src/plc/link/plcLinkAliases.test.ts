@@ -1,7 +1,8 @@
 // A link's bare-name aliases, built on demand (plcLink.ts Aliases): every answer must be the one the whole table
 // gives (soleInstanceAliases), and a read that binding makes must not build that table.
 import { afterEach, describe, expect, it } from 'vitest'
-import { compile, setScanEngine } from '../interpreter'
+import { compile } from '../compile'
+import { setScanEngine } from '../walker'
 import { surfaceOf } from '../programSurface'
 import type { CompiledProgram } from '../types'
 import { Aliases, aliasesOfProgram, boundNames, declaredAliases, LocalPlcLink, soleInstanceAliases, valueKinds } from './plcLink'

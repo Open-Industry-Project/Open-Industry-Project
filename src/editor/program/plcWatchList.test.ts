@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { addToWatchList, addWatchNames, MAX_MEMBERS, onWatchListChange, parseWatchNames, readWatchList, resolveWatch, watchListKey, watchNameAt, watchNameOfSelection } from './plcWatchList'
 import { memoryTable } from '../../core/watchTable'
-import { compile } from '../../plc/interpreter'
+import { compile } from '../../plc/compile'
 
 const IMAGE = {
   Run: true,

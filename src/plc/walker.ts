@@ -1,10 +1,13 @@
-// The AST walker, and `compile`, which builds a checked program on the engine every program runs on.
+// The AST walker: the reference the engine every program runs on is held to.
 //
-// That engine is the typed one (typed/, scanCodegen.ts; docs/plc-typed-storage.md): the program's variables in one
-// typed arena, its bodies each written once as a WebAssembly module. The walker here is its reference and its fallback, permanently: plc/scanEngines.test.ts holds the two together, every variable after every scan, and a program the typed
-// engine refuses (or a host that will not run a WebAssembly module) runs here, ~9x slower. The walker evaluates no code,
-// so it runs under a strict CSP, and it keeps the variables as JS values, so that the comparison is
-// between two independent implementations of storage, not one layout read twice.
+// That engine is the typed one (compile.ts, typed/, scanCodegen.ts; docs/plc-typed-storage.md): the program's
+// variables in one typed arena, its bodies each written as a WebAssembly module. The walker runs the same checked
+// program a different way: it keeps the variables as JS values and evaluates the tree. scanEngines.test.ts runs a
+// program on both and compares every variable after every scan, so the comparison is between two independent
+// implementations of storage, not one layout read twice.
+//
+// Nothing a person runs loads this module. It is imported by the tests, the oracle and the benchmarks, and by the
+// sim worker when the page asks for it with ?plcengine=walker (walkerUse.test.ts holds that list).
 //
 // It runs what the checker (checker.ts) hands back, relying on each expression's resolved IEC type for width-correct
 // integer wrapping, and re-checks nothing. A program is a set of POUs: user-defined FUNCTION_BLOCKs (stateful
@@ -13,15 +16,12 @@
 // element, 1+ dimensions).
 
 import { comparisonArgs, comparisonMode, evalBuiltin, isBuiltinFunc } from './builtins'
-import { parseAndCheck } from './checker'
+import { buildProgramsWith } from './compile'
 import { FAULT, StFault } from './faults'
-import { containsFb, controllerTags, type EnumDefMap, type Env, fbDecls, type FbDefMap, funcDecls, type FuncDefMap, identKey, implementationOf, isFb, isScalarType, literal64, methodDecls, type StructDefMap } from './program'
-import { checkRange, coerceScalar, coercerFor, configuredProgram, fits, FITS_REPORTS, implicitProgram, isValue, placeInfo, placeMaxLen, type Pou, type PouBuilder, tagOf, WATCH_ARRAY_MAX } from './pou'
-import type { GenInternals } from './scanCodegen'
+import { type CheckedProgram, containsFb, controllerTags, type EnumDefMap, type Env, fbDecls, type FbDefMap, funcDecls, type FuncDefMap, identKey, implementationOf, isFb, isScalarType, literal64, methodDecls, type StructDefMap } from './program'
+import { checkRange, coerceScalar, coercerFor, configuredProgram, fits, implicitProgram, isValue, placeInfo, placeMaxLen, type Pou, type PouBuilder, tagOf, WATCH_ARRAY_MAX } from './pou'
 import { type HeldPlace, heldValue, BITS, WalkerHolding } from './held'
 import { BLOCKS } from './typed/layout'
-import { compileTyped } from './typed/compile'
-import { TypedUnsupported } from './typed/layout'
 import { big, bool, CALL_DEPTH_MESSAGE, calendarRangeError, copyData, type Fb, type FbArgs, fbMemberType, idiv, imod, is64, isCalendar, isInt, isInt32, isReal, makeFb, MAX_CALL_DEPTH, MAX_LOOP_ITERATIONS, num, str, unboundMessage, wrap, wrap64 } from './runtime'
 import type { ArrayDim, ArrayType, CompiledProgram, DataType, Decl, Expr, FbArg, FbDef, FbType, FuncDef, Initializer, MethodDef, ScalarType, SourcePos, Stmt, StructInit, StructRef, TagPort, TagValue, UserFbRef, Value, VarInfo } from './types'
 import { isArray, isEnum, isInterface, isRef, isStruct, isUserFb, StError, isStringType } from './types'
@@ -355,11 +355,9 @@ function makeArray(dims: ArrayDim[], k: number, elem: DataType, structDefs: Stru
   return Array.from({ length: n }, () => makeArray(dims, k + 1, elem, structDefs, enumDefs, mkFb))
 }
 
-// ---- the engines ----
+// ---- building a program ----
 //
-// `compile` builds a program on the typed engine; `setScanEngine('walker')` builds the next ones on the walker instead
-// (the differential test, benchmarks). The walker's own speed rests on two things that are worth keeping although
-// nothing generated reads its records any more: every record of a definition on one V8 shape (shapedRecord), and an
+// The walker's own speed rests on two things: every record of a definition on one V8 shape (shapedRecord), and an
 // image of more than CHUNK_FIELDS variables split into chunks.
 
 /** Each call site's user FUNCTION, resolved on its first call (null: no such function) - per compiled program, since
@@ -385,25 +383,16 @@ function isLiteralInit(e: Expr): boolean {
   }
 }
 
-/** Which engine `compile` builds programs on from now on. Programs already built keep theirs. */
+/** Which engine `compile` (compile.ts) builds programs on from now on. Programs already built keep theirs. */
 export type ScanEngine = 'typed' | 'walker'
 let scanEngine: ScanEngine = 'typed'
 /** Choose the engine programs compile to from now on (the differential test and benchmarks); returns the previous one. */
 export function setScanEngine(engine: ScanEngine): ScanEngine {
   const was = scanEngine
   scanEngine = engine
+  buildProgramsWith(engine === 'walker' ? compileWalker : null)
   return was
 }
-
-/** What a WebAssembly body is handed of this module: the walker's own store rules, so the engines agree. */
-let genInternals: GenInternals | null = null
-function internals(): GenInternals {
-  return (genInternals ??= { fits, fitsReports: FITS_REPORTS, checkRange, coercerFor, placeMaxLen })
-}
-
-/** Why each program the typed engine refused runs on the walker instead (TypedUnsupported): said once per realm, kept
- *  for a test or a host to read. Empty for every program this repo compiles (the engine tests assert it). */
-export const typedRefusals: string[] = []
 
 /**
  * Build a runnable POU from its declarations + body, instantiating nested FBs.
@@ -1401,20 +1390,8 @@ function buildPou(declared: Decl[], body: Stmt[], fbDefs: FbDefMap, funcs: FuncD
   }
 }
 
-export function compile(source: string): CompiledProgram {
-  const { ast, fbDefs, funcDefs, structDefs, enumDefs } = parseAndCheck(source)
-  // the typed engine (docs/plc-typed-storage.md): the program in one arena - or refused whole (TypedUnsupported), and
-  // then built on the walker below
-  if (scanEngine === 'typed') {
-    try {
-      return compileTyped(ast, fbDefs, funcDefs, structDefs, enumDefs, internals())
-    } catch (e) {
-      if (!(e instanceof TypedUnsupported)) throw e
-      if (typedRefusals.length === 0) console.warn(`PLC: ${e.message}, so the program runs on the much slower reference engine`)
-      if (typedRefusals.length < 16) typedRefusals.push(e.message)
-    }
-  }
-
+/** A checked program on the walker. */
+export function compileWalker({ ast, fbDefs, funcDefs, structDefs, enumDefs }: CheckedProgram): CompiledProgram {
   // One VAR_GLOBAL image for the whole program, built before any POU so every POU - the
   // main body, function blocks, functions - reads and writes the same storage. Built as a
   // body-less POU so globals get the same initialiser handling as any other declaration, and

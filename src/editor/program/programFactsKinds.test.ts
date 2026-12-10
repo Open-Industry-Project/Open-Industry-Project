@@ -1,7 +1,7 @@
 // The kind of a wired tag, read from its declaration where that is safe (programFacts.ts PLAIN_KIND): the answer
 // must be the one the value table gives.
 import { describe, expect, it } from 'vitest'
-import { compile } from '../../plc/interpreter'
+import { compile } from '../../plc/compile'
 import { LocalPlcLink } from '../../plc/link/plcLink'
 import { programFactsOf } from './programFacts'
 

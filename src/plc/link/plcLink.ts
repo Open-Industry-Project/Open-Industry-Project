@@ -7,7 +7,7 @@
 // backend directly.
 
 import { memoryTable, watchLists } from '../../core/watchTable'
-import { compile } from '../interpreter'
+import { compile } from '../compile'
 import type { CompiledProgram, NumberCells, TagCell, TagPort, TagValue, TaskInfo, VarInfo, WatchPlan } from '../types'
 
 export interface PlcLink {

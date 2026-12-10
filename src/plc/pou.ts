@@ -1,7 +1,7 @@
 // What every scan engine's POU is to the rest of the engine, and what is built on top of it whichever engine it is: the
 // Pou interface (a runnable program, function block or function instance, answering by name), the store rules a value
 // obeys on its way into any place, and the two program shapes (`implicitProgram`, `configuredProgram`) that turn POUs
-// into the CompiledProgram a host drives. The walker's POU keeps its variables in JS records (interpreter.ts); the
+// into the CompiledProgram a host drives. The walker's POU keeps its variables in JS records (walker.ts); the
 // typed engine's in one typed arena (typed/). Neither shape is visible from here: the builders ask a Pou, never its
 // storage, which is what lets both engines share them (docs/plc-typed-storage.md).
 

@@ -179,7 +179,7 @@ function checkStmt(s: Stmt, scope: Scope, inLoop = false, sink: Diagnostic[] | n
       if (!isScalarType(vt) || vt === 'BOOL' || isReal(vt)) throw new StError('FOR loop variable must be an integer', s.pos)
       s.vt = vt // the loop variable's width, for whoever reads the statement without its scope
       const bounds = [infer(s.from, scope), infer(s.to, scope), ...(s.by ? [infer(s.by, scope)] : [])]
-      // A 64-bit counter counts in its own type (interpreter.ts). A narrower one counts in numbers, which a 64-bit
+      // A 64-bit counter counts in its own type (walker.ts). A narrower one counts in numbers, which a 64-bit
       // bound would not be held exactly by, so the two are not mixed.
       const wide = is64(vt) ? undefined : bounds.find((t) => is64(t))
       if (wide !== undefined) throw new StError(`FOR counter '${d.name}' is ${vt} and one of its bounds is ${wide}: declare the counter ${wide}, or convert the bound (${wide}_TO_${vt}(...))`, s.pos, s.varName.length)

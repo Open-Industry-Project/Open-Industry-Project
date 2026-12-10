@@ -1,7 +1,8 @@
 // R_EDGE and F_EDGE inputs of a function block (edgeInputs.ts), on both engines.
 
 import { describe, expect, it } from 'vitest'
-import { compile, setScanEngine, type ScanEngine } from './interpreter'
+import { compile } from './compile'
+import { setScanEngine, type ScanEngine } from './walker'
 import { compareEngines } from './scanEngineOracle'
 import { editTag, listTags } from './tags'
 import { exportProgram } from './exchange/export'

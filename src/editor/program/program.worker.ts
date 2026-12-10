@@ -4,15 +4,14 @@
 // controller table it runs under reads the whole text too, so that is done here as well: the page hands over the
 // program as the store holds it.
 //
-// On the walker engine: this worker runs no SES lockdown, and the walker builds a program without generating code,
-// so no text from the program is ever evaluated here. Both engines declare the same surface (they share the program
-// builders, plc/pou.ts).
+// It compiles as Play does, on the engine Play runs, so a program the engine refuses is a problem here before it is
+// one at Play. This worker runs no SES lockdown, and needs none: a body is a WebAssembly module written from the
+// checked program, and a name or a literal reaches it as a constant, so no text from the program is evaluated.
 import { diagnostics, keepCheckedPrograms } from '../../plc/checker'
-import { compile, setScanEngine } from '../../plc/interpreter'
+import { compile } from '../../plc/compile'
 import type { Build } from './programFacts'
 import { checkOfAsk, factsOfAsk, surfaceOfAsk, type ProgramMessage, type ProgramReply, type ProgramRequest } from './programWorkerAsk'
 
-setScanEngine('walker')
 // Problems and the compile read a text once between them (plc/checker.ts keepCheckedPrograms).
 keepCheckedPrograms(true)
 

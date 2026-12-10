@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compile } from './interpreter'
+import { compile } from './compile'
 import { controllerDiagnostics, controllerFor } from './controller'
 import { declareTagIn, tagNameError, tagScopes, tagTypeOptions } from './tags'
 

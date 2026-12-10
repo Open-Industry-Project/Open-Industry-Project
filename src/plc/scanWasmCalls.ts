@@ -273,7 +273,17 @@ export function methodCall(em: Emitter, e: Extract<Expr, { node: 'mcall' }>): Ki
           w.u8(0x20).uleb(v).u8(0x36).uleb(2).uleb(p.off)
         })
       } else {
-        if (isStringType(a.value.t)) return no('a STRING VAR_IN_OUT of a method')
+        const src = em.strSource(a.value)
+        if (src && p.layout.kind === 'scalar' && isStringType(p.layout.scalar)) {
+          // a STRING: where it is, found now with the other arguments; its text goes into the frame once there is one
+          const v = em.local(I32)
+          const cap = p.layout.cap!
+          em.address(src)
+          w.u8(0x21).uleb(v)
+          stores.push(() => em.strCopy(p, { dyn: () => void em.w.u8(0x20).uleb(v), off: 0, layout: src.layout }, cap))
+          continue
+        }
+        if (isStringType(a.value.t)) return no('a STRING VAR_IN_OUT that is not a place')
         const k = em.expr(a.value)
         if (p.layout.kind !== 'scalar' || isStringType(p.layout.scalar) || kindOf(p.layout.scalar) !== k) return no('a VAR_IN_OUT of another kind than its argument')
         const v = em.local(em.typeOfKind(k))
@@ -308,7 +318,19 @@ export function methodCall(em: Emitter, e: Extract<Expr, { node: 'mcall' }>): Ki
   w.u8(0x10).uleb(em.import('mRun', [I32, I32, I32, I32, F64, I32], [], (h) => (ti: number, c: number, d: number, inst: number, now: number, m: number) => runner(h, ti, c, d).run(inst >>> 0, now, m >>> 0)))
   for (const a of e.args) {
     if (!a.inout || frame.byKey.get(identKey(a.name))!.ref) continue
-    const k = em.loadAt(at(a.name))
+    const slot = at(a.name)
+    if (slot.layout.kind === 'scalar' && isStringType(slot.layout.scalar)) {
+      if (!isStringType(a.value.t)) return no('a STRING VAR_IN_OUT copied back to a number')
+      if (!readsOnly(a.value) || !em.strSource(a.value)) {
+        em.textFrom(slot)
+        em.textPutTo(a.value, undefined, undefined)
+        continue
+      }
+      const dst = em.addr(a.value)
+      em.strCopy(dst, slot, (dst.layout as Extract<TypeLayout, { kind: 'scalar' }>).cap!)
+      continue
+    }
+    const k = em.loadAt(slot)
     const r = em.local(em.typeOfKind(k))
     w.u8(0x21).uleb(r)
     em.place(a.value, r, k)

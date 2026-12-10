@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { compile, setScanEngine } from './interpreter'
+import { compile } from './compile'
+import { setScanEngine } from './walker'
 import { compareEngines } from './scanEngineOracle'
 import { exportProgram } from './exchange/export'
 import { MOTION_ERROR } from './motionPrelude'

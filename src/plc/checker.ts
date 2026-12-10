@@ -4,7 +4,7 @@
 // annotated AST it hands back; none of them re-derives a type.
 //
 // It is the strict IEC rule set, and it is separate from the runtime for that reason:
-// what a checked program means lives in program.ts and interpreter.ts, what IEC permits lives
+// what a checked program means lives in program.ts and walker.ts, what IEC permits lives
 // here.
 
 import { checkConfiguration, checkLocated } from './checkConfiguration'

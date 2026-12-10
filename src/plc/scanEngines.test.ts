@@ -2,15 +2,13 @@
 // program runs on (typed/, scanCodegen.ts; docs/plc-typed-storage.md), against the AST walker - everything each holds,
 // inside function block instances too (deepMemory), and every value in its declared type's form.
 //
-// This comparison has no expiry date. The walker has two permanent jobs: it is the reference this file holds the
-// typed engine to, and the fallback for a program that engine refuses or a host will not let it build
-// (interpreter.ts). A program the typed engine refuses runs on the walker, which would make a comparison vacuous for
-// it, so a refusal is a failure here, and the last tests check that none happened.
+// The walker (walker.ts) is the reference this file holds the typed engine to, and nothing else: no program falls
+// back on it. A program the typed engine refuses does not compile, which the oracle reports as a difference.
 
 import { describe, expect, it } from 'vitest'
 import { CONFORMANCE_CASES } from './conformanceCases'
-import { compile, setScanEngine, typedRefusals } from './interpreter'
-import { codegenFallbacks } from './scanCodegen'
+import { compile } from './compile'
+import { setScanEngine } from './walker'
 import { wasmStats } from './scanWasmBase'
 import { compareEngines, randomWrites, seeded, type OracleStep } from './scanEngineOracle'
 import type { TagValue } from './types'
@@ -356,16 +354,12 @@ END_PROGRAM`
 })
 
 describe('the typed engine', () => {
-  it('generated every body it was given and refused no program: none fell back to the walker (which would make the comparisons above vacuous)', () => {
-    expect(codegenFallbacks).toEqual([])
-    expect(typedRefusals).toEqual([])
-  })
   it('wrote the bodies it ran as WebAssembly', () => {
     expect(wasmStats.bodies).toBeGreaterThan(100)
   })
 })
 
-describe('a POU past one chunk (interpreter.ts CHUNK_FIELDS): its variables split across records, read and written by name', () => {
+describe('a POU past one chunk (walker.ts CHUNK_FIELDS): its variables split across records, read and written by name', () => {
   // Real controllers can hold thousands of controller-scope tags, and V8 keeps a record past ~1000 fields as a hash
   // table, so a big image is split into chunks. Every name-based path (walker, watch, memory, setInput, generated code)
   // has to find a variable in its own chunk; values here cross chunk boundaries both ways, and random writes between

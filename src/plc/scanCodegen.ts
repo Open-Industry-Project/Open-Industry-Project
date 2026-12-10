@@ -4,9 +4,9 @@
 // offset decided when the program was laid out (typed/layout.ts), a global at an absolute address. Everything outside
 // the scan (watch, memory, setInput, ports, starting values) is the typed POU's (typed/pou.ts).
 //
-// A body does what the walker (interpreter.ts buildPou's evalExpr / execStmt) does, node for node. The walker is the
-// reference (plc/scanEngines.test.ts holds the two together, every variable after every scan) and the fallback. There
-// is no per-node fallback: a construct the emitter cannot write refuses the whole program (TypedUnsupported).
+// A body does what the walker (walker.ts buildPou's evalExpr / execStmt) does, node for node. The walker is the
+// reference (plc/scanEngines.test.ts holds the two together, every variable after every scan). Nothing falls back on
+// it: a construct the emitter cannot write refuses the whole program (TypedUnsupported), which is a compile error.
 //
 // This file holds the types the emitter and the typed POUs share, and the helpers a body imports for what it does not
 // do itself: a fault, a division, a store's coercion of a value that is not in its place's form.
@@ -74,7 +74,7 @@ export interface TypedScope {
   temp(call: Expr): number | undefined
 }
 
-/** The interpreter's own pieces a body needs: the store rules the walker uses, so the engines agree. */
+/** The store rules a body needs (pou.ts): the ones the walker uses, so the engines agree. */
 export interface GenInternals {
   fits(t: ScalarType, exact: number, kept: number, pos: SourcePos | undefined): number
   /** whether `fits` is to be told of an integer that did not fit (pou.ts FITS_REPORTS) */
@@ -106,7 +106,7 @@ export const HELPERS: Record<string, unknown> = {
     if (why !== null) throw new StError(why, pos)
     return v
   },
-  // a store's coercion into an integer place (interpreter.ts coercerFor)
+  // a store's coercion into an integer place (pou.ts coercerFor)
   coI(t: ScalarType, v: TagValue, _pos: SourcePos | undefined): number {
     const n = typeof v === 'number' ? v : num(v)
     return wrap(t, Number.isInteger(n) ? n : roundEven(n))
@@ -123,22 +123,14 @@ export const HELPERS: Record<string, unknown> = {
   },
 }
 
-/** Bodies that could not be made, with why: a host that will not run a WebAssembly module lands here, and so would an
- *  emitter bug. The program then runs on the walker, which is why the engine tests assert this stays empty. */
-export const codegenFallbacks: string[] = []
-
-/** One body, or null where it could not be built (the program is then refused, and runs on the walker). */
-export function generateBody(body: Stmt[], scope: GenScope, internals: GenInternals, extra: Record<string, unknown> = {}): GenBody | null {
+/** One body. A construct the emitter cannot write throws TypedUnsupported, which names it. Anything else thrown here
+ *  is an emitter bug, or a host that would not make the module, and the program does not compile. */
+export function generateBody(body: Stmt[], scope: GenScope, internals: GenInternals, extra: Record<string, unknown> = {}): GenBody {
   try {
     return generateWasmBody(body, scope, internals, extra)
   } catch (e) {
-    // a construct the emitter cannot write is the PROGRAM's refusal, not a failure to build
     if (e instanceof TypedUnsupported) throw e
-    const why = e instanceof Error ? e.message : String(e)
-    // said once per realm: the program still runs, ~9x slower, and nothing else would show it
-    if (codegenFallbacks.length === 0) console.warn(`PLC: a program body could not be built, so the program runs on the much slower reference engine: ${why}`)
-    if (codegenFallbacks.length < 16) codegenFallbacks.push(why)
-    return null
+    throw new Error(`a program body could not be built: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
   }
 }
 

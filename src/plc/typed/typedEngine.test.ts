@@ -1,8 +1,7 @@
 // The typed engine, held to the walker (docs/plc-typed-storage.md "Verification"): every program it accepts
 // runs on both, every variable compared after every scan (array elements and struct members included) with random
-// writes between scans, every value's form checked (scanEngineOracle.ts `inForm`). A program it cannot run yet is
-// refused whole, never run in part, and the count of corpus cases it accepts only rises: the floor below is raised in
-// the change that grows it, like the build budgets.
+// writes between scans, every value's form checked (scanEngineOracle.ts `inForm`). A program it cannot run does not
+// compile, so it accepts every case of the corpus that checks.
 
 import { describe, expect, it } from 'vitest'
 import { CONFORMANCE_CASES } from '../conformanceCases'
@@ -15,27 +14,15 @@ import { Layouts, places, type TypeLayout, TypedUnsupported } from './layout'
 const hash = (s: string): number => [...s].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) | 0, 7)
 const runnable = CONFORMANCE_CASES.filter((c) => !c.rejects)
 
-/** The fewest corpus cases the typed engine may accept. */
-const ACCEPTED_FLOOR = 171
-
 describe('the typed engine scans exactly as the walker does', () => {
-  it('the conformance corpus, as written: every case it accepts agrees, and the rest are refused by name', () => {
+  it('the conformance corpus, as written: it accepts every case, and every case agrees', () => {
     const failures: string[] = []
-    const refusals = new Map<string, number>()
-    let accepted = 0
     for (const c of runnable) {
       const r = compareEngines(c.src, c.steps.map((s) => ({ in: s.in, dt: s.dt ?? 0.1 })), {})
-      if (r.refused) {
-        refusals.set(r.refused, (refusals.get(r.refused) ?? 0) + 1)
-        continue
-      }
-      accepted++
       if (r.diffs.length) failures.push(`${c.name}: ${r.diffs.join('; ')}`)
     }
     expect(failures).toEqual([])
-    expect(accepted).toBeGreaterThanOrEqual(ACCEPTED_FLOOR)
-    // every refusal names what it could not run
-    for (const why of refusals.keys()) expect(why).toMatch(/^the typed engine does not run /)
+    expect(runnable.length).toBeGreaterThan(200) // not vacuous: the corpus really was run
   })
 
   it('the conformance corpus, with variables overwritten between scans', () => {
@@ -43,7 +30,7 @@ describe('the typed engine scans exactly as the walker does', () => {
     for (const c of runnable) {
       const steps: OracleStep[] = [...c.steps.map((s) => ({ in: s.in, dt: s.dt ?? 0.1 })), ...Array.from({ length: 6 }, () => ({ dt: 0.1 }))]
       const r = compareEngines(c.src, steps, { between: randomWrites(seeded(hash(c.name)), 4) })
-      if (!r.refused && r.diffs.length) failures.push(`${c.name}: ${r.diffs.join('; ')}`)
+      if (r.diffs.length) failures.push(`${c.name}: ${r.diffs.join('; ')}`)
     }
     expect(failures).toEqual([])
   })

@@ -1,6 +1,6 @@
 // A definition's body as WebAssembly, written straight from the checked program (no JavaScript in between). It does
 // what the walker does, statement for statement, over the program's arena (docs/plc-typed-storage.md, "WebAssembly
-// bodies"). A statement this cannot write refuses the whole program (`no`), which then runs on the walker.
+// bodies"). A statement this cannot write refuses the whole program (`no`), which then does not compile.
 //
 // Values on the WebAssembly stack: a BOOL and the integers up to 32 bits are an i32 ('b', 'i'; UDINT and DWORD the
 // same bits read unsigned, 'u'), REAL, LREAL and the time types an f64 ('f'). A sum, a difference or a product of
@@ -462,7 +462,7 @@ export class Emitter {
     }
     if (is64(t)) return this.arithLong(e, t)
     if (!isWidth(t)) {
-      // a duration: sums and products are a number's (interpreter.ts fits leaves anything but an integer alone)
+      // a duration: sums and products are a number's (pou.ts fits leaves anything but an integer alone)
       if (t !== 'TIME') return no(`${op} of ${t}`)
       if (op === '/' || op === 'MOD') {
         // a whole quotient or remainder, faulting by zero: the helper the walker's rule is written in
@@ -532,7 +532,7 @@ export class Emitter {
    * A comparison with a 64-bit integer on a side, both operands already on the stack (`a` then `b`; the left one's
    * code ended at `mark`). Two whole numbers compare by their exact values, signed against unsigned included; beside
    * a real or a duration both compare as numbers. Decided by the operands' types, as the walker decides it
-   * (interpreter.ts evalBinary).
+   * (walker.ts evalBinary).
    */
   compareLong(op: string, lt: ScalarType, rt: ScalarType, a: Kind, b: Kind, mark: number): Kind {
     const w = this.w
@@ -967,7 +967,7 @@ export class Emitter {
           w.u8(0x41).sleb(k === 'L' ? 1 : 0).u8(0x41).sleb(this.wk(s.target)).u8(0x41).sleb(this.wk(s.pos))
           w.u8(0x10).uleb(this.import('rangeL', [I64, I32, I32, I32], [], (h) => (x: bigint, u: number, ti: number, pi: number) => void h.x.checkRange(h.W[ti] as Expr, u ? BigInt.asUintN(64, x) : x, h.W[pi] as SourcePos)))
         } else if (ranged) {
-          // the store's own check, after the coercion (interpreter.ts checkRange): it answers the value or faults
+          // the store's own check, after the coercion (pou.ts checkRange): it answers the value or faults
           this.toF(k)
           w.u8(0x41).sleb(this.wk(s.target)).u8(0x41).sleb(this.wk(s.pos))
           w.u8(0x10).uleb(this.import('range', [F64, I32, I32], [], (h) => (x: number, ti: number, pi: number) => void h.x.checkRange(h.W[ti] as Expr, x, h.W[pi] as SourcePos)))
@@ -1232,7 +1232,7 @@ export class Emitter {
   }
 
   /**
-   * A FOR over a 64-bit counter (interpreter.ts forWide): it counts in the counter's own type, the bounds read as
+   * A FOR over a 64-bit counter (walker.ts forWide): it counts in the counter's own type, the bounds read as
    * that type and the step as a LINT, and it ends, too, where the next value would leave the type's range.
    */
   forLong(s: Extract<Stmt, { node: 'for' }>, vt: ScalarType): void {

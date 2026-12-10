@@ -7,7 +7,7 @@ import { type TypeLayout, TypedUnsupported } from './typed/layout'
 import { is64 } from './runtime'
 import type { Expr, ScalarType, TagValue, Value } from './types'
 
-/** a construct the emitter cannot write: the whole program is refused, and runs on the walker */
+/** a construct the emitter cannot write: the whole program is refused, and does not compile */
 export const no = (what: string): never => {
   throw new TypedUnsupported(what)
 }

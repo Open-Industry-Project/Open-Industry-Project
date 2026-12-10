@@ -14,7 +14,7 @@ import { importPlcopenXml, parseXml } from './importXml'
 import { toPlcopenXml } from './export'
 import { parseAndCheck } from '../checker'
 import { CONFORMANCE_CASES } from '../conformanceCases'
-import { compile } from '../interpreter'
+import { compile } from '../compile'
 
 const roundTrip = (src: string): string => importPlcopenXml(toPlcopenXml(src)).source
 

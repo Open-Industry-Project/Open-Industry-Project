@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { diagnostics } from './checker'
-import { compile } from './interpreter'
+import { compile } from './compile'
 import { SAMPLE_PROGRAM } from './index'
 import { StError } from './types'
 
