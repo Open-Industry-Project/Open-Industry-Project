@@ -2005,6 +2005,8 @@ definePart({
   until its turn), so you can hand a servo a sequence at once.
 - Refused commands return a negative code (-1 not powered, -3 a stop is held; the full list is on `Servo` in the
   SDK).
+- An `accel` or `decel` above the joint's `servo.maxAccel` / `maxDecel` is held to it, in a move and in `halt(decel)`
+  / `stop(decel)` alike. A servo that must brake harder than it accelerates declares a higher `maxDecel`.
 - Joint limits are software limits: a target past one is accepted, and the servo brakes to rest at or short of
   the limit at its `maxDecel` and goes to ErrorStop (`reset()` once still).
 - Every move is a trapezoid (constant acceleration, cruise, constant deceleration); see

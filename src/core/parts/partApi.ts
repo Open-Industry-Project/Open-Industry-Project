@@ -512,9 +512,11 @@ export interface Servo {
   moveVelocity(velocity: number, move?: { accel?: number; decel?: number; buffered?: boolean }): number
   /** track a setpoint you send every tick (a drive fed by an external motion controller), capped at the max velocity */
   follow(setpoint: number): number
-  /** brake to a stop and stay commandable */
+  /** brake to a stop and stay commandable. `decel` is held to the joint's `servo.maxDecel` (`maxAccel` when it has
+   *  none) like any move's, and left out it is that cap: a servo that must brake harder than it accelerates declares
+   *  a higher `maxDecel` */
   halt(decel?: number): number
-  /** brake to a stop and refuse motion until {@link releaseStop} */
+  /** brake to a stop and refuse motion until {@link releaseStop}. `decel` is capped as {@link halt}'s is */
   stop(decel?: number): number
   releaseStop(): void
   /** leave ErrorStop, once still */
