@@ -1,6 +1,6 @@
 // Check one part folder, headless - the inner loop of authoring a part:
 //
-//   npm run check-part -- <part-folder...> [--json]
+//   npm run check-part -- <part-folder...> [--json] [--no-trial]
 //
 // A part folder is manifest.json (or an example's rig.json) + behavior.js (or behavior.ts). A folder that also holds
 // a part.js (a part written as one file, docs/part-authoring-guide.md "Writing a part as one `part.js`") is built in
@@ -30,6 +30,10 @@
 // Checks 3 and 4 and the warnings are src/core/parts/partAdvice.ts, which the app's agent tools read too: a new
 // check goes there.
 //
+// A rig with a fixed conveying deck is then tried alone (src/editor/project/partTrial.ts): a case and a pallet are
+// set on the deck and the part runs for five seconds. What they did is printed as `trial` lines and carried as
+// notes of kind `trial`. They are facts, never problems. `--no-trial` skips it.
+//
 // Before this existed a part could only be checked by building a whole project folder around it and running
 // validate-project (in two agent trials, both routed through a project just to see a bake error).
 // Proving the part BEHAVES is still test-project's job: docs/part-authoring-guide.md "Verify it headless".
@@ -41,14 +45,16 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { buildPart, hasPartSource } from './lib/buildPart.mjs'
+import { declareBuiltIns } from './lib/builtIns.mjs'
 import { checkManifestSchema } from './lib/manifestSchema.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const asJson = argv.includes('--json')
+const noTrial = argv.includes('--no-trial')
 const targets = argv.filter((a) => !a.startsWith('--'))
 if (targets.length === 0) {
-  console.error('usage: npm run check-part -- <part-folder...> [--json]   (a folder holding manifest.json + behavior.js, or a part.js)')
+  console.error('usage: npm run check-part -- <part-folder...> [--json] [--no-trial]   (a folder holding manifest.json + behavior.js, or a part.js)')
   process.exit(2)
 }
 
@@ -66,13 +72,27 @@ const vite = await createServer({
 const reports = []
 try {
   const { validatePart } = await vite.ssrLoadModule('/src/sim/validatePart.ts')
-  const { instantiatePartScript } = await vite.ssrLoadModule('/src/core/parts/partScript.ts')
+  const { instantiatePartScript, resolvePartParams } = await vite.ssrLoadModule('/src/core/parts/partScript.ts')
+  const { rigLinkEmitsBody } = await vite.ssrLoadModule('/src/core/rig/rigLinkBody.ts')
   const { compileRig } = await vite.ssrLoadModule('/src/core/rig/rigCompile.ts')
   const { partAdvice } = await vite.ssrLoadModule('/src/core/parts/partAdvice.ts')
   const { joinAssetFiles } = await vite.ssrLoadModule('/src/core/parts/partAssets.ts')
   const { PART_CATEGORIES, nearCategory } =await vite.ssrLoadModule('/src/core/parts/partCategory.ts')
   // the categories a part's could be a misspelling of: the standard four, and those the folders checked before it name
   const knownCategories = [...PART_CATEGORIES]
+  // the solo trial's engine and loads, made when the first conveying part asks
+  let trial
+  const trialOf = async () => {
+    if (trial) return trial
+    const { packages } = await declareBuiltIns(vite)
+    const { trialPart } = await vite.ssrLoadModule('/src/editor/project/partTrial.ts')
+    const Jolt = await (await vite.ssrLoadModule('jolt-physics')).default()
+    const cargo = [['case', 'oip.box'], ['pallet', 'oip.pallet']].flatMap(([name, id]) => {
+      const pkg = packages.find((p) => p.id === id)
+      return pkg ? [{ name, pkg }] : []
+    })
+    return (trial = (pkg) => trialPart(Jolt, pkg, cargo))
+  }
 
   for (const target of targets) {
     const report = { folder: target, ok: false, problems: [] }
@@ -158,7 +178,7 @@ try {
       beams: links.filter((l) => l.beam).map((l) => l.name),
       zones: links.filter((l) => l.zone).map((l) => l.name),
       loadCells: links.filter((l) => l.loadCell).map((l) => l.name),
-      colliders: links.filter((l) => l.collision !== 'none' && ['box', 'cylinder'].includes(l.shape.kind)).map((l) => l.name).concat(links.filter((l) => ['mesh', 'frame'].includes(l.shape.kind) && l.collision?.box).map((l) => l.name)),
+      colliders: links.filter((l) => rigLinkEmitsBody(l, resolvePartParams(pkg.params, {}))).map((l) => l.name),
       conveys: links.filter((l) => l.conveys).map((l) => l.name).concat('conveys' in geo && geo.conveys ? ['(whole part)'] : []),
       snap: pkg.snap ? Object.keys(pkg.snap).filter((k) => pkg.snap[k] !== undefined) : [],
       ports: (pkg.ports ?? []).map((p) => p.name),
@@ -170,6 +190,14 @@ try {
     if (advice.notes.some((n) => n.kind === 'noBed')) report.summary.noBed = true
     report.warnings = advice.warnings
     report.notes = advice.notes
+    // A part that bakes and has a fixed deck is tried alone: a case and a pallet set on it, and what they did
+    if (!noTrial && report.problems.length === 0 && links.some((l) => l.conveys)) {
+      try {
+        report.notes = [...report.notes, ...(await trialOf())(pkg)]
+      } catch (e) {
+        report.notes = [...report.notes, { kind: 'trial', text: `the solo trial could not run: ${e instanceof Error ? e.message : String(e)}` }]
+      }
+    }
     // any category name is a catalog tab of its own, so one a letter or two off a known one ("Device") is probably a typo
     if (typeof pkg.category === 'string') {
       const near = nearCategory(pkg.category, knownCategories)
@@ -211,6 +239,7 @@ if (asJson) {
     list('snap', s.snap)
     list('ports', s.ports)
     console.log(`    params  ${s.params.map((p) => p.key).join(', ') || '(none)'}`)
+    for (const n of r.notes ?? []) if (n.kind === 'trial') console.log(`    trial   ${n.text}`)
   }
   if (reports.some((r) => r.ok)) console.log('\nnext: prove it behaves - docs/part-authoring-guide.md "Verify it headless" (npm run add-part + test-project)')
 }

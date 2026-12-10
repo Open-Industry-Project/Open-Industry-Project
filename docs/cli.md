@@ -25,6 +25,9 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   "Robots: let the host run the controller"). That is a note, not a warning: a scripted handler is sometimes right. The footprint, the measure, the warnings and
   the notes are `core/parts/partAdvice.ts`, which the app's `check_part`, `create_part` and `edit_part_definition`
   agent tools answer too; a new check goes there.
+  A rig with a fixed conveying deck is also tried alone: a case and a pallet are set on the deck, the part runs for
+  five seconds, and `trial` lines say where each rested, how it moved and what it ended against (notes of kind
+  `trial` in `--json`; `--no-trial` skips it). They are facts, never problems, and only the CLI runs them.
 - **`npm run inspect-glb -- <file.glb>`** - a model's node tree: names, local TRS, materials, subtree boxes.
 - **`npm run import-model -- <file.step|.stp> [--out <file.glb>]`** - STEP to GLB through the app's own conversion:
   `--up z|y` (default guessed from the exporting program), `--detail normal|coarse`, `--min-part-mm <n>` (default

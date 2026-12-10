@@ -82,7 +82,9 @@ test cannot see:
 A machine from a model that carries cargo through it needs a conveyor bed before a line can use it: other conveyors
 snap to a declared bed, never to a `conveys` deck. The guide's "A machine that conveys" has the steps (origin
 at mid-deck on the deck top, `conveyor.bed: "straight"`, locked `length` and `width`). `check-part` says when a rig
-conveys with no bed, when the decks are not where the bed is, and when a solid stands in the lane.
+conveys with no bed, when the decks are not where the bed is, and when a solid stands in the lane. Its `trial`
+lines say what a case and a pallet did when set on the deck with the part running alone. Read them: a load that
+rests above the deck top, stands still, or ends against a named link has a solid in its way.
 
 ## 4. Prove it in a scene
 

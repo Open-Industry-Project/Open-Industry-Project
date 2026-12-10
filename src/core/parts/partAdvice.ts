@@ -8,8 +8,10 @@ import { scriptedArmJoints } from '../flow/robotCarries'
 import { evalPartGeometry } from '../geometry/geometryEval'
 import { laneObstructions, portsOffDeck, restDecks, straightBedMisfit } from '../rig/rigDecks'
 import { rigIdleJoints, robotDeclOfScript } from '../robot/robotIk'
-import { linkHalfExtents, qApply, resolvedMeshScale, rigWorldPoses, type LinkPose, type RigParams } from '../rig/rigPose'
+import { arrayInstanceDeltas, linkHalfExtents, qApply, resolvedMeshScale, rigWorldPoses, type LinkPose, type RigParams } from '../rig/rigPose'
 import { rigRestExtent } from '../rig/rigExtent'
+import { rigLinkEmitsBody } from '../rig/rigLinkBody'
+import { rigSolids } from '../rig/rigSolids'
 import { createSdkPart } from '../scene/scene'
 import { hostFactWarnings } from './hostFacts'
 import { partFootprint } from './partGeometry'
@@ -109,7 +111,7 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
     // sits somewhere else. FK at default params, in the pose the part stands in until it is commanded (a joint's
     // `rest`, a posable rig's idle pose, else 0), places each collider box and everything drawn: each mesh
     // link's GLB box, each visible box and cylinder link, and what geometry() draws on the link it rides (the root
-    // when it names none, as the host does). An arrayed link counts its first copy only.
+    // when it names none, as the host does). An arrayed link counts every copy of its fixed row.
     if (fp) {
       try {
         const idle = rigIdleJoints(rig, rig.posable === true ? robotDeclOfScript(pkg.behavior) : null, defaults)
@@ -128,6 +130,14 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
           for (let i = 0; i < 8; i++) {
             const r = qApply(pose.quat, [i & 1 ? box.max[0]! : box.min[0]!, i & 2 ? box.max[1]! : box.min[1]!, i & 4 ? box.max[2]! : box.min[2]!])
             growBox(into, [r[0] + pose.pos[0], r[1] + pose.pos[1], r[2] + pose.pos[2]])
+          }
+        }
+        /** a link's box at each copy of its row (one, when it is not arrayed), as rigSolids places them */
+        const placeLink = (box: Box3Like, l: RigLink, pose: Pick<LinkPose, 'pos' | 'quat'>, into: Box3Like): void => {
+          if (!l.array) return place(box, pose, into)
+          for (const delta of arrayInstanceDeltas(l.array, defaults, { worldPos: [0, 0, 0], worldRotY: 0 }, l.showParam)) {
+            const d = qApply(pose.quat, delta)
+            place(box, { pos: [pose.pos[0] + d[0], pose.pos[1] + d[1], pose.pos[2] + d[2]], quat: pose.quat }, into)
           }
         }
         const model = emptyBox()
@@ -157,14 +167,19 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
             if (extras.length > 0) childNodes.push(`${l.name} (node ${l.shape.node}) also draws ${extras.slice(0, 6).join(', ')}${extras.length > 6 ? ` and ${extras.length - 6} more` : ''}`)
             // node scaling stretches the mesh about the link origin, per axis (a leg grown to the stand height)
             const f = l.shape.sizeParams ? resolvedMeshScale(l.shape.sizeParams, defaults) : [1, 1, 1]
-            if (b) place({ min: b.min.map((v, k) => v * f[k]!) as Box3Like['min'], max: b.max.map((v, k) => v * f[k]!) as Box3Like['max'] }, pose, model)
+            if (b) placeLink({ min: b.min.map((v, k) => v * f[k]!) as Box3Like['min'], max: b.max.map((v, k) => v * f[k]!) as Box3Like['max'] }, l, pose, model)
           }
           // a box or cylinder is drawn as well as solid, so it is model too, unless `hidden` (a collision-only barrier)
           const primitive = l.shape.kind === 'box' || l.shape.kind === 'cylinder'
           const h = linkHalfExtents(l, defaults)
           const own: Box3Like = { min: [-h[0], -h[1], -h[2]], max: [h[0], h[1], h[2]] }
-          if (primitive && drawnLink(l)) place(own, pose, model)
-          if (collides(l)) place(own, pose, colliders)
+          if (primitive && drawnLink(l)) placeLink(own, l, pose, model)
+          // a conveying deck is a conveyor body of its own, as large as its link
+          if (l.conveys && primitive && l.collision !== 'none') placeLink(own, l, pose, colliders)
+        }
+        // the link bodies a run builds (rigSolids), in the idle pose
+        for (const s of rigSolids(rig, defaults, defaults, idle)) {
+          if (!s.posable) place({ min: [-s.he[0], -s.he[1], -s.he[2]], max: [s.he[0], s.he[1], s.he[2]] }, s, colliders)
         }
         // geometry(): each submesh's box in its link's frame (an instanced bank: the template's box at every instance,
         // scaled, turned and moved), placed by that link's rest pose. A link a showParam hides hides what rides it.
@@ -291,7 +306,7 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
     }
 
     // A part with no collision body at all cannot stop, carry or push anything: usually a mesh-only import.
-    if (!rig.links.some((l) => collides(l) || l.conveys || l.zone)) {
+    if (!rig.links.some((l) => rigLinkEmitsBody(l, defaults) || l.conveys || l.zone)) {
       warn('no link builds a collision body (mesh links are visual-only unless they declare `collision`): cargo will pass through this part')
     }
   }
@@ -304,10 +319,4 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
     failed('check the host-fed params', e)
   }
   return advice
-}
-
-/** does a link build a collision body of its own */
-function collides(l: RigLink): boolean {
-  const primitive = l.shape.kind === 'box' || l.shape.kind === 'cylinder'
-  return (primitive && l.collision !== 'none') || ((l.shape.kind === 'mesh' || l.shape.kind === 'frame') && typeof l.collision === 'object')
 }
