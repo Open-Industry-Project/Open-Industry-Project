@@ -35,12 +35,17 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   one part at rest / posed, through the real renderer. `--sub-pose` poses a link as `ctx.setSubPose` does
   (`'carriage={"position":[0,0.2,0]}'`, `'slat[3]={"rotation":[0,0,1]}'` for one copy of a posable array);
   `--focus` is a close-up of a part-local sphere.
-- **`npm run shot-project -- <project-folder> [--at t,...] [--test <file-or-name>] [--parts id,...] [--focus x,y,z,r] [--views iso,top,front,side]`** -
+- **`npm run shot-project -- <project-folder> [--at t,...] [--when tag=value[+s],...] [--until t] [--tags tag,...] [--test <file-or-name>] [--parts id,...] [--focus x,y,z,r] [--views iso,top,front,side]`** -
   PNG views of a project's scene through the real renderer, framed on its parts (a building is left out of the
   frame). `--at` adds a set at each sim time: the project is played, held and stepped to that time, so the cargo and
   the machines are where a test at that time finds them. `--test` applies that test's `inputs` on the way, for a
   line that waits for Start. Each input stands until the test's next one for that tag, as in `test-project`, so a
-  part wired to the same tag (a push button at rest) does not write over it. `--parts` frames only those parts and `--focus` a sphere round a world point. Writes
+  part wired to the same tag (a push button at rest) does not write over it. `--when` pictures the first step a tag
+  condition holds, so a moment is named by what the program is doing and not by a time looked up first:
+  `--when PusherOut=true`, `Step=9`, `Count>=3` (also `!=`, `>`, `<`, `<=`), and `Step=9+0.3` for 0.3 s after it.
+  Every condition is watched from the start of the run to `--until` (default: the test's duration, else 60 s), and
+  one that never holds is an error. `--tags` prints those tags' values at every pictured time.
+  `--parts` frames only those parts and `--focus` a sphere round a world point. Writes
   into `<project-folder>/shots/` unless `--out` names a folder. Exit 1 = render or run problem, 3 = the project
   does not load.
   Both shot commands start the editor's dev server, and Vite runs one per checkout. While `npm run dev` is up, point

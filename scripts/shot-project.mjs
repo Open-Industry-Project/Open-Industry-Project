@@ -1,6 +1,7 @@
 // Screenshot a project folder, headless, for an agent that cannot look at the app:
 //
-//   node scripts/shot-project.mjs <project-folder> [--out <dir>] [--at <t>,<t>,...] [--test <file-or-name>]
+//   node scripts/shot-project.mjs <project-folder> [--out <dir>] [--at <t>,<t>,...] [--when <tag=value>[+<s>],...]
+//                                 [--until <t>] [--tags <tag>,<tag>,...] [--test <file-or-name>]
 //                                 [--parts <id>,<id>,...] [--focus <x>,<y>,<z>,<r>] [--views iso,top,front,side]
 //
 // Writes iso.png and top.png of the project's scene at REST into --out (default <project-folder>/shots/), framed on
@@ -11,6 +12,13 @@
 // program scanning, so a picture shows the cargo and the machines where a test at that time finds them
 // (`iso-t12.5.png`). --test holds that test's `inputs` on the way, which is how a line that waits for Start is
 // seen running. Times run in order in one run; a time past the test's duration is still stepped to.
+//
+// --when pictures the run at the first step a tag condition holds, so a moment is named by what the program is doing
+// and not by a time found beforehand: `--when PusherOut=true`, `--when Step=9`, `Count>=3` (also != > < <=). `+<s>`
+// pictures it that many seconds later (`Step=9+0.3`, a stroke part way). Every condition is watched from the start of
+// the run, to --until (default: the test's duration, else 60 s); one that never holds is an error. The picture is
+// named by its sim time, and the line printed for it says which condition that was.
+// --tags prints those tags' values at every pictured time, which says what the picture is a picture of.
 //
 // How, all existing machinery:
 //   - READ: the folder through scripts/lib/projectFolderFiles.mjs and core's folderFilesToProject, as test-project does.
@@ -36,7 +44,7 @@ import { readProjectFolder } from './lib/projectFolderFiles.mjs'
 import { collectTests, listedTestPaths, pickTests, readTestSpecs } from './lib/projectTests.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const USAGE = 'usage: npm run shot-project -- <project-folder> [--out <dir>] [--at <t>,<t>,...] [--test <file-or-name>] [--parts <id>,<id>,...] [--focus <x>,<y>,<z>,<r>] [--views iso,top,front,side] [--headed]'
+const USAGE = 'usage: npm run shot-project -- <project-folder> [--out <dir>] [--at <t>,<t>,...] [--when <tag=value>[+<s>],...] [--until <t>] [--tags <tag>,...] [--test <file-or-name>] [--parts <id>,<id>,...] [--focus <x>,<y>,<z>,<r>] [--views iso,top,front,side] [--headed]'
 const usage = (msg) => {
   if (msg) console.error(msg)
   console.error(USAGE)
@@ -52,7 +60,7 @@ const ALL_VIEWS = {
 
 // ---- args -------------------------------------------------------------------------------------------------
 const argv = process.argv.slice(2)
-const opt = { out: null, at: null, test: null, parts: null, focus: null, views: null }
+const opt = { out: null, at: null, when: null, until: null, test: null, parts: null, focus: null, views: null, tags: null }
 let folder = null
 const headed = argv.includes('--headed')
 for (let i = 0; i < argv.length; i++) {
@@ -74,15 +82,31 @@ const outDir = resolve(opt.out ?? join(folder, 'shots'))
 const list = (s) => s.split(',').map((x) => x.trim()).filter(Boolean)
 const times = opt.at === null ? [] : list(opt.at).map(Number).sort((a, b) => a - b)
 if (times.some((t) => !Number.isFinite(t) || t < 0)) usage(`--at: expected sim times in seconds, got "${opt.at}"`)
-if (opt.test !== null && times.length === 0) usage('--test needs --at: the times to picture the run at')
+// --when: <tag><op><value>[+<seconds>], the value read as a test reads one (true, false, a number, else text)
+const WHEN = /^([^=!<>\s]+)\s*(>=|<=|!=|=|>|<)\s*(.*?)(?:\+(\d+(?:\.\d+)?))?$/
+const conditions =
+  opt.when === null
+    ? []
+    : list(opt.when).map((text) => {
+        const m = WHEN.exec(text)
+        if (!m || m[3] === '') usage(`--when: expected <tag>=<value> (also != >= <= > <, and +<seconds> after it), got "${text}"`)
+        const raw = m[3]
+        const value = raw === 'true' ? true : raw === 'false' ? false : raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : raw
+        if (m[2] !== '=' && m[2] !== '!=' && typeof value !== 'number') usage(`--when: ${m[2]} compares numbers, got "${text}"`)
+        return { text, tag: m[1], op: m[2], value, after: m[4] === undefined ? 0 : Number(m[4]) }
+      })
+const untilArg = opt.until === null ? null : Number(opt.until)
+if (untilArg !== null && !(untilArg > 0)) usage(`--until: expected a sim time in seconds, got "${opt.until}"`)
+if (opt.test !== null && times.length === 0 && conditions.length === 0) usage('--test needs --at or --when: the moments to picture the run at')
 const partIds = opt.parts === null ? null : list(opt.parts)
+const tagNames = opt.tags === null ? null : list(opt.tags)
 const focus = opt.focus === null ? null : opt.focus.split(',').map(Number)
 if (focus && (focus.length !== 4 || !focus.every(Number.isFinite) || focus[3] <= 0)) usage(`--focus: expected <x>,<y>,<z>,<r> in metres, got "${opt.focus}"`)
 const viewNames = opt.views === null ? ['iso', 'top'] : list(opt.views)
 for (const v of viewNames) if (!(v in ALL_VIEWS)) usage(`--views: no view "${v}" (${Object.keys(ALL_VIEWS).join(', ')})`)
 
 // ---- read the folder (node side) --------------------------------------------------------------------------
-let sceneText, sceneParts, projectName, inputs = []
+let sceneText, sceneParts, projectName, inputs = [], testDuration = null
 {
   const vite = await createServer({
     configFile: false,
@@ -118,12 +142,13 @@ let sceneText, sceneParts, projectName, inputs = []
     }
     const project = loaded.project
     projectName = project.name
-    if (project.module && times.length > 0) usage('--at: this project runs a compiled program module, which this command does not load')
+    if (project.module && (times.length > 0 || conditions.length > 0)) usage('--at / --when: this project runs a compiled program module, which this command does not load')
     if (opt.test !== null) {
       const { all, bad } = collectTests(loaded, listedTestPaths(folder), readTestSpecs(folder), validateTestSpec)
       const { specs, ambiguous } = pickTests(all, bad, opt.test)
       if (specs.length !== 1) usage(`--test "${opt.test}": ${specs.length === 0 ? 'no such test' : `matches ${specs.length} tests`}${ambiguous?.length ? ` (${ambiguous.join(', ')})` : ''}`)
       inputs = [...(specs[0].spec.inputs ?? [])].sort((a, b) => a.at - b.at)
+      testDuration = specs[0].spec.duration
     }
     const m = projectToScene(project)
     sceneParts = m.scene.parts.map((p) => ({ id: p.id, building: p.type === 'building' }))
@@ -147,6 +172,7 @@ const errors = []
 const benign = (s) => /GLTFLoader: Couldn't load texture|Download the React DevTools|\[vite\]/.test(s)
 const written = []
 const notes = []
+const moments = [] // what each timed picture shows: the condition it answers and the --tags values there
 let failed = false
 
 const { url, vite } = await startServer({ quiet: true }).catch((e) => {
@@ -281,7 +307,7 @@ try {
     await shoot(box, '')
   }
 
-  if (box && times.length > 0) {
+  if (box && (times.length > 0 || conditions.length > 0)) {
     // Play and hold in one turn, so the run is held before its first step
     const started = await page.evaluate(() => {
       const { controller, store } = window.__oip
@@ -294,11 +320,72 @@ try {
     const stepTo = (t) => page.evaluate((until) => window.__oip.controller.stepBy({ until }).then((d) => d?.simTime ?? null), t)
     const held = await page.evaluate(() => window.__oip.controller.stepBy({ steps: 0 }).then((d) => d?.simTime ?? null))
     if (held === null) throw new Error('the run could not be held')
+    // the program's values as the held run has them, by the names a test uses
+    const readTags = (names) =>
+      page.evaluate((keys) => {
+        const c = window.__oip.controller
+        const watch = c.plcWatch
+        return keys.map((k) => [k, watch ? watch[c.plcAliases.get(k) ?? k] : undefined])
+      }, names)
+    // One step at a time to sim time `until`, stopping at the first step any of `conds` holds: { simTime, held } with
+    // the indices that hold, or null when the run ended. The program's values are read after each step, as held.
+    const stepWatching = (conds, until) =>
+      page.evaluate(
+        async ([conds, until]) => {
+          const c = window.__oip.controller
+          const holds = (v, op, want) => {
+            if (v === undefined) return false
+            if (op === '=') return typeof want === 'number' ? Number(v) === want : typeof want === 'boolean' ? v === want : String(v) === want
+            if (op === '!=') return typeof want === 'number' ? Number(v) !== want : typeof want === 'boolean' ? v !== want : String(v) !== want
+            const n = Number(v)
+            return op === '>=' ? n >= want : op === '<=' ? n <= want : op === '>' ? n > want : n < want
+          }
+          for (;;) {
+            const d = await c.stepBy({ steps: 1 })
+            if (!d) return null
+            const watch = c.plcWatch
+            const held = []
+            conds.forEach((k, i) => {
+              if (holds(watch ? watch[c.plcAliases.get(k.tag) ?? k.tag] : undefined, k.op, k.value)) held.push(i)
+            })
+            if (held.length > 0 || d.simTime >= until - 1e-9) return { simTime: d.simTime, held }
+          }
+        },
+        [conds, until],
+      )
+    const picture = async (simTime, why) => {
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      const t = Number(simTime.toFixed(3))
+      await shoot(box, `-t${t}`)
+      const values = tagNames ? (await readTags(tagNames)).map(([k, v]) => `${k}=${v === undefined ? '(no such tag)' : v}`).join(', ') : ''
+      if (why || values) moments.push(`t=${t}s${why ? `: ${why}` : ''}${values ? `${why ? ', ' : ': '}${values}` : ''}`)
+    }
+    const limit = untilArg ?? Math.max(testDuration ?? (conditions.length > 0 ? 60 : 0), ...times)
+    // what is still to come: the times to picture (a condition with +<s> adds one when it holds), and the conditions
+    const targets = times.map((t) => ({ t, why: '' }))
+    let pending = [...conditions]
     let next = 0
-    for (const t of times) {
-      for (; next < inputs.length && inputs[next].at <= t; next++) {
+    let now = held
+    while (targets.length > 0 || pending.length > 0) {
+      targets.sort((a, b) => a.t - b.t)
+      const stop = Math.min(targets[0]?.t ?? Infinity, inputs[next]?.at ?? Infinity, limit)
+      if (pending.length > 0 && now < stop - 1e-9) {
+        const r = await stepWatching(pending, stop)
+        if (r === null) throw new Error(`the run ended before t=${stop}s`)
+        now = r.simTime
+        const fired = r.held.map((i) => pending[i])
+        pending = pending.filter((k) => !fired.includes(k))
+        const here = fired.filter((k) => k.after === 0)
+        if (here.length > 0) await picture(now, `${here.map((k) => k.text).join(' and ')} first held`)
+        for (const k of fired.filter((k) => k.after > 0)) targets.push({ t: now + k.after, why: `${k.after}s after ${k.text.replace(/\+[\d.]+$/, '')} first held at t=${Number(now.toFixed(3))}s` })
+        if (fired.length > 0) continue
+      } else if (now < stop - 1e-9) {
+        const reached = await stepTo(stop)
+        if (reached === null) throw new Error(`the run ended before t=${stop}s`)
+        now = reached
+      }
+      for (; next < inputs.length && inputs[next].at <= now + 1e-9; next++) {
         const input = inputs[next]
-        await stepTo(input.at)
         // An input stands until a later one for the same tag, as in test-project, so it is held and not written once:
         // a part wired to the tag (a push button at rest) would write over a single write on its next step.
         // a tag is held by its watch key: a program instance's variable answers to its bare name through the aliases
@@ -312,10 +399,16 @@ try {
         }, [input.tag, shown])
         if (refused) notes.push(`input ${input.tag}=${shown} at ${input.at}s was not written: ${refused}`)
       }
-      const reached = await stepTo(t)
-      if (reached === null) throw new Error(`the run ended before t=${t}s`)
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
-      await shoot(box, `-t${t}`)
+      while (targets.length > 0 && targets[0].t <= now + 1e-9) {
+        const target = targets.shift()
+        await picture(target.why ? now : target.t, target.why)
+      }
+      if (now >= limit - 1e-9 && (pending.length > 0 || targets.length > 0)) {
+        for (const k of pending) errors.push(`--when ${k.text}: never held by t=${limit}s${opt.test === null ? ' (a line that waits for Start needs --test, for its inputs)' : ''}. --until <t> runs longer; npm run test-project -- <folder> --trace ${k.tag} lists every change of it`)
+        for (const target of targets) errors.push(`t=${Number(target.t.toFixed(3))}s is past --until ${limit}s`)
+        failed = true
+        break
+      }
     }
     await page.evaluate(() => {
       window.__oip.controller.releasePlcForces()
@@ -331,7 +424,8 @@ try {
 }
 
 for (const f of written) console.log(f)
+for (const m of moments) console.log(`  ${m}`)
 for (const n of notes) console.log(`  ! ${n}`)
-console.log(`${failed || errors.length ? '✗' : '✓'} "${projectName}": ${framed.length} part(s) framed, ${written.length} shot(s)${times.length ? `, at t=${times.join(', ')}s${opt.test ? ` with the inputs of ${opt.test}` : ''}` : ''}, ${errors.length} error(s)`)
+console.log(`${failed || errors.length ? '✗' : '✓'} "${projectName}": ${framed.length} part(s) framed, ${written.length} shot(s)${times.length ? `, at t=${times.join(', ')}s` : ''}${conditions.length ? `, when ${conditions.map((k) => k.text).join(', ')}` : ''}${opt.test && (times.length || conditions.length) ? ` with the inputs of ${opt.test}` : ''}, ${errors.length} error(s)`)
 for (const e of errors.slice(0, 10)) console.log(`    ✗ ${e}`)
 process.exit(failed || errors.length ? 1 : 0)
