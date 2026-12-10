@@ -778,7 +778,11 @@ describe('TestEvaluator - the never-appeared guard on the new probes', () => {
     expect(colour.detail).toBe('probe count(red) never appeared (no red cargo existed in the whole run - is the colour right?)')
     const gate = evalCheck({ always: true, probe: { passed: { zone: { min: [0, 0, 0], max: [1, 1, 1] } } }, max: 0 }, 1, [[1, {}]])
     expect(gate.ok).toBe(false)
-    expect(gate.detail).toMatch(/never appeared \(no cargo at all entered its zone in the whole run - is the zone on the cargo's path\?\)$/)
+    expect(gate.detail).toMatch(/never appeared \(no cargo at all entered its zone in the whole run - is the zone on the cargo's path\?\)/)
+    // "nothing passes" is `count`'s to say, and the failure names it
+    expect(gate.detail).toMatch(/use the same zone and filters under "count"/)
+    const reached = evalCheck({ eventually: true, probe: { passed: { zone: { min: [0, 0, 0], max: [1, 1, 1] } } }, min: 1 }, 1, [[1, {}]])
+    expect(reached.detail).toMatch(/is the zone on the cargo's path\?\)$/)
   })
 })
 

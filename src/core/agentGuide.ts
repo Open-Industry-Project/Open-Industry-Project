@@ -846,6 +846,10 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
     'arrived, accumulated) is far harder to satisfy accidentally than a tag holding the value you just wrote to',
     'it. A tag check can confirm your program did what your program says; a probe confirms the line did something.',
     '',
+    '**"Nothing ever passes here" is a `count` check.** `passed` has no value until a body enters its zone, so over a',
+    'lane nothing enters it fails as never appeared: it cannot tell an empty lane from a zone off the path. `count`',
+    'reads 0 in an empty zone, so `{"probe": {"count": {"zone": ...}}, "always": true, "max": 0}` is the check.',
+    '',
     ...(tools
       ? [
           '**When a test fails, read what happened before changing anything.** The run is deterministic, so run it',

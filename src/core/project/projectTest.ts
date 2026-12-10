@@ -1208,6 +1208,16 @@ export class TestEvaluator {
     return `no ${p.count.color} cargo existed in the whole run - is the colour right?`
   }
 
+  /**
+   * What to write instead of "`passed` stays 0" over a zone nothing entered. `passed` has no value until a body
+   * enters its zone, so that check cannot tell an empty lane from a zone off the path. `count` reads 0 in an empty
+   * zone, so it is the probe that says "nothing is ever here".
+   */
+  private static nothingPassesHint(check: TestCheck): string {
+    if (!check.probe || !('passed' in check.probe) || !check.always || (check.max !== 0 && check.equals !== 0)) return ''
+    return '. To check that nothing ever passes here, use the same zone and filters under "count": it reads 0 while the zone is empty, so "always" + "max": 0 holds'
+  }
+
   /** Produce the per-check verdicts. Call once after the last sample. */
   finalize(): TestResult {
     const results: CheckResult[] = this.spec.checks.map((check, i) => {
@@ -1215,7 +1225,7 @@ export class TestEvaluator {
       const label = this.labels[i]!
       const pred = this.preds[i]!
       if (!st.sawTag) {
-        if (check.probe) return { check, ok: false, detail: `${this.nouns[i]} never appeared (${TestEvaluator.whyNoProbe(check.probe)})` }
+        if (check.probe) return { check, ok: false, detail: `${this.nouns[i]} never appeared (${TestEvaluator.whyNoProbe(check.probe)})${TestEvaluator.nothingPassesHint(check)}` }
         return { check, ok: false, detail: `${this.nouns[i]} never appeared (${this.whyNoTag()})` }
       }
       if (!st.sawOperand) {
