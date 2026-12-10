@@ -2,7 +2,9 @@
 // neither stops the part loading.
 //
 // A fixed solid standing up through a conveying surface, inside its lane: cargo riding the deck runs into it and
-// the run looks like a jam. The usual cause is a machine body boxed a centimetre taller than its belt.
+// the run looks like a jam. The usual cause is a machine body boxed a centimetre taller than its belt. A solid that
+// stops just under the deck top and reaches past the deck's edge is reported too: cargo coming on from a neighbour
+// dips as it crosses the seam and catches on the solid's end.
 //
 // Decks that are not where the part's declared straight bed is: neighbours snap to the bed, not to the decks.
 
@@ -21,6 +23,8 @@ export interface LaneObstruction {
   topY: number
   /** how far the solid reaches into the deck in plan, on the shorter of the two axes (m) */
   inset: number
+  /** set when the solid stops under the deck top: how far it reaches past the deck's edge in plan (m) */
+  past?: number
 }
 
 export interface Box {
@@ -34,6 +38,9 @@ const RISE = 0.002
 const INSET = 0.02
 /** a solid rising more than this from the deck's edge is a wall cargo is guided along; lower is a lip it catches on */
 const WALL = 0.03
+/** cargo crossing a seam onto the deck dips this far under the deck top. A pallet coming off a roller conveyor
+ *  caught on a frame 2 mm under the deck and passed one 10 mm under it. */
+const DIP = 0.005
 
 function grow(min: Vec3, max: Vec3, p: Vec3): void {
   min[0] = Math.min(min[0], p[0])
@@ -165,6 +172,25 @@ export function straightBedMisfit(geo: RigGeometry, params: RigParams, length: n
   return { shift, length: max[0] - min[0], width: max[2] - min[2], offCentre, wrongLength }
 }
 
+/** How far a box reaches past the ends of the decks at this height (m), along the way `deck` runs: cargo comes on
+ *  across an end, not a side. A deck's run is its longer side in plan, and both ways for a square one (a transfer).
+ *  0 when the decks cover it. */
+function pastDecks(box: Box, deck: RestDeck, decks: readonly RestDeck[], top: number): number {
+  const level = decks.filter((d) => Math.abs(d.box.max[1] - top) <= RISE)
+  const lx = deck.box.max[0] - deck.box.min[0]
+  const lz = deck.box.max[2] - deck.box.min[2]
+  const runs = ([0, 2] as const).filter((axis) => (axis === 0 ? lx : lz) >= 0.9 * (axis === 0 ? lz : lx))
+  let past = 0
+  for (const axis of runs) {
+    const other = axis === 0 ? 2 : 0
+    // the decks the box overlaps across the other axis are the ones that could cover it along this one
+    const over = level.filter((d) => Math.min(box.max[other], d.box.max[other]) - Math.max(box.min[other], d.box.min[other]) > INSET)
+    if (over.length === 0) continue
+    past = Math.max(past, Math.min(...over.map((d) => d.box.min[axis])) - box.min[axis], box.max[axis] - Math.max(...over.map((d) => d.box.max[axis])))
+  }
+  return past > 1e-4 ? past : 0
+}
+
 /**
  * The solids of a rig that stand in a conveying lane at rest, at these params.
  *
@@ -172,6 +198,9 @@ export function straightBedMisfit(geo: RigGeometry, params: RigParams, length: n
  * below the deck's top, ends above it, and reaches into the deck in plan. Left out, since they are in the lane on
  * purpose or not at rest: a link a joint moves (a stop blade, a pusher), a side guard or rail, an arrayed link,
  * another deck, and a wall that comes in from the deck's edge (a frame member or a guide narrowing the lane).
+ *
+ * A solid that stops within DIP under the deck's top counts as well when it reaches past an end of the deck where
+ * no other deck covers it, with `past` set.
  */
 export function laneObstructions(geo: RigGeometry, params: RigParams): LaneObstruction[] {
   const poses = rigWorldPoses(geo, {}, undefined, 1, params)
@@ -185,13 +214,20 @@ export function laneObstructions(geo: RigGeometry, params: RigParams): LaneObstr
     const box = worldBox(linkHalfExtents(l, params), pose)
     for (const d of decks) {
       const top = d.box.max[1]
-      if (box.max[1] <= top + RISE || box.min[1] > top + RISE) continue
+      const under = box.max[1] <= top + RISE
+      if (under ? box.max[1] <= top - DIP : box.min[1] > top + RISE) continue
       const ix = Math.min(box.max[0], d.box.max[0]) - Math.max(box.min[0], d.box.min[0])
       const iz = Math.min(box.max[2], d.box.max[2]) - Math.max(box.min[2], d.box.min[2])
       // reaching in less than INSET is an edge touch, unless the solid is that thin and wholly inside
       const inX = ix > INSET || (ix > 0 && ix >= box.max[0] - box.min[0] - 1e-9)
       const inZ = iz > INSET || (iz > 0 && iz >= box.max[2] - box.min[2] - 1e-9)
       if (!inX || !inZ) continue
+      if (under) {
+        const past = pastDecks(box, d, decks, top)
+        if (past <= 0) continue
+        out.push({ link: l.name, deck: d.name, surfaceY: top, topY: box.max[1], inset: Math.min(ix, iz), past })
+        break
+      }
       const fromEdge = box.min[0] <= d.box.min[0] || box.max[0] >= d.box.max[0] || box.min[2] <= d.box.min[2] || box.max[2] >= d.box.max[2]
       if (fromEdge && box.max[1] > top + WALL) continue
       out.push({ link: l.name, deck: d.name, surfaceY: top, topY: box.max[1], inset: Math.min(ix, iz) })

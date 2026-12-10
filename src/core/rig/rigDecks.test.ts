@@ -27,6 +27,22 @@ describe('laneObstructions', () => {
     expect(laneObstructions(rig([box('portal', [0.1, 0.1, 0.8], [0, 0.95, 0])]), {})).toEqual([])
   })
 
+  it('reports a solid just under the deck top that reaches past an end of the deck', () => {
+    // a frame 2 mm under the deck top, reaching 5 mm past each end and 5 cm out past the side: a pallet coming on
+    // catches its end, and the side is not where cargo comes on
+    const found = laneObstructions(rig([box('frame', [2.01, 0.398, 0.3], [0, 0.199, 0.2])]), {})
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ link: 'frame', deck: 'deck' })
+    expect(found[0]!.past).toBeCloseTo(0.005, 9)
+    // out past the side only, it is a frame beside the deck
+    expect(laneObstructions(rig([box('side', [2, 0.398, 0.3], [0, 0.199, 0.2])]), {})).toEqual([])
+    // 10 mm under the deck top the cargo clears it
+    expect(laneObstructions(rig([box('low', [2.01, 0.39, 0.3], [0, 0.195, 0.2])]), {})).toEqual([])
+    // a second deck in line covers the end, so nothing sticks out
+    const next: RigLink = { name: 'next', shape: { kind: 'box', size: [1, 0.1, 0.6] }, offset: [1.5, 0.35, 0], conveys: true }
+    expect(laneObstructions(rig([next, box('under', [2.5, 0.398, 0.2], [0.75, 0.199, 0])]), {})).toEqual([])
+  })
+
   it('passes what is in the lane on purpose', () => {
     const stop = box('stop', [0.02, 0.2, 0.5], [0.9, 0.45, 0])
     const joint: RigJoint = { name: 'raise', link: 'stop', type: 'prismatic', axis: [0, 1, 0], min: -0.2, max: 0 }
