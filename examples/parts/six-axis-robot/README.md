@@ -14,7 +14,8 @@ joint pose.
   with `ctx.robot.step()`. The robot owns its jobs: short programs of steps (Move to a named waypoint, stopping on it
   or blending through it, at a percent of the joint speed; Vacuum on/off; Wait; Wait for an input; Set an output) taught in the Inspector. A PLC runs a
   job by number (command tag + an Execute edge) and waits for Done. An Enable input holds the arm where it is while
-  the cell is unsafe. Motion is one coordinated trapezoidal profile per move, and blend points overlap two moves so
+  the cell is unsafe. Ready, Busy and At home tags report its state, and a step that fails (a Vacuum set to Must hold
+  that lifted nothing, a Wait for past its limit) raises Fault until Reset. Motion is one coordinated trapezoidal profile per move, and blend points overlap two moves so
   each joint's speed changes smoothly instead of jumping. A robot with no jobs falls back to single moves (the
   command is a waypoint row). The script declares the params the controller reads and the job steps' labels.
   [src/sim/sixAxisRobotJobs.test.ts](../../../src/sim/sixAxisRobotJobs.test.ts) pins the job contract, and

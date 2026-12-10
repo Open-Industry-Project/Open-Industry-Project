@@ -881,9 +881,15 @@ export interface RobotDeclaration {
  * `step()`, called once from the part's step(), takes the PLC's command, runs the job, moves the arm on a coordinated
  * profile, and writes the joints, grip, lamp, Done tag and outputs. It reads the part's params by fixed names, which the
  * part declares like any other params: `speed`, `accel`, `blendDeg`, `waypoints`, `waypointNames`, `blendWaypoints`,
- * `jobs` (rows `[job, op, a, b]`: op 1 Move to waypoint a, b = 1 to blend; 2 Grip, a = 1 on; 3 Wait a seconds; 4 Wait
- * for input a + 1 to read b; 5 Set output a + 1 to b), `jobNames`, `pose` (the idle pose), and the tags `commandTag`,
- * `executeTag`, `doneTag`, `enableTag`, `gripperTag`, `in1Tag`..`in4Tag`, `out1Tag`..`out4Tag`. Positions are degrees
+ * `jobs` (rows `[job, op, a, b, c]`: op 1 Move to waypoint a, b = 1 to blend, c the percent of `speed`; 2 Grip, a = 1
+ * on, b = 1 to fail when it closes on nothing; 3 Wait a seconds; 4 Wait for input a + 1 to read b, failing after c
+ * seconds when c is above 0; 5 Set output a + 1 to b), `jobNames`, `pose` (the idle pose), and the tags `commandTag`,
+ * `executeTag`, `doneTag`, `enableTag`, `gripperTag`, `in1Tag`..`in4Tag`, `out1Tag`..`out4Tag`, and the status tags
+ * `readyTag` (enabled, idle, no fault), `busyTag` (a job or move is running), `homeTag` (standing still at the first
+ * waypoint), `faultTag` and `resetTag`. A step that fails (a Move whose waypoint is gone, a Wait for past its limit, a
+ * checked Grip holding nothing) stops the job there. With `faultTag` or `resetTag` named the failure latches: Fault
+ * reads true, Done and Ready false, and Execute is ignored until Reset rises (with no `resetTag`, the next Execute
+ * clears it and starts). With neither named the job ends at that step. Every tag is optional. Positions are degrees
  * for a revolute joint and millimetres for a prismatic one. The six-axis robot declares them all.
  */
 export interface RobotController {

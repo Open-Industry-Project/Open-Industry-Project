@@ -9,6 +9,13 @@
 // no jobs falls back to single moves: the command is a waypoint row, Execute moves there, the gripper tag holds the
 // grip. With no tags named the arm rests in its idle pose. Like a real robot, it moves only when commanded.
 //
+// It also reports its state on tags of its own: Ready (it would take an Execute now), Busy (a job or a move is
+// running), At home (it stands still at its first waypoint) and Fault. A step can fail: a Move whose waypoint is gone,
+// a Wait for that ran past its limit, a Grip told to check its hold that closed on nothing. The job stops at that
+// step. With a Fault or a Reset tag named the failure latches: Fault reads true, Done and Ready read false and Execute
+// is ignored until Reset rises (with no Reset tag, the next Execute clears it and starts). With neither named the job
+// just ends there. These rules are this controller's own.
+//
 // It reads its settings from the part's params by fixed names (ROBOT_PARAMS), which the part declares in definePart
 // like any other params. Positions are in the Inspector's units: degrees for a revolute joint, millimetres for a
 // prismatic one, so `speed` and `accel` are degrees (or millimetres) per second along the dominant joint.
@@ -23,7 +30,10 @@ import type { RobotDeclaration } from '../parts/partPackage'
 
 /** The job step vocabulary: a step is the row [job, op, a, b, c] of the `jobs` param. A Move is [job, move, waypoint,
  *  corner, speed], its speed a percent of the `speed` param; a row with no fifth value, or one not above 0, moves at
- *  the whole of it, so a job written before a Move had a speed runs as it did. */
+ *  the whole of it, so a job written before a Move had a speed runs as it did. A Grip is [job, grip, on, check]:
+ *  with check 1 a closing grip must hold something within GRIP_SEC or the step fails. A Wait for is [job, waitFor,
+ *  input, state, limit]: with a limit above 0 the step fails after that many seconds. A row without these values
+ *  never fails. */
 export const ROBOT_OP = { move: 1, grip: 2, wait: 3, waitFor: 4, setOutput: 5 } as const
 /** robot inputs and outputs, as `in1Tag`..`in4Tag` and `out1Tag`..`out4Tag` */
 export const ROBOT_IO_COUNT = 4
@@ -44,6 +54,11 @@ export const ROBOT_PARAMS = {
   doneTag: 'tag',
   enableTag: 'tag',
   gripperTag: 'tag',
+  readyTag: 'tag',
+  busyTag: 'tag',
+  homeTag: 'tag',
+  faultTag: 'tag',
+  resetTag: 'tag',
   ...Object.fromEntries(Array.from({ length: ROBOT_IO_COUNT }, (_, i) => [[`in${i + 1}Tag`, 'tag'], [`out${i + 1}Tag`, 'tag']]).flat()),
 } as Readonly<Record<string, 'number' | 'numberList' | 'string' | 'tag'>>
 
@@ -141,8 +156,10 @@ export interface Robot {
 const MIN_MOVE_SEC = 0.1
 /** the most steps that complete in one tick (instant steps chain on in the same tick) */
 const MAX_STEPS_PER_TICK = 64
-/** how long the grip joint takes to open or close, in seconds */
+/** how long the grip joint takes to open or close, in seconds, and how long a checked Grip waits for a hold */
 const GRIP_SEC = 0.3
+/** how near its first waypoint a joint must stand for At home, in Inspector units (degrees or millimetres) */
+const HOME_TOLERANCE = 0.05
 
 /** the joints a robot drives when its declaration names none */
 export function defaultRobotJoints(joints: readonly RobotJoint[]): string[] {
@@ -212,6 +229,8 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
   let started = false
   let waitLeft = 0
   let busySec = 0
+  // a step failed and the failure is latched (only with a Fault or a Reset tag named)
+  let fault = false
 
   // The landing angle nearest `from` that is congruent to `to` (mod 360°): a 350° command from 0 turns -10°.
   const shortestPath = (from: number, to: number): number => {
@@ -262,23 +281,40 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
 
   // Run the active job's steps as far as this tick allows: instant steps (grip, set) chain on, a move, a wait or a
   // wait-for holds the job until it is done.
-  const runJob = (io: RobotIo, poses: readonly (readonly number[])[], blend: number): void => {
+  const runJob = (io: RobotIo, poses: readonly (readonly number[])[], blend: number, host: RobotHost | undefined): void => {
+    // a failed step ends the job there, and latches when the part names a tag that shows or clears it
+    const fail = (): void => {
+      pc = steps.length
+      started = false
+      fault = tagName(io.params.faultTag) !== '' || tagName(io.params.resetTag) !== ''
+    }
     for (let guard = 0; guard < MAX_STEPS_PER_TICK && pc < steps.length; guard++) {
       const [, op, a = 0, b = 0, c = 0] = steps[pc]!.values
       if (op === ROBOT_OP.move) {
         if (!started) {
           const pose = poses[a]
-          // a step whose waypoint is gone ends the job there: the arm stays put rather than guessing a pose
-          if (!Number.isInteger(a) || !pose) {
-            pc = steps.length
-            return
-          }
+          // a step whose waypoint is gone fails: the arm stays put rather than guessing a pose
+          if (!Number.isInteger(a) || !pose) return fail()
           startMove(pose, c > 0 ? Math.min(c, 100) / 100 : 1)
           started = true
         }
         if (!moveOver(b === 1, blend)) return
       } else if (op === ROBOT_OP.grip) {
         gripClosed = a === 1
+        // A checked grip waits for the hold, which the host reports a tick or two after the grip closes, and fails
+        // when GRIP_SEC passes without one. A host that cannot say what is held leaves the step unchecked.
+        const ownHand = robotUsesHand(decl, io.params)
+        const gripper = ownHand ? decl.hand?.gripper : decl.gripper
+        if (a === 1 && b === 1 && gripper && host?.heldReach) {
+          if (!started) {
+            waitLeft = GRIP_SEC
+            started = true
+          }
+          if (host.heldReach(gripper) === undefined) {
+            if (waitLeft > 1e-9) return
+            return fail()
+          }
+        }
       } else if (op === ROBOT_OP.wait) {
         if (!started) {
           waitLeft = a
@@ -287,7 +323,14 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
         if (waitLeft > 1e-9) return
       } else if (op === ROBOT_OP.waitFor) {
         const tag = tagName(io.params[`in${a + 1}Tag`])
-        if ((tag ? io.readTag(tag) : false) !== (b === 1)) return
+        if (!started) {
+          waitLeft = c
+          started = true
+        }
+        if ((tag ? io.readTag(tag) : false) !== (b === 1)) {
+          if (c > 0 && waitLeft <= 1e-9) return fail()
+          return
+        }
       } else if (op === ROBOT_OP.setOutput) {
         if (a >= 0 && a < ROBOT_IO_COUNT) outputs[a] = b === 1
       }
@@ -317,7 +360,11 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     }
 
     // io.rising diffs the begin-of-tick snapshot, so an edge held over the async tag bus can't be lost
-    if (io.rising(tagName(P.executeTag)) && !moving) {
+    const resetTag = tagName(P.resetTag)
+    const execute = io.rising(tagName(P.executeTag))
+    // Reset clears a fault. A robot with no Reset tag clears it on the next Execute, which then starts.
+    if (fault && (resetTag === '' ? execute : io.rising(resetTag))) fault = false
+    if (execute && !moving && !fault) {
       // A robot with jobs and no command tag runs its first job: a cell with one program has a start signal and no
       // program number. With a tag named, the number it reads is the job, and 0 is none.
       const commandTag = tagName(P.commandTag)
@@ -341,7 +388,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
       }
     }
     if (jobs === 0) gripClosed = io.readTag(tagName(P.gripperTag))
-    if (job >= 0 && enabled) runJob(io, poses, blend)
+    if (job >= 0 && enabled) runJob(io, poses, blend, host)
 
     // Each move is capped at its own share of `speed`. The tails' speeds come off the new move's cap, so no joint
     // passes that through a blend. Not enabled, every move brakes to a stop where it is.
@@ -396,7 +443,25 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     // the lamp is the tool's: a hand gripping leaves it dark
     if (decl.lamp) io.lamps[decl.lamp] = gripClosed && !ownHand
     const doneTag = tagName(P.doneTag)
-    if (doneTag) io.writeTag(doneTag, !moving)
+    if (doneTag) io.writeTag(doneTag, !moving && !fault)
+    const readyTag = tagName(P.readyTag)
+    if (readyTag) io.writeTag(readyTag, enabled && !moving && !fault)
+    const busyTag = tagName(P.busyTag)
+    if (busyTag) io.writeTag(busyTag, moving)
+    const faultTag = tagName(P.faultTag)
+    if (faultTag) io.writeTag(faultTag, fault)
+    const homeTag = tagName(P.homeTag)
+    if (homeTag) {
+      // standing still at the first waypoint: a blend passing through it is not at home. A revolute joint a whole turn
+      // away from the taught angle stands in the same place.
+      const home = poses[0] ?? numberRows(P.pose)[0]
+      const still = seg.prog >= seg.len && tails.length === 0
+      const at = (i: number): boolean => {
+        const d = Math.abs(cur[i]! - home![i]!)
+        return (spec[i]!.revolute ? Math.abs(((d + 180) % 360) - 180) : d) <= HOME_TOLERANCE
+      }
+      io.writeTag(homeTag, still && home !== undefined && home.length === n && spec.every((_, i) => at(i)))
+    }
     for (let i = 0; i < ROBOT_IO_COUNT; i++) {
       const tag = tagName(P[`out${i + 1}Tag`])
       if (tag) io.writeTag(tag, outputs[i]!)

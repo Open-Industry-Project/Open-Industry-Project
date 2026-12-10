@@ -1984,6 +1984,18 @@ definePart({
   with no jobs takes a waypoint row as the command and holds its grip from the gripper tag. A step is the row
   `[job, op, a, b, c]`; a Move is `[job, 1, waypoint, corner, speed]`, and a Move with no speed, or 0, runs at the
   whole joint speed.
+- **Status tags**, each optional, tell the program where the robot is without a timer: `readyTag` (enabled, idle and
+  not in fault: it would take an Execute now), `busyTag` (from the Execute it takes until the job is over), `homeTag`
+  (standing still at its first waypoint) and `faultTag`. For anything else a job reaches, such as "clear of the
+  conveyor", put a Set output step after the move that gets there and read that output in the program.
+- **A step can fail**, and the job stops at it: a Move whose waypoint is gone, a Wait for with a limit
+  (`[job, 4, input, state, seconds]`) that waited longer, and a Grip told to check its hold (`[job, 2, 1, 1]`) that
+  has nothing in it 0.3 s after closing. With `faultTag` or `resetTag` declared and named, the failure latches: Fault
+  reads true, Done and Ready read false, and Execute is ignored until a rising edge on Reset. A robot with a Fault
+  tag and no Reset tag clears the fault on the next Execute. The arm, the grip and the outputs stay as the job left
+  them, so the program's recovery is Reset and then a job that takes the arm home. With neither tag named the job
+  ends at the failed step and Done reads true, so name a Fault tag on any robot whose jobs check a grip or limit a
+  wait. Enable is not a fault: dropping it holds the job, and raising it carries on.
 - Motion is one coordinated trapezoidal profile per move over every joint, and blend points overlap two moves so
   each joint's speed changes smoothly.
 - It reads the part's params by fixed names, declared like any other params (the list is on `RobotController` in

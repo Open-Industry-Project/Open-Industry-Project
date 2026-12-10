@@ -43,9 +43,13 @@ function robot(overrides: Record<string, ParamValue> = {}) {
   const grips: Record<string, boolean> = {}
   let exec = false
   let prevExec = false
+  // the tags as the last tick left them, for an edge on any tag but Execute
+  let before: Record<string, number | boolean> = {}
+  // what the vacuum holds, as the sim would report it: how far the load reaches, or undefined for nothing
+  const held: { reach: number | undefined } = { reach: undefined }
   const ctx = {
     params, dt: DT, joints, grips, lamps: {},
-    rising: () => exec && !prevExec,
+    rising: (t: string) => (t === 'Exec' ? exec && !prevExec : tags[t] === true && before[t] !== true),
     readNumber: (t: string) => Number(tags[t] ?? 0),
     readTag: (t: string) => tags[t] === true,
     // a tag the test sets stands for a program driving it (an enable tag counts only while driven)
@@ -57,15 +61,16 @@ function robot(overrides: Record<string, ParamValue> = {}) {
   }
   // the host's controller, over the rig's joints, as sim/embeddedBehavior.ts gives it to the part
   const controller = createRobot(def.robot === true ? {} : def.robot, JOINTS)
-  ctx.robot = { step: () => controller.step(ctx) }
+  ctx.robot = { step: () => controller.step(ctx, { heldReach: () => held.reach }) }
   const tick = (): number[] => {
     def.step!(ctx as never)
     prevExec = exec
+    before = { ...tags }
     return ['j1', 'j2', 'j3', 'j4', 'j5', 'j6'].map((j) => joints[j]! * R2D)
   }
   tick()
   return {
-    tags, reported, grips, tick,
+    tags, reported, grips, held, tick,
     /** set the command, pulse Execute for one tick, and return the poses of that tick */
     run(cmd: number): number[] {
       tags['Cmd'] = cmd
@@ -251,6 +256,144 @@ describe('six-axis robot jobs', () => {
     r.run(1)
     r.untilDone()
     expect(near(r.tick(), WAYPOINTS[0]!)).toBe(true)
+  })
+
+  describe('status and fault', () => {
+    const STATUS = { readyTag: 'Ready', busyTag: 'Busy', homeTag: 'Home' }
+    const FAULT = { faultTag: 'Fault', resetTag: 'Reset' }
+    const ticks = (r: ReturnType<typeof robot>, count: number): void => {
+      for (let i = 0; i < count; i++) r.tick()
+    }
+
+    it('reads Ready and At home while idle at home, Busy for the whole job, and At home again only once back', () => {
+      const r = robot({ ...STATUS, jobs: [[0, MOVE, 3, 1], [0, MOVE, 0, 0]] })
+      expect([r.tags['Ready'], r.tags['Busy'], r.tags['Home']]).toEqual([true, false, true])
+      r.run(1)
+      let homeMidJob = 0
+      do {
+        r.tick()
+        expect(r.tags['Busy']).toBe(r.tags['Done'] !== true)
+        expect(r.tags['Ready']).toBe(r.tags['Done'])
+        if (r.tags['Done'] !== true && r.tags['Home'] === true) homeMidJob++
+      } while (r.tags['Done'] !== true)
+      // the arm leaves home within a tick or two of the Execute and is away for the rest of the job
+      expect(homeMidJob).toBeLessThan(3)
+      expect(r.tags['Home']).toBe(true)
+    })
+
+    it('is not At home standing anywhere else, and is on a joint a whole turn from the taught angle', () => {
+      const away = robot({ ...STATUS, jobs: [[0, MOVE, 3, 0]] })
+      away.run(1)
+      away.untilDone()
+      expect(away.tags['Home']).toBe(false)
+      const turned = robot({ ...STATUS, pose: [[0, -45, 90, 25, 75, 360]] })
+      expect(turned.tags['Home']).toBe(true)
+    })
+
+    it('is not Ready while not enabled', () => {
+      const r = robot({ ...STATUS, enableTag: 'Safe' })
+      r.tags['Safe'] = false
+      r.tick()
+      expect(r.tags['Ready']).toBe(false)
+      r.tags['Safe'] = true
+      r.tick()
+      expect(r.tags['Ready']).toBe(true)
+    })
+
+    it('faults on a Wait for that runs past its limit, and holds the fault until Reset', () => {
+      const r = robot({ ...STATUS, ...FAULT, in1Tag: 'PalletIn', jobs: [[0, WAIT_FOR, 0, 1, 0.5], [0, MOVE, 3, 0]] })
+      r.run(1)
+      ticks(r, 20)
+      expect(r.tags['Fault']).toBe(false)
+      ticks(r, 20)
+      expect([r.tags['Fault'], r.tags['Done'], r.tags['Ready'], r.tags['Busy']]).toEqual([true, false, false, false])
+      // the job stopped at the step that failed
+      expect(near(r.tick(), WAYPOINTS[0]!)).toBe(true)
+      // Execute is ignored while in fault
+      r.tags['PalletIn'] = true
+      r.run(1)
+      ticks(r, 30)
+      expect(r.tags['Fault']).toBe(true)
+      expect(near(r.tick(), WAYPOINTS[0]!)).toBe(true)
+      r.tags['Reset'] = true
+      r.tick()
+      expect([r.tags['Fault'], r.tags['Done'], r.tags['Ready']]).toEqual([false, true, true])
+      r.run(1)
+      expect(near(r.untilDone().at(-1)!, WAYPOINTS[3]!)).toBe(true)
+    })
+
+    it('stops the limit clock of a Wait for while not enabled', () => {
+      const r = robot({ ...FAULT, enableTag: 'Safe', in1Tag: 'PalletIn', jobs: [[0, WAIT_FOR, 0, 1, 0.5]] })
+      r.tags['Safe'] = true
+      r.run(1)
+      ticks(r, 10)
+      r.tags['Safe'] = false
+      ticks(r, 120)
+      expect(r.tags['Fault']).toBe(false)
+      r.tags['Safe'] = true
+      ticks(r, 40)
+      expect(r.tags['Fault']).toBe(true)
+    })
+
+    it('never faults a Wait for with no limit', () => {
+      const r = robot({ ...FAULT, in1Tag: 'PalletIn', jobs: [[0, WAIT_FOR, 0, 1]] })
+      r.run(1)
+      ticks(r, 60 * 30)
+      expect([r.tags['Fault'], r.tags['Done']]).toEqual([false, false])
+    })
+
+    it('faults on a checked Vacuum that lifted nothing, and passes one as soon as it holds', () => {
+      const jobs = [[0, VACUUM, 1, 1], [0, MOVE, 3, 0]]
+      const empty = robot({ ...FAULT, jobs })
+      empty.run(1)
+      ticks(empty, 30)
+      expect(empty.tags['Fault']).toBe(true)
+      // the vacuum stays as the job left it
+      expect(empty.grips['gripper']).toBe(true)
+      expect(near(empty.tick(), WAYPOINTS[0]!)).toBe(true)
+
+      const full = robot({ ...FAULT, jobs })
+      full.run(1)
+      ticks(full, 3)
+      full.held.reach = 0.2
+      expect(near(full.untilDone().at(-1)!, WAYPOINTS[3]!)).toBe(true)
+      expect(full.tags['Fault']).toBe(false)
+    })
+
+    it('does not check a Vacuum step that does not ask for it', () => {
+      const r = robot({ ...FAULT, jobs: [[0, VACUUM, 1], [0, MOVE, 3, 0]] })
+      r.run(1)
+      expect(near(r.untilDone().at(-1)!, WAYPOINTS[3]!)).toBe(true)
+      expect(r.tags['Fault']).toBe(false)
+    })
+
+    it('faults on a Move whose waypoint is gone', () => {
+      const r = robot({ ...FAULT, jobs: [[0, MOVE, -1, 0], [0, MOVE, 3, 0]] })
+      r.run(1)
+      ticks(r, 30)
+      expect([r.tags['Fault'], r.tags['Done']]).toEqual([true, false])
+    })
+
+    it('with a Fault tag and no Reset tag, clears the fault on the next Execute and runs it', () => {
+      const r = robot({ faultTag: 'Fault', in1Tag: 'PalletIn', jobs: [[0, WAIT_FOR, 0, 1, 0.2], [0, MOVE, 3, 0]] })
+      r.run(1)
+      ticks(r, 30)
+      expect(r.tags['Fault']).toBe(true)
+      r.tags['PalletIn'] = true
+      r.run(1)
+      expect(r.tags['Fault']).toBe(false)
+      expect(near(r.untilDone().at(-1)!, WAYPOINTS[3]!)).toBe(true)
+    })
+
+    it('with neither tag named, a failed step ends the job and the robot takes the next', () => {
+      const r = robot({ in1Tag: 'PalletIn', jobs: [[0, WAIT_FOR, 0, 1, 0.2], [0, MOVE, 3, 0]] })
+      r.run(1)
+      r.untilDone()
+      expect(near(r.tick(), WAYPOINTS[0]!)).toBe(true)
+      r.tags['PalletIn'] = true
+      r.run(1)
+      expect(near(r.untilDone().at(-1)!, WAYPOINTS[3]!)).toBe(true)
+    })
   })
 
   it('without jobs, still takes a waypoint number and the vacuum tag (single-move mode)', () => {
