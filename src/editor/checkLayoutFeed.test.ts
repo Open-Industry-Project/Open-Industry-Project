@@ -101,6 +101,11 @@ describe('box feed onto a driven belt', () => {
     expect(feeds(parts, opts(false))).toEqual([])
     expect(feeds(parts, driven('BeltRun', 'Feed'))).toEqual([])
   })
+
+  it('is quiet for an On each enable spawner on its own tag: the program orders each item, stopped belt or not', () => {
+    const parts = [belt(), spawner({ runTag: 'Feed', release: 'enable' })]
+    expect(feeds(parts, { ...driven('BeltRun', 'Feed'), feedRunsWithoutBelt: () => true })).toEqual([])
+  })
 })
 
 describe('exerciseProgram: the evidence', () => {

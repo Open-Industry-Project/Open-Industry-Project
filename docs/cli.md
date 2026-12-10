@@ -186,7 +186,8 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   height step or a few degrees: the snap engine is asked where the part would seat, so a pose typed in passes when
   it is the pose the snap gives), when a conveyor is pitched or rolled (the run builds a rig's beams, zones,
   bodies and decks at a part's tilt, but a conveyor's joins, guards and flow are worked out level), and when a box spawner drops onto a belt the program starts and stops without being held
-  with it by `conveyorId` + `keepSpacing`: boxes stack on the stopped belt. It warns too when two conveyors are mated
+  with it by `conveyorId` + `keepSpacing`: boxes stack on the stopped belt. A spawner on a run tag of its own that drops
+  On each enable is dispensing to order (a load put on a waiting pallet) and is left alone. It warns too when two conveyors are mated
   end to end and both discharge there. It fails on a part whose product (a spawner's Product) is not a cargo part
   of the project, which would make nothing in a run and say nothing; `add-part`, `edit-part` and the agent door refuse
   such a value when it is written. `--graph` prints the line as a graph (src/core/flow/lineGraph.ts): one line a

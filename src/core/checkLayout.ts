@@ -508,6 +508,9 @@ function runTagOf(part: PartInstance): string {
  *     first box after a restart lands on the one the stopped belt still carries under the drop. Explicit pairing
  *     only: through program logic (a copy, an implication) this check cannot tell a belt stopped every cycle from
  *     one stopped by an E-stop, and the box spawner's own doc names this pairing as where keepSpacing belongs.
+ *
+ * A spawner on its own tag that drops On each enable is dispensing to order: the program asks for each item, and an
+ * item put on a stopped conveyor is how a load is built on a pallet. The second case does not apply to it.
  *     Not while `keepSpacing` is switched out (the spawner's On each enable release, which drops at every enable on
  *     purpose and ignores it): then it is neither the cause nor the fix.
  */
@@ -547,6 +550,8 @@ function feedFindings(parts: readonly PartInstance[], driven: ReadonlySet<string
         'still under the drop. Fix: keepSpacing = true'
     } else if (!gated) {
       detail = `drops boxes onto ${beltName}, whose runTag "${beltTag}" is driven, and nothing holds it (no conveyorId, no driven runTag): whenever the belt stops, boxes stack at the drop point. ${fix}`
+    } else if (!spacing) {
+      continue // On each enable on its own tag: each item is the program's order, onto a stopped belt or not
     } else if (seen?.(feedTag, beltTag) === true) {
       detail = `drops boxes onto ${beltName} but runs on its own runTag "${feedTag}", which the program drives on while the belt's "${beltTag}" is off: whenever it does, boxes stack at the drop point. ${fix}`
     } else continue
