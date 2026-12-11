@@ -17,6 +17,7 @@
 // It is a set of facts for a reader that wants the line's shape (an agent, check-layout, a guide). It says what the
 // geometry offers, not what the program does: a divert is listed whether or not anything pushes cargo down it.
 
+import { conveyingSurfaceAt } from '../conveyor/conveyorSurface'
 import { blankNonCode } from '../determinism'
 import { bedBodyBounds, isConveyorLike, partFootprint, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
 import type { PartPackage } from '../parts/partPackage'
@@ -170,7 +171,12 @@ export function dropTarget(feed: PartInstance, parts: readonly PartInstance[]): 
   return conveyingBelow(feed.position, parts, DROP_REACH, feed)
 }
 
-/** the highest conveying part whose footprint a point stands over, with its top at or below the point and within `reach` of it */
+/**
+ * The highest conveying part whose footprint a point stands over, with its top at or below the point and within
+ * `reach` of it. The top is the conveying surface under the point where the part has a bed, since the footprint's top
+ * is the highest point of the part: the raised end of a sloped belt, or the mast of a machine made from a model, which
+ * a pick over the deck stands below.
+ */
 function conveyingBelow(point: readonly [number, number, number], parts: readonly PartInstance[], reach: number, feed?: PartInstance): PartInstance | null {
   const [fx, fy, fz] = point
   let best: PartInstance | null = null
@@ -186,7 +192,7 @@ function conveyingBelow(point: readonly [number, number, number], parts: readonl
     }
     const l = toLocalXZ(c, fx, fz)
     if (Math.abs(l.x - (fp.cx ?? 0)) > fp.hx || Math.abs(l.z - (fp.cz ?? 0)) > fp.hz) continue
-    const top = c.position[1] + fp.y1
+    const top = conveyingSurfaceAt(c, fx, fz, fy)?.y ?? c.position[1] + fp.y1
     if (top > fy + 0.05 || fy - top > reach || top <= bestTop) continue
     best = c
     bestTop = top

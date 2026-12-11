@@ -6,6 +6,7 @@ import { registerPackage } from '../core/parts/partRegistry'
 import { checkLayout } from '../core/checkLayout'
 import { formatLineGraph, lineGraph } from '../core/flow/lineGraph'
 import { robotCarriesOf } from '../core/flow/robotCarries'
+import { conveyingSurfaceAt } from '../core/conveyor/conveyorSurface'
 import { commitSnap } from '../core/snap/snapCommit'
 import { joinPort } from '../core/snap/snapConveyor'
 import { findSnap } from '../core/snap/snapFeatures'
@@ -30,6 +31,7 @@ const BOX = loadPkg('box')
 const SPAWNER = loadPkg('box-spawner')
 const DESPAWNER = loadPkg('despawner')
 const ROBOT = loadPkg('six-axis-robot')
+const BELT = loadPkg('belt-conveyor')
 
 const DECK = 0.75
 function roller(id: string, at: [number, number, number], rotationY: number, length: number): SdkPart {
@@ -142,6 +144,20 @@ describe('lineGraph', () => {
     expect(robotCarriesOf(idle)).toEqual([])
     expect(formatLineGraph(lineGraph([idle, parts[1]!])).at(-1)).toBe('  at no conveying part: idle')
     expect(robotCarriesOf(parts[1]!)).toBeNull()
+  })
+
+  it('joins a robot to a sloped belt by the deck under its pick, not by the raised end of the belt', () => {
+    const robot = createSdkPart(ROBOT, 'robot', [0, 1, 0], 0.4)
+    Object.assign(robot.params, { jobs: [[0, 1, 1, 0], [0, 2, 1, 0], [0, 1, 2, 0], [0, 2, 0, 0]] })
+    const { pick } = robotCarriesOf(robot)![0]!
+    // a belt that runs level 0.3 m, then declines 20 deg for 1.2 m, its low end under the pick
+    const belt = createSdkPart(BELT, 'in', [pick[0] - 1.35, pick[1], pick[2]], 0)
+    Object.assign(belt.params, { segments: [[0.3, 0], [1.2, -20]], width: 0.6 })
+    const under = conveyingSurfaceAt(belt, pick[0], pick[2])!
+    belt.position = [belt.position[0], belt.position[1] + pick[1] - 0.3 - under.y, belt.position[2]]
+    // the raised end stands above the grip, so the belt's highest point is no guide to what is under the pick
+    expect(conveyingSurfaceAt(belt, belt.position[0] + 0.1, pick[2])!.y).toBeGreaterThan(pick[1])
+    expect(edges([robot, belt])).toEqual(['in -> robot picks'])
   })
 
   it('leaves out a conveyor that stands apart, and a part that conveys nothing', () => {
