@@ -19,10 +19,9 @@ import {
 import { base64ToBytes } from '../../core/parts/partAssets'
 import { partDisplayName } from '../../core/parts/partDisplayName'
 import type { PartInstance, SceneJSON } from '../../core/types'
-import { watchNameOf } from '../../core/watchKeys'
-import { watchElementKey } from '../../core/watchTable'
+import { resolveWatchKey } from '../../core/watchKeys'
 import type { TagValue } from '../../plc'
-import { declaredAliases } from '../../plc/link/plcLink'
+import { watchAliasesOf } from '../../plc/link/plcLink'
 import { surfaceFor } from '../program/programWorkerClient'
 import { editTarget } from '../store/store'
 import { problemsClearFor, testFailedLast, testFailedWhy, testMark, testPassedSince } from './observed'
@@ -183,45 +182,15 @@ function shown(v: unknown): string {
 
 type Watch = Readonly<Record<string, TagValue>>
 
-// the declared bare-name aliases by their upper-cased spelling, one map per alias map
-const declaredByUpper = new WeakMap<ReadonlyMap<string, string>, Map<string, string>>()
-
-/** The table's key for `name`, or null: a listed key in any case, else an element the table answers without listing
- *  it (an array too long to list, a block's input). The table answers such an element in any case, and without its
- *  program instance when one instance holds it (core/watchTable.ts), so `Lane1.PT` is `Main.Lane1.PT`. */
-function keyOf(watch: Watch, name: string): string | null {
-  return watchNameOf(watch, name) ?? watchElementKey(watch, name)
-}
-
-/** The variable a bare name the program declares stands for, in any case: its inputs, outputs and bindable variables.
- *  Only those are indexed, since walking the whole table (plcLink.ts `Aliases`) builds every alias of a large
- *  program, about 0.9 s on an 800-part line. */
-function declaredAliasInAnyCase(aliases: ReadonlyMap<string, string>, tag: string): string | undefined {
-  const declared = declaredAliases(aliases)
-  if (declared.size === 0) return undefined
-  let m = declaredByUpper.get(aliases)
-  if (!m) {
-    m = new Map([...declared].map(([bare, target]) => [bare.toUpperCase(), target]))
-    declaredByUpper.set(aliases, m)
-  }
-  return m.get(tag.toUpperCase())
-}
-
 /**
  * The running program's key for a tag a step names, or null when it has none. The tag is read as the rest of the
- * editor reads it: IEC names ignore case, and a controller running one program instance also answers to its variables
- * by bare name, so `OutCount` is `Main.OutCount` there (src/plc/DEVICE-IO.md, controller.plcAliases).
- *
- * A declared name is looked up first, in any case. Anything else is asked of the aliases by `get`, which builds the
- * whole table only for a path inside a variable (`Lane1.Count`) and needs that path in its declared case.
+ * editor reads it (core/watchKeys.ts resolveWatchKey): IEC names ignore case, a controller running one program
+ * instance also answers to its variables by bare name, so `OutCount` is `Main.OutCount` there (src/plc/DEVICE-IO.md,
+ * controller.plcAliases), and an element the table answers without listing it is read without its instance too, so
+ * `Lane1.PT` is `Main.Lane1.PT`.
  */
 function tagKey(ctx: TutorialContext, watch: Watch, tag: string): string | null {
-  const own = keyOf(watch, tag)
-  if (own !== null) return own
-  const aliases = ctx.controller.plcAliases
-  if (!aliases) return null
-  const target = declaredAliasInAnyCase(aliases, tag) ?? aliases.get(tag)
-  return target === undefined ? null : keyOf(watch, target)
+  return resolveWatchKey(watch, tag, watchAliasesOf(ctx.controller.plcAliases))
 }
 
 /** the running program's table, or null while it is stopped */

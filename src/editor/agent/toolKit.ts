@@ -13,20 +13,23 @@ import { allPartDiagnostics, partDiagnosticsOverflowed } from '../../core/parts/
 import { isKnownDialect } from '../../core/dialect'
 import { controllerFor } from '../../plc/controller'
 import { collectProblems } from '../problems'
+import { resolveWatchKey } from '../../core/watchKeys'
+import { watchAliasesOf } from '../../plc/link/plcLink'
 
 /** The slice of the controller the tools use, so a test can hand in a stand-in (null = no viewport mounted yet). */
 export type AgentController = Pick<EditorController, 'run' | 'stop' | 'plcWatch' | 'writePlcValue' | 'plcFault'> &
   Partial<Pick<EditorController, 'sim' | 'view' | 'lastFrame' | 'plcScanTimes' | 'plcForces' | 'forcePlcValue' | 'forceHolds' | 'releasePlcForces' | 'plcAliases' | 'setPaused' | 'stepBy' | 'externalPlcAvailable'>>
 
 /**
- * The running program's key for a tag an agent names. A controller running one program instance also answers to its
- * variables by bare name (src/plc/DEVICE-IO.md), so `Start` is `Main.Start` there. A name the program holds as given
- * is kept.
+ * The running program's key for a tag an agent names, found as every reader of a tag finds it (core/watchKeys.ts
+ * resolveWatchKey): in any case, and by bare name on a controller running one program instance (src/plc/DEVICE-IO.md),
+ * so `start` is `Main.Start` there. With no program running, or a name the program does not hold, the name's alias
+ * or the name itself, for the tool's own refusal to name (and release_forces to release a force held through a stop).
  */
 export function watchKeyOf(controller: AgentController, name: string): string {
   const watch = controller.plcWatch
-  if (watch && name in watch) return name
-  return controller.plcAliases?.get(name) ?? name
+  const aliases = controller.plcAliases
+  return (watch ? resolveWatchKey(watch, name, watchAliasesOf(aliases)) : null) ?? aliases?.get(name) ?? name
 }
 
 /** A rectangle of the editor window in CSS pixels. */

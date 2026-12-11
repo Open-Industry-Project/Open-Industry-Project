@@ -7,6 +7,7 @@
 // backend directly.
 
 import { memoryTable, watchLists } from '../../core/watchTable'
+import type { WatchAliases } from '../../core/watchKeys'
 import { compile } from '../compile'
 import type { CompiledProgram, NumberCells, TagCell, TagPort, TagValue, TaskInfo, VarInfo, WatchPlan } from '../types'
 
@@ -132,7 +133,8 @@ export class Aliases implements ReadonlyMap<string, string> {
 
   constructor(
     private readonly prog: AliasSource,
-    private readonly prefix: string,
+    /** the sole instance's name and a dot (`Main.`): every alias is this and the bare name */
+    readonly prefix: string,
   ) {
     const P = prefix.toUpperCase()
     const own = (n: string): boolean => n.toUpperCase().startsWith(P)
@@ -209,6 +211,13 @@ export function aliasesOfProgram(prog: AliasSource): ReadonlyMap<string, string>
  *  the table was not built on demand. Every alias whose variable is one of those names is among them. */
 export function declaredAliases(aliases: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
   return aliases instanceof Aliases ? aliases.declared : aliases
+}
+
+/** A link's aliases as core/watchKeys.ts `resolveWatchKey` reads them: the declared ones in any case, and any other
+ *  under the instance's prefix, so a table built on demand is never asked for a path (which builds all of it). */
+export function watchAliasesOf(aliases: ReadonlyMap<string, string> | null | undefined): WatchAliases | undefined {
+  if (!aliases) return undefined
+  return { aliases, declared: declaredAliases(aliases), instance: aliases instanceof Aliases ? aliases.prefix : null }
 }
 
 /** `names`, each followed by its bare alias when it has one. The names are ones a scene binds by. */

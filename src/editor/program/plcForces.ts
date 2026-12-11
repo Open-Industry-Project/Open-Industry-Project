@@ -4,9 +4,10 @@
 // this only reads it.
 
 import { useEffect, useState } from 'react'
-import { keySetOf } from '../../core/watchKeys'
-import { isWatchWord, watchElementKey, watchKeysOf, watchReadOnly } from '../../core/watchTable'
+import { resolveWatchKey } from '../../core/watchKeys'
+import { isWatchWord, watchReadOnly } from '../../core/watchTable'
 import type { TagValue } from '../../plc'
+import { watchAliasesOf } from '../../plc/link/plcLink'
 import { deviceTags, devicesForTag, type DeviceTags, type DeviceTagUse, type TaggedPart } from '../../plc/bindings'
 
 export type Forces = Readonly<Record<string, number | boolean | string>>
@@ -32,50 +33,27 @@ export function usePlcForces(controller: ForceSource | null | undefined): Forces
   return forces
 }
 
-// the image's keys by their upper-case spelling: IEC names are case-insensitive. One per key set (core/watchKeys.ts):
-// a running program's image is a new object on every send, with the same keys.
-const byUpper = new WeakMap<object, Map<string, string>>()
-function upperKey(watch: Readonly<Record<string, TagValue>>, name: string): string | undefined {
-  const set = keySetOf(watch)
-  let m = byUpper.get(set)
-  if (!m) {
-    m = new Map(watchKeysOf(watch).map((k) => [k.toUpperCase(), k]))
-    byUpper.set(set, m)
-  }
-  const listed = m.get(name.toUpperCase())
-  if (listed !== undefined) return listed
-  // an element of an array too long to be among the keys is asked of the table (core/watchTable.ts), and taken only
-  // under the name as written: a force never binds by a suffix
-  const element = watchElementKey(watch, name)
-  return element !== null && element.toUpperCase() === name.toUpperCase() ? element : undefined
-}
-
-/** The variable a tag name means: its alias's target (case-insensitive, as IEC names are), or the name itself. */
-function aliasTarget(tag: string, aliases: Aliases | undefined): string {
-  if (!aliases || aliases.size === 0) return tag
-  const u = tag.toUpperCase()
-  for (const [bare, target] of aliases) if (bare.toUpperCase() === u) return target
-  return tag
-}
+// an element the table answers without listing it is taken only under the name as written: a force never binds by a
+// suffix (core/watchKeys.ts resolveWatchKey)
+const AS_SPELLED = { elementAsSpelled: true }
 
 /**
  * The running program's watch key for a tag a part names: the variable a force on that field holds. The tag binds as
- * the link binds it, by its exact name or the link's own alias for it (never by a suffix guess: a struct field or one
- * of two instances that happens to end in the name is not what the part reads). One bit of a word (`Status.3`) is its
- * word's key and the bit. Null when there is none to force: stopped, an empty field, a direct address such as %IX0.0
+ * the link binds it, by its name in any case or the link's own alias for it (core/watchKeys.ts resolveWatchKey; never
+ * by a suffix guess: a struct field or one of two instances that happens to end in the name is not what the part
+ * reads). One bit of a word (`Status.3`, or `Main.Status.3` named bare) is its word's key and the bit. Null when there is none to force: stopped, an empty field, a direct address such as %IX0.0
  * (no program variable), a name the program does not bind, or a function block's
  * value (which only the block and its calls set).
  */
 export function forceKeyOf(tag: string, watch: Readonly<Record<string, TagValue>> | null | undefined, aliases?: Aliases): string | null {
   const t = tag.trim()
   if (!watch || t === '' || t.startsWith('%')) return null
-  const name = aliasTarget(t, aliases)
-  const key = upperKey(watch, name)
-  if (watchReadOnly(watch, key ?? name)) return null
-  if (key !== undefined) return key
-  const bit = /^(.+)\.([0-9]+)$/.exec(name)
-  const word = bit ? upperKey(watch, bit[1]!) : undefined
-  return word !== undefined && !watchReadOnly(watch, word) && isWatchWord(watch[word]) && Number(bit![2]) < 64 ? `${word}.${bit![2]}` : null
+  const names = watchAliasesOf(aliases)
+  const key = resolveWatchKey(watch, t, names, AS_SPELLED)
+  if (key !== null) return watchReadOnly(watch, key) ? null : key
+  const bit = /^(.+)\.([0-9]+)$/.exec(t)
+  const word = bit ? resolveWatchKey(watch, bit[1]!, names, AS_SPELLED) : null
+  return word !== null && !watchReadOnly(watch, word) && isWatchWord(watch[word]) && Number(bit![2]) < 64 ? `${word}.${bit![2]}` : null
 }
 
 /**

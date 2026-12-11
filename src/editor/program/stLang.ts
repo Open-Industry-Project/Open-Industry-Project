@@ -16,8 +16,8 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { BUILTIN_FUNCTIONS, KEYWORDS as ST_KEYWORDS, SCALAR_TYPES, USER_FB_TYPES, valueRefs, watchScopes } from '../../plc'
 import type { Controller } from '../../core/controller'
-import { keySetOf } from '../../core/watchKeys'
-import { watchElementKey, watchIsEmpty, watchKeysOf } from '../../core/watchTable'
+import { foldedKeysOf, resolveWatchKey } from '../../core/watchKeys'
+import { watchIsEmpty } from '../../core/watchTable'
 import type { MonitoredProgram, TagValue, WatchInstance } from '../../plc'
 import { parseStructure } from '../../plc/structure'
 // `t` is the highlighter's tags here; the i18n lookup is `msg`
@@ -346,38 +346,19 @@ function docWatchKeys(doc: Text, live: LiveImage): { keys: (string | null)[]; sh
 
 /** A watch image's keys by their upper-cased spelling: IEC names ignore case, and the text may spell one differently
  *  from its declaration. One per key set (core/watchKeys.ts): a running program's image is a new object on every
- *  send, with the same keys. */
-const upperKeys = new WeakMap<object, Map<string, string>>()
-/** @internal exported for watchKeySetReaders.test.ts */
-export function keysByUpper(values: Readonly<Record<string, TagValue>>): Map<string, string> {
-  const set = keySetOf(values)
-  let m = upperKeys.get(set)
-  if (!m) {
-    m = new Map(watchKeysOf(values).map((k) => [k.toUpperCase(), k]))
-    upperKeys.set(set, m)
-  }
-  return m
+ *  send, with the same keys.
+ *  @internal exported for watchKeySetReaders.test.ts */
+export function keysByUpper(values: Readonly<Record<string, TagValue>>): ReadonlyMap<string, string> {
+  return foldedKeysOf(values)
 }
 
-// per key set: the names asked of the table, upper-cased, and the keys it gave for them
-const askedKeys = new WeakMap<object, Map<string, string | null>>()
+const AS_SPELLED = { elementAsSpelled: true }
 /** The image's key for a name, in any case. One that is not among the keys (an element of an array too long to list, a
- *  function block's input) is asked of the table, and taken only under the name as it is spelled.
+ *  function block's input) is asked of the table, and taken only under the name as it is spelled: the text names a
+ *  variable in its own scope, and the names it reads were made into keys by its scopes (docWatchKeys).
  *  @internal exported for watchKeySetReaders.test.ts */
 export function imageKey(values: Readonly<Record<string, TagValue>>, name: string): string | null {
-  const upper = name.toUpperCase()
-  const listed = keysByUpper(values).get(upper)
-  if (listed !== undefined) return listed
-  if (!/[.[]/.test(upper)) return null
-  const set = keySetOf(values)
-  let asked = askedKeys.get(set)
-  if (!asked) askedKeys.set(set, (asked = new Map()))
-  let key = asked.get(upper)
-  if (key === undefined) {
-    const found = watchElementKey(values, name)
-    asked.set(upper, (key = found !== null && found.toUpperCase() === upper ? found : null))
-  }
-  return key
+  return resolveWatchKey(values, name, undefined, AS_SPELLED)
 }
 
 /** has the image any value (without listing its keys) */
