@@ -116,6 +116,24 @@ describe('conditions', () => {
 })
 
 describe('conditions that prove an outcome', () => {
+  it('reads a tag as the rest of the editor does: by its bare name under one program instance, and in any case', () => {
+    // a controller running one program instance keeps its variables as `Main.<name>` and answers to the bare name
+    const plcAliases = new Map([['OutCount', 'Main.OutCount'], ['Lift', 'Main.Lift'], ['Chain', 'Main.Chain']])
+    const running = (watch: Fake): TutorialContext => ctx({ running: true }, { plcWatch: watch, plcAliases })
+    const count = gateOf({ when: 'tagValue', tag: 'OutCount', equals: 3 })
+    expect(count.done(running({ 'Main.OutCount': 3 }))).toBe(true)
+    expect(count.waiting!(running({ 'Main.OutCount': 2 }))).toBe('Waiting for OutCount to be 3. It is 2.')
+    expect(gateOf({ when: 'tagValue', tag: 'outcount', equals: 3 }).done(running({ 'Main.OutCount': 3 }))).toBe(true)
+    expect(gateOf({ when: 'tagValue', tag: 'main.outcount', equals: 3 }).done(running({ 'Main.OutCount': 3 }))).toBe(true)
+    expect(gateOf({ when: 'tagValue', tag: 'Missing', equals: 3 }).waiting!(running({ 'Main.OutCount': 3 }))).toMatch(/no variable named Missing/)
+    // a member of a block instance, named under the program instance
+    expect(gateOf({ when: 'tagValue', tag: 'Main.Lane1.SpawnOK', equals: true }).done(running({ 'Main.Lane1.SpawnOK': true }))).toBe(true)
+    const seq = gateOf({ when: 'tagSequence', tags: ['Lift', 'chain'] })
+    seq.begin?.(running({ 'Main.Lift': false, 'Main.Chain': false }))
+    expect(seq.done(running({ 'Main.Lift': true, 'Main.Chain': false }))).toBe(false)
+    expect(seq.done(running({ 'Main.Lift': true, 'Main.Chain': true }))).toBe(true)
+  })
+
   it('tagValue with times counts the times the tag came to hold the value since the step came up', () => {
     const gate = gateOf({ when: 'tagValue', tag: 'Chain', equals: true, times: 2 })
     const at = (v: boolean): TutorialContext => ctx({ running: true }, { plcWatch: { Chain: v } })
