@@ -1191,14 +1191,22 @@ one GLB, a node per link, drawn by that link (`node`).
   takes the hand off: the hand's links are `showParam: 'tool=hand'` (`robot.hand` in the declaration), and the app's
   tool mounts on the link the hand was fixed to. A hand that is part of the arm's last moving link cannot come off,
   so that arm keeps only its hand.
-- **Ready pose**: an arm of revolute joints idles in a ready pose, also its Home waypoint: the tool pointing down in
-  front of the base (+X) at 40% of the arm's length out and 15% up, with the elbow as high as it goes. The pose an
-  arm was described in is often not a working one (a UR lies flat), and teaching by position starts from the idle
-  pose, so this keeps taught poses elbow up. An arm with a sliding joint, or one no ready pose reaches, idles at 0.
+- **Ready pose**: an arm idles in a ready pose, also its Home waypoint. When the folder holds an SRDF for the robot
+  (MoveIt's `.srdf`, its `<robot name>` the URDF's, or the only one) with a `group_state` named `home` (else
+  `ready`) that gives every arm joint a value, that pose is the ready pose. Otherwise an arm of revolute joints gets
+  one solved for: the tool pointing down in front of the base (+X) at 40% of the arm's length out and 15% up, with
+  the elbow as high as it goes. The pose an arm was described in is often not a working one (a UR lies flat), and
+  teaching by position starts from the idle pose, so this keeps taught poses elbow up. An arm with a sliding joint,
+  or one no ready pose reaches, idles at 0. `import-urdf` prints which it used.
+- **Joint speeds**: each arm joint's `<limit velocity>` becomes its Speed per joint (`jointSpeeds`), to the nearest
+  degree (or millimetre) per second, so the arm moves at its rated speeds. A joint whose limit gives none is 0
+  there and runs at the Joint speed (`speed`, 60 °/s). Accelerations are not in URDF: set `jointAccels` from the
+  robot's data.
 - **mimic** becomes a joint `mimic`, so a gripper's second finger follows the first. A follower of a fixed or
   missing joint, or of one that follows another itself, moves on its own and is listed.
-- **Not imported**: inertia, floating and planar joints (the link stays put), and Gazebo tags. Each is
-  listed in a message after the import.
+- **Not imported**: inertia, effort limits, floating and planar joints (the link stays put), Gazebo tags, and an
+  SRDF's groups, collision exclusions and poses other than its home. The floating and planar joints are listed in a
+  message after the import.
 - **xacro** is expanded to URDF first (core/xacro.ts), as ROS's `xacro` tool does, so a description published only
   as xacro imports without ROS. Properties, arguments, macros (defaults, `^`, `*block`, `**content`), includes, `if`
   and `unless`, `insert_block`, `element` and `attribute` are read, with `$(arg)`, `$(find)`, `$(eval)`,

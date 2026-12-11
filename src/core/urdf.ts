@@ -187,6 +187,48 @@ function vec3(s: string | undefined, fallback: UrdfVec3): UrdfVec3 {
   return parts as UrdfVec3
 }
 
+/** A named pose of an SRDF file (the semantic description MoveIt keeps beside a URDF): `<group_state>`'s joint values,
+ *  radians or metres by URDF joint name. */
+export interface SrdfPose {
+  name: string
+  group: string
+  joints: Record<string, number>
+}
+
+/** The robot name and the named poses of an SRDF document; null when it is not one (no `<robot>` root). */
+export function parseSrdf(text: string): { robot: string; poses: SrdfPose[] } | null {
+  let root: XmlNode
+  try {
+    root = parseXml(text, 'SRDF')
+  } catch {
+    return null
+  }
+  if (root.name !== 'robot') return null
+  const poses: SrdfPose[] = []
+  for (const s of xmlKids(root, 'group_state')) {
+    if (!s.attrs.name) continue
+    const joints: Record<string, number> = {}
+    for (const j of xmlKids(s, 'joint')) {
+      const v = Number(j.attrs.value)
+      if (j.attrs.name && Number.isFinite(v)) joints[j.attrs.name] = v
+    }
+    poses.push({ name: s.attrs.name, group: s.attrs.group ?? '', joints })
+  }
+  return { robot: root.attrs.name ?? '', poses }
+}
+
+/** The names a robot's resting pose goes by in an SRDF, in the order one is taken */
+const SRDF_HOME_NAMES = ['home', 'ready']
+
+/** The pose an SRDF names home (else ready) that gives a value to every joint in `joints`; null when none does. */
+export function srdfHome(poses: readonly SrdfPose[], joints: readonly string[]): SrdfPose | null {
+  for (const want of SRDF_HOME_NAMES) {
+    const p = poses.find((s) => s.name.toLowerCase() === want && joints.every((j) => s.joints[j] !== undefined))
+    if (p) return p
+  }
+  return null
+}
+
 function num(s: string | undefined, fallback: number): number {
   const n = s === undefined ? NaN : Number(s)
   return Number.isFinite(n) ? n : fallback

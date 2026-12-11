@@ -64,7 +64,9 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   part's empty one. Its tools hang along the tool frame's +Z, ROS-Industrial's direction out of the flange;
   `--tool-axis +y` (or `-y`, `+x`, `-x`, `-z`) names another, for a description that says its flange normal is
   that axis. `--name`, `--description` and `--attribution` set those manifest fields, so a model under a licence
-  that asks for credit (CC BY) carries it from the start. Exit 1 = the robot could not be imported.
+  that asks for credit (CC BY) carries it from the start. An SRDF in the folder with a `home` (or `ready`) pose for
+  the arm gives the idle pose and Home waypoint, and the joints' `<limit velocity>` give Speed per joint; the output
+  says where each came from. Exit 1 = the robot could not be imported.
 - **`npm run shot-part -- <part-folder> [--pose j=v,...] [--sub-pose link=<json>]... [--focus x,y,z,r]`** - PNG views of
   one part at rest / posed, through the real renderer. `--sub-pose` poses a link as `ctx.setSubPose` does
   (`'carriage={"position":[0,0.2,0]}'`, `'slat[3]={"rotation":[0,0,1]}'` for one copy of a posable array);

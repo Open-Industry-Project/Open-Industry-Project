@@ -14,7 +14,7 @@
 // primitives take the URDF material's colour, or a neutral grey when the visual names none. URDF colours are sRGB.
 
 import * as THREE from 'three'
-import { parseUrdf, parseUrdfRoot, resolveMeshPath, rpyToQuat, type UrdfCollision, type UrdfGeometry, type UrdfRobot, type UrdfVisual } from '../core/urdf'
+import { parseSrdf, parseUrdf, parseUrdfRoot, resolveMeshPath, rpyToQuat, srdfHome, type SrdfPose, type UrdfCollision, type UrdfGeometry, type UrdfRobot, type UrdfVisual } from '../core/urdf'
 import { expandXacro, isXacroEntry, isXacroText, XACRO_YAML_TAGS, xacroSwitches } from '../core/xacro'
 import { safeRigName, urdfToRig, URDF_ASSET, type UrdfRigNote } from '../core/urdfRig'
 import type { UrdfToolAxis } from '../core/urdfToolAxis'
@@ -65,6 +65,23 @@ export interface UrdfImport {
   args: Record<string, string>
   /** a xacro description's on/off arguments that add or remove links, with the value used (xacroSwitches) */
   switches: Record<string, boolean>
+  /** where the robot's idle pose and Home waypoint came from: an SRDF's named pose (its file and the pose's name),
+   *  `solved` for a pose found with the tool pointing down, or `zero` for every joint at 0; absent for a rig that is
+   *  not a robot */
+  home?: { srdf: string; pose: string } | 'solved' | 'zero'
+  /** the arm joints whose speed the description's `<limit velocity>` gave (the part's Speed per joint) */
+  ratedJoints: number
+}
+
+/** An SRDF of the picked folder for `robot` (its `<robot name>` first, else the only one) and its poses. */
+async function srdfFor(files: ReadonlyMap<string, Blob>, robot: string): Promise<{ path: string; poses: SrdfPose[] } | null> {
+  const found: { path: string; robot: string; poses: SrdfPose[] }[] = []
+  for (const [path, blob] of files) {
+    if (!/\.srdf$/i.test(path)) continue
+    const srdf = parseSrdf(await blob.text())
+    if (srdf) found.push({ path: path.replaceAll('\\', '/'), ...srdf })
+  }
+  return found.find((f) => f.robot === robot) ?? (found.length === 1 ? found[0]! : null)
 }
 
 /**
@@ -201,7 +218,12 @@ export async function importUrdf(
 
   const boxes = new Map<string, Box3Like>()
   for (const [name, pieces] of byLink) boxes.set(name, boxOf(pieces))
-  const rig = urdfToRig(robot, { drawn: new Set(byLink.keys()), boxes, collisionBoxes, toolAxis })
+  const srdf = await srdfFor(files, robot.name)
+  // a home that names every moving joint first, else any: a pose for the arm group leaves the gripper out, and
+  // urdfToRig takes it only if it gives every arm joint a value
+  const moving = robot.joints.filter((j) => j.type === 'revolute' || j.type === 'continuous' || j.type === 'prismatic').map((j) => j.name)
+  const named = srdf ? (srdfHome(srdf.poses, moving) ?? srdfHome(srdf.poses, [])) : null
+  const rig = urdfToRig(robot, { drawn: new Set(byLink.keys()), boxes, collisionBoxes, toolAxis, ...(named ? { home: named.joints } : {}) })
   const nodes: LinkMeshes[] = [...byLink].map(([urdfName, pieces]) => ({ name: rig.linkNames.get(urdfName) ?? safeRigName(urdfName), pieces }))
   const { glb, triangles } = linkMeshesToGlb(nodes, images.images)
   const assets: PartAsset[] = nodes.length ? [{ id: URDF_ASSET, mime: 'model/gltf-binary', data: bytesToBase64(glb) }] : []
@@ -216,15 +238,18 @@ export async function importUrdf(
     geometry: rig.geometry,
     assets,
     materials: decl?.tool ? ROBOT_TOOL_MATERIALS : [],
-    ...(decl ? { behavior: robotBehavior(name, decl, armJoints, { tools: decl.tool !== undefined, hand: rig.hand, ready: rig.ready }) } : {}),
+    ...(decl ? { behavior: robotBehavior(name, decl, armJoints, { tools: decl.tool !== undefined, hand: rig.hand, ready: rig.ready, speeds: rig.speeds }) } : {}),
     stats: { links: rig.linkNames.size, joints: rig.geometry.joints.length, triangles, sourceTriangles, glbBytes: nodes.length ? glb.length : 0 },
     missing: [...missing].sort(),
     unreadable: [...unreadable].sort(),
     notes: rig.notes,
     args: used,
     switches,
+    ...(decl ? { home: rig.readyGiven && srdf && named ? { srdf: srdf.path, pose: named.name } : rig.ready ? ('solved' as const) : ('zero' as const) } : {}),
+    ratedJoints: armJoints.filter((j) => rig.speeds[j.name] !== undefined).length,
   }
 }
+
 
 /** A visual's frame in its link's frame, with a mesh's `scale` applied first. */
 function visualMatrix(v: UrdfVisual): THREE.Matrix4 {

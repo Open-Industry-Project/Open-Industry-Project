@@ -64,6 +64,11 @@ export interface UrdfRig {
   /** the pose the arm idles in and calls Home (robotReadyPose), which its bounds are measured in; null for an arm
    *  with none, which idles at joint value 0 */
   ready: Record<string, number> | null
+  /** the ready pose is the `home` the import was given, not one solved for */
+  readyGiven: boolean
+  /** each moving joint's top speed from its URDF `<limit velocity>` (rad/s, m/s for a sliding joint), by rig joint name;
+   *  a joint whose limit gives none is absent */
+  speeds: Record<string, number>
 }
 
 /** how far the app tool's grip zone reaches along the approach (m), centred on the grip point: a box is taken when
@@ -95,6 +100,9 @@ export interface UrdfRigInputs {
   collisionBoxes?: ReadonlyMap<UrdfCollision, Box3Like>
   /** the tool frame's axis out of the flange (default '+z') */
   toolAxis?: UrdfToolAxis
+  /** the robot's own resting pose, radians or metres by URDF joint name (an SRDF's named home, core/urdf.ts srdfHome).
+   *  It becomes the ready pose when it gives every arm joint a value; otherwise the ready pose is solved for. */
+  home?: Readonly<Record<string, number>>
 }
 
 /** the smallest collider side (m): a flat plate's mesh has no thickness */
@@ -104,7 +112,7 @@ const MIN_COLLIDER = 0.001
 const Y_TO_Z: Quat = [Math.SQRT1_2, 0, 0, Math.SQRT1_2]
 
 /** The rig for `robot`. */
-export function urdfToRig(robot: UrdfRobot, { drawn, boxes, collisionBoxes, toolAxis = '+z' }: UrdfRigInputs): UrdfRig {
+export function urdfToRig(robot: UrdfRobot, { drawn, boxes, collisionBoxes, toolAxis = '+z', home }: UrdfRigInputs): UrdfRig {
   const notes: UrdfRigNote[] = []
   const linkNames = new Map<string, string>()
   const usedLinks = new Set<string>()
@@ -155,6 +163,7 @@ export function urdfToRig(robot: UrdfRobot, { drawn, boxes, collisionBoxes, tool
 
   const links: RigLink[] = []
   const joints: RigJoint[] = []
+  const speeds: Record<string, number> = {}
   const colliders: RigLink[] = []
   for (const urdfName of order) {
     const name = linkNames.get(urdfName)!
@@ -190,6 +199,7 @@ export function urdfToRig(robot: UrdfRobot, { drawn, boxes, collisionBoxes, tool
       max = type === 'revolute' ? Math.PI : 1
     }
     const joint: RigJoint = { name: jointNames.get(j.name)!, link: name, type, axis: unitAxis(j.axis), min, max }
+    if (j.limit?.velocity !== undefined && j.limit.velocity > 0) speeds[joint.name] = j.limit.velocity
     if (j.mimic) {
       const leader = byName.get(j.mimic.joint)
       const leaderName = leader && !leader.mimic ? jointNames.get(leader.name) : undefined
@@ -212,10 +222,23 @@ export function urdfToRig(robot: UrdfRobot, { drawn, boxes, collisionBoxes, tool
     if (plate) rigBoxes.push([robotArm.decl.tool, plate])
   }
   const kin = robotArm ? robotKinematicsOf(geometry, robotArm.decl) : null
-  const ready = kin ? robotReadyPose(kin) : null
+  const given = kin && home ? givenPose(home, jointNames, robotArm!.decl.joints ?? []) : null
+  const ready = given ?? (kin ? robotReadyPose(kin) : null)
   const bounds = rigBoxes.length ? restBounds(geometry, rigBoxes, ready ?? {}) : null
   if (bounds) geometry.bounds = bounds
-  return { geometry, linkNames, notes, robot: robotArm?.decl ?? null, hand: robotArm?.hand ?? false, ready }
+  return { geometry, linkNames, notes, robot: robotArm?.decl ?? null, hand: robotArm?.hand ?? false, ready, readyGiven: given !== null, speeds }
+}
+
+/** `home` (by URDF joint name) as a pose of the arm's rig joints, or null when it leaves an arm joint out */
+function givenPose(home: Readonly<Record<string, number>>, jointNames: ReadonlyMap<string, string>, arm: readonly string[]): Record<string, number> | null {
+  const byRig = new Map([...jointNames].map(([urdf, rig]) => [rig, urdf]))
+  const pose: Record<string, number> = {}
+  for (const rig of arm) {
+    const v = home[byRig.get(rig) ?? '']
+    if (v === undefined) return null
+    pose[rig] = v
+  }
+  return pose
 }
 
 /**

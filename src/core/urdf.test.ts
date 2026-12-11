@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { parseUrdf, resolveMeshPath, rpyToQuat, UrdfError, type UrdfRobot } from './urdf'
+import { parseSrdf, parseUrdf, resolveMeshPath, rpyToQuat, srdfHome, UrdfError, type UrdfRobot } from './urdf'
 import { safeRigName, urdfToRig, URDF_ASSET, Z_UP_TO_Y_UP } from './urdfRig'
 import { linkMeshesToGlb } from './urdfGlb'
 import { parseGlb } from './glbBox'
 import { qApply, qMul, rigWorldPoses, type Quat } from './rig/rigPose'
 import { validatePartPackage } from './parts/partValidate'
+import { robotParams } from './robot/robotPart'
 
 const ARM = `<?xml version="1.0"?>
 <robot name="test_arm">
@@ -193,6 +194,46 @@ describe('urdfToRig', () => {
     const mount = rigWorldPoses(geometry, ready!).get(decl!.tool!)!.pos
     expect((b.centerX ?? 0) + b.length / 2).toBeGreaterThanOrEqual(mount[0] + 0.125)
     expect(b.top).toBeLessThan(1)
+  })
+
+  it("takes the robot's own home as the ready pose, and each joint's rated speed from <limit velocity>", () => {
+    const names = ['base', 'l1', 'l2', 'l3', 'l4', 'l5', 'l6']
+    const turns = ['0 0 1', '0 1 0', '0 1 0', '0 1 0', '0 0 1', '0 1 0']
+    const arm = parseUrdf(
+      `<robot name="six">${[...names, 'tool0'].map((n) => `<link name="${n}"/>`).join('')}` +
+        turns
+          .map((axis, i) => `<joint name="j${i + 1}" type="revolute"><parent link="${names[i]}"/><child link="${names[i + 1]}"/><origin xyz="0 0 0.2"/><axis xyz="${axis}"/><limit lower="-3.14" upper="3.14"${i < 3 ? ` velocity="${2 + i}"` : ''}/></joint>`)
+          .join('') +
+        '<joint name="flange" type="fixed"><parent link="l6"/><child link="tool0"/><origin xyz="0 0 0.04"/></joint></robot>',
+    )
+    const srdf = parseSrdf(
+      '<robot name="six"><group name="arm"/><group_state name="up" group="arm"><joint name="j1" value="1"/></group_state>' +
+        '<group_state name="home" group="arm">' + [0, -1.5708, 1.5708, -1.5708, 0, 0].map((v, i) => `<joint name="j${i + 1}" value="${v}"/>`).join('') + '</group_state></robot>',
+    )!
+    expect(srdf.robot).toBe('six')
+    const home = srdfHome(srdf.poses, ['j1', 'j2', 'j3', 'j4', 'j5', 'j6'])!
+    expect(home.name).toBe('home')
+    const given = urdfToRig(arm, { drawn: new Set(), home: home.joints })
+    expect(given.readyGiven).toBe(true)
+    expect(given.ready).toEqual(home.joints)
+    expect(given.speeds).toEqual({ j1: 2, j2: 3, j3: 4 })
+    // a home that leaves an arm joint out is not taken: the ready pose is solved for
+    const partial = urdfToRig(arm, { drawn: new Set(), home: { j1: 1 } })
+    expect(partial.readyGiven).toBe(false)
+    expect(partial.ready).not.toEqual({ j1: 1 })
+    expect(srdfHome(srdf.poses, ['j1', 'j7'])).toBeNull()
+    expect(parseSrdf('<launch/>')).toBeNull()
+  })
+
+  it('starts Speed per joint at each rated speed, to the nearest degree or millimetre per second', () => {
+    const joints = [
+      { name: 'a', type: 'revolute' as const, min: -3, max: 3 },
+      { name: 'b', type: 'revolute' as const, min: -3, max: 3 },
+      { name: 'c', type: 'prismatic' as const, min: 0, max: 1 },
+    ]
+    const params = robotParams(joints, { speeds: { a: 2.094395, c: 0.25 } }) as Record<string, { default: unknown }>
+    expect(params.jointSpeeds!.default).toEqual([[120, 0, 250]])
+    expect((robotParams(joints) as Record<string, { default: unknown }>).jointSpeeds!.default).toEqual([[0, 0, 0]])
   })
 
   it('hangs the tool along the tool frame axis the import names, +Z by default', () => {

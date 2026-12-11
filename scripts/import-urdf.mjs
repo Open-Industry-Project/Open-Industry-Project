@@ -140,6 +140,8 @@ try {
         notes: r.notes,
         args: r.args,
         switches: r.switches,
+        home: r.home ?? null,
+        ratedJoints: r.ratedJoints,
       }
     },
     [FILES, [...files.keys()], root, xacroArgs, flags.get('--id') ?? null, toolAxis],
@@ -185,6 +187,8 @@ if (asJson) {
   console.log(`  ${s.links} links, ${s.joints} joints, ${s.triangles} triangles${s.sourceTriangles > s.triangles ? ` (simplified from ${s.sourceTriangles})` : ''}, model ${(s.glbBytes / 1e6).toFixed(2)} MB`)
   console.log(`  behavior: ${result.robot ? "the host's robot controller (waypoints, jobs, grip)" : "New part's empty script (no arm was found)"}`)
   if (result.robot) console.log(`  tool hangs along the tool frame's ${toolAxis ?? '+z'}${toolAxis ? '' : ' (--tool-axis for another)'}`)
+  if (result.home) console.log(`  idle pose and Home: ${result.home === 'solved' ? 'solved with the tool pointing down (no SRDF home or ready pose for the arm)' : result.home === 'zero' ? 'every joint at 0 (no SRDF home, and no ready pose solved for)' : `"${result.home.pose}" of ${result.home.srdf.slice(top.length + 1)}`}`)
+  if (result.robot) console.log(`  speed per joint: ${result.ratedJoints ? `${result.ratedJoints} arm joint(s) from <limit velocity>` : 'none in the description (every joint at the Joint speed)'}`)
   if (Object.keys(result.args).length) console.log(`  xacro arguments: ${Object.entries(result.args).map(([k, v]) => `${k}=${v}`).join(' ')}`)
   for (const [k, v] of Object.entries(result.switches)) console.log(`  xacro switch ${k}=${v} (--arg ${k}=${!v} for the other robot)`)
   for (const m of result.missing) console.log(`  missing mesh (left out): ${m}`)

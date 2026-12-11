@@ -20,6 +20,9 @@ export interface RobotPartOptions {
   hand?: boolean
   /** the Home waypoint and idle pose, native units by joint name (robotIk.ts robotReadyPose); else every joint at 0 */
   ready?: Readonly<Record<string, number>> | null
+  /** each joint's top speed by joint name (rad/s, m/s for a sliding joint), from the robot's description: the default
+   *  of `jointSpeeds`. A joint absent here starts at 0 there, which leaves it at the Joint speed. */
+  speeds?: Readonly<Record<string, number>>
 }
 
 /** The robot params for an arm whose controller drives `joints`, in waypoint column order. */
@@ -34,6 +37,11 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
       : Math.round(Math.min(Math.max(0, j.min), j.max) * robotUnit(j.type) * 1000) / 1000,
   )
   const arity = joints.length
+  // to the nearest whole degree (or millimetre) per second: a description gives 2.094395 rad/s for 120 °/s
+  const speeds = joints.map((j) => {
+    const v = opts.speeds?.[j.name]
+    return v !== undefined && v > 0 ? Math.max(1, Math.round(v * robotUnit(j.type))) : 0
+  })
   const ops = [
     {
       code: ROBOT_OP.move,
@@ -84,7 +92,7 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
   const params: Record<string, unknown> = {
     speed: { type: 'number', default: 60, min: 1, max: 360, step: 1, label: 'Joint speed (°/s)', group: 'Motion', desc: 'Top speed along the joint-space path, in degrees per second (millimetres for a sliding joint). Every joint is driven from one path, so they start and arrive together.' },
     accel: { type: 'number', default: 360, min: 10, max: 3000, step: 10, label: 'Joint accel (°/s²)', group: 'Motion', desc: 'How hard the arm ramps to and from the joint speed.' },
-    jointSpeeds: { type: 'numberList', rows: 1, columns, arity, default: [joints.map(() => 0)], label: 'Speed per joint (°/s)', group: 'Motion', desc: 'A top speed for each joint, where the arm has joints slower or faster than the rest. 0 leaves a joint at the Joint speed. A move runs as fast as its slowest joint allows.' },
+    jointSpeeds: { type: 'numberList', rows: 1, columns, arity, default: [speeds], label: 'Speed per joint (°/s)', group: 'Motion', desc: 'A top speed for each joint, where the arm has joints slower or faster than the rest. 0 leaves a joint at the Joint speed. A move runs as fast as its slowest joint allows.' },
     jointAccels: { type: 'numberList', rows: 1, columns, arity, default: [joints.map(() => 0)], label: 'Accel per joint (°/s²)', group: 'Motion', desc: 'An acceleration for each joint. 0 leaves a joint at the Joint accel.' },
     blendDeg: { type: 'number', unit: '°', default: 10, min: 0, max: 60, step: 1, label: 'Corner blend', group: 'Motion', desc: 'How far before a via point the arm starts cutting the corner. The arm caps it at a third of the move.' },
     waypoints: { type: 'numberList', columns, arity, default: [home], rowNames: 'waypointNames', label: 'Waypoints', group: 'Motion', desc: 'The poses this robot knows, one row of joint positions each. Pose the arm with the viewport gizmo and use Capture Pose to add one.' },
