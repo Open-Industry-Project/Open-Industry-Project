@@ -1,6 +1,6 @@
 // Change a PLACED part in a project folder, headless:
 //
-//   npm run edit-part -- <project-folder> <partId> [--params k=v,...] [--at x,y,z] [--rot <deg>] [--tilt p,r] [--name <text>] [--docks]
+//   npm run edit-part -- <project-folder> <partId> [--params k=v,... | --params-file <file>] [--at x,y,z] [--rot <deg>] [--tilt p,r] [--name <text>] [--docks]
 //
 //   --params k=v,...  checked against each param's declared type and applied the way add-part applies them
 //                     (core/parts/partParamArgs.ts): a param its `visibleWhen` switch hides is warned about, and
@@ -10,6 +10,9 @@
 //                     (`rules=[{"wall":"dock_door","run":1,"gap":0,"count":3,"start":2,"doorCount":2,"trailer":true}]`)
 //                     and `openDoors`, the dock doors that start open, by the keys --docks prints
 //                     (`openDoors=18:0,18:1`; '' = all shut). Open doors the new rules no longer cut are dropped.
+//   --params-file <file>  the same text from a file, for a value the shell would change: a line break in a text
+//                     param (a robot's waypointNames, one name per line) passes through no shell intact
+//                     (scripts/lib/paramsFile.mjs says why).
 //   --docks           on the building: print which perimeter cells each wall holds (what a rule's `start` counts)
 //                     and every dock door with its key, wall, position and whether it starts open. Alone, it writes
 //                     nothing.
@@ -30,13 +33,14 @@
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
+import { readParamsFile } from './lib/paramsFile.mjs'
 import { openProjectForEdit } from './lib/projectLibrary.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
-  console.error('usage: npm run edit-part -- <project-folder> <partId> [--params k=v,...] [--at x,y,z] [--rot <deg>] [--tilt p,r] [--name <text>] [--docks]')
+  console.error('usage: npm run edit-part -- <project-folder> <partId> [--params k=v,... | --params-file <file>] [--at x,y,z] [--rot <deg>] [--tilt p,r] [--name <text>] [--docks]')
   process.exit(2)
 }
 const positional = []
@@ -44,11 +48,17 @@ const o = {}
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
   if (a === '--docks') o.docks = true
-  else if (a === '--params' || a === '--at' || a === '--rot' || a === '--tilt' || a === '--name') {
+  else if (a === '--params' || a === '--params-file' || a === '--at' || a === '--rot' || a === '--tilt' || a === '--name') {
     const v = argv[++i]
     if (v === undefined) usage(`${a} wants a value`)
-    if (a === '--params') o.params = v
-    else if (a === '--name') o.name = v
+    if (a === '--params' || a === '--params-file') {
+      if (o.params !== undefined) usage('give --params or --params-file, once')
+      try {
+        o.params = a === '--params' ? v : readParamsFile(v)
+      } catch (e) {
+        usage(e.message)
+      }
+    } else if (a === '--name') o.name = v
     else if (a === '--at') {
       const xyz = v.split(',').map(Number)
       if (xyz.length !== 3 || xyz.some((n) => !Number.isFinite(n))) usage(`--at wants x,y,z in metres, not "${v}"`)

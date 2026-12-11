@@ -4,7 +4,7 @@
 //          [--host-params k=v,...] [--host-at x,y,z] [--host-rot <deg>]
 //          [--at x,y,z [--local]] [--rot <deg>] [--params k=v,...] [--json]
 //   node scripts/snap-part.mjs <part | placed id> --project <folder> [--host <placed id>]
-//          [--at x,y,z [--local]] [--rot <deg>] [--port <name>] [--params k=v,...] [--write [--id <new id>]] [--json]
+//          [--at x,y,z [--local]] [--rot <deg>] [--port <name>] [--params k=v,... | --params-file <file>] [--write [--id <new id>]] [--json]
 //
 // <part> is a built-in id (examples/parts/*), a part folder, or, with --project, a package in that project's
 // library or the id of a part already placed in its scene (which is then RE-seated).
@@ -25,7 +25,8 @@
 // the join is named, so no --at is needed and nothing is searched. `npm run catalog -- <part>` lists a part's ports.
 // --params sets the mover's params before it snaps (a sensor's tag, a box size). Params are `k=v` pairs or a JSON
 // object; `length` / `width` / `height` on a part with no such param are extents through its resize handle (a
-// belt's `length=3` stretches its segments): core/parts/partParamArgs.ts.
+// belt's `length=3` stretches its segments): core/parts/partParamArgs.ts. --params-file <file> reads the same text
+// from a file, for a value the shell would change (a line break; scripts/lib/paramsFile.mjs says why).
 //
 // Printed: the connectors matched (`via`, e.g. `mounts[1] -> face`, docs/part-snap-connectors.md), the world
 // pose, the params the snap FITS on the mover (paramOverrides) and host (targetParamOverrides), a soft-parent
@@ -51,6 +52,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { declareBuiltIns } from './lib/builtIns.mjs'
+import { readParamsFile } from './lib/paramsFile.mjs'
 import { bakeBundled, bakeFolder, isFolder, loadProject, projectLibrary } from './lib/projectLibrary.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -62,7 +64,7 @@ const flag = (name) => {
   const i = argv.indexOf(name)
   return i >= 0 ? argv[i + 1] : undefined
 }
-const valued = new Set(['--onto', '--at', '--rot', '--host-params', '--host-at', '--host-rot', '--params', '--project', '--host', '--id', '--port'])
+const valued = new Set(['--onto', '--at', '--rot', '--host-params', '--host-at', '--host-rot', '--params', '--params-file', '--project', '--host', '--id', '--port'])
 const positional = argv.filter((a, i) => !a.startsWith('--') && !valued.has(argv[i - 1]))
 const moverArg = positional[0]
 const ontoArg = flag('--onto')
@@ -75,7 +77,7 @@ const usage = (why) => {
   const out = why === null ? console.log : console.error
   out(
     'usage: node scripts/snap-part.mjs <part> --onto <built-in id | part-folder> [--host-params k=v,...] [--host-at x,y,z] [--host-rot <deg>] [--at x,y,z [--local]] [--rot <deg>] [--params k=v,...] [--json]\n' +
-      '       node scripts/snap-part.mjs <part | placed id> --project <folder> [--host <placed id>] [--at x,y,z [--local]] [--rot <deg>] [--params k=v,...] [--write [--id <new id>]] [--json]\n' +
+      '       node scripts/snap-part.mjs <part | placed id> --project <folder> [--host <placed id>] [--at x,y,z [--local]] [--rot <deg>] [--params k=v,... | --params-file <file>] [--write [--id <new id>]] [--json]\n' +
       "  --at x,y,z   where the MOVER'S ORIGIN is dropped, in world metres (--local: in the host's frame, x along it, z across,\n" +
       "               y up from its origin). The origin is not the centre: `npm run catalog -- <part>` prints where it sits\n" +
       "               (\"origin: x -X end\" = a belt conveyor's tail). Default: the host's top centre.\n" +
@@ -145,7 +147,16 @@ try {
   const { originAlong } = await vite.ssrLoadModule('/src/core/parts/partCatalog.ts')
 
   const parseParams = (name) => {
-    const text = flag(name)
+    let text = flag(name)
+    const file = name === '--params' ? flag('--params-file') : undefined
+    if (file !== undefined) {
+      if (text !== undefined) throw fail('give --params or --params-file, not both', 2)
+      try {
+        text = readParamsFile(file)
+      } catch (e) {
+        throw fail(e.message, 2)
+      }
+    }
     if (text === undefined) return null
     try {
       return parseParamArgs(text)

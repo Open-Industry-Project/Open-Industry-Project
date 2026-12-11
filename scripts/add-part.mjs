@@ -1,6 +1,6 @@
 // Add parts to a project FOLDER, headless - the write half of `catalog`:
 //
-//   npm run add-part -- <project-folder> <part> [--params k=v,...] [--id <id>] [--at x,y,z] [--rot <deg>] [--tilt p,r] ... [--place]
+//   npm run add-part -- <project-folder> <part> [--params k=v,... | --params-file <file>] [--id <id>] [--at x,y,z] [--rot <deg>] [--tilt p,r] ... [--place]
 //
 // Each <part> is either
 //   • a BUILT-IN package id (`oip.roller-conveyor`, `oip.box` - `npm run catalog` lists them): copied to
@@ -28,6 +28,8 @@
 //                     too (`speedFpm=200` on a metric belt sets `fpmUnits=true`: said, never silent); with the switch
 //                     given the other way it is warned about. A value the part has already is not stored (printed).
 //                     A list is ONE comma-joined value: `--params 'boxColors=#e33,#3e3,width=1'`
+//   --params-file <file>  the same text from a file, for a value the shell would change (a line break in a text
+//                     param passes through no shell intact; scripts/lib/paramsFile.mjs says why)
 //   --id <id>         its scene id (default `<stem>-<n>`); an id already in the scene, or given twice, is an error
 //   --at x,z          its position on the floor, in metres: rested there by the editor's own rule (core floorRestPose:
 //                     its underside on the floor, a legged deck at its stand height). A placed part with no --at
@@ -57,6 +59,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { declareBuiltIns } from './lib/builtIns.mjs'
+import { readParamsFile } from './lib/paramsFile.mjs'
 import { bakeBundled, bakeFolder, freshParams, isFolder, loadProject, projectLibrary } from './lib/projectLibrary.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -64,11 +67,11 @@ const argv = process.argv.slice(2)
 const place = argv.includes('--place')
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
-  console.error('usage: npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,...] [--id <id>] [--at x,z | x,y,z] [--rot <deg>] [--tilt p,r] ... [--place]')
+  console.error('usage: npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,... | --params-file <file>] [--id <id>] [--at x,z | x,y,z] [--rot <deg>] [--tilt p,r] ... [--place]')
   process.exit(2)
 }
 // the options after a part apply to that part: index into parts -> { params, id, at, rot }
-const PER_PART = new Set(['--params', '--id', '--at', '--rot', '--tilt'])
+const PER_PART = new Set(['--params', '--params-file', '--id', '--at', '--rot', '--tilt'])
 const positional = []
 const optsFor = new Map()
 for (let i = 0; i < argv.length; i++) {
@@ -78,8 +81,14 @@ for (let i = 0; i < argv.length; i++) {
     if (positional.length < 2) usage(`${a} follows the part it applies to`)
     if (v === undefined) usage(`${a} wants a value`)
     const o = optsFor.get(positional.length - 2) ?? {}
-    if (a === '--params') o.params = v
-    else if (a === '--id') {
+    if (a === '--params' || a === '--params-file') {
+      if (o.params !== undefined) usage(`give --params or --params-file once for ${positional[positional.length - 1]}`)
+      try {
+        o.params = a === '--params' ? v : readParamsFile(v)
+      } catch (e) {
+        usage(e.message)
+      }
+    } else if (a === '--id') {
       if (!/^[^\s,]+$/.test(v)) usage(`--id "${v}" is not an id`)
       o.id = v
     } else if (a === '--at') {
