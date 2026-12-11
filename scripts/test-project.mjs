@@ -186,7 +186,10 @@ try {
       if (c === firstFail) printFactsBefore(c)
     }
     if (!r.ok) console.log(`    ${failed} of ${r.checks.length} checks failed`)
-    console.log(`    flow facts: ${summarizeFlowFacts(r.facts, r.factsOverflow ?? 0)}`)
+    // the summary counts them; check-flow runs the same timeline and lists each (a spec named by its path keeps it)
+    const quoted = (t) => (/\s/.test(t) ? `"${t}"` : t)
+    const factsOf = /\.test\.json$/i.test(only ?? '') && /[\\/]/.test(only) ? only : r.name
+    console.log(`    flow facts: ${summarizeFlowFacts(r.facts, r.factsOverflow ?? 0)}${r.facts.length > 0 ? ` (npm run check-flow -- ${quoted(target)} --test ${quoted(factsOf)} lists them)` : ''}`)
     console.log(`    ${formatTiming(r.duration, r.timing)}`)
     if (r.trace) {
       const traced = r.trace

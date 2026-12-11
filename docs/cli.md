@@ -249,10 +249,11 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   checks and `from`/`until` windows over exact counts at exact times: [project-tests.md](project-tests.md). Each test
   prints how fast it ran (`ran 720s in 72.8s, 9.9x real time`), and long tests run several at a time (`--jobs <n>`
   sets how many, `--jobs 1` one after another).
-- **`npm run check-flow -- <project-folder> [--seconds N] [--input Tag=v@t] [--json]`** - what physically happened on
-  the line: boxes dropped or lost, tipped, eye flickers with the tags that toggled, boxes still on a running
-  conveyor. These are facts, never verdicts: a row former's stall is normal accumulation. `test-project` prints the
-  same facts before a failure ([project-tests.md](project-tests.md) "Flow facts"). The tracker (core/flow/flowFacts.ts,
+- **`npm run check-flow -- <project-folder> [--test <name>] [--seconds N] [--input Tag=v@t] [--json]`** - what
+  physically happened on the line: boxes dropped or lost, tipped, eye flickers with the tags that toggled, boxes still
+  on a running conveyor. `--test` runs that test's timeline (inputs, uses, faults, duration) without its checks,
+  named as `test-project --only` names one; `test-project`'s "flow facts" line gives the command. These are facts,
+  never verdicts: a row former's stall is normal accumulation. `test-project` prints the same facts before a failure ([project-tests.md](project-tests.md) "Flow facts"). The tracker (core/flow/flowFacts.ts,
   run every step by sim/flowFacts.ts) only reads, so a bench-sim fingerprint must not move with it.
   `new SimWorld(..., { flowFacts: false })` turns it off for an A/B run.
 - **`npm run bench-sim -- <project.oip | folder> [--label before]`** - where a sim step's time goes, in the stats

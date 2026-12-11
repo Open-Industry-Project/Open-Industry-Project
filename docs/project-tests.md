@@ -515,9 +515,11 @@ Where they show up:
   passed or failed. A test that passes while tipping a box may still hide a physical problem. For a failing test, the facts
   up to its earliest failing check are listed right after that check's lead-up, under `physical facts before the
   failure`. `--json` carries `facts` per test.
-- **`npm run check-flow -- <project-folder> [--seconds 30] [--input <tag>=<value>[@<t>]]... [--json]`** runs the
-  scene and its own program with no test (an `--input` sets a program input the way a test's `inputs` do, e.g.
-  `--input Start=true@0.5 --input Start=false@1`) and lists the facts grouped by kind. Exit 0 whatever the facts, 2
+- **`npm run check-flow -- <project-folder> [--test <name>] [--seconds 30] [--input <tag>=<value>[@<t>]]... [--json]`**
+  runs the scene and its own program and lists the facts grouped by kind. `--test` takes a test's timeline (its
+  inputs, uses, faults and duration, not its checks), so the facts a `test-project` summary counts are listed with
+  `--test <its file>`. An `--input` sets a program input the way a test's `inputs` do (e.g.
+  `--input Start=true@0.5 --input Start=false@1`), on top of the test's when both are given. Exit 0 whatever the facts, 2
   usage, 3 the project does not load or cannot run.
 - **The running app**: the sim worker ships the facts its steps collected on each posted frame (`flowFacts` on the
   `frame` message, `src/sim/protocol.ts`), and `SimClient.flowFacts` (`src/core/flow/flowFactLog.ts`) keeps the latest
