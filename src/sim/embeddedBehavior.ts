@@ -7,7 +7,7 @@
 // and the sandbox's copy-in / validate-out rule (docs/part-sandbox.md).
 //
 // Boundary (everything a host needs):
-//   create(source, paramsJson[, jointsJson[, arraysJson]]) -> handle (>0), or 0 on error (see error()); jointsJson = the
+//   create(source, paramsJson[, jointsJson[, arraysJson[, geometry]]]) -> handle (>0), or 0 on error (see error()); jointsJson = the
 //                                  rig's joints (RigJoint[]): the instance runs the motion of those with a `servo`,
 //                                  and a part that declares `robot` drives them through its controller;
 //                                  arraysJson = its posable array links (PosableArraySpec[]), what ctx.arrayCount reads
@@ -27,7 +27,8 @@ import { instantiatePartScript, resolvePartParams } from '../core/parts/partScri
 import { Rng } from '../core/rng'
 import { arrayInstanceDeltas, copyGripName, jointLimits, type PosableArraySpec, type RigParams, type SubPose } from '../core/rig/rigPose'
 import { buildMagazines, type Magazine, type MagazineIo } from './magazines'
-import type { RigJoint } from '../core/parts/partPackage'
+import type { RigGeometry, RigJoint } from '../core/parts/partPackage'
+import { robotSlotSolver } from '../core/robot/robotPattern'
 import { createRobot, robotDeclOf, type RobotDecl } from '../core/robot/robotController'
 import { robotToolParts } from '../core/robot/robotTools'
 import {
@@ -398,7 +399,7 @@ function seedFrom(paramsJson: string): number {
 
 const NO_MAGAZINES: Instance['magazines'] = []
 
-export function create(source: string, paramsJson = '{}', jointsJson?: string, arraysJson?: string): number {
+export function create(source: string, paramsJson = '{}', jointsJson?: string, arraysJson?: string, geometry?: RigGeometry): number {
   try {
     // The one eval chokepoint for part code lives in core/parts/partScript.ts, shared with the render/headless
     // geometry evaluator so the two can never drift: the determinism scan rejects Date/Math.random/fetch
@@ -419,6 +420,8 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     const servos = buildServos(rigJoints, params)
     const robotDecl = robotDeclOf(def.robot)
     const robot = robotDecl ? createRobot(robotDecl, rigJoints) : null
+    // a robot's pattern slots are solved on the rig, so a host that hands over the rig lets Move in pattern run
+    const slot = robotDecl && geometry ? robotSlotSolver(geometry, robotDecl, params) : null
     // the held loads' reach this tick, read by the robot controller's grip joint (ref-swapped each step)
     const heldWidths: { v: Record<string, number> | undefined } = { v: undefined }
     const arrayCounts = buildArrayCounts(arraysJson, params)
@@ -677,6 +680,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
               robot.step(ctx, {
                 heldReach: (g: string) => heldWidths.v?.[g],
                 hold: typeof opts === 'object' && opts !== null && (opts as { hold?: unknown }).hold === true,
+                ...(slot ? { slot } : {}),
                 failed: (message: string) => {
                   out.robotFailed = message
                 },

@@ -28,7 +28,7 @@ import type { ResolvedContext } from '../core/scene/sceneResolve'
 import { beltDeckSubsLocal, conveyorDeckSubs } from '../core/geometry/collisionShapes'
 import type { ConveyorEntry } from '../core/geometry/collisionShapes'
 import type { BeltSegmentSpec } from '../core/types'
-import type { PartPackage } from '../core/parts/partPackage'
+import type { PartPackage, RigGeometry } from '../core/parts/partPackage'
 import { isCargoPackage, rigJointsJson, subPosedLinkNames } from '../core/parts/partPackage'
 import * as behavior from './embeddedBehavior'
 import { getPackage, registerNewScenePackages, registerScenePackages } from '../core/parts/partRegistry'
@@ -359,8 +359,8 @@ export class SimWorld implements SimCore<BoxFrame> {
   }
 
   /** A behavior instance for the part being built: the one it had before a move, else a new one (0 = failed). */
-  private createBehavior(source: string, paramsJson: string, jointsJson?: string, arraysJson?: string): number {
-    return this.movedBehaviors.shift() ?? behavior.create(source, paramsJson, jointsJson, arraysJson)
+  private createBehavior(source: string, paramsJson: string, jointsJson?: string, arraysJson?: string, geometry?: RigGeometry): number {
+    return this.movedBehaviors.shift() ?? behavior.create(source, paramsJson, jointsJson, arraysJson, geometry)
   }
 
   /** Rebuild a part whose signature changed. When only its pose differs, its behavior instances carry over. */
@@ -1283,7 +1283,7 @@ export class SimWorld implements SimCore<BoxFrame> {
       // rig: a joint-emitting behavior + a kinematic collision body per link. tickBehaviors captures the
       // joints, RigDriver.drive runs FK (shared with the renderer) and MoveKinematic's each body so the
       // links both push cargo and animate the visual identically.
-      const rec = this.attachJointBehavior(part.id, pkg.behavior, JSON.stringify(part.params), part.position, part.rotationY, rigJointsJson(pkg.geometry), posableArraysJson(pkg.geometry))
+      const rec = this.attachJointBehavior(part.id, pkg.behavior, JSON.stringify(part.params), part.position, part.rotationY, rigJointsJson(pkg.geometry), posableArraysJson(pkg.geometry), pkg.geometry)
       if (!rec) this.reportAttachFailure(part)
       if (rec) {
         // The bodies are built from the default-resolved params, as the renderer draws the links (rig.ts refresh): a
@@ -1450,8 +1450,8 @@ export class SimWorld implements SimCore<BoxFrame> {
 
   /** Attach a behavior with no deck body or conveyor entry (a rig's, or a drawn part's that conveys nothing),
    *  tracked by part id for the frame. */
-  private attachJointBehavior(partId: string, source: string, paramsJson: string, position: [number, number, number], rotationY: number, jointsJson?: string, arraysJson?: string): BehaviorRecord | null {
-    const handle = this.createBehavior(source, paramsJson, jointsJson, arraysJson)
+  private attachJointBehavior(partId: string, source: string, paramsJson: string, position: [number, number, number], rotationY: number, jointsJson?: string, arraysJson?: string, geometry?: RigGeometry): BehaviorRecord | null {
+    const handle = this.createBehavior(source, paramsJson, jointsJson, arraysJson, geometry)
     if (handle <= 0) return null
     const rec = behaviorRecord(handle, position, [Math.cos(rotationY), 0, -Math.sin(rotationY)], null, { partId, joints: {} })
     this.bus.add(rec)

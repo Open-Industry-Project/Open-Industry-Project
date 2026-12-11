@@ -2064,19 +2064,33 @@ two or more joints and declares no robot.
 ```js
 definePart({
   robot: { gripper: 'gripper', lamp: 'vacuumLamp' },
-  params: { /* waypoints, jobs, speed, accel, commandTag, executeTag, doneTag ... */ },
+  params: { /* waypoints, jobs, speed, accel, commandTag, indexTag, executeTag, doneTag ... */ },
   step(ctx) { ctx.robot.step() },
 })
 ```
 
 - The controller owns the robot's **jobs**: programs of steps taught in the Inspector (Move to a waypoint, stopping
-  or blending through it, at a percent of the joint speed; Grip on or off; Wait; Wait for an input; Set an output). The PLC picks a job by number on
+  or blending through it, at a percent of the joint speed; Move by index; Move in pattern; Grip on or off; Wait; Wait for an input; Set an output). The PLC picks a job by number on
   the command tag, pulses Execute and waits for Done; an Enable input holds the arm while the cell is unsafe. A robot
   with no jobs takes a waypoint row as the command and holds its grip from the gripper tag. A step is the row
   `[job, op, a, b, c]`; a Move is `[job, 1, waypoint, corner, speed]`, and a Move with no speed, or 0, runs at the
   whole joint speed. The row's `job` is the number the command tag sends: command 1 runs the rows that start with 1,
   and 0 on the command tag is no job. A row that starts with 0 is refused (`check-part` on a default, `add-part` and
   `edit-part` on `--params`). A command whose job has no rows runs nothing, and Busy drops at once.
+- **A row of places is one job with a Move by index**, `[job, 6, first, corner, speed]`: a Move to waypoint
+  `first` + the index, the number `indexTag` held when Execute started the job (0 with no tag named). Teach the slots
+  of a pallet or the lanes of a rack as consecutive waypoints, one block for each height the job visits (above the
+  slots, then on them), and the PLC sends the slot on the index tag beside the job number. The robot reads the index
+  at Execute, so the program may set the next one while a job runs. An index that lands past the last waypoint fails
+  the step, as a missing waypoint does. The line graph places such a job at its first waypoint.
+- **A grid of places is one taught waypoint with a Move in pattern**, `[job, 7, waypoint, corner, speed]`, and the
+  robot's `pattern` param, one row: `[count along X, count along Z, layers, pitch X mm, pitch Z mm, layer mm, turn °]`.
+  The step moves the grip to slot `index` of the grid laid from the waypoint's grip point, the tool turned as it is
+  there. Slots count along X first, then Z, then up a layer; X and Z are the robot's own axes turned by `turn` about
+  the vertical, and a negative pitch lays the grid the other way. Teach slot 0 and a point above it, and one job
+  (above, down, release, up, each a Move in pattern) stacks the pallet. Each slot is solved in the waypoint's arm
+  configuration the first time a job goes there (about 2 ms), and a slot that configuration cannot reach fails the
+  step with how far it misses.
 - **A robot with jobs and no command tag runs job 1 on Execute.** A cell whose robot has one program needs a start
   signal and no job number, so leave `commandTag` unnamed there.
 - **Done reads true once a job has ended**, and stays true until the robot takes the next Execute. It is false

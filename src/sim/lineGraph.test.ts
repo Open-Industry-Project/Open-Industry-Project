@@ -130,6 +130,10 @@ describe('lineGraph', () => {
     expect(carries.map((c) => `${c.job} ${c.name}`)).toEqual(['1 Transfer'])
     const { pick, place } = carries[0]!
     expect(Math.hypot(pick[0] - place[0], pick[2] - place[2])).toBeGreaterThan(1)
+    // a Move by index stands for its first waypoint
+    const indexed = createSdkPart(ROBOT, 'indexed', [0, 1, 0], 0.4)
+    Object.assign(indexed.params, { jobs: [[1, 1, 1, 0], [1, 2, 1, 0], [1, 6, 2, 0], [1, 2, 0, 0]] })
+    expect(robotCarriesOf(indexed)).toEqual([{ job: 1, pick, place }])
     // a conveyor under each point, its deck a load's height below the grip
     const parts: PartInstance[] = [robot, roller('in', [pick[0], pick[1] - 0.3, pick[2]], 0, 1), roller('out', [place[0], place[1] - 0.3, place[2]], 0, 1)]
     const g = lineGraph(parts)

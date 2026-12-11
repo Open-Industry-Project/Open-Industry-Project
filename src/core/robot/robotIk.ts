@@ -31,6 +31,8 @@ export interface RobotIkGoal {
   face?: { link: string; axis: Vec3; toward: Vec3 }
   /** where the search starts, in the joints' native units; joints not named stay as given */
   seed: Readonly<Record<string, number>>
+  /** stop this close (m, rad) instead of the default 0.1 mm and 1e-4 rad: a step on the way to a goal needs less */
+  tolerance?: { miss: number; turn: number }
 }
 
 export interface RobotIkResult {
@@ -107,7 +109,7 @@ export function solveRobotIk(goal: RobotIkGoal): RobotIkResult {
       e[4] = e[4]! + f[1]
       e[5] = e[5]! + f[2]
     }
-    if (miss < POS_TOL && turn < TURN_TOL) break
+    if (miss < (goal.tolerance?.miss ?? POS_TOL) && turn < (goal.tolerance?.turn ?? TURN_TOL)) break
     if (iter === ITERATIONS || n === 0) break
     const J = new Float64Array(rows * n)
     for (let c = 0; c < n; c++) {
@@ -159,6 +161,14 @@ const EXTRA_STARTS = 16
 /** how many steps solveRobotIkKeeping walks the goal in from the start's pose */
 const WALK_STEPS = 24
 
+/** A shorter walk for solveRobotIkKeeping, where it runs inside a sim step (a robot's pattern slot): a step per
+ *  `stepLength` metres the grip travels (at least 2, at most WALK_STEPS), each solved only to `tolerance`. The last
+ *  solve is held to the full tolerance either way. */
+export interface RobotIkWalk {
+  stepLength: number
+  tolerance: { miss: number; turn: number }
+}
+
 /**
  * Solve `goal` in the arm configuration of `start`: the goal is walked in from where `start` puts the grip point (and
  * which way it points the tool), a step at a time, each step solved from the one before. A damped step moves the joints
@@ -170,7 +180,7 @@ const WALK_STEPS = 24
  * (the far edge of the reach), the result says how close it got, and the caller decides whether another configuration
  * (solveRobotIkFrom) is wanted.
  */
-export function solveRobotIkKeeping(goal: Omit<RobotIkGoal, 'seed'>, start: Readonly<Record<string, number>>): RobotIkResult {
+export function solveRobotIkKeeping(goal: Omit<RobotIkGoal, 'seed'>, start: Readonly<Record<string, number>>, walk?: RobotIkWalk): RobotIkResult {
   const poses = rigWorldPoses(goal.geometry, start, undefined, goal.scale ?? 1, goal.params ?? {})
   const from = poses.get(goal.end)?.pos
   const axisOf = (a: { link: string; axis: Vec3 } | undefined): Vec3 | null => {
@@ -197,12 +207,16 @@ export function solveRobotIkKeeping(goal: Omit<RobotIkGoal, 'seed'>, start: Read
     swings[0] = turn
     if (Math.abs(turn) > Math.PI / 2) swings.push(turn - Math.sign(turn) * 2 * Math.PI)
   }
+  // a short walk takes a step per stepLength of the way round (or across), the default always WALK_STEPS
+  const pathLength = (swing: number | null): number =>
+    !from ? 0 : swing !== null && c0 && c1 ? Math.hypot(Math.abs(swing) * Math.max(c0.r, c1.r), c1.r - c0.r, c1.h - c0.h) : Math.hypot(goal.target[0] - from[0], goal.target[1] - from[1], goal.target[2] - from[2])
   let best: RobotIkResult | null = null
   for (const swing of swings) {
     let values: Record<string, number> = { ...start }
+    const steps = walk ? Math.min(WALK_STEPS, Math.max(2, Math.ceil(pathLength(swing) / walk.stepLength))) : WALK_STEPS
     if (from)
-      for (let k = 1; k < WALK_STEPS; k++) {
-        const t = k / WALK_STEPS
+      for (let k = 1; k < steps; k++) {
+        const t = k / steps
         let target: Vec3
         let spun = (v: Vec3): Vec3 => v
         if (swing !== null && c0 && c1) {
@@ -215,9 +229,9 @@ export function solveRobotIkKeeping(goal: Omit<RobotIkGoal, 'seed'>, start: Read
         // the tool swings round with the arm, and turns the rest of the way to the goal's directions as it goes
         const approach = goal.approach && a0 ? { ...goal.approach, toward: turnToward(spun(a0), unit(goal.approach.toward), t, null) } : goal.approach
         const face = goal.face && f0 ? { ...goal.face, toward: turnToward(spun(f0), unit(goal.face.toward), t, approach?.toward ?? null) } : goal.face
-        values = solveRobotIk({ ...goal, target, ...(approach ? { approach } : {}), ...(face ? { face } : {}), seed: values }).values
+        values = solveRobotIk({ ...goal, target, ...(approach ? { approach } : {}), ...(face ? { face } : {}), ...(walk ? { tolerance: walk.tolerance } : {}), seed: values }).values
       }
-    const r = solveRobotIk({ ...goal, seed: values })
+    const r = solveRobotIk({ ...goal, tolerance: undefined, seed: values })
     if (!best || r.miss + r.turn * ORIENT_WEIGHT < best.miss + best.turn * ORIENT_WEIGHT) best = r
     if (r.miss < IK_REACHED.miss && r.turn < IK_REACHED.turn) break
   }

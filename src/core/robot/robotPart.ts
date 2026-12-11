@@ -45,6 +45,26 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
         { kind: 'number', label: 'Speed', unit: '%', min: 1, max: 100, step: 5, default: 100 },
       ],
     },
+    {
+      code: ROBOT_OP.moveIndexed,
+      label: 'Move by index',
+      desc: 'Move to the waypoint that many rows after the one named here, the number on the index tag when Execute started the job. Teach a row of places (the slots of a pallet, the lanes of a rack) as consecutive waypoints, and one job serves them all.',
+      args: [
+        { kind: 'row', of: 'waypoints', label: 'First' },
+        { kind: 'choice', label: 'Corner', options: [{ value: 0, label: 'Stop' }, { value: 1, label: 'Blend' }] },
+        { kind: 'number', label: 'Speed', unit: '%', min: 1, max: 100, step: 5, default: 100 },
+      ],
+    },
+    {
+      code: ROBOT_OP.movePattern,
+      label: 'Move in pattern',
+      desc: 'Move to one slot of the pattern grid laid from the waypoint named here, the slot being the number on the index tag when Execute started the job. The tool keeps the turn it has at that waypoint, and the arm its configuration. A slot the arm cannot reach that way is a fault and the job stops there. Teach the first slot (and one above it for the approach) and one job stacks the whole pallet.',
+      args: [
+        { kind: 'row', of: 'waypoints', label: 'From' },
+        { kind: 'choice', label: 'Corner', options: [{ value: 0, label: 'Stop' }, { value: 1, label: 'Blend' }] },
+        { kind: 'number', label: 'Speed', unit: '%', min: 1, max: 100, step: 5, default: 100 },
+      ],
+    },
     { code: ROBOT_OP.grip, label: 'Grip', desc: 'Close or open the gripper. The load is held from the step it closes to the step it opens. With Must hold, a closing grip that has nothing in it after a moment is a fault and the job stops there.', args: [{ kind: 'choice', options: ON_OFF }, { kind: 'choice', label: 'Check', options: [{ value: 0, label: 'No check' }, { value: 1, label: 'Must hold' }] }] },
     { code: ROBOT_OP.wait, label: 'Wait', desc: 'Stand still for a time. The clock stops while the robot is not enabled.', args: [{ kind: 'number', unit: 's', min: 0, step: 0.1, default: 0.5 }] },
     {
@@ -72,8 +92,10 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
     blendWaypoints: { type: 'numberList', rowsOf: 'waypoints', arity: 1, default: [], label: 'Pass-through waypoints (robots without jobs)', group: 'Motion', desc: 'For a robot with no jobs: the waypoints the arm only passes through, rounding the corner instead of stopping.' },
     jobs: { type: 'numberList', arity: 5, default: [], program: { names: 'jobNames', ops }, label: 'Jobs', desc: 'The robot\'s own programs. The PLC runs one by number (the command tag) and the robot does the whole thing: moves, grip, waits, and the signals it sends back. A step row starts with its job number, counted from 1 as the command tag counts it.' },
     jobNames: { type: 'string', default: '', hidden: true, label: 'Job names' },
+    pattern: { type: 'numberList', rows: 1, columns: ['Along X', 'Along Z', 'Layers', 'Pitch X mm', 'Pitch Z mm', 'Layer mm', 'Turn °'], arity: 7, default: [[1, 1, 1, 0, 0, 0, 0]], label: 'Pattern', group: 'Motion', desc: 'A grid of places worked from one taught waypoint by Move in pattern steps: the slots of a pallet, layer on layer, or the cells of a rack. Counts along X and Z and the layers up, the pitch between slots, the layer height, and a turn about the vertical when the grid stands at an angle to the robot. X and Z are the robot\'s own axes. Slot 0 is the taught point; slots count along X first, then along Z, then up a layer. A negative pitch lays the grid the other way.' },
     pose: { type: 'numberList', rows: 1, columns, arity, default: [home], label: 'Idle pose', group: 'Start state', desc: 'The pose the robot rests in until its first command.' },
     commandTag: tag('in', 'INT', 'Command tag (job number)', 'Which job to run: 1 is the first job. With no tag here, Execute runs job 1. A robot with no jobs takes a waypoint row here instead (0 is the first). Set it before pulsing Execute.'),
+    indexTag: tag('in', 'INT', 'Index tag (for Move by index)', 'How many waypoints past its first a Move by index step goes, or which slot a Move in pattern goes to: 0 is the first. The robot reads it when Execute starts the job, so the program can set the next one while the job runs. With no tag here the index is 0.'),
     executeTag: tag('in', 'BOOL', 'Execute tag (rising edge runs it)', 'Pulse this false to true to start the job. Holding it true does not repeat it.'),
     doneTag: tag('out', 'BOOL', 'Done tag (the last job has ended)', 'True once a job or a move has ended, until the robot takes the next Execute. False before the first one and while the robot is in fault. To hold a start until the robot can take it, read Ready.'),
     readyTag: tag('out', 'BOOL', 'Ready tag', 'True while the robot would take an Execute now: enabled, idle and not in fault.', 'Comms/Status'),

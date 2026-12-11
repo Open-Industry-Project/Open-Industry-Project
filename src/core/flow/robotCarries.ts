@@ -98,7 +98,9 @@ export function robotCarriesOf(part: PartInstance): RobotCarry[] | null {
     for (const step of jobRows) {
       if (step[0] !== job) continue
       const [, op, a = 0] = step
-      if (op === ROBOT_OP.move) {
+      // a Move by index or in pattern stands for its first waypoint, slot 0: the index is the PLC's, known only at run
+      // time
+      if (op === ROBOT_OP.move || op === ROBOT_OP.moveIndexed || op === ROBOT_OP.movePattern) {
         row = Number.isInteger(a) ? waypoints[a] : undefined
         if (!row) break
       } else if (op === ROBOT_OP.grip) {

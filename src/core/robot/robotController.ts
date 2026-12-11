@@ -37,8 +37,11 @@ import { programCountOf } from '../parts/programRows'
  *  the whole of it, so a job written before a Move had a speed runs as it did. A Grip is [job, grip, on, check]:
  *  with check 1 a closing grip must hold something within GRIP_SEC or the step fails. A Wait for is [job, waitFor,
  *  input, state, limit]: with a limit above 0 the step fails after that many seconds. A row without these values
- *  never fails. */
-export const ROBOT_OP = { move: 1, grip: 2, wait: 3, waitFor: 4, setOutput: 5 } as const
+ *  never fails. A Move by index is [job, moveIndexed, base, corner, speed]: a Move to waypoint base + the index, the
+ *  number the index tag held when Execute rose, so one job serves a row of places (the slots of a pallet, the lanes
+ *  of a rack) taught as consecutive waypoints. A Move in pattern is [job, movePattern, waypoint, corner, speed]: a
+ *  Move to the index's slot of the `pattern` grid laid from that waypoint, solved by the host (robotPattern.ts). */
+export const ROBOT_OP = { move: 1, grip: 2, wait: 3, waitFor: 4, setOutput: 5, moveIndexed: 6, movePattern: 7 } as const
 /** robot inputs and outputs, as `in1Tag`..`in4Tag` and `out1Tag`..`out4Tag` */
 export const ROBOT_IO_COUNT = 4
 
@@ -54,8 +57,10 @@ export const ROBOT_PARAMS = {
   blendWaypoints: 'numberList',
   jobs: 'numberList',
   jobNames: 'string',
+  pattern: 'numberList',
   pose: 'numberList',
   commandTag: 'tag',
+  indexTag: 'tag',
   executeTag: 'tag',
   doneTag: 'tag',
   enableTag: 'tag',
@@ -153,6 +158,9 @@ export interface RobotHost {
   /** a job step failed and ended its job: which step, and why. The sim records it as a flow fact, since a Fault tag
    *  alone does not say which step or why. */
   failed?(message: string): void
+  /** the joint row that puts the grip on slot `index` of the pattern laid from waypoint row `row`, or why none does
+   *  (robotPattern.ts). A host without it fails every Move in pattern. */
+  slot?(row: readonly number[], index: number): { row: number[] } | { error: string }
 }
 
 export interface Robot {
@@ -249,6 +257,9 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
   let started = false
   let waitLeft = 0
   let busySec = 0
+  // the index tag's value when the job started: a Move by index reads this, so a PLC that moves on to the next
+  // slot while the job runs does not change where it goes
+  let index = 0
   // a step failed and the failure is latched (only with a Fault or a Reset tag named)
   let fault = false
 
@@ -330,12 +341,27 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     }
     for (let guard = 0; guard < MAX_STEPS_PER_TICK && pc < steps.length; guard++) {
       const [, op, a = 0, b = 0, c = 0] = steps[pc]!.values
-      if (op === ROBOT_OP.move) {
+      if (op === ROBOT_OP.move || op === ROBOT_OP.moveIndexed) {
         if (!started) {
-          const pose = poses[a]
+          const to = op === ROBOT_OP.moveIndexed ? a + index : a
+          const pose = poses[to]
           // a step whose waypoint is gone fails: the arm stays put rather than guessing a pose
-          if (!Number.isInteger(a) || !pose) return fail(`move to waypoint ${a}`, `the robot has no waypoint ${a} (it has ${poses.length})`)
+          if (!Number.isInteger(to) || !pose) {
+            const what = op === ROBOT_OP.moveIndexed ? `move to waypoint ${a} + index ${index}` : `move to waypoint ${a}`
+            return fail(what, `the robot has no waypoint ${to} (it has ${poses.length})`)
+          }
           startMove(pose, c > 0 ? Math.min(c, 100) / 100 : 1)
+          started = true
+        }
+        if (!moveOver(b === 1, blend)) return
+      } else if (op === ROBOT_OP.movePattern) {
+        if (!started) {
+          const what = `move to slot ${index} of the pattern from waypoint ${a}`
+          const taught = Number.isInteger(a) ? poses[a] : undefined
+          if (!taught) return fail(what, `the robot has no waypoint ${a} (it has ${poses.length})`)
+          const slot = host?.slot ? host.slot(taught, index) : { error: 'this host does not solve patterns' }
+          if ('error' in slot) return fail(what, slot.error)
+          startMove(slot.row, c > 0 ? Math.min(c, 100) / 100 : 1)
           started = true
         }
         if (!moveOver(b === 1, blend)) return
@@ -416,6 +442,8 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
       // a command with nothing behind it ignores the edge: stay put, Done stays as it was
       if (jobs > 0 && cmd >= 1 && cmd <= jobs) {
         job = cmd
+        const indexTag = tagName(P.indexTag)
+        index = indexTag === '' ? 0 : Math.round(io.readNumber(indexTag))
         steps = []
         jobRows.forEach((values, row) => {
           if (values[0] === job) steps.push({ row, values })

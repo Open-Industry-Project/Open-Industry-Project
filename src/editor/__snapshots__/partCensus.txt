@@ -574,7 +574,7 @@ lamps [] animates=false
 class {}
 footprint {hx:0.9400,hz:0.4150,y0:0,y1:3.4900}
 plugs []
-params reserved=[speed] tags=[commandTag:in:INT,executeTag:in:BOOL,doneTag:out:BOOL,readyTag:out:BOOL,busyTag:out:BOOL,homeTag:out:BOOL,faultTag:out:BOOL,resetTag:in:BOOL,enableTag:in:BOOL,gripperTag:in:BOOL,in1Tag:in:BOOL,in2Tag:in:BOOL,in3Tag:in:BOOL,in4Tag:in:BOOL,out1Tag:out:BOOL,out2Tag:out:BOOL,out3Tag:out:BOOL,out4Tag:out:BOOL]
+params reserved=[speed] tags=[commandTag:in:INT,indexTag:in:INT,executeTag:in:BOOL,doneTag:out:BOOL,readyTag:out:BOOL,busyTag:out:BOOL,homeTag:out:BOOL,faultTag:out:BOOL,resetTag:in:BOOL,enableTag:in:BOOL,gripperTag:in:BOOL,in1Tag:in:BOOL,in2Tag:in:BOOL,in3Tag:in:BOOL,in4Tag:in:BOOL,out1Tag:out:BOOL,out2Tag:out:BOOL,out3Tag:out:BOOL,out4Tag:out:BOOL]
 lamps [vacuumLamp] animates=true
   link base {shape:mesh}
   link basePivot {shape:frame}

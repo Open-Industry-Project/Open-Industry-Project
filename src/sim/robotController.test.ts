@@ -85,6 +85,44 @@ describe('a URDF robot', () => {
     destroy(h)
   })
 
+  it('moves by index to the waypoint the index tag held at Execute, and fails one past the last', () => {
+    const { geometry, behavior } = robotPart()
+    const params = {
+      commandTag: 'Cmd',
+      indexTag: 'Slot',
+      executeTag: 'Exec',
+      doneTag: 'Done',
+      faultTag: 'Fault',
+      waypoints: [
+        [0, 0],
+        [30, 50],
+        [60, 100],
+        [90, 150],
+      ],
+      jobs: [[1, ROBOT_OP.moveIndexed, 1, 0]],
+    }
+    const h = create(behavior, JSON.stringify(params), rigJointsJson(geometry))
+    const tick = (tags: Record<string, number | boolean>) => stepDirect(h, { simTime: 0, tags }, DT)!
+    const runTo = (slot: number, after: number) => {
+      tick({ Cmd: 1, Slot: slot, Exec: false })
+      let out = tick({ Cmd: 1, Slot: slot, Exec: true })
+      // the program moves on to the next slot while the job runs: the job keeps the one it started with
+      for (let i = 0; i < 60 * 10 && out.tags.Done !== true && out.tags.Fault !== true; i++) out = tick({ Cmd: 1, Slot: after, Exec: true })
+      return out
+    }
+    const first = runTo(2, 0)
+    expect(first.tags.Done).toBe(true)
+    expect(first.joints.yaw).toBeCloseTo((90 * Math.PI) / 180, 9)
+    expect(first.joints.reach).toBeCloseTo(0.15, 9)
+    const back = runTo(0, 2)
+    expect(back.joints.yaw).toBeCloseTo((30 * Math.PI) / 180, 9)
+    // waypoint 1 + 3 is past the last: the step fails and the arm stays where it was
+    const past = runTo(3, 3)
+    expect(past.tags.Fault).toBe(true)
+    expect(past.joints.yaw).toBeCloseTo((30 * Math.PI) / 180, 9)
+    destroy(h)
+  })
+
   it('paces a move by the joint whose own speed needs the longest', () => {
     const { geometry, behavior } = robotPart()
     // yaw turns 90° and reach slides 45 mm: the dominant joint is yaw, at 90 °/s the move takes about a second
