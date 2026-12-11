@@ -3,6 +3,13 @@
 //
 //   npm run import-model -- <file.step|.stp> [--out <file.glb>] [--detail normal|coarse] [--min-part-mm <n>]
 //                           [--no-merge] [--up z|y] [--json]
+//   npm run import-model -- <file.glb> [--out <part-folder>] [--id <part-id>] [--update] [--force] [--json]
+//
+// A GLB is a part when it is sim-ready: its nodes carry the rig's own fields in `extras.oip`
+// (docs/sim-ready-models.md, core/parts/simReadyRig.ts). The import writes a part folder (manifest.json, the model
+// under assets/, and a behavior.js that does nothing yet), then runs check-part on it. --update rewrites the rig,
+// bounds, ports, conveyor and model of a folder that already holds the part and keeps its behavior.js and the rest of
+// its manifest, so a re-exported model comes back in without losing the script written for it.
 //
 // Same kernel (occt-import-js) and same code (editor/stepConvert.ts -> core/stepToGlb.ts) as the app, with its
 // defaults: normal detail, solids under 10 mm dropped, one mesh per colour, and the up axis guessed from the header's
@@ -11,7 +18,9 @@
 //
 // Exit 0 = written, 1 = the file could not be converted, 2 = usage/IO error.
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,7 +28,8 @@ import { createServer } from 'vite'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
-const USAGE = 'usage: npm run import-model -- <file.step|.stp> [--out <file.glb>] [--detail normal|coarse] [--min-part-mm <n>] [--no-merge] [--up z|y] [--json]'
+const USAGE = `usage: npm run import-model -- <file.step|.stp> [--out <file.glb>] [--detail normal|coarse] [--min-part-mm <n>] [--no-merge] [--up z|y] [--json]
+       npm run import-model -- <file.glb> [--out <part-folder>] [--id <part-id>] [--update] [--force] [--json]`
 
 function fail(msg, code = 2) {
   console.error(msg)
@@ -30,8 +40,11 @@ const flags = new Map()
 const files = []
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
-  if (a === '--json' || a === '--no-merge') flags.set(a, true)
-  else if (a === '--out' || a === '--detail' || a === '--min-part-mm' || a === '--up') {
+  if (a === '--help' || a === '-h') {
+    console.log(USAGE)
+    process.exit(0)
+  } else if (a === '--json' || a === '--no-merge' || a === '--update' || a === '--force') flags.set(a, true)
+  else if (a === '--out' || a === '--detail' || a === '--min-part-mm' || a === '--up' || a === '--id') {
     if (argv[i + 1] === undefined) fail(`${a} needs a value\n${USAGE}`)
     flags.set(a, argv[++i])
   } else if (a.startsWith('--')) fail(`unknown option ${a}\n${USAGE}`)
@@ -44,7 +57,9 @@ if (!existsSync(input)) fail(`no file ${input}`)
 // The USD reader runs only in a browser (a Web Worker, image decoding), so USD imports through the app instead
 if (/^\.(usd|usda|usdc|usdz)$/i.test(extname(input)))
   fail(`${basename(input)} is USD, which converts in the app: the Inspector's Import model... on a rig node, or the desktop app's agent tool import_model`)
-if (!/^\.(step|stp)$/i.test(extname(input))) fail(`${basename(input)} is not a .step or .stp file (a GLB needs no conversion: npm run inspect-glb)`)
+if (/^\.glb$/i.test(extname(input))) await importSimReady(input)
+if (!/^\.(step|stp)$/i.test(extname(input))) fail(`${basename(input)} is not a .step, .stp or .glb file`)
+for (const f of ['--id', '--update', '--force']) if (flags.has(f)) fail(`${f} is for a sim-ready .glb\n${USAGE}`)
 const detail = flags.get('--detail') ?? 'normal'
 if (detail !== 'normal' && detail !== 'coarse') fail(`--detail is normal or coarse, not ${detail}`)
 const minPartMm = flags.has('--min-part-mm') ? Number(flags.get('--min-part-mm')) : undefined
@@ -101,3 +116,113 @@ else {
   console.log(`  up axis ${upAxis.used} (${why})`)
 }
 process.exit(result.ok ? 0 : 1)
+
+/** A sim-ready GLB to a part folder; exits. */
+async function importSimReady(file) {
+  for (const f of ['--detail', '--min-part-mm', '--no-merge', '--up']) if (flags.has(f)) fail(`${f} is for a STEP file\n${USAGE}`)
+  const asJson = flags.has('--json')
+  const bytes = new Uint8Array(readFileSync(file))
+  const server = await createServer({
+    configFile: false,
+    root: repo,
+    logLevel: 'error',
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    appType: 'custom',
+    optimizeDeps: { noDiscovery: true },
+  })
+  let read
+  try {
+    const { parseGlb } = await server.ssrLoadModule('/src/core/glbBox.ts')
+    const { simReadyHeader, simReadyPart, simReadyBehavior } = await server.ssrLoadModule('/src/core/parts/simReadyRig.ts')
+    let json
+    try {
+      json = parseGlb(bytes).json
+    } catch (e) {
+      fail(`${basename(file)} is not a GLB: ${e instanceof Error ? e.message : String(e)}`, 1)
+    }
+    if (simReadyHeader(json) === null)
+      fail(`${basename(file)} is not sim-ready: its scene has no extras.oip (docs/sim-ready-models.md). A plain GLB needs no import: put it in a part's assets and carve it (docs/part-authoring-guide.md "Bring your own model"); npm run inspect-glb lists its nodes.`, 1)
+    const r = simReadyPart(json, 'model')
+    if (!r.ok) {
+      if (asJson) console.log(JSON.stringify({ ok: false, problems: r.problems }, null, 2))
+      else {
+        console.error(`could not import ${basename(file)}:`)
+        for (const p of r.problems) console.error(`  ${p}`)
+      }
+      process.exit(1)
+    }
+    read = { part: r.part, behavior: (name) => simReadyBehavior(r.part, name) }
+  } finally {
+    await server.close()
+  }
+  const { part } = read
+  const h = part.header
+  const stem = basename(file, extname(file))
+  const id = flags.get('--id') ?? h.id ?? `user.${stem.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'model'}`
+  const slug = id.replace(/^user\./, '').replace(/[^A-Za-z0-9._-]+/g, '-')
+  const out = resolve(flags.get('--out') ?? slug)
+  const update = flags.has('--update')
+  const manifestFile = join(out, 'manifest.json')
+  let kept = null
+  if (update) {
+    if (!existsSync(manifestFile)) fail(`--update: ${out} holds no manifest.json; leave --update off to make the part`)
+    kept = JSON.parse(readFileSync(manifestFile, 'utf8'))
+  } else if (existsSync(out) && readdirSync(out).length > 0 && !flags.has('--force')) {
+    fail(`${out} is not empty; give another --out, --update to bring a re-exported model into this part, or --force to write over it`)
+  }
+  const sha = createHash('sha256').update(bytes).digest('hex')
+  const assetPath = `assets/${sha}.glb`
+  const name = h.name ?? stem.replace(/[_-]+/g, ' ').trim()
+  const manifest = {
+    ...(kept ?? { id, name, category: h.category ?? 'Equipment', ...(h.description ? { description: h.description } : {}), ...(h.attribution ? { attribution: h.attribution } : {}) }),
+    ...(flags.has('--id') ? { id } : {}),
+    geometry: part.geometry,
+    assets: [...(kept?.assets ?? []).filter((a) => a.id !== 'model'), { id: 'model', mime: 'model/gltf-binary', file: assetPath }],
+  }
+  delete manifest.conveyor
+  delete manifest.ports
+  if (h.conveyor) manifest.conveyor = h.conveyor
+  if (part.ports.length) manifest.ports = part.ports
+  mkdirSync(join(out, 'assets'), { recursive: true })
+  // an earlier export of the model is replaced; other assets the part holds stay
+  const before = kept ?? (existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, 'utf8')) : null)
+  for (const a of before?.assets ?? []) if (a.id === 'model' && typeof a.file === 'string' && a.file !== assetPath) rmSync(join(out, a.file), { force: true })
+  writeFileSync(join(out, assetPath), bytes)
+  writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n')
+  const behaviorFile = join(out, 'behavior.js')
+  if (!update || !existsSync(behaviorFile)) writeFileSync(behaviorFile, read.behavior(manifest.name))
+
+  const g = part.geometry
+  const report = {
+    ok: true,
+    out,
+    id: manifest.id,
+    updated: update,
+    links: g.links.length,
+    joints: g.joints.length,
+    ports: part.ports.length,
+    bed: part.bed,
+    handles: part.handles,
+    notes: part.notes,
+  }
+  if (asJson) {
+    const check = spawnSync(process.execPath, [join(repo, 'scripts', 'check-part.mjs'), out, '--json'], { encoding: 'utf8', maxBuffer: 64 << 20 })
+    let checked
+    try {
+      checked = JSON.parse(check.stdout)
+    } catch {
+      checked = { status: check.status, output: `${check.stdout}${check.stderr}` }
+    }
+    console.log(JSON.stringify({ ...report, check: checked }, null, 2))
+    process.exit(check.status === 0 ? 0 : 1)
+  } else {
+    console.log(`${update ? 'updated' : 'wrote'} ${out} (${manifest.id})`)
+    console.log(`  ${g.links.length} links, ${g.joints.length} joints, ${part.ports.length} ports${part.bed ? `, a straight bed ${part.bed.length} x ${part.bed.width} m` : ''}`)
+    if (update) console.log(`  behavior.js kept${part.bed ? `: its locked length and width params should read ${part.bed.length} and ${part.bed.width}` : ''}`)
+    for (const n of part.notes) console.log(`  note: ${n}`)
+    console.log(`  check-part:`)
+  }
+  // the folder is checked as any part is; its warnings are the next things to fix
+  const check = spawnSync(process.execPath, [join(repo, 'scripts', 'check-part.mjs'), out], { stdio: 'inherit' })
+  process.exit(check.status === 0 ? 0 : 1)
+}

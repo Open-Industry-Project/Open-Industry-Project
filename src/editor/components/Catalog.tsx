@@ -32,6 +32,7 @@ import { importPartFiles, partFilesOf } from '../parts/importPartFiles'
 import { readPartDrop, receivePartDrops, type PartDrop } from '../parts/partDrop'
 import { ImportRunning } from './ImportRunning'
 import { isModelFile, isRobotArchive, isUrdfFile, MODEL_ACCEPT, newPartFromModel, partNameFromFile } from '../parts/modelPartImport'
+import type { SimReadyImport } from '../parts/simReadyImport'
 import { RobotOptionsDialog } from './RobotOptionsDialog'
 import { ProductImportDialog } from './ProductImportDialog'
 import { addProduct, readProductModel, type ProductModel } from '../parts/productImport'
@@ -50,6 +51,8 @@ const M = defineMessages('catalog', {
   importProductFailed: "Couldn't import the product:\n{error}",
   importModelTitle: 'Make a new part from a model: a .glb, a STEP file from CAD, or a USD model (.usd, .usda, .usdc, .usdz)',
   oneModelAtATime: 'A model opens as a new part of its own, so one is imported at a time: {file} was imported.',
+  simReadyFailed: '{file} describes a part (extras.oip), but it cannot be imported as written:\n\n{problems}',
+  simReadyNotes: '{file} was imported as a part. Read as follows:\n\n{notes}',
   importRobot: 'A robot (unzipped folder)…',
   importRobotFile: 'A robot (.zip or URDF file)…',
   importRobotFileTitle:
@@ -288,8 +291,22 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
     const models = files.filter((f) => isModelFile(f.name))
     if (parts.length > 0) await importPartFiles(controller, parts)
     if (models.length === 0) return
-    newPartFromModel(controller, models[0]!)
-    if (models.length > 1) alert(t(M.oneModelAtATime, { file: models[0]!.name }))
+    const model = models[0]!
+    // a GLB that describes its own rig (docs/sim-ready-models.md) is a whole part, made at once; any other model is
+    // converted on a new part's node
+    const simReady = /\.glb$/i.test(model.name) ? await simReadyOf(model) : null
+    if (simReady && !simReady.ok) alert(t(M.simReadyFailed, { file: model.name, problems: simReady.problems.join('\n') }))
+    else if (simReady?.ok) {
+      controller.createBlankPart(simReady.part)
+      if (simReady.read.notes.length) alert(t(M.simReadyNotes, { file: model.name, notes: simReady.read.notes.join('\n') }))
+    } else newPartFromModel(controller, model)
+    if (models.length > 1) alert(t(M.oneModelAtATime, { file: model.name }))
+  }
+  // the sim-ready reader loads only for a GLB, and reads the file only to look for the scene's extras.oip
+  const simReadyOf = async (file: File): Promise<SimReadyImport | null> => {
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    const { isSimReadyGlb, simReadyImport } = await import('../parts/simReadyImport')
+    return isSimReadyGlb(bytes) ? simReadyImport(bytes, file.name) : null
   }
   // the robot importer (its three.js mesh loaders, the URDF reader and the GLB writer) loads only when a robot is
   // imported: most sessions never do, and it would cost every first frame

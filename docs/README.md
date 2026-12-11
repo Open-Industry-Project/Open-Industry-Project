@@ -9,6 +9,7 @@ with a real PLC are on the website at [/guides/](https://www.openindustryproject
 - [Technical overview](technical-overview.md) - the scene format, physics, parts and command-line tools
 - [Architecture](architecture.md) - one engine, two shells: the portable core and its browser and desktop hosts
 - [Part author's guide](part-authoring-guide.md) - writing a custom part against the part SDK
+- [Sim-ready models](sim-ready-models.md) - a rig written into a glTF model's nodes, imported as a whole part
 - [Projects](projects.md) - what a project holds, how it is saved, and how older ones load
 - [Command-line tools](cli.md) - the headless CLIs, PLC oracles and PLC-in-the-loop runs
 - [E2E gates, budgets and measuring](e2e-and-budgets.md) - why dev numbers lie, the build and draw budgets, the e2e harness

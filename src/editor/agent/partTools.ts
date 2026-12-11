@@ -15,7 +15,7 @@ import { createSdkPart, partIdSuffix } from '../../core/scene/scene'
 import { checkManifestAgainst, type SchemaProblem } from '../../core/manifestSchemaCheck'
 import { stepUpAxisGuess, type StepUpAxis } from '../../core/stepToGlb'
 import { validatePart, type PartDiagnostic } from '../../sim/validatePart'
-import { setLinkMesh } from '../controller/partAuthoring'
+import { addNewPart, setLinkMesh } from '../controller/partAuthoring'
 import { shippedAssetBytes, warmShippedAssets } from '../parts/shippedAssetCache'
 import { partSourceInFolder } from '../project/projectFolderSync'
 import type { SdkPart } from '../../core/types'
@@ -664,6 +664,31 @@ function modelFit(pkg: PartPackage, linkName: string, glb: Uint8Array): { model:
   }
 }
 
+/** import_model with no part named: a sim-ready GLB as a new part of its own (editor/parts/simReadyImport.ts). */
+async function importSimReadyPart(ctx: AgentToolContext, readModel: NonNullable<NonNullable<AgentToolContext['shell']>['readModel']>, path: string): Promise<Record<string, unknown>> {
+  if (!/\.glb$/i.test(path)) throw new AgentToolError('only a sim-ready .glb makes a part of its own; for any other model give id and link')
+  const file = await readModel(path)
+  if ('error' in file) throw new AgentToolError(file.error)
+  const { isSimReadyGlb, simReadyImport } = await import('../parts/simReadyImport')
+  if (!isSimReadyGlb(file.bytes))
+    throw new AgentToolError(`${file.name} is not sim-ready (its scene has no extras.oip, docs/sim-ready-models.md): give id and link to put it on a link of a part`)
+  const r = simReadyImport(file.bytes, file.name)
+  if (!r.ok) throw new AgentToolError(`${file.name} cannot be imported as written:\n${r.problems.join('\n')}`)
+  const id = addNewPart(ctx.store, r.part)
+  const g = r.read.geometry
+  return {
+    id,
+    name: r.part.name,
+    links: g.links.length,
+    joints: g.joints.length,
+    ports: r.read.ports.map((p) => p.name),
+    ...(r.read.bed ? { bed: r.read.bed } : {}),
+    handles: r.read.handles,
+    ...(r.read.notes.length ? { notes: r.read.notes } : {}),
+    next: 'check_part on the part, then write its behavior with edit_part_definition',
+  }
+}
+
 export const importModel: AgentTool = {
   name: 'import_model',
   description:
@@ -671,12 +696,14 @@ export const importModel: AgentTool = {
     'from CAD, or a USD model (.usdz, or a .usd / .usda / .usdc root layer, read with the layers and images under ' +
     'its folder), converted as the Inspector converts it. The model is embedded in the part. One undo step. A rig\'s ' +
     '`bounds` are declared, not measured from the model: compare the footprint with capture_view and set ' +
-    'geometry.bounds with edit_part_definition when they disagree.',
+    'geometry.bounds with edit_part_definition when they disagree. A sim-ready .glb (its nodes carry the rig\'s ' +
+    'fields in extras.oip, docs/sim-ready-models.md) becomes a new part of its own when id and link are left out: ' +
+    'its colliders, decks, joints, beams, zones, ports and bed, with a behavior that does nothing yet.',
   inputSchema: {
     type: 'object',
     properties: {
-      id: { type: 'string', description: 'the part definition (package id)' },
-      link: { type: 'string', description: 'the rig link to give the mesh' },
+      id: { type: 'string', description: 'the part definition (package id); leave it out to make a sim-ready .glb a new part' },
+      link: { type: 'string', description: 'the rig link to give the mesh; leave it out with id' },
       path: { type: 'string', description: 'absolute path of the .glb / .step / .stp / .usd / .usda / .usdc / .usdz file' },
       upAxis: { type: 'string', enum: ['z', 'y'], description: "STEP only: the model's up axis; default guessed from the file's header" },
       minPartMm: { type: 'number', description: 'STEP only: skip solids smaller than this (default 10)' },
@@ -684,13 +711,15 @@ export const importModel: AgentTool = {
       maxTextureSize: { type: 'number', enum: [512, 1024, 2048], description: 'USD only: the longest side of an imported texture in pixels (default 1024)' },
       mergeByMaterial: { type: 'boolean', description: "USD only: one mesh per material (default true). False keeps the model's prim tree as named nodes, so moving parts can be split into links of their own (a mesh link's keepNode) and given joints" },
     },
-    required: ['id', 'link', 'path'],
+    required: ['path'],
     additionalProperties: false,
   },
   run: async (ctx, args) => {
     assertEditable(ctx.store)
     const readModel = ctx.shell?.readModel
     if (!readModel) throw new AgentToolError('importing a model file needs the desktop app')
+    if (args.id === undefined && args.link === undefined) return importSimReadyPart(ctx, readModel, str(args, 'path'))
+    if (args.id === undefined || args.link === undefined) throw new AgentToolError('give both id and link to put the model on a link, or neither to make a sim-ready .glb a new part')
     const pkg = packageOrRefuse(ctx, str(args, 'id'))
     const link = str(args, 'link')
     if (pkg.geometry.kind !== 'rig') throw new AgentToolError(`'${pkg.id}' builds its geometry in code (geometry()), so it has no links to give a model`)

@@ -9,6 +9,7 @@ import { PACKAGE_FORMAT, type PartPackage } from '../../core/parts/partPackage'
 import { CARGO_KIND_BOX } from '../../core/frame'
 import type { BoxFrame } from '../../core/frame'
 import type { SdkPart } from '../../core/types'
+import { parseGlb } from '../../core/glbBox'
 
 const LIFT_BEHAVIOR = "definePart({\n  params: { height: { type: 'number', default: 0.5, min: 0, max: 2 } },\n  step(ctx) {},\n})\n"
 
@@ -255,6 +256,27 @@ describe('agent tools: part definitions', () => {
     expect(await refused({ ...c, shell }, 'import_model', { id: 'agent.lift', link: 'body', path: 'C:/m.glb' })).toBe('unused')
   })
 
+  it('import_model makes a sim-ready .glb a new part when no part is named', async () => {
+    // the tracked asset, its JSON chunk rewritten: the scene says it is sim-ready, its first node is a beam
+    const source = new Uint8Array(readFileSync(new URL('../../../public/part-assets/929d5eae36c065f460ac5bb80c287977bcf7c7d5596680a56ab2946d483cdb32.glb', import.meta.url)))
+    const json = parseGlb(source).json
+    json.scenes[json.scene ?? 0].extras = { oip: { v: 1, name: 'Ready crate', description: 'A crate that says what it is.' } }
+    json.nodes[json.scenes[json.scene ?? 0].nodes[0]].extras = { oip: { link: 'eye', beam: { range: 0.5 } } }
+    const bytes = withGlbJson(source, json)
+    const c = { ...ctx(), shell: { readModel: async () => ({ name: 'crate.glb', bytes }) } }
+    const r = (await ok(c, 'import_model', { path: 'C:/crate.glb' })) as { id: string; name: string; handles: { beams: string[] } }
+    created.push(r.id)
+    expect(r.name).toBe('Ready crate')
+    expect(r.handles.beams).toEqual(['eye'])
+    const pkg = getPackage(r.id)!
+    expect(pkg.description).toBe('A crate that says what it is.')
+    expect((pkg.geometry as { links: { name: string }[] }).links.map((l) => l.name)).toEqual(['body', 'eye'])
+    // a plain model with no part named is refused, and one of the two names alone too
+    const plain = { ...ctx(), shell: { readModel: async () => ({ name: 'm.glb', bytes: source }) } }
+    expect(await refused(plain, 'import_model', { path: 'C:/m.glb' })).toMatch(/not sim-ready/)
+    expect(await refused(plain, 'import_model', { id: 'agent.lift', path: 'C:/m.glb' })).toMatch(/give both id and link/)
+  })
+
   it('import_model refuses a .glb that is not a model, and changes nothing', async () => {
     const shell = { readModel: async () => ({ name: 'm.glb', bytes: new TextEncoder().encode('a text file renamed to .glb') }) }
     const c = { ...ctx(), shell }
@@ -401,3 +423,22 @@ describe('agent tools: seeing the scene', () => {
     expect(r.images).toHaveLength(1)
   })
 })
+
+/** `glb` with its JSON chunk replaced by `json` (the binary chunk kept as it is). */
+function withGlbJson(glb: Uint8Array, json: unknown): Uint8Array {
+  const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength)
+  const jsonLen = dv.getUint32(12, true)
+  const rest = glb.subarray(20 + jsonLen)
+  const raw = new TextEncoder().encode(JSON.stringify(json))
+  const text = new Uint8Array(Math.ceil(raw.length / 4) * 4).fill(0x20)
+  text.set(raw)
+  const out = new Uint8Array(20 + text.length + rest.length)
+  const o = new DataView(out.buffer)
+  out.set(glb.subarray(0, 12))
+  o.setUint32(8, out.length, true)
+  o.setUint32(12, text.length, true)
+  o.setUint32(16, 0x4e4f534a, true)
+  out.set(text, 20)
+  out.set(rest, 20 + text.length)
+  return out
+}

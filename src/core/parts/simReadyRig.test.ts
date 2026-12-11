@@ -1,0 +1,185 @@
+import { describe, expect, it } from 'vitest'
+import { simReadyBehavior, simReadyPart, type SimReadyPart } from './simReadyRig'
+import { qApply, rigWorldPoses, type Quat } from '../rig/rigPose'
+import { validatePartPackage } from './partValidate'
+
+// A glTF JSON built in the test: each mesh is a unit-free box given by its POSITION accessor's min and max, which is
+// all the import reads of a mesh.
+function model(nodes: Record<string, unknown>[], sceneOip: Record<string, unknown> | null, boxes: [number[], number[]][], roots?: number[]) {
+  return {
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: roots ?? [0], ...(sceneOip ? { extras: { oip: sceneOip } } : {}) }],
+    nodes,
+    meshes: boxes.map((_, i) => ({ primitives: [{ attributes: { POSITION: i } }] })),
+    accessors: boxes.map(([min, max]) => ({ type: 'VEC3', componentType: 5126, count: 8, min, max })),
+  }
+}
+
+const h = Math.SQRT1_2
+/** a quarter turn about +Y */
+const QY90: Quat = [0, h, 0, h]
+
+/**
+ * A small machine. Root "Machine" draws the frame (mesh 0). "Origin" marks mid-deck on the deck top. "COL_Deck" is a
+ * hidden deck exported as a box mesh, its travel along the node's -Z. "Pusher" slides along its own +Z, is turned a
+ * quarter about Y, and carries a hidden collider. "PE_In" is a beam, "PortSide" a port.
+ */
+function machine(over: { deck?: Record<string, unknown>; pusher?: Record<string, unknown>; scene?: Record<string, unknown> } = {}) {
+  const nodes: Record<string, unknown>[] = [
+    { name: 'Machine', mesh: 0, translation: [10, 0, 5], children: [1, 2, 3, 5, 6] },
+    { name: 'Origin', translation: [0, 0.8, 0] },
+    { name: 'COL_Deck', mesh: 1, translation: [0, 0.79, 0], scale: [2, 1, 1], extras: { oip: { hidden: true, conveys: true, flow: [0, 0, -1], ...over.deck } } },
+    {
+      name: 'Pusher',
+      mesh: 2,
+      translation: [0.3, 0.9, 0.4],
+      rotation: QY90,
+      children: [4],
+      extras: { oip: { joint: { name: 'push', type: 'prismatic', axis: [0, 0, 1], min: 0, max: 0.5 }, ...over.pusher } },
+    },
+    { name: 'COL_Pusher', mesh: 3, translation: [0, 0, 0.05], extras: { oip: { hidden: true } } },
+    { name: 'PE_In', translation: [-0.4, 0.85, 0.3], extras: { oip: { beam: { range: 0.6 } } } },
+    { name: 'PortSide', translation: [0, 0.8, -0.3], extras: { oip: { port: { out: [0, -1], flow: 'out', width: 0.4 } } } },
+  ]
+  return model(
+    nodes,
+    { v: 1, id: 'acme.pusher', name: 'Pusher conveyor', origin: 'Origin', conveyor: { bed: 'straight', surface: 'belt' }, ...over.scene },
+    [
+      [[-0.6, 0, -0.3], [0.6, 1.2, 0.3]],
+      [[-0.25, -0.01, -0.2], [0.25, 0.01, 0.2]],
+      [[-0.05, -0.05, -0.05], [0.05, 0.05, 0.05]],
+      [[-0.02, -0.02, -0.04], [0.02, 0.02, 0.04]],
+    ],
+  )
+}
+
+function read(json: unknown): SimReadyPart {
+  const r = simReadyPart(json)
+  if (!r.ok) throw new Error(r.problems.join('\n'))
+  return r.part
+}
+
+const near = (a: readonly number[], b: readonly number[]): void => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 7))
+
+describe('simReadyPart', () => {
+  it('leaves a model without the scene mark to the plain import', () => {
+    const r = simReadyPart(model([{ name: 'a', mesh: 0 }], null, [[[0, 0, 0], [1, 1, 1]]]))
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.problems[0]).toMatch(/not sim-ready/)
+  })
+
+  it('refuses a version it does not read', () => {
+    const r = simReadyPart(machine({ scene: { v: 2 } }))
+    expect(!r.ok && r.problems[0]).toMatch(/version 1/)
+  })
+
+  it('draws every carved piece where the model has it', () => {
+    const part = read(machine())
+    const poses = rigWorldPoses(part.geometry, {})
+    // the part's frame is the model's, moved so the origin node is at 0: Machine (10, 0, 5) + Origin (0, 0.8, 0)
+    const origin = [10, 0.8, 5]
+    for (const name of ['body', 'Pusher_model']) {
+      const p = poses.get(name)!
+      near(p.pos, origin.map((v) => -v))
+      near(p.quat, [0, 0, 0, 1])
+    }
+    expect(part.geometry.links.find((l) => l.name === 'Pusher_model')!.shape).toMatchObject({ keepNode: 'Pusher' })
+  })
+
+  it('makes a hidden box mesh a box link, centred and sized as drawn', () => {
+    const part = read(machine())
+    const poses = rigWorldPoses(part.geometry, {})
+    const col = part.geometry.links.find((l) => l.name === 'COL_Pusher')!
+    expect(col).toMatchObject({ hidden: true, parent: 'Pusher', shape: { kind: 'box', size: [0.04, 0.04, 0.08] } })
+    // Pusher sits at (10.3, 0.9, 5.4) turned a quarter about Y, which carries its +Z to world +X
+    near(poses.get('COL_Pusher')!.pos, [0.3 + 0.05, 0.1, 0.4])
+    // a hidden node is left out of the piece that would draw it
+    expect(part.geometry.links.find((l) => l.name === 'Pusher_model')!.shape).toMatchObject({ hideNodes: ['COL_Pusher'] })
+    expect(part.geometry.links.find((l) => l.name === 'body')!.shape).toMatchObject({ hideNodes: ['COL_Deck'] })
+  })
+
+  it('turns a deck so its +X runs along the flow the node names', () => {
+    const part = read(machine())
+    const deck = part.geometry.links.find((l) => l.name === 'COL_Deck')!
+    // the node is scaled 2 along X, so its box is 1.0 x 0.02 x 0.4; a quarter turn swaps X and Z
+    expect(deck.shape).toEqual({ kind: 'box', size: [0.4, 0.02, 1] })
+    expect(deck.conveys).toBe(true)
+    const pose = rigWorldPoses(part.geometry, {}).get('COL_Deck')!
+    near(qApply(pose.quat as Quat, [1, 0, 0]), [0, 0, -1])
+    near(pose.pos, [0, -0.01, 0])
+    expect(part.handles.decks).toEqual(['COL_Deck'])
+  })
+
+  it('moves a joint along the axis in the node frame', () => {
+    const part = read(machine())
+    expect(part.geometry.joints).toEqual([{ name: 'push', type: 'prismatic', axis: [0, 0, 1], min: 0, max: 0.5, link: 'Pusher' }])
+    const at0 = rigWorldPoses(part.geometry, { push: 0 }).get('COL_Pusher')!.pos.slice()
+    const at1 = rigWorldPoses(part.geometry, { push: 0.2 }).get('COL_Pusher')!.pos
+    near([at1[0]! - at0[0]!, at1[1]! - at0[1]!, at1[2]! - at0[2]!], [0.2, 0, 0])
+  })
+
+  it('reads beams, ports, the bed and the bounds in the part frame', () => {
+    const part = read(machine())
+    expect(part.geometry.links.find((l) => l.name === 'PE_In')).toMatchObject({ shape: { kind: 'frame' }, offset: [-0.4, 0.05, 0.3], beam: { range: 0.6 } })
+    expect(part.ports).toEqual([{ name: 'PortSide', out: [0, -1], flow: 'out', width: 0.4, at: [0, 0, -0.3] }])
+    expect(part.bed).toEqual({ length: 1, width: 0.4 })
+    // the pusher's own mesh reaches 0.45 past the origin in Z, past the frame's 0.3
+    expect(part.geometry.bounds).toEqual({ length: 1.2, width: 0.75, top: 0.4, bottom: -0.8, centerZ: 0.075 })
+    expect(part.handles).toMatchObject({ joints: ['push'], beams: ['PE_In'] })
+  })
+
+  it('names the frame apart from the link when a moving node also carries a link of its own', () => {
+    const part = read(machine({ pusher: { zone: { size: [0.1, 0.1, 0.1] } } }))
+    expect(part.geometry.joints[0]!.link).toBe('Pusher_frame')
+    expect(part.geometry.links.find((l) => l.name === 'Pusher')).toMatchObject({ parent: 'Pusher_frame', offset: [0, 0, 0], zone: { size: [0.1, 0.1, 0.1] } })
+  })
+
+  it('names the node and the field of each thing it refuses', () => {
+    const r = simReadyPart(machine({ deck: { flow: [1, 0, 1], colour: 1 }, pusher: { hidden: true } }))
+    expect(r.ok).toBe(false)
+    const problems = !r.ok ? r.problems.join('\n') : ''
+    expect(problems).toMatch(/node "COL_Deck": extras.oip has an unknown field "colour"/)
+    expect(problems).toMatch(/node "COL_Deck": extras.oip.flow/)
+    expect(problems).toMatch(/node "Pusher": a node that moves cannot be hidden/)
+  })
+
+  it('refuses two nodes that would make links of one name', () => {
+    const r = simReadyPart(machine({ deck: { link: 'PE_In' } }))
+    expect(!r.ok && r.problems.join('\n')).toMatch(/link name "PE_In" is taken/)
+  })
+
+  it('says it does not read the glTF physics extensions', () => {
+    const json = { ...machine(), extensionsUsed: ['KHR_physics_rigid_bodies'] }
+    expect(read(json).notes.join('\n')).toMatch(/not read/)
+  })
+
+  it('says when the origin is not mid-deck on the deck top', () => {
+    const json = machine()
+    ;(json.nodes[1] as { translation: number[] }).translation = [0.1, 0.8, 0]
+    expect(read(json).notes.join('\n')).toMatch(/mid-deck/)
+  })
+
+  it('makes a package the validator accepts, its bed params in the behavior', () => {
+    const part = read(machine())
+    const behavior = simReadyBehavior(part, 'Pusher conveyor')
+    expect(behavior).toMatch(/length: \{ type: 'number', default: 1, min: 1, max: 1/)
+    expect(behavior).toMatch(/decks, in the order ctx.setSurfaceVelocity takes them: COL_Deck/)
+    const problems = validatePartPackage({
+      format: 7,
+      id: 'acme.pusher',
+      name: 'Pusher conveyor',
+      // what the bake reads from the behavior's definePart
+      params: {
+        length: { type: 'number', default: 1, min: 1, max: 1, hidden: true, handle: { kind: 'face', axis: 'x' } },
+        width: { type: 'number', default: 0.4, min: 0.4, max: 0.4, hidden: true, handle: { kind: 'face', axis: 'z' } },
+      },
+      behavior,
+      geometry: part.geometry,
+      conveyor: { bed: 'straight', surface: 'belt' },
+      ports: part.ports,
+      assets: [{ id: 'model', mime: 'model/gltf-binary', data: 'Z2xURg==' }],
+    })
+    expect(problems).toEqual([])
+  })
+})

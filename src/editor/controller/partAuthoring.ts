@@ -15,7 +15,7 @@ import { canDeleteRigNode, defaultShape, rigSubtree } from '../rigTree'
 import { mergeRigPiece as mergedGeometry, releaseKeptNodes, reparentRigLink as reparentedGeometry, setRigPivot as pivotedGeometry, splitRigNode as splitGeometry } from '../rigSplit'
 import { DEFAULT_MAGAZINE_CAPACITY, gripConfigKey, hasGripTag, isHandEditedPanelScript, isReplaceableBehavior, jointPlcKeys, nextPanelScript, magazineConfigKey, magazineTagOf, readJointPlcConfig, type JointPlcConfig, type JointPlcMode } from '../jointPlcControl'
 import type { AuthorableShapeKind } from '../rigTree'
-import type { PartAsset, PartMaterial, PartPackage, RigGeometry, RigGrip, RigJoint, RigLink, RigMagazine, RigServo, RigShape } from '../../core/parts/partPackage'
+import type { ConveyorDecl, PartAsset, PartMaterial, PartPackage, PartPort, RigGeometry, RigGrip, RigJoint, RigLink, RigMagazine, RigServo, RigShape } from '../../core/parts/partPackage'
 import { buildPackage, manifestOfPackage } from '../../sim/buildPackage'
 import type { PackageManifest } from '../../sim/buildPackage'
 import { parsePartBytes, parsePartText } from '../parts/partFile'
@@ -688,15 +688,24 @@ export function setPartInfo(ec: AuthoringDeps, packageId: string, patch: { name?
   return ''
 }
 
-/** New part: a one-box rig, or (`from`) a rig, its models and its behavior that an import built, such as a URDF robot. */
-/** What an import builds a new part from (a URDF robot): its name, rig, models, materials and behavior. */
+/** What an import builds a new part from (a URDF robot, a sim-ready model): its name, rig, models, materials and
+ *  behavior, and what a sim-ready model also says of itself. */
 export interface ImportedPart {
   name: string
   geometry: RigGeometry
   assets?: PartAsset[]
   materials?: PartMaterial[]
   behavior?: string
+  /** the id the model asks for; a new id when it is taken */
+  id?: string
+  category?: string
+  description?: string
+  attribution?: string
+  conveyor?: ConveyorDecl
+  ports?: PartPort[]
 }
+
+/** New part: a one-box rig, or (`from`) a rig, its models and its behavior that an import built, such as a URDF robot. */
 
 export function createBlankPart(ec: AuthoringDeps, from?: ImportedPart): string | null {
   if (ec.readOnly) return null
@@ -718,13 +727,18 @@ export function addNewPart(store: AuthoringDeps['store'], from?: ImportedPart): 
   const own = partIdSuffix()
   let packageId = `user.part-${n}${own}`
   while (hasPackage(packageId)) packageId = `user.part-${++n}${own}`
+  if (from?.id && !hasPackage(from.id)) packageId = from.id
   const manifest: PackageManifest = {
     id: packageId,
     name: from?.name ?? `My Part ${n}`,
-    category: 'Equipment',
+    category: from?.category ?? 'Equipment',
+    ...(from?.description ? { description: from.description } : {}),
+    ...(from?.attribution ? { attribution: from.attribution } : {}),
     geometry: from?.geometry ?? { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [0.6, 0.6, 0.6] }, offset: [0, 0.3, 0] }], joints: [] },
     ...(from?.assets?.length ? { assets: from.assets } : {}),
     ...(from?.materials?.length ? { materials: from.materials } : {}),
+    ...(from?.conveyor ? { conveyor: from.conveyor } : {}),
+    ...(from?.ports?.length ? { ports: from.ports } : {}),
   }
   const pkg = buildPackage(manifest, from?.behavior ?? blankPartBehavior(manifest.name))
   registerPackage(pkg)

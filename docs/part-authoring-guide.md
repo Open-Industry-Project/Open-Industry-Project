@@ -1116,6 +1116,11 @@ export it in smaller pieces. Headless, `npm run import-model -- model.step` runs
 `model.glb`, with the same choices as options (`--up z|y`, `--detail coarse`, `--min-part-mm <n>`, `--no-merge`)
 and the up axis guessed from the header when `--up` is not given.
 
+A model exported for simulation can say what each node is: a collider, a conveying deck, a joint and its limits, a
+beam, a zone, a port. Written in the node's `extras.oip` with the rig's own field names, it imports as a whole part
+at once (Import part, `import_model` without a part named, or `npm run import-model -- model.glb`):
+[sim-ready-models.md](sim-ready-models.md) is the convention, for an exporter or a script that maps another one.
+
 It also reads **USD** (`.usd` / `.usda` / `.usdc` / `.usdz`). A USD model is often several files: a model file
 that is only an index of layers and textures in folders beside it. A `.usdz` holds them all. On the desktop,
 picking the model file reads its folder with it. In a browser, which can read only the files it is handed, the

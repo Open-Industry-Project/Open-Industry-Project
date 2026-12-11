@@ -44,6 +44,13 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
 - **`npm run import-model -- <file.step|.stp> [--out <file.glb>]`** - STEP to GLB through the app's own conversion:
   `--up z|y` (default guessed from the exporting program), `--detail normal|coarse`, `--min-part-mm <n>` (default
   10), `--no-merge`, `--json`. Exit 1 = the file could not be converted.
+- **`npm run import-model -- <file.glb> [--out <part-folder>] [--id <part-id>] [--update] [--force] [--json]`** - a
+  sim-ready model to a part folder: a GLB whose nodes carry the rig's own fields in `extras.oip`
+  ([sim-ready-models.md](sim-ready-models.md)). It writes `manifest.json` (the rig, bounds, ports and conveyor), the
+  model under `assets/` and a `behavior.js` that does nothing yet, listing the joints, beams, zones and decks it can
+  drive, then runs `check-part` on the folder. `--update` brings a re-exported model into a folder that holds the part
+  and keeps its `behavior.js`. A GLB without the scene's `extras.oip` is refused. Exit 1 = the model could not be read
+  as written (each problem names the node and the field), or `check-part` found problems.
 - **`npm run import-urdf -- <robot-folder> [--root <description>] [--arg name=value]... [--out <part-folder>]`** - a
   URDF or xacro robot to a part folder (manifest.json, behavior.js, assets/) through the app's own import, run in a
   headless browser on the dev server, since COLLADA meshes and their images need its decoders. `--root` is the
