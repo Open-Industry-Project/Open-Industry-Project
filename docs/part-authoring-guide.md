@@ -1219,8 +1219,9 @@ sets a xacro argument, the one the app would ask for.
 ### 1. Read the model
 
 `npm run inspect-glb -- model.glb` prints the node tree: each node's name (what `hideNodes` / `keepNode` /
-`node` take), its local transform, its materials (keys for a `materials` remap or a lamp's `material`), and
-the world-space box of its subtree. Use it to decide which nodes move, where their pivot or travel axis is, and
+`node` take), its local transform, its materials (keys for a `materials` remap or a lamp's `material`), the
+world-space box of its subtree, and its `extras`, where a sim-ready model may say what a node is (a collider, a
+sensor, a joint with its limits). `--json` prints the same tree whole for a script that builds the rig from it. Use it to decide which nodes move, where their pivot or travel axis is, and
 where the part's origin goes (see the frame conventions in [Verify it headless](#verify-it-headless); a device
 on a conveyor has its origin on the conveying surface). glTF is metres and +Y up; the part's length runs along
 local +X.

@@ -43,18 +43,18 @@ function measure(file) {
 
 // Per-node detail for ONE model - what rigging an imported GLB needs: each node's name (the handle
 // `node` / `hideNodes` / `keepNode` take), its LOCAL transform (what a `node` ref RESETS, so the rig must
-// transcribe it), its materials (the keys a `materials` remap / `lamp` names), and the world AABB of its
-// whole subtree (where a moving piece sits, and so where its joint + collider go).
-function inspect(file) {
+// transcribe it), its materials (the keys a `materials` remap / `lamp` names), the world AABB of its whole subtree
+// (where a moving piece sits, and so where its joint + collider go), and its `extras`: the custom data an exporter
+// keeps on a node, where a sim-ready model may say what the node is (a collider, a sensor, a joint and its limits).
+function nodesOf(file) {
   const { json } = parseGlb(readFileSync(file))
   const meshes = json.meshes ?? []
   const accessors = json.accessors ?? []
   const materials = json.materials ?? []
-  const lines = []
-  const f = (a) => `[${a.map((v) => +v.toFixed(3)).join(', ')}]`
-  const visit = (nodeIdx, parent, depth) => {
+  const nodes = []
+  const visit = (nodeIdx, parent, parentWorld, depth) => {
     const n = json.nodes[nodeIdx]
-    const world = mul(parent, nodeMatrix(n))
+    const world = mul(parentWorld, nodeMatrix(n))
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity]
     const grow = (lo, hi) => { for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], lo[k]); max[k] = Math.max(max[k], hi[k]) } }
     const mats = new Set()
@@ -69,29 +69,89 @@ function inspect(file) {
         }
       }
     }
-    const at = lines.length
-    lines.push(null)
-    for (const child of n.children ?? []) { const b = visit(child, world, depth + 1); if (b) grow(b.min, b.max) }
-    const trs = n.matrix ? 'matrix' : [n.translation && `t${f(n.translation)}`, n.rotation && `q${f(n.rotation)}`, n.scale && `s${f(n.scale)}`].filter(Boolean).join(' ') || 'identity'
-    const box = min[0] <= max[0] ? `world ${f(min)}..${f(max)} size ${f(max.map((v, k) => v - min[k]))}` : 'no geometry'
-    lines[at] = `${'  '.repeat(depth)}${n.name ?? `(node ${nodeIdx})`}${n.mesh != null ? ' [mesh]' : ''}  local ${trs}\n${'  '.repeat(depth)}    ${box}${mats.size ? `  materials: ${[...mats].join(', ')}` : ''}`
-    return min[0] <= max[0] ? { min, max } : null
+    const node = {
+      index: nodeIdx,
+      name: n.name ?? null,
+      parent,
+      depth,
+      mesh: n.mesh != null,
+      local: n.matrix ? { matrix: n.matrix } : { ...(n.translation ? { translation: n.translation } : {}), ...(n.rotation ? { rotation: n.rotation } : {}), ...(n.scale ? { scale: n.scale } : {}) },
+      // column-major, as glTF writes a matrix; the position is its last column
+      world: [...world],
+      position: apply(world, [0, 0, 0]),
+      bounds: null,
+      materials: [...mats],
+      ...(n.extras !== undefined ? { extras: n.extras } : {}),
+    }
+    nodes.push(node)
+    for (const child of n.children ?? []) { const b = visit(child, nodeIdx, world, depth + 1); if (b) grow(b.min, b.max) }
+    if (min[0] <= max[0]) node.bounds = { min, max }
+    return node.bounds
   }
   const scene = json.scenes?.[json.scene ?? 0]
-  for (const root of scene?.nodes ?? []) visit(root, ident(), 0)
+  for (const root of scene?.nodes ?? []) visit(root, null, ident(), 0)
   const draco = (json.extensionsUsed ?? []).includes('KHR_draco_mesh_compression')
-  return `${file}${draco ? '  (Draco-compressed - the app decodes it)' : ''}\n${lines.join('\n')}`
+  return { draco, extras: { ...(json.asset?.extras !== undefined ? { asset: json.asset.extras } : {}), ...(scene?.extras !== undefined ? { scene: scene.extras } : {}) }, nodes }
 }
 
-// usage: node scripts/measure-glb.mjs [dir]         one line per GLB (default dir public/models)
-//        node scripts/measure-glb.mjs <file.glb>    that model's node tree: names, local TRS, materials, subtree AABBs
-const target = process.argv[2] ?? 'public/models'
+// a node's extras on one line in the tree; --json prints them whole
+const EXTRAS_SHOWN = 240
+function inspect(file) {
+  const { draco, extras, nodes } = nodesOf(file)
+  const f = (a) => `[${a.map((v) => +v.toFixed(3)).join(', ')}]`
+  const cut = (v) => { const t = JSON.stringify(v); return t.length > EXTRAS_SHOWN ? `${t.slice(0, EXTRAS_SHOWN)}... (--json for all)` : t }
+  const lines = nodes.map((n) => {
+    const pad = '  '.repeat(n.depth)
+    const l = n.local
+    const trs = l.matrix ? 'matrix' : [l.translation && `t${f(l.translation)}`, l.rotation && `q${f(l.rotation)}`, l.scale && `s${f(l.scale)}`].filter(Boolean).join(' ') || 'identity'
+    const box = n.bounds ? `world ${f(n.bounds.min)}..${f(n.bounds.max)} size ${f(n.bounds.max.map((v, k) => v - n.bounds.min[k]))}` : 'no geometry'
+    return `${pad}${n.name ?? `(node ${n.index})`}${n.mesh ? ' [mesh]' : ''}  local ${trs}\n${pad}    ${box}${n.materials.length ? `  materials: ${n.materials.join(', ')}` : ''}${n.extras !== undefined ? `\n${pad}    extras ${cut(n.extras)}` : ''}`
+  })
+  const head = Object.entries(extras).map(([k, v]) => `${k} extras ${cut(v)}`)
+  return `${file}${draco ? '  (Draco-compressed - the app decodes it)' : ''}${head.length ? `\n${head.join('\n')}` : ''}\n${lines.join('\n')}`
+}
+
+const USAGE = `usage: npm run inspect-glb -- [<folder>]            one line per GLB, its size (default folder public/models)
+       npm run inspect-glb -- <file.glb> [--json]   that model's node tree: names, local TRS, world boxes, materials, extras
+  --json  the tree as JSON: per node its index, name, parent index, local TRS, world matrix (column-major) and
+          position, subtree bounds, materials and extras whole`
+const args = process.argv.slice(2)
+if (args.includes('--help') || args.includes('-h')) {
+  console.log(USAGE)
+  process.exit(0)
+}
+const unknown = args.find((a) => a.startsWith('-') && a !== '--json')
+if (unknown) {
+  console.error(`✗ unknown option ${unknown}\n${USAGE}`)
+  process.exit(2)
+}
+const paths = args.filter((a) => !a.startsWith('-'))
+if (paths.length > 1) {
+  console.error(`✗ one file or folder, not ${paths.length}\n${USAGE}`)
+  process.exit(2)
+}
+const target = paths[0] ?? 'public/models'
+const asJson = args.includes('--json')
+let stat
+try {
+  stat = statSync(target)
+} catch {
+  console.error(`✗ no such file or folder: ${target}\n${USAGE}`)
+  process.exit(2)
+}
 const fmt = (a) => a.map((v) => v.toFixed(4)).join(', ')
-if (statSync(target).isFile()) {
+if (stat.isFile()) {
   const { size, min, max } = measure(target)
-  console.log(inspect(target))
-  console.log(`\nwhole model: size=[${fmt(size)}]  min=[${fmt(min)}]  max=[${fmt(max)}]  (metres if the exporter used glTF units; +Y up)`)
+  if (asJson) console.log(JSON.stringify({ file: target, size, min, max, ...nodesOf(target) }, null, 2))
+  else {
+    console.log(inspect(target))
+    console.log(`\nwhole model: size=[${fmt(size)}]  min=[${fmt(min)}]  max=[${fmt(max)}]  (metres if the exporter used glTF units; +Y up)`)
+  }
 } else {
+  if (asJson) {
+    console.error('✗ --json takes one .glb file')
+    process.exit(2)
+  }
   for (const f of readdirSync(target).filter((f) => f.endsWith('.glb')).sort()) {
     try {
       const { size, min, max } = measure(join(target, f))

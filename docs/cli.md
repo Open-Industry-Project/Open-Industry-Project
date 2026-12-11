@@ -34,7 +34,11 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   that would stand in a guide or under an arch is not tried, and the line names the links it does not fit between.
   `--load 0.16x0.22x0.12` tries a box of that size (length x width x height, m) in place of the case and the pallet:
   the product a narrow machine is made for.
-- **`npm run inspect-glb -- <file.glb>`** - a model's node tree: names, local TRS, materials, subtree boxes.
+- **`npm run inspect-glb -- <file.glb> [--json]`** - a model's node tree: names, local TRS, materials, subtree boxes,
+  and each node's `extras` (the custom data an exporter keeps on a node; a sim-ready model may say there what the node
+  is, a collider, a sensor or a joint with its limits). `--json` gives the tree to a script: per node its index, name,
+  parent, local TRS, world matrix and position, bounds, materials and extras whole. With a folder (default
+  `public/models`) it prints one size line per GLB.
 - **`npm run import-model -- <file.step|.stp> [--out <file.glb>]`** - STEP to GLB through the app's own conversion:
   `--up z|y` (default guessed from the exporting program), `--detail normal|coarse`, `--min-part-mm <n>` (default
   10), `--no-merge`, `--json`. Exit 1 = the file could not be converted.
