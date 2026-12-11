@@ -116,6 +116,8 @@ export interface FocusAnim {
   toTarget: Vector3
   fromPos: Vector3
   toPos: Vector3
+  /** an axis click: turn the projection auto-orthographic when the ease lands */
+  orthoOnArrive?: boolean
 }
 
 /**

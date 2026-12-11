@@ -398,10 +398,11 @@ export function snapToAxis(view: CameraHost, dir: Vector3): void {
     toTarget: target.clone(),
     fromPos: view.camera.position.clone(),
     toPos: target.clone().addScaledVector(want, dist),
+    // An axis view is orthographic, engaged as auto (orbiting off the axis reverts to perspective, syncProjection)
+    // unless ortho is already explicit, which stays. From perspective it switches when the ease lands: switching
+    // at the click showed the turn as an oblique orthographic view before the axis view arrived.
+    orthoOnArrive: !(view.camera.orthographic && !view.nav.orthoAuto),
   }
-  // an axis view is orthographic. Engaged as auto (orbiting off the axis reverts to
-  // perspective, syncProjection) unless ortho is already explicit, which stays.
-  if (!(view.camera.orthographic && !view.nav.orthoAuto)) view.applyProjection('orthographic', true)
 }
 
 /** orbit-gizmo drag start: snapshot the camera so a right-click abort can restore it */
@@ -847,6 +848,7 @@ export function setCameraPose(
 
 const easeFrom = new Vector3()
 const easeTo = new Vector3()
+const easeFull = new Quaternion()
 const easeTurn = new Quaternion()
 const IDENTITY = new Quaternion()
 
@@ -870,13 +872,16 @@ export function updateFocus(view: CameraHost, dt: number): void {
     view.camera.position.lerpVectors(anim.fromPos, anim.toPos, k)
   } else {
     // setFromUnitVectors turns opposite horizontal directions about world Y, so a flip swings level around the target
-    easeTurn.setFromUnitVectors(from.divideScalar(fromLen), to.divideScalar(toLen))
-    easeTurn.slerpQuaternions(IDENTITY, easeTurn, k)
+    // two quaternions: slerpQuaternions copies its first argument into `this` before reading the second, so
+    // passing the output as the second argument eases from identity to identity and the camera never turns
+    easeFull.setFromUnitVectors(from.divideScalar(fromLen), to.divideScalar(toLen))
+    easeTurn.slerpQuaternions(IDENTITY, easeFull, k)
     from.applyQuaternion(easeTurn).multiplyScalar(fromLen + (toLen - fromLen) * k)
     view.camera.position.copy(target).add(from)
   }
   if (anim.t >= 1) {
     view.camera.position.copy(anim.toPos)
     view.nav.focusAnim = null
+    if (anim.orthoOnArrive) view.applyProjection('orthographic', true)
   }
 }

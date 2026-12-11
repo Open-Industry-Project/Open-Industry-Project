@@ -75,6 +75,13 @@ describe('camera ease', () => {
     for (const p of ease(new Vector3(10, 0, 0), new Vector3(0, 0, 10))) expect(p.length()).toBeCloseTo(10)
   })
 
+  it('is part way round halfway through, not still at the start', () => {
+    const path = ease(new Vector3(10, 0, 0), new Vector3(0, 0, 10))
+    const mid = path[Math.floor(path.length / 2)]!
+    expect(mid.x).toBeLessThan(9)
+    expect(mid.z).toBeGreaterThan(1)
+  })
+
   it('turns a flip between opposite side views level about the target', () => {
     const path = ease(new Vector3(0, 0, 10), new Vector3(0, 0, -10))
     for (const p of path) {
