@@ -1,7 +1,7 @@
 // Screenshot a project folder, headless, for an agent that cannot look at the app:
 //
 //   node scripts/shot-project.mjs <project-folder> [--out <dir>] [--at <t>,<t>,...] [--when <tag=value>[+<s>],...]
-//                                 [--until <t>] [--tags <tag>,<tag>,...] [--test <file-or-name>]
+//                                 [--until <t>] [--tags <tag>,<tag>,...] [--test <file-name-or-path>]
 //                                 [--parts <id>,<id>,...] [--focus <x>,<y>,<z>,<r>] [--views iso,top,front,side]
 //
 // Writes iso.png and top.png of the project's scene at REST into --out (default <project-folder>/shots/), framed on
@@ -41,10 +41,10 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { readProjectFolder } from './lib/projectFolderFiles.mjs'
-import { collectTests, listedTestPaths, pickTests, readTestSpecs } from './lib/projectTests.mjs'
+import { pickFolderTests } from './lib/projectTests.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const USAGE = 'usage: npm run shot-project -- <project-folder> [--out <dir>] [--at <t>,<t>,...] [--when <tag=value>[+<s>],...] [--until <t>] [--tags <tag>,...] [--test <file-or-name>] [--parts <id>,<id>,...] [--focus <x>,<y>,<z>,<r>] [--views iso,top,front,side] [--headed]'
+const USAGE = 'usage: npm run shot-project -- <project-folder> [--out <dir>] [--at <t>,<t>,...] [--when <tag=value>[+<s>],...] [--until <t>] [--tags <tag>,...] [--test <file-name-or-path>] [--parts <id>,<id>,...] [--focus <x>,<y>,<z>,<r>] [--views iso,top,front,side] [--headed]'
 const usage = (msg) => {
   if (msg) console.error(msg)
   console.error(USAGE)
@@ -144,8 +144,7 @@ let sceneText, sceneParts, projectName, inputs = [], testDuration = null
     projectName = project.name
     if (project.module && (times.length > 0 || conditions.length > 0)) usage('--at / --when: this project runs a compiled program module, which this command does not load')
     if (opt.test !== null) {
-      const { all, bad } = collectTests(loaded, listedTestPaths(folder), readTestSpecs(folder), validateTestSpec)
-      const { specs, ambiguous } = pickTests(all, bad, opt.test)
+      const { specs, ambiguous } = pickFolderTests(loaded, folder, opt.test, validateTestSpec)
       if (specs.length !== 1) usage(`--test "${opt.test}": ${specs.length === 0 ? 'no such test' : `matches ${specs.length} tests`}${ambiguous?.length ? ` (${ambiguous.join(', ')})` : ''}`)
       // the test's timeline: its tag inputs, and the parts an operator uses (`uses`), in time order
       inputs = [...(specs[0].spec.inputs ?? []), ...(specs[0].spec.uses ?? []).map((u) => ({ at: u.at, use: u.part }))].sort((a, b) => a.at - b.at)

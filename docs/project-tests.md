@@ -374,7 +374,7 @@ reset with a box standing at the eye), or delete the fault from the test, and it
 ## The runner
 
 ```
-npm run test-project -- <project-folder> [--only <file-or-name>] [--trace <tag,tag,...|all>] [--between <from>,<to>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json]
+npm run test-project -- <project-folder> [--only <file-name-or-path>] [--trace <tag,tag,...|all>] [--between <from>,<to>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json]
 ```
 
 | exit | meaning |
@@ -387,7 +387,9 @@ npm run test-project -- <project-folder> [--only <file-or-name>] [--trace <tag,t
 `--only` picks by name, exact first: the test's file name with or without `.test.json` (`--only sort` or
 `--only sort.test.json`), or its exact `name`. Only when nothing matches exactly does it fall back to a substring of
 either, and when that picks several it lists them before running them all, so `--only lane2-full` runs that test and
-not `lane2-full-logic` too. A report leads with the file name. A manifest that lists its tests is what the app runs, and a `tests/*.test.json` it does not list is run
+not `lane2-full-logic` too. A path to a spec file (`--only controls/no-start.test.json`, from the project folder or
+the working directory) runs that file alone, wherever it is: a control test kept out of `tests/` so that a plain run
+stays green is run this way. A report leads with the file name. A manifest that lists its tests is what the app runs, and a `tests/*.test.json` it does not list is run
 too, with a note that the app will not run it until it is listed.
 
 **`--cargo 5,10.5` lists every live cargo body at those times**: id, part (or `-` for a spawned box), kind, tint

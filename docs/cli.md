@@ -228,7 +228,7 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   are joined, so a conveyor missing from a join it should be in is not mated. `--json` always carries it as `graph`.
 - **`npm run test-project -- <folder>`** - control logic behaves. Exit 1 = a check failed, 3 = the project or a test
   could not run. `--only` takes an exact file or test name and falls back to a substring only when nothing matches
-  exactly; `--cargo 5,10` lists where every box is at those times, with its tilt, heading, velocity and what it touches (a part with several solids is named with the link, `wrapper (frame)`). Prefer `passed` + `color` probes, tag-vs-tag
+  exactly, or a path to one spec file anywhere (`--only controls/x.test.json`, for a control kept out of `tests/`); `--cargo 5,10` lists where every box is at those times, with its tilt, heading, velocity and what it touches (a part with several solids is named with the link, `wrapper (frame)`). Prefer `passed` + `color` probes, tag-vs-tag
   checks and `from`/`until` windows over exact counts at exact times: [project-tests.md](project-tests.md). Each test
   prints how fast it ran (`ran 720s in 72.8s, 9.9x real time`), and long tests run several at a time (`--jobs <n>`
   sets how many, `--jobs 1` one after another).

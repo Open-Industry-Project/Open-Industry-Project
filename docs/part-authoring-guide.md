@@ -309,7 +309,8 @@ The spec format is in [project-tests.md](project-tests.md). Four traps:
   commands it, so a mistyped name fails as "never appeared" instead of reading 0.
 - List the tests in `project.json` `"tests"`: the app runs only the listed ones. `test-project` runs every
   `tests/*.test.json`, listed or not, and notes each one the app will not run. So keep a control you expect to fail
-  out of `tests/` (a `controls/` folder), or it turns the run red.
+  out of `tests/` (a `controls/` folder), or it turns the run red, and run it by its path:
+  `npm run test-project -- my-test --only controls/no-blade.test.json`.
 
 ### 4. Run it, and run a control
 

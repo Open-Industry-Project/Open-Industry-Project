@@ -6,7 +6,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { declareBuiltIns } from './builtIns.mjs'
-import { collectTests, listedTestPaths, pickTests, readTestSpecs } from './projectTests.mjs'
+import { pickFolderTests } from './projectTests.mjs'
 import { readProjectFolder } from './projectFolderFiles.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -73,9 +73,9 @@ export async function openProjectTests({ target, only, traceTags, cargoTimes, co
     // Each test is named by its FILE where it has one (sort.test.json), which is what `--only` matches first and what
     // a report leads with, so two tests whose display names share a word stay apart. A file in tests/ the manifest
     // does not list runs here too, with a note that the app will not run it until it is listed (scripts/lib/projectTests.mjs).
-    const { all, bad } = collectTests(loaded, listedTestPaths(target), readTestSpecs(target), validateTestSpec)
-    // --only: an exact file or display name wins; a substring only when nothing matches exactly
-    const { specs, unreadable, ambiguous } = pickTests(all, bad, only)
+    // --only: an exact file or display name wins; a substring only when nothing matches exactly. A path
+    // (controls/x.test.json) runs that one file, wherever it is
+    const { all, bad, specs, unreadable, ambiguous } = pickFolderTests(loaded, target, only, validateTestSpec)
 
     const Jolt = specs.length > 0 ? await initJolt() : null
 

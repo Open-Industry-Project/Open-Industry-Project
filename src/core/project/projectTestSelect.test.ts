@@ -1,4 +1,8 @@
-// test-project's `--only` (scripts/lib/projectTests.mjs pickTests): an exact name is picked over a substring match.
+// test-project's `--only` (scripts/lib/projectTests.mjs pickTests): an exact name is picked over a substring match,
+// and a path names one spec file anywhere (readSpecPath).
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 interface T {
@@ -13,8 +17,9 @@ interface Picked {
   ambiguous: string[]
 }
 // @ts-expect-error - a plain .mjs CLI helper, untyped
-const { pickTests } = (await import('../../../scripts/lib/projectTests.mjs')) as {
+const { pickTests, readSpecPath } = (await import('../../../scripts/lib/projectTests.mjs')) as {
   pickTests: (all: T[], bad: { file: string }[], only: string | null) => Picked
+  readSpecPath: (root: string, only: string | null) => { name: string; text: string } | null
 }
 
 const t = (file: string, name?: string): T => ({ name: file, file, spec: name ? { name } : {} })
@@ -50,5 +55,21 @@ describe('pickTests', () => {
   })
   it('matches nothing: match "none"', () => {
     expect(pickTests(all, [], 'nosuch')).toMatchObject({ specs: [], unreadable: [], match: 'none' })
+  })
+})
+
+describe('readSpecPath', () => {
+  it('reads a spec file outside tests/ by its path from the project folder, and nothing for a name or a missing file', () => {
+    const root = mkdtempSync(join(tmpdir(), 'oip-only-'))
+    try {
+      mkdirSync(join(root, 'controls'))
+      writeFileSync(join(root, 'controls', 'no-start.test.json'), '{"duration":1}')
+      expect(readSpecPath(root, 'controls/no-start.test.json')).toEqual({ name: 'no-start.test.json', text: '{"duration":1}' })
+      expect(readSpecPath(root, 'no-start.test.json')).toBeNull()
+      expect(readSpecPath(root, 'controls/missing.test.json')).toBeNull()
+      expect(readSpecPath(root, null)).toBeNull()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

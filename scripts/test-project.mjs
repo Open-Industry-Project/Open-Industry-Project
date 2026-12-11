@@ -1,7 +1,7 @@
 // Headless project-test runner - the CI / regression seam for a factory's CONTROL LOGIC
 // (docs/project-tests.md). Where validate-project proves a project LOADS, this proves it BEHAVES:
 //
-//   npm run test-project -- <project-folder> [--only <file-or-name>]
+//   npm run test-project -- <project-folder> [--only <file-name-or-path>]
 //
 // Runs the tests project.json lists, plus any tests/*.test.json it does not (with a note: the app runs only the
 // listed ones): loads the project, steps its scene's physics + ST program forward in simulated time, and checks
@@ -26,7 +26,7 @@ import { openProjectTests } from './lib/projectTestRun.mjs'
 const started = performance.now()
 const args = process.argv.slice(2)
 const USAGE =
-  'usage: npm run test-project -- <project-folder> [--only <file-or-name>] [--trace <tag,tag,...|all>] [--between <from>,<to>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json]'
+  'usage: npm run test-project -- <project-folder> [--only <file-name-or-path>] [--trace <tag,tag,...|all>] [--between <from>,<to>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json]'
 // the exit codes (docs/project-tests.md "The runner")
 const EXIT_FAILED = 1
 const EXIT_USAGE = 2
@@ -126,7 +126,7 @@ try {
 
   if (specs.length === 0 && unreadable.length === 0) {
     if (only && all.length + bad.length > 0) {
-      console.error(`✗ no test matches --only "${only}" (it matches a test's file name, with or without .test.json, or its "name"; failing an exact match, a part of either). The tests here:`)
+      console.error(`✗ no test matches --only "${only}" (it matches a test's file name, with or without .test.json, or its "name"; failing an exact match, a part of either; a path such as controls/x.test.json runs that file, from the project folder or the working directory). The tests here:`)
       for (const s of all) console.error(`  - ${s.file ?? s.name}${s.spec.name && s.spec.name !== s.file ? ` - "${s.spec.name}"` : ''}`)
       for (const b of bad) console.error(`  - ${b.file} (cannot run)`)
       process.exit(EXIT_USAGE)

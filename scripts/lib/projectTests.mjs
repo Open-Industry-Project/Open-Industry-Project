@@ -1,8 +1,19 @@
 // A project folder's test specs, found the way `test-project` finds them, for every CLI that needs them
 // (test-project runs them; check-wiring counts the tags they read and drive). docs/project-tests.md "The runner".
 
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
+
+/**
+ * `--only controls/x.test.json`: a spec file named by its path, read from the project folder or else from the
+ * working directory. A control test lives outside tests/ so a plain run stays green, and this runs it on its own.
+ * Answers null when `only` is not the path of a `.test.json` file.
+ */
+export function readSpecPath(root, only) {
+  if (!only || !only.toLowerCase().endsWith('.test.json') || !/[\\/]/.test(only)) return null
+  const path = [resolve(root, only), resolve(only)].find((p) => existsSync(p))
+  return path ? { name: basename(path), text: readFileSync(path, 'utf8') } : null
+}
 
 /** every tests/*.test.json in the folder, sorted: `name` is the file name */
 export function readTestSpecs(root) {
@@ -72,6 +83,21 @@ export function collectTests(loaded, listed, files, validateTestSpec) {
     all.push({ name, spec: v.spec, project: loaded.project, file: name, ...(carries ? { unlisted: true } : {}) })
   }
   return { all, bad }
+}
+
+/**
+ * The tests `only` picks from a loaded project folder: the folder's tests (collectTests) narrowed by pickTests, or,
+ * when `only` is the path of a spec file (readSpecPath), that file alone. Answers what pickTests answers.
+ */
+export function pickFolderTests(loaded, root, only, validateTestSpec) {
+  const byPath = readSpecPath(root, only)
+  if (byPath) {
+    // read as a folder whose manifest lists no tests, so the file is neither "unlisted" nor matched to a listed path
+    const { all, bad } = collectTests({ project: { ...loaded.project, tests: [] } }, [], [byPath], validateTestSpec)
+    return { ...pickTests(all, bad, null), all, bad }
+  }
+  const { all, bad } = collectTests(loaded, listedTestPaths(root), readTestSpecs(root), validateTestSpec)
+  return { ...pickTests(all, bad, only), all, bad }
 }
 
 /**
