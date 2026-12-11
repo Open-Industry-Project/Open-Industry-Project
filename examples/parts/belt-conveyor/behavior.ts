@@ -342,7 +342,7 @@ definePart({
     },
     // One [length m, tilt °] row per straight run; the bend between runs is filleted. The 'path' handle adds
     // viewport gizmos — a tail dot + one draggable node per run (lengthCol/tiltCol name the row's columns).
-    segments: { type: 'numberList', columns: ['length m', 'tilt °'], arity: 2, default: [[4, 0]], label: 'Segments', handle: { kind: 'path', lengthCol: 0, tiltCol: 1 }, desc: 'One row per straight run: how long it is and how steeply it climbs, with the bend between runs filleted automatically. Add rows to build an incline, a Z-frame or a walk-through. The viewport shows a dot per run, so this is usually easier to drag than to type.' },
+    segments: { type: 'numberList', columns: ['length m', 'tilt °'], arity: 2, default: [[4, 0]], label: 'Segments', handle: { kind: 'path', lengthCol: 0, tiltCol: 1 }, desc: 'One row per straight run: how long it is, and the angle it turns up (+) or down (-) from the run before it (the first row from level), with the bend between runs filleted automatically. So [[1, 0], [2, 10], [1, -10]] climbs 10° and runs level again. Add rows to build an incline, a Z-frame or a walk-through. The viewport shows a dot per run, so this is usually easier to drag than to type.' },
     // the 'face' handle puts a ± width dot on each Z face — drag to widen, clamped to this param's min/max.
     width: { type: 'number', default: 1.524, min: 0.2, step: 0.05, label: 'Width (m)', handle: { kind: 'face', axis: 'z' }, group: 'Size', desc: 'Belt width across the direction of travel. Drag the dot on either side face to resize in the viewport.' },
     // belt height = the fillet bend radius joining runs + the deck-to-underside depth; shared by geometry()
