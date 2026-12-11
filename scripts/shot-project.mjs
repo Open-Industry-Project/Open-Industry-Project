@@ -298,7 +298,10 @@ try {
     }
   }
 
-  const focusBox = focus ? { min: [focus[0] - focus[3], focus[1] - focus[3], focus[2] - focus[3]], max: [focus[0] + focus[3], focus[1] + focus[3], focus[2] + focus[3]] } : null
+  // shoot() frames the sphere round a box's corners, so the cube whose corners lie on the radius-r sphere. A cube of
+  // half-size r framed √3·r, and the camera stood back far enough to look through a building's roof trusses
+  const half = focus ? focus[3] / Math.sqrt(3) : 0
+  const focusBox = focus ? { min: [focus[0] - half, focus[1] - half, focus[2] - half], max: [focus[0] + half, focus[1] + half, focus[2] + half] } : null
   const box = focusBox ?? (await measure())
   if (!box) {
     failed = true
