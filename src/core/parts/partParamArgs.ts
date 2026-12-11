@@ -464,6 +464,25 @@ export function withParamArgs(part: SdkPart, args: ParamArgs, warnings?: string[
   }
   if (warnings) {
     warnings.push(...hiddenParamArgs(next, args))
+    warnings.push(...escapedLineBreaks(specs, args))
   }
   return next
+}
+
+/**
+ * A text value given with `\n` as two characters and no line break in it. A quoted JSON value reads `\n` as a line
+ * break, so this is a value whose quotes were lost on the way: Windows PowerShell 5.1 strips the double quotes inside
+ * an argument to a native command. Stored as given, it would show as one line with backslashes in it.
+ */
+function escapedLineBreaks(specs: readonly ParamSpec[], args: ParamArgs): string[] {
+  const out: string[] = []
+  for (const spec of specs) {
+    const v = args[spec.key]
+    if (spec.kind !== 'text' || typeof v !== 'string' || !v.includes('\\n') || v.includes('\n')) continue
+    out.push(
+      `${spec.key} holds "\\n" as two characters, not a line break. A shell may have stripped the quotes that made it one ` +
+        '(Windows PowerShell 5.1 does); on the command line, give the params in a file with --params-file',
+    )
+  }
+  return out
 }

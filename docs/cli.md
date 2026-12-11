@@ -117,7 +117,7 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
 
 Never hand-edit scene.json; these go through the same checks the editor does.
 
-- **`npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,...] [--id <id>] [--at x,z | x,y,z] [--rot <deg>] [--tilt p,r]... [--place]`**
+- **`npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,... | --params-file <file>] [--id <id>] [--at x,z | x,y,z] [--rot <deg>] [--tilt p,r]... [--place]`**
   - The options after a part apply to that part, and place it: a part given any of them is placed without `--place`.
   - It writes the folder's `AGENTS.md` (the project's own guide: its tags, part extents and file formats) from what
     it saved, as `snap-part --write`, `edit-part`, `remove-part` and `duplicate-parts` do.
@@ -135,13 +135,19 @@ Never hand-edit scene.json; these go through the same checks the editor does.
     the settings param, which needs no quoting in any shell:
     `--params product=oip.pallet,productSettings.size=1200x800,productSettings.mass=100`. Each is checked against the
     product's param of that name.
+  - `--params-file <file>` reads the same text from a file (a JSON object or `k=v` pairs; a UTF-8 byte order mark
+    is dropped), as edit-part and `snap-part` also do. Use it for a value the shell would change on the way, such
+    as a text param with line breaks (a robot's `waypointNames`, one name per line). Windows PowerShell 5.1 strips
+    the double quotes inside an argument it passes to a native command, so `'names="A\nB"'` arrives as `names=A\nB`
+    and is stored with the two characters `\n` (add-part and edit-part warn about it). `npm run` on Windows goes
+    through cmd.exe, which ends the command at a line break inside an argument and drops the rest with no error.
   - All or nothing: any bad part or value writes nothing and lists every error.
   - A built-in needs only its id (checked, then placed); an authored part is baked and added to the library. Creates
     the project if missing. A part in the project's `parts/` is named by its id, listed or not. A folder already in
     `parts/` is listed, not copied, and moved to `parts/<id>/` (with its `part.js`) when it has another name.
   - `building` places the building (at most one per scene; id `bld_1`; `--at x,z` is its floor centre). Its
     `--params` are the ones edit-part takes on it.
-- **`npm run edit-part -- <project-folder> <partId> [--params k=v,...] [--at x,y,z] [--rot deg] [--tilt p,r] [--name text] [--docks]`** -
+- **`npm run edit-part -- <project-folder> <partId> [--params k=v,... | --params-file <file>] [--at x,y,z] [--rot deg] [--tilt p,r] [--name text] [--docks]`** -
   change a placed part through add-part's param checks, carrying its soft-parented subtree; prints old -> new.
   - On the building: `lengthSections`, `widthSections`, `heightSections`, `columnSpacing`, the wall `rules` as a JSON
     list (`rules=[{"wall":"dock_door","run":1,"gap":0,"count":3,"start":19,"doorCount":2,"trailer":true}]`; a bad
@@ -161,7 +167,7 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   coordinates plus the host's frame. `--port` seats a conveyor's end on the host's declared port of that name
   from anywhere (`npm run catalog -- <host>` lists them); it also works with `--project` and `--host`. `--at` is the mover's origin, which `npm run catalog -- <id>` locates (e.g. a
   belt's tail).
-- **`npm run snap-part -- <part | placed id> --project <folder> [--host <id>] [--at x,y,z [--local]] [--rot deg] [--params k=v,...] --write [--id <id>]`**
+- **`npm run snap-part -- <part | placed id> --project <folder> [--host <id>] [--at x,y,z [--local]] [--rot deg] [--params k=v,... | --params-file <file>] --write [--id <id>]`**
   - seats it against that project's placed part and writes the edit through core/snap/snapCommit.ts, the editor's own
   commit: pose, fitted params on both parts, attach parent. Guard openings, railing gaps and lifts are derived from
   the scene on load, never written. A new part is proposed at `--at` (default: the host's centre); a placed part
