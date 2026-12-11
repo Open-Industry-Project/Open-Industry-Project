@@ -4,6 +4,7 @@
 
 import type { ParamSchema } from '../parts/partApi'
 import { ROBOT_IO_COUNT, ROBOT_OP, robotUnit, type RobotDecl, type RobotJoint } from './robotController'
+import { ROBOT_TOOL_DEFAULTS } from './robotTools'
 
 const ON_OFF = [
   { value: 1, label: 'On' },
@@ -104,12 +105,12 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
         { value: 'none', label: 'None' },
       ],
     }
-    params.toolSizeX = { type: 'number', default: 0.25, min: 0.1, max: 3, step: 0.01, label: 'Tool size X (m)', group: 'Tool', desc: 'Length of the vacuum plate, or the width of the load the clamp closes on. Size it to the product you pick: it is also the grab reach.' }
-    params.toolSizeZ = { type: 'number', default: 0.25, min: 0.1, max: 3, step: 0.01, label: 'Tool size Z (m)', group: 'Tool', desc: 'Width of the vacuum plate, or how deep the clamp paddles are.' }
-    params.cupPitchX = { type: 'number', default: 0.06, min: 0.01, max: 0.5, step: 0.005, label: 'Cup pitch X (m)', group: 'Tool', desc: 'Centre-to-centre spacing of the suction cups along the plate length.' }
-    params.cupPitchZ = { type: 'number', default: 0.06, min: 0.01, max: 0.5, step: 0.005, label: 'Cup pitch Z (m)', group: 'Tool', desc: 'Centre-to-centre spacing of the suction cups across the plate width.' }
-    params.cupMarginX = { type: 'number', default: 0.04, min: 0, max: 0.5, step: 0.005, label: 'Cup margin X (m)', group: 'Tool', desc: 'Inset from each end of the plate before the first cup.' }
-    params.cupMarginZ = { type: 'number', default: 0.04, min: 0, max: 0.5, step: 0.005, label: 'Cup margin Z (m)', group: 'Tool', desc: 'Inset from each side of the plate before the first cup.' }
+    params.toolSizeX = { type: 'number', default: ROBOT_TOOL_DEFAULTS.toolSizeX, min: 0.1, max: 3, step: 0.01, label: 'Tool size X (m)', group: 'Tool', desc: 'Length of the vacuum plate, or the width of the load the clamp closes on. Size it to the product you pick: it is also the grab reach.' }
+    params.toolSizeZ = { type: 'number', default: ROBOT_TOOL_DEFAULTS.toolSizeZ, min: 0.1, max: 3, step: 0.01, label: 'Tool size Z (m)', group: 'Tool', desc: 'Width of the vacuum plate, or how deep the clamp paddles are.' }
+    params.cupPitchX = { type: 'number', default: ROBOT_TOOL_DEFAULTS.cupPitchX, min: 0.01, max: 0.5, step: 0.005, label: 'Cup pitch X (m)', group: 'Tool', desc: 'Centre-to-centre spacing of the suction cups along the plate length.' }
+    params.cupPitchZ = { type: 'number', default: ROBOT_TOOL_DEFAULTS.cupPitchZ, min: 0.01, max: 0.5, step: 0.005, label: 'Cup pitch Z (m)', group: 'Tool', desc: 'Centre-to-centre spacing of the suction cups across the plate width.' }
+    params.cupMarginX = { type: 'number', default: ROBOT_TOOL_DEFAULTS.cupMarginX, min: 0, max: 0.5, step: 0.005, label: 'Cup margin X (m)', group: 'Tool', desc: 'Inset from each end of the plate before the first cup.' }
+    params.cupMarginZ = { type: 'number', default: ROBOT_TOOL_DEFAULTS.cupMarginZ, min: 0, max: 0.5, step: 0.005, label: 'Cup margin Z (m)', group: 'Tool', desc: 'Inset from each side of the plate before the first cup.' }
     params.cupsEnabled = { type: 'boolean', default: true, label: 'Suction cups', group: 'Tool', desc: 'Draw the cup grid under the plate. Appearance only.' }
   }
   return params as ParamSchema

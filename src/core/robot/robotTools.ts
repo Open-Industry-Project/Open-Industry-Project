@@ -21,6 +21,8 @@ export const ROBOT_TOOL_LAMP = 'vacuumLamp'
 export const ROBOT_FINGER_LINKS = ['fingerA', 'fingerB'] as const
 /** how far the grip point is below the tool frame's origin (m): the suction cups' rim, the gripper's finger pads */
 export const TOOL_GRIP_Y = 0.165672 - 0.009
+/** the tool params' defaults on an imported robot (robotPart.ts), which its bounds are measured with (urdfRig.ts) */
+export const ROBOT_TOOL_DEFAULTS = { toolSizeX: 0.25, toolSizeZ: 0.25, cupPitchX: 0.06, cupPitchZ: 0.06, cupMarginX: 0.04, cupMarginZ: 0.04 } as const
 
 /** The materials the tools draw with. A robot that carries tools declares these in its manifest. Colours are linear. */
 export const ROBOT_TOOL_MATERIALS: PartMaterial[] = [

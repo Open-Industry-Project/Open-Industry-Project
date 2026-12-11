@@ -6,7 +6,7 @@
 //      posable, with the GLB holding one node per drawn link
 //   C) the meshes resolve (package:// and relative), read in their units and up axis (a binary STL in millimetres,
 //      a COLLADA file in centimetres, Z up), and the rendered links stand where URDF puts them, Z up turned to Y up
-//   D) the part's bounds are the rest pose's
+//   D) the part's bounds are the rest pose's, with the tool the arm carries by default
 //   E) a lone .urdf (no folder) imports its primitives and says which meshes it could not find
 //   F) a xacro file is expanded first: one whose include is not there says which file is missing
 //   H) a xacro description in two ROS packages, whose model argument names none by default, asks which model (the
@@ -412,7 +412,8 @@ try {
 
   // D
   const b = g?.bounds
-  check('D  the bounds are the rest pose\'s', !!b && near(b.length, 0.64) && near(b.width, 0.2) && near(b.top, 0.25) && near(b.bottom, 0) && near(b.centerX, 0.22), JSON.stringify(b))
+  // the arm carries the vacuum plate by default: 0.25 m square with its rails 3 mm proud, on the flange at the finger's end
+  check('D  the bounds are the rest pose\'s, the tool included', !!b && near(b.length, 0.77) && near(b.width, 0.26) && near(b.top, 0.357) && near(b.bottom, 0) && near(b.centerX, 0.285), JSON.stringify(b))
 
   // E
   await page.evaluate(() => window.__oip.controller.closePartScene())

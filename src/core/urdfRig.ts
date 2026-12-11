@@ -15,7 +15,9 @@ import type { PartBounds, RigGeometry, RigJoint, RigLink } from './parts/partPac
 import { qApply, qMul, rigWorldPoses, type Quat } from './rig/rigPose'
 import { rpyToQuat, type UrdfCollision, type UrdfRobot, type UrdfVec3 } from './urdf'
 import type { RobotDecl } from './robot/robotController'
-import { FINGER_TRAVEL, ROBOT_FINGER_LINKS, ROBOT_TOOL_LAMP, TOOL_GRIP_Y } from './robot/robotTools'
+import { FINGER_TRAVEL, ROBOT_FINGER_LINKS, ROBOT_TOOL_DEFAULTS, ROBOT_TOOL_LAMP, robotToolParts, TOOL_GRIP_Y } from './robot/robotTools'
+import { createGeometryBuilder } from './geometry/geometryBuilder'
+import type { ParamValue } from './parts/partApi'
 
 /** the asset id of the GLB holding the robot's link meshes */
 export const URDF_ASSET = 'urdf'
@@ -186,7 +188,13 @@ export function urdfToRig(robot: UrdfRobot, { drawn, boxes, collisionBoxes }: Ur
   const tool = toolLinkOf(order)
   if (tool !== null) geometry.tool = linkNames.get(tool)!
   const robotArm = robotOf(geometry, usedLinks, usedJoints)
-  const bounds = boxes ? restBounds(geometry, linkNames, boxes) : null
+  const rigBoxes: [string, Box3Like][] = boxes ? [...boxes].map(([urdfName, box]) => [linkNames.get(urdfName) ?? '', box]) : []
+  // an arm without a hand of its own carries the vacuum plate by default, drawn by the host on the tool mount
+  if (rigBoxes.length && robotArm && !robotArm.hand && robotArm.decl.tool) {
+    const plate = toolBox({ tool: 'vacuum', ...ROBOT_TOOL_DEFAULTS }, robotArm.decl.tool)
+    if (plate) rigBoxes.push([robotArm.decl.tool, plate])
+  }
+  const bounds = rigBoxes.length ? restBounds(geometry, rigBoxes) : null
   if (bounds) geometry.bounds = bounds
   return { geometry, linkNames, notes, robot: robotArm?.decl ?? null, hand: robotArm?.hand ?? false }
 }
@@ -340,13 +348,35 @@ function unitAxis(a: UrdfVec3): [number, number, number] {
 // `+ 0` turns -0 into 0
 const round = (n: number): number => Math.round(n * 1e4) / 1e4 + 0
 
-/** The part's footprint at joint value 0: every link's box, placed by the rig, in the part's frame. */
-function restBounds(geometry: RigGeometry, linkNames: ReadonlyMap<string, string>, boxes: ReadonlyMap<string, Box3Like>): PartBounds | null {
+/** The box of the tool the host draws with `params` on `link`, in that link's frame; null when it draws none. */
+function toolBox(params: Readonly<Record<string, ParamValue>>, link: string): Box3Like | null {
+  const lo = [Infinity, Infinity, Infinity]
+  const hi = [-Infinity, -Infinity, -Infinity]
+  for (const part of robotToolParts(createGeometryBuilder(), params, link)) {
+    // a cup is one shape copied to each place on the plate
+    const copies = part.instances ?? [{ position: [0, 0, 0] as const }]
+    const p = part.desc.positions
+    for (const copy of copies) {
+      const at = copy.position ?? [0, 0, 0]
+      const s = copy.scale ?? [1, 1, 1]
+      for (let i = 0; i < p.length; i += 3)
+        for (let k = 0; k < 3; k++) {
+          const v = p[i + k]! * s[k]! + at[k]!
+          lo[k] = Math.min(lo[k]!, v)
+          hi[k] = Math.max(hi[k]!, v)
+        }
+    }
+  }
+  return lo[0]! <= hi[0]! ? { min: lo, max: hi } : null
+}
+
+/** The part's footprint at joint value 0: every box, on the rig link it names, in the part's frame. */
+function restBounds(geometry: RigGeometry, boxes: readonly [string, Box3Like][]): PartBounds | null {
   const poses = rigWorldPoses(geometry, {})
   const lo = [Infinity, Infinity, Infinity]
   const hi = [-Infinity, -Infinity, -Infinity]
-  for (const [urdfName, box] of boxes) {
-    const pose = poses.get(linkNames.get(urdfName) ?? '')
+  for (const [linkName, box] of boxes) {
+    const pose = poses.get(linkName)
     if (!pose || !(box.min[0]! <= box.max[0]!)) continue
     for (let c = 0; c < 8; c++) {
       const corner: [number, number, number] = [c & 1 ? box.max[0]! : box.min[0]!, c & 2 ? box.max[1]! : box.min[1]!, c & 4 ? box.max[2]! : box.min[2]!]

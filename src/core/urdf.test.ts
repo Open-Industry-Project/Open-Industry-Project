@@ -152,9 +152,26 @@ describe('urdfToRig', () => {
   })
 
   it('stands URDF +Z up as +Y, and bounds the rest pose', () => {
-    // a 0.1 m cube centred 0.05 m above the base: it sits on the floor
-    const { geometry } = urdfToRig(robot, { drawn: new Set(['base_link']), boxes: new Map([['base_link', { min: [-0.05, -0.05, 0], max: [0.05, 0.05, 0.1] }]]) })
+    // a 0.1 m cube centred 0.05 m above the base: it sits on the floor. One link moves nothing, so it carries no tool.
+    const still = parseUrdf('<robot name="s"><link name="base_link"/></robot>')
+    const { geometry } = urdfToRig(still, { drawn: new Set(['base_link']), boxes: new Map([['base_link', { min: [-0.05, -0.05, 0], max: [0.05, 0.05, 0.1] }]]) })
     expect(geometry.bounds).toEqual({ length: 0.1, width: 0.1, top: 0.1, bottom: 0 })
+  })
+
+  it('bounds the vacuum plate an arm carries by default, on its tool mount', () => {
+    const { geometry, robot: decl } = urdfToRig(robot, { drawn: new Set(['base_link']), boxes: new Map([['base_link', { min: [-0.05, -0.05, 0], max: [0.05, 0.05, 0.1] }]]) })
+    const b = geometry.bounds!
+    const lo = [(b.centerX ?? 0) - b.length / 2, b.bottom, (b.centerZ ?? 0) - b.width / 2]
+    const hi = [(b.centerX ?? 0) + b.length / 2, b.top, (b.centerZ ?? 0) + b.width / 2]
+    // the mount, where the plate is drawn, is inside, with the plate's half size (0.125 m by default) round it in plan
+    const mount = rigWorldPoses(geometry, {}).get(decl!.tool!)!.pos
+    for (const k of [0, 2]) {
+      expect(lo[k]!).toBeLessThanOrEqual(mount[k]! - 0.125)
+      expect(hi[k]!).toBeGreaterThanOrEqual(mount[k]! + 0.125)
+    }
+    // and the base cube is still inside
+    expect(lo[1]).toBe(0)
+    expect(lo[0]!).toBeLessThanOrEqual(-0.05)
   })
 
   it('notes what it could not import as written', () => {
