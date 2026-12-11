@@ -32,7 +32,8 @@
 //                     param passes through no shell intact; scripts/lib/paramsFile.mjs says why)
 //   --tag-prefix P    P put before every tag its tag params name (`--tag-prefix MD_`: M_Run becomes MD_M_Run), so a
 //                     machine whose part names its own signals becomes one station's. An empty tag and a direct
-//                     address (%IX0.0) are left alone; a tag --params gives is taken as given.
+//                     address (%IX0.0) are left alone, and so is a tag that already starts with P (named in the output,
+//                     since a machine's own MD_Detect under MD_ is then not MD_MD_Detect); a tag --params gives is taken as given.
 //   --id <id>         its scene id (default `<stem>-<n>`); an id already in the scene, or given twice, is an error
 //   --at x,z          its position on the floor, in metres: rested there by the editor's own rule (core floorRestPose:
 //                     its underside on the floor, a legged deck at its stand height). A placed part with no --at
@@ -164,7 +165,7 @@ try {
   const { registerPackage } = await vite.ssrLoadModule('/src/core/parts/partRegistry.ts')
   const { createSdkPart } = await vite.ssrLoadModule('/src/core/scene/scene.ts')
   const { parseParamArgs, withParamArgs } = await vite.ssrLoadModule('/src/core/parts/partParamArgs.ts')
-  const { tagPrefixArgs } = await vite.ssrLoadModule('/src/core/parts/partDuplicate.ts')
+  const { tagPrefixArgs, tagPrefixKept } = await vite.ssrLoadModule('/src/core/parts/partDuplicate.ts')
   const { packageParamSpecs } = await vite.ssrLoadModule('/src/core/packageParams.ts')
   const { floorRestPose } = await vite.ssrLoadModule('/src/core/parts/partGeometry.ts')
   // a new project has no parts of its own yet: a built-in id or a folder
@@ -255,6 +256,10 @@ try {
         const prefixed = o.tagPrefix !== undefined ? tagPrefixArgs(base, o.tagPrefix) : {}
         const args = { ...prefixed, ...given }
         if (o.tagPrefix !== undefined) console.log(`  ${arg} --tag-prefix ${o.tagPrefix}: ${Object.keys(prefixed).filter((k) => !(k in given)).length} tag(s) renamed`)
+        if (o.tagPrefix !== undefined) {
+          const kept = Object.entries(tagPrefixKept(base, o.tagPrefix)).filter(([k]) => !(k in given))
+          if (kept.length) console.log(`  ${arg} --tag-prefix ${o.tagPrefix}: left as it is, already starting with ${o.tagPrefix}: ${kept.map(([k, v]) => `${k} "${v}"`).join(", ")}`)
+        }
         const warnings = []
         const notes = []
         // a given param that only takes effect under a switch setting turns the switch to it (unless the switch is

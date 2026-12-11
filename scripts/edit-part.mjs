@@ -15,7 +15,8 @@
 //                     (scripts/lib/paramsFile.mjs says why).
 //   --tag-prefix P    put P before every tag the part's tag params name (`--tag-prefix MD_`: M_Run becomes MD_M_Run), so
 //                     a machine placed with its own tag names becomes one station's. An empty tag, a direct address
-//                     (%IX0.0) and a tag already starting with P are left alone; a tag --params gives is taken as given.
+//                     (%IX0.0) and a tag already starting with P are left alone (the last named in the output); a tag
+//                     --params gives is taken as given.
 //   --docks           on the building: print which perimeter cells each wall holds (what a rule's `start` counts)
 //                     and every dock door with its key, wall, position and whether it starts open. Alone, it writes
 //                     nothing.
@@ -155,7 +156,7 @@ try {
     }
     const warnings = []
     const { parseParamArgs } = await vite.ssrLoadModule('/src/core/parts/partParamArgs.ts')
-    const { tagPrefixArgs } = await vite.ssrLoadModule('/src/core/parts/partDuplicate.ts')
+    const { tagPrefixArgs, tagPrefixKept } = await vite.ssrLoadModule('/src/core/parts/partDuplicate.ts')
     let r
     try {
       const given = o.params !== undefined ? parseParamArgs(o.params) : {}
@@ -168,6 +169,13 @@ try {
     for (const w of warnings) console.error(`⚠ ${partId} --params: ${w}`)
     part.params = r.params
     for (const c of r.changes) lines.push(`  ${c.key}: ${shown(c.from)} -> ${shown(c.to)}${c.isDefault ? '  (the default)' : ''}`)
+    if (o.tagPrefix !== undefined) {
+      const given = o.params !== undefined ? parseParamArgs(o.params) : {}
+      const kept = Object.entries(tagPrefixKept(part, o.tagPrefix)).filter(([k]) => !(k in given) && !r.changes.some((c) => c.key === k))
+      const renamed = r.changes.some((c) => typeof c.to === 'string' && c.to.startsWith(o.tagPrefix) && !(c.key in given))
+      if (kept.length && !renamed) lines.push(`  every tag already starts with ${o.tagPrefix} (${kept.length}): nothing renamed`)
+      else if (kept.length) lines.push(`  left as it is, already starting with ${o.tagPrefix}: ${kept.map(([k, v]) => `${k} "${v}"`).join(', ')}`)
+    }
     // a declared param given at its current value is no change; say so, or the edit looks lost
     const { getPackage } = await vite.ssrLoadModule('/src/core/parts/partRegistry.ts')
     const declared = getPackage(part.packageId)?.params ?? {}

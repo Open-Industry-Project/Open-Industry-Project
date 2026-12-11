@@ -1,7 +1,7 @@
 // edit-part and duplicate-parts (scripts/edit-part.mjs, scripts/duplicate-parts.mjs): their pure halves.
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { duplicateParts, parseRenameMap, tagPrefixArgs, tagUses } from './partDuplicate'
+import { duplicateParts, parseRenameMap, tagPrefixArgs, tagPrefixKept, tagUses } from './partDuplicate'
 import { editPartParams, editPartPose } from './partEdit'
 import { PACKAGE_FORMAT, type PartPackage } from './partPackage'
 import { clearPackages, registerPackage } from './partRegistry'
@@ -98,6 +98,12 @@ describe('tagPrefixArgs', () => {
     const once = editPartParams(m, tagPrefixArgs(m, 'MD_'))
     expect(once.params).toEqual({ M_Run: 'MD_M_Run', PE_In: 'MD_PE_In' })
     expect(tagPrefixArgs({ ...m, params: once.params } as PartInstance, 'MD_')).toEqual({})
+  })
+
+  it('names the tags it leaves alone because they already start with the prefix', () => {
+    const m = part('m', MACHINE, { PE_In: 'MD_Detect' })
+    expect(tagPrefixArgs(m, 'MD_')).toEqual({ M_Run: 'MD_M_Run' })
+    expect(tagPrefixKept(m, 'MD_')).toEqual({ PE_In: 'MD_Detect' })
   })
 })
 

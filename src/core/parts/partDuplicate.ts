@@ -98,6 +98,22 @@ export function tagPrefixArgs(part: PartInstance, prefix: string): Record<string
   return out
 }
 
+/**
+ * The tags `tagPrefixArgs` leaves alone because they already start with `prefix`, keyed by param. The CLIs print
+ * them, since a machine's own signal can begin with the station prefix by chance (`MD_Detect` under `MD_`), and a
+ * program that reads the doubled name (`MD_MD_Detect`) then reads a tag nothing writes.
+ */
+export function tagPrefixKept(part: PartInstance, prefix: string): Record<string, string> {
+  const params = part.params as Record<string, unknown>
+  const out: Record<string, string> = {}
+  for (const spec of partParamSpecs(part)) {
+    if (spec.kind !== 'tagRef') continue
+    const v = params[spec.key] ?? spec.default
+    if (typeof v === 'string' && v !== '' && !looksLikeAddress(v) && v.startsWith(prefix)) out[spec.key] = v
+  }
+  return out
+}
+
 const nextName = (used: Set<string>, name: string): string => {
   const m = /^(.*?)(?:\s+(\d+))?$/.exec(name)
   const stem = m?.[1] ?? name
