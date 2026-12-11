@@ -2,12 +2,13 @@
 // (unzipped folder)..., so an agent or a script can bring a robot into a project without the app.
 //
 //   npm run import-urdf -- <robot-folder> [--root <description>] [--arg <name>=<value>]... [--out <part-folder>]
-//                          [--id <part-id>] [--force] [--json]
+//                          [--id <part-id>] [--tool-axis <+z|-z|+y|-y|+x|-x>] [--force] [--json]
 //
 // <robot-folder> holds the description and its meshes: a ROS description package, or the repository it came from
 // when a xacro file includes other packages. --root names the description inside it (a path relative to the
 // folder) when there are several; otherwise the one nearest the top is taken, as the app does. --arg sets a xacro
-// argument and repeats.
+// argument and repeats. --tool-axis names the tool frame's axis out of the flange when the robot's documentation says
+// it is not +Z (ROS-Industrial's tool0): the app's tools hang along it.
 //
 // Same code as the app (editor/urdfImport.ts), run in a headless browser on the editor's dev server, since COLLADA
 // meshes and their images need the browser's XML and image decoders. The folder written is what a project's
@@ -21,7 +22,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 
-const USAGE = 'usage: npm run import-urdf -- <robot-folder> [--root <description>] [--arg <name>=<value>]... [--out <part-folder>] [--id <part-id>] [--force] [--json]'
+const USAGE = 'usage: npm run import-urdf -- <robot-folder> [--root <description>] [--arg <name>=<value>]... [--out <part-folder>] [--id <part-id>] [--tool-axis <+z|-z|+y|-y|+x|-x>] [--force] [--json]'
 function fail(msg, code = 2) {
   console.error(msg)
   process.exit(code)
@@ -33,8 +34,11 @@ const xacroArgs = {}
 const positional = []
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
-  if (a === '--json' || a === '--force') flags.set(a, true)
-  else if (a === '--root' || a === '--out' || a === '--id' || a === '--arg') {
+  if (a === '--help' || a === '-h') {
+    console.log(USAGE)
+    process.exit(0)
+  } else if (a === '--json' || a === '--force') flags.set(a, true)
+  else if (a === '--root' || a === '--out' || a === '--id' || a === '--arg' || a === '--tool-axis') {
     const v = argv[++i]
     if (v === undefined) fail(`${a} needs a value\n${USAGE}`)
     if (a === '--arg') {
@@ -46,6 +50,9 @@ for (let i = 0; i < argv.length; i++) {
   else positional.push(a)
 }
 if (positional.length !== 1) fail(USAGE)
+const TOOL_AXES = ['+x', '-x', '+y', '-y', '+z', '-z']
+const toolAxis = flags.get('--tool-axis') ?? null
+if (toolAxis !== null && !TOOL_AXES.includes(toolAxis)) fail(`--tool-axis is one of ${TOOL_AXES.join(', ')}, not ${toolAxis}`)
 const folder = resolve(positional[0])
 if (!existsSync(folder) || !statSync(folder).isDirectory())
   fail(`${folder} is not a folder. Give the folder that holds the robot's description and its meshes, and --root for the description.`)
@@ -91,7 +98,7 @@ try {
   })
   await page.goto(url)
   result = await page.evaluate(
-    async ([prefix, keys, root, args, id]) => {
+    async ([prefix, keys, root, args, id, toolAxis]) => {
       const imp = await import('/src/editor/urdfImport.ts')
       const { XacroError, xacroArgChoices } = await import('/src/core/xacro.ts')
       const { splitAssetFiles, bytesToBase64 } = await import('/src/core/parts/partAssets.ts')
@@ -103,7 +110,7 @@ try {
       if (roots.length > 1) return { ok: false, error: `the folder has ${roots.length} robot descriptions; pick one with --root`, roots }
       let r
       try {
-        r = await imp.importUrdf(files, roots[0], args)
+        r = await imp.importUrdf(files, roots[0], args, undefined, toolAxis ?? undefined)
       } catch (e) {
         const choose = e instanceof XacroError ? xacroArgChoices(e, keys) : null
         return { ok: false, error: e.message, root: roots[0], ...(choose ? { choose } : {}) }
@@ -132,7 +139,7 @@ try {
         switches: r.switches,
       }
     },
-    [FILES, [...files.keys()], root, xacroArgs, flags.get('--id') ?? null],
+    [FILES, [...files.keys()], root, xacroArgs, flags.get('--id') ?? null, toolAxis],
   )
 } catch (e) {
   result = { ok: false, error: e instanceof Error ? e.message : String(e) }
@@ -170,6 +177,7 @@ if (asJson) {
   console.log(`wrote ${result.out} (${result.manifest.id}, from ${result.root.slice(top.length + 1)})`)
   console.log(`  ${s.links} links, ${s.joints} joints, ${s.triangles} triangles${s.sourceTriangles > s.triangles ? ` (simplified from ${s.sourceTriangles})` : ''}, model ${(s.glbBytes / 1e6).toFixed(2)} MB`)
   console.log(`  behavior: ${result.robot ? "the host's robot controller (waypoints, jobs, grip)" : "New part's empty script (no arm was found)"}`)
+  if (result.robot) console.log(`  tool hangs along the tool frame's ${toolAxis ?? '+z'}${toolAxis ? '' : ' (--tool-axis for another)'}`)
   if (Object.keys(result.args).length) console.log(`  xacro arguments: ${Object.entries(result.args).map(([k, v]) => `${k}=${v}`).join(' ')}`)
   for (const [k, v] of Object.entries(result.switches)) console.log(`  xacro switch ${k}=${v} (--arg ${k}=${!v} for the other robot)`)
   for (const m of result.missing) console.log(`  missing mesh (left out): ${m}`)

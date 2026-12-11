@@ -1179,7 +1179,8 @@ one GLB, a node per link, drawn by that link (`node`).
 - **A robot**: the part is a robot (see "Robots: let the host run the controller"), driving the joints between the
   root and the tool, with waypoints, jobs and the PLC tags in its Inspector. It carries the app's tools (vacuum
   plate or clamp gripper, picked in its Inspector's Tool), mounted along the frame's +Z (the outward direction of
-  `tool0` and of a TCP frame). An arm whose URDF has a hand (a single sliding joint beside the arm) grips with that
+  `tool0` and of a TCP frame). A description whose flange normal is another axis (its documentation says so, or the
+  tool shows inside the wrist) is imported with that axis: `import-urdf --tool-axis +y`, or `import_robot`'s `toolAxis`. An arm whose URDF has a hand (a single sliding joint beside the arm) grips with that
   hand, its finger opening and closing with the grip, and its Tool offers "Its own hand" first. Picking another tool
   takes the hand off: the hand's links are `showParam: 'tool=hand'` (`robot.hand` in the declaration), and the app's
   tool mounts on the link the hand was fixed to. A hand that is part of the arm's last moving link cannot come off,

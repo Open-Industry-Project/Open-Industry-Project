@@ -17,6 +17,7 @@ import * as THREE from 'three'
 import { parseUrdf, parseUrdfRoot, resolveMeshPath, rpyToQuat, type UrdfCollision, type UrdfGeometry, type UrdfRobot, type UrdfVisual } from '../core/urdf'
 import { expandXacro, isXacroEntry, isXacroText, XACRO_YAML_TAGS, xacroSwitches } from '../core/xacro'
 import { safeRigName, urdfToRig, URDF_ASSET, type UrdfRigNote } from '../core/urdfRig'
+import type { UrdfToolAxis } from '../core/urdfToolAxis'
 import { linkMeshesToGlb, type LinkImage, type LinkMeshes, type LinkPiece } from '../core/urdfGlb'
 import { robotBehavior } from '../core/robot/robotPart'
 import { bytesToBase64 } from '../core/parts/partAssets'
@@ -119,13 +120,14 @@ export async function readRobotDescription(
 /**
  * Import the robot whose description is `root` (a key of `files`): a URDF, or a xacro file expanded with `args`.
  * `files` holds the picked folder's files by relative path. `signal` cancels between meshes: the promise rejects
- * with ImportCancelled.
+ * with ImportCancelled. `toolAxis` is the tool frame's axis out of the flange, when the description says it is not +Z.
  */
 export async function importUrdf(
   files: ReadonlyMap<string, Blob>,
   root: string,
   args: Readonly<Record<string, string>> = {},
   signal?: AbortSignal,
+  toolAxis?: UrdfToolAxis,
 ): Promise<UrdfImport> {
   const { robot, args: used, switches } = await readRobotDescription(files, root, args)
   throwIfCancelled(signal)
@@ -199,7 +201,7 @@ export async function importUrdf(
 
   const boxes = new Map<string, Box3Like>()
   for (const [name, pieces] of byLink) boxes.set(name, boxOf(pieces))
-  const rig = urdfToRig(robot, { drawn: new Set(byLink.keys()), boxes, collisionBoxes })
+  const rig = urdfToRig(robot, { drawn: new Set(byLink.keys()), boxes, collisionBoxes, toolAxis })
   const nodes: LinkMeshes[] = [...byLink].map(([urdfName, pieces]) => ({ name: rig.linkNames.get(urdfName) ?? safeRigName(urdfName), pieces }))
   const { glb, triangles } = linkMeshesToGlb(nodes, images.images)
   const assets: PartAsset[] = nodes.length ? [{ id: URDF_ASSET, mime: 'model/gltf-binary', data: bytesToBase64(glb) }] : []

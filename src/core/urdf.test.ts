@@ -195,6 +195,25 @@ describe('urdfToRig', () => {
     expect(b.top).toBeLessThan(1)
   })
 
+  it('hangs the tool along the tool frame axis the import names, +Z by default', () => {
+    const arm = parseUrdf(
+      '<robot name="two"><link name="base"/><link name="l1"/><link name="tool0"/>' +
+        '<joint name="j1" type="revolute"><parent link="base"/><child link="l1"/><origin xyz="0 0 0.2"/><axis xyz="0 0 1"/><limit lower="-3" upper="3"/></joint>' +
+        '<joint name="flange" type="fixed"><parent link="l1"/><child link="tool0"/><origin xyz="0.3 0 0" rpy="0.3 -0.2 0.5"/></joint></robot>',
+    )
+    const axes: Record<string, [number, number, number]> = { '+x': [1, 0, 0], '-x': [-1, 0, 0], '+y': [0, 1, 0], '-y': [0, -1, 0], '+z': [0, 0, 1], '-z': [0, 0, -1] }
+    for (const [name, axis] of Object.entries(axes)) {
+      const { geometry, robot: decl } = urdfToRig(arm, { drawn: new Set(), ...(name === '+z' ? {} : { toolAxis: name as '+x' }) })
+      const poses = rigWorldPoses(geometry, {})
+      const tool = poses.get('tool0')!
+      const mount = poses.get(decl!.tool!)!.pos
+      const grip = poses.get(decl!.gripper!)!.pos
+      const out = grip.map((v, i) => v - mount[i]!)
+      const len = Math.hypot(...out)
+      qApply(tool.quat, axis).forEach((v, i) => expect(out[i]! / len).toBeCloseTo(v, 9))
+    }
+  })
+
   it('notes what it could not import as written', () => {
     const r = parseUrdf(`<robot name="r">
       <link name="a"/><link name="b"/><link name="c"/><link name="d"/>

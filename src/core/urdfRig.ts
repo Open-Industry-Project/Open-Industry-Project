@@ -19,12 +19,23 @@ import { robotKinematicsOf, robotReadyPose } from './robot/robotIk'
 import { FINGER_TRAVEL, ROBOT_FINGER_LINKS, ROBOT_TOOL_DEFAULTS, ROBOT_TOOL_LAMP, robotToolParts, TOOL_GRIP_Y } from './robot/robotTools'
 import { createGeometryBuilder } from './geometry/geometryBuilder'
 import type { ParamValue } from './parts/partApi'
+import type { UrdfToolAxis } from './urdfToolAxis'
 
 /** the asset id of the GLB holding the robot's link meshes */
 export const URDF_ASSET = 'urdf'
 
 /** -90° about X: URDF's +Z up becomes the app's +Y up, and +X stays +X */
 export const Z_UP_TO_Y_UP: Quat = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]
+
+/** The tool mount's turn in the tool frame: each carries the mount's -Y, the way the app's tools hang, onto the axis. */
+const TOOL_MOUNT_QUAT: Record<UrdfToolAxis, Quat> = {
+  '+z': Z_UP_TO_Y_UP,
+  '-z': [Math.SQRT1_2, 0, 0, Math.SQRT1_2],
+  '+y': [1, 0, 0, 0],
+  '-y': [0, 0, 0, 1],
+  '+x': [0, 0, Math.SQRT1_2, Math.SQRT1_2],
+  '-x': [0, 0, -Math.SQRT1_2, Math.SQRT1_2],
+}
 
 /** What was imported other than as written, for the import's summary. `subject` is the URDF name involved. */
 export interface UrdfRigNote {
@@ -82,6 +93,8 @@ export interface UrdfRigInputs {
   /** each mesh collision element's bounds in its own frame (its `scale` applied), as loaded by the importer. One
    *  that is absent (its file missing or unreadable, which the importer reports) gets no collider. */
   collisionBoxes?: ReadonlyMap<UrdfCollision, Box3Like>
+  /** the tool frame's axis out of the flange (default '+z') */
+  toolAxis?: UrdfToolAxis
 }
 
 /** the smallest collider side (m): a flat plate's mesh has no thickness */
@@ -91,7 +104,7 @@ const MIN_COLLIDER = 0.001
 const Y_TO_Z: Quat = [Math.SQRT1_2, 0, 0, Math.SQRT1_2]
 
 /** The rig for `robot`. */
-export function urdfToRig(robot: UrdfRobot, { drawn, boxes, collisionBoxes }: UrdfRigInputs): UrdfRig {
+export function urdfToRig(robot: UrdfRobot, { drawn, boxes, collisionBoxes, toolAxis = '+z' }: UrdfRigInputs): UrdfRig {
   const notes: UrdfRigNote[] = []
   const linkNames = new Map<string, string>()
   const usedLinks = new Set<string>()
@@ -191,7 +204,7 @@ export function urdfToRig(robot: UrdfRobot, { drawn, boxes, collisionBoxes }: Ur
   const geometry: RigGeometry = { kind: 'rig', links: [...links, ...colliders], joints, posable: true }
   const tool = toolLinkOf(order)
   if (tool !== null) geometry.tool = linkNames.get(tool)!
-  const robotArm = robotOf(geometry, usedLinks, usedJoints)
+  const robotArm = robotOf(geometry, usedLinks, usedJoints, toolAxis)
   const rigBoxes: [string, Box3Like][] = boxes ? [...boxes].map(([urdfName, box]) => [linkNames.get(urdfName) ?? '', box]) : []
   // an arm without a hand of its own carries the vacuum plate by default, drawn by the host on the tool mount
   if (rigBoxes.length && robotArm && !robotArm.hand && robotArm.decl.tool) {
@@ -207,15 +220,15 @@ export function urdfToRig(robot: UrdfRobot, { drawn, boxes, collisionBoxes }: Ur
 
 /**
  * The robot an imported arm is. The controller drives the joints between the root and the tool (the gizmo's IK chain).
- * Every arm gets the app's tools (core/robot/robotTools.ts): a mount turned so the tool hangs out along the frame's +Z
- * (the outward direction of ROS-Industrial's tool0 and of a TCP frame), with the grip point and the two finger links
+ * Every arm gets the app's tools (core/robot/robotTools.ts): a mount turned so the tool hangs out along `toolAxis` of
+ * the tool frame (+Z, the outward direction of ROS-Industrial's tool0 and of a TCP frame, unless the import says), with the grip point and the two finger links
  * the tools use, as the six-axis robot carries them. The mount is on the tool link, or on the link a hand of the
  * URDF's own is fixed to. An arm whose URDF carries a hand (a single sliding joint beside the arm; a two-finger hand's
  * second finger follows it by mimic) also grips with that hand at the tool frame (`decl.hand`), which it carries while
  * its `tool` param is 'hand': the hand's links have `showParam: 'tool=hand'`. Writes those links, joints and grips
  * into `geometry`.
  */
-function robotOf(geometry: RigGeometry, usedLinks: Set<string>, usedJoints: Set<string>): { decl: RobotDecl; hand: boolean } | null {
+function robotOf(geometry: RigGeometry, usedLinks: Set<string>, usedJoints: Set<string>, toolAxis: UrdfToolAxis): { decl: RobotDecl; hand: boolean } | null {
   const moving = geometry.joints.filter((j) => !j.mimic)
   if (moving.length === 0) return null
   const parentOf = new Map(geometry.links.map((l) => [l.name, l.parent]))
@@ -256,8 +269,8 @@ function robotOf(geometry: RigGeometry, usedLinks: Set<string>, usedJoints: Set<
   const grip = unique('toolGrip', usedJoints)
   const grip2 = unique('toolGrip2', usedJoints)
   geometry.links.push(
-    // the tool frame's +Y points back at the wrist: -90 degrees about X turns the tool link's +Z to the mount's -Y
-    { name: mount, parent: flange, shape: { kind: 'frame' }, offset: [0, 0, 0], quat: Z_UP_TO_Y_UP },
+    // the mount's +Y points back at the wrist, so the tool hangs along its -Y: the turn carries that onto toolAxis
+    { name: mount, parent: flange, shape: { kind: 'frame' }, offset: [0, 0, 0], quat: TOOL_MOUNT_QUAT[toolAxis] },
     {
       name: gripper,
       parent: mount,

@@ -10,6 +10,7 @@ import type { SdkPart } from '../../core/types'
 import { AgentToolError, assertEditable, findPart, optBool, optNum, str, type AgentTool, type AgentToolContext } from './toolKit'
 import { addNewPart } from '../controller/partAuthoring'
 import { XacroError, xacroArgChoices } from '../../core/xacro'
+import { URDF_TOOL_AXES, type UrdfToolAxis } from '../../core/urdfToolAxis'
 
 /** core's answer, with a question it cannot answer as asked turned into the tool's own error */
 function asked<T>(f: () => T): T {
@@ -114,6 +115,11 @@ export const importRobot: AgentTool = {
     properties: {
       path: { type: 'string', description: 'absolute path of the .urdf or .xacro file' },
       args: { type: 'object', additionalProperties: { type: 'string' }, description: 'a xacro file\'s arguments, by name (e.g. { "ur_type": "ur5e" })' },
+      toolAxis: {
+        type: 'string',
+        enum: [...URDF_TOOL_AXES],
+        description: "the tool frame's axis that points out of the flange, away from the wrist (default '+z', as ROS-Industrial's tool0). Set it when the robot's documentation names another, or the tool shows inside the wrist",
+      },
     },
     required: ['path'],
     additionalProperties: false,
@@ -127,13 +133,15 @@ export const importRobot: AgentTool = {
     const given = args.args ?? {}
     if (typeof given !== 'object' || Array.isArray(given) || !Object.values(given as object).every((v) => typeof v === 'string')) throw new AgentToolError('args must be an object of strings')
     const xacroArgs = given as Record<string, string>
+    const toolAxis = args.toolAxis
+    if (toolAxis !== undefined && !URDF_TOOL_AXES.includes(toolAxis as UrdfToolAxis)) throw new AgentToolError(`toolAxis must be one of ${URDF_TOOL_AXES.join(', ')}`)
     const file = await readModel(path)
     if ('error' in file) throw new AgentToolError(file.error)
     const files = new Map<string, Blob>((file.files ?? [{ path: file.name, bytes: file.bytes }]).map((f) => [f.path, new Blob([f.bytes as Uint8Array<ArrayBuffer>])]))
     const { importUrdf } = await import('../urdfImport')
     let result: Awaited<ReturnType<typeof importUrdf>>
     try {
-      result = await importUrdf(files, file.root ?? file.name, xacroArgs)
+      result = await importUrdf(files, file.root ?? file.name, xacroArgs, undefined, toolAxis as UrdfToolAxis | undefined)
     } catch (e) {
       if (e instanceof XacroError) {
         const choose = xacroArgChoices(e, [...files.keys()])

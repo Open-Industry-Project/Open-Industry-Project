@@ -48,7 +48,9 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   description's path inside the folder when there are several. `--arg` sets a xacro argument and repeats, and a
   failed expansion names the argument and the values it can take. `--id` (default `user.<robot name>`), `--force`
   to write into a folder that is not empty, `--json`. An arm gets the host's robot behavior, anything else New
-  part's empty one. Exit 1 = the robot could not be imported.
+  part's empty one. Its tools hang along the tool frame's +Z, ROS-Industrial's direction out of the flange;
+  `--tool-axis +y` (or `-y`, `+x`, `-x`, `-z`) names another, for a description that says its flange normal is
+  that axis. Exit 1 = the robot could not be imported.
 - **`npm run shot-part -- <part-folder> [--pose j=v,...] [--sub-pose link=<json>]... [--focus x,y,z,r]`** - PNG views of
   one part at rest / posed, through the real renderer. `--sub-pose` poses a link as `ctx.setSubPose` does
   (`'carriage={"position":[0,0.2,0]}'`, `'slat[3]={"rotation":[0,0,1]}'` for one copy of a posable array);
