@@ -64,6 +64,15 @@ describe('laneObstructions', () => {
     expect(laneObstructions(rig([box('lip', [0.3, 0.405, 0.2], [0, 0.2025, 0.34])]), {})).toHaveLength(1)
     // the same wall standing clear of every edge blocks the lane
     expect(laneObstructions(rig([box('post', [0.3, 0.485, 0.2], [0, 0.2425, 0])]), {})).toHaveLength(1)
+    // a side frame over the deck's edge along its whole length is still a wall
+    expect(laneObstructions(rig([box('rail', [2.1, 0.485, 0.2], [0, 0.2425, 0.34])]), {})).toEqual([])
+  })
+
+  it('reports a solid that reaches only the ends of the deck, or across both its sides', () => {
+    // a frame box running the deck's length and past its ends, down the middle of the lane
+    expect(laneObstructions(rig([box('spine', [2.1, 0.47, 0.27], [0, 0.235, 0])]), {})).toHaveLength(1)
+    // a bar across the whole width
+    expect(laneObstructions(rig([box('bar', [0.1, 0.485, 0.7], [0, 0.2425, 0])]), {})).toHaveLength(1)
   })
 
   it('reports a thin plate wholly inside the lane, and not one that only touches the edge', () => {

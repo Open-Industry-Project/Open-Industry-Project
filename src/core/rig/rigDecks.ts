@@ -172,16 +172,20 @@ export function straightBedMisfit(geo: RigGeometry, params: RigParams, length: n
   return { shift, length: max[0] - min[0], width: max[2] - min[2], offCentre, wrongLength }
 }
 
+/** The axes a deck runs along in plan: its longer side, and both for a square one (a transfer). */
+function runsOf(deck: RestDeck): (0 | 2)[] {
+  const lx = deck.box.max[0] - deck.box.min[0]
+  const lz = deck.box.max[2] - deck.box.min[2]
+  return ([0, 2] as const).filter((axis) => (axis === 0 ? lx : lz) >= 0.9 * (axis === 0 ? lz : lx))
+}
+
 /** How far a box reaches past the ends of the decks at this height (m), along the way `deck` runs: cargo comes on
  *  across an end, not a side. A deck's run is its longer side in plan, and both ways for a square one (a transfer).
  *  0 when the decks cover it. */
 function pastDecks(box: Box, deck: RestDeck, decks: readonly RestDeck[], top: number): number {
   const level = decks.filter((d) => Math.abs(d.box.max[1] - top) <= RISE)
-  const lx = deck.box.max[0] - deck.box.min[0]
-  const lz = deck.box.max[2] - deck.box.min[2]
-  const runs = ([0, 2] as const).filter((axis) => (axis === 0 ? lx : lz) >= 0.9 * (axis === 0 ? lz : lx))
   let past = 0
-  for (const axis of runs) {
+  for (const axis of runsOf(deck)) {
     const other = axis === 0 ? 2 : 0
     // the decks the box overlaps across the other axis are the ones that could cover it along this one
     const over = level.filter((d) => Math.min(box.max[other], d.box.max[other]) - Math.max(box.min[other], d.box.min[other]) > INSET)
@@ -197,7 +201,7 @@ function pastDecks(box: Box, deck: RestDeck, decks: readonly RestDeck[], top: nu
  * A deck is a `conveys` box link lying flat. A solid counts when it is a fixed collision body that starts at or
  * below the deck's top, ends above it, and reaches into the deck in plan. Left out, since they are in the lane on
  * purpose or not at rest: a link a joint moves (a stop blade, a pusher), a side guard or rail, an arrayed link,
- * another deck, and a wall that comes in from the deck's edge (a frame member or a guide narrowing the lane).
+ * another deck, and a wall that comes in from one side of the deck (a frame member or a guide narrowing the lane).
  *
  * A solid that stops within DIP under the deck's top counts as well when it reaches past an end of the deck where
  * no other deck covers it, with `past` set.
@@ -228,8 +232,12 @@ export function laneObstructions(geo: RigGeometry, params: RigParams): LaneObstr
         out.push({ link: l.name, deck: d.name, surfaceY: top, topY: box.max[1], inset: Math.min(ix, iz), past })
         break
       }
-      const fromEdge = box.min[0] <= d.box.min[0] || box.max[0] >= d.box.max[0] || box.min[2] <= d.box.min[2] || box.max[2] >= d.box.max[2]
-      if (fromEdge && box.max[1] > top + WALL) continue
+      // a wall comes in from one side of the lane. A solid that reaches only the deck's ends, or both its sides,
+      // stands across the way the cargo runs.
+      const runs = runsOf(d)
+      const sides = ([0, 2] as const).filter((a) => runs.length === 2 || !runs.includes(a))
+      const fromSide = (a: 0 | 2): boolean => (box.min[a] <= d.box.min[a]) !== (box.max[a] >= d.box.max[a])
+      if (sides.some(fromSide) && box.max[1] > top + WALL) continue
       out.push({ link: l.name, deck: d.name, surfaceY: top, topY: box.max[1], inset: Math.min(ix, iz) })
       break
     }
