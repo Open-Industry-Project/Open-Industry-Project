@@ -1,10 +1,10 @@
 // Headless project-test runner - the CI / regression seam for a factory's CONTROL LOGIC
 // (docs/project-tests.md). Where validate-project proves a project LOADS, this proves it BEHAVES:
 //
-//   npm run test-project -- <project-folder> [--only <file-name-or-path>]
+//   npm run test-project -- <project-folder> [--only <file-name-or-path>] [--list]
 //
 // Runs the tests project.json lists, plus any tests/*.test.json it does not (with a note: the app runs only the
-// listed ones): loads the project, steps its scene's physics + ST program forward in simulated time, and checks
+// listed ones; --list adds each to project.json's "tests" first): loads the project, steps its scene's physics + ST program forward in simulated time, and checks
 // tag values. Exit 0 = all checks pass, 1 = a check failed, 2 = usage/IO error, 3 = the project failed to load or
 // a test could not run (an invalid spec, a fault the scene cannot apply); 3 outranks 1, so a script that counts
 // exit 1 as "the program was caught" is never fooled by a broken copy. Uses the REAL core evaluator + editor runner via vite's SSR loader
@@ -18,7 +18,8 @@
 // on a thread of its own (scripts/lib/projectTestWorker.mjs). Opening the folder and running one test is
 // scripts/lib/projectTestRun.mjs; this file reads the arguments, decides what runs where, and prints.
 
-import { statSync } from 'node:fs'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { availableParallelism } from 'node:os'
 import { Worker } from 'node:worker_threads'
 import { openProjectTests } from './lib/projectTestRun.mjs'
@@ -26,7 +27,7 @@ import { openProjectTests } from './lib/projectTestRun.mjs'
 const started = performance.now()
 const args = process.argv.slice(2)
 const USAGE =
-  'usage: npm run test-project -- <project-folder> [--only <file-name-or-path>] [--trace <tag,tag,...|all>] [--between <from>,<to>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json]'
+  'usage: npm run test-project -- <project-folder> [--only <file-name-or-path>] [--list] [--trace <tag,tag,...|all>] [--between <from>,<to>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json]'
 // the exit codes (docs/project-tests.md "The runner")
 const EXIT_FAILED = 1
 const EXIT_USAGE = 2
@@ -49,6 +50,8 @@ const between = betweenArg === null ? null : betweenArg.split(',').map((t) => Nu
 // second time to record them: the run is deterministic, so it is the same run
 const context = flag('--context') === null ? 3 : Number(flag('--context'))
 const json = args.includes('--json')
+// --list: put every tests/*.test.json the manifest does not list into its "tests", so the app runs it too
+const list = args.includes('--list')
 // how many of the flow facts before a failure to list (the latest ones: the nearest to it)
 const FACTS_SHOWN = 20
 // --cargo: sim times at which to list every live cargo body (id, part, kind, colour, centre): where the boxes ARE
@@ -115,7 +118,7 @@ try {
   // A project with no program runs with every tag undriven: a spawner released by a tag runs free, a machine waits.
   // The usual cause is a program file that project.json does not list, which no other output of the run shows.
   for (const p of projects) {
-    if (!(p.stProgram ?? '').trim() && !p.module) note(`note: "${p.name}" has no program (project.json lists none under "program"), so no tag is driven in these runs`)
+    if (!(p.stProgram ?? '').trim() && !p.module) note(`note: "${p.name}" has no program (project.json lists none under "program"), so no tag is driven in these runs (npm run set-program -- <folder> <file.st...> sets it)`)
   }
   if (ambiguous.length > 0) {
     console.error(`note: no test is named exactly "${only}", and ${ambiguous.length} contain it; running all of them:`)
@@ -134,8 +137,20 @@ try {
     console.log(`no tests found in ${target} (add a tests/<name>.test.json, and list it in project.json's "tests")`)
     process.exit(0)
   }
+  if (list) {
+    const manifest = JSON.parse(readFileSync(join(target, 'project.json'), 'utf8'))
+    const listed = Array.isArray(manifest.tests) ? manifest.tests : []
+    const add = all.filter((s) => s.file && !listed.some((t) => t.replace(/\\/g, '/').replace(/^\.\//, '') === `tests/${s.file}`)).map((s) => `tests/${s.file}`)
+    if (add.length > 0) {
+      manifest.tests = [...listed, ...add]
+      writeFileSync(join(target, 'project.json'), JSON.stringify(manifest, null, 2) + '\n')
+      for (const s of all) s.unlisted = false
+    }
+    note(add.length > 0 ? `listed in project.json's "tests": ${add.join(', ')}` : `project.json's "tests" already lists every test in tests/`)
+    for (const b of bad) note(`note: tests/${b.file} is not listed: it cannot run`)
+  }
   for (const s of specs) {
-    if (s.unlisted) note(`note: tests/${s.file} is not listed in project.json's "tests", so the app will not run it; running it here anyway`)
+    if (s.unlisted) note(`note: tests/${s.file} is not listed in project.json's "tests", so the app will not run it; running it here anyway (--list lists it)`)
   }
 
   const report = [] // what --json prints

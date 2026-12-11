@@ -268,7 +268,8 @@ conveyor at `[x, standHeight, z]`, a device on it at the same y, and a box on it
 ### 3. Say what "works" means
 
 Write a PLC program and a test in `tests/`. The program is the files under `plc/` that `project.json` lists in
-`program`, joined in that order ([projects.md](projects.md#the-program-as-files-format-7)). The simplest form is bare declarations and statements, whose variables are the
+`program`, joined in that order ([projects.md](projects.md#the-program-as-files-format-7)); `npm run set-program --
+<project> <file.st...>` checks files you wrote and saves them as that program. The simplest form is bare declarations and statements, whose variables are the
 scene's tags by name. A program that is one `PROGRAM … END_PROGRAM` also answers to bare names, but two or more
 PROGRAMs and nothing else do not, and `check-wiring` warns that nothing reaches the parts' tags
 ([DEVICE-IO.md](../src/plc/DEVICE-IO.md#a-program-wholly-inside-one-program-bare-names-too)):
@@ -308,7 +309,7 @@ The spec format is in [project-tests.md](project-tests.md). Four traps:
 - Probe a joint directly: `"probe": { "joint": { "part": "stop", "joint": "lift" } }` reads the last value the
   part commanded (latched between commands, clamped to the joint's limits). It is absent until the part first
   commands it, so a mistyped name fails as "never appeared" instead of reading 0.
-- List the tests in `project.json` `"tests"`: the app runs only the listed ones. `test-project` runs every
+- List the tests in `project.json` `"tests"` (`test-project --list` adds the unlisted ones): the app runs only the listed ones. `test-project` runs every
   `tests/*.test.json`, listed or not, and notes each one the app will not run. So keep a control you expect to fail
   out of `tests/` (a `controls/` folder), or it turns the run red, and run it by its path:
   `npm run test-project -- my-test --only controls/no-blade.test.json`.

@@ -218,6 +218,10 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   every part wired to it, the PLC panel's rename. `--pou` names the POU that declares it (none = a top-level tag). A
   name that would collide is refused with the reason. Tests are not changed; it warns about each one that still
   names the old tag.
+- **`npm run set-program -- <project-folder> <file.st...>`** - make the project's program of these files, joined in
+  the order given. It is checked as check-st checks it and nothing is written on an error; then it is saved as the app
+  saves it: one file per POU under `plc/`, named for the POU, and project.json's `program` list. A file the old list
+  named and the new one does not is removed; a given file in `plc/` that is no longer in the program is named.
 - **`npm run add-module -- <project-folder> <module.wasm> <manifest.json> [--name <name>]`** - put a program compiled
   outside the app into the project, to run in place of its program text (docs/projects.md "A compiled program"). It is
   checked as Play checks it and not run. `-- <project-folder> --remove` takes it out.
@@ -237,7 +241,8 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   longer declares) and changes nothing else.
 - **`npm run check-st -- <path...>`** - ST compiles. A project's program files are checked together, as the program
   they make, and each error is reported at its own file and line. A `.st` file in a project folder that the
-  manifest's `program` does not list is checked alone, with a note that the project does not run it.
+  manifest's `program` does not list is checked alone, with a note that the project does not run it (`set-program`
+  lists it).
 - **`npm run check-wiring -- <path>`** - tags connect. The project's tests count, so a tag a test checks is read and
   one a test input drives is written; `--strict` fails on warnings.
 - **`npm run check-layout -- <path> [--strict] [--graph] [--json]`** - parts that declare they seat on something actually do. It reports
@@ -267,7 +272,8 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   exactly, or a path to one spec file anywhere (`--only controls/x.test.json`, for a control kept out of `tests/`); `--cargo 5,10` lists where every box is at those times, with its tilt, heading, velocity and what it touches (a part with several solids is named with the link, `wrapper (frame)`). Prefer `passed` + `color` probes, tag-vs-tag
   checks and `from`/`until` windows over exact counts at exact times: [project-tests.md](project-tests.md). Each test
   prints how fast it ran (`ran 720s in 72.8s, 9.9x real time`), and long tests run several at a time (`--jobs <n>`
-  sets how many, `--jobs 1` one after another).
+  sets how many, `--jobs 1` one after another). `--list` first adds each `tests/*.test.json` that project.json's
+  `tests` does not list, so the app runs it too.
 - **`npm run check-flow -- <project-folder> [--test <name>] [--seconds N] [--input Tag=v@t] [--json]`** - what
   physically happened on the line: boxes dropped or lost, tipped, eye flickers with the tags that toggled, boxes still
   on a running conveyor. `--test` runs that test's timeline (inputs, uses, faults, duration) without its checks,

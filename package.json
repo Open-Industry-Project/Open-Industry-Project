@@ -46,6 +46,7 @@
     "import-model": "node scripts/import-model.mjs",
     "import-urdf": "node scripts/import-urdf.mjs",
     "rename-tag": "node scripts/rename-tag.mjs",
+    "set-program": "node scripts/set-program.mjs",
     "assign-io": "node scripts/assign-io.mjs",
     "add-module": "node scripts/add-module.mjs",
     "check-module": "node scripts/check-module.mjs",

@@ -211,7 +211,7 @@ try {
   // a block another file declares, says nothing about the program the project runs.
   const notes = [...programs.values()]
     .filter((p) => p.unlistedIn)
-    .map((p) => `${shown(p.files[0])} is not in the "program" list of ${shown(join(p.unlistedIn, 'project.json'))}: it was checked alone, and the project does not run it`)
+    .map((p) => `${shown(p.files[0])} is not in the "program" list of ${shown(join(p.unlistedIn, 'project.json'))}: it was checked alone, and the project does not run it (npm run set-program -- <project> <files in order> makes the program of them)`)
   if (asJson) {
     console.log(JSON.stringify({ ok: bad.length === 0, files: results.length, errors: total, results, notes }, null, 2))
   } else {

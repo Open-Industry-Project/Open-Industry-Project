@@ -390,7 +390,8 @@ either, and when that picks several it lists them before running them all, so `-
 not `lane2-full-logic` too. A path to a spec file (`--only controls/no-start.test.json`, from the project folder or
 the working directory) runs that file alone, wherever it is: a control test kept out of `tests/` so that a plain run
 stays green is run this way. A report leads with the file name. A manifest that lists its tests is what the app runs, and a `tests/*.test.json` it does not list is run
-too, with a note that the app will not run it until it is listed.
+too, with a note that the app will not run it until it is listed. `--list` lists each such file in the manifest
+before the run.
 
 **`--cargo 5,10.5` lists every live cargo body at those times**: id, part (or `-` for a spawned box), kind, tint
 (`#e01010 (red)`), centre in world metres, tilt from upright and heading about +Y (`yawDeg`), in whole degrees. The heading is the plan
