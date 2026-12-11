@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PartInstance, SdkPart } from '../core/types'
-import type { PackageManifest, PartPackage } from '../core/parts/partPackage'
+import { PACKAGE_FORMAT, type PackageManifest, type PartPackage } from '../core/parts/partPackage'
 import { createSdkPart } from '../core/scene/scene'
 import { registerPackage } from '../core/parts/partRegistry'
 import { checkLayout } from '../core/checkLayout'
@@ -120,6 +120,42 @@ describe('lineGraph', () => {
     const bin = createSdkPart(DESPAWNER, 'bin', [0.85, DECK - 0.3, 0], 0)
     Object.assign(bin.params, { length: 0.2, width: 0.2, height: 0.6 })
     expect(edges([...parts, bin])).toEqual(['a -> b end', 'a -> bin sinks'])
+  })
+
+  it('gives a sink at the end of a lane to that lane, though a big machine beside it declares bounds that hold it', () => {
+    // a machine on a 0.8 m bed whose declared body is 6 m by 4.5 m, as a wrapper's arm and ring make it
+    const machine = {
+      format: PACKAGE_FORMAT,
+      id: 'acme.wrapper',
+      name: 'Wrapper',
+      behavior: 'definePart({ step(){} })',
+      conveyor: { bed: 'straight', surface: 'roller', speedParam: 'speed' },
+      params: {
+        length: { type: 'number', default: 2, min: 2, max: 2, hidden: true, handle: { kind: 'face', axis: 'x' } },
+        width: { type: 'number', default: 0.8, min: 0.8, max: 0.8, hidden: true, handle: { kind: 'face', axis: 'z' } },
+        speed: { type: 'number', default: 0.3 },
+      },
+      geometry: {
+        kind: 'rig',
+        links: [{ name: 'deck', shape: { kind: 'box', size: [2, 0.05, 0.8] }, offset: [0, -0.025, 0], conveys: true }],
+        joints: [],
+        bounds: { length: 6, width: 4.5, top: 3, bottom: -0.4 },
+      },
+    } as unknown as PartPackage
+    registerPackage(machine)
+    const lane = roller('lane', [0, DECK, 0], 0, 2)
+    const sink = createSdkPart(DESPAWNER, 'sink', [1.3, DECK - 0.3, 0], 0)
+    Object.assign(sink.params, { length: 0.4, width: 0.4, height: 0.6 })
+    const wrapper = createSdkPart(machine, 'wrapper', [3.5, DECK, -2], 0)
+    expect(edges([lane, sink, wrapper])).toEqual(['lane -> sink sinks'])
+    // with no lane near it, the body that holds it is still where it empties
+    expect(edges([sink, wrapper])).toEqual(['wrapper -> sink sinks'])
+    // a bin on the machine's tray beside its bed, which also reaches the lane after it, empties the machine
+    const next = roller('next', [5.6, DECK, -2], 0, 2)
+    const bin = createSdkPart(DESPAWNER, 'bin', [4.55, DECK - 0.3, -1.5], 0)
+    Object.assign(bin.params, { length: 0.2, width: 0.2, height: 0.6 })
+    expect(edges([wrapper, next, bin])).toEqual(['wrapper -> bin sinks'])
+    expect(edges([next, bin])).toEqual(['next -> bin sinks'])
   })
 
   it('joins a robot to the conveyor under each pick and each place of its jobs', () => {

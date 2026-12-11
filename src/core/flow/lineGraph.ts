@@ -403,18 +403,26 @@ export function lineGraph(parts: readonly PartInstance[]): LineGraph {
         if (to) add({ from: n.part.id, to: to.id, kind: 'places', at: [r3(carry.place[0]), r3(carry.place[1]), r3(carry.place[2])] })
       }
     } else if (n.role === 'sink') {
-      // A sink standing inside a part's body (a reject bin on a machine's own tray) empties that part. Only a sink
-      // that stands inside none is given to the parts it stands near: the end of a lane it sits just past.
+      // A sink is given to the parts it is closest to belonging to, in this order: the lane it stands in (a reject
+      // bin on a conveyor's own deck); a lane it reaches whose machine's body holds it (a reject bin on a machine's
+      // tray beside its bed, which also reaches the neighbours' lanes); a lane it reaches (the end of a lane it sits
+      // just past); a body that holds it, with no lane near. A body alone comes last because a machine's declared
+      // bounds can hold a whole arm or ring and reach well past its bed: a wrapper's 4.5 m bounds held the sink at
+      // the end of the lane beside it.
       const boxes = sinkBoxes(n.part)
-      const near: { part: PartInstance; inside: boolean }[] = []
+      const rank: { part: PartInstance; tier: number }[] = []
       for (const c of conveying) {
-        const other = footprintBox(c.part)
+        const lane = footprintBox(c.part)
         const body = bodyBox(c.part)
-        if (!other || !body || !boxes.some((box) => reaches(box, other) || overlaps(box, body))) continue
-        near.push({ part: c.part, inside: boxes.some((box) => overlaps(box, body)) })
+        if (!lane || !body) continue
+        const inLane = boxes.some((box) => overlaps(box, lane))
+        const nearLane = boxes.some((box) => reaches(box, lane))
+        const inBody = boxes.some((box) => overlaps(box, body))
+        const tier = inLane ? 0 : nearLane && inBody ? 1 : nearLane ? 2 : inBody ? 3 : -1
+        if (tier >= 0) rank.push({ part: c.part, tier })
       }
-      const within = near.some((x) => x.inside)
-      for (const x of near) if (x.inside || !within) add({ from: x.part.id, to: n.part.id, kind: 'sinks', at })
+      const best = Math.min(...rank.map((x) => x.tier))
+      for (const x of rank) if (x.tier === best) add({ from: x.part.id, to: n.part.id, kind: 'sinks', at })
     }
   }
 
