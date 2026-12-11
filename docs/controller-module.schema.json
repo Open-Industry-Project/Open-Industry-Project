@@ -52,6 +52,7 @@
         },
         "form": { "enum": ["length", "zero", "after"], "default": "length", "description": "STRING and WSTRING: how it is stored" },
         "unit": { "enum": ["ns", "us", "ms", "s", "d"], "default": "ns", "description": "a time or a date: what it counts" },
+        "size": { "enum": [4, 8], "default": 8, "description": "a time or a date: the bytes of the signed integer it is stored in" },
         "hold": { "enum": [true, false, "whole"], "default": true, "description": "whether oip_force can hold it; whole: not one bit of it" },
         "length": { "type": "integer", "minimum": 1, "maximum": 32767, "description": "STRING and WSTRING: what it holds, in bytes of UTF-8 and in UTF-16 units" }
       }

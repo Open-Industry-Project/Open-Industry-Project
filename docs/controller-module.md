@@ -151,6 +151,7 @@ Only a periodic task has an interval, and only an event task a `trigger`.
 | `length` | what a STRING or a WSTRING holds: bytes of UTF-8, or UTF-16 units. 1 to 32,767 |
 | `form` | how a text is stored: `length` (the default), `zero` or `after`, below |
 | `unit` | what a time or a date counts: `ns` (the default), `us`, `ms`, `s` or `d` |
+| `size` | the bytes a time or a date is stored in: `8` (the default), or `4` for a signed 32-bit integer. `{ "type": "TIME", "unit": "ms", "size": 4 }` is a TIME kept as 32-bit milliseconds |
 
 | Types | Stored as |
 |---|---|
@@ -160,9 +161,9 @@ Only a periodic task has an interval, and only an event task a `trigger`.
 | `DINT` `UDINT` `DWORD` | 32 bits |
 | `LINT` `ULINT` `LWORD` | 64 bits. Shown, and not wired to a part, whose values do not hold one exactly |
 | `REAL` `LREAL` | IEEE 754, 32 and 64 bits |
-| `TIME` `LTIME` | nanoseconds, or its `unit`, a signed 64-bit integer. Shown in milliseconds, and not wired to a part, as are the next two rows |
-| `DATE` `LDATE` `DT` `LDT` | nanoseconds since 1970-01-01 00:00, a signed 64-bit integer. A date is its midnight |
-| `TOD` `LTOD` | nanoseconds since midnight, a signed 64-bit integer |
+| `TIME` `LTIME` | nanoseconds, or its `unit`, a signed 64-bit integer, or 32-bit by its `size`. Shown in milliseconds, and not wired to a part, as are the next two rows |
+| `DATE` `LDATE` `DT` `LDT` | nanoseconds since 1970-01-01 00:00, as a TIME is stored. A date is its midnight |
+| `TOD` `LTOD` | nanoseconds since midnight, as a TIME is stored |
 | `STRING` | UTF-8, by its `form`. `length`: an unsigned 16-bit length in bytes, then room for `length` of them, aligned to 2. `zero`: up to a zero byte, with room for `length` and the zero, at any address. `after`: room for `length` bytes and a zero, then the length at the next even address, aligned to 2. Text is not wired to a part |
 | `WSTRING` | the same of UTF-16 units, aligned to 2 |
 | `CHAR` `WCHAR` | one byte, or 16 bits: a code from 0 to 255, or a UTF-16 unit. 0 is none |

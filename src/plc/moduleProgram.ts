@@ -37,6 +37,8 @@ interface ModuleVar {
   form: string
   /** what a time counts ({@link TIME_UNITS}); '' for any other type */
   unit: string
+  /** the bytes it is stored in: its type's, or 4 for a time or a date the manifest says is 32 bits */
+  size: number
   /** its place in the manifest's list, its place in its array, and the bit of it that a name reached: what a force names */
   index: number
   element: number
@@ -130,18 +132,18 @@ const isText = (type: string): boolean => TYPES.get(type)!.kind === WATCH_KIND.S
 /** an integer or a bit string, whose bits a name can reach */
 const isWord = (type: string): boolean => !isTime(type) && !isText(type) && !['BOOL', 'REAL', 'LREAL'].includes(type)
 const wirable = (type: string): boolean => !isWide(type) && !isTime(type) && !isText(type)
-type Stored = Pick<ModuleVar, 'type' | 'length' | 'form'>
+type Stored = Pick<ModuleVar, 'type' | 'length' | 'form' | 'size'>
 const isString = (v: Stored): boolean => v.length > 0
 const unitBytes = (v: Stored): number => (v.type === 'WSTRING' ? 2 : 1)
 /** where a text's length is, past its units and the zero */
 const afterAt = (v: Stored): number => Math.ceil(((v.length + 1) * unitBytes(v)) / 2) * 2
 /** the bytes one value takes in the module */
 const bytesOf = (v: Stored): number => {
-  if (!isString(v)) return TYPES.get(v.type)!.size
+  if (!isString(v)) return v.size
   return v.form === 'zero' ? (v.length + 1) * unitBytes(v) : v.form === 'after' ? afterAt(v) + 2 : 2 + v.length * unitBytes(v)
 }
 /** what its address is a multiple of */
-const alignOf = (v: Stored): number => (isString(v) && v.form === 'zero' ? unitBytes(v) : TYPES.get(v.type)!.size)
+const alignOf = (v: Stored): number => (isString(v) && v.form === 'zero' ? unitBytes(v) : v.size)
 /** and how far apart an array's elements are, so that each is aligned */
 const strideOf = (v: Stored): number => Math.ceil(bytesOf(v) / alignOf(v)) * alignOf(v)
 /** the UTF-16 units a text is shown with: what the watch copy has room for */
@@ -260,8 +262,11 @@ export function readControllerManifest(json: unknown): ControllerManifest {
     if (length > 0 ? !TEXT_FORMS.includes(form as string) : form !== '') return bad(`has a text form that cannot be read (${v.name})`)
     const unit = v.unit ?? (isTime(v.type) ? 'ns' : '')
     if (isTime(v.type) ? !TIME_UNITS.has(unit as string) : unit !== '') return bad(`has a unit that cannot be read (${v.name})`)
+    // only a time or a date has a size to choose: 64 bits, or 32 as many compilers keep a TIME
+    const size = v.size ?? TYPES.get(v.type)!.size
+    if (v.size !== undefined && (!isTime(v.type) || (size !== 4 && size !== 8))) return bad(`has a size that cannot be read (${v.name})`)
     if (v.hold !== undefined && typeof v.hold !== 'boolean' && v.hold !== 'whole') return bad(`has a hold that cannot be read (${v.name})`)
-    const one: ModuleVar = { name: v.name, type: v.type, at: v.at, bit, dir, address, constant: v.constant === true, length, form: form as string, unit: unit as string, index: place, element: 0, wordBit: -1, hold: v.hold !== false, holdBits: v.hold !== 'whole' }
+    const one: ModuleVar = { name: v.name, type: v.type, at: v.at, bit, dir, address, constant: v.constant === true, length, form: form as string, unit: unit as string, size: size as number, index: place, element: 0, wordBit: -1, hold: v.hold !== false, holdBits: v.hold !== 'whole' }
     // where an index goes in an array's name, when not after it: a field of an array of structures
     const inside = v.name.split('[]').length - 1
     if (inside > (v.dims === undefined ? 0 : 1)) return bad(`has a name that cannot be read (${v.name})`)
@@ -484,7 +489,7 @@ function declarations(manifest: ControllerManifest) {
     const m = /^([^%].*)\.([0-9]{1,2})$/.exec(name)
     const word = m ? (vars.get(m[1]!) ?? folded.get(m[1]!.toUpperCase()) ?? element(m[1]!)) : undefined
     const n = Number(m?.[2])
-    if (!word || !isWord(word.type) || n >= TYPES.get(word.type)!.size * 8) return undefined
+    if (!word || !isWord(word.type) || n >= word.size * 8) return undefined
     return { ...word, name, type: 'BOOL', at: word.at + (n >> 3), bit: n & 7, dir: null, address: null, wordBit: n, hold: word.hold && word.holdBits }
   }
   // A force or a write finds its element again on every scan, so what was found is kept, up to a number of them.
@@ -689,7 +694,7 @@ export function moduleProgram(plc: PlcModule): CompiledProgram {
     if (v.type === 'BOOL') return m.u8[a] !== 0
     if (isTime(v.type)) {
       const [times, over] = TIME_UNITS.get(v.unit)!
-      return (Number(m.i64[a >>> 3]!) * times) / over
+      return ((v.size === 4 ? m.i32[a >>> 2]! : Number(m.i64[a >>> 3]!)) * times) / over
     }
     if (isText(v.type)) return textOf(v, a)
     switch (TYPES.get(v.type)!.store) {
@@ -761,14 +766,19 @@ export function moduleProgram(plc: PlcModule): CompiledProgram {
       return
     }
     const n = Number(value)
+    if (isTime(v.type)) {
+      if (!Number.isFinite(n)) return
+      const [times, over] = TIME_UNITS.get(v.unit)!
+      const stored = v.unit === 'd' ? Math.floor(n / times) : Math.round((n * over) / times)
+      // past what it holds, it wraps, as a 64-bit one does
+      if (v.size === 4) m.i32[a >>> 2] = stored
+      else m.i64[a >>> 3] = BigInt.asIntN(64, BigInt(stored))
+      return
+    }
     const { store } = TYPES.get(v.type)!
     if (store === 'i64' || store === 'u64') {
       let big: bigint
-      if (isTime(v.type)) {
-        if (!Number.isFinite(n)) return
-        const [times, over] = TIME_UNITS.get(v.unit)!
-        big = BigInt(v.unit === 'd' ? Math.floor(n / times) : Math.round((n * over) / times))
-      } else if (typeof value === 'string') {
+      if (typeof value === 'string') {
         if (!/^[+-]?[0-9]+$/.test(value)) return
         big = BigInt(value.replace('+', ''))
       } else {
@@ -868,7 +878,7 @@ export function moduleProgram(plc: PlcModule): CompiledProgram {
       const how = v.bit !== null ? 'bit' : isTime(v.type) ? 'time' : isText(v.type) ? 'text' : 'bytes'
       const last = runs[runs.length - 1]
       const size = room(v)
-      const follows = last && how !== 'bit' && last.how === how && last.v.type === v.type && last.v.length === v.length && last.v.form === v.form && last.v.unit === v.unit && last.stride === stride && v.at === last.from + last.count * stride && to === last.to + last.count * size
+      const follows = last && how !== 'bit' && last.how === how && last.v.type === v.type && last.v.length === v.length && last.v.form === v.form && last.v.unit === v.unit && last.v.size === v.size && last.stride === stride && v.at === last.from + last.count * stride && to === last.to + last.count * size
       if (follows) last.count += count
       else runs.push({ how, v, from: v.at, to, count, stride, room: size })
     }
@@ -900,7 +910,8 @@ export function moduleProgram(plc: PlcModule): CompiledProgram {
           // the two halves as numbers are exact, so their sum rounds once, as the whole integer would; and no bigint is made
           const [at, out, step] = [from >>> 2, to >>> 3, stride >>> 2]
           const [times, over] = TIME_UNITS.get(v.unit)!
-          for (let k = 0; k < count; k++) copy.f64[out + k] = ((m.i32[at + step * k + 1]! * 4294967296 + m.u32[at + step * k]!) * times) / over
+          if (v.size === 4) for (let k = 0; k < count; k++) copy.f64[out + k] = (m.i32[at + step * k]! * times) / over
+          else for (let k = 0; k < count; k++) copy.f64[out + k] = ((m.i32[at + step * k + 1]! * 4294967296 + m.u32[at + step * k]!) * times) / over
         }
       }
     }

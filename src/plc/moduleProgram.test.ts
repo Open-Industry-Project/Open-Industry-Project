@@ -265,7 +265,8 @@ describe('what a manifest says beyond where a variable is', () => {
     const schema = JSON.parse(readFileSync(new URL('../../docs/controller-module.schema.json', import.meta.url), 'utf8')) as { properties: { oip: { const: number } }; required: string[]; $defs: { variable: { properties: Record<string, { enum?: string[] }>; required: string[] }; task: { properties: Record<string, unknown>; required: string[] } } }
     expect(schema.properties.oip.const).toBe(1)
     expect([...schema.$defs.variable.properties.type!.enum!].sort()).toEqual([...CONTROLLER_TYPES].sort())
-    expect(Object.keys(schema.$defs.variable.properties).sort()).toEqual(['address', 'at', 'bit', 'constant', 'dims', 'dir', 'form', 'hold', 'length', 'name', 'type', 'unit'])
+    expect(Object.keys(schema.$defs.variable.properties).sort()).toEqual(['address', 'at', 'bit', 'constant', 'dims', 'dir', 'form', 'hold', 'length', 'name', 'size', 'type', 'unit'])
+    expect(schema.$defs.variable.properties.size!.enum).toEqual([4, 8])
     expect(schema.$defs.variable.properties.form!.enum).toEqual(TEXT_FORMS)
     expect([...schema.$defs.variable.properties.unit!.enum!].sort()).toEqual([...CONTROLLER_UNITS].sort())
     // what the schema requires, the reader does
@@ -748,6 +749,42 @@ describe('memory as a compiler lays it out', () => {
     for (const unit of ['h', '', 5]) expect(withVar({ type: 'DATE', at: 4096, unit }), String(unit)).toThrow(/a unit that cannot be read/)
     expect(withVar({ type: 'DINT', at: 4096, unit: 's' })).toThrow(/a unit that cannot be read/)
     expect(withVar({ hold: 1 })).toThrow(/a hold that cannot be read/)
+  })
+
+  it('keeps a time or a date in 32 bits when its size says, and leaves the next four bytes alone', () => {
+    for (const type of ['TIME', 'DATE', 'TOD']) {
+      const p = filled(
+        plcWith(
+          words,
+          { name: 'T', type, at: 4100, unit: 'ms', size: 4 }, { name: 'W', type: 'DINT', at: 4100 }, { name: 'Next', type: 'DINT', at: 4104 },
+          // each element 8 bytes apart, a DINT between them, and the run of them long enough to be found by name
+          { name: 'A', type, at: 4200, unit: 's', size: 4, dims: [{ lo: 0, hi: 599, stride: 8 }] }, { name: 'A7', type: 'DINT', at: 4256 }, { name: 'Gap7', type: 'DINT', at: 4260 },
+          { name: 'L', type, at: 9000, unit: 'ms', size: 4, dims: [{ lo: 0, hi: 9 }] },
+        ),
+      )
+      same(p)
+      p.setInput('W', -1500)
+      expect(p.get('T'), type).toBe(-1500)
+      const next = p.get('Next')
+      p.setInput('T', 700)
+      expect([p.get('W'), p.get('Next')], type).toEqual([700, next])
+      p.setInput('T', 2 ** 31)
+      expect(p.get('W'), 'wraps, as a 64-bit one does').toBe(-(2 ** 31))
+      p.setInput('A7', 3)
+      expect(p.get('A[7]')).toBe(3000)
+      const gap = p.get('Gap7')
+      p.setInput('A[7]', 9000)
+      expect([p.get('A7'), p.get('Gap7')]).toEqual([9, gap])
+      same(p)
+    }
+    const at = (v: object): (() => unknown) => () => moduleProgram(plcWith({ name: 'T', type: 'TIME', size: 4, ...v }))
+    expect(at({ at: 4100 })).not.toThrow()
+    expect(at({ at: 4098 })).toThrow(/outside/)
+    expect(at({ at: 65532 })).not.toThrow()
+    expect(at({ at: 65533 })).toThrow(/outside/)
+    for (const size of [2, 16, '4', 0]) expect(withVar({ type: 'TIME', at: 4096, size }), String(size)).toThrow(/a size that cannot be read/)
+    for (const type of ['DINT', 'LINT', 'STRING']) expect(withVar({ type, at: 4096, size: 4, length: 4 }), type).toThrow(/a size that cannot be read/)
+    expect(withVar({ type: 'LDT', at: 4096, size: 8 })().vars.at(-1)!.size).toBe(8)
   })
 })
 
