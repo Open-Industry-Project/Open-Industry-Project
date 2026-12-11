@@ -726,9 +726,17 @@ export function addNewPart(store: AuthoringDeps['store'], from?: ImportedPart): 
     ...(from?.assets?.length ? { assets: from.assets } : {}),
     ...(from?.materials?.length ? { materials: from.materials } : {}),
   }
+  const pkg = buildPackage(manifest, from?.behavior ?? blankPartBehavior(manifest.name))
+  registerPackage(pkg)
+  store.addUserPackage(pkg)
+  return packageId
+}
+
+/** New part's behavior: a script that does nothing yet. scripts/import-urdf.mjs gives it to a rig with no arm. */
+export function blankPartBehavior(name: string): string {
   // the name goes into a // comment, so a line break in it (a URDF robot's name can carry one) would end the comment
-  const behavior = [
-    `// ${manifest.name.replace(/[\r\n\u2028\u2029]+/g, ' ')} - a custom part. Its geometry (links/joints) lives in manifest.json; edit it in the`,
+  return [
+    `// ${name.replace(/[\r\n\u2028\u2029]+/g, ' ')} - a custom part. Its geometry (links/joints) lives in manifest.json; edit it in the`,
     `// app (select a node → Inspector) or here. This script is the behavior, run every simulation tick.`,
     `definePart({`,
     `  params: {},`,
@@ -738,8 +746,4 @@ export function addNewPart(store: AuthoringDeps['store'], from?: ImportedPart): 
     `})`,
     ``,
   ].join('\n')
-  const pkg = buildPackage(manifest, from?.behavior ?? behavior)
-  registerPackage(pkg)
-  store.addUserPackage(pkg)
-  return packageId
 }

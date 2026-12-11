@@ -1201,6 +1201,10 @@ find. A folder with several robot descriptions at its top asks which one to impo
 macros for others is not offered. The new part's joints can be driven
 from the PLC with no code: select a joint's node and use the Joint section's PLC control.
 
+Headless, `npm run import-urdf -- <robot-folder>` runs the same import and writes the part folder a project's
+`parts/<slug>/` holds (docs/cli.md). `--root` picks the description when the folder has several, and `--arg name=value`
+sets a xacro argument, the one the app would ask for.
+
 ### 1. Read the model
 
 `npm run inspect-glb -- model.glb` prints the node tree: each node's name (what `hideNodes` / `keepNode` /

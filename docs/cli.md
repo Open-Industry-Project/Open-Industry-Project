@@ -38,6 +38,13 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
 - **`npm run import-model -- <file.step|.stp> [--out <file.glb>]`** - STEP to GLB through the app's own conversion:
   `--up z|y` (default guessed from the exporting program), `--detail normal|coarse`, `--min-part-mm <n>` (default
   10), `--no-merge`, `--json`. Exit 1 = the file could not be converted.
+- **`npm run import-urdf -- <robot-folder> [--root <description>] [--arg name=value]... [--out <part-folder>]`** - a
+  URDF or xacro robot to a part folder (manifest.json, behavior.js, assets/) through the app's own import, run in a
+  headless browser on the dev server, since COLLADA meshes and their images need its decoders. `--root` is the
+  description's path inside the folder when there are several. `--arg` sets a xacro argument and repeats, and a
+  failed expansion names the argument and the values it can take. `--id` (default `user.<robot name>`), `--force`
+  to write into a folder that is not empty, `--json`. An arm gets the host's robot behavior, anything else New
+  part's empty one. Exit 1 = the robot could not be imported.
 - **`npm run shot-part -- <part-folder> [--pose j=v,...] [--sub-pose link=<json>]... [--focus x,y,z,r]`** - PNG views of
   one part at rest / posed, through the real renderer. `--sub-pose` poses a link as `ctx.setSubPose` does
   (`'carriage={"position":[0,0.2,0]}'`, `'slat[3]={"rotation":[0,0,1]}'` for one copy of a posable array);
