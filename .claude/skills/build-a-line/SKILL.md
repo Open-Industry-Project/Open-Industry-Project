@@ -18,7 +18,7 @@ skill is the procedure only.
 | Step | MCP (desktop app open) | CLI (repo checkout, project folder) |
 |---|---|---|
 | What the person means | `get_context` (their selection, the POU and line they are on, and whether they kept or reverted your last edits) | (none: a folder has no person in it) |
-| Learn the parts | `list_catalog`, `get_package` | `npm run catalog`, `npm run catalog -- <id>` |
+| Learn the parts | `list_catalog`, `get_package` | `npm run catalog`, `npm run catalog -- <id>` (a project's own part: add `--project <folder>`) |
 | Place | `add_part` (with `onto`, placed and seated in one step), `snap_part` | `npm run add-part -- <folder> <id> --params ...`, `npm run snap-part -- ... --project <folder> --write` |
 | Retune or move | `update_part` | `npm run edit-part -- <folder> <partId> --params ...` (`--at x,y,z` moves it, `--rot <deg>` turns it) |
 | Teach a robot by position | `solve_robot_pose`, `get_robot_pose` | `npm run solve-robot-pose -- <folder> <robotId> --at x,y,z --from <n>` (or `--start <row>`: keeps that arm configuration), then `edit-part` on its `waypoints` |
@@ -48,7 +48,7 @@ a hand-written pose or param skips them.
   part is a volume, and its origin is not always its centre: a belt's origin is its tail, a roller conveyor's is
   its centre.
 - A part that mates with nothing (a robot beside the line, a spawner over a belt, a sink) is placed by
-  coordinates, measured off the parts it serves (`catalog -- <id>` gives a part's extents and origin).
+  coordinates, measured off the parts it serves (`catalog -- <id>` gives a part's extents and origin, with `--project <folder>` for a part of the project's own).
 - After seating a run, read the line's graph (`get_line`, `check-layout --graph`): each join you meant should be
   there, in the direction cargo travels, with each spawner on its conveyor (`feeds`) and each sink on its lane
   (`sinks`). The parts nothing feeds, and those that feed nothing, should be only the ones a person serves, or a robot whose jobs are not taught yet: a taught job shows as `picks`

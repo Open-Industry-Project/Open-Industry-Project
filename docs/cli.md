@@ -11,7 +11,9 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
 - **`npm run catalog`** - every part: footprint / origin / conveyor ends / zones / beams at default params, PLC
   signals, params by group. `-- <partId>` shows one part in full with each param's range, unit and doc line;
   `-- <partId> --params length=4,...` its frame facts at those params; `--verbose`; `--json` carries every param's
-  full spec.
+  full spec. A part of your own: `-- <part-folder>` (baked as `add-part` bakes it), `-- <project-folder>` (every part
+  in that project's library), or `-- <partId> --project <project-folder>` (the project's parts answer to their ids
+  before the built-ins).
 - **`npm run check-part -- <part-folder...>`** - one part: manifest schema + the app's bake + its footprint, signals,
   joints, colliders. A folder with a `part.js` is built in memory the way `build-parts` builds it and the checks run
   on that build. A manifest or behavior beside it that differs from the build is a `stale` problem: the `part.js`

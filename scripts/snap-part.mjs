@@ -308,7 +308,10 @@ try {
     // --at is the mover's ORIGIN, not its centre: say where that sits on it, the usual cause of a near miss
     const mfp = partFootprint(mover)
     const [x0, x1, z0, z1] = [(mfp.cx ?? 0) - mfp.hx, (mfp.cx ?? 0) + mfp.hx, (mfp.cz ?? 0) - mfp.hz, (mfp.cz ?? 0) + mfp.hz]
-    reason += `. (The proposed position is ${moverPkg.id}'s ORIGIN, which sits at its x ${originAlong(x0, x1, 'X')}, z ${originAlong(z0, z1, 'Z')}: its footprint spans x ${r4(x0)}..${r4(x1)}, z ${r4(z0)}..${r4(z1)} about it at yaw 0; npm run catalog -- ${moverPkg.id})`
+    // the catalog finds a part of your own by its folder, or by its id in the project's library
+    const q = (path) => (/\s/.test(path) ? `"${path}"` : path)
+    const catalogArgs = moverArg && isFolder(moverArg) ? q(moverArg) : projectArg ? `${moverPkg.id} --project ${q(projectArg)}` : moverPkg.id
+    reason += `. (The proposed position is ${moverPkg.id}'s ORIGIN, which sits at its x ${originAlong(x0, x1, 'X')}, z ${originAlong(z0, z1, 'Z')}: its footprint spans x ${r4(x0)}..${r4(x1)}, z ${r4(z0)}..${r4(z1)} about it at yaw 0; npm run catalog -- ${catalogArgs})`
   }
 
   // The committed scene: the snap through core/snap/snapCommit (what the editor's drop writes), rounded the way a
