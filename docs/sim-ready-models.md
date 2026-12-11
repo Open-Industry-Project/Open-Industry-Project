@@ -51,9 +51,10 @@ A file without a scene `extras.oip` is not sim-ready and is put on a link as any
 | `extras.oip` field | Becomes |
 |---|---|
 | `link` | the link's name (default: the node's name, with anything but letters, digits, `_` and `-` made `_`) |
-| `shape`, `hidden`, `collision`, `conveys`, `bed`, `friction`, `sideGuard`, `sideRail`, `beam`, `zone`, `grip`, `loadCell`, `camera` | the same `RigLink` field |
+| `shape`, `hidden`, `collision`, `conveys`, `bed`, `friction`, `sideGuard`, `sideRail`, `beam`, `zone`, `grip`, `loadCell`, `camera`, `array` | the same `RigLink` field (`array` makes a row of the node's link: a light curtain's rays from one beam node) |
 | `flow` | the deck's travel direction in the node's frame, when it is not +X |
 | `lamps` | `RigLamp`s on the mesh link that draws the node |
+| `spinNodes` | `MeshNodeSpin`s on the shape of the mesh link that draws the node: rollers and drums that turn with a drive. An entry without `nodes` turns the node itself; one that names a node a joint moves apart from this one is refused |
 | `joint` | a `RigJoint` on the node, every field but `link` (its name defaults to the link's) |
 | `port` | a `PartPort` at the node's position, every field but `at` (its name defaults to the link's) |
 

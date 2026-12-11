@@ -144,6 +144,49 @@ describe('simReadyPart', () => {
     expect(problems).toMatch(/node "Pusher": a node that moves cannot be hidden/)
   })
 
+  it('puts spinNodes on the mesh shape that draws the node, the node itself when it names none', () => {
+    const json = machine({ pusher: { spinNodes: [{ axis: [0, 0, -1], radius: 0.05, speed: 'pushSpeed' }] } })
+    json.nodes.push({ name: 'Drum', translation: [0.5, 0.75, 0], extras: { oip: { spinNodes: [{ axis: [0, 0, -1], radius: 0.06 }, { nodes: ['Machine'], axis: [1, 0, 0], radius: 1 }] } } })
+    ;(json.nodes[0] as { children: number[] }).children.push(json.nodes.length - 1)
+    const part = read(json)
+    const shape = (name: string): unknown => part.geometry.links.find((l) => l.name === name)!.shape
+    expect(shape('Pusher_model')).toMatchObject({ spinNodes: [{ nodes: ['Pusher'], axis: [0, 0, -1], radius: 0.05, speed: 'pushSpeed' }] })
+    expect(shape('body')).toMatchObject({ spinNodes: [{ nodes: ['Drum'], axis: [0, 0, -1], radius: 0.06 }, { nodes: ['Machine'], axis: [1, 0, 0], radius: 1 }] })
+    // the drum is no link of its own: spinNodes is not a link field
+    expect(part.geometry.links.some((l) => l.name === 'Drum')).toBe(false)
+  })
+
+  it('refuses a spinNodes entry naming a node another link draws', () => {
+    const r = simReadyPart(machine({ deck: { spinNodes: [{ nodes: ['Pusher'], axis: [0, 0, 1], radius: 0.1 }] } }))
+    expect(!r.ok && r.problems.join('\n')).toMatch(/node "COL_Deck": extras.oip.spinNodes names "Pusher", which body does not draw/)
+  })
+
+  it('carries an array onto the link, a row of beams from one node', () => {
+    const part = read(machine())
+    const json = machine()
+    ;(json.nodes[5] as { extras: { oip: Record<string, unknown> } }).extras.oip.array = { copies: 4, step: [0, 0.03, 0] }
+    const rows = read(json).geometry.links.find((l) => l.name === 'PE_In')!
+    expect(rows).toMatchObject({ beam: { range: 0.6 }, array: { copies: 4, step: [0, 0.03, 0] } })
+    expect(part.geometry.links.find((l) => l.name === 'PE_In')!.array).toBeUndefined()
+  })
+
+  it('makes a package the validator accepts with spinNodes and an array', () => {
+    const json = machine({ deck: { spinNodes: [{ nodes: ['Machine'], axis: [0, 0, -1], radius: 0.05, speed: 'speed' }] } })
+    ;(json.nodes[5] as { extras: { oip: Record<string, unknown> } }).extras.oip.array = { copies: 4, step: [0, 0.03, 0] }
+    const part = read(json)
+    const problems = validatePartPackage({
+      format: 7,
+      id: 'acme.pusher',
+      name: 'Pusher conveyor',
+      params: { speed: { type: 'number', default: 0.4 } },
+      behavior: 'definePart({ params: { speed: { type: "number", default: 0.4 } }, step(ctx) {} })',
+      geometry: part.geometry,
+      ports: part.ports,
+      assets: [{ id: 'model', mime: 'model/gltf-binary', data: 'Z2xURg==' }],
+    })
+    expect(problems).toEqual([])
+  })
+
   it('refuses two nodes that would make links of one name', () => {
     const r = simReadyPart(machine({ deck: { link: 'PE_In' } }))
     expect(!r.ok && r.problems.join('\n')).toMatch(/link name "PE_In" is taken/)
