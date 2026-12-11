@@ -198,7 +198,7 @@ describe('urdfToRig', () => {
   it('validates a mimic joint: another joint of the rig, one that follows none', () => {
     const pkg = (mimics: Record<string, unknown>) =>
       validatePartPackage({
-        format: 6,
+        format: 7,
         id: 'user.m',
         name: 'm',
         params: {},
@@ -262,7 +262,7 @@ describe('urdfToRig', () => {
     const tri = { color: [1, 0, 0, 1] as [number, number, number, number], pos: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), nrm: null, idx: new Uint32Array([0, 1, 2]) }
     const { glb } = linkMeshesToGlb([{ name: 'base_link', pieces: [tri] }])
     const problems = validatePartPackage({
-      format: 6,
+      format: 7,
       id: 'user.urdf',
       name: 'arm',
       params: {},

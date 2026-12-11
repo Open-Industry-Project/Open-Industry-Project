@@ -253,7 +253,7 @@ describe('palletizer cell waypoints', () => {
 
   it('the program runs job 1 to pick and job 2 + n to place course n (the ArmCmd := placeIdx + 2 it sends)', () => {
     const jobs = ARM_PARAMS['jobs'] as number[][]
-    const movesOf = (job: number) => jobs.filter((r) => r[0] === job - 1 && r[1] === 1).map((r) => r[2])
+    const movesOf = (job: number) => jobs.filter((r) => r[0] === job && r[1] === 1).map((r) => r[2])
     expect(movesOf(1)).toEqual([cmdOf('PickHigh'), cmdOf('Pick'), cmdOf('PickHigh')])
     for (const n of [1, 2, 3]) expect(movesOf(1 + n)).toEqual([cmdOf('PlaceHigh'), cmdOf(`Place${n}`), cmdOf('PlaceHigh'), 0])
     expect((ARM_PARAMS['jobNames'] as string).split('\n')).toEqual(['Pick layer', 'Place course 1', 'Place course 2', 'Place course 3'])

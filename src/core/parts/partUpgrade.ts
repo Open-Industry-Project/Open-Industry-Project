@@ -2,6 +2,7 @@
 // name: each loads with its links dropped for a grace period.
 
 import { PACKAGE_FORMAT, type PackageUpgrade, type PartOrigin } from './partPackage'
+import { programRowsFromOne } from './programRows'
 
 /** How long a retired kind keeps loading after its retirement reaches main. Covers an autosave or a file that
  *  someone opens rarely. */
@@ -62,6 +63,7 @@ export const OLDEST_PACKAGE_FORMAT = 4
  *          named `maxRange` / `showBeam` ({@link upgradeBeamsToFormat5}).
  *   5 -> 6: `basedOn` and `fromShelf` became one {@link PartOrigin} keyed by source, `origin.app` and
  *          `origin.shelf` (docs/part-sources.md; {@link canonicalOrigin}).
+ *   6 -> 7: a program param's rows count their program from 1, as the PLC calls it ({@link programDefaultsFromOne}).
  *
  * This is how a manifest field is renamed, merged or removed without a grace period. Scenes, project libraries and
  * collab rooms embed every package they use, so a shipped field is read until its step is retired unless rewritten
@@ -76,6 +78,26 @@ export const OLDEST_PACKAGE_FORMAT = 4
 export const PACKAGE_UPGRADES: Readonly<Record<number, PackageUpgrade>> = {
   4: upgradeBeamsToFormat5,
   5: (pkg) => ({ pkg: canonicalOrigin(pkg), notes: [] }),
+  6: (pkg) => ({ pkg: programDefaultsFromOne(pkg), notes: [] }),
+}
+
+/**
+ * Package format 6 -> 7: the rows of a program param (ParamSpec.program, a robot's `jobs`) name their program
+ * counted from 1, the number the PLC sends to run it, where format 6 counted from 0. Each such param's default rows
+ * move up one (core/parts/programRows.ts). The argument itself when it has none.
+ */
+function programDefaultsFromOne(pkg: Record<string, unknown>): Record<string, unknown> {
+  const params = pkg.params as Record<string, Record<string, unknown> | undefined> | undefined
+  if (!params || typeof params !== 'object') return pkg
+  let changed = false
+  const next: Record<string, unknown> = {}
+  for (const [key, spec] of Object.entries(params)) {
+    if (spec && typeof spec === 'object' && spec.type === 'numberList' && spec.program && Array.isArray(spec.default) && spec.default.length > 0) {
+      next[key] = { ...spec, default: programRowsFromOne(spec.default as number[][]) }
+      changed = true
+    } else next[key] = spec
+  }
+  return changed ? { ...pkg, params: next } : pkg
 }
 
 /**

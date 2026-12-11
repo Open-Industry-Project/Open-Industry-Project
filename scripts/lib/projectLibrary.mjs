@@ -96,8 +96,7 @@ export function freshParams(pkg, units) {
  *  with `exit: 2` for a folder it cannot write into. */
 export async function projectLibrary(vite, folder, { create = true, log = console.log } = {}) {
   const { emptyScene } = await vite.ssrLoadModule('/src/core/scene/scene.ts')
-  const { PROJECT_VERSION } = await vite.ssrLoadModule('/src/core/project/project.ts')
-  const { MODULE_PROJECT_VERSION } = await vite.ssrLoadModule('/src/core/project/projectModule.ts')
+  const { PROJECT_VERSION, PROGRAMS_FROM_ONE_VERSION, programRowsMovedUp } = await vite.ssrLoadModule('/src/core/project/project.ts')
   const { manifestOfPackage, packageDependencies, productRefsOf } = await vite.ssrLoadModule('/src/core/parts/partPackage.ts')
   const { partFingerprint, withOrigin } = await vite.ssrLoadModule('/src/core/parts/partOrigin.ts')
   const { partFolderPaths } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
@@ -130,6 +129,16 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
   project.packages ??= []
 
   const bundled = await bakeBundled(vite)
+  // A folder from before format 9 counted a program param's rows (a robot's jobs) from 0. save() writes format 9, so
+  // the rows move up here, as the app moves them on read (core/project/project.ts programRowsMovedUp).
+  if (typeof project.version === 'number' && project.version < PROGRAMS_FROM_ONE_VERSION && scene.parts.length > 0) {
+    const known = [...bundled.values()]
+    for (const ref of project.packages) {
+      const own = typeof ref === 'string' ? await bakeFolder(vite, join(folder, ref)) : {}
+      if (own.pkg) known.push(own.pkg)
+    }
+    scene.parts = programRowsMovedUp(scene.parts, known)
+  }
   const listed = (id) => project.packages.includes(`parts/${id}`)
   const visited = new Set()
   // This project's own copy of a built-in, at the app's current version (skipped when it has one), then the parts
@@ -271,8 +280,7 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
     const out = { ...project }
     if (out.packages.length === 0) delete out.packages
     // written in the current format: a folder this wrote copies into is format 5's (an older one is read and completed)
-    // (a project holding a compiled program keeps the version that makes an older build refuse it)
-    out.version = out.module === undefined ? PROJECT_VERSION : MODULE_PROJECT_VERSION
+    out.version = PROJECT_VERSION
     writeJson(scenePath, scene)
     writeJson(manifestPath, out)
   }

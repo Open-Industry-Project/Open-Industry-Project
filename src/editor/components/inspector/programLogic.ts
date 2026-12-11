@@ -1,7 +1,9 @@
 // --- the pure half of the program editor (ParamSpec.program) and of named table rows (ParamSpec.rowNames) ---
 //
-// A program param is one numberList, rows `[program, op, ...args]`, steps in row order within their program. Every
-// edit here returns the whole next table, normalized: grouped by program ascending, each program's steps in order.
+// A program param is one numberList, rows `[program, op, ...args]`, steps in row order within their program. A row's
+// program counts from 1, as the number the PLC sends to run it (core/parts/programRows.ts). The editor's program index
+// counts from 0, as the names do, so program index `p` is stored as `p + 1`. Every edit here returns the whole next
+// table, normalized: grouped by program ascending, each program's steps in order.
 // Removing a row of a table other params point at (a robot deleting a waypoint its jobs move to) is the edit with
 // real consequences, so it lives here too: `removeTableRow` returns the patch that keeps every pointer valid.
 
@@ -17,7 +19,7 @@ export const joinNames = (names: readonly string[]): string => {
   return names.slice(0, end).join('\n')
 }
 
-/** one program as the editor shows it: its index, and its steps with the table row each one is */
+/** one program as the editor shows it: its index from 0 (stored as index + 1), and its steps with the table row each one is */
 export interface ProgramView {
   index: number
   steps: { row: number; values: number[] }[]
@@ -26,7 +28,7 @@ export interface ProgramView {
 /** how many programs there are: every one a step belongs to, and every one that has a name */
 export function programCount(rows: readonly number[][], names: readonly string[]): number {
   let n = names.length
-  for (const r of rows) if (Number.isInteger(r[0]) && r[0]! >= 0) n = Math.max(n, r[0]! + 1)
+  for (const r of rows) if (Number.isInteger(r[0]) && r[0]! >= 1) n = Math.max(n, r[0]!)
   return n
 }
 
@@ -34,7 +36,7 @@ export function programViews(rows: readonly number[][], names: readonly string[]
   const out: ProgramView[] = Array.from({ length: programCount(rows, names) }, (_, index) => ({ index, steps: [] }))
   rows.forEach((values, row) => {
     const p = values[0]
-    if (Number.isInteger(p) && p! >= 0) out[p!]!.steps.push({ row, values: [...values] })
+    if (Number.isInteger(p) && p! >= 1) out[p! - 1]!.steps.push({ row, values: [...values] })
   })
   return out
 }
@@ -55,11 +57,11 @@ function argDefault(a: ProgramArg): number {
   return a.default ?? a.options[0]?.value ?? 0
 }
 
-/** a fresh step of `op` for program `p`, padded to the table's width */
-export function newStep(spec: ProgramSpec, arity: number, p: number, code: number): number[] {
+/** a fresh step of `op` for the program stored as `stored`, padded to the table's width */
+export function newStep(spec: ProgramSpec, arity: number, stored: number, code: number): number[] {
   const op = opOf(spec, code)
   const args = (op?.args ?? []).map(argDefault)
-  return [p, code, ...args, ...Array.from({ length: Math.max(0, arity - 2 - args.length) }, () => 0)].slice(0, arity)
+  return [stored, code, ...args, ...Array.from({ length: Math.max(0, arity - 2 - args.length) }, () => 0)].slice(0, arity)
 }
 
 /** the step at `row` switched to another op: the arguments the two share by position and kind are kept */
@@ -81,7 +83,7 @@ export function setArg(rows: readonly number[][], row: number, arg: number, valu
 }
 
 export function addStep(spec: ProgramSpec, rows: readonly number[][], p: number, arity: number, code = spec.ops[0]!.code): number[][] {
-  return normalize([...rows, newStep(spec, arity, p, code)])
+  return normalize([...rows, newStep(spec, arity, p + 1, code)])
 }
 
 export function removeStep(rows: readonly number[][], row: number): number[][] {
@@ -115,18 +117,19 @@ export function addProgram(rows: readonly number[][], names: readonly string[], 
   return { rows: rows.map((r) => [...r]), names: next }
 }
 
-/** program `p` and its steps gone; every later program moves up one */
+/** program index `p` and its steps gone; every later program moves up one */
 export function removeProgram(rows: readonly number[][], names: readonly string[], p: number): { rows: number[][]; names: string[] } {
+  const stored = p + 1
   return {
-    rows: rows.filter((r) => r[0] !== p).map((r) => (r[0]! > p ? [r[0]! - 1, ...r.slice(1)] : [...r])),
+    rows: rows.filter((r) => r[0] !== stored).map((r) => (r[0]! > stored ? [r[0]! - 1, ...r.slice(1)] : [...r])),
     names: names.filter((_, i) => i !== p),
   }
 }
 
-/** a copy of program `p`, steps and all, added at the end */
+/** a copy of program index `p`, steps and all, added at the end */
 export function duplicateProgram(rows: readonly number[][], names: readonly string[], p: number, name: string): { rows: number[][]; names: string[] } {
   const n = programCount(rows, names)
-  const copy = rows.filter((r) => r[0] === p).map((r) => [n, ...r.slice(1)])
+  const copy = rows.filter((r) => r[0] === p + 1).map((r) => [n + 1, ...r.slice(1)])
   const next = [...names]
   while (next.length < n) next.push('')
   next.push(name)

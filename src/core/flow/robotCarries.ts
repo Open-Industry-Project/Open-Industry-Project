@@ -17,7 +17,7 @@ import type { ParamValue } from '../parts/partApi'
 import type { PartInstance } from '../types'
 
 export interface RobotCarry {
-  /** the job, counted from 0 as the `jobs` rows count it (the command tag runs it as job + 1) */
+  /** the job, counted from 1 as the `jobs` rows and the command tag count it */
   job: number
   /** the job's name, when it has one */
   name?: string
@@ -92,7 +92,7 @@ export function robotCarriesOf(part: PartInstance): RobotCarry[] | null {
     return [w.x, part.position[1] + at.pos[1], w.z]
   }
   const out: RobotCarry[] = []
-  for (let job = 0; job < robotJobCount(jobRows, params.jobNames); job++) {
+  for (let job = 1; job <= robotJobCount(jobRows, params.jobNames); job++) {
     let row: readonly number[] | undefined = rows('pose')[0] ?? kin.joints.map(() => 0)
     let pick: [number, number, number] | null = null
     for (const step of jobRows) {
@@ -106,7 +106,7 @@ export function robotCarriesOf(part: PartInstance): RobotCarry[] | null {
         if (!at) break
         if (a === 1) pick ??= at
         else if (pick) {
-          out.push({ job, ...(names[job] ? { name: names[job] } : {}), pick, place: at })
+          out.push({ job, ...(names[job - 1] ? { name: names[job - 1] } : {}), pick, place: at })
           pick = null
         }
       }

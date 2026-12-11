@@ -867,7 +867,7 @@ export interface RobotDeclaration {
  * part declares like any other params: `speed`, `accel`, `jointSpeeds` and `jointAccels` (optional, one row with a
  * value per joint: that joint's own limit in place of `speed` or `accel`, 0 for none; a move runs as fast as its
  * slowest joint allows), `blendDeg`, `waypoints`, `waypointNames`, `blendWaypoints`,
- * `jobs` (rows `[job, op, a, b, c]`: op 1 Move to waypoint a, b = 1 to blend, c the percent of `speed`; 2 Grip, a = 1
+ * `jobs` (rows `[job, op, a, b, c]`, the job counted from 1 as the command tag sends it: op 1 Move to waypoint a, b = 1 to blend, c the percent of `speed`; 2 Grip, a = 1
  * on, b = 1 to fail when it closes on nothing; 3 Wait a seconds; 4 Wait for input a + 1 to read b, failing after c
  * seconds when c is above 0; 5 Set output a + 1 to b), `jobNames`, `pose` (the idle pose), and the tags `commandTag`,
  * `executeTag`, `doneTag` (true once a job or move has ended, until the next Execute is taken), `enableTag`, `gripperTag`, `in1Tag`..`in4Tag`, `out1Tag`..`out4Tag`, and the status tags
@@ -1219,7 +1219,7 @@ export interface PartPackage {
   /** package format version, the literal of PACKAGE_FORMAT (spelled out, not `typeof`: the generated SDK carries
    *  this file's types but not its constants). A stored package of an older one is carried forward by
    *  upgradeStoredPackage; see PACKAGE_UPGRADES for when to bump it. */
-  format: 6
+  format: 7
   /** stable globally-unique id, e.g. "acme.spiral-belt" */
   id: string
   /** display name in the catalog */
@@ -1667,7 +1667,7 @@ export function manifestOfPackage(pkg: PartPackage): PackageManifest {
 }
 /** The package format this build writes and the newest one it reads. Typed as {@link PartPackage.format}, so a bump
  *  here fails to compile until that literal moves with it. */
-export const PACKAGE_FORMAT: PartPackage['format'] = 6
+export const PACKAGE_FORMAT: PartPackage['format'] = 7
 
 /** One upgrade step: a stored package of format N in, the same package written as format N+1 out, plus a line per
  *  thing it had to change for the load's repair report. It must not mutate its input (a room's copy is shared). */

@@ -28,8 +28,7 @@ import { packageParamSpecs, switchValue, visibleWhenHolds } from '../packagePara
 import { resizePart } from './partGeometry'
 import { getPackage } from './partRegistry'
 import { productSettingsOf } from '../heldStock'
-import { robotDeclOfPackage } from '../flow/robotCarries'
-import { robotEmptyJobText } from '../robot/robotController'
+import { programRowsProblem } from './programRows'
 import { productProblem } from './productCheck'
 import { partInUnits } from '../scene/sceneUnits'
 import { WALL_RULE_NUMBERS, WALL_VARIANTS } from '../types'
@@ -229,6 +228,9 @@ export function paramArgValue(spec: ParamSpec, value: unknown): unknown {
       // loading reads an empty list as "not given" and fills the default back in
       if (value.length === 0 && spec.default.length > 0) throw bad(`${form}: an empty list loads as the default, give at least one row`)
       if (spec.rows !== undefined && value.length !== spec.rows) throw bad(`${form}, exactly ${spec.rows} rows`)
+      // a program's rows name it by the number the PLC sends to run it, so 0 names none
+      const unnumbered = spec.program ? programRowsProblem(value) : null
+      if (unnumbered) throw bad(unnumbered)
       return value
     }
     case 'wallRules':
@@ -462,10 +464,6 @@ export function withParamArgs(part: SdkPart, args: ParamArgs, warnings?: string[
   }
   if (warnings) {
     warnings.push(...hiddenParamArgs(next, args))
-    // a robot's job table written with jobs counted from 1 loads, and command 1 then runs nothing
-    const jobs = next.params.jobs
-    const emptyJob = 'jobs' in args && Array.isArray(jobs) && robotDeclOfPackage(pkg) ? robotEmptyJobText(jobs as unknown as number[][]) : null
-    if (emptyJob) warnings.push(`jobs: ${emptyJob}`)
   }
   return next
 }

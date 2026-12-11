@@ -29,8 +29,10 @@
 
 import { hostCopy } from '../hostCopy'
 import type { RobotDeclaration } from '../parts/partPackage'
+import { programCountOf } from '../parts/programRows'
 
-/** The job step vocabulary: a step is the row [job, op, a, b, c] of the `jobs` param. A Move is [job, move, waypoint,
+/** The job step vocabulary: a step is the row [job, op, a, b, c] of the `jobs` param, its job counted from 1 as the
+ *  command tag counts it. A Move is [job, move, waypoint,
  *  corner, speed], its speed a percent of the `speed` param; a row with no fifth value, or one not above 0, moves at
  *  the whole of it, so a job written before a Move had a speed runs as it did. A Grip is [job, grip, on, check]:
  *  with check 1 a closing grip must hold something within GRIP_SEC or the step fails. A Wait for is [job, waitFor,
@@ -190,26 +192,10 @@ export function robotJobCanFail(rows: readonly (readonly number[])[]): boolean {
   return rows.some((r) => (r[1] === ROBOT_OP.grip && r[2] === 1 && r[3] === 1) || (r[1] === ROBOT_OP.waitFor && (r[4] ?? 0) > 0))
 }
 
-/** The jobs with no step that stand before one with steps, from 0. A row's first number is its job counted from 0,
- *  so a table written with jobs counted from 1 leaves job 0 empty, and Execute with command 1 runs nothing. */
-export function robotEmptyJobs(rows: readonly (readonly number[])[]): number[] {
-  const used = new Set(rows.map((r) => r[0]).filter((j): j is number => Number.isInteger(j) && j! >= 0))
-  const out: number[] = []
-  for (let j = 0, top = Math.max(-1, ...used); j < top; j++) if (!used.has(j)) out.push(j)
-  return out
-}
-
-/** What an empty job before a used one means, for the first of {@link robotEmptyJobs}. check-wiring, check-part and the
- *  param args (add-part / edit-part) all say it, so it reads the same wherever the table is written. */
-export function robotEmptyJobText(rows: readonly (readonly number[])[]): string | null {
-  const first = robotEmptyJobs(rows)[0]
-  if (first === undefined) return null
-  return `job ${first + 1} has no steps and a later job has, so command ${first + 1} runs nothing. A step row's first number is its job counted from 0: the rows of job ${first + 1} start with ${first}`
-}
-
-/** How many jobs there are: every one a step belongs to, and every one that has a name. */
+/** How many jobs there are: up to the highest one a step belongs to, and every one that has a name. Jobs count from
+ *  1, as the command tag does. */
 export function robotJobCount(rows: readonly (readonly number[])[], names: unknown): number {
-  return rows.reduce((n, r) => Math.max(n, r[0]! + 1), splitNames(names).length)
+  return programCountOf(rows, splitNames(names).length)
 }
 
 /** One move: its start pose, the signed change per joint, the dominant joint's distance, progress and path speed,
@@ -255,7 +241,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
   let tails: Segment[] = []
   // single-move mode: the waypoint row being moved to
   let target = 0
-  // job mode: the job running (-1 = none), its steps with their row index, the next step, whether it has started,
+  // job mode: the job running, from 1 (-1 = none), its steps with their row index, the next step, whether it has started,
   // and the seconds a Wait has left
   let job = -1
   let steps: { row: number; values: readonly number[] }[] = []
@@ -337,7 +323,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
   const runJob = (io: RobotIo, poses: readonly (readonly number[])[], blend: number, host: RobotHost | undefined): void => {
     // a failed step ends the job there, and latches when the part names a tag that shows or clears it
     const fail = (what: string, why: string): void => {
-      host?.failed?.(`job ${job + 1} step ${pc + 1} (${what}) failed: ${why}. The job ended there`)
+      host?.failed?.(`job ${job} step ${pc + 1} (${what}) failed: ${why}. The job ended there`)
       pc = steps.length
       started = false
       fault = tagName(io.params.faultTag) !== '' || tagName(io.params.resetTag) !== ''
@@ -429,7 +415,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
       const cmd = commandTag === '' && jobs > 0 ? 1 : Math.round(io.readNumber(commandTag))
       // a command with nothing behind it ignores the edge: stay put, Done stays as it was
       if (jobs > 0 && cmd >= 1 && cmd <= jobs) {
-        job = cmd - 1
+        job = cmd
         steps = []
         jobRows.forEach((values, row) => {
           if (values[0] === job) steps.push({ row, values })

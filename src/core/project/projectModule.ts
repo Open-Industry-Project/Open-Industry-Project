@@ -10,14 +10,11 @@
 //   plc/module.json
 //   project.json    "module": { "name": ..., "file": "plc/assets/<sha256>.wasm", "manifest": "plc/module.json" }
 //
-// A project holding one is written as format 8 and any other as format 7, so an older build refuses the first by its
-// version, where it would open it with no program, and still opens the rest.
+// A project holding one is format 8 or later (core/project/project.ts PROJECT_VERSION), so a build from before modules
+// refuses it by its version rather than open it with no program.
 
 import { assetFileName, base64ToBytes, bytesToBase64 } from '../parts/partAssets'
 import { sha256HexOfBytes } from '../sha256'
-
-/** the project format that can hold a module (core/project/project.ts PROJECT_VERSION) */
-export const MODULE_PROJECT_VERSION = 8
 
 export interface ProjectModule {
   /** what to call it: the file it came from */

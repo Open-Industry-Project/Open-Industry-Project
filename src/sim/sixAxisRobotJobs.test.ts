@@ -104,7 +104,7 @@ const near = (q: readonly number[], pose: readonly number[], tol = 0.01) => q.ev
 
 describe('six-axis robot jobs', () => {
   it('runs a job by number, all of its moves, and reports Done only when it is over', () => {
-    const r = robot({ jobs: [[0, MOVE, 1, 0], [0, MOVE, 3, 0]], jobNames: 'Swing' })
+    const r = robot({ jobs: [[1, MOVE, 1, 0], [1, MOVE, 3, 0]], jobNames: 'Swing' })
     expect(r.tags['Done']).toBe(false) // no job has ended yet
     r.run(1)
     expect(r.tags['Done']).toBe(false)
@@ -121,19 +121,19 @@ describe('six-axis robot jobs', () => {
       const top = Math.max(...poses.slice(1).map((q, i) => Math.abs(q[0]! - poses[i]![0]!) / DT))
       return { ticks: poses.length, top }
     }
-    const full = run([0, MOVE, 3, 0, 100])
+    const full = run([1, MOVE, 3, 0, 100])
     expect(full.top).toBeCloseTo(120, 0)
     // a row written before a Move had a speed, and one padded with 0 on load, run as they did
-    expect(run([0, MOVE, 3, 0])).toEqual(full)
-    expect(run([0, MOVE, 3, 0, 0])).toEqual(full)
-    const half = run([0, MOVE, 3, 0, 50])
+    expect(run([1, MOVE, 3, 0])).toEqual(full)
+    expect(run([1, MOVE, 3, 0, 0])).toEqual(full)
+    const half = run([1, MOVE, 3, 0, 50])
     expect(half.top).toBeCloseTo(60, 0)
     expect(half.ticks).toBeGreaterThan(full.ticks * 1.5)
-    expect(near([...robotAt([0, MOVE, 3, 0, 50])], WAYPOINTS[3]!)).toBe(true)
+    expect(near([...robotAt([1, MOVE, 3, 0, 50])], WAYPOINTS[3]!)).toBe(true)
   })
 
   it('runs its first job on Execute alone when no command tag is named', () => {
-    const r = robot({ commandTag: '', jobs: [[0, MOVE, 3, 0], [1, MOVE, 1, 0]] })
+    const r = robot({ commandTag: '', jobs: [[1, MOVE, 3, 0], [2, MOVE, 1, 0]] })
     r.run(0)
     expect(r.tags['Done']).toBe(false)
     expect(near(r.untilDone().at(-1)!, WAYPOINTS[3]!)).toBe(true)
@@ -144,7 +144,7 @@ describe('six-axis robot jobs', () => {
   })
 
   it('ignores a command with no job behind it, and a waypoint number once it has jobs', () => {
-    const r = robot({ jobs: [[0, MOVE, 3, 0]] })
+    const r = robot({ jobs: [[1, MOVE, 3, 0]] })
     for (const cmd of [0, 2, -1]) {
       r.run(cmd)
       expect(r.tags['Done']).toBe(false)
@@ -153,7 +153,7 @@ describe('six-axis robot jobs', () => {
   })
 
   it('switches its own vacuum on its steps, and ignores the vacuum tag while it has jobs', () => {
-    const r = robot({ gripperTag: 'Vac', jobs: [[0, MOVE, 2, 0], [0, VACUUM, 1, 0], [0, MOVE, 1, 0], [0, VACUUM, 0, 0]] })
+    const r = robot({ gripperTag: 'Vac', jobs: [[1, MOVE, 2, 0], [1, VACUUM, 1, 0], [1, MOVE, 1, 0], [1, VACUUM, 0, 0]] })
     r.tags['Vac'] = true
     r.tick()
     expect(r.grips['gripper']).toBe(false)
@@ -170,7 +170,7 @@ describe('six-axis robot jobs', () => {
   })
 
   it('waits the time a Wait step says, and only then moves on', () => {
-    const r = robot({ jobs: [[0, WAIT, 0.5, 0], [0, MOVE, 1, 0]] })
+    const r = robot({ jobs: [[1, WAIT, 0.5, 0], [1, MOVE, 1, 0]] })
     r.run(1)
     const poses = r.untilDone()
     const firstMoved = poses.findIndex((q) => !near(q, WAYPOINTS[0]!, 1e-6))
@@ -182,7 +182,7 @@ describe('six-axis robot jobs', () => {
     const r = robot({
       in2Tag: 'PalletIn',
       out1Tag: 'TableClear',
-      jobs: [[0, SET_OUT, 0, 1], [0, WAIT_FOR, 1, 1], [0, MOVE, 1, 0], [0, SET_OUT, 0, 0]],
+      jobs: [[1, SET_OUT, 0, 1], [1, WAIT_FOR, 1, 1], [1, MOVE, 1, 0], [1, SET_OUT, 0, 0]],
     })
     r.run(1)
     for (let i = 0; i < 60; i++) r.tick()
@@ -195,7 +195,7 @@ describe('six-axis robot jobs', () => {
   })
 
   it('brakes to a stop and holds while not enabled, then carries on from there', () => {
-    const r = robot({ enableTag: 'Safe', jobs: [[0, MOVE, 3, 0]] })
+    const r = robot({ enableTag: 'Safe', jobs: [[1, MOVE, 3, 0]] })
     r.tags['Safe'] = true
     r.run(1)
     for (let i = 0; i < 40; i++) r.tick() // under way
@@ -216,7 +216,7 @@ describe('six-axis robot jobs', () => {
 
   it('blends a pass-through move into the next without stopping, within the joints speed and accel budget', () => {
     const accel = 240
-    const r = robot({ accel, speed: 60, jobs: [[0, MOVE, 1, 1], [0, MOVE, 3, 0]] })
+    const r = robot({ accel, speed: 60, jobs: [[1, MOVE, 1, 1], [1, MOVE, 3, 0]] })
     r.run(1)
     const poses = r.untilDone()
     // never at rest between the two moves: a stop would show as a tick with no motion at all
@@ -240,21 +240,21 @@ describe('six-axis robot jobs', () => {
   })
 
   it('reports the job row being run, and -1 when idle', () => {
-    const r = robot({ jobs: [[0, MOVE, 1, 0], [1, WAIT, 1, 0], [0, WAIT, 0.3, 0]] })
+    const r = robot({ jobs: [[1, MOVE, 1, 0], [2, WAIT, 1, 0], [1, WAIT, 0.3, 0]] })
     expect(r.reported['jobs']).toBe(-1)
     r.run(1)
     expect(r.reported['jobs']).toBe(0)
     let sawWait = false
     do {
       r.tick()
-      if (r.reported['jobs'] === 2) sawWait = true // job 0's second step is table row 2, past job 1's row
+      if (r.reported['jobs'] === 2) sawWait = true // job 1's second step is table row 2, past job 2's row
     } while (r.tags['Done'] !== true)
     expect(sawWait).toBe(true)
     expect(r.reported['jobs']).toBe(-1)
   })
 
   it('ends a job at a step whose waypoint is gone, rather than guessing a pose', () => {
-    const r = robot({ jobs: [[0, MOVE, -1, 0], [0, MOVE, 3, 0]] })
+    const r = robot({ jobs: [[1, MOVE, -1, 0], [1, MOVE, 3, 0]] })
     r.run(1)
     r.untilDone()
     expect(near(r.tick(), WAYPOINTS[0]!)).toBe(true)
@@ -268,7 +268,7 @@ describe('six-axis robot jobs', () => {
     }
 
     it('reads Ready and At home while idle at home, Busy for the whole job, and At home again only once back', () => {
-      const r = robot({ ...STATUS, jobs: [[0, MOVE, 3, 1], [0, MOVE, 0, 0]] })
+      const r = robot({ ...STATUS, jobs: [[1, MOVE, 3, 1], [1, MOVE, 0, 0]] })
       expect([r.tags['Ready'], r.tags['Busy'], r.tags['Home']]).toEqual([true, false, true])
       r.run(1)
       let homeMidJob = 0
@@ -284,7 +284,7 @@ describe('six-axis robot jobs', () => {
     })
 
     it('is not At home standing anywhere else, and is on a joint a whole turn from the taught angle', () => {
-      const away = robot({ ...STATUS, jobs: [[0, MOVE, 3, 0]] })
+      const away = robot({ ...STATUS, jobs: [[1, MOVE, 3, 0]] })
       away.run(1)
       away.untilDone()
       expect(away.tags['Home']).toBe(false)
@@ -303,7 +303,7 @@ describe('six-axis robot jobs', () => {
     })
 
     it('held by its part, brakes to a stop and is not Ready, then carries on', () => {
-      const r = robot({ ...STATUS, jobs: [[0, MOVE, 3, 0]] })
+      const r = robot({ ...STATUS, jobs: [[1, MOVE, 3, 0]] })
       r.run(1)
       ticks(r, 40)
       r.hold.on = true
@@ -320,7 +320,7 @@ describe('six-axis robot jobs', () => {
     })
 
     it('faults on a Wait for that runs past its limit, and holds the fault until Reset', () => {
-      const r = robot({ ...STATUS, ...FAULT, in1Tag: 'PalletIn', jobs: [[0, WAIT_FOR, 0, 1, 0.5], [0, MOVE, 3, 0]] })
+      const r = robot({ ...STATUS, ...FAULT, in1Tag: 'PalletIn', jobs: [[1, WAIT_FOR, 0, 1, 0.5], [1, MOVE, 3, 0]] })
       r.run(1)
       ticks(r, 20)
       expect(r.tags['Fault']).toBe(false)
@@ -343,7 +343,7 @@ describe('six-axis robot jobs', () => {
     })
 
     it('stops the limit clock of a Wait for while not enabled', () => {
-      const r = robot({ ...FAULT, enableTag: 'Safe', in1Tag: 'PalletIn', jobs: [[0, WAIT_FOR, 0, 1, 0.5]] })
+      const r = robot({ ...FAULT, enableTag: 'Safe', in1Tag: 'PalletIn', jobs: [[1, WAIT_FOR, 0, 1, 0.5]] })
       r.tags['Safe'] = true
       r.run(1)
       ticks(r, 10)
@@ -356,14 +356,14 @@ describe('six-axis robot jobs', () => {
     })
 
     it('never faults a Wait for with no limit', () => {
-      const r = robot({ ...FAULT, in1Tag: 'PalletIn', jobs: [[0, WAIT_FOR, 0, 1]] })
+      const r = robot({ ...FAULT, in1Tag: 'PalletIn', jobs: [[1, WAIT_FOR, 0, 1]] })
       r.run(1)
       ticks(r, 60 * 30)
       expect([r.tags['Fault'], r.tags['Done']]).toEqual([false, false])
     })
 
     it('faults on a checked Vacuum that lifted nothing, and passes one as soon as it holds', () => {
-      const jobs = [[0, VACUUM, 1, 1], [0, MOVE, 3, 0]]
+      const jobs = [[1, VACUUM, 1, 1], [1, MOVE, 3, 0]]
       const empty = robot({ ...FAULT, jobs })
       empty.run(1)
       ticks(empty, 30)
@@ -381,21 +381,21 @@ describe('six-axis robot jobs', () => {
     })
 
     it('does not check a Vacuum step that does not ask for it', () => {
-      const r = robot({ ...FAULT, jobs: [[0, VACUUM, 1], [0, MOVE, 3, 0]] })
+      const r = robot({ ...FAULT, jobs: [[1, VACUUM, 1], [1, MOVE, 3, 0]] })
       r.run(1)
       expect(near(r.untilDone().at(-1)!, WAYPOINTS[3]!)).toBe(true)
       expect(r.tags['Fault']).toBe(false)
     })
 
     it('faults on a Move whose waypoint is gone', () => {
-      const r = robot({ ...FAULT, jobs: [[0, MOVE, -1, 0], [0, MOVE, 3, 0]] })
+      const r = robot({ ...FAULT, jobs: [[1, MOVE, -1, 0], [1, MOVE, 3, 0]] })
       r.run(1)
       ticks(r, 30)
       expect([r.tags['Fault'], r.tags['Done']]).toEqual([true, false])
     })
 
     it('with a Fault tag and no Reset tag, clears the fault on the next Execute and runs it', () => {
-      const r = robot({ faultTag: 'Fault', in1Tag: 'PalletIn', jobs: [[0, WAIT_FOR, 0, 1, 0.2], [0, MOVE, 3, 0]] })
+      const r = robot({ faultTag: 'Fault', in1Tag: 'PalletIn', jobs: [[1, WAIT_FOR, 0, 1, 0.2], [1, MOVE, 3, 0]] })
       r.run(1)
       ticks(r, 30)
       expect(r.tags['Fault']).toBe(true)
@@ -406,7 +406,7 @@ describe('six-axis robot jobs', () => {
     })
 
     it('with neither tag named, a failed step ends the job and the robot takes the next', () => {
-      const r = robot({ in1Tag: 'PalletIn', jobs: [[0, WAIT_FOR, 0, 1, 0.2], [0, MOVE, 3, 0]] })
+      const r = robot({ in1Tag: 'PalletIn', jobs: [[1, WAIT_FOR, 0, 1, 0.2], [1, MOVE, 3, 0]] })
       r.run(1)
       r.untilDone()
       expect(near(r.tick(), WAYPOINTS[0]!)).toBe(true)
@@ -418,11 +418,11 @@ describe('six-axis robot jobs', () => {
 
   it('moves a joint to the angle taught, on the turn it was taught on, and wraps only an angle outside the limits', () => {
     // j6 turns from -360 to 360: 350 is a taught angle, not 10 short of zero the other way
-    const taught = robot({ waypoints: [...WAYPOINTS, [0, -45, 90, 25, 75, 350]], jobs: [[0, MOVE, 4, 0]] })
+    const taught = robot({ waypoints: [...WAYPOINTS, [0, -45, 90, 25, 75, 350]], jobs: [[1, MOVE, 4, 0]] })
     taught.run(1)
     expect(taught.untilDone().at(-1)![5]).toBeCloseTo(350, 3)
     // j1 stops at 180 either way: 350 can only be the same angle a turn back
-    const wrapped = robot({ waypoints: [...WAYPOINTS, [350, -45, 90, 25, 75, 0]], jobs: [[0, MOVE, 4, 0]] })
+    const wrapped = robot({ waypoints: [...WAYPOINTS, [350, -45, 90, 25, 75, 0]], jobs: [[1, MOVE, 4, 0]] })
     wrapped.run(1)
     expect(wrapped.untilDone().at(-1)![0]).toBeCloseTo(-10, 3)
   })

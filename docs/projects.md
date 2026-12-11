@@ -219,7 +219,17 @@ place of the program text, which is kept beside it, and it is undone, saved and 
 ([projectModule.ts](../src/core/project/projectModule.ts)). A module that is missing, or is not the bytes its name says,
 refuses the project: dropping it would run the text instead.
 
-Only a project holding a module is written as format 8. Any other is still format 7, so an older build opens it.
+A build from before format 8 refuses a project that can hold a module by its version, rather than open it without
+its program.
+
+#### Program rows counted from 1 (format 9)
+
+A program param's rows (a robot's `jobs`, [part-authoring-guide.md](part-authoring-guide.md) "Robots") start with the
+number the PLC sends to run that program, so 1 is the first. Before format 9 they started from 0. A document of an
+older format has its placed parts' rows moved up one when it is read, and a stored package of package format 6 has its
+defaults moved up by its format upgrade. The project CLIs move a folder's rows up the same way before they write it,
+and a collab room seeded before then is moved up once by the first editor of a newer build to join it. Every project
+is written as format 9.
 
 A module never runs on the page or on the sim worker. The page reads its manifest, and it runs on a worker that can be
 ended: the controller's own, or the project tests'. A CLI that cannot run it refuses the project.

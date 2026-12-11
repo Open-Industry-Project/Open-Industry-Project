@@ -49,7 +49,7 @@ describe('a product model as an assembly', () => {
     expect(parts.map((p) => p.manifest.id)).toEqual(['user.phone.carrier', 'user.phone.bottomcover', 'user.phone.fuse', 'user.phone.topcover'])
     for (const p of parts) {
       // every one is a valid cargo part, drawing its own node of the model about its centre
-      expect(validatePartPackage({ ...p.manifest, format: 6, params: { mass: { type: 'number', default: 1 } }, behavior: p.behavior })).toEqual([])
+      expect(validatePartPackage({ ...p.manifest, format: 7, params: { mass: { type: 'number', default: 1 } }, behavior: p.behavior })).toEqual([])
       expect(p.manifest.cargo).toBeDefined()
       const geo = p.manifest.geometry as { links: { name: string; shape: { keepNode?: string }; offset: number[] }[] }
       expect(geo.links[0]!.shape.keepNode).toBe(p.node)
@@ -77,7 +77,7 @@ describe('a product model as an assembly', () => {
 
   it('makes the first piece a fixture that only holds the product, whose base is then the second', () => {
     const parts = productParts(model(PHONE), asset, { name: 'Phone', order: ['Carrier', 'BottomCover', 'Fuse', 'TopCover'], sequence: true, fixture: true })
-    for (const p of parts) expect(validatePartPackage({ ...p.manifest, format: 6, params: { mass: { type: 'number', default: 1 } }, behavior: p.behavior })).toEqual([])
+    for (const p of parts) expect(validatePartPackage({ ...p.manifest, format: 7, params: { mass: { type: 'number', default: 1 } }, behavior: p.behavior })).toEqual([])
     expect(parts[0]!.manifest.assembly).toEqual({ slots: [{ name: 'bottomcover', part: 'user.phone.bottomcover', at: [0, 0.007, 0.0002], hold: true }] })
     expect(parts[1]!.manifest.assembly).toEqual({
       product: 'phone',
@@ -91,7 +91,7 @@ describe('a product model as an assembly', () => {
 
   it('makes a finished product one cargo part of the whole model, and says where it stands on the base', () => {
     const whole = finishedPart(model(PHONE.filter((p) => p.name !== 'Carrier')), asset, 'user.phone.finished', 'Phone (finished)')
-    expect(validatePartPackage({ ...whole.manifest, format: 6, params: { mass: { type: 'number', default: 1 } }, behavior: whole.behavior })).toEqual([])
+    expect(validatePartPackage({ ...whole.manifest, format: 7, params: { mass: { type: 'number', default: 1 } }, behavior: whole.behavior })).toEqual([])
     expect(whole.centre[1]).toBeCloseTo(0.0155)
     const parts = productParts(model(PHONE), asset, { name: 'Phone', order: ['Carrier', 'BottomCover', 'Fuse', 'TopCover'], sequence: true, fixture: true, finished: { part: 'user.phone.finished', centre: whole.centre } })
     const becomes = parts[1]!.manifest.assembly!.becomes!
@@ -115,14 +115,14 @@ describe('a product model as an assembly', () => {
       { name: 'fuse-5a', part: 'user.phone.fuse-5a' },
       { name: 'topcover', part: 'user.phone.topcover', after: ['fuse-5a'] },
     ])
-    for (const p of parts) expect(validatePartPackage({ ...p.manifest, format: 6, params: { mass: { type: 'number', default: 1 } }, behavior: p.behavior })).toEqual([])
+    for (const p of parts) expect(validatePartPackage({ ...p.manifest, format: 7, params: { mass: { type: 'number', default: 1 } }, behavior: p.behavior })).toEqual([])
     // a base called as the product is: the fixture's slot would carry the product's mark, so the product has none
     const same = productParts(model(PHONE), asset, { ...plan, names: { BottomCover: 'Phone' } })
     expect(same[0]!.manifest.assembly!.slots[0]!.name).toBe('phone')
     expect(same[1]!.manifest.assembly!.product).toBeUndefined()
     // a turn that is not a unit quaternion is refused, in a slot and in what the product becomes
     const base = parts[1]!.manifest
-    const turned = (quat: number[]): unknown[] => validatePartPackage({ ...base, format: 6, params: { mass: { type: 'number', default: 1 } }, behavior: parts[1]!.behavior, assembly: { slots: [{ ...base.assembly!.slots[0]!, quat }], becomes: { part: 'user.phone.whole', quat } } } as never)
+    const turned = (quat: number[]): unknown[] => validatePartPackage({ ...base, format: 7, params: { mass: { type: 'number', default: 1 } }, behavior: parts[1]!.behavior, assembly: { slots: [{ ...base.assembly!.slots[0]!, quat }], becomes: { part: 'user.phone.whole', quat } } } as never)
     expect(turned([0, 0, 0, 1])).toEqual([])
     expect(turned([0, 0, 0, 0]).length).toBe(2)
     expect(turned([0, 0, 0, 2]).length).toBe(2)

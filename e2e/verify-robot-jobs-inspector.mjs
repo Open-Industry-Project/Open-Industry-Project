@@ -36,17 +36,17 @@ const WAYPOINTS = [
   [100, -5, 55, 0, 80, 0],
 ]
 const JOBS = [
-  [0, MOVE, 1, 1],
-  [0, MOVE, 2, 0, 40],
-  [0, VACUUM, 1, 0],
-  [0, WAIT, 0.4, 0],
-  [0, MOVE, 1, 1],
-  [0, SET_OUT, 0, 1],
-  [1, WAIT_FOR, 0, 1],
-  [1, MOVE, 3, 1],
-  [1, MOVE, 4, 0],
-  [1, VACUUM, 0, 0],
-  [1, MOVE, 0, 0],
+  [1, MOVE, 1, 1],
+  [1, MOVE, 2, 0, 40],
+  [1, VACUUM, 1, 0],
+  [1, WAIT, 0.4, 0],
+  [1, MOVE, 1, 1],
+  [1, SET_OUT, 0, 1],
+  [2, WAIT_FOR, 0, 1],
+  [2, MOVE, 3, 1],
+  [2, MOVE, 4, 0],
+  [2, VACUUM, 0, 0],
+  [2, MOVE, 0, 0],
 ]
 // a bare-VAR program (the ST engine takes one, see DEMO_PROGRAM) that runs job 1 a few scans in
 const PROGRAM = `VAR_OUTPUT

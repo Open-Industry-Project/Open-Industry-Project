@@ -4,6 +4,7 @@ import { CollabBridge } from '../collab/bridge'
 import { forgetAllowedModules, ModuleGate } from '../collab/moduleTrust'
 import { seedIfEmpty } from '../collab/provider'
 import { metaMap, PLC_MODULE_META, readPlcModule, writePlcModule } from '../collab/schema'
+import { PROJECT_VERSION } from '../core/project/project'
 import { projectModule, moduleKey, type ProjectModule } from '../core/project/projectModule'
 import { blankScene } from '../core/scene/scene'
 import { sha256HexOfBytes } from '../core/sha256'
@@ -188,7 +189,7 @@ describe("the owner's own project, written back from its room", () => {
     peerPuts(doc, evil())
     startWriteBack(join(doc), shared)
     expect(saved().module?.sha256).toBe(good().sha256)
-    expect(saved().version).toBe(8)
+    expect(saved().version).toBe(PROJECT_VERSION)
   })
 
   it("keeps its module while the room's is still arriving", () => {
@@ -203,7 +204,7 @@ describe("the owner's own project, written back from its room", () => {
     const gate = new ModuleGate(ROOM)
     const now = startWriteBack(join(doc, gate), shared)
     expect(saved().module).toBeUndefined()
-    expect(saved().version).toBe(7)
+    expect(saved().version).toBe(PROJECT_VERSION)
     gate.allow(moduleKey(evil()))
     peerPuts(doc, evil())
     now()

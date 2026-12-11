@@ -2038,9 +2038,9 @@ definePart({
   the command tag, pulses Execute and waits for Done; an Enable input holds the arm while the cell is unsafe. A robot
   with no jobs takes a waypoint row as the command and holds its grip from the gripper tag. A step is the row
   `[job, op, a, b, c]`; a Move is `[job, 1, waypoint, corner, speed]`, and a Move with no speed, or 0, runs at the
-  whole joint speed. The row's `job` counts from 0 and the command tag from 1: command 1 runs the rows that start
-  with 0, and 0 on the command tag is no job. A command whose job has no rows runs nothing, and Busy drops at once
-  (`check-wiring` warns of a job left empty before one with steps).
+  whole joint speed. The row's `job` is the number the command tag sends: command 1 runs the rows that start with 1,
+  and 0 on the command tag is no job. A row that starts with 0 is refused (`check-part` on a default, `add-part` and
+  `edit-part` on `--params`). A command whose job has no rows runs nothing, and Busy drops at once.
 - **A robot with jobs and no command tag runs job 1 on Execute.** A cell whose robot has one program needs a start
   signal and no job number, so leave `commandTag` unnamed there.
 - **Done reads true once a job has ended**, and stays true until the robot takes the next Execute. It is false

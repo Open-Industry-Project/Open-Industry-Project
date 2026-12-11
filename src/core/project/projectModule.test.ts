@@ -4,7 +4,7 @@ import { agreedBaseline, planFolderSync, sceneUntouched } from './folderSync'
 import { emptyProject, PROJECT_VERSION, projectToScene, serializeProject, trimForExport, validateProject, type ProjectJSON } from './project'
 import { oipBytesToProject, projectToOipBytes } from './projectArchive'
 import { folderFilesToProject, isPartSourceFile, projectToFolderFiles, unreferencedProjectFiles } from './projectFolder'
-import { MAX_MODULE_FILE_BYTES, MODULE_PROJECT_VERSION, MODULE_MANIFEST_FILE, moduleKey, projectModule, sameModule, type ProjectModule } from './projectModule'
+import { MAX_MODULE_FILE_BYTES, MODULE_MANIFEST_FILE, moduleKey, projectModule, sameModule, type ProjectModule } from './projectModule'
 
 const WASM = Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0, 255, 254, 0, 13, 10])
 const module = (name = 'line', manifest: Record<string, unknown> = { oip: 1, tasks: [] }, bytes = WASM): ProjectModule => projectModule(name, bytes, manifest)
@@ -36,14 +36,13 @@ describe('a project holding a compiled program', () => {
     expect(r.ok && r.project.module).toEqual(p.module)
   })
 
-  it('is format 8, and a project without one is still the format older builds open', () => {
-    expect((JSON.parse(serializeProject(project(module()))) as { version: number }).version).toBe(MODULE_PROJECT_VERSION)
-    expect(manifestOf(projectToFolderFiles(project(module()))).version).toBe(MODULE_PROJECT_VERSION)
+  it('is written in the current format, past the format 8 that builds from before modules refuse', () => {
+    expect((JSON.parse(serializeProject(project(module()))) as { version: number }).version).toBe(PROJECT_VERSION)
+    expect(manifestOf(projectToFolderFiles(project(module()))).version).toBe(PROJECT_VERSION)
     expect((JSON.parse(serializeProject(project())) as { version: number }).version).toBe(PROJECT_VERSION)
-    expect(manifestOf(projectToFolderFiles(project())).version).toBe(PROJECT_VERSION)
-    expect(PROJECT_VERSION).toBe(7)
+    expect(PROJECT_VERSION).toBeGreaterThanOrEqual(8)
     expect(serializeProject(project())).not.toContain('module')
-    expect(errorsOf(validateProject({ ...project(), version: MODULE_PROJECT_VERSION + 1 }))).toMatch(/newer version/)
+    expect(errorsOf(validateProject({ ...project(), version: PROJECT_VERSION + 1 }))).toMatch(/newer version/)
   })
 
   it('keeps its bytes as a file named by their hash, which nothing calls unreferenced', () => {

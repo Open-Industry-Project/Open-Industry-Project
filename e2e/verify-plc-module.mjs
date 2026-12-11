@@ -175,7 +175,7 @@ try {
     await stop(page)
     await page.waitForTimeout(2500)
     const savedAs = await page.evaluate(async () => { const p = JSON.parse((await window.__oip.savedProject()) ?? 'null'); return { version: p?.version, has: !!p?.module, byHash: !!p?.module?.localAsset && !p?.module?.data } })
-    check('the working copy is saved with it, as format 8', savedAs.version === 8 && savedAs.has, JSON.stringify(savedAs))
+    check('the working copy is saved with it, in a format from 8 on', savedAs.version >= 8 && savedAs.has, JSON.stringify(savedAs))
     await page.reload()
     await page.waitForFunction(() => !!window.__oip?.store && !!window.__oip?.controller, null, { timeout: 120000, polling: 200 })
     check('it is there after a reload', await until(page, () => window.__oip.store.getState().plcModule?.name === 'good'))

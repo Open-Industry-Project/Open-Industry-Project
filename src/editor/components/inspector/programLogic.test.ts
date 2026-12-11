@@ -35,10 +35,10 @@ const SPECS: ParamSpec[] = [
 
 describe('program editing', () => {
   const rows = [
-    [0, 1, 0, 0],
-    [0, 2, 1, 0],
-    [1, 1, 2, 1],
-    [0, 3, 0.5, 0],
+    [1, 1, 0, 0],
+    [1, 2, 1, 0],
+    [2, 1, 2, 1],
+    [1, 3, 0.5, 0],
   ]
 
   it('groups steps by program, in row order, and counts a named program with no steps', () => {
@@ -48,33 +48,33 @@ describe('program editing', () => {
 
   it('adds a step at the end of its program, with the op defaults, and keeps programs grouped', () => {
     const next = addStep(PROGRAM, rows, 0, 4, 3)
-    expect(next).toEqual([[0, 1, 0, 0], [0, 2, 1, 0], [0, 3, 0.5, 0], [0, 3, 0.5, 0], [1, 1, 2, 1]])
+    expect(next).toEqual([[1, 1, 0, 0], [1, 2, 1, 0], [1, 3, 0.5, 0], [1, 3, 0.5, 0], [2, 1, 2, 1]])
   })
 
   it('moves a step past the other programs rows to its own neighbour, and stops at the ends', () => {
-    // row 3 (program 0) moving up skips nothing: its neighbour in program 0 is row 1
-    expect(moveStep(rows, 3, -1)[1]).toEqual([0, 3, 0.5, 0])
+    // row 3 (program 1) moving up skips nothing: its neighbour in program 1 is row 1
+    expect(moveStep(rows, 3, -1)[1]).toEqual([1, 3, 0.5, 0])
     expect(moveStep(rows, 0, -1)).toEqual(rows)
-    expect(moveStep(rows, 2, 1)).toEqual(rows) // the only step of program 1
+    expect(moveStep(rows, 2, 1)).toEqual(rows) // the only step of program 2
   })
 
   it('keeps the arguments two ops share when a step changes op, and defaults the rest', () => {
     // Move -> Grip: the waypoint (a row) is not a choice, so Grip takes its own default
-    expect(changeOp(PROGRAM, rows, 0, 2, 4)[0]).toEqual([0, 2, 1, 0])
+    expect(changeOp(PROGRAM, rows, 0, 2, 4)[0]).toEqual([1, 2, 1, 0])
     // Wait -> Wait keeps the seconds
-    expect(changeOp(PROGRAM, [[0, 3, 2.5, 0]], 0, 3, 4)[0]).toEqual([0, 3, 2.5, 0])
+    expect(changeOp(PROGRAM, [[1, 3, 2.5, 0]], 0, 3, 4)[0]).toEqual([1, 3, 2.5, 0])
   })
 
   it('duplicates a step in place and a program at the end', () => {
-    expect(duplicateStep(rows, 1)[2]).toEqual([0, 2, 1, 0])
+    expect(duplicateStep(rows, 1)[2]).toEqual([1, 2, 1, 0])
     const d = duplicateProgram(rows, ['Pick', 'Place'], 1, 'Place 2')
     expect(d.names).toEqual(['Pick', 'Place', 'Place 2'])
-    expect(d.rows.filter((r) => r[0] === 2)).toEqual([[2, 1, 2, 1]])
+    expect(d.rows.filter((r) => r[0] === 3)).toEqual([[3, 1, 2, 1]])
   })
 
   it('removes a program and moves every later one up, names with them', () => {
     const r = removeProgram(rows, ['Pick', 'Place'], 0)
-    expect(r.rows).toEqual([[0, 1, 2, 1]])
+    expect(r.rows).toEqual([[1, 1, 2, 1]])
     expect(r.names).toEqual(['Place'])
   })
 
@@ -96,9 +96,9 @@ describe('removing a row other params point at', () => {
     waypointNames: 'Home\nPick\nPlace',
     via: [[0], [1], [2]],
     jobs: [
-      [0, 1, 1, 0], // move to Pick
-      [0, 1, 2, 1], // move to Place
-      [0, 3, 1, 0], // wait 1 s: its 1 is seconds, not a waypoint, and must not move
+      [1, 1, 1, 0], // move to Pick
+      [1, 1, 2, 1], // move to Place
+      [1, 3, 1, 0], // wait 1 s: its 1 is seconds, not a waypoint, and must not move
     ],
   }
 
@@ -107,12 +107,12 @@ describe('removing a row other params point at', () => {
     expect(patch['waypoints']).toEqual([[1, 1], [2, 2]])
     expect(patch['waypointNames']).toBe('Pick\nPlace')
     expect(patch['via']).toEqual([[0], [1]])
-    expect(patch['jobs']).toEqual([[0, 1, 0, 0], [0, 1, 1, 1], [0, 3, 1, 0]])
+    expect(patch['jobs']).toEqual([[1, 1, 0, 0], [1, 1, 1, 1], [1, 3, 1, 0]])
   })
 
   it('marks a step that moved to the removed row as missing, never re-points it at a neighbour', () => {
     const patch = removeTableRow(SPECS, params, 'waypoints', 1)
-    expect(patch['jobs']).toEqual([[0, 1, -1, 0], [0, 1, 1, 1], [0, 3, 1, 0]])
+    expect(patch['jobs']).toEqual([[1, 1, -1, 0], [1, 1, 1, 1], [1, 3, 1, 0]])
     expect(patch['via']).toEqual([[0], [1]])
   })
 })
@@ -123,9 +123,9 @@ describe('moving a row other params point at', () => {
     waypointNames: 'Home\nPick',
     via: [[0], [2]],
     jobs: [
-      [0, 1, 1, 0], // move to Pick
-      [0, 1, 2, 1], // move to the unnamed third row
-      [0, 3, 1, 0], // wait 1 s: its 1 is seconds, not a waypoint, and must not move
+      [1, 1, 1, 0], // move to Pick
+      [1, 1, 2, 1], // move to the unnamed third row
+      [1, 3, 1, 0], // wait 1 s: its 1 is seconds, not a waypoint, and must not move
     ],
   }
 
@@ -134,7 +134,7 @@ describe('moving a row other params point at', () => {
     expect(patch['waypoints']).toEqual([[0, 0], [2, 2], [1, 1]])
     expect(patch['waypointNames']).toBe('Home\n\nPick')
     expect(patch['via']).toEqual([[0], [1]])
-    expect(patch['jobs']).toEqual([[0, 1, 2, 0], [0, 1, 1, 1], [0, 3, 1, 0]])
+    expect(patch['jobs']).toEqual([[1, 1, 2, 0], [1, 1, 1, 1], [1, 3, 1, 0]])
   })
 
   it('keeps a row set ascending when the swap crosses one of its rows', () => {

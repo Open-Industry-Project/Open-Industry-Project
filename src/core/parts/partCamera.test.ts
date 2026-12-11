@@ -8,7 +8,7 @@ const cam = { fovDeg: 60, width: 640, height: 480, fps: 15 }
 const rig = (camera: unknown, params: object = {}): object => ({
   id: 'acme.camera',
   name: 'Camera',
-  format: 6,
+  format: 7,
   params,
   behavior: 'definePart({ step() {} })',
   geometry: { kind: 'rig', links: [{ name: 'lens', shape: { kind: 'frame' }, offset: [0, 0, 0], camera }], joints: [] },

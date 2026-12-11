@@ -5,7 +5,6 @@ import { LocalPlcLink } from './link/plcLink'
 import { unhandledProgramTags } from './bindings'
 import { checkWiring, type WiringPart, wiredBindings } from './wiring'
 import { PACKAGE_FORMAT } from '../core/parts/partPackage'
-import { partAdvice } from '../core/parts/partAdvice'
 import { parseParamArgs, withParamArgs } from '../core/parts/partParamArgs'
 import { createSdkPart } from '../core/scene/scene'
 
@@ -453,15 +452,15 @@ Motor := PE;`)
 describe('a robot whose job can fail a step', () => {
   const ROBOT: PartPackage = {
     ...pkg('t.robot', {
-      jobs: { type: 'numberList', arity: 5, default: [] },
+      jobs: { type: 'numberList', arity: 5, default: [], program: { ops: [{ code: 1, label: 'Move' }] } },
       doneTag: { type: 'tag', dir: 'out', stType: 'BOOL', default: '' },
       faultTag: { type: 'tag', dir: 'out', stType: 'BOOL', default: '' },
       resetTag: { type: 'tag', dir: 'in', stType: 'BOOL', default: '' },
     }),
     behavior: 'definePart({ robot: true, step(ctx) { ctx.robot.step() } })',
   }
-  const CHECKED_GRIP = [[0, 2, 1, 1]]
-  const LIMITED_WAIT = [[0, 4, 0, 1, 5]]
+  const CHECKED_GRIP = [[1, 2, 1, 1]]
+  const LIMITED_WAIT = [[1, 4, 0, 1, 5]]
   const unwatched = (params: Record<string, unknown>) => checkWiring(scene(part('rb', 't.robot', params))).problems.filter((p) => p.kind === 'unwatched-fault')
 
   it('warns when no Fault or Reset tag is named', () => {
@@ -470,32 +469,17 @@ describe('a robot whose job can fail a step', () => {
     expect(unwatched({ jobs: LIMITED_WAIT })).toHaveLength(1)
   })
 
-  it('warns of a job with no steps before one that has them: rows that count jobs from 1', () => {
+  it('refuses job rows given on add-part / edit-part that name job 0: jobs count from 1, as the command tag does', () => {
     registerPackage(ROBOT)
-    const empty = (jobs: number[][]) => checkWiring(scene(part('rb', 't.robot', { jobs }))).problems.filter((p) => p.kind === 'empty-job')
-    expect(empty([[1, 1, 0, 0, 50], [1, 3, 0.5]])).toEqual([expect.objectContaining({ severity: 'warning', parts: ['rb'], message: expect.stringContaining('job 1 has no steps') })])
-    expect(empty([[0, 1, 0, 0, 50], [1, 3, 0.5]])).toEqual([])
-    expect(empty([])).toEqual([])
-  })
-
-  it('says the same where the table is written: --params on add-part / edit-part, and check-part on the defaults', () => {
-    registerPackage(ROBOT)
-    const given = (text: string) => {
-      const warnings: string[] = []
-      withParamArgs(createSdkPart(ROBOT, 'rb', [0, 0, 0]), parseParamArgs(text), warnings)
-      return warnings
-    }
-    expect(given('jobs=[[1,1,0,0,50],[1,3,0.5,0,0]]')).toEqual([expect.stringContaining('jobs: job 1 has no steps')])
-    expect(given('jobs=[[0,1,0,0,50]]')).toEqual([])
-    const counted1 = { ...ROBOT, params: { ...ROBOT.params, jobs: { type: 'numberList', arity: 5, default: [[1, 1, 0, 0, 50]] } } } as PartPackage
-    expect(partAdvice(counted1).warnings).toEqual(expect.arrayContaining([expect.stringContaining('the default `jobs`: job 1 has no steps')]))
-    expect(partAdvice(ROBOT).warnings.filter((w) => w.includes('`jobs`'))).toEqual([])
+    const given = (text: string) => withParamArgs(createSdkPart(ROBOT, 'rb', [0, 0, 0]), parseParamArgs(text), [])
+    expect(() => given('jobs=[[0,1,0,0,50]]')).toThrow(/row 1 starts with 0: a row's first number is its program, counted from 1/)
+    expect(given('jobs=[[1,1,0,0,50],[2,3,0.5,0,0]]').params.jobs).toEqual([[1, 1, 0, 0, 50], [2, 3, 0.5, 0, 0]])
   })
 
   it('is quiet with a Fault tag or a Reset tag named, and for jobs with no step that can fail', () => {
     registerPackage(ROBOT)
     expect(unwatched({ jobs: CHECKED_GRIP, faultTag: 'Fault' })).toEqual([])
     expect(unwatched({ jobs: CHECKED_GRIP, resetTag: 'Reset' })).toEqual([])
-    expect(unwatched({ jobs: [[0, 2, 1], [0, 4, 0, 1], [0, 1, 0, 0, 50]] })).toEqual([])
+    expect(unwatched({ jobs: [[1, 2, 1], [1, 4, 0, 1], [1, 1, 0, 0, 50]] })).toEqual([])
   })
 })

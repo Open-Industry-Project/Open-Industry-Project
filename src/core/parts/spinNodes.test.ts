@@ -6,7 +6,7 @@ import { validatePartPackage } from './partValidate'
 const rig = (spinNodes: unknown, link: object = {}): object => ({
   id: 'acme.rollers',
   name: 'Rollers',
-  format: 6,
+  format: 7,
   params: {},
   behavior: 'definePart({ step() {} })',
   assets: [{ id: 'model', kind: 'glb', data: '' }],

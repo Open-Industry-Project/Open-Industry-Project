@@ -10,6 +10,7 @@
 // where they can fix it (the same split as validateSnapParamRefs).
 
 import type { Finish, ParamHandle, ParamSchema, ParamSpec } from './partApi'
+import { programRowsProblem } from './programRows'
 
 /** The param type each handle kind drags. Keyed by kind, so a new one fails the typecheck until it says which. */
 const HANDLE_PARAM_TYPE: Record<ParamHandle['kind'], 'number' | 'numberList'> = {
@@ -186,6 +187,8 @@ function checkProgram(
 ): void {
   const p = s.program!
   if (p.names !== undefined) ref('.program.names', p.names, 'string')
+  const rows = programRowsProblem(s.default)
+  if (rows) add(key, '.default', rows)
   const ops = Array.isArray(p.ops) ? p.ops : null
   if (!ops || ops.length === 0) {
     add(key, '.program.ops', 'a program needs at least one op')

@@ -160,7 +160,7 @@ try {
     rows.push(r.row)
     await call('update_part', { id: robot.id, params: { waypoints: [idle.row, ...rows] } })
   }
-  const S = (op, a, b = 0) => [0, op, a, b]
+  const S = (op, a, b = 0) => [1, op, a, b]
   await call('update_part', {
     id: robot.id,
     params: {

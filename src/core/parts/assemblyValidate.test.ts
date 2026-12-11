@@ -6,7 +6,7 @@ import { validatePartPackage } from './partValidate'
 const base = {
   id: 'acme.base',
   name: 'Base',
-  format: 6,
+  format: 7,
   params: { mass: { type: 'number', default: 1 } },
   behavior: 'definePart({ step() {} })',
   geometry: { kind: 'cargo', cargoKind: 'box', size: { length: 0.1, width: 0.1, height: 0.02 } },

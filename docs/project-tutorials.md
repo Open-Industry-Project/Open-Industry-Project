@@ -20,7 +20,7 @@ tutorials/images/finger-joint.png
 tutorials/images/close-the-gripper.mp4
 ```
 
-`tutorials` is optional, and a project with tutorials is still format 7. The file's name is the tutorial's id
+`tutorials` is optional, and needs no format of its own. The file's name is the tutorial's id
 (letters, digits, `.`, `_`, `-`). The id names its saved progress, so renaming the file starts a run over.
 
 ```json

@@ -43,7 +43,7 @@ import { labelHead, packageParamSpecs } from '../core/packageParams'
 import { commsOn } from '../core/conveyor/conveyorDirection'
 import { getPackage } from '../core/parts/partRegistry'
 import { robotDeclOfPackage } from '../core/flow/robotCarries'
-import { robotEmptyJobText, robotJobCanFail } from '../core/robot/robotController'
+import { robotJobCanFail } from '../core/robot/robotController'
 import type { TaggedPart } from './bindings'
 import type { PlcLink, WiredBindings } from './link/plcLink'
 import { valueKinds } from './link/plcLink'
@@ -54,7 +54,7 @@ export interface WiringPart extends TaggedPart {
   name?: string
 }
 
-export type WiringKind = 'contested' | 'type-clash' | 'program-type' | 'undriven' | 'unread' | 'undeclared' | 'address' | 'overlap' | 'controller' | 'unwatched-fault' | 'empty-job'
+export type WiringKind = 'contested' | 'type-clash' | 'program-type' | 'undriven' | 'unread' | 'undeclared' | 'address' | 'overlap' | 'controller' | 'unwatched-fault'
 
 export interface WiringProblem {
   severity: 'error' | 'warning'
@@ -184,10 +184,6 @@ export function checkWiring(parts: readonly WiringPart[], link?: Pick<PlcLink, '
         parts: [p.id],
       })
     }
-    // A job with no steps before one that has them: Execute for it runs nothing, and Busy drops at once with no fault.
-    // The usual cause is a table whose rows count jobs from 1.
-    const emptyJob = robotDeclOfPackage(pkg) && Array.isArray(params.jobs) ? robotEmptyJobText(params.jobs as number[][]) : null
-    if (emptyJob) problems.push({ severity: 'warning', kind: 'empty-job', tag: '', message: `${p.name ?? p.id}: ${emptyJob}`, parts: [p.id] })
     for (const spec of specs) {
       if (spec.kind !== 'tagRef') continue
       const raw = params[spec.key]

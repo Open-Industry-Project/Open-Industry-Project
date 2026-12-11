@@ -21,12 +21,14 @@ import {
   orderArray,
   packagesMap,
   partsMap,
+  programRowsToOne,
   readEditFeed,
   readPackages,
   readRoomBuild,
   readSimHz,
   readPlcModule,
   readStDoc,
+  ROOM_BUILD_ORIGIN,
   ST_CONTROLLER_META,
   PLCS_META,
   DISPLAY_META,
@@ -489,6 +491,10 @@ export class CollabBridge {
         metaMap(ydoc).observe(this.buildObserver)
       }
     }
+
+    // A room seeded by a build that counted program rows from 0 moves to count from 1, once, by an editor (an older
+    // build has gone view-only above). The room's own packages are registered above, so the registry knows the params.
+    if (!readOnly) programRowsToOne(ydoc, getPackage, ROOM_BUILD_ORIGIN)
 
     if (readOnly) {
       // no store -> doc push and no undo writer: this client only ever reads the shared doc

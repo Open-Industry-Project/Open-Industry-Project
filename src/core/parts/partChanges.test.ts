@@ -4,7 +4,7 @@ import { partChanges, worstImpact } from './partChanges'
 
 function part(over: Partial<PartPackage> = {}): PartPackage {
   return {
-    format: 6,
+    format: 7,
     id: 'test.belt',
     name: 'Belt',
     params: {

@@ -123,11 +123,11 @@ describe('lineGraph', () => {
   })
 
   it('joins a robot to the conveyor under each pick and each place of its jobs', () => {
-    // the shipped waypoints: 0 home, 1 pick, 2 place. Job 0 takes at 1 and lets go at 2.
+    // the shipped waypoints: 0 home, 1 pick, 2 place. Job 1 takes at 1 and lets go at 2.
     const robot = createSdkPart(ROBOT, 'robot', [0, 1, 0], 0.4)
-    Object.assign(robot.params, { jobs: [[0, 1, 1, 0], [0, 2, 1, 0], [0, 1, 2, 0], [0, 2, 0, 0]], jobNames: 'Transfer' })
+    Object.assign(robot.params, { jobs: [[1, 1, 1, 0], [1, 2, 1, 0], [1, 1, 2, 0], [1, 2, 0, 0]], jobNames: 'Transfer' })
     const carries = robotCarriesOf(robot)!
-    expect(carries.map((c) => `${c.job} ${c.name}`)).toEqual(['0 Transfer'])
+    expect(carries.map((c) => `${c.job} ${c.name}`)).toEqual(['1 Transfer'])
     const { pick, place } = carries[0]!
     expect(Math.hypot(pick[0] - place[0], pick[2] - place[2])).toBeGreaterThan(1)
     // a conveyor under each point, its deck a load's height below the grip
@@ -148,7 +148,7 @@ describe('lineGraph', () => {
 
   it('joins a robot to a sloped belt by the deck under its pick, not by the raised end of the belt', () => {
     const robot = createSdkPart(ROBOT, 'robot', [0, 1, 0], 0.4)
-    Object.assign(robot.params, { jobs: [[0, 1, 1, 0], [0, 2, 1, 0], [0, 1, 2, 0], [0, 2, 0, 0]] })
+    Object.assign(robot.params, { jobs: [[1, 1, 1, 0], [1, 2, 1, 0], [1, 1, 2, 0], [1, 2, 0, 0]] })
     const { pick } = robotCarriesOf(robot)![0]!
     // a belt that runs level 0.3 m, then declines 20 deg for 1.2 m, its low end under the pick
     const belt = createSdkPart(BELT, 'in', [pick[0] - 1.35, pick[1], pick[2]], 0)

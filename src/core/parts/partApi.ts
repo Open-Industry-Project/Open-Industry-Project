@@ -78,7 +78,8 @@ export interface ParamSpec {
   /**
    * For a `'numberList'` param: its rows are the steps of numbered programs, a short sequence per program (a robot's
    * jobs: move here, grip, wait, move there). Each row is `[program, op, ...args]`: which program the step belongs to
-   * (0 for the first), which {@link ProgramSpec.ops} entry it is, then that op's arguments. Steps run in row order
+   * (1 for the first, the number a PLC sends to run it; a row starting with 0 is refused), which
+   * {@link ProgramSpec.ops} entry it is, then that op's arguments. Steps run in row order
    * within their program. The Inspector edits it as a list of programs, each a list of steps, instead of a grid, and
    * `ctx.params.x` is still the plain `number[][]`. {@link arity} must be 2 + the most arguments any op takes. Report
    * the row being run with `ctx.report(key, row)` (-1 when idle) and the Inspector highlights it while the scene runs.
@@ -313,7 +314,7 @@ export interface ParamSpec {
  * it takes. The part's `step()` is what gives the ops meaning; this only tells the Inspector how to write them.
  */
 export interface ProgramSpec {
-  /** a `'string'` param holding each program's name, one per line (program 0 on the first). Declare it `hidden`. */
+  /** a `'string'` param holding each program's name, one per line (program 1 on the first). Declare it `hidden`. */
   names?: string
   /** the kinds of step, in the order the Inspector offers them. At least one. */
   ops: ProgramOp[]

@@ -7,6 +7,7 @@ import { base64ToBytes, bytesToBase64 } from '../core/parts/partAssets'
 import { projectModule, validateProjectModule, type ProjectModule } from '../core/project/projectModule'
 import type { ParamSpec, ParamValue, PartInstance, PartType, SceneJSON, SdkPart, SimRate } from '../core/types'
 import { upgradeStoredPackage } from '../core/parts/partUpgrade'
+import { programRowsFromOne } from '../core/parts/programRows'
 import { validatePartPackage } from '../core/parts/partValidate'
 import { withRecordedEmptyMaterials } from '../core/parts/partOrigin'
 import type { PartPackage } from '../core/parts/partPackage'
@@ -375,6 +376,47 @@ export function writeSimHz(ydoc: Y.Doc, hz: SimRate, origin: unknown = LOCAL_ORI
  * touched view-only until a build at least as new ships. `meta.version` (the scene format) is a different key, and unread.
  */
 export const ROOM_BUILD_META = 'build'
+
+/**
+ * The room's format marks: how what is stored in it is to be read. A map of its own, not `meta`, so setting one wakes
+ * none of the observers of `meta`'s keys.
+ */
+export function formatMap(ydoc: Y.Doc): Y.Map<unknown> {
+  return ydoc.getMap('format')
+}
+
+/**
+ * Set in a room whose program params (a robot's `jobs`) count their programs from 1, the number the PLC sends to run
+ * one (core/parts/programRows.ts). A room seeded before then counted from 0. The first editor of a build that counts
+ * from 1 moves its rows up once ({@link programRowsToOne}); an older build has gone view-only by then, since the
+ * editor's build claim came first.
+ */
+export const PROGRAMS_FROM_ONE = 'programsFromOne'
+
+/**
+ * A room seeded before {@link PROGRAMS_FROM_ONE} with each placed part's program rows moved up one, and the key
+ * set. Two editors doing it at once write the same values from the same rows, so the room ends the same.
+ * `packageOf` finds a part's definition (the room's own, else a built-in) to tell which params are programs.
+ */
+export function programRowsToOne(ydoc: Y.Doc, packageOf: (id: string) => PartPackage | undefined, origin: unknown): void {
+  const format = formatMap(ydoc)
+  if (format.get(PROGRAMS_FROM_ONE) === true) return
+  ydoc.transact(() => {
+    partsMap(ydoc).forEach((m) => {
+      if (!(m instanceof Y.Map)) return
+      const packageId = m.get('packageId')
+      const pkg = typeof packageId === 'string' ? packageOf(packageId) : undefined
+      const yparams = m.get('params')
+      if (!pkg || !(yparams instanceof Y.Map)) return
+      for (const [key, spec] of Object.entries(pkg.params ?? {})) {
+        if (spec?.type !== 'numberList' || !spec.program) continue
+        const rows = sdkParamValue(yparams.get(key))
+        if (Array.isArray(rows) && rows.length > 0 && rows.every(Array.isArray)) yparams.set(key, programRowsFromOne(rows as number[][]))
+      }
+    })
+    format.set(PROGRAMS_FROM_ONE, true)
+  }, origin)
+}
 
 /**
  * The shared project's name (editor/project/sharedProject.ts), written by its owner, so everyone in the room sees what
@@ -791,6 +833,7 @@ export function sceneToDoc(scene: SceneJSON, ydoc: Y.Doc, origin: unknown = LOCA
     // its definition (not just its packageId reference)
     for (const pkg of scene.packages ?? []) writePackage(packages, pkg, { edited: edited?.has(pkg.id) })
     meta.set('version', scene.version)
+    formatMap(ydoc).set(PROGRAMS_FROM_ONE, true)
     writeUnits(ydoc, scene)
     writePlcs(ydoc, scene.plcs)
     writeDisplay(ydoc, scene.display)

@@ -16,6 +16,7 @@ import { sceneSettings } from '../scene/scenePlcs'
 import { definitionsUsedBy } from '../parts/partPackage'
 import { validatePartPackage } from '../parts/partValidate'
 import { upgradeStoredPackage } from '../parts/partUpgrade'
+import { programRowsFromOne } from '../parts/programRows'
 import { originOf, partFingerprint, withOrigin } from '../parts/partOrigin'
 import { builtInPackage, hasBuiltInPackages } from '../parts/partRegistry'
 import type { PartPackage } from '../parts/partPackage'
@@ -26,14 +27,17 @@ import type { StoredTutorial, TutorialImage } from './projectTutorial'
 import { validateController } from '../controller'
 import type { Controller } from '../controller'
 import { storedDialect, validateDialect } from '../dialect'
-import { MODULE_PROJECT_VERSION, validateProjectModule, type ProjectModule } from './projectModule'
+import { validateProjectModule, type ProjectModule } from './projectModule'
 import { DEFAULT_SIM_HZ, MAX_SIM_HZ, MIN_SIM_HZ, SCENE_VERSION, toSimRate } from '../types'
 import type { PartInstance, SceneJSON, SimRate } from '../types'
 
 /** project format version - bump on breaking changes to the container shape */
+// 9: the rows of a program param (a robot's `jobs`) count their program from 1, the number the PLC sends to run it
+// (core/parts/programRows.ts). A document of an older format has its placed parts' rows moved up one on read
+// (programRowsMovedUp), and its library's packages by their own format upgrade (core/parts/partUpgrade.ts). Every
+// project is written as 9, a project holding a compiled program included.
 // 8: a project that holds a compiled program (core/project/projectModule.ts MODULE_PROJECT_VERSION). Only such a project
-// is written as 8, so an older build refuses it by its version rather than open it without its program. Every other
-// project is still written as 7, and in memory the version is 7 either way.
+// was written as 8, so an older build refuses it by its version rather than open it without its program.
 // 7: the program is files in the folder, one per POU under `plc/`, listed in order by the manifest's `program`
 // (core/project/projectFolder.ts, plc/programFiles.ts). The document in memory is unchanged; the bump is what makes an older
 // build refuse such a folder by its version rather than load it with no program.
@@ -45,8 +49,10 @@ import type { PartInstance, SceneJSON, SimRate } from '../types'
 // stamped with where it came from (docs/part-sources.md). A format-4 document is completed on read.
 // 4: one machine per project: the scene and its program sit on the project itself. 3
 // held a list of scenes and kept each part definition once; 2 kept a copy of every placed part's package in each
-// scene. All of them read (an older multi-scene document splits, see validateProject); only 7 is written.
-export const PROJECT_VERSION = 7
+// scene. All of them read (an older multi-scene document splits, see validateProject); only 9 is written.
+export const PROJECT_VERSION = 9
+/** the first project format whose program params count their programs from 1; an older one is moved up on read */
+export const PROGRAMS_FROM_ONE_VERSION = 9
 
 /**
  * What a project runs: the layout and the program bound to it, with the settings each carries. In formats 1-3 this
@@ -273,6 +279,31 @@ function sceneWithPackages(
 }
 
 /**
+ * The stored parts with each program param's rows (ParamSpec.program, a robot's `jobs`) counted from 1, for a
+ * document from before format 9, which counted them from 0 (core/parts/programRows.ts). A part whose package is not
+ * known, or that sets no such param, is returned as it is. A later package in `packages` wins over an earlier one of
+ * the same id. The project CLIs, which edit a folder's scene file in place, move it up the same way
+ * (scripts/lib/projectLibrary.mjs).
+ */
+export function programRowsMovedUp(parts: SceneJSON['parts'], packages: readonly PartPackage[]): SceneJSON['parts'] {
+  const byId = new Map(packages.map((p) => [p?.id, p]))
+  return parts.map((part) => {
+    const raw = part as unknown as { packageId?: unknown; params?: Record<string, unknown> } | null
+    const pkg = raw && typeof raw.packageId === 'string' ? byId.get(raw.packageId) : undefined
+    const params = raw?.params
+    if (!pkg || !params || typeof params !== 'object') return part
+    let next: Record<string, unknown> | undefined
+    for (const [key, spec] of Object.entries(pkg.params ?? {})) {
+      const rows = params[key]
+      if (spec?.type !== 'numberList' || !spec.program || !Array.isArray(rows) || rows.length === 0 || !rows.every(Array.isArray)) continue
+      next ??= { ...params }
+      next[key] = programRowsFromOne(rows as number[][])
+    }
+    return next ? ({ ...part, params: next } as typeof part) : part
+  })
+}
+
+/**
  * Validate one machine from an untrusted record: a format-4 document's own top level, or one entry of a format-1-3
  * scene list. Pushes what is wrong onto `errors` (returning undefined) and what loading changed onto `repairs`, each
  * located by `at` ('scene' for a format-4 document, 'scenes[2] (Line B)' for an older one).
@@ -283,6 +314,8 @@ function validateMachine(
   library: readonly PartPackage[],
   /** the rate a document from when it was project-wide named at its top; a machine naming none of its own takes it */
   legacyHz: SimRate,
+  /** a document from before format 9, whose program params (a robot's jobs) count their programs from 0 */
+  programsFromZero: boolean,
   errors: string[],
   repairs: string[],
 ): ProjectMachine | undefined {
@@ -323,8 +356,9 @@ function validateMachine(
   // authored library merged over the scene's own snapshots for package resolution.
   const rawScene = typeof s.scene === 'object' && s.scene !== null ? (s.scene as Record<string, unknown>) : {}
   const rawOwn = Array.isArray(rawScene.packages) ? (rawScene.packages as PartPackage[]) : []
-  const rawParts = Array.isArray(rawScene.parts) ? (rawScene.parts as SceneJSON['parts']) : []
-  const resolving = resolvingPackages(rawParts, rawOwn, library)
+  const storedParts = Array.isArray(rawScene.parts) ? (rawScene.parts as SceneJSON['parts']) : []
+  const resolving = resolvingPackages(storedParts, rawOwn, library)
+  const rawParts = programsFromZero ? programRowsMovedUp(storedParts, resolving) : storedParts
   const unknown = unresolvedPackageIds(rawParts, resolving)
   if (unknown.length > 0) {
     errors.push(...unknown.map((u) => `${at}: parts[${u.index}].packageId "${u.id}" is neither in the project's part library nor a built-in part of this app`))
@@ -440,13 +474,14 @@ export function validateProject(data: unknown): ProjectValidationResult {
   }
   const root = data as Record<string, unknown>
   const listed = root.version === 2 || root.version === 3
-  if (!listed && root.version !== 4 && root.version !== 5 && root.version !== 6 && root.version !== PROJECT_VERSION && root.version !== MODULE_PROJECT_VERSION) {
+  if (!listed && !(Number.isInteger(root.version) && (root.version as number) >= 4 && (root.version as number) <= PROJECT_VERSION)) {
     errors.push(
-      typeof root.version === 'number' && root.version > MODULE_PROJECT_VERSION
-        ? `saved by a newer version of the app (project format ${root.version}; this build reads up to ${MODULE_PROJECT_VERSION})`
+      typeof root.version === 'number' && root.version > PROJECT_VERSION
+        ? `saved by a newer version of the app (project format ${root.version}; this build reads up to ${PROJECT_VERSION})`
         : `version must be ${PROJECT_VERSION}`,
     )
   }
+  const programsFromZero = typeof root.version === 'number' && root.version < PROGRAMS_FROM_ONE_VERSION
   const name = typeof root.name === 'string' && root.name !== '' ? root.name : DEFAULT_PROJECT_NAME
 
   // The shared library: validate each package once and dedupe by id. The scene's validateScene call re-checks these
@@ -490,7 +525,7 @@ export function validateProject(data: unknown): ProjectValidationResult {
     // a format-4 document is its scene: one without it is not a project with nothing in it, it is not one at all
     if (typeof root.scene !== 'object' || root.scene === null || Array.isArray(root.scene)) errors.push('scene must be an object')
     else {
-      const machine = validateMachine(root, 'scene', library, DEFAULT_SIM_HZ, errors, repairs)
+      const machine = validateMachine(root, 'scene', library, DEFAULT_SIM_HZ, programsFromZero, errors, repairs)
       if (machine) machines.push({ id: '', name, machine })
     }
   } else {
@@ -516,7 +551,7 @@ export function validateProject(data: unknown): ProjectValidationResult {
         seenSceneIds.add(id)
       }
       const sceneName = typeof s.name === 'string' && s.name !== '' ? s.name : `Scene ${i + 1}`
-      const machine = validateMachine(s, `${at} (${sceneName})`, library, legacyHz, errors, repairs)
+      const machine = validateMachine(s, `${at} (${sceneName})`, library, legacyHz, programsFromZero, errors, repairs)
       if (machine) machines.push({ id: typeof id === 'string' && id !== '' ? id : `scene-${i + 1}`, name: sceneName, machine })
     })
   }
@@ -616,7 +651,7 @@ export function serializeProject(
   return (
     JSON.stringify(
       {
-        version: project.module ? MODULE_PROJECT_VERSION : PROJECT_VERSION,
+        version: PROJECT_VERSION,
         name: project.name,
         ...(library.length > 0 ? { packages: library } : {}),
         scene: { version: SCENE_VERSION, parts, ...(own.length > 0 ? { packages: own } : {}), ...sceneSettings(project.scene) },

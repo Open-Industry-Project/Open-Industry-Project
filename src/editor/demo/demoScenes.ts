@@ -652,25 +652,26 @@ const WAIT = 3
 const STOP = 0
 const BLEND = 1
 /**
- * The palletizer's jobs, the robot's own programs (its `jobs` param, rows `[job, op, a, b]`). Pick: over the layer,
+ * The palletizer's jobs, the robot's own programs (its `jobs` param, rows `[job, op, a, b]`, the job counted from 1 as
+ * the PLC's command number). Pick: over the layer,
  * down onto it, vacuum, a moment for the cups to seal, and up to the apex, which it blends through, so the job reports
  * done on the way up and the PLC's place job carries straight on into the swing. Place n: over the pallet, down onto
  * course n, release, a moment to let go, up and home. The apexes are pass-through points in both; the layer and the
  * courses are exact stops.
  */
 export const PALLETIZER_JOBS: number[][] = [
-  [0, MOVE, palletizerRow('PickHigh'), BLEND],
-  [0, MOVE, palletizerRow('Pick'), STOP],
-  [0, VACUUM, 1, 0],
-  [0, WAIT, 0.4, 0],
-  [0, MOVE, palletizerRow('PickHigh'), BLEND],
+  [1, MOVE, palletizerRow('PickHigh'), BLEND],
+  [1, MOVE, palletizerRow('Pick'), STOP],
+  [1, VACUUM, 1, 0],
+  [1, WAIT, 0.4, 0],
+  [1, MOVE, palletizerRow('PickHigh'), BLEND],
   ...Array.from({ length: COURSES }, (_, n) => [
-    [1 + n, MOVE, palletizerRow('PlaceHigh'), BLEND],
-    [1 + n, MOVE, palletizerRow(`Place${n + 1}`), STOP],
-    [1 + n, VACUUM, 0, 0],
-    [1 + n, WAIT, 0.4, 0],
-    [1 + n, MOVE, palletizerRow('PlaceHigh'), BLEND],
-    [1 + n, MOVE, 0, STOP],
+    [2 + n, MOVE, palletizerRow('PlaceHigh'), BLEND],
+    [2 + n, MOVE, palletizerRow(`Place${n + 1}`), STOP],
+    [2 + n, VACUUM, 0, 0],
+    [2 + n, WAIT, 0.4, 0],
+    [2 + n, MOVE, palletizerRow('PlaceHigh'), BLEND],
+    [2 + n, MOVE, 0, STOP],
   ]).flat(),
 ]
 

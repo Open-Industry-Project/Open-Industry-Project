@@ -61,8 +61,8 @@ describe('a URDF robot', () => {
         [90, 150],
       ],
       jobs: [
-        [0, ROBOT_OP.move, 1, 0],
-        [0, ROBOT_OP.grip, 1, 0],
+        [1, ROBOT_OP.move, 1, 0],
+        [1, ROBOT_OP.grip, 1, 0],
       ],
     }
     const h = create(behavior, JSON.stringify(params), rigJointsJson(geometry))
@@ -89,7 +89,7 @@ describe('a URDF robot', () => {
     const { geometry, behavior } = robotPart()
     // yaw turns 90° and reach slides 45 mm: the dominant joint is yaw, at 90 °/s the move takes about a second
     const seconds = (extra: Record<string, unknown>): number => {
-      const params = { executeTag: 'Exec', doneTag: 'Done', speed: 90, accel: 3000, waypoints: [[0, 0], [90, 45]], jobs: [[0, ROBOT_OP.move, 1, 0]], ...extra }
+      const params = { executeTag: 'Exec', doneTag: 'Done', speed: 90, accel: 3000, waypoints: [[0, 0], [90, 45]], jobs: [[1, ROBOT_OP.move, 1, 0]], ...extra }
       const h = create(behavior, JSON.stringify(params), rigJointsJson(geometry))
       const tick = (Exec: boolean) => stepDirect(h, { simTime: 0, tags: { Exec } }, DT)!
       tick(false)
@@ -275,7 +275,7 @@ describe('the clamp gripper in the sim', () => {
     const boxDir = new URL('../../examples/parts/box/', import.meta.url)
     const boxRig = JSON.parse(readFileSync(new URL('rig.json', boxDir), 'utf8')) as { id: string; name: string; geometry: never }
     const box = buildPackage({ id: boxRig.id, name: boxRig.name, geometry: boxRig.geometry }, readFileSync(new URL('behavior.ts', boxDir), 'utf8'))
-    const jobs = [[0, ROBOT_OP.grip, 1, 1], [0, ROBOT_OP.setOutput, 0, 1]]
+    const jobs = [[1, ROBOT_OP.grip, 1, 1], [1, ROBOT_OP.setOutput, 0, 1]]
     const scene = validateScene({
       version: SCENE_VERSION,
       packages: [robot, box],
