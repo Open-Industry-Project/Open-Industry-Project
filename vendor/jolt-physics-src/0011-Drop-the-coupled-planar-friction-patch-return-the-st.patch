@@ -1,0 +1,548 @@
+From 6155f10b3f7369ebf0ba48c90f003849b027ed82 Mon Sep 17 00:00:00 2001
+From: ryevdokimov <105675984+ryevdokimov@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 10:37:34 -0500
+Subject: [PATCH] Drop the coupled planar friction patch, return the step's
+ errors, and let a step outgrow the temp buffer
+
+The pressure model (friction at the center of pressure) clamps sliding and spinning friction together on every driven
+contact that carries load, which is what the coupling patch was for. Measured with the coupling at 0 against 1: corner
+catches, accumulation, lips, grade changes and drops onto a running belt behave the same, and the coupling alone
+turned a box riding a bed of separate belts by up to 28 degrees, which stock Jolt does not. The pressure model's patch
+is rewritten against upstream without it, and the patches are renumbered.
+
+JoltInterface.Step returns the step's EPhysicsUpdateError flags, the only sign that a full contact table dropped
+contacts. The temp allocator falls back to malloc when a step needs more than its buffer, where it used to abort the
+process, and its size is exposed as JoltSettings.mTempAllocatorSize.
+---
+ CMakeLists.txt                                |  2 +-
+ JoltJS.h                                      | 28 +++---
+ JoltJS.idl                                    |  5 +-
+ patches/0001-coupled-planar-friction.patch    | 82 -----------------
+ ...=> 0001-friction-at-pressure-center.patch} | 51 +++++------
+ ...> 0002-contact-along-parallel-edges.patch} |  0
+ patches/README.md                             | 88 +++++--------------
+ 7 files changed, 57 insertions(+), 199 deletions(-)
+ delete mode 100644 patches/0001-coupled-planar-friction.patch
+ rename patches/{0002-friction-at-pressure-center.patch => 0001-friction-at-pressure-center.patch} (94%)
+ rename patches/{0003-contact-along-parallel-edges.patch => 0002-contact-along-parallel-edges.patch} (100%)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7fbfb71..be26552 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -114,7 +114,7 @@ FetchContent_Declare(
+         # OIP fork patches against upstream Jolt -- see patches/README.md. Applied via a helper
+         # script so re-configuring an already-patched tree is a no-op instead of a hard error.
+         PATCH_COMMAND ${CMAKE_COMMAND}
+-                "-DPATCHES=${CMAKE_CURRENT_SOURCE_DIR}/patches/0001-coupled-planar-friction.patch|${CMAKE_CURRENT_SOURCE_DIR}/patches/0002-friction-at-pressure-center.patch|${CMAKE_CURRENT_SOURCE_DIR}/patches/0003-contact-along-parallel-edges.patch"
++                "-DPATCHES=${CMAKE_CURRENT_SOURCE_DIR}/patches/0001-friction-at-pressure-center.patch|${CMAKE_CURRENT_SOURCE_DIR}/patches/0002-contact-along-parallel-edges.patch"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/apply.cmake"
+ )
+ FetchContent_MakeAvailable(JoltPhysics)
+diff --git a/JoltJS.h b/JoltJS.h
+index 1b3e334..2f7c79f 100644
+--- a/JoltJS.h
++++ b/JoltJS.h
+@@ -429,7 +429,9 @@ public:
+ 		RegisterTypes();
+ 
+ 		// Init temp allocator
+-		mTempAllocator = new TempAllocatorImpl(inSettings.mTempAllocatorSize);
++		// OIP fork: a step that needs more than the buffer takes the rest from malloc. The plain TempAllocatorImpl
++		// calls std::abort() instead, which ends the worker the simulation runs in.
++		mTempAllocator = new TempAllocatorImplWithMallocFallback(inSettings.mTempAllocatorSize);
+ 
+ 		// Limit to 16 threads since we limit the webworker thread pool size to this as well
+ 		int num_workers = min<int>(thread::hardware_concurrency() - 1, min<int>(inSettings.mMaxWorkerThreads, 16));
+@@ -468,10 +470,11 @@ public:
+ #endif
+ 	}
+ 
+-	/// Step the world
+-	void					Step(float inDeltaTime, int inCollisionSteps)
++	/// Step the world. OIP fork: returns the step's EPhysicsUpdateError flags (0 = none). A full contact constraint,
++	/// manifold or body pair table drops contacts for that step, and this is the only sign of it.
++	unsigned int			Step(float inDeltaTime, int inCollisionSteps)
+ 	{
+-		mPhysicsSystem->Update(inDeltaTime, inCollisionSteps, mTempAllocator, mJobSystem);
++		return (unsigned int)mPhysicsSystem->Update(inDeltaTime, inCollisionSteps, mTempAllocator, mJobSystem);
+ 	}
+ 
+ 	/// Access to the physics system
+@@ -534,7 +537,7 @@ public:
+ 	}
+ 
+ private:
+-	TempAllocatorImpl *		mTempAllocator = nullptr;
++	TempAllocatorImplWithMallocFallback *mTempAllocator = nullptr;
+ 	JobSystemThreadPool *	mJobSystem = nullptr;
+ 	BroadPhaseLayerInterface *mBroadPhaseLayerInterface = nullptr;
+ 	ObjectVsBroadPhaseLayerFilter *mObjectVsBroadPhaseLayerFilter = nullptr;
+@@ -902,7 +905,7 @@ public:
+ ///   the whole solid, so a box that rams a deck's FLANK must be walled rather than dragged
+ ///   along the flow. A contact whose outward normal is further from the declared surface
+ ///   normal than SetSurfaceGateCos() allows still RESOLVES - it simply contributes no surface
+-///   velocity and no friction coupling. Body-local (rotated by the body's orientation here)
++///   velocity and no friction at the center of pressure. Body-local (rotated by the body's orientation here)
+ ///   so a deck carried on a moving rig link - a chain transfer's lift, a slewing turntable -
+ ///   keeps a valid normal without JS re-writing the table as it moves.
+ ///   A zero normal means undeclared and is never gated, so a table written by an older caller
+@@ -955,15 +958,6 @@ public:
+ 		return (unsigned int)(uintptr_t)mFacets.data();
+ 	}
+ 
+-	/// Couple torsional friction to tangential friction on DRIVEN deck contacts only (see
+-	/// ContactSettings::mFrictionCoupling). 0 = off (stock Jolt behavior), 1 = fully coupled.
+-	/// Cargo stalled against an obstruction has spent its traction dragging forward, so without
+-	/// this it still resists yaw at full strength and cannot pivot off the thing it caught on.
+-	void					SetFrictionCoupling(float inCoupling)
+-	{
+-		mFrictionCoupling = inCoupling;
+-	}
+-
+ 	/// How heavy the lower body of a resting contact between two dynamic bodies acts, as a multiple of the upper
+ 	/// one's mass (see ScaleStack). 0 = off, stock Jolt behavior.
+ 	void					SetStackMassFactor(float inFactor)
+@@ -1244,7 +1238,7 @@ private:
+ 		// Drop the facets this contact does not reach across their running surface. Unlike the
+ 		// ghost gates above this does NOT disable the contact: a flank stays solid, it just
+ 		// stops conveying. If that leaves nothing driven, the contact resolves as plain
+-		// collision (and, like an undriven registered body, without friction coupling).
++		// collision (and, like an undriven registered body, with Jolt's own friction).
+ 		if (e1 != nullptr && !OnRunningSurface(inBody1, e1, normal))
+ 			e1 = nullptr;
+ 		if (e2 != nullptr && !OnRunningSurface(inBody2, e2, -normal))
+@@ -1293,7 +1287,6 @@ private:
+ 		ioSettings.mRelativeAngularSurfaceVelocity = Vec3(0.0f, (float)wy, 0.0f);
+ 		// Only DRIVEN facets get here: the ghost gates returned above, and a registered-but-undriven
+ 		// body (a conveying rig's frame rail, count 0) resolves to no facet and returns as well.
+-		ioSettings.mFrictionCoupling = mFrictionCoupling;
+ 		ioSettings.mFrictionAtPressureCenter = mFrictionAtPressureCenter;
+ 		// A facet with its own friction (slot 13, a merged deck's member; 0 = none) combines it with the
+ 		// cargo's as Jolt combines two bodies', in place of the deck body's single value.
+@@ -1308,7 +1301,6 @@ private:
+ 	float					mGhostSpecUpDot;
+ 	float					mGhostRamDepth;
+ 	float					mGhostRamUpDot;
+-	float					mFrictionCoupling = 0.0f;
+ 	bool					mFrictionAtPressureCenter = false;
+ 	float					mStackMassFactor = 0.0f;
+ 	float					mSeamNormalCos = -1.0f;
+diff --git a/JoltJS.idl b/JoltJS.idl
+index 3df1525..c0a06c6 100644
+--- a/JoltJS.idl
++++ b/JoltJS.idl
+@@ -2164,7 +2164,6 @@ interface ContactSettings {
+ 	attribute float mInvMassScale2;
+ 	attribute float mInvInertiaScale2;
+ 	attribute boolean mIsSensor;
+-	attribute float mFrictionCoupling;
+ 	attribute boolean mFrictionAtPressureCenter;
+ 	[Value] attribute Vec3 mRelativeLinearSurfaceVelocity;
+ 	[Value] attribute Vec3 mRelativeAngularSurfaceVelocity;
+@@ -2218,7 +2217,6 @@ interface ConveyorContactListener {
+ 	void ConveyorContactListener(unsigned long inCapacity, float inGhostMinSeparation, float inGhostSpecUpDot, float inGhostRamDepth, float inGhostRamUpDot);
+ 	unsigned long GetFacetCapacity();
+ 	unsigned long GetFacetTablePtr();
+-	void SetFrictionCoupling(float inCoupling);
+ 	void SetFrictionAtPressureCenter(boolean inOn);
+ 	void SetStackMassFactor(float inFactor);
+ 	void SetSeamEdgeGate(float inNormalCos, float inFlatCos, float inDepth);
+@@ -4096,6 +4094,7 @@ interface JoltSettings {
+ 	attribute unsigned long mMaxBodies;
+ 	attribute unsigned long mMaxBodyPairs;
+ 	attribute unsigned long mMaxContactConstraints;
++	attribute unsigned long mTempAllocatorSize;
+ 	attribute unsigned long mMaxWorkerThreads;
+ 	attribute BroadPhaseLayerInterface mBroadPhaseLayerInterface;
+ 	attribute ObjectVsBroadPhaseLayerFilter mObjectVsBroadPhaseLayerFilter;
+@@ -4105,7 +4104,7 @@ interface JoltSettings {
+ 
+ interface JoltInterface {
+ 	void JoltInterface([Const, Ref] JoltSettings inSettings);
+-	void Step(float inDeltaTime, long inCollisionSteps);
++	unsigned long Step(float inDeltaTime, long inCollisionSteps);
+ 	PhysicsSystem GetPhysicsSystem();
+ 	TempAllocator GetTempAllocator();
+ 	ObjectLayerPairFilter GetObjectLayerPairFilter();
+diff --git a/patches/0001-coupled-planar-friction.patch b/patches/0001-coupled-planar-friction.patch
+deleted file mode 100644
+index 0dc8acd..0000000
+--- a/patches/0001-coupled-planar-friction.patch
++++ /dev/null
+@@ -1,82 +0,0 @@
+-diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/ContactListener.h
+-index ea9fb56..f64fa5e 100644
+---- a/Jolt/Physics/Collision/ContactListener.h
+-+++ b/Jolt/Physics/Collision/ContactListener.h
+-@@ -47,6 +47,7 @@ public:
+- 	float					mInvMassScale2 = 1.0f;				///< Scale factor for the inverse mass of body 2 (0 = infinite mass, 1 = use original mass, 2 = body has half the mass). For the same contact pair, you should strive to keep the value the same over time.
+- 	float					mInvInertiaScale2 = 1.0f;			///< Scale factor for the inverse inertia of body 2 (usually same as mInvMassScale2)
+- 	bool					mIsSensor;							///< If the contact should be treated as a sensor vs body contact (no collision response)
+-+	float					mFrictionCoupling = 0.0f;			///< Couples torsional friction to tangential friction (0 = uncoupled, the default and historical behavior; 1 = fully coupled). Tangential and torsional friction physically draw on the same Coulomb budget: a body that is already sliding has spent its traction and should offer little resistance to spinning. Solved independently the two budgets are additive, so a sliding body resists yaw as strongly as a stationary one - which prevents e.g. conveyed cargo from pivoting off an obstruction it catches on. Set to 1 to shrink the torsional limit by the fraction of the tangential limit that was consumed.
+- 	Vec3					mRelativeLinearSurfaceVelocity = Vec3::sZero(); ///< Relative linear surface velocity between the bodies (world space surface velocity of body 2 - world space surface velocity of body 1), can be used to create a conveyor belt effect
+- 	Vec3					mRelativeAngularSurfaceVelocity = Vec3::sZero(); ///< Relative angular surface velocity between the bodies (world space angular surface velocity of body 2 - world space angular surface velocity of body 1). Note that this angular velocity is relative to the center of mass of body 1, so if you want it relative to body 2's center of mass you need to add body 2 angular velocity x (body 1 world space center of mass - body 2 world space center of mass) to mRelativeLinearSurfaceVelocity.
+- };
+-diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
+-index 7bc0140..711baf6 100644
+---- a/Jolt/Physics/Constraints/ContactConstraintManager.cpp
+-+++ b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
+-@@ -822,6 +822,7 @@ JPH_INLINE ContactConstraintManager::ContactConstraint<Type1, Type2> *ContactCon
+- 	tangent1.StoreFloat3(&constraint->mWorldSpaceTangent1);
+- 	inWorldSpaceNormal.Cross(tangent1).StoreFloat3(&constraint->mWorldSpaceTangent2);
+- 	constraint->mCombinedFriction = inSettings.mCombinedFriction;
+-+	constraint->mFrictionCoupling = inSettings.mFrictionCoupling;
+- 	constraint->mInvInertiaScale1 = inSettings.mInvInertiaScale1;
+- 	constraint->mInvInertiaScale2 = inSettings.mInvInertiaScale2;
+- 	constraint->mCachedManifoldHandle = inCachedManifoldHandle;
+-@@ -1727,6 +1728,9 @@ bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &i
+- 		max_angular_lambda *= constraint.mCombinedFriction;
+- 	}
+- 
+-+	// Squared tangential impulse actually applied, used to shrink the torsional friction budget (see mFrictionCoupling)
+-+	float linear_lambda_sq = 0.0f;
+-+
+- 	// First apply friction constraint (non-penetration is more important than friction)
+- 	if (linear_friction_active)
+- 	{
+-@@ -1741,7 +1745,9 @@ bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &i
+- 			float scale = MulRSqrtApproximate(max_linear_lambda, total_lambda_sq);
+- 			lambda1 *= scale;
+- 			lambda2 *= scale;
+-+			total_lambda_sq = Square(max_linear_lambda);
+- 		}
+-+		linear_lambda_sq = total_lambda_sq;
+- 
+- 		// Apply the friction impulse
+- 		if (constraint.mFrictionConstraint1.SolveVelocityConstraintApplyLambda(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, t1, lambda1))
+-@@ -1752,8 +1758,23 @@ bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &i
+- 
+- 	// Apply angular friction
+- 	Vec3 ws_normal = constraint.GetWorldSpaceNormal();
+--	if (angular_friction_active && constraint.mAngularFrictionConstraint.SolveVelocityConstraint(angular_velocity1, angular_velocity2, ws_normal, -max_angular_lambda, max_angular_lambda))
+--		any_impulse_applied = true;
+-+	if (angular_friction_active)
+-+	{
+-+		// Tangential and torsional friction draw on the same Coulomb budget. Solved with independent
+-+		// limits they are additive, so a body that is already sliding (tangential budget spent) still
+-+		// resists spinning at full strength. When mFrictionCoupling > 0 the torsional limit is reduced
+-+		// by the fraction of the tangential limit that was consumed, which is the projection onto an
+-+		// ellipsoidal limit surface. mFrictionCoupling == 0 leaves the historical behavior untouched.
+-+		float angular_limit = max_angular_lambda;
+-+		if (constraint.mFrictionCoupling > 0.0f && max_linear_lambda > 0.0f)
+-+		{
+-+			float consumed = min(linear_lambda_sq / Square(max_linear_lambda), 1.0f);
+-+			angular_limit *= Sqrt(max(1.0f - constraint.mFrictionCoupling * consumed, 0.0f));
+-+		}
+-+
+-+		if (constraint.mAngularFrictionConstraint.SolveVelocityConstraint(angular_velocity1, angular_velocity2, ws_normal, -angular_limit, angular_limit))
+-+			any_impulse_applied = true;
+-+	}
+- 
+- 	// Then apply all non-penetration constraints
+- 	for (uint32 i = 0; i < constraint.mNumContactPoints; ++i)
+-diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/Constraints/ContactConstraintManager.h
+-index ed6f06d..5904f4d 100644
+---- a/Jolt/Physics/Constraints/ContactConstraintManager.h
+-+++ b/Jolt/Physics/Constraints/ContactConstraintManager.h
+-@@ -470,6 +470,7 @@ private:
+- 		Float3					mWorldSpaceTangent1;
+- 		Float3					mWorldSpaceTangent2;
+- 		float					mCombinedFriction;
+-+		float					mFrictionCoupling;
+- 		float					mInvMass1;
+- 		float					mInvInertiaScale1;
+- 		float					mInvMass2;
+diff --git a/patches/0002-friction-at-pressure-center.patch b/patches/0001-friction-at-pressure-center.patch
+similarity index 94%
+rename from patches/0002-friction-at-pressure-center.patch
+rename to patches/0001-friction-at-pressure-center.patch
+index b709c5b..f133f12 100644
+--- a/patches/0002-friction-at-pressure-center.patch
++++ b/patches/0001-friction-at-pressure-center.patch
+@@ -1,17 +1,17 @@
+ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/ContactListener.h
+-index f64fa5e5..110b74e4 100644
++index ea9fb56..a50bb75 100644
+ --- a/Jolt/Physics/Collision/ContactListener.h
+ +++ b/Jolt/Physics/Collision/ContactListener.h
+-@@ -48,6 +48,7 @@ public:
++@@ -47,6 +47,7 @@ public:
++ 	float					mInvMassScale2 = 1.0f;				///< Scale factor for the inverse mass of body 2 (0 = infinite mass, 1 = use original mass, 2 = body has half the mass). For the same contact pair, you should strive to keep the value the same over time.
+  	float					mInvInertiaScale2 = 1.0f;			///< Scale factor for the inverse inertia of body 2 (usually same as mInvMassScale2)
+  	bool					mIsSensor;							///< If the contact should be treated as a sensor vs body contact (no collision response)
+- 	float					mFrictionCoupling = 0.0f;			///< Couples torsional friction to tangential friction (0 = uncoupled, the default and historical behavior; 1 = fully coupled). Tangential and torsional friction physically draw on the same Coulomb budget: a body that is already sliding has spent its traction and should offer little resistance to spinning. Solved independently the two budgets are additive, so a sliding body resists yaw as strongly as a stationary one - which prevents e.g. conveyed cargo from pivoting off an obstruction it catches on. Set to 1 to shrink the torsional limit by the fraction of the tangential limit that was consumed.
+ +	bool					mFrictionAtPressureCenter = false;	///< Where the manifold's friction acts. False (the default and historical behavior): at the plain average of the contact points. True: at their center of pressure, each point weighted by the normal impulse it carried in the previous step. The two differ whenever the load is not spread evenly over the points, e.g. a box resting on two bodies at once or overhanging an edge: the average then lies beside the line the normal force acts on, and a sliding body is turned by a couple that no real surface applies.
+  	Vec3					mRelativeLinearSurfaceVelocity = Vec3::sZero(); ///< Relative linear surface velocity between the bodies (world space surface velocity of body 2 - world space surface velocity of body 1), can be used to create a conveyor belt effect
+  	Vec3					mRelativeAngularSurfaceVelocity = Vec3::sZero(); ///< Relative angular surface velocity between the bodies (world space angular surface velocity of body 2 - world space angular surface velocity of body 1). Note that this angular velocity is relative to the center of mass of body 1, so if you want it relative to body 2's center of mass you need to add body 2 angular velocity x (body 1 world space center of mass - body 2 world space center of mass) to mRelativeLinearSurfaceVelocity.
+  };
+ diff --git a/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h b/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h
+-index 39b5eaad..d2f935fd 100644
++index 39b5eaa..d2f935f 100644
+ --- a/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h
+ +++ b/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h
+ @@ -99,6 +99,37 @@ public:
+@@ -53,7 +53,7 @@ index 39b5eaad..d2f935fd 100644
+  	inline bool					SolveVelocityConstraint(Vec3 &ioAngularVelocity1, Vec3 &ioAngularVelocity2, Vec3Arg inWorldSpaceAxis, float inMinLambda, float inMaxLambda)
+  	{
+ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
+-index 711baf61..c7a5d59c 100644
++index 7bc0140..d4708d5 100644
+ --- a/Jolt/Physics/Constraints/ContactConstraintManager.cpp
+ +++ b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
+ @@ -148,6 +148,112 @@ void ContactConstraintManager::ContactConstraint<Type1, Type2>::CalculateFrictio
+@@ -169,7 +169,7 @@ index 711baf61..c7a5d59c 100644
+  		JPH_DET_LOG("CalculateFrictionConstraintProperties: point1: " << friction_point1 << " point2: " << friction_point2
+  			<< " friction: " << inSettings.mCombinedFriction
+  			<< " surface_vel: " << inSettings.mRelativeLinearSurfaceVelocity << " surface_ang: " << inSettings.mRelativeAngularSurfaceVelocity);
+-@@ -970,6 +1076,7 @@ void ContactConstraintManager::TemplatedGetContactsFromCache(ContactAllocator &i
++@@ -969,6 +1075,7 @@ void ContactConstraintManager::TemplatedGetContactsFromCache(ContactAllocator &i
+  
+  				// Calculate penetration
+  				float penetration = (p1 - p2 + delta_com).Dot(world_space_normal);
+@@ -177,7 +177,7 @@ index 711baf61..c7a5d59c 100644
+  
+  				wcp.mNonPenetrationConstraint.SetTotalLambda(ccp.mNonPenetrationLambda);
+  				wcp.CalculateNonPenetrationConstraintProperties(delta_time, gravity, inBody1, inBody2, constraint->mInvMass1, constraint->mInvMass2, inv_i1, inv_i2, p1, p2, penetration, world_space_normal, settings, mPhysicsSettings.mMinVelocityForRestitution);
+-@@ -1266,16 +1373,25 @@ void ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
++@@ -1265,16 +1372,25 @@ void ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
+  			WorldContactPoint<Type1, Type2> &wcp = constraint->mContactPoints[i];
+  			wcp.mNonPenetrationConstraint.SetTotalLambda(0.0f);
+  			for (const CachedContactPoint *ccp = ccp_start; ccp < ccp_end; ccp++)
+@@ -205,7 +205,7 @@ index 711baf61..c7a5d59c 100644
+  
+  			// Make relative to body center of mass in world space
+  			p1 -= body1_com_minus_base;
+-@@ -1634,6 +1750,202 @@ void ContactConstraintManager::sWarmStartConstraint(ContactConstraintBase &ioCon
++@@ -1633,6 +1749,202 @@ void ContactConstraintManager::sWarmStartConstraint(ContactConstraintBase &ioCon
+  		sSetVelocities<Type1, Type2>(ioMotionProperties1, ioMotionProperties2, linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2);
+  }
+  
+@@ -408,7 +408,7 @@ index 711baf61..c7a5d59c 100644
+  template <class MotionPropertiesCallback>
+  void ContactConstraintManager::WarmStartVelocityConstraints(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback)
+  {
+-@@ -1726,13 +2038,60 @@ bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &i
++@@ -1725,10 +2037,57 @@ bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &i
+  		}
+  		max_linear_lambda *= constraint.mCombinedFriction;
+  		max_angular_lambda *= constraint.mCombinedFriction;
+@@ -420,11 +420,8 @@ index 711baf61..c7a5d59c 100644
+ +			max_linear_lambda = constraint.mCombinedFriction * constraint.mPressure.mShare * max(constraint.mPressure.mGroup->mGroupLoad, 0.0f);
+ +			max_angular_lambda = max_linear_lambda * constraint.mPressure.mLever;
+ +		}
+- 	}
+- 
+- 	// Squared tangential impulse actually applied, used to shrink the torsional friction budget (see mFrictionCoupling)
+- 	float linear_lambda_sq = 0.0f;
+- 
+++	}
+++
+ +	// A manifold in the pressure model limits sliding and spinning friction together: (linear / its budget)^2 +
+ +	// (torsional / its budget)^2 <= 1, the limit surface of a pressure patch. Clamped one after the other, a contact
+ +	// that slides at its limit resists no spin at all, and a body sliding over a seam turns far too freely.
+@@ -462,25 +459,25 @@ index 711baf61..c7a5d59c 100644
+ +			any_impulse_applied = true;
+ +		if (constraint.mAngularFrictionConstraint.SolveVelocityConstraintApplyLambda(angular_velocity1, angular_velocity2, lambda_angular))
+ +			any_impulse_applied = true;
+-+	}
+-+
++ 	}
++ 
+  	// First apply friction constraint (non-penetration is more important than friction)
+ -	if (linear_friction_active)
+ +	if (linear_friction_active && !joint_friction)
+  	{
+  		// Calculate impulse to stop motion in tangential direction
+  		float lambda1 = constraint.mFrictionConstraint1.SolveVelocityConstraintGetTotalLambda(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t1);
+-@@ -1757,8 +2116,7 @@ bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &i
++@@ -1751,8 +2110,7 @@ bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &i
+  	}
+  
+  	// Apply angular friction
+ -	Vec3 ws_normal = constraint.GetWorldSpaceNormal();
+--	if (angular_friction_active)
+-+	if (angular_friction_active && !joint_friction)
+- 	{
+- 		// Tangential and torsional friction draw on the same Coulomb budget. Solved with independent
+- 		// limits they are additive, so a body that is already sliding (tangential budget spent) still
+-@@ -1792,6 +2150,16 @@ bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &i
++-	if (angular_friction_active && constraint.mAngularFrictionConstraint.SolveVelocityConstraint(angular_velocity1, angular_velocity2, ws_normal, -max_angular_lambda, max_angular_lambda))
+++	if (angular_friction_active && !joint_friction && constraint.mAngularFrictionConstraint.SolveVelocityConstraint(angular_velocity1, angular_velocity2, ws_normal, -max_angular_lambda, max_angular_lambda))
++ 		any_impulse_applied = true;
++ 
++ 	// Then apply all non-penetration constraints
++@@ -1771,6 +2129,16 @@ bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &i
+  			any_impulse_applied = true;
+  	}
+  
+@@ -498,7 +495,7 @@ index 711baf61..c7a5d59c 100644
+  		return false;
+  
+ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/Constraints/ContactConstraintManager.h
+-index 5904f4d1..c46b5631 100644
++index ed6f06d..2cb491c 100644
+ --- a/Jolt/Physics/Constraints/ContactConstraintManager.h
+ +++ b/Jolt/Physics/Constraints/ContactConstraintManager.h
+ @@ -175,6 +175,11 @@ public:
+@@ -543,7 +540,7 @@ index 5904f4d1..c46b5631 100644
+  	class ContactConstraintBase
+  	{
+  	public:
+-@@ -477,6 +505,7 @@ private:
++@@ -476,6 +504,7 @@ private:
+  		float					mInvInertiaScale2;
+  		uint32					mCachedManifoldHandle;
+  		uint32					mNumContactPoints;
+@@ -551,7 +548,7 @@ index 5904f4d1..c46b5631 100644
+  	};
+  
+  	/// Contact constraint class, used for solving penetrations
+-@@ -534,6 +563,10 @@ private:
++@@ -533,6 +562,10 @@ private:
+  	template <EMotionType Type1, EMotionType Type2>
+  	static void					sWarmStartConstraint(ContactConstraintBase &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2, float inWarmStartImpulseRatio);
+  
+@@ -563,7 +560,7 @@ index 5904f4d1..c46b5631 100644
+  	template <EMotionType Type1, EMotionType Type2>
+  	static bool					sSolveVelocityConstraint(ContactConstraintBase &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2);
+ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
+-index 6cf2b077..634e6c48 100644
++index 6cf2b07..634e6c4 100644
+ --- a/Jolt/Physics/PhysicsSystem.cpp
+ +++ b/Jolt/Physics/PhysicsSystem.cpp
+ @@ -1519,6 +1519,9 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
+diff --git a/patches/0003-contact-along-parallel-edges.patch b/patches/0002-contact-along-parallel-edges.patch
+similarity index 100%
+rename from patches/0003-contact-along-parallel-edges.patch
+rename to patches/0002-contact-along-parallel-edges.patch
+diff --git a/patches/README.md b/patches/README.md
+index b153bc6..574d8db 100644
+--- a/patches/README.md
++++ b/patches/README.md
+@@ -10,77 +10,27 @@ These are patches to **Jolt itself**, distinct from the fork's additions in `Jol
+ Read this before bumping `GIT_TAG` — each patch is a semantic change to upstream code, so a
+ version bump needs the patch re-checked against the new source, not just re-applied.
+ 
+-## 0001-coupled-planar-friction.patch
++## 0001-friction-at-pressure-center.patch
+ 
+ Pinned against Jolt `v5.7.0` (cf16769b).
+ 
+-**What upstream does.** Jolt solves contact friction at the manifold level with three planar
+-DOFs: two linear tangents (`mFrictionConstraint1/2`) plus a torsional constraint about the
+-normal (`mAngularFrictionConstraint`), all applied at the averaged contact point. Both budgets
+-derive from the same normal impulse and combined friction:
+-
+-```
+-max_linear_lambda  = friction * Sum(lambda_n)
+-max_angular_lambda = friction * Sum(|r| * lambda_n)
+-```
+-
+-The linear pair is clamped **jointly** (a proper friction cone). The torsional constraint is
+-clamped **independently**, with no reference to how much of the linear budget was consumed.
+-
+-**Why that's wrong.** Tangential and torsional friction physically draw on the same Coulomb
+-budget. A body already sliding has spent its traction dragging forward and should offer almost
+-no resistance to spinning. Solved with independent limits the two are additive, so a sliding
+-body resists yaw exactly as hard as a stationary one.
+-
+-Measured on stock v5.6.0, a 10 kg box on a belt: yaw resistance breaks at the same torque
+-(~21 N.m = mu*N*r) whether the belt is slipping under a stalled box or stopped. Lateral
+-translation, by contrast, correctly loses its budget when the drive saturates. The consequence
+-in an industrial sim: conveyed cargo that catches a corner on an obstruction **dead-stops
+-instead of pivoting off it**, and it can never pivot, for any box geometry - the catch's couple
+-is bounded by the drive force times half the box width, always less than the torsional limit's
+-lever arm of the footprint's corner radius.
+-
+-**What the patch does.** Adds `ContactSettings::mFrictionCoupling` (default `0.0f`) and, when
+-it is > 0, shrinks the torsional limit by the fraction of the tangential limit consumed:
+-
+-```
+-angular_limit *= Sqrt(max(1 - mFrictionCoupling * consumed, 0))
+-```
+-
+-which is the projection onto an ellipsoidal limit surface. At `0.0` the arithmetic is
+-bit-identical to upstream, so every contact that does not opt in is unaffected.
+-
+-**Known limitation.** The coupling is one-directional: linear saturation reduces torsional
+-capacity, but not the reverse (a spinning body keeps full linear grip). That covers the
+-conveyor case and keeps the default path exact. A symmetric version would solve all three
+-lambdas and project them together, which needs a get/apply split on
+-`AngularFrictionConstraintPart` mirroring the one `ContactConstraintPart` already has.
+-
+-**Second-order effect, not addressed here.** `Sum(|r| * lambda_n)` puts every contact point at
+-the footprint's corner radius (0.361 m for a 0.6 x 0.4 m box) where a real distributed pressure
+-patch integrates to the area-mean (~0.19 m), so torsional friction runs ~1.9x high regardless of
+-coupling. If pivots still feel sticky with coupling at 1.0, that weighting is the next knob.
+-
+-**Consumers.** `ConveyorContactListener::SetFrictionCoupling()` (JoltJS.h) sets it on driven
+-deck contacts only - the ghost gates and undriven registered bodies return before that point.
+-`ContactSettings.mFrictionCoupling` is also exposed to `ContactListenerJS` via JoltJS.idl.
+-
+-## 0002-friction-at-pressure-center.patch
+-
+-Pinned against Jolt `v5.7.0` (cf16769b), applied after 0001. `apply.cmake` puts the fetched tree back as fetched and
+-applies every patch in order, because this one touches lines 0001 also touches.
+-
+ **What upstream does.** A manifold's friction acts at the plain average of its contact points, and is limited by the
+ normal impulses of that manifold's own points. A body resting on several bodies at once has a manifold per body, and
+ how its weight is split between them is whatever the solver arrives at: the split is not unique, and in practice it
+ comes out near even whatever the overlaps are. A contact point also keeps its normal impulse for the next step only
+-if it stayed within 1 cm on both bodies, which a body sliding at conveying speed never does.
++if it stayed within 1 cm on both bodies, which a body sliding at conveying speed never does. The two linear friction
++directions are clamped together, but the torsional friction about the normal is clamped on its own, with its budget
++taken at the distance of each contact point from the friction point: for a box, the corner radius.
+ 
+ **Why that's wrong here.** A carton crossing from one conveying surface to another, or riding a bed made of several,
+-is carried by friction on each surface in proportion to the weight that surface bears. With an arbitrary split:
+-
+-- on surfaces that all run alike, the friction acts beside the line the weight acts on, and a carton speeding up is
+-  turned (measured 12 to 28 degrees on a bed of separate belts, 0 on one body);
++is carried by friction on each surface in proportion to the weight that surface bears, and a carton that slides has
++spent the friction that would also keep it from spinning. Upstream gets both wrong:
++
++- a carton the belt slides under resists spinning as hard as one at rest, so one whose corner catches an edge
++  dead-stops instead of pivoting off it (measured: stopped against the edge at 0.5, 1 and 2 m/s for every catch depth);
++- the friction acts beside the line the weight acts on. Upstream's separate torsional clamp holds the carton against
++  that couple. A torsional limit that gives way while the carton slides, which the pivot needs, lets the couple turn
++  it (measured up to 28 degrees on a bed of separate belts running alike, 0 on one body);
+ - at a speed step, the carton keeps to the slow surface until 86% of it is on the fast one (the reference: 50%, a
+   little later for the weight shifting back under the pull);
+ - across a moving surface and a stopped one, it stays or goes by the solver's split, not by its overlap.
+@@ -103,14 +53,16 @@ bit for bit). For a contact that sets it, between one dynamic body (the rider) a
+   manifold's normal impulses are solved). For a rider on one manifold that is exactly upstream's limit.
+ - *Sliding and spinning share one limit.* For these manifolds the linear and torsional friction are clamped
+   together, `(linear / budget)^2 + (torsional / (budget c))^2 <= 1` with `c` 0.92 of the manifold's radius of
+-  gyration. Past the limit the impulse is the one on that surface that opposes the slip and the spin most. It
+-  replaces 0001's one-way coupling for these manifolds: a contact sliding at its limit resisted no spin at all, and
+-  a carton sliding over a seam between two bodies turned far too freely.
++  gyration. Past the limit the impulse is the one on that surface that opposes the slip and the spin most, so a
++  carton stalled on a running belt pivots off a corner catch.
+ 
+ **Known limitations.**
+ 
+ - A manifold keeps at most four points, so a clipped overlap with more corners is measured small.
+-- The center of pressure is last step's. A rider that carried no load last step keeps upstream's friction for a step.
++- The center of pressure is last step's. A rider that carried no load last step keeps upstream's friction for a step,
++  and so does a manifold facing more than about 11 degrees away from the rider's largest one (a steep grade change).
++  Measured: a 0.6 m carton entering a 10 degree climb at 1 m/s slows to 0.89 of belt speed for a step, against 0.90
++  when that step's torsional limit also gave way under sliding.
+ - Spin while sliding across surfaces at different speeds comes out about a quarter under a uniform-pressure reference.
+ - Riders are bodies resting on static or kinematic surfaces. Dynamic on dynamic (a stack) is left as upstream has it.
+ 
+@@ -118,9 +70,9 @@ bit for bit). For a contact that sets it, between one dynamic body (the rider) a
+ rider per step, and the joint clamp).
+ 
+ **Consumers.** `ConveyorContactListener::SetFrictionAtPressureCenter()` (JoltJS.h) sets it on driven deck contacts
+-only, beside the friction coupling. `ContactSettings.mFrictionAtPressureCenter` is also exposed to `ContactListenerJS`.
++only. `ContactSettings.mFrictionAtPressureCenter` is also exposed to `ContactListenerJS`.
+ 
+-## 0003-contact-along-parallel-edges.patch
++## 0002-contact-along-parallel-edges.patch
+ 
+ Pinned against Jolt `v5.7.0` (cf16769b).
+ 
+-- 
+2.53.0.windows.2
+

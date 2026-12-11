@@ -211,16 +211,16 @@ by messages and is fetched only when someone imports a STEP file.
 ### jolt-physics is a local fork, not the upstream package
 
 `jolt-physics` does not come from npm here. It is a local build, version
-**`1.1.1-oip.16`**, installed from `vendor/jolt-physics-1.1.1-oip.16.tgz` through a
+**`1.1.1-oip.18`**, installed from `vendor/jolt-physics-1.1.1-oip.18.tgz` through a
 `file:` dependency in `package.json`. No such version is published on npm.
 
 The vendored `package.json` names the version and the fork in its `description`, but
 keeps upstream's `repository` and `homepage` fields. Those point at
-<https://github.com/jrouwe/JoltPhysics.js>, which has no `1.1.1-oip.16` and none of the
+<https://github.com/jrouwe/JoltPhysics.js>, which has no `1.1.1-oip.18` and none of the
 changes listed here.
 
 **The fork's source is in this repository:** upstream commit `c43eabb` (Jolt 5.7.0, three
-commits after the `1.1.1` tag) plus the ten patches
+commits after the `1.1.1` tag) plus the thirteen patches
 in `vendor/jolt-physics-src/`, which `node scripts/jolt-src.mjs <dir>` applies to a fresh
 upstream clone.
 
@@ -233,21 +233,23 @@ upstream clone.
   seams (`src/sim/conveyorFacets.ts`, `src/sim/cargoRegistry.ts`,
   `src/sim/conveyorSeams.ts`), so the app needs this build and does not run on the
   upstream one.
-- **What the ten commits touch**, against that upstream commit (1579 insertions in
+- **What the thirteen commits touch**, against that upstream commit (1519 insertions in
   8 files):
-  `JoltJS.h` (+660, the listener, `ConveyorSeams`, which removes the edge between two conveyor bodies as Jolt does
+  `JoltJS.h` (+664, the listener, `ConveyorSeams`, which removes the edge between two conveyor bodies as Jolt does
   inside one, and `BodySnapshot`, a batched reader for body positions
-  and rotations), `JoltJS.idl` (+32, the bindings that expose them to JavaScript),
-  `CMakeLists.txt` (+11/-1: sizes the thread pool to the machine, applies the patches), and a `patches/` directory that applies
-  three patches to the Jolt C++ source the build pulls in: coupled planar friction, friction at the center of
+  and rotations, and a step that returns its error flags and a temp allocator that falls back to malloc),
+  `JoltJS.idl` (+33, the bindings that expose them to JavaScript),
+  `CMakeLists.txt` (+10/-1: sizes the thread pool to the machine, applies the patches), and a `patches/` directory that applies
+  three patches to the Jolt C++ source the build pulls in: friction at the center of
   pressure (a body resting on several conveying surfaces is gripped by each in proportion to the weight it bears there),
-  and contact along parallel edges (two cylinders side by side touch along a line, not at one point of it). The shipped
+  contact along parallel edges (two cylinders side by side touch along a line, not at one point of it), and a linear
+  cast on a fall (a body falling faster than speculative contacts reach is cast along its path). The shipped
   single-threaded builds are also compiled with SIMD, a build option rather than a source
   change (`vendor/README.md`).
 - **Rebuilding:** see [vendor/README.md](vendor/README.md). The `patches/README.md` that
   the first patch adds explains the three Jolt patches.
 - **Traceability:** the `-oip.N` suffix is applied when the tarball is packaged, and
-  the fork's own `package.json` reads `1.1.1`. So `-oip.16` does not name a commit of
+  the fork's own `package.json` reads `1.1.1`. So `-oip.18` does not name a commit of
   the fork.
 
 Only the built tarball lives here. MIT requires the copyright notice to travel with it,

@@ -117,9 +117,9 @@ describe('a loaded pallet on a running roller deck', () => {
     }
   })
 
-  it('goes through the deck with the true masses, so the tests above are watching the real failure', SLOW, () => {
-    // measured: 100 cm for both, the pallet on the floor under the deck
-    expect(loadedPallet(MIN_SIM_HZ, 1500, { trueMasses: true })).toBeGreaterThan(10)
-    expect(loadedPallet(MIN_SIM_HZ, 2000, { trueMasses: true, oneCase: true })).toBeGreaterThan(10)
+  it('sinks into the deck with the true masses, so the tests above are watching the real failure', SLOW, () => {
+    // measured: 10.0 cm and 7.1 cm, the pallet's blocks down between the rollers
+    expect(loadedPallet(MIN_SIM_HZ, 1500, { trueMasses: true })).toBeGreaterThan(3)
+    expect(loadedPallet(MIN_SIM_HZ, 2000, { trueMasses: true, oneCase: true })).toBeGreaterThan(3)
   })
 })

@@ -1,0 +1,46 @@
+From 71644748c38e8f36f683dbcfb02a0a732a09bf1c Mon Sep 17 00:00:00 2001
+From: ryevdokimov <105675984+ryevdokimov@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 10:55:15 -0500
+Subject: [PATCH] ConveyorContactListener: measure the ghost gates' lift from
+ the facet's running surface
+
+On a deck tilted more than about 11.5 degrees a box landing square on the surface has a normal that far off vertical, so measured against world +Y the speculative gate dropped the contacts that would catch it and the box landed a few centimetres into the deck. A facet that declares its running surface now has the lift measured from that surface; one that declares none, and a body with no facet, keep world +Y.
+---
+ JoltJS.h | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/JoltJS.h b/JoltJS.h
+index 2f7c79f..3d7f207 100644
+--- a/JoltJS.h
++++ b/JoltJS.h
+@@ -932,7 +932,8 @@ public:
+ ///   leaf shape's 1-based user data (Shape::GetSubShapeUserData), mirroring the JS layout.
+ /// - Ghost gates: a contact that is a speculative ghost (separation beyond inGhostMinSeparation
+ ///   with normal lift below inGhostSpecUpDot) or a shallow sideways ram (depth <= inGhostRamDepth
+-///   with lift <= inGhostRamUpDot) has its mass/inertia zeroed instead of resolving.
++///   with lift <= inGhostRamUpDot) has its mass/inertia zeroed instead of resolving. Lift is measured from the
++///   running surface the facet declares, or from world +Y where it declares none.
+ /// - Otherwise the facet surface velocities are summed (body1 negative, body2 positive; arc
+ ///   entries re-based about body 1's COM) into the contact's relative surface velocities.
+ class ConveyorContactListener : public ContactListener
+@@ -1197,9 +1198,15 @@ private:
+ 		const double *e2 = conveyor2 ? ResolveFacet(inBody2, u2, inManifold.mSubShapeID2) : nullptr;
+ 
+ 		// mWorldSpaceNormal points from body 1 to body 2; flip it when the dynamic cargo is
+-		// body 1 (i.e. the conveyor is body 2) so upDot measures the normal's lift on the box
++		// body 1 (i.e. the conveyor is body 2) so upDot measures the normal's lift on the box.
++		// The lift is taken from the running surface the facet declares, and from world +Y where it declares none: on a
++		// tilted deck a box landing square on the surface has a normal well off vertical, and measured against +Y the
++		// speculative gate dropped the contacts that would catch it, so it landed a few centimetres into the deck.
+ 		Vec3 normal = inManifold.mWorldSpaceNormal;
+-		float up_dot = conveyor1 ? normal.GetY() : -normal.GetY();
++		const double *lift_facet = conveyor1 ? e1 : e2;
++		Vec3 up = lift_facet != nullptr ? FacetAxis(conveyor1 ? inBody1 : inBody2, lift_facet, 7) : Vec3::sZero();
++		up = up.NormalizedOr(Vec3::sAxisY());
++		float up_dot = conveyor1 ? normal.Dot(up) : -normal.Dot(up);
+ 		float depth = inManifold.mPenetrationDepth;
+ 		bool speculative_ghost = depth < -mGhostMinSeparation && up_dot < mGhostSpecUpDot;
+ 		bool shallow_ram_ghost = depth <= mGhostRamDepth && up_dot <= mGhostRamUpDot;
+-- 
+2.53.0.windows.2
+

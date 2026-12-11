@@ -103,6 +103,13 @@ const STEP_BUDGET_MS = 1000 / 60
 // rests ~flush on the deck instead of sunk ~2 cm; kept >> contact scale so stacks
 // don't jitter. See the 'rests flush and stacks stably' test.
 const PENETRATION_SLOP = 0.005
+// Cast a cargo body along its path when it falls further in a step than speculative contacts reach (2 cm), as well as
+// when it moves 0.75 of its inner radius (forked Jolt, PhysicsSettings::mLinearCastOnFall). Without it a 0.3 m box
+// landing at 1.2 m/s or faster sank into the deck for a step: 13 mm from a 0.5 m drop, 25 mm from 1 m
+// (cargoLanding.test.ts). A lower threshold for every motion did the same for a fall, but also cast cargo riding over a
+// seam or a bend, which then caught on the next section's edge (seamRide.test.ts). Only cargo is cast
+// (EMotionQuality_LinearCast, bodyFactory.ts).
+const CARGO_CAST_ON_FALL = true
 /** Coerce a `function`-belt's `segments` param (a numberList → number[][] of [length, tiltDeg] rows) to
  *  BeltSegmentSpec[], or null when it's absent/empty/malformed (the part is then treated as a flat deck). */
 function parseBeltSegments(v: unknown): BeltSegmentSpec[] | null {
@@ -209,6 +216,10 @@ export class SimWorld implements SimCore<BoxFrame> {
   readonly worstStep = { ms: 0, step: -1, boxes: 0, cull: 0, behaviors: 0, drives: 0, facets: 0, solver: 0 }
   /** steps whose step() alone overran one 60 Hz frame (STEP_BUDGET_MS) */
   overBudgetSteps = 0
+  /** Steps on which the engine ran out of room in a contact table and dropped contacts for that step, and every
+   *  EPhysicsUpdateError flag seen (physicsErrorNames). Cargo can fall through a deck on such a step, so a run that
+   *  has any says so (StatsOverlay, bench-sim). A build without the flags (stock jolt-physics) counts none. */
+  readonly physicsErrors = { steps: 0, flags: 0 }
   /** per-part cumulative cost (ms since world build), keyed by part id ('#anon' for keyless attaches):
    *  script = this part's behavior.stepDirect body, rig = its RigDriver.drive iteration (FK + kinematic
    *  moves + grips). Lets probes rank which parts the phase totals go to - see e2e/probes/phys-breakdown.mjs. */
@@ -292,6 +303,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     // resting/stacked contacts (validated by the 'rests flush and stacks stably' test).
     const physicsSettings = this.system.GetPhysicsSettings()
     physicsSettings.mPenetrationSlop = PENETRATION_SLOP
+    physicsSettings.mLinearCastOnFall = CARGO_CAST_ON_FALL
     if (benchRaw) physicsSettings.mAllowSleeping = false
     this.system.SetPhysicsSettings(physicsSettings)
 
@@ -467,7 +479,11 @@ export class SimWorld implements SimCore<BoxFrame> {
     const t3 = performance.now()
     for (const b of this.called) this.facets.syncPart(b) // only a called part drove an entry; the solver reads the table next
     const t4 = performance.now()
-    this.joltInterface.Step(this.dt, 1)
+    const errors = this.joltInterface.Step(this.dt, 1) as number | undefined
+    if (errors) {
+      this.physicsErrors.steps++
+      this.physicsErrors.flags |= errors
+    }
     this.facets.keepConveyedAwake()
     const p = this.phaseMs
     p.cull += t1 - t0

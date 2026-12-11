@@ -2,14 +2,14 @@
 
 ## jolt-physics (a fork of JoltPhysics.js)
 
-`vendor/jolt-physics-1.1.1-oip.16.tgz` is the physics engine the app runs: a build of
+`vendor/jolt-physics-1.1.1-oip.18.tgz` is the physics engine the app runs: a build of
 [JoltPhysics.js](https://github.com/jrouwe/JoltPhysics.js) (MIT) with additions this project needs, installed through a
 `file:` dependency in the root `package.json`. `npm install jolt-physics` from the registry gives upstream's build,
 which the app can run but only on its slower JavaScript fallbacks. `vendor/jolt-physics/` holds the unpacked package
 files the tarball is made from.
 
 **Source:** upstream commit `c43eabb4c90f4db4cb292f88a0d768efe896c3ca` ("Update to Jolt v5.7.0", three commits after
-the `1.1.1` tag; upstream has not tagged a release with Jolt 5.7.0) plus the ten patches in
+the `1.1.1` tag; upstream has not tagged a release with Jolt 5.7.0) plus the thirteen patches in
 `vendor/jolt-physics-src/`. `node scripts/jolt-src.mjs <dir>` fetches upstream at that commit and applies them as
 commits on a branch `oip/1.1.1-jolt-5.7.0`. What the build adds:
 
@@ -20,31 +20,40 @@ commits on a branch `oip/1.1.1-jolt-5.7.0`. What the build adds:
 - `ConveyorSeams`, which has the engine remove the edge between two conveyor bodies that meet at a seam, as it does
   between two faces of one body (the app feature-detects it, and leaves every seam to the listener's gate without it);
 - `BodySnapshot`, a batched reader for body positions and rotations;
+- a `JoltInterface.Step` that returns the step's `EPhysicsUpdateError` flags, the only sign that a full contact table
+  dropped contacts (`src/sim/physicsErrors.ts`), and a temp allocator that takes from malloc what a step needs beyond
+  its buffer, where upstream's aborts the process;
 - SIMD in the single-threaded builds (upstream enables it only in the multithreaded ones), a build option set in step
   2 below rather than a source change;
 - three patches to Jolt itself, kept in the JoltPhysics.js tree under `patches/` with a `patches/README.md` that
   explains them. The CMake build applies them, in order, to the Jolt C++ source it fetches.
-  `0001-coupled-planar-friction.patch`: a contact that is sliding resists spin less. `0002-friction-at-pressure-center.patch`:
-  a body resting on several conveying surfaces is gripped by each in proportion to the weight it bears there, taken
-  from a planar pressure field over the overlaps and not from the solver's own split of the load.
-  `0003-contact-along-parallel-edges.patch`: two cylinders side by side touch along a line, so queued bottles and piled
-  drums do not sink into each other (`src/sim/roundCargo.test.ts`). Bumping the upstream Jolt version means re-checking
-  each against the new solver, not just re-applying it.
+  `0001-friction-at-pressure-center.patch`: a body resting on several conveying surfaces is gripped by each in
+  proportion to the weight it bears there, taken from a planar pressure field over the overlaps and not from the
+  solver's own split of the load, and its sliding and spinning friction share one limit, so a box stalled on a running
+  belt pivots off a corner catch. `0002-contact-along-parallel-edges.patch`: two cylinders side by side touch along a
+  line, so queued bottles and piled drums do not sink into each other (`src/sim/roundCargo.test.ts`).
+  `0003-linear-cast-on-fall.patch`: a body cast along its path (cargo) is also cast when it falls further in a step
+  than speculative contacts reach, so a box dropped onto a deck lands on it instead of into it
+  (`src/sim/cargoLanding.test.ts`). Bumping the upstream Jolt version means re-checking each against the new solver,
+  not just re-applying it.
 
 The patches are source only; the compiled files exist only in this tarball.
 
 | Patch | What it does |
 |-------|--------------|
-| `0001-OIP-fork-native-conveyor-listener-...` | `ConveyorContactListener`, `BodySnapshot`, the friction patch and thread-pool sizing in `CMakeLists.txt` |
+| `0001-OIP-fork-native-conveyor-listener-...` | `ConveyorContactListener`, `BodySnapshot`, a friction patch that 0011 removes, and thread-pool sizing in `CMakeLists.txt` |
 | `0002-ConveyorContactListener-gate-conveying-...` | each facet's running-surface normal and the gate on it (`SetSurfaceGateCos`) |
 | `0003-ConveyorContactListener-let-a-facet-s-...` | each facet's flow axis and the flank gate (`SetFlankProtectCos`), so a side wall keeps colliding |
 | `0004-ConveyorContactListener-let-a-facet-carry-...` | each facet's own surface friction, so a merged deck's members grip as their own conveyors do |
 | `0005-ConveyorContactListener-keep-a-body-on-...` | a box riding a running facet is noted in the callback and its sleep test restarted after the step (`SetKeepConveyedAwake`, `KeepConveyedAwake`), so a slow or ramping belt keeps carrying it |
-| `0006-Share-a-rider-s-load-over-the-surfaces-...` | the second Jolt patch (friction at the center of pressure), `SetFrictionAtPressureCenter`, the seam-edge gate (`SetSeamEdgeGate`: a flat body's corner no longer catches on the next surface's edge, nor does the edge of a body coming onto it off an incline), and a patch step that applies every patch in order |
+| `0006-Share-a-rider-s-load-over-the-surfaces-...` | the Jolt patch for friction at the center of pressure, `SetFrictionAtPressureCenter`, the seam-edge gate (`SetSeamEdgeGate`: a flat body's corner no longer catches on the next surface's edge, nor does the edge of a body coming onto it off an incline), and a patch step that applies every patch in order |
 | `0007-ConveyorSeams-remove-the-edge-between-...` | `ConveyorSeams`: the step's body-against-body collision, replaced for a linked conveyor body so the rider is collided against it and its neighbours into one internal-edge-removing collector |
-| `0008-Take-both-ends-of-the-line-where-...` | the third Jolt patch (contact along parallel edges) |
+| `0008-Take-both-ends-of-the-line-where-...` | the Jolt patch for contact along parallel edges |
 | `0009-ConveyorContactListener-let-an-arc-...` | an arc facet adds its own linear velocity to its turn, so a deck that turns and climbs drives cargo along the slope at belt speed instead of the horizontal turn alone. A level curve writes zero and is unchanged |
 | `0010-ConveyorContactListener-let-the-lower-...` | a resting contact between two dynamic bodies scales the lower body's inverse mass and inertia, so it takes the contact as if it weighed a set multiple of the upper body (`SetStackMassFactor`). 0, the default, changes nothing |
+| `0011-Drop-the-coupled-planar-friction-patch-...` | removes the coupled planar friction patch from 0001 (the pressure model's joint limit does its job, and on its own it turned a box riding separate belts), rewrites the pressure model's patch without it, renumbers the Jolt patches, has `JoltInterface.Step` return its `EPhysicsUpdateError` flags, and gives the temp allocator a malloc fallback and a size setting (`JoltSettings.mTempAllocatorSize`) |
+| `0012-ConveyorContactListener-measure-the-ghost-gates-lift...` | the ghost gates measure a contact's lift from the running surface its facet declares, and from world +Y where it declares none, so a box landing on a deck tilted past about 11.5 degrees is caught by its speculative contacts instead of sinking into the deck |
+| `0013-Cast-a-LinearCast-body-that-falls-further-...` | the third Jolt patch (a linear cast on a fall) and `PhysicsSettings::mLinearCastOnFall` |
 
 ### Changing the engine
 

@@ -167,12 +167,6 @@ describe('a box on a bed of separate belts', () => {
     }
   })
 
-  it('is turned without the pressure model, so the test above is watching it', () => {
-    // measured 1.4 to 27.8 degrees over the same starts: the friction of each belt acts beside where the weight bears
-    const worst = Math.max(...STARTS.map((box) => Math.abs(ride(ALIKE, box, 0.7, true).turned)))
-    expect(worst).toBeGreaterThan(15)
-  })
-
   it('crosses a speed step where the reference does, turning as much', () => {
     const step = { a: 0.6, b: 0.6, c: 2, d: 2 }
     for (const yaw of [0, 0.35, 0.8, 1.2]) {

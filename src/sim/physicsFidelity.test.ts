@@ -51,12 +51,16 @@ const SLIP_ANGLE = Math.atan(MU)
 // Cargo geometry used throughout: the shipped 0.6 x 0.4 x 0.4 m, 10 kg box.
 const HX = 0.3, HY = 0.2, HZ = 0.2, MASS = 10
 /**
- * Lever arm Jolt uses for the torsional friction budget. It sums |r| * lambda_n over the manifold
+ * Lever arm stock Jolt uses for the torsional friction budget. It sums |r| * lambda_n over the manifold
  * points, and its box-vs-box manifold reduction parks all four points on the footprint corners -
- * so the arm is the corner radius, not the area-mean (~0.19 m) a real pressure patch integrates to.
- * That makes torsional friction ~1.9x stiff; see 'documents the lever-arm inflation'.
+ * so the arm is the corner radius, not the area-mean a real pressure patch integrates to.
  */
 const CORNER_RADIUS = Math.hypot(HX, HZ)
+/**
+ * Lever arm the pressure model uses (the fork's patches/README.md): 0.92 of the footprint's radius of gyration, about
+ * 0.19 m for this box, about half the corner radius.
+ */
+const PRESSURE_LEVER = 0.92 * Math.sqrt((4 * HX * HX + 4 * HZ * HZ) / 12)
 
 // Native ConveyorContactListener facet table, mirroring conveyorContacts.ts. A body advertises its block in
 // its user data as CONVEYOR_TAG + base * 4096 + count.
@@ -73,8 +77,8 @@ const SURFACE_GATE_COS = Math.cos((65 * Math.PI) / 180)
 interface Opts {
   /** relative surface velocity along +X the deck drives cargo at, m/s (0 = stopped belt) */
   beltSpeed?: number
-  /** ContactSettings::mFrictionCoupling on driven deck contacts (production ships 1) */
-  coupling?: number
+  /** ContactSettings::mFrictionAtPressureCenter on driven deck contacts (production ships it on); false is stock Jolt */
+  pressure?: boolean
   /** deck tilt about +Z, rad */
   inclineRad?: number
   /**
@@ -123,7 +127,7 @@ function harness(o: Opts = {}): Harness {
   // (and arc) are JS-listener only, which is what the arc path uses in production anyway.
   let beltSpeed = o.beltSpeed ?? 0
   let arc = o.arc ?? null
-  const coupling = o.coupling ?? 1
+  const pressure = o.pressure ?? true
   const incline = o.inclineRad ?? 0
 
   const settings = new J.JoltSettings()
@@ -177,7 +181,7 @@ function harness(o: Opts = {}): Harness {
     }
     st.mRelativeLinearSurfaceVelocity = surfaceVel
     st.mRelativeAngularSurfaceVelocity = angularVel
-    st.mFrictionCoupling = coupling
+    st.mFrictionAtPressureCenter = pressure
   }
   // The native listener needs its facet table filled before the deck body exists (it is keyed by
   // the body's user data), so build it here and register the deck below.
@@ -185,7 +189,7 @@ function harness(o: Opts = {}): Harness {
     ? new J.ConveyorContactListener(FACET_SLOTS, GHOSTS_OFF_MIN_SEPARATION, 0, GHOSTS_OFF_RAM_DEPTH, 0)
     : null
   if (nativeListener) {
-    nativeListener.SetFrictionCoupling(coupling)
+    nativeListener.SetFrictionAtPressureCenter(pressure)
     nativeListener.SetSurfaceGateCos(o.gateCos ?? SURFACE_GATE_COS)
     const heap = (J as unknown as { HEAPF64: Float64Array }).HEAPF64
     const table = new Float64Array(heap.buffer, nativeListener.GetFacetTablePtr(), FACET_SLOTS * FACET_STRIDE)
@@ -371,15 +375,15 @@ describe('closed form: what a belt can do to cargo', () => {
 })
 
 // ---------------------------------------------------------------------------------------------
-describe('slide/spin coupling (the forked-Jolt patch)', () => {
-  it('is running a jolt-physics build that has the coupled-friction patch', () => {
-    // Diagnosis first. On a stock/unpatched build `settings.mFrictionCoupling = 1` is not a bound
+describe('spin while sliding (the forked-Jolt pressure model)', () => {
+  it('is running a jolt-physics build that has the pressure model', () => {
+    // Diagnosis first. On a stock/unpatched build `settings.mFrictionAtPressureCenter = true` is not a bound
     // setter, so it silently becomes an inert JS property and every behavioural test below fails with
     // no hint why. This one names the cause: re-vendor from the fork (see its patches/README.md).
     const settingsProto = (J.ContactSettings as unknown as { prototype: Record<string, unknown> }).prototype
-    expect('mFrictionCoupling' in settingsProto).toBe(true)
+    expect('mFrictionAtPressureCenter' in settingsProto).toBe(true)
     const listenerProto = (J.ConveyorContactListener as unknown as { prototype: Record<string, unknown> }).prototype
-    expect(typeof listenerProto.SetFrictionCoupling).toBe('function')
+    expect(typeof listenerProto.SetFrictionAtPressureCenter).toBe('function')
   })
 
   /**
@@ -388,13 +392,12 @@ describe('slide/spin coupling (the forked-Jolt patch)', () => {
    *
    * The post matters. A box stalled flush against a flat wall cannot rotate about its centre without
    * driving a front corner into that wall, so a wall blocks yaw geometrically and the probe measures
-   * nothing about friction: measured 0.00 deg for every combination of coupling and belt state. A
-   * narrow centreline post still blocks linear travel (so the tangential budget still saturates) while
-   * leaving yaw free, which is what isolates the friction behaviour. Frictionless so the post itself
-   * adds no resistance, and centred so it contributes no couple of its own.
+   * nothing about friction. A narrow centreline post still blocks linear travel (so the belt slides
+   * under the box) while leaving yaw free, which is what isolates the friction behaviour. Frictionless
+   * so the post itself adds no resistance, and centred so it adds no torque of its own.
    */
-  function yawUnderTorque(coupling: number, torque: number, beltSpeed: number): number {
-    const h = harness({ beltSpeed, coupling, allowSleeping: false })
+  function yawUnderTorque(pressure: boolean, torque: number, beltSpeed: number): number {
+    const h = harness({ beltSpeed, pressure, allowSleeping: false })
     h.blocker([3.0, 3.4], [-0.2, 0.9], [-0.03, 0.03], 0)
     const box = h.cargo([HX, HY, HZ], [2.6, HY + 0.001, 0])
     h.step(1.5) // settle against the post
@@ -407,43 +410,44 @@ describe('slide/spin coupling (the forked-Jolt patch)', () => {
     return Math.abs(after - before)
   }
 
-  it('frees the torsional budget once the belt has spent the tangential one', SLOW, () => {
-    // This is what the patch is for. Tangential and torsional friction draw on one Coulomb budget, so a box
-    // the belt is already sliding under has nothing left to resist yaw. A torque at a quarter of the
-    // torsional limit turns it when coupled (measured ~95 deg) and does not budge it when uncoupled,
-    // which is stock Jolt.
-    const probe = 0.25 * tractionN(MASS) * CORNER_RADIUS // ~5.2 N.m of a 20.9 N.m budget
-    expect(yawUnderTorque(1, probe, 0.5)).toBeGreaterThan(10)
-    expect(yawUnderTorque(0, probe, 0.5)).toBeLessThan(0.5)
+  it('lets a box the belt slides under turn, where stock Jolt holds it', SLOW, () => {
+    // Sliding and spinning draw on one friction limit, so a box the belt is already sliding under has little left
+    // to resist yaw. A torque at a quarter of stock Jolt's torsional limit turns it with the pressure model
+    // (measured ~37 deg) and does not budge it on stock Jolt, which clamps the two apart.
+    const probe = 0.25 * tractionN(MASS) * CORNER_RADIUS // ~5.2 N.m
+    expect(yawUnderTorque(true, probe, 0.5)).toBeGreaterThan(10)
+    expect(yawUnderTorque(false, probe, 0.5)).toBeLessThan(0.5)
   })
 
   it('still resists yaw when the belt is not slipping (static grip is intact)', SLOW, () => {
-    // Coupling must not degenerate into "cargo spins freely". With the deck stopped no tangential
-    // budget is spent, so the full torsional limit stands even at coupling = 1. Same rig, same probe
-    // torque, belt off: this is the control that makes the test above mean something.
+    // The joint limit must not degenerate into "cargo spins freely". With the deck stopped nothing slides, so the
+    // whole torsional limit stands. Same rig, same probe torque, belt off: the control for the test above.
     const probe = 0.25 * tractionN(MASS) * CORNER_RADIUS
-    expect(yawUnderTorque(1, probe, 0)).toBeLessThan(0.5)
+    expect(yawUnderTorque(true, probe, 0)).toBeLessThan(0.5)
   })
 
-  it('documents the lever-arm inflation Jolt uses for the torsional budget', SLOW, () => {
-    // A characterisation, not a correctness claim. Jolt weights the budget by each contact point's
-    // distance to the friction centre and puts all 4 points at the footprint corner radius (0.361 m)
-    // where a real pressure patch integrates to the area-mean (~0.19 m), so the torsional limit runs
-    // ~1.9x stiff. If someone fixes that weighting this test should fail: re-baseline to
-    // mu*N*0.19 = 11.0 N.m and expect pivots to quicken.
-    const budget = tractionN(MASS) * CORNER_RADIUS
-    expect(budget).toBeGreaterThan(20)
-    expect(budget).toBeLessThan(22)
-    // riding at belt speed, nothing slipping, so the whole budget is available to resist
-    const h = harness({ beltSpeed: 0.5, coupling: 1, allowSleeping: false })
-    const box = h.cargo([HX, HY, HZ], [-6, HY + 0.001, 0])
-    h.step(2)
-    const before = yawDeg(box)
-    const hold = new J.Vec3(0, 0.7 * budget, 0)
-    h.step(1.5, () => box.AddTorque(hold))
-    expect(Math.abs(yawDeg(box) - before)).toBeLessThan(1) // 70% of the budget cannot turn it
-    J.destroy(hold)
-    h.destroy()
+  it('takes the torsional budget over the footprint, where stock Jolt takes it at the corners', SLOW, () => {
+    // Stock Jolt puts every contact point at the footprint's corner radius (0.361 m); a pressure patch integrates to
+    // about 0.19 m (PRESSURE_LEVER). Riding at belt speed, nothing slipping, so the whole budget resists a torque.
+    const stock = tractionN(MASS) * CORNER_RADIUS
+    const patch = tractionN(MASS) * PRESSURE_LEVER
+    expect(stock).toBeGreaterThan(20)
+    expect(stock).toBeLessThan(22)
+    const turned = (pressure: boolean, torque: number): number => {
+      const h = harness({ beltSpeed: 0.5, pressure, allowSleeping: false })
+      const box = h.cargo([HX, HY, HZ], [-6, HY + 0.001, 0])
+      h.step(2)
+      const before = yawDeg(box)
+      const t = new J.Vec3(0, torque, 0)
+      h.step(1.5, () => box.AddTorque(t))
+      J.destroy(t)
+      const out = Math.abs(yawDeg(box) - before)
+      h.destroy()
+      return out
+    }
+    expect(turned(true, 0.7 * patch)).toBeLessThan(1) // 70% of its own budget cannot turn it
+    expect(turned(true, 1.3 * patch)).toBeGreaterThan(10) // 130% does
+    expect(turned(false, 1.3 * patch)).toBeLessThan(1) // which stock Jolt's corner budget still holds
   })
 })
 
@@ -467,6 +471,8 @@ describe('the stopped->running edge (what wakeCargoOn has to survive)', () => {
     turnedDeg: number
     /** distance it travelled after the start, m (the signal for a linear drive) */
     movedM: number
+    /** angle its centre swept about the origin (the turntable's axis) after the start, degrees */
+    sweptDeg: number
   }
 
   /** settle cargo on a stopped deck, start the deck, wake the box the way world.ts does, then watch. */
@@ -494,6 +500,7 @@ describe('the stopped->running edge (what wakeCargoOn has to survive)', () => {
       sleptAt,
       turnedDeg: ((yawDeg(box) - y0 + 540) % 360) - 180,
       movedM: Math.hypot(p1.GetX() - x0, p1.GetZ() - z0),
+      sweptDeg: ((Math.atan2(z0, x0) - Math.atan2(p1.GetZ(), p1.GetX())) * 180) / Math.PI,
     }
     h.destroy()
     return out
@@ -544,21 +551,22 @@ describe('the stopped->running edge (what wakeCargoOn has to survive)', () => {
     expect(Math.abs(noSleep.turnedDeg - r.turnedDeg)).toBeLessThan(0.01)
   })
 
-  it('the arc field slips in proportion to radius - why the turntable carries instead of dragging', SLOW, () => {
-    // The characterisation that justifies the turntable part's grip. A centred load tracks the field
-    // exactly (above), but an off-centre one has to be accelerated along its arc by friction alone, and
-    // lags: at r = 0.9 m the same box comes off 79.00 deg into an 80.00 deg plate turn, a full
-    // 1.0 deg short. The field commands a rate, so that error is integrated into the final angle and
-    // is never corrected. e2e/verify-turntable-square-exit.mjs budgets 0.5 deg for a load leaving the
-    // plate, so a field-dragged load off the centre cannot meet it however well the centred case behaves.
-    // That gap is the whole argument for the deck gripping its load for the duration of the turn.
+  it('the arc field leaves an off-centre load behind by its pickup - why the turntable grips its load', SLOW, () => {
+    // The characterisation behind the turntable part's grip. A centred load tracks the field exactly (above). An
+    // off-centre one has to be brought up to the plate's speed at its radius by friction, so its centre falls behind
+    // by the pickup: at r = 0.9 m it has swept 79.61 deg of an 80.00 deg plate turn, 0.39 deg short, while it turns
+    // in yaw with the plate to the last 0.01 deg. The field commands a rate, so that lag is never made up, and it
+    // grows with the radius (the pickup distance goes as the square of the speed there).
+    // e2e/verify-turntable-square-exit.mjs budgets 0.5 deg for a load leaving the plate, which a field-dragged load
+    // only just meets at 0.9 m. That is the argument for the deck gripping its load for the duration of the turn.
     const plateDeg = ((OMEGA * 180) / Math.PI) * 4
     const off = afterStart((h) => h.setArc(OMEGA, 0, 0), [0.9, HY + 0.001, 0])
     expect(off.sleptAt).toBe(-1) // again: awake throughout, so this is slip, not sleep
-    const slip = plateDeg - off.turnedDeg
-    expect(slip).toBeGreaterThan(0.5) // past the square-exit budget
-    expect(slip).toBeLessThan(1.6) // pinned; measured 1.00 deg
-    // and it really did travel the arc, so the drive was reaching it: chord = 2r sin(79/2 deg) = 1.15 m
+    const lag = plateDeg - off.sweptDeg
+    expect(lag).toBeGreaterThan(0.3) // pinned; measured 0.39 deg
+    expect(lag).toBeLessThan(0.5)
+    expect(Math.abs(off.turnedDeg - plateDeg)).toBeLessThan(0.02)
+    // and it really did travel the arc, so the drive was reaching it: chord = 2r sin(79.6/2 deg) = 1.15 m
     expect(off.movedM).toBeGreaterThan(1.1)
     expect(off.movedM).toBeLessThan(1.2)
   })
@@ -567,8 +575,8 @@ describe('the stopped->running edge (what wakeCargoOn has to survive)', () => {
 // ---------------------------------------------------------------------------------------------
 describe('conveying behaviour the domain depends on', () => {
   /** drive cargo into an obstruction that blocks only the z >= edgeZ side of the lane */
-  function cornerCatch(coupling: number, edgeZ: number, beltSpeed = 0.5): { x: number; yaw: number } {
-    const h = harness({ beltSpeed, coupling })
+  function cornerCatch(pressure: boolean, edgeZ: number, beltSpeed = 0.5): { x: number; yaw: number } {
+    const h = harness({ beltSpeed, pressure })
     h.blocker([3.0, 4.0], [-0.2, 0.6], [edgeZ, edgeZ + 2])
     const box = h.cargo([HX, HY, HZ], [1.5, HY + 0.001, 0])
     h.step(10)
@@ -581,32 +589,29 @@ describe('conveying behaviour the domain depends on', () => {
     // The bug this suite was written for: a box whose corner catches a hard edge must rotate off it and
     // carry on. Front face meets the blocker at x = 2.70, so clearing means getting well past that.
     //
-    // Only the depths that clear reliably are asserted. A block covering half the width (edgeZ = 0)
-    // sits on the threshold and does not reliably pivot: the couple driving the pivot is
-    // (drive force x offset of the catch centroid from the centreline), and at half-width that offset
-    // is only 0.1 m -> 5.8 N.m, the smallest couple of any catch geometry, because the centroid has
-    // moved inboard. Deep blocks are therefore harder to pivot off than shallow ones, and whether
-    // one clears flips with lane width and belt speed. Fixing the lever-arm inflation
-    // (see 'documents the lever-arm inflation') is what would bring that case in.
+    // Only the depths that clear reliably are asserted. A block covering half the width (edgeZ = 0) sits on the
+    // threshold: the couple driving the pivot is the drive force times the offset of the catch centroid from the
+    // centreline, and at half-width that offset is only 0.1 m, the smallest couple of any catch geometry. Whether it
+    // clears flips with lane width and belt speed.
     for (const edgeZ of [0.15, 0.1]) {
-      const r = cornerCatch(1, edgeZ)
-      expect(r.x).toBeGreaterThan(3.5)
-      expect(Math.abs(r.yaw)).toBeGreaterThan(10)
+      const r = cornerCatch(true, edgeZ)
+      expect(r.x, `edge at z ${edgeZ}`).toBeGreaterThan(3.5)
+      expect(Math.abs(r.yaw), `edge at z ${edgeZ}`).toBeGreaterThan(10)
     }
   })
 
-  it('dead-stops on a corner catch without the patch (guards the vendored build)', SLOW, () => {
-    // Fails loudly if an unpatched jolt-physics gets vendored: coupling = 1 would then behave like 0,
+  it('dead-stops on a corner catch on stock Jolt (guards the vendored build)', SLOW, () => {
+    // Fails loudly if an unpatched jolt-physics gets vendored: the pressure model would then be off,
     // and the test above would break with no explanation. This is the diagnosis half of the pair.
-    const r = cornerCatch(0, 0.1)
+    const r = cornerCatch(false, 0.1)
     expect(r.x).toBeLessThan(2.8)
     expect(Math.abs(r.yaw)).toBeLessThan(2)
   })
 
   it('accumulates a line of cargo square against a stop', SLOW, () => {
-    // Boxes stalled on a running belt are exactly the state coupling activates in, so this is where
-    // it would show up as splay. They must sit square and stay in lane.
-    const h = harness({ beltSpeed: 0.5, coupling: 1 })
+    // Boxes stalled on a running belt are exactly the state in which the belt slides under them and their spin
+    // friction gives way, so this is where it would show up as splay. They must sit square and stay in lane.
+    const h = harness({ beltSpeed: 0.5 })
     h.blocker([6.8, 7.2], [-0.2, 0.6], [-0.5, 0.5])
     const boxes = [0, 1, 2, 3, 4, 5].map((i) => h.cargo([HX, HY, HZ], [5.5 - i * 0.75, HY + 0.001, 0]))
     h.step(12)
@@ -622,7 +627,7 @@ describe('conveying behaviour the domain depends on', () => {
     // contact also produces the pivot, but topples this box at 90 deg because it loosens pitch/roll
     // along with yaw. Anything reintroducing that fails here.
     for (const lipH of [0.03, 0.05, 0.08]) {
-      const h = harness({ beltSpeed: 1.0, coupling: 1 })
+      const h = harness({ beltSpeed: 1.0 })
       h.blocker([3.0, 3.5], [0, lipH], [-2, 2])
       const box = h.cargo([0.2, 0.25, 0.2], [1.0, 0.251, 0])
       let peak = 0
@@ -643,7 +648,7 @@ describe('characterisation: known simplifications, pinned so we notice if they c
     // where that should show up first. Tipping onset is a statics result (COM crossing the edge, here
     // x = 8) so it should land near that regardless; what a per-contact-point friction model would
     // change is the attitude and lateral behaviour on the way over. Pinned here as the 'before'.
-    const h = harness({ beltSpeed: 0.5, coupling: 1 })
+    const h = harness({ beltSpeed: 0.5 })
     const box = h.cargo([HX, HY, HZ], [6.0, HY + 0.001, 0])
     let tipX = Number.NaN
     h.step(10, () => {
@@ -656,7 +661,7 @@ describe('characterisation: known simplifications, pinned so we notice if they c
   })
 
   it('holds lane and heading on a straight run', SLOW, () => {
-    const h = harness({ beltSpeed: 1.0, coupling: 1 })
+    const h = harness({ beltSpeed: 1.0 })
     const box = h.cargo([HX, HY, HZ], [-6, HY + 0.001, 0])
     h.step(6)
     expect(Math.abs(box.GetPosition().GetZ())).toBeLessThan(0.005)
@@ -668,7 +673,7 @@ describe('characterisation: known simplifications, pinned so we notice if they c
 // ---------------------------------------------------------------------------------------------
 describe('running-surface gate (the forked-Jolt facet normal)', () => {
   it('is running a jolt-physics build that has the running-surface gate', () => {
-    // Same diagnosis-first move as the coupled-friction check above: on a build without the gate
+    // Same diagnosis-first move as the pressure-model check above: on a build without the gate
     // SetSurfaceGateCos is absent, the facet normals are read as two unused reserved slots,
     // and every test below fails as "the flank conveyed" with no hint why. Re-vendor from the fork.
     const proto = (J.ConveyorContactListener as unknown as { prototype: Record<string, unknown> }).prototype

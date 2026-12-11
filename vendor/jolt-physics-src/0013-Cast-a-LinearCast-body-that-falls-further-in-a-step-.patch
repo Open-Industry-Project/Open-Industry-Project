@@ -1,0 +1,125 @@
+From bd6dad360aca17ed4d39550f4180ef680dbac65c Mon Sep 17 00:00:00 2001
+From: ryevdokimov <105675984+ryevdokimov@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 11:28:04 -0500
+Subject: [PATCH] Cast a LinearCast body that falls further in a step than
+ speculative contacts reach
+
+Jolt patch 0003-linear-cast-on-fall.patch adds PhysicsSettings::mLinearCastOnFall, exposed in the IDL. Below the linear cast threshold a falling body is caught only by speculative contacts, so a box landing at 1.2 m/s or faster sank into a deck for a step: 13 mm from a 0.5 m drop, 25 mm from 1 m. A lower threshold or a longer speculative distance also acted on cargo riding over a seam or a bend, which then caught on the next section's edge. Off by default, which is upstream.
+---
+ CMakeLists.txt                         |  2 +-
+ JoltJS.idl                             |  1 +
+ patches/0003-linear-cast-on-fall.patch | 44 ++++++++++++++++++++++++++
+ patches/README.md                      | 24 ++++++++++++++
+ 4 files changed, 70 insertions(+), 1 deletion(-)
+ create mode 100644 patches/0003-linear-cast-on-fall.patch
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index be26552..dde44d8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -114,7 +114,7 @@ FetchContent_Declare(
+         # OIP fork patches against upstream Jolt -- see patches/README.md. Applied via a helper
+         # script so re-configuring an already-patched tree is a no-op instead of a hard error.
+         PATCH_COMMAND ${CMAKE_COMMAND}
+-                "-DPATCHES=${CMAKE_CURRENT_SOURCE_DIR}/patches/0001-friction-at-pressure-center.patch|${CMAKE_CURRENT_SOURCE_DIR}/patches/0002-contact-along-parallel-edges.patch"
++                "-DPATCHES=${CMAKE_CURRENT_SOURCE_DIR}/patches/0001-friction-at-pressure-center.patch|${CMAKE_CURRENT_SOURCE_DIR}/patches/0002-contact-along-parallel-edges.patch|${CMAKE_CURRENT_SOURCE_DIR}/patches/0003-linear-cast-on-fall.patch"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/apply.cmake"
+ )
+ FetchContent_MakeAvailable(JoltPhysics)
+diff --git a/JoltJS.idl b/JoltJS.idl
+index c0a06c6..9138b09 100644
+--- a/JoltJS.idl
++++ b/JoltJS.idl
+@@ -2088,6 +2088,7 @@ interface PhysicsSettings {
+ 	attribute float mPenetrationSlop;
+ 	attribute float mLinearCastThreshold;
+ 	attribute float mLinearCastMaxPenetration;
++	attribute boolean mLinearCastOnFall;
+ 	attribute float mManifoldTolerance;
+ 	attribute float mMaxPenetrationDistance;
+ 	attribute float mBodyPairCacheMaxDeltaPositionSq;
+diff --git a/patches/0003-linear-cast-on-fall.patch b/patches/0003-linear-cast-on-fall.patch
+new file mode 100644
+index 0000000..388e17c
+--- /dev/null
++++ b/patches/0003-linear-cast-on-fall.patch
+@@ -0,0 +1,44 @@
++diff --git a/Jolt/Physics/PhysicsSettings.h b/Jolt/Physics/PhysicsSettings.h
++index bf70053..7493e69 100644
++--- a/Jolt/Physics/PhysicsSettings.h
+++++ b/Jolt/Physics/PhysicsSettings.h
++@@ -58,6 +58,11 @@ struct PhysicsSettings
++ 	/// Fraction of its inner radius a body may penetrate another body for the LinearCast motion quality
++ 	float		mLinearCastMaxPenetration = 0.25f;
++ 
+++	/// Also cast a LinearCast body whose fall along gravity in a step is more than mSpeculativeContactDistance. Below the
+++	/// threshold above a falling body is caught only by speculative contacts, so one that falls further than their
+++	/// distance in its last step lands that much into what it lands on, for a step.
+++	bool		mLinearCastOnFall = false;
+++
++ 	/// Max distance to use to determine if two points are on the same plane for determining the contact manifold between two shape faces (unit: meter)
++ 	float		mManifoldTolerance = 1.0e-3f;
++ 
++diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
++index 634e6c4..5357af5 100644
++--- a/Jolt/Physics/PhysicsSystem.cpp
+++++ b/Jolt/Physics/PhysicsSystem.cpp
++@@ -1672,7 +1672,22 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext,
++ 
++ 					// Measure translation in this step and check if it above the threshold to perform a linear cast
++ 					float linear_cast_threshold_sq = Square(mPhysicsSettings.mLinearCastThreshold * inner_radius);
++-					if (delta_pos.LengthSq() > linear_cast_threshold_sq)
+++					bool cast = delta_pos.LengthSq() > linear_cast_threshold_sq;
+++
+++					// A body falling further in this step than speculative contacts reach is cast too. Its threshold is then
+++					// that distance, so the casts against the bodies it may land on are not skipped as too short.
+++					if (!cast && mPhysicsSettings.mLinearCastOnFall)
+++					{
+++						float gravity_len_sq = mGravity.LengthSq();
+++						float fall = gravity_len_sq > 0.0f? delta_pos.Dot(mGravity) / Sqrt(gravity_len_sq) : 0.0f;
+++						if (fall > mPhysicsSettings.mSpeculativeContactDistance)
+++						{
+++							cast = true;
+++							linear_cast_threshold_sq = Square(mPhysicsSettings.mSpeculativeContactDistance);
+++						}
+++					}
+++
+++					if (cast)
++ 					{
++ 						// This body needs a cast
++ 						uint32 ccd_body_idx = ioStep->mNumCCDBodies++;
+diff --git a/patches/README.md b/patches/README.md
+index 574d8db..2afaeb6 100644
+--- a/patches/README.md
++++ b/patches/README.md
+@@ -94,3 +94,27 @@ Edges further apart, and edges with no shared part, keep upstream's one point.
+ **Known limitations.** The 5 degrees is a choice. Nothing measured changed abruptly near it.
+ 
+ **Consumers.** None: it applies to every pair of edges, with no setting.
++
++## 0003-linear-cast-on-fall.patch
++
++Pinned against Jolt `v5.7.0` (cf16769b).
++
++**What upstream does.** A body with the LinearCast motion quality is cast along its path only when it moves more than
++`mLinearCastThreshold` (0.75) of its inner radius in a step. Below that it is caught only by speculative contacts, found
++within `mSpeculativeContactDistance` (2 cm) of it.
++
++**Why that's wrong here.** A box falling onto a conveyor moves more than 2 cm in a step from about 1.2 m/s at 60 Hz, and
++a 0.3 m box is not cast until it moves 11 cm. In between, it lands into the deck by what it fell past the speculative
++contacts in its last step: 13 mm from a 0.5 m drop, 25 mm from 1 m. Lowering the threshold or lengthening the
++speculative distance stops that, but either also acts on cargo riding a conveyor, which then catches on the edge of the
++next section at a seam or a bend (a 0.2 m carton over a 10 degree grade change at 2 m/s slowed to 0.36 of belt speed).
++
++**What the patch does.** `PhysicsSettings::mLinearCastOnFall` also casts a LinearCast body whose fall along gravity in
++the step is more than `mSpeculativeContactDistance`, with that distance as its cast threshold. Cargo riding a grade
++falls a few millimetres a step and is not cast. Off by default, which is upstream.
++
++**Known limitations.** A body sliding down a steep decline falls more than 2 cm a step from about 1.6 m/s on 50 degrees,
++and is cast like a falling one. A tumbling body can still land a corner into a deck: neither the cast nor speculative
++contacts follow rotation.
++
++**Consumers.** `src/sim/world.ts` sets it for every world (`CARGO_CAST_ON_FALL`).
+-- 
+2.53.0.windows.2
+

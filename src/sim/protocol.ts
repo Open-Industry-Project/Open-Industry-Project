@@ -132,6 +132,9 @@ export type StepStats = {
    *  steps overran one 60 Hz frame. What averages hide: one long step is a freeze however low the mean. */
   worstStep?: { ms: number; step: number; boxes: number; cull: number; behaviors: number; drives: number; facets: number; solver: number }
   overBudgetSteps?: number
+  /** steps on which the engine dropped contacts because a contact table was full, and the EPhysicsUpdateError flags
+   *  seen (physicsErrors.ts). Absent while there were none. */
+  physicsErrors?: { steps: number; flags: number }
   /** the slowest single part script call since build (?perfparts only; SimWorld.worstScriptCall) */
   worstScriptCall?: { ms: number; partId: string; step: number }
   /** cumulative per-phase split of the step cost (all ms). beams/zones/script are subsets of

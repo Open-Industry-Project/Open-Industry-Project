@@ -16,8 +16,10 @@ import type { ConveyorEntry } from '../core/geometry/collisionShapes'
 //      butted end-to-end, where enhanced internal-edge removal does not apply), which would pop cargo upward onto
 //      the downstream belt.
 //
-// Real support survives both: top support faces up; steep-incline support (up to BELT_MAX_TILT_DEG) faces
-// sideways but settles deeper than the slop, clearing the 2 mm gate, as does a real wall.
+// "Vertical" and "sideways" are measured from the running surface the facet declares, and from world +Y for a body
+// that declares none (a frame rail). So support on a tilted deck faces up as it does on a level one, and a box landing
+// on a 30 to 50 degree belt is caught by its speculative contacts instead of sinking 8 to 28 mm into the deck
+// (cargoLanding.test.ts). A real wall clears the 2 mm gate by settling deeper than the slop.
 //
 // A conveying rig's 'frame' links (side rails at/under the deck plane) opt into the same gates: cargo sits a hair
 // sunk into the deck, so a box pushed sideways off the bed (a diverter onto a takeaway) rams the rail's near-flush
@@ -25,9 +27,9 @@ import type { ConveyorEntry } from '../core/geometry/collisionShapes'
 // surface velocity), which admits them here. Guard links stay unfiltered: a guard stops cargo, and junction
 // crossings open them for real (rigGuardSide).
 export const GHOST_MIN_SEPARATION = 0.001 // speculative gate: separated by > 1 mm
-export const GHOST_SPEC_UP_DOT = 0.98 // speculative gate: normal more than ~11deg off vertical
+export const GHOST_SPEC_UP_DOT = 0.98 // speculative gate: normal more than ~11deg off the running surface's normal
 export const GHOST_RAM_DEPTH = 0.002 // shallow-ram gate: <= 2 mm deep
-export const GHOST_RAM_UP_DOT = Math.cos(Math.PI / 4) // shallow-ram gate: <= cos 45deg
+export const GHOST_RAM_UP_DOT = Math.cos(Math.PI / 4) // shallow-ram gate: <= cos 45deg off the running surface's normal
 
 // The seam-edge gate. A box lying flat on a bed reaches the next bed corner first, and the collision test pairs that
 // corner with the next bed's top edge: a contact that nearly touches, with a normal leaning 2 to 11 degrees off the
@@ -51,23 +53,13 @@ export const SEAM_EDGE_DEPTH = 0.003
 // to one of the body's axes to count as the bed's edge bearing on one of its faces.
 export const SEAM_EDGE_FLAT_COS = 0.9994
 
-// Coupled planar friction (forked Jolt, ContactSettings::mFrictionCoupling; see the fork's
-// patches/README.md). Tangential and torsional friction physically draw on the same Coulomb budget.
-// Cargo stalled against an obstruction has already used its traction being dragged forward, so it
-// should barely resist yaw. That lets a box whose corner catches a hard edge pivot off it and carry
-// on down the line. Stock Jolt clamps the two budgets independently, so a stalled box resists yaw
-// exactly as hard as a parked one and stops dead. It can also never pivot for any box
-// geometry, because the catch's couple is bounded by (drive force x half width) while the torsional
-// limit uses the footprint's corner radius, which is always larger. Applied to driven deck facets
-// only; guards, frame rails and every non-conveyor contact in the scene are untouched.
-// 0 restores stock Jolt exactly (the patch's arithmetic is then bit-identical to upstream).
-export const FRICTION_COUPLING = 1
-
 // Friction at the centre of pressure (forked Jolt, ContactSettings::mFrictionAtPressureCenter; see the fork's
-// patches/README.md). Stock Jolt applies a contact's friction at the plain average of its points. Where the weight
-// does not bear evenly on them, the friction then acts beside the normal force, and a box sliding on two decks at
-// once (a bed of small belts, a seam) or hanging over a deck's end is turned though both surfaces pull the same way.
-// Applied to driven deck facets only. false restores stock Jolt exactly.
+// patches/README.md). Stock Jolt applies a contact's friction at the plain average of its points, and clamps the
+// friction against spinning apart from the friction against sliding. So a box the belt slides under resists yaw as
+// hard as a parked one, and a box whose corner catches a hard edge stops dead instead of pivoting off it. With this
+// on, each deck carries the share of the weight it bears, its friction acts where that share bears, and sliding and
+// spinning draw on one limit, so the box pivots off the catch and carries on. Applied to driven deck facets only.
+// false restores stock Jolt exactly.
 export const FRICTION_AT_PRESSURE_CENTER = true
 
 // Stack mass factor (forked Jolt, ConveyorContactListener::SetStackMassFactor). Where one dynamic body rests on
@@ -76,9 +68,13 @@ export const FRICTION_AT_PRESSURE_CENTER = true
 // before the contacts under the pallet balance the ones on top, and the blocks sink into the deck until the top
 // board rests on it, where the rollers can no longer drive it. Scaled, the contact under the pallet only has to hold
 // the pallet. Measured on a running roller deck at 60 Hz over 24 placements: 1500 kg and 3000 kg in fifteen cases
-// and 2000 kg in one case all ride within 0.1 mm of the deck top, where the true masses put each through the deck.
+// and 2000 kg in one case all ride within 0.1 mm of the deck top, where the true masses sink them 7 to 10 cm into it.
 // A factor of 1 left 12 mm, 2 left 0.3 mm, and 4, 15 and a lower body that does not yield at all gave the same.
 // The lower body answers a push from its load as the heavier body would, so a load does not shove its carrier.
+// It applies to any dynamic body resting on another (a box on a box too), not only to pallets. The motion stays
+// consistent, but the contact under the carrier bears about the carrier's own weight times (1 + 1 / factor), not the
+// load's. Nothing reads contact impulses today (load cells weigh from masses and accelerations, loadCells.ts). A
+// reading taken from the solver's contact forces, such as a motor's load or a force sensor, would miss the load.
 // 0 restores stock Jolt exactly. palletLoad.test.ts guards it, with a control that sinks without it.
 export const STACK_MASS_FACTOR = 4
 
@@ -106,7 +102,8 @@ export const CONVEYOR_TAG = 0x80000000
 // Running-surface gate: how far a contact's outward normal may sit from the facet's declared
 // running-surface normal and still be conveyed. Surface velocity belongs to the surface cargo rides,
 // so a box that rams a deck's flank must be walled, not dragged along the flow. Unlike the ghost gates
-// this never disables a contact: a rejected one still resolves, without surface velocity or friction coupling.
+// this never disables a contact: a rejected one still resolves, without surface velocity or friction at the
+// centre of pressure.
 //
 // 65 degrees is fitted empirically, and the working band is narrow on both sides: against the demo acceptance
 // run the fork truck's putaway leg passes at 60 and 70 and fails at 45, 80, 85 and 89. Too tight and cargo riding

@@ -18,6 +18,11 @@ const M = defineMessages('stats', {
   gpuHint: 'Settings > Graphics > Quality: Reduced draws less',
   mainThreadHint: 'fewer parts in view, or Settings > Graphics > Quality: Reduced',
   simHint: 'a lower Physics rate (Scene inspector) or less cargo',
+  contactsDropped: {
+    one: 'physics dropped contacts on {count} step',
+    other: 'physics dropped contacts on {count} steps',
+  },
+  contactsDroppedHint: 'more bodies touch than the engine has room for: cargo can fall through what it rests on',
 })
 
 /** a row label's width in the monospace column, so the values line up whatever the label's length */
@@ -125,6 +130,8 @@ export function StatsOverlay({ frameStats, controller, view, running, simHz, tim
   const limitHint = limit === 'sim' ? t(M.simHint) : limit === 'render' ? t(M.mainThreadHint) : limit === 'gpu' ? t(M.gpuHint) : null
   // where the worker's time went, always while running: a share that grows is visible before it limits anything
   const simSplit = sim !== null ? splitRows(step.split, step.msPerStep) : null
+  // steps on which a contact table was full this run (SimWorld.physicsErrors): rare, and wrong when it happens
+  const dropped = running && controller ? (controller.stepStats?.physicsErrors?.steps ?? 0) : 0
 
   return (
     <div className="stats-overlay" data-testid="stats-overlay">
@@ -191,6 +198,12 @@ export function StatsOverlay({ frameStats, controller, view, running, simHz, tim
       </div>
       {limitedBy && <div className="stats-overlay-warn">{t(M.limitedBy, { what: limitedBy })}</div>}
       {limitHint && <div className="stats-overlay-note">{limitHint}</div>}
+      {dropped > 0 && (
+        <>
+          <div className="stats-overlay-warn" data-testid="stats-contacts-dropped">{t(M.contactsDropped, { count: dropped })}</div>
+          <div className="stats-overlay-note">{t(M.contactsDroppedHint)}</div>
+        </>
+      )}
       {SHOW_DETAILS && (
         <div className="stats-overlay-details">
           {/* how busy each side is per real second, for profiling; the summary's percentages are against budgets */}

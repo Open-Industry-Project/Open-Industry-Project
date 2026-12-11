@@ -33,6 +33,7 @@ import { wiredBindings } from '../../src/plc/wiring'
 import { PlcHost } from '../../src/sim/plcHost'
 import { formatPartDiagnostics, validatePart } from '../../src/sim/validatePart'
 import { waitCheck } from '../../src/sim/partSleep'
+import { physicsErrorNames } from '../../src/sim/physicsErrors'
 import { SimWorld } from '../../src/sim/world'
 
 const env = process.env
@@ -180,7 +181,7 @@ function once(Jolt: Awaited<ReturnType<typeof initJolt>>, project: ProjectJSON):
   const watch = host ? (host.snapshot().watch as Record<string, unknown>) : {}
   hash.update(JSON.stringify(Object.keys(watch).sort().map((k) => [k, watch[k]])))
   const tasks = (controller?.tasks ?? []).map((k) => `${k.intervalMs} ms`).join(', ')
-  const facts = `${hz} Hz, jolt ${JOLT}, ${scene.parts.length} parts, ${stProgram.trim() ? `program ${(stProgram.length / 1024).toFixed(0)} KB on ${tasks || `${scanMs} ms`} (${ENGINE}), ${Object.keys(watch).length} PLC values` : 'no program'}; at the end ${w.boxes.length} boxes, ${done} completed`
+  const facts = `${hz} Hz, jolt ${JOLT}, ${scene.parts.length} parts, ${stProgram.trim() ? `program ${(stProgram.length / 1024).toFixed(0)} KB on ${tasks || `${scanMs} ms`} (${ENGINE}), ${Object.keys(watch).length} PLC values` : 'no program'}; at the end ${w.boxes.length} boxes, ${done} completed${w.physicsErrors.steps > 0 ? `; contacts dropped on ${w.physicsErrors.steps} steps (${physicsErrorNames(w.physicsErrors.flags).join(', ')})` : ''}`
   world.dispose()
   const msPerStep = parts + plc + physics + upkeep
   return {
