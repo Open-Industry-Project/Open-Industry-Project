@@ -182,7 +182,7 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   - `--tag-prefix P` puts P before every tag the part's tag params name, its own default included
     (`--tag-prefix MD_`: `M_Run` becomes `MD_M_Run`), so a machine whose part names its own signals becomes one
     station's in one step. An empty tag, a direct address (`%IX0.0`) and a tag already starting with P are left
-    alone; a tag `--params` gives is taken as given. The output names each tag left alone for starting with P, since
+    alone; a tag `--params` or `--params-file` gives is taken as given. The output names each tag left alone for starting with P, since
     a machine's own `MD_Detect` under `MD_` stays `MD_Detect` and a program reading `MD_MD_Detect` reads nothing.
     edit-part takes it too, for a part already placed.
   - All or nothing: any bad part or value writes nothing and lists every error.
