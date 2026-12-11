@@ -19,6 +19,10 @@ import {
 import { base64ToBytes } from '../../core/parts/partAssets'
 import { partDisplayName } from '../../core/parts/partDisplayName'
 import type { PartInstance, SceneJSON } from '../../core/types'
+import { watchNameOf } from '../../core/watchKeys'
+import { watchElementKey } from '../../core/watchTable'
+import type { TagValue } from '../../plc'
+import { declaredAliases } from '../../plc/link/plcLink'
 import { surfaceFor } from '../program/programWorkerClient'
 import { editTarget } from '../store/store'
 import { problemsClearFor, testFailedLast, testFailedWhy, testMark, testPassedSince } from './observed'
@@ -177,11 +181,64 @@ function shown(v: unknown): string {
   return typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : String(v)
 }
 
+type Watch = Readonly<Record<string, TagValue>>
+
+// the declared bare-name aliases by their upper-cased spelling, one map per alias map
+const declaredByUpper = new WeakMap<ReadonlyMap<string, string>, Map<string, string>>()
+
+/** The table's key for `name`, or null: a listed key in any case, else an element the table answers without listing
+ *  it (an array too long to list, a block's input). The table answers such an element in any case, and without its
+ *  program instance when one instance holds it (core/watchTable.ts), so `Lane1.PT` is `Main.Lane1.PT`. */
+function keyOf(watch: Watch, name: string): string | null {
+  return watchNameOf(watch, name) ?? watchElementKey(watch, name)
+}
+
+/** The variable a bare name the program declares stands for, in any case: its inputs, outputs and bindable variables.
+ *  Only those are indexed, since walking the whole table (plcLink.ts `Aliases`) builds every alias of a large
+ *  program, about 0.9 s on an 800-part line. */
+function declaredAliasInAnyCase(aliases: ReadonlyMap<string, string>, tag: string): string | undefined {
+  const declared = declaredAliases(aliases)
+  if (declared.size === 0) return undefined
+  let m = declaredByUpper.get(aliases)
+  if (!m) {
+    m = new Map([...declared].map(([bare, target]) => [bare.toUpperCase(), target]))
+    declaredByUpper.set(aliases, m)
+  }
+  return m.get(tag.toUpperCase())
+}
+
+/**
+ * The running program's key for a tag a step names, or null when it has none. The tag is read as the rest of the
+ * editor reads it: IEC names ignore case, and a controller running one program instance also answers to its variables
+ * by bare name, so `OutCount` is `Main.OutCount` there (src/plc/DEVICE-IO.md, controller.plcAliases).
+ *
+ * A declared name is looked up first, in any case. Anything else is asked of the aliases by `get`, which builds the
+ * whole table only for a path inside a variable (`Lane1.Count`) and needs that path in its declared case.
+ */
+function tagKey(ctx: TutorialContext, watch: Watch, tag: string): string | null {
+  const own = keyOf(watch, tag)
+  if (own !== null) return own
+  const aliases = ctx.controller.plcAliases
+  if (!aliases) return null
+  const target = declaredAliasInAnyCase(aliases, tag) ?? aliases.get(tag)
+  return target === undefined ? null : keyOf(watch, target)
+}
+
+/** the running program's table, or null while it is stopped */
+const runningWatch = (ctx: TutorialContext): Watch | null => (ctx.state.running ? ctx.controller.plcWatch : null)
+
+/** the value of a tag of the running program, or undefined when it cannot be read */
+function tagValueOf(ctx: TutorialContext, tag: string): TagValue | undefined {
+  const watch = runningWatch(ctx)
+  const key = watch === null ? null : tagKey(ctx, watch, tag)
+  return key === null ? undefined : watch![key]
+}
+
 /** what a step waiting on a tag of the running program says while the tag cannot be read, or null when it can */
 function tagWait(ctx: TutorialContext, tag: string): string | null {
-  const watch = ctx.state.running ? ctx.controller.plcWatch : null
+  const watch = runningWatch(ctx)
   if (watch === null) return t(M.waitRunning, { tag })
-  return tag in watch ? null : t(M.waitNoTag, { tag })
+  return tagKey(ctx, watch, tag) !== null ? null : t(M.waitNoTag, { tag })
 }
 
 /** The scene's placed parts as committed: a placement still following the cursor is not a part yet (steps.ts
@@ -289,15 +346,15 @@ export function gateOf(a: TutorialAdvance): Gate {
       return { begin: modelCount, done: (ctx) => modelCount(ctx) > (typeof ctx.since === 'number' ? ctx.since : 0) }
     case 'tagValue': {
       const holds = (ctx: TutorialContext): boolean => {
-        const watch = ctx.state.running ? ctx.controller.plcWatch : null
-        return watch !== null && a.tag in watch && sameValue(watch[a.tag], a.equals)
+        const held = tagValueOf(ctx, a.tag)
+        return held !== undefined && sameValue(held, a.equals)
       }
       const times = a.times ?? 1
       const want = shown(a.equals ?? true)
       if (times <= 1) {
         return {
           done: holds,
-          waiting: (ctx) => tagWait(ctx, a.tag) ?? t(M.waitTagValue, { tag: a.tag, want, now: shown(ctx.controller.plcWatch?.[a.tag]) }),
+          waiting: (ctx) => tagWait(ctx, a.tag) ?? t(M.waitTagValue, { tag: a.tag, want, now: shown(tagValueOf(ctx, a.tag)) }),
         }
       }
       // Counts the times the tag came to hold the value, as this gate saw it. The overlay asks several times a
@@ -356,10 +413,10 @@ export function gateOf(a: TutorialAdvance): Gate {
           return 0
         },
         done: (ctx) => {
-          const watch = ctx.state.running ? ctx.controller.plcWatch : null
           const tag = a.tags[at]
-          if (watch === null || tag === undefined) return at >= a.tags.length
-          const now = tag in watch && sameValue(watch[tag], want)
+          if (runningWatch(ctx) === null || tag === undefined) return at >= a.tags.length
+          const held = tagValueOf(ctx, tag)
+          const now = held !== undefined && sameValue(held, want)
           if (now && !was) {
             at += 1
             // the next tag starts as not seen, so one already holding the value counts when it is its turn

@@ -120,6 +120,9 @@ step's text should say how to get there.
 The three counting conditions compare against the moment the step came up, so a scene that already holds a box does
 not pass "place a box".
 
+`tagValue` and `tagSequence` read a tag as the rest of the editor does: in any case, and by its bare name when the
+controller runs one program instance, so `OutCount` reads `Main.OutCount`.
+
 Three conditions check an outcome, where the others check an action:
 
 - `tagValue` with `times` passes when the tag came to hold the value that many times since the step came up, so

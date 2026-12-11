@@ -4,6 +4,9 @@ import { gateOf, hasInOrder, heldClipCount, partPoint, PLACE_SELECTORS, programU
 import { noteProblems, noteTestRun, noteTestsFinished, resetObserved } from './observed'
 import type { TutorialContext } from './steps'
 import { getCommand } from '../commands'
+import { memoryTable } from '../../core/watchTable'
+import { compile } from '../../plc/compile'
+import { Aliases, aliasesOfProgram } from '../../plc/link/plcLink'
 
 // A project's tutorial names places and conditions; this is where each name means something. A name the format
 // accepts and this module does not know would be a step that spotlights nothing, or never advances.
@@ -116,6 +119,52 @@ describe('conditions', () => {
 })
 
 describe('conditions that prove an outcome', () => {
+  it('reads a tag as the rest of the editor does: by its bare name under one program instance, and in any case', () => {
+    // a controller running one program instance keeps its variables as `Main.<name>` and answers to the bare name
+    const plcAliases = new Map([['OutCount', 'Main.OutCount'], ['Lift', 'Main.Lift'], ['Chain', 'Main.Chain']])
+    const running = (watch: Fake): TutorialContext => ctx({ running: true }, { plcWatch: watch, plcAliases })
+    const count = gateOf({ when: 'tagValue', tag: 'OutCount', equals: 3 })
+    expect(count.done(running({ 'Main.OutCount': 3 }))).toBe(true)
+    expect(count.waiting!(running({ 'Main.OutCount': 2 }))).toBe('Waiting for OutCount to be 3. It is 2.')
+    expect(gateOf({ when: 'tagValue', tag: 'outcount', equals: 3 }).done(running({ 'Main.OutCount': 3 }))).toBe(true)
+    expect(gateOf({ when: 'tagValue', tag: 'main.outcount', equals: 3 }).done(running({ 'Main.OutCount': 3 }))).toBe(true)
+    expect(gateOf({ when: 'tagValue', tag: 'Missing', equals: 3 }).waiting!(running({ 'Main.OutCount': 3 }))).toMatch(/no variable named Missing/)
+    // a member of a block instance, named under the program instance
+    expect(gateOf({ when: 'tagValue', tag: 'Main.Lane1.SpawnOK', equals: true }).done(running({ 'Main.Lane1.SpawnOK': true }))).toBe(true)
+    const seq = gateOf({ when: 'tagSequence', tags: ['Lift', 'chain'] })
+    seq.begin?.(running({ 'Main.Lift': false, 'Main.Chain': false }))
+    expect(seq.done(running({ 'Main.Lift': true, 'Main.Chain': false }))).toBe(false)
+    expect(seq.done(running({ 'Main.Lift': true, 'Main.Chain': true }))).toBe(true)
+  })
+
+  it("reads a running program's tags without building every bare-name alias", () => {
+    const program = compile(`PROGRAM Sorter
+VAR_INPUT Eye : BOOL; END_VAR
+VAR_OUTPUT Motor : BOOL; END_VAR
+VAR Fill : TON; END_VAR
+Fill(IN := Eye, PT := T#5s);
+Motor := Fill.Q;
+END_PROGRAM
+CONFIGURATION C
+  TASK T(INTERVAL := T#10ms, PRIORITY := 0);
+  PROGRAM Line WITH T : Sorter;
+END_CONFIGURATION`)
+    program.scan(0.1)
+    const plan = program.watchPlan!()!
+    const plcWatch = memoryTable(plan.layout, plan.memory.slice(0))
+    const plcAliases = aliasesOfProgram(program)
+    expect(plcAliases).toBeInstanceOf(Aliases)
+    const running = ctx({ running: true }, { plcWatch, plcAliases })
+    // a declared name, as spelled and in another case
+    expect(gateOf({ when: 'tagValue', tag: 'Motor', equals: false }).done(running)).toBe(true)
+    expect(gateOf({ when: 'tagValue', tag: 'motor', equals: false }).done(running)).toBe(true)
+    expect(gateOf({ when: 'tagValue', tag: 'EYE', equals: false }).done(running)).toBe(true)
+    // a block's input, which the table answers and does not list, named without the program instance
+    expect(gateOf({ when: 'tagValue', tag: 'Fill.PT', equals: 0 }).waiting!(running)).not.toMatch(/no variable named/)
+    expect(gateOf({ when: 'tagValue', tag: 'Nothing', equals: 0 }).waiting!(running)).toMatch(/no variable named Nothing/)
+    expect((plcAliases as Aliases).built).toBe(false)
+  })
+
   it('tagValue with times counts the times the tag came to hold the value since the step came up', () => {
     const gate = gateOf({ when: 'tagValue', tag: 'Chain', equals: true, times: 2 })
     const at = (v: boolean): TutorialContext => ctx({ running: true }, { plcWatch: { Chain: v } })
