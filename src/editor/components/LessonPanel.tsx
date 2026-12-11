@@ -11,6 +11,7 @@ import { isReadableTutorial } from '../../core/project/projectTutorial'
 import type { EditorState, EditorStore } from '../store/store'
 import { lessonPanelOnScreen, lessonView, subscribeLesson } from '../tutorial/lessonView'
 import { requestProjectTutorial, savedProjectTutorialRun } from '../tutorial/session'
+import { WALKTHROUGH_ID } from '../tutorial/walkthrough'
 import { requestAddToProject } from '../project/addToProject'
 import { TutorialOffer, TutorialQuestion, TutorialStepText } from './TutorialStepText'
 import { TrashIcon } from './toolbarIcons'
@@ -18,10 +19,12 @@ import { TrashIcon } from './toolbarIcons'
 const M = defineMessages('lesson', {
   stepCount: 'Step {n} of {total}',
   end: 'End tutorial',
+  close: 'Close',
   restart: 'Restart',
   restartTitle: 'Go back to the first step',
   restartProgramTitle: 'Go back to the first step and put the starting program back. Undo brings yours back.',
   back: 'Back',
+  skipStep: 'Skip',
   next: 'Next',
   prevStep: 'Previous step',
   nextStep: 'Next step',
@@ -220,6 +223,12 @@ export function LessonPanel({ store, state }: LessonPanelProps): ReactElement {
                     </button>
                   )}
                   {!reviewing && step.offer && <TutorialOffer command={step.offer} />}
+                  {/* a walkthrough explains, so a step waiting on the line never holds the person */}
+                  {!reviewing && view.skip && step.done && (
+                    <button className="tut-btn tut-btn-ghost" data-testid="tutorial-skip-step" onClick={view.skip}>
+                      {t(M.skipStep)}
+                    </button>
+                  )}
                   {reviewing ? (
                     <button className="tut-btn tut-btn-primary" onClick={view.next}>
                       {t(M.next)}
@@ -239,7 +248,7 @@ export function LessonPanel({ store, state }: LessonPanelProps): ReactElement {
       </ol>
       <div className="lesson-end">
         <button className="tut-btn tut-btn-ghost" onClick={view.end}>
-          {t(M.end)}
+          {t(view.id === WALKTHROUGH_ID ? M.close : M.end)}
         </button>
         <button className="tut-btn tut-btn-ghost" data-testid="lesson-restart" title={t(view.hasStart ? M.restartProgramTitle : M.restartTitle)} onClick={view.restart}>
           {t(M.restart)}

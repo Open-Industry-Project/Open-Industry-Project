@@ -6,10 +6,13 @@ import type { Object3D } from 'three'
 import { isCargoPart } from '../../core/frame'
 import { activeNav } from '../../core/navigation'
 import { partFootprint, toWorldXZ } from '../../core/parts/partGeometry'
-import type { ProjectionMode } from '../api'
+import type { FocusOptions, FocusSight, ProjectionMode, ViewDirection } from '../api'
 import { worldPerPixel } from './editorCamera'
 import { snapOrbitAngles, wrapAngle } from './orbitSnap'
 import { WHEEL_ZOOM, applyWheelZoom } from './wheelZoom'
+import { distanceUnderRoof, roofedShells } from './shellFraming'
+import { clearestView } from './viewSight'
+import type { PartInstance } from '../../core/types'
 import type { Entry, FocusAnim } from './viewTypes'
 import type { RenderView } from './view'
 
@@ -201,28 +204,71 @@ export function frameBounds(view: CameraHost, entries: readonly Entry[]): { cent
   return { center, radius }
 }
 
-export function focusOn(view: CameraHost, ids: readonly string[], opts?: { instant?: boolean }): void {
+/**
+ * Frame these parts (all of them for none). The camera keeps its direction unless `from` gives one, and stays under
+ * the roof of a building the parts are inside (shellFraming.ts). With several directions it takes the one from which
+ * the most of the `see` parts are clear of other parts, the first on a tie, and returns which of them stay hidden.
+ * `insetBottom` frames the parts in the part of the view a card does not cover.
+ */
+export function focusOn(view: CameraHost, ids: readonly string[], opts?: FocusOptions): FocusSight | null {
   const entries = ids.length
     ? ids.map((id) => view.entries.get(id)).filter((e): e is Entry => e !== undefined)
     : [...view.entries.values()]
   const { center, radius } = frameBounds(view, entries)
-  const dir = new Vector3().subVectors(view.camera.position, view.controls.target)
-  if (dir.lengthSq() < 1e-6) dir.set(1, 1, 1)
-  dir.normalize()
-  const dist = Math.min(Math.max(radius * FOCUS_DISTANCE_FACTOR, FOCUS_MIN_DISTANCE), view.controls.maxDistance)
+  const fit = Math.min(Math.max(radius * FOCUS_DISTANCE_FACTOR, FOCUS_MIN_DISTANCE), view.controls.maxDistance)
+  const shells = roofedShells(partsOf(view))
+  const from = opts?.from
+  const dirs: Vector3[] =
+    from === undefined
+      ? [new Vector3().subVectors(view.camera.position, view.controls.target)]
+      : typeof from[0] === 'number'
+        ? [new Vector3(...(from as ViewDirection))]
+        : (from as readonly ViewDirection[]).map((d) => new Vector3(...d))
+  const poseFrom = (d: Vector3): { pos: Vector3; target: Vector3 } => {
+    if (d.lengthSq() < 1e-6) d.set(1, 1, 1)
+    d.normalize()
+    const dist = distanceUnderRoof(center, d, fit, shells, FOCUS_MIN_DISTANCE)
+    const target = center.clone()
+    const inset = Math.min(Math.max(opts?.insetBottom ?? 0, 0), 0.8)
+    if (inset > 0) {
+      // the free part of the view runs from `inset` of the height up to the top, so its middle is `inset` above the
+      // view's middle in clip space: aim that far below the parts, along the camera's own up
+      const up = new Vector3(0, 1, 0).addScaledVector(d, -d.y)
+      if (up.lengthSq() > 1e-6) target.addScaledVector(up.normalize(), -dist * inset * Math.tan((view.camera.fov * Math.PI) / 360))
+    }
+    return { pos: target.clone().addScaledVector(d, dist), target }
+  }
+  const seeIds = opts?.see === undefined ? [] : typeof opts.see === 'string' ? [opts.see] : opts.see
+  const see = seeIds
+    .map((id) => view.entries.get(id))
+    .filter((e): e is Entry => e !== undefined)
+    .map((e) => ({ id: e.part.id, center: frameBounds(view, [e]).center, object: e.visual.object }))
+  const poses = dirs.map(poseFrom)
+  let pose = poses[0]!
+  let sight: FocusSight | null = null
+  if (see.length > 0) {
+    const host = { raycaster: view.raycaster, camera: view.camera, partsGroup: view.partsGroup, raycastParts: () => view.raycastParts(), drawn: (obj: Object3D) => zoomTargetable(view, obj) }
+    const best = clearestView(host, poses.map((p) => p.pos), see)
+    pose = poses[best.index]!
+    sight = best.sight
+  }
   if (opts?.instant) {
-    const to = center.clone().addScaledVector(dir, dist)
-    setCameraPose(view, { px: to.x, py: to.y, pz: to.z, tx: center.x, ty: center.y, tz: center.z }, { instant: true })
-    return
+    setCameraPose(view, { px: pose.pos.x, py: pose.pos.y, pz: pose.pos.z, tx: pose.target.x, ty: pose.target.y, tz: pose.target.z }, { instant: true })
+    return sight
   }
   view.nav.orbitPivot = null
   view.nav.focusAnim = {
     t: 0,
     fromTarget: view.controls.target.clone(),
-    toTarget: center,
+    toTarget: pose.target,
     fromPos: view.camera.position.clone(),
-    toPos: center.clone().addScaledVector(dir, dist),
+    toPos: pose.pos,
   }
+  return sight
+}
+
+function* partsOf(view: CameraHost): Iterable<PartInstance> {
+  for (const e of view.entries.values()) yield e.part
 }
 
 /**
@@ -752,12 +798,38 @@ export function setCameraPose(
   }
 }
 
+const easeFrom = new Vector3()
+const easeTo = new Vector3()
+const easeTurn = new Quaternion()
+const IDENTITY = new Quaternion()
+
+/**
+ * The camera's offset from its target turns on a sphere while its length eases, so an ease that changes direction
+ * swings around the target. Moving the position in a straight line instead cut through the scene: 30% closer halfway
+ * through a 90° axis snap, and through the target itself on a 180° one. An ease that keeps its direction (F-focus)
+ * takes the same path either way.
+ */
 export function updateFocus(view: CameraHost, dt: number): void {
   const anim = view.nav.focusAnim
   if (!anim) return
   anim.t = Math.min(anim.t + dt / FOCUS_DURATION, 1)
   const k = anim.t * anim.t * (3 - 2 * anim.t)
-  view.controls.target.lerpVectors(anim.fromTarget, anim.toTarget, k)
-  view.camera.position.lerpVectors(anim.fromPos, anim.toPos, k)
-  if (anim.t >= 1) view.nav.focusAnim = null
+  const target = view.controls.target.lerpVectors(anim.fromTarget, anim.toTarget, k)
+  const from = easeFrom.subVectors(anim.fromPos, anim.fromTarget)
+  const to = easeTo.subVectors(anim.toPos, anim.toTarget)
+  const fromLen = from.length()
+  const toLen = to.length()
+  if (fromLen < 1e-6 || toLen < 1e-6) {
+    view.camera.position.lerpVectors(anim.fromPos, anim.toPos, k)
+  } else {
+    // setFromUnitVectors turns opposite horizontal directions about world Y, so a flip swings level around the target
+    easeTurn.setFromUnitVectors(from.divideScalar(fromLen), to.divideScalar(toLen))
+    easeTurn.slerpQuaternions(IDENTITY, easeTurn, k)
+    from.applyQuaternion(easeTurn).multiplyScalar(fromLen + (toLen - fromLen) * k)
+    view.camera.position.copy(target).add(from)
+  }
+  if (anim.t >= 1) {
+    view.camera.position.copy(anim.toPos)
+    view.nav.focusAnim = null
+  }
 }

@@ -108,10 +108,12 @@ export type TutorialSpotlight = TutorialPlaceName | { place: TutorialPlaceName; 
  * came up, so a scene that already holds a part does not pass "place a part".
  */
 export type TutorialAdvance =
-  /** the simulation is running */
+  /** the simulation is running and not paused */
   | { when: 'running' }
   /** the simulation is stopped */
   | { when: 'stopped' }
+  /** the simulation is running and paused */
+  | { when: 'paused' }
   /** a part was placed in the scene since the step came up; `part` narrows it to one part id */
   | { when: 'partPlaced'; part?: string }
   /** one part is selected; `part` narrows it to a part id, `name` to the placed part's name */
@@ -149,6 +151,7 @@ const opt = (kind: FieldKind) => ({ kind, required: false }) as const
 export const TUTORIAL_CONDITIONS: Readonly<Record<TutorialAdvance['when'], Readonly<Record<string, { kind: FieldKind; required: boolean }>>>> = {
   running: {},
   stopped: {},
+  paused: {},
   partPlaced: { part: opt('string') },
   partSelected: { part: opt('string'), name: opt('string') },
   partOpened: { part: opt('string') },

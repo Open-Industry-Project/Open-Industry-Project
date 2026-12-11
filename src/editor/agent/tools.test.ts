@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_TOOLS, READ_ONLY_TOOLS, agentResultText, agentToolDefinitions, callAgentTool, type AgentController, type AgentToolContext } from './tools'
 import { EditorStore } from '../store/store'
+import { endWalkthrough, setWalkthroughBusy, walkthrough, walkthroughOverlayMounted, walkthroughShown, WALKTHROUGH_ID } from '../tutorial/walkthrough'
 import { registerPackage, unregisterPackage } from '../../core/parts/partRegistry'
 import type { PartPackage } from '../../core/parts/partPackage'
 import type { SdkPart } from '../../core/types'
@@ -647,6 +648,73 @@ describe('agent tools: run_test', () => {
     expect(await refused(c, 'delete_tutorial', { id: 'nope' })).toMatch(/has no tutorial 'nope'/)
     expect(await ok(c, 'delete_tutorial', { id: 'first-interlock' })).toEqual({ tutorials: [] })
     expect(c.store.getState().tutorialCount).toBe(0)
+  })
+
+  it('show_walkthrough hands steps to the overlay without keeping them, and get_context says how far the person got', async () => {
+    const c = ctx()
+    const steps = [
+      { title: 'The start button', text: 'This line latches the belt on.', spotlight: { place: 'program-text', text: 'Run := Start' } },
+      { title: 'Watch it', text: 'Press Play.', advance: { when: 'running' }, dim: false },
+    ]
+    // no overlay is mounted until the viewport is
+    expect(await refused(c, 'show_walkthrough', { title: 'How the belt starts', steps })).toMatch(/still loading/)
+    const leave = walkthroughOverlayMounted()
+    try {
+      // checked as a tutorial file is, and it shows no picture
+      expect(await refused(c, 'show_walkthrough', { title: 'x', steps: [{ title: 'x', text: 'y', action: 'click' }] })).toMatch(/action is not a step field/)
+      expect(await refused(c, 'show_walkthrough', { title: 'x', steps: [{ title: 'x', text: 'y', image: 'a.png' }] })).toMatch(/no picture or clip/)
+      // not over the app's tour or a project's tutorial the person is in
+      setWalkthroughBusy('the app tour')
+      expect(await refused(c, 'show_walkthrough', { title: 'How the belt starts', steps })).toMatch(/the app tour/)
+      setWalkthroughBusy(null)
+      const shown = (await ok(c, 'show_walkthrough', { title: 'How the belt starts', steps })) as { shown: string; steps: number; warnings?: string[] }
+      expect(shown.shown).toBe('How the belt starts')
+      expect(shown.steps).toBe(2)
+      // the program has no such line, so the ring finds nothing
+      expect(shown.warnings).toEqual([`step 1 "The start button": neither the program nor the tutorial's starting program contains 'Run := Start', so nothing is ringed until the person writes it`])
+      expect(walkthrough()?.tutorial.id).toBe(WALKTHROUGH_ID)
+      // the project keeps nothing
+      expect(c.store.getState().tutorialCount).toBe(0)
+      expect(c.store.projectTutorials()).toEqual([])
+      expect(((await ok(c, 'get_context')) as { walkthrough: unknown }).walkthrough).toEqual({ title: 'How the belt starts', showing: true })
+      // the overlay says the person closed it on the second step
+      endWalkthrough('closed', 1)
+      expect(walkthroughShown()).toBe(false)
+      expect(((await ok(c, 'get_context')) as { walkthrough: unknown }).walkthrough).toEqual({ title: 'How the belt starts', showing: false, ended: 'closed', onStep: 2 })
+    } finally {
+      leave()
+      endWalkthrough('closed', 0)
+    }
+  })
+
+  it("a walkthrough step's run is done on the step before's button, and save_tutorial asks the person for it instead", async () => {
+    const c = ctx()
+    const steps = [
+      { title: 'The wrapper', text: 'Loads stop here and are wrapped.' },
+      { title: 'Watch it', text: 'A load comes through.', run: 'play' },
+      { title: 'Look closer', text: 'The arm is mid-turn.', run: 'pause' },
+    ]
+    const leave = walkthroughOverlayMounted()
+    try {
+      expect(await refused(c, 'show_walkthrough', { title: 'x', steps: [{ title: 'x', text: 'y', run: 'play' }] })).toMatch(/step 1: 'run' happens on the press/)
+      expect(await refused(c, 'show_walkthrough', { title: 'x', steps: [steps[0], { ...steps[1], run: 'reset' }] })).toMatch(/must be one of play, pause, stop/)
+      // the press that does it has to be a Continue button
+      const gated = [{ ...steps[0], advance: { when: 'stopped' } }, steps[1]]
+      expect(await refused(c, 'show_walkthrough', { title: 'x', steps: gated })).toMatch(/step 2: 'run' happens on step 1's Continue button, and step 1 moves on by its advance/)
+      await ok(c, 'show_walkthrough', { title: 'The wrapper', steps })
+      // the tutorial the overlay runs has no action in it: the runs travel beside it
+      expect(walkthrough()?.tutorial.steps.some((s) => 'run' in s)).toBe(false)
+      expect(walkthrough()?.runs).toEqual([undefined, 'play', 'pause'])
+    } finally {
+      leave()
+      endWalkthrough('closed', 0)
+    }
+    await ok(c, 'save_tutorial', { tutorial: { format: 1, id: 'wrapper', title: 'The wrapper', steps } })
+    expect(c.store.projectTutorials()[0]!.steps).toEqual([
+      { title: 'The wrapper', text: 'Loads stop here and are wrapped.', advance: { when: 'running' }, dim: false },
+      { title: 'Watch it', text: 'A load comes through.', advance: { when: 'paused' }, dim: false },
+      { title: 'Look closer', text: 'The arm is mid-turn.' },
+    ])
   })
 
   it('save_test keeps a named spec in the project; run_test with no spec runs the kept ones', async () => {

@@ -85,6 +85,30 @@ export interface RenderStats {
 /** viewport camera projection (the Perspective/Orthogonal view toggle) */
 export type ProjectionMode = 'perspective' | 'orthographic'
 
+/** a direction to look from, toward the framed parts; any length */
+export type ViewDirection = readonly [number, number, number]
+
+/** how focusOn frames */
+export interface FocusOptions {
+  /** place the camera in this call instead of easing it there (capture_view, which may run while the window is
+   *  minimized and frames come about once a second) */
+  instant?: boolean
+  /** look from this direction instead of the camera's own; with several, the first from which `see` is in clear sight */
+  from?: ViewDirection | readonly ViewDirection[]
+  /** the parts that must not be hidden behind another one */
+  see?: string | readonly string[]
+  /** the share of the view's height, from the bottom, that something covers (a card): the parts are framed above it */
+  insetBottom?: number
+}
+
+/** what focusOn found of the `see` parts from where it put the camera */
+export interface FocusSight {
+  /** the tested parts another part hides in whole or in part, with the share of their test points in clear sight */
+  hidden: { id: string; clear: number }[]
+  /** `see` parts not tested, past the most it tests */
+  untested: string[]
+}
+
 /**
  * The camera a scene opens at when it has no remembered one: a ~14 m 3/4 of world zero. It suits the
  * default warehouse, where the first part is placed near the origin. A scene may declare its own opening
@@ -92,6 +116,17 @@ export type ProjectionMode = 'perspective' | 'orthographic'
  * for it takes precedence over both (editor/store/storePrefs viewport state).
  */
 export const DEFAULT_CAMERA_POSE = { px: 9, py: 7, pz: 9, tx: 0, ty: 0, tz: 0 } as const
+
+/**
+ * The four corners above the parts, the default iso first: focusOn's `from` for a frame that picks whichever sees
+ * its `see` parts clearest (a walkthrough step, capture_view's iso with parts).
+ */
+export const ISO_CORNERS: readonly ViewDirection[] = [
+  [1, 0.8, 1],
+  [-1, 0.8, 1],
+  [-1, 0.8, -1],
+  [1, 0.8, -1],
+]
 
 export type GizmoMode = 'transform' | 'move' | 'rotate'
 /**
@@ -561,9 +596,9 @@ export interface IRenderView {
    */
   snapToAxis(dir: Vector3): void
 
-  /** animate the camera to frame these parts (F key); `instant` places it in this call (capture_view, which may
-   *  run while the window is minimized and frames come about once a second) */
-  focusOn(ids: readonly string[], opts?: { instant?: boolean }): void
+  /** animate the camera to frame these parts (F key). Inside a building the camera stays under the roof. Returns
+   *  what it saw of `opts.see`, or null when nothing was asked. */
+  focusOn(ids: readonly string[], opts?: FocusOptions): FocusSight | null
 
   /** start follow mode: the camera rig tracks these parts' center as they move (double-F) */
   startFollow(ids: readonly string[]): void

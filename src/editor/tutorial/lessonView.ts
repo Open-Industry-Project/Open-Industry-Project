@@ -26,6 +26,9 @@ export interface LessonView {
   /** does the tutorial carry a starting program for restart to put back? */
   hasStart: boolean
   end: () => void
+  /** move on from a step that waits, without waiting: a walkthrough's, which explains and never holds the person.
+   *  null for a lesson, whose steps are the person's work */
+  skip: (() => void) | null
 }
 
 let view: LessonView | null = null

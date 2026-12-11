@@ -3,8 +3,9 @@
 // A project's tutorial (core/project/projectTutorial.ts) as steps the tour overlay runs. The file is data: a step
 // names a place and a condition from the format's fixed lists, and this module is where each name gets its meaning.
 // A place becomes selectors for the spotlight. A condition becomes a test of the app's state. Nothing here acts for
-// the person: no step selects, opens, writes or reveals anything. The one thing a step does is frame the camera on
-// the parts its `view` names, which changes neither the document nor the run.
+// the person: no step selects, opens, writes or reveals anything. A step frames the camera on the parts its `view`
+// names, which changes neither the document nor the run. The one thing more is an agent's walkthrough, whose steps
+// may play, pause or stop the run on the person's press (walkthrough.ts). A tutorial file cannot.
 
 import { defineMessages, t } from '../../core/i18n'
 import {
@@ -22,12 +23,20 @@ import { surfaceFor } from '../program/programWorkerClient'
 import { editTarget } from '../store/store'
 import { problemsClearFor, testFailedLast, testFailedWhy, testMark, testPassedSince } from './observed'
 import type { TutorialContext, TutorialStep } from './steps'
+import type { WalkthroughRun } from './walkthrough'
+import { ISO_CORNERS } from '../../render/api'
 
 const M = defineMessages('projectTutorialSteps', {
   continue: 'Continue',
   finish: 'Finish',
   waitPlay: 'Waiting for you to press Play.',
+  waitResume: 'The simulation is paused. Press Play to carry on.',
   waitStop: 'Waiting for you to press Stop.',
+  waitPause: 'Waiting for you to press Pause.',
+  waitPlayThenPause: 'Press Play, then Pause.',
+  continuePlay: 'Continue and play',
+  continuePause: 'Continue and pause',
+  continueStop: 'Continue and stop',
   waitRunning: 'Press Play. This step reads {tag} from the running program.',
   waitNoTag: 'The running program has no variable named {tag}.',
   waitTagValue: 'Waiting for {tag} to be {want}. It is {now}.',
@@ -238,10 +247,13 @@ interface Gate {
 /** How each condition is tested. */
 export function gateOf(a: TutorialAdvance): Gate {
   switch (a.when) {
+    // a paused run is not running here: a step after "pause and look" that waits on Play must wait for it
     case 'running':
-      return { done: (ctx) => ctx.state.running, waiting: () => t(M.waitPlay) }
+      return { done: (ctx) => ctx.state.running && !ctx.state.paused, waiting: (ctx) => t(ctx.state.paused ? M.waitResume : M.waitPlay), offer: 'sim.run' }
     case 'stopped':
-      return { done: (ctx) => !ctx.state.running, waiting: () => t(M.waitStop) }
+      return { done: (ctx) => !ctx.state.running, waiting: () => t(M.waitStop), offer: 'sim.stop' }
+    case 'paused':
+      return { done: (ctx) => ctx.state.running && ctx.state.paused, waiting: (ctx) => t(ctx.state.running ? M.waitPause : M.waitPlayThenPause), offer: 'sim.pause' }
     case 'partPlaced':
       return {
         begin: (ctx) => countPlaced(ctx, a.part),
@@ -372,11 +384,29 @@ export function gateOf(a: TutorialAdvance): Gate {
   }
 }
 
-/** Frame the camera on the placed parts a step's view names, each by its name or its id. A name no part has is skipped. */
-function frame(ctx: TutorialContext, names: readonly string[]): void {
+/** the most of the view's height the card may be taken to cover */
+const MAX_CARD_SHARE = 0.6
+
+/** The share of the 3D view's height, from its bottom, that the step's floating card covers. 0 with no card on it. */
+function cardShare(): number {
+  if (typeof document === 'undefined') return 0
+  const card = document.querySelector('.tut-card')?.getBoundingClientRect()
+  const vp = document.querySelector('.viewport')?.getBoundingClientRect()
+  if (!card || !vp || vp.height <= 0 || card.top >= vp.bottom || card.right <= vp.left || card.left >= vp.right) return 0
+  return Math.min((vp.bottom - Math.max(card.top, vp.top)) / vp.height, MAX_CARD_SHARE)
+}
+
+/**
+ * Frame the camera on the placed parts a step's view names, each by its name or its id. A name no part has is
+ * skipped. It looks from the corner above that sees the part the step marks clearest (render viewSight.ts), so a
+ * step looks the same each time it is shown, and the parts sit above the card when one covers the view.
+ */
+function frame(ctx: TutorialContext, names: readonly string[], marked: string | undefined): void {
   const want = new Set(names)
   const ids = placedParts(ctx).filter((p) => want.has(p.id) || (p.name !== undefined && want.has(p.name))).map((p) => p.id)
-  if (ids.length > 0) ctx.controller.view.focusOn(ids)
+  if (ids.length === 0) return
+  const see = marked !== undefined ? placedPartNamed(ctx, marked)?.id : undefined
+  ctx.controller.view.focusOn(ids, { from: ISO_CORNERS, ...(see !== undefined ? { see } : {}), insetBottom: cardShare() })
 }
 
 const programLineFinder = (text: string) => (): Element | null => programLine(text)
@@ -453,11 +483,26 @@ export function releaseClips(imageData: (name: string) => string | null): void {
 /** @internal for the spec: how many clips are held */
 export const heldClipCount = (): number => clipUrls.size
 
+const RUN_LABEL = { play: M.continuePlay, pause: M.continuePause, stop: M.continueStop } as const
+
+/** Put the run the way a walkthrough step asks: as the toolbar's Play, Pause and Stop would, and nothing if it already is. */
+export function operateRun(ctx: TutorialContext, run: WalkthroughRun): void {
+  const { running, paused } = ctx.state
+  if (run === 'play') {
+    if (!running) ctx.controller.run()
+    else if (paused) ctx.controller.setPaused(false)
+  } else if (run === 'pause') {
+    if (running && !paused) ctx.controller.setPaused(true)
+  } else if (running) ctx.controller.stop()
+}
+
 /**
  * The tutorial's steps for the overlay. `imageData` gives a picture's base64 by name (store.projectTutorialImage).
  * The button labels are getters, so they follow the locale. The text is the author's and is shown as written.
+ * `runs` is a walkthrough's (walkthrough.ts): what continuing onto each step does to the run. The step before's
+ * button does it, and its label says so. A tutorial file has none.
  */
-export function stepsOfTutorial(tutorial: ProjectTutorial, imageData: (name: string) => string | null): TutorialStep[] {
+export function stepsOfTutorial(tutorial: ProjectTutorial, imageData: (name: string) => string | null, runs: readonly (WalkthroughRun | undefined)[] = []): TutorialStep[] {
   const last = tutorial.steps.length - 1
   return tutorial.steps.map((s, i): TutorialStep => {
     const gate = s.advance ? gateOf(s.advance) : null
@@ -480,12 +525,15 @@ export function stepsOfTutorial(tutorial: ProjectTutorial, imageData: (name: str
       ...(s.image !== undefined && data !== null ? { image: imageUrl(s.image, data) } : {}),
       ...(clip !== null ? { video: clip } : {}),
       ...(gate ? { done: gate.done, ...(gate.begin ? { begin: gate.begin } : {}), ...(gate.waiting ? { waiting: gate.waiting } : {}), ...(gate.offer ? { offer: gate.offer } : {}) } : {}),
-      ...(s.view !== undefined ? { onEnter: (ctx: TutorialContext) => frame(ctx, s.view!.parts) } : {}),
+      ...(s.view !== undefined ? { onEnter: (ctx: TutorialContext) => frame(ctx, s.view!.parts, onPart?.name) } : {}),
       // a card in the middle of the window would cover what the camera was just pointed at
       ...((s.view !== undefined && s.spotlight === undefined) || onPart !== null ? { anchor: 'bottom' as const } : {}),
     }
     if (!gate && !s.question) {
-      Object.defineProperty(step, 'cta', { enumerable: true, get: () => t(i === last ? M.finish : M.continue) })
+      // the next step's run, done on this button (show_walkthrough has checked that this step ends on a button)
+      const next = i < last ? runs[i + 1] : undefined
+      if (next !== undefined) step.action = (ctx) => operateRun(ctx, next)
+      Object.defineProperty(step, 'cta', { enumerable: true, get: () => t(next !== undefined ? RUN_LABEL[next] : i === last ? M.finish : M.continue) })
     }
     return step
   })

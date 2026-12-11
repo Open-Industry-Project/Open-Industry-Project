@@ -43,9 +43,17 @@ describe('conditions', () => {
     }
   })
 
-  it('running and stopped follow the simulation', () => {
+  it('running, paused and stopped follow the simulation, and offer the command that gets there', () => {
     expect(gateOf({ when: 'running' }).done(ctx({ running: true }))).toBe(true)
+    // paused is not running: a step after "pause and look" that waits on Play waits for it
+    expect(gateOf({ when: 'running' }).done(ctx({ running: true, paused: true }))).toBe(false)
+    expect(gateOf({ when: 'paused' }).done(ctx({ running: true, paused: true }))).toBe(true)
+    expect(gateOf({ when: 'paused' }).done(ctx({ running: false, paused: true }))).toBe(false)
     expect(gateOf({ when: 'stopped' }).done(ctx({ running: true }))).toBe(false)
+    for (const [when, command] of [['running', 'sim.run'], ['paused', 'sim.pause'], ['stopped', 'sim.stop']] as const) {
+      expect(gateOf({ when }).offer, when).toBe(command)
+      expect(getCommand(command), command).toBeDefined()
+    }
   })
 
   it('partPlaced waits for a part placed after the step came up, not one the scene already had', () => {
@@ -295,12 +303,46 @@ describe('steps', () => {
     expect(steps[0]!.target).toEqual(['.dock-slot-tab[data-dock-tab="st"]:not(.active)'])
   })
 
-  it('a view frames the camera on the parts it names, by name or id, and does nothing else', () => {
+  it("a walkthrough's run is done by the step before's button, which says so, and only as the run needs", () => {
+    const steps = stepsOfTutorial(
+      { ...tutorial, steps: [{ title: 'A', text: 'x' }, { title: 'B', text: 'x' }, { title: 'C', text: 'x' }, { title: 'D', text: 'x' }] },
+      () => null,
+      [undefined, 'play', 'pause', 'stop'],
+    )
+    expect(steps.map((s) => s.cta)).toEqual(['Continue and play', 'Continue and pause', 'Continue and stop', 'Finish'])
+    expect(steps[3]!.action).toBeUndefined()
+    const calls: string[] = []
+    const controller = { run: () => calls.push('run'), stop: () => calls.push('stop'), setPaused: (p: boolean) => calls.push(`paused ${p}`) }
+    steps[0]!.action!(ctx({ running: false }, controller))
+    steps[0]!.action!(ctx({ running: true, paused: true }, controller))
+    steps[0]!.action!(ctx({ running: true, paused: false }, controller))
+    steps[1]!.action!(ctx({ running: true, paused: false }, controller))
+    steps[1]!.action!(ctx({ running: false }, controller))
+    steps[2]!.action!(ctx({ running: true }, controller))
+    steps[2]!.action!(ctx({ running: false }, controller))
+    // play starts a stopped run and carries on a paused one; nothing is done that the run already is
+    expect(calls).toEqual(['run', 'paused false', 'paused true', 'stop'])
+    // a tutorial file has none
+    expect(stepsOfTutorial({ ...tutorial, steps: [{ title: 'A', text: 'x' }, { title: 'B', text: 'x' }] }, () => null).every((s) => s.action === undefined)).toBe(true)
+  })
+
+  it('a view frames the camera on the parts it names, by name or id, from a fixed corner, and does nothing else', () => {
     const framed: string[][] = []
-    const steps = stepsOfTutorial({ ...tutorial, steps: [{ title: 'Look', text: 'x', view: { parts: ['Transfer', 'belt-a', 'Nothing'] } }] }, () => null)
+    const from: unknown[] = []
+    const steps = stepsOfTutorial(
+      { ...tutorial, steps: [{ title: 'Look', text: 'x', spotlight: { place: 'placed-part', name: 'Transfer' }, view: { parts: ['Transfer', 'belt-a', 'Nothing'] } }] },
+      () => null,
+    )
     const scene = { parts: [part('t1', 'x.transfer', {}, 'Transfer'), part('belt-a', 'x.belt'), part('other', 'x.belt')] }
-    steps[0]!.onEnter!(ctx({ scene }, { view: { focusOn: (ids: string[]) => framed.push(ids) } }))
+    const focusOn = (ids: string[], opts?: unknown): void => {
+      framed.push(ids)
+      from.push(opts)
+    }
+    steps[0]!.onEnter!(ctx({ scene }, { view: { focusOn, partWorldPosition: () => null } }))
     expect(framed).toEqual([['t1', 'belt-a']])
+    // the four corners in a fixed order, not the camera's own direction, which is whatever it last had, and the
+    // marked part is the one that must stay in sight
+    expect(from).toEqual([{ from: [[1, 0.8, 1], [-1, 0.8, 1], [-1, 0.8, -1], [1, 0.8, -1]], see: 't1', insetBottom: 0 }])
     expect(steps[0]!.action).toBeUndefined()
     // no part by those names: the camera stays where it is
     steps[0]!.onEnter!(ctx({ scene: { parts: [] } }, { view: { focusOn: (ids: string[]) => framed.push(ids) } }))

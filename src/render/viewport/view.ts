@@ -33,6 +33,8 @@ import { disposeCollisionProxy, refreshCollisionProxy } from './collisionProxyMe
 import { DEFAULT_CAMERA_POSE } from '../api'
 import type {
   BoxPick,
+  FocusOptions,
+  FocusSight,
   GizmoConstraint,
   GizmoHandle,
   GizmoSnap,
@@ -1628,8 +1630,8 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     this.handles.endDrag()
   }
 
-  focusOn(ids: readonly string[], opts?: { instant?: boolean }): void {
-    viewCamera.focusOn(this, ids, opts)
+  focusOn(ids: readonly string[], opts?: FocusOptions): FocusSight | null {
+    return viewCamera.focusOn(this, ids, opts)
   }
 
   startFollow(ids: readonly string[]): void {

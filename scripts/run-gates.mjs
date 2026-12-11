@@ -80,6 +80,10 @@ const GATES = [
     why: 'the near-wall auto-hide drops perimeter runs PER SIDE, and the granularity is the whole point - at facing-half granularity (what the old wall lighting bucketed by) a corner view hid all four walls. Also audits the merge mechanisms across the flips, which is where the roof auto-hide shipped a permanent staleness',
   },
   {
+    script: 'verify-focus-sight.mjs',
+    why: "a walkthrough step and capture_view's iso pick the corner that sees their parts clearest and stay under a building's roof (viewSight.ts, shellFraming.ts). The thresholds are judgement calls with no unit test, since they ray-test the drawn scene: this pins the corner choice, the `hidden` report, the 0.1 m allowance for what a part is mounted against, the roof cap and the cost. Checked to bite: with the allowance at 0 the mounted-part case fails",
+  },
+  {
     script: 'verify-wall-baked-shadows.mjs',
     why: 'the baked wall light fails SILENTLY - an unloaded lightmap, a stripped second UV set or the wrong world facing on a turned building costs no error, just flat or mis-lit walls. WebGL always, plus WebGPU where Edge is installed'
   },

@@ -72,7 +72,7 @@ A step:
 | `spotlight` | Optional. A place to ring. Without one the card sits in the middle of the window. |
 | `advance` | Optional. What moves the step on. Without one the step has a Continue button. |
 | `question` | Optional, in place of `advance`. `{ "choices": ["...", "..."], "answer": 1, "explain": "..." }`: 2 to 6 choices, the right one counted from 0. A wrong pick says so and can be tried again. The right one shows `explain` and a Continue button. |
-| `view` | Optional. `{ "parts": ["Right-angle transfer"] }` frames the camera on those placed parts, each by its name or id, when the step comes up. The person can move the camera afterwards. A name no part has is skipped. |
+| `view` | Optional. `{ "parts": ["Right-angle transfer"] }` frames the camera on those placed parts, each by its name or id, when the step comes up. It looks from above, from the first of the four corners (+X+Z, -X+Z, -X-Z, +X-Z) from which the part the step marks is not behind another part, so a step looks the same each time. Inside a building it stays under the roof, so name only the parts the step is about. On the floating card's layout the parts are framed above the card. The person can move the camera afterwards. A name no part has is skipped. |
 | `dim` | Optional. `false` leaves the app undimmed, for a step that asks the person to watch the scene. |
 
 A field the format does not have is refused with its name and the step it is in, so a misspelt `advance` does not
@@ -99,8 +99,9 @@ step's text should say how to get there.
 
 | `when` | Passes when | Takes |
 |---|---|---|
-| `running` | the simulation is running | |
+| `running` | the simulation is running and not paused | |
 | `stopped` | the simulation is stopped | |
+| `paused` | the simulation is running and paused | |
 | `partPlaced` | a part was placed since the step came up | `part` (a part id) |
 | `partSelected` | one part is selected | `part`, `name` (the placed part's name) |
 | `partOpened` | a part is open in the Part Editor | `part` |
@@ -131,6 +132,8 @@ Three conditions check an outcome, where the others check an action:
   program does not compile, or that the test ran and did not pass, with the check that failed.
 - `testsPassed` reads the results of Simulation > Run Project Tests. The step shows that command as a button. The
   person presses it, and the step passes on the result. A test kept in the project is how a lesson states what "working" means.
+- `running`, `stopped` and `paused` show Run, Stop and Pause as a button the same way. While the run is paused,
+  `running` waits for the person to carry on with Play.
 
 ## A programming lesson
 
@@ -154,6 +157,40 @@ A lesson is written as a file, by hand or by an agent. The agent tools `list_tut
 `delete_tutorial` ([agent-tools.md](agent-tools.md)) read and keep one in the open project. `list_tutorials` returns
 the format's two lists, and `save_tutorial` answers with warnings for a part, parameter, tag or test a step names
 that the project does not have, in its fields or in a phrase of its text.
+
+## Walkthroughs
+
+A person can ask an AI agent connected to the app how part of the project works: what a rung of the program does,
+or how a line sorts a box. The agent answers with `show_walkthrough` ([agent-tools.md](agent-tools.md)), which takes
+a title and steps in this format, and the app shows them in the Lesson panel. Each step rings what it explains: a
+line of the program with `program-text`, a part or one of its nodes with `placed-part`, a field or a panel.
+
+A walkthrough is the same run as a project's tutorial, with these differences:
+
+- It may operate the run, which a tutorial file never does. A step with `run: "play"`, `"pause"` or `"stop"` puts the
+  run that way when the person presses the step before's button, and that button says so ("Continue and play"). So
+  the step before ends on its button, with no `advance` or `question`, and the first step has no `run`. Going back
+  and forward again does not repeat it. A walkthrough never edits the document. The agent that shows it can already
+  operate the run with its own tools, so this adds nothing it could not do. It ties the run to the step the person is
+  reading, at the person's pace.
+- `save_tutorial` keeps the same steps as a lesson by turning each `run` into a wait on the step before: `running`,
+  `paused` or `stopped`, with the command as a button. The person presses it.
+- A step that waits has a Skip button, since a walkthrough explains and never holds the person. So a step can wait
+  for a moment in the run, such as a load leaving the deck, and the person can still move on before it comes.
+
+- The project does not keep it. It is not saved, offered or listed, it is not resumed after a reload, and it carries
+  no `start.program`, picture or clip. It writes nothing, so it also runs in a view-only editor.
+- The Lesson panel shows it in a project that has no tutorials, and leaves again when it ends. In the narrow layout
+  (a phone, or a desktop window under 820 px wide), which has no docks, it shows on the floating card at the foot
+  of the viewport, above the panel bar. The app's tour and a project's tutorials do not run in that layout.
+- It never dims the app, since it explains what is on screen.
+- A new walkthrough replaces the one showing. The agent cannot start one over the app's tour or a project's tutorial
+  that is running.
+- `get_context` returns `walkthrough`: the step the person is on and what it waits for, or whether they finished it
+  or closed it, and on which step.
+
+The holder is [tutorial/walkthrough.ts](../src/editor/tutorial/walkthrough.ts), and the tour overlay runs it under the
+id `~walkthrough`, which no tutorial file can have.
 
 ## In the app
 

@@ -5,6 +5,8 @@
 import { isReadableTutorial, TUTORIAL_CONDITIONS, TUTORIAL_FORMAT, TUTORIAL_ON_OPEN, TUTORIAL_PLACE_OPTIONS, TUTORIAL_PLACES, tutorialPartRefs, validateTutorial, type ProjectTutorial } from '../../core/project/projectTutorial'
 import type { EditorStore } from '../store/store'
 import { programUses } from '../tutorial/projectSteps'
+import { lessonView } from '../tutorial/lessonView'
+import { lastWalkthroughEnd, showWalkthrough, walkthrough, walkthroughRefusal, WALKTHROUGH_ID, WALKTHROUGH_RUNS, type WalkthroughRun } from '../tutorial/walkthrough'
 import { AgentToolError, assertEditable, str, type AgentTool } from './toolKit'
 
 const CANNOT_KEEP = 'this editor cannot keep tutorials (it is view-only, or in a shared project, which carries none)'
@@ -19,7 +21,7 @@ export function vocabulary(): Record<string, unknown> {
     places: Object.fromEntries(Object.entries(TUTORIAL_PLACES).map(([name, arg]) => [name, arg === null ? 'no argument: write the name as a string' : `{ place: '${name}', ${arg}: '...'${(TUTORIAL_PLACE_OPTIONS[name as keyof typeof TUTORIAL_PLACES] ?? []).map((o) => `, ${o}?: '...'`).join('')} }`])),
     conditions: Object.fromEntries(Object.entries(TUTORIAL_CONDITIONS).map(([when, fields]) => [when, Object.entries(fields).map(([k, f]) => `${k}${f.required ? '' : '?'}`)])),
     question: "{ choices: ['...', '...'], answer: <index from 0>, explain?: '...' }",
-    rule: 'A step never acts for the person: no selectors, scripts or actions. Grade the work with `testsPassed` and tests kept by save_test.',
+    rule: "A tutorial's step never acts for the person: no selectors, scripts or actions. Grade the work with `testsPassed` and tests kept by save_test. Only a walkthrough (show_walkthrough) may operate the run, with `run`; save_tutorial turns that into a wait.",
   }
 }
 
@@ -78,6 +80,43 @@ export function unknownNames(store: EditorStore, tutorial: ProjectTutorial, read
   return out
 }
 
+/** the condition a saved lesson waits on in place of a walkthrough's run: the person does it */
+const RUN_WAIT = { play: 'running', pause: 'paused', stop: 'stopped' } as const
+
+/**
+ * A walkthrough's `run` fields, taken out of its steps: the steps without them, for the tutorial format, which has
+ * no action, and the run of each step. The step before one has to end on its button, since that press does it.
+ */
+export function takeRuns(steps: unknown): { steps: unknown; runs: (WalkthroughRun | undefined)[] } {
+  if (!Array.isArray(steps)) return { steps, runs: [] }
+  const runs: (WalkthroughRun | undefined)[] = []
+  const bare = steps.map((s: unknown, i) => {
+    if (s === null || typeof s !== 'object' || !('run' in s)) {
+      runs.push(undefined)
+      return s
+    }
+    const { run, ...rest } = s as Record<string, unknown>
+    if (!(WALKTHROUGH_RUNS as readonly unknown[]).includes(run)) throw new AgentToolError(`step ${i + 1}: 'run' must be one of ${WALKTHROUGH_RUNS.join(', ')}`)
+    if (i === 0) throw new AgentToolError("step 1: 'run' happens on the press that moves onto the step, and the first step comes up with none: put it on a later step")
+    const before = steps[i - 1] as Record<string, unknown> | null
+    if (before !== null && typeof before === 'object' && ('advance' in before || 'question' in before))
+      throw new AgentToolError(`step ${i + 1}: 'run' happens on step ${i}'s Continue button, and step ${i} moves on by ${'advance' in before ? 'its advance' : 'its question'}: give step ${i} neither`)
+    runs.push(run as WalkthroughRun)
+    return rest
+  })
+  return { steps: bare, runs }
+}
+
+/** A walkthrough's steps as a lesson's: each `run` becomes a wait on the step before for the person to do it. */
+export function runsAsWaits(steps: unknown): unknown {
+  const { steps: bare, runs } = takeRuns(steps)
+  if (!runs.some((r) => r !== undefined)) return bare
+  return (bare as unknown[]).map((s, i) => {
+    const next = runs[i + 1]
+    return next === undefined ? s : { ...(s as Record<string, unknown>), advance: { when: RUN_WAIT[next] }, dim: false }
+  })
+}
+
 const titles = (store: EditorStore): { id: string; title: string }[] => store.projectTutorials().map((t) => ({ id: t.id, title: t.title }))
 
 export const listTutorials: AgentTool = {
@@ -107,7 +146,9 @@ export const saveTutorial: AgentTool = {
   },
   run: ({ store }, args) => {
     assertEditable(store)
-    const checked = validateTutorial(args.tutorial)
+    // a walkthrough's steps may come as they were shown: a lesson asks the person for each run instead
+    const given = args.tutorial
+    const checked = validateTutorial(given !== null && typeof given === 'object' && 'steps' in given ? { ...given, steps: runsAsWaits(given.steps) } : given)
     if (!checked.ok) throw new AgentToolError(checked.errors.join('; '))
     const tutorial = checked.tutorial
     if (!isReadableTutorial(tutorial)) throw new AgentToolError(`'format' must be ${TUTORIAL_FORMAT}`)
@@ -130,4 +171,66 @@ export const deleteTutorial: AgentTool = {
     if (!store.deleteProjectTutorial(id)) throw new AgentToolError(CANNOT_KEEP)
     return { tutorials: titles(store) }
   },
+}
+
+export const showWalkthroughTool: AgentTool = {
+  name: 'show_walkthrough',
+  description:
+    'Show the person, in the app, how part of the open project works: answer "what does this rung do" or "how does ' +
+    'this line sort a box" with steps they read in the Lesson panel while the app points at each thing. A step is ' +
+    'the tutorial step format (list_tutorials gives it): ring a line of the program with `{ place: "program-text", ' +
+    'text: "..." }`, a placed part or one node of it with `{ place: "placed-part", name, node?, label? }`, an ' +
+    'Inspector field, a panel; frame parts with `view`, naming only the parts the step is about (one parked far ' +
+    'away pulls the camera back to fit it); make a phrase a button that marks a part with ' +
+    '`[the eye](part:Name#node)`; quote Structured Text as its own paragraph. Explain one thing a step, in the order ' +
+    'it happens. To show it happening, give a step `run: "play"` (or "pause", "stop"): the run is put that way when ' +
+    'the person presses the step before\'s button, which says so, so that step ends on Continue (no advance or ' +
+    'question), and the first step has none. The line does not move at reading speed: to show a moment, a step can ' +
+    'wait for it with `advance` on `tagValue` or `tagSequence` and `dim: false` (the person can Skip a step that ' +
+    'waits), or ask a `question`. The camera frames from a corner that can see the marked part, above the card. ' +
+    'One thing to point at is one step. The project does not keep it: nothing is saved ' +
+    'or written, and a reload drops it. A walkthrough already showing is replaced. The person moves it on; ' +
+    'get_context `walkthrough` says which step they are on or how it ended. save_tutorial keeps the same steps as a ' +
+    'lesson if the person wants it again, each `run` turned into a wait for the person to press Play, Pause or Stop. ' +
+    '`warnings` lists what the steps name that the project does not have.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'what it explains, shown above the steps' },
+      steps: { type: 'array', description: '[{ title, text, spotlight?, view?, run?, advance? | question?, dim? }], 1 to 200', items: { type: 'object' } },
+    },
+    required: ['title', 'steps'],
+    additionalProperties: false,
+  },
+  run: ({ store }, args) => {
+    const steps = args.steps
+    if (Array.isArray(steps) && steps.some((s) => s !== null && typeof s === 'object' && ('image' in s || 'video' in s)))
+      throw new AgentToolError('a walkthrough shows no picture or clip: point at the thing itself with `spotlight` or `view`')
+    const taken = takeRuns(steps)
+    const checked = validateTutorial({ format: TUTORIAL_FORMAT, id: 'walkthrough', title: args.title, steps: taken.steps })
+    if (!checked.ok) throw new AgentToolError(checked.errors.join('; '))
+    const tutorial = checked.tutorial
+    if (!isReadableTutorial(tutorial)) throw new AgentToolError(`'format' must be ${TUTORIAL_FORMAT}`)
+    const refused = walkthroughRefusal()
+    if (refused !== null) throw new AgentToolError(refused)
+    showWalkthrough(tutorial, taken.runs)
+    const warnings = unknownNames(store, tutorial)
+    return { shown: tutorial.title, steps: tutorial.steps.length, ...(warnings.length > 0 ? { warnings } : {}) }
+  },
+}
+
+/** Where the person is in the walkthrough an agent showed, or how the last one ended; null when none was shown. */
+export function walkthroughContext(): Record<string, unknown> | null {
+  const shown = walkthrough()
+  if (shown !== null) {
+    const view = lessonView()
+    const at = view !== null && view.id === WALKTHROUGH_ID ? view : null
+    return {
+      title: shown.tutorial.title,
+      showing: true,
+      ...(at !== null ? { step: at.index + 1, of: at.steps.length, stepTitle: at.steps[at.index]?.title, ...(at.waiting !== null ? { waitingFor: at.waiting } : {}) } : {}),
+    }
+  }
+  const ended = lastWalkthroughEnd()
+  return ended === null ? null : { title: ended.title, showing: false, ended: ended.end, onStep: ended.step + 1 }
 }

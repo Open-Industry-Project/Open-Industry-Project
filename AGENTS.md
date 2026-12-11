@@ -160,7 +160,10 @@ eslint enforces both.
 - **A project's tutorials are data only** ([docs/project-tutorials.md](docs/project-tutorials.md)): a step names a
   place and a condition from the fixed lists in [projectTutorial.ts](src/core/project/projectTutorial.ts). Never give
   the format a selector, a script or an action, and never make a step act for the person. A step's `view` frames the
-  camera and is the one exception: no step may edit the document or operate the run. Start and Restart, which the
+  camera and is the one exception: no step of a tutorial file may edit the document or operate the run. An agent's
+  walkthrough ([walkthrough.ts](src/editor/tutorial/walkthrough.ts)) may operate the run (`run`: play, pause, stop)
+  on the person's press and never edits. `save_tutorial` turns each `run` into a wait, so the file format never gains
+  an action. Start and Restart, which the
   person presses, put the tutorial's `start.program` back as one undo step. A new place or condition
   is an entry in the core list and one in [projectSteps.ts](src/editor/tutorial/projectSteps.ts).
 - **The PLC panel is [PlcPanel.tsx](src/editor/components/plc/PlcPanel.tsx)**: it owns the program file and the window

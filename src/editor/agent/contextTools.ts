@@ -8,6 +8,7 @@ import type { SdkPart } from '../../core/types'
 import { readPlcReading } from '../program/plcReading'
 import { syncFolderAndReport } from '../project/projectFolderSync'
 import { reviewChanges } from './agentReview'
+import { walkthroughContext } from './tutorialTools'
 import { round, type AgentTool } from './toolKit'
 
 /** a selection this long is summarised past this many parts: the ids an agent acts on fit, a box-select of a hall does not */
@@ -19,10 +20,16 @@ export const getContext: AgentTool = {
     'What the person is looking at, so "this part", "these conveyors" or "the line I am on" can be resolved: the ' +
     "selected parts, the part isolated for editing, the PLC panel's open POU and cursor line and word, whether the " +
     'sim runs, and the active tool. Also the review of your own edits: the steps the person has not yet kept or ' +
-    'reverted, what they changed, and how the person last answered (a "reverted" answer means your edits are gone).',
+    'reverted, what they changed, and how the person last answered (a "reverted" answer means your edits are gone). ' +
+    '`walkthrough` is the one show_walkthrough put up: the step the person is on and what it waits for, or how it ended. ' +
+    '`camera` is where the 3D view looks from and at, in metres, and its projection (capture_view from "current" shows it).',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  run: ({ store, session }) => {
+  run: ({ store, session, controller }) => {
     const s = store.getState()
+    const view = controller?.view
+    // where the camera comes to rest: a step's framing eases it there over a quarter second
+    const pose = view?.restingPose()
+    const camera = pose && view ? { position: [pose.px, pose.py, pose.pz].map(round), target: [pose.tx, pose.ty, pose.tz].map(round), projection: view.projectionMode() } : null
     const byId = new Map(s.scene.parts.map((p) => [p.id, p]))
     const selected = s.selectedIds.flatMap((id) => {
       const p = byId.get(id)
@@ -53,6 +60,8 @@ export const getContext: AgentTool = {
             }
           : null,
       lastAnswer: activity?.answer ?? null,
+      walkthrough: walkthroughContext(),
+      camera,
     }
   },
 }

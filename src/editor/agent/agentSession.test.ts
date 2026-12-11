@@ -148,6 +148,14 @@ describe('agent tools: get_context', () => {
       release()
     }
   })
+
+  it("reports where the camera comes to rest, without moving it, and null before there is a view", async () => {
+    const c = setup()
+    expect((await call(c, 'get_context')).camera).toBeNull()
+    const view = { restingPose: () => ({ px: 1.23456, py: 2, pz: 3, tx: 0, ty: 0.5, tz: -1 }), projectionMode: () => 'perspective' }
+    const withView = { ...c, controller: { view } as unknown as AgentToolContext['controller'] }
+    expect((await call(withView, 'get_context')).camera).toEqual({ position: [1.235, 2, 3], target: [0, 0.5, -1], projection: 'perspective' })
+  })
 })
 
 describe('agent review: the compare', () => {

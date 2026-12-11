@@ -6,6 +6,8 @@ import { cargoKindName } from '../../core/frame'
 import { cargoTiltDeg, cargoYawDeg } from '../../core/project/projectProbe'
 import { duplicateParts } from '../../core/parts/partDuplicate'
 import { assetsBusy, whenAssetsQuiet } from '../../render/gltf'
+import { ISO_CORNERS } from '../../render/api'
+import type { FocusSight } from '../../render/api'
 import type { SceneJSON } from '../../core/types'
 import {
   AGENT_LABEL,
@@ -94,8 +96,8 @@ export const captureView: AgentTool = {
   description:
     'Take a picture of the 3D view, without the editor around it, the selection outline or the gizmo, to see what ' +
     'was built: whether parts meet, a sensor faces the belt, a model sits inside its footprint, boxes flow or pile ' +
-    'up (call it while running). Frames `parts` (default: every part but the building) from `from`: iso (default), top, front ' +
-    '(from +Z), back, left (from -X), right, or current (the camera as it is). The camera goes back to where the ' +
+    'up (call it while running). Frames `parts` (default: every part but the building) from `from`: iso (default; with `parts`, from whichever of the four corners above sees them clearest, named in `corner`: a corner that shows some of every part wins over one that hides a part behind another; `hidden` lists the parts still covered from it, each with `clear`, the share of it in sight, so a part at 0 needs another shot of it alone or from another side; only the first 12 are tested, the rest are in `sightUntested`), top, front ' +
+    '(from +Z), back, left (from -X), right, or current (the camera as it is, or turned to `parts` if given). Inside a building the camera stays under the roof, so a wide frame may not fit every part. The camera goes back to where the ' +
     "user had it unless `keepCamera` is true. Returns an image within about 6 s; if the scene is still loading it " +
     'shoots anyway and the result carries `assetsSettled: false` or `partsHeld` (parts not drawn yet), so call it ' +
     "again in a moment for the settled view. `from: 'window'` instead takes the whole editor " +
@@ -140,16 +142,23 @@ export const captureView: AgentTool = {
     const deadline = performance.now() + CAPTURE_WAIT_MS
     const assetsSettled = assetsBusy() ? await byDeadline(whenAssetsQuiet(), deadline) : true
     await byDeadline(view.whenPartsRevealed(), deadline)
+    let sight: FocusSight | null = null
     try {
-      if (from !== 'current') {
-        // aim from the asked side at the current target, then let focusOn frame the parts along that direction
-        const [dx, dy, dz] = VIEW_FROM[from]!
-        const len = Math.hypot(dx, dy, dz)
-        const dist = Math.hypot(pose0.px - pose0.tx, pose0.py - pose0.ty, pose0.pz - pose0.tz) || 10
-        view.setCameraPose({ px: pose0.tx + (dx / len) * dist, py: pose0.ty + (dy / len) * dist, pz: pose0.tz + (dz / len) * dist, tx: pose0.tx, ty: pose0.ty, tz: pose0.tz }, { instant: true })
-      }
       // placed at once, not eased: an ease advances per frame, and a minimized window draws about one a second
-      if (from !== 'current' || parts) view.focusOn(parts ?? [], { instant: true })
+      if (from === 'iso' && asked !== undefined && asked.length > 0) {
+        // the corner that sees the named parts clearest, as a walkthrough step frames
+        sight = view.focusOn(asked, { instant: true, from: ISO_CORNERS, see: asked })
+      } else {
+        if (from !== 'current') {
+          // aim from the asked side at the current target, then let focusOn frame the parts along that direction
+          const [dx, dy, dz] = VIEW_FROM[from]!
+          const len = Math.hypot(dx, dy, dz)
+          const dist = Math.hypot(pose0.px - pose0.tx, pose0.py - pose0.ty, pose0.pz - pose0.tz) || 10
+          view.setCameraPose({ px: pose0.tx + (dx / len) * dist, py: pose0.ty + (dy / len) * dist, pz: pose0.tz + (dz / len) * dist, tx: pose0.tx, ty: pose0.ty, tz: pose0.tz }, { instant: true })
+        }
+        // 'current' without parts is the camera as the person has it
+        if (from !== 'current' || asked) view.focusOn(parts ?? [], { instant: true })
+      }
       if (selected.length > 0) ctx.store.selectMany([])
       bare = bareCanvas()
       if (!bare) throw new AgentToolError('the 3D view is not on screen')
@@ -162,8 +171,13 @@ export const captureView: AgentTool = {
       return new AgentImageResult(
         {
           from,
-          framed: asked ?? (parts ? 'every part but the building' : 'the whole scene'),
+          framed: asked ?? (from === 'current' ? 'nothing: the camera as it was' : parts ? 'every part but the building' : 'the whole scene'),
           camera: { position: [p.px, p.py, p.pz].map(round), target: [p.tx, p.ty, p.tz].map(round) },
+          // which of the four iso corners it chose
+          ...(from === 'iso' && asked !== undefined && asked.length > 0 ? { corner: `${p.px >= p.tx ? '+' : '-'}x${p.pz >= p.tz ? '+' : '-'}z` } : {}),
+          // named parts another part covers from that corner, with the share of each in clear sight
+          ...(sight && sight.hidden.length > 0 ? { hidden: sight.hidden } : {}),
+          ...(sight && sight.untested.length > 0 ? { sightUntested: sight.untested } : {}),
           running: ctx.store.getState().running,
           // the shot may show the scene part-loaded: capture again in a moment
           ...(assetsSettled ? {} : { assetsSettled: false }),

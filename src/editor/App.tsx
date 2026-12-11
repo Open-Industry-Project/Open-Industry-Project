@@ -49,6 +49,7 @@ import { connectDesktopFileOpens } from './desktop/desktopFileOpen'
 import { importProjectFile } from './project/importProjectFile'
 import { TutorialOverlay } from './components/TutorialOverlay'
 import { useLessonCode } from './tutorial/lessonCode'
+import { subscribeWalkthrough, walkthroughShown } from './tutorial/walkthrough'
 import { PHONE_QUERY } from './demo/phoneDemo'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import { DesktopUpdateToast } from './components/DesktopUpdateToast'
@@ -412,7 +413,7 @@ function nullView(): IRenderView {
     endResizeDrag() {},
     setRuler() {},
     snapToAxis() {},
-    focusOn() {},
+    focusOn: () => null,
     startFollow() {},
     stopFollow() {},
     isFollowing: () => false,
@@ -511,9 +512,12 @@ export function App({ store, sim }: AppProps) {
   const [bottomHeights, setBottomHeights] = useState<BottomHeights>(readBottomHeights)
   // which dock slot (Left / Right / Bottom) holds each panel - reorganizable
   const [storedLayout, setDockLayout] = useState<DockLayout>(readDockLayout) // what is saved; drawn without the Lesson panel until the project has a tutorial
-  const dockLayout = useMemo(() => (state.tutorialCount > 0 ? storedLayout : hideDockPanel(storedLayout, 'lesson')), [storedLayout, state.tutorialCount])
+  // an agent's walkthrough is read in the Lesson panel too, in a project that keeps no tutorial (tutorial/walkthrough.ts)
+  const walkthroughShowing = useSyncExternalStore(subscribeWalkthrough, walkthroughShown)
+  const lessonWanted = state.tutorialCount > 0 || walkthroughShowing
+  const dockLayout = useMemo(() => (lessonWanted ? storedLayout : hideDockPanel(storedLayout, 'lesson')), [storedLayout, lessonWanted])
   // the Lesson panel is fetched for a project that has a tutorial, and its dock is empty until it has come
-  const lesson = useLessonCode(state.tutorialCount > 0)
+  const lesson = useLessonCode(lessonWanted)
   // null = closed; otherwise the tab the dialog opens on (Keyboard from '?' and the Help menu,
   // Preferences from the Settings command)
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)
@@ -1574,8 +1578,10 @@ export function App({ store, sim }: AppProps) {
         {controllerPropsOpen && controller && <ControllerDialog store={store} state={state} controller={controller} onClose={() => setControllerPropsOpen(false)} />}
         {assignControllerOpen && <AssignControllerDialog store={store} state={state} onClose={() => setAssignControllerOpen(false)} />}
       </Suspense>
-      {/* active onboarding tour - desktop only (it drives the catalog + PLC panel, absent on mobile) */}
-      {!isMobile && controller && <TutorialOverlay store={store} state={state} controller={controller} view={view} />}
+      {/* the tour and the tutorials. In the narrow layout only an agent's walkthrough runs (the tour drives the catalog
+          and the PLC panel, absent there), and a change of layout mounts it afresh, so the tour starts and resumes as
+          it does on a wide one */}
+      {controller && <TutorialOverlay key={isMobile ? 'narrow' : 'wide'} narrow={isMobile} store={store} state={state} controller={controller} view={view} />}
       {/* in-browser behavior-script editor (Monaco) - one shared mount, opened from anywhere via the store */}
       {state.behaviorEditTarget && (
         <Suspense fallback={null}>

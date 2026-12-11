@@ -72,7 +72,7 @@ import { installLibraryPart, listLibraryParts } from './libraryTools'
 import { installShelfPart, listShelfParts, putPartOnShelf } from './shelfTools'
 import { checkProgram, getPou, listPous, setPou, traceTags } from './programTools'
 import { CARGO_LIST_MAX, captureView, deleteTest, duplicatePartsTool, getCargo, undoTool } from './viewTools'
-import { deleteTutorial, listTutorials, saveTutorial } from './tutorialTools'
+import { deleteTutorial, listTutorials, saveTutorial, showWalkthroughTool } from './tutorialTools'
 import { pauseTool, resumeTool, stepTool } from './simTools'
 import { getContext, syncFolder } from './contextTools'
 import { assignControllerTool, listControllers, runInstanceOnTool, setControllerTool } from './controllerTools'
@@ -1167,6 +1167,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   listTutorials,
   saveTutorial,
   deleteTutorial,
+  showWalkthroughTool,
   undoTool,
 ]
 
@@ -1203,6 +1204,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'run_test',
   'list_tests',
   'list_tutorials',
+  'show_walkthrough',
 ])
 
 /**
