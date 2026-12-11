@@ -187,6 +187,14 @@ try {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } })
   page.on('pageerror', (e) => !benign(String(e)) && errors.push(`pageerror: ${String(e)}`))
   page.on('console', (m) => m.type() === 'error' && !benign(m.text()) && errors.push(`console: ${m.text()}`))
+  // the editor reports a simulation error or hang with alert(), which ends the run: keep its text, or a run that
+  // stopped reads only as "could not be held"
+  const dialogs = []
+  page.on('dialog', (d) => {
+    dialogs.push(d.message())
+    errors.push(`the editor said: ${d.message()}`)
+    d.dismiss().catch(() => {})
+  })
 
   // a cold dev server reloads the page once, and a src/ save elsewhere fires HMR: boot again when that happens
   const boot = async () => {
@@ -322,7 +330,15 @@ try {
     if (started) throw new Error(started)
     const stepTo = (t) => page.evaluate((until) => window.__oip.controller.stepBy({ until }).then((d) => d?.simTime ?? null), t)
     const held = await page.evaluate(() => window.__oip.controller.stepBy({ steps: 0 }).then((d) => d?.simTime ?? null))
-    if (held === null) throw new Error('the run could not be held')
+    if (held === null) {
+      const said = dialogs.at(-1)
+      // the engine's JavaScript glue served from vite's dependency cache is older than its .wasm (a jolt-physics
+      // install whose bindings changed), and the first call across them fails with this message
+      const glue = said && /null function/.test(said)
+        ? ' The physics engine\'s JavaScript and its .wasm do not match: after installing a jolt-physics build, delete node_modules/.vite and restart the dev server.'
+        : ''
+      throw new Error(`the run stopped before it could be held${said ? ` (${said})` : ''}.${glue}`)
+    }
     // the program's values as the held run has them, by the names a test uses
     const readTags = (names) =>
       page.evaluate((keys) => {
