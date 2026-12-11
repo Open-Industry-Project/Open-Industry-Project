@@ -497,14 +497,26 @@ export function simReadyBehavior(part: SimReadyPart, name: string): string {
     ...list('lamps (ctx.lamps)', h.lamps),
     `definePart({`,
   ]
+  const params: string[] = []
+  const declared = new Set<string>()
+  const param = (key: string, spec: string): void => {
+    if (declared.has(key)) return
+    declared.add(key)
+    params.push(`    ${/^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key)}: ${spec},`)
+  }
   if (part.bed) {
-    lines.push(
-      `  params: {`,
-      `    length: { type: 'number', default: ${part.bed.length}, min: ${part.bed.length}, max: ${part.bed.length}, hidden: true, handle: { kind: 'face', axis: 'x' }, desc: 'Bed length, fixed by the model.' },`,
-      `    width: { type: 'number', default: ${part.bed.width}, min: ${part.bed.width}, max: ${part.bed.width}, hidden: true, handle: { kind: 'face', axis: 'z' }, desc: 'Bed width, fixed by the model.' },`,
-      `  },`,
-    )
-  } else lines.push(`  params: {},`)
+    param('length', `{ type: 'number', default: ${part.bed.length}, min: ${part.bed.length}, max: ${part.bed.length}, hidden: true, handle: { kind: 'face', axis: 'x' }, desc: 'Bed length, fixed by the model.' }`)
+    param('width', `{ type: 'number', default: ${part.bed.width}, min: ${part.bed.width}, max: ${part.bed.width}, hidden: true, handle: { kind: 'face', axis: 'z' }, desc: 'Bed width, fixed by the model.' }`)
+  }
+  // the params the model's conveyor declaration names, which the part must declare to load. The speed starts at 0,
+  // as this script runs nothing; the friction at what the surface kind grips without one.
+  const c = part.header.conveyor
+  if (typeof c?.speedParam === 'string')
+    param(c.speedParam, `{ type: 'number', default: 0, min: -3, max: 3, step: 0.01, unit: 'm/s', label: 'Speed', desc: 'The conveying speed the host shows before the behavior runs (belt scroll, roller spin, the flow arrow). Set it to the machine\\'s speed, and drive the decks with ctx.setSurfaceVelocity.' }`)
+  if (typeof c?.frictionParam === 'string')
+    param(c.frictionParam, `{ type: 'number', default: ${c.surface === 'roller' ? 0.42 : 0.59}, min: 0, step: 0.01, label: 'Friction', desc: 'Grip between the running surface and a standard carton, the figure a belt datasheet quotes.' }`)
+  if (typeof c?.reverseParam === 'string') param(c.reverseParam, `{ type: 'boolean', default: false, hidden: true, desc: 'Set by the snap to turn the flow around.' }`)
+  lines.push(...(params.length ? [`  params: {`, ...params, `  },`] : [`  params: {},`]))
   lines.push(`  step(ctx) {`, `  },`, `})`, ``)
   return lines.join('\n')
 }

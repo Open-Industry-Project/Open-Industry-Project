@@ -36,7 +36,9 @@ A GLB in metres, +Y up, as glTF requires. The scene's `extras.oip` says the file
   [part-authoring-guide.md](part-authoring-guide.md)), and the import says when it is not there. Without it the
   origin is the scene's.
 - `conveyor`: the manifest's `conveyor` declaration as written. With a `straight` bed the behavior gets the locked
-  `length` and `width` params the guide describes, measured from the conveying decks no joint moves.
+  `length` and `width` params the guide describes, measured from the conveying decks no joint moves. It also
+  declares the params the declaration names, so the part loads as imported: `speedParam` at 0 m/s (the script runs
+  nothing yet), `frictionParam` at the grip its `surface` kind has without one, `reverseParam` as a hidden boolean.
 
 A file without a scene `extras.oip` is not sim-ready and is put on a link as any model is.
 
