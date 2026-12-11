@@ -59,11 +59,11 @@ real part needs it, the same rule that governs param types and `ctx` commands.
 | kind | binds to | renders | drag yields | used by |
 |---|---|---|---|---|
 | `face` | a `number` | ± dot on the named face | scalar along that axis (opposite face fixed) | the box X/Z/Y resize dots |
-| `arc` | a `number` (the sweep, degrees) + sibling `innerRadiusParam` / `widthParam` | an angle dot on the arc end + a width dot on the outer rim | sweep degrees / width | the curved-conveyor arc handles ([curved-conveyor](../examples/parts/curved-conveyor/part.js)); declaring it marks the part a curved conveyor |
+| `arc` | a `number` (the sweep, degrees) + sibling `innerRadiusParam` / `widthParam` | an angle dot on the arc end + a width dot on the outer rim | sweep degrees / width | the curved-conveyor arc handles ([curved-conveyor](../examples/parts/curved-conveyor/part.js)); the dots need only a conveying part, and the manifest's `conveyor: { bed: 'arc' }` makes the part a curved conveyor |
 | `path` | `numberList` of `[length, tilt]` | tail dot + one node per row | per-segment length (tail shifts to hold the head) | the belt's tail + segment-end dots |
 | `flexPath` | `numberList` of `[x, z]` control points + a length param | an infeed dot (the origin) + one dot per point on the deck plane | a point: that point and the bed length the new path implies (infeed holds). The infeed: the part's position and heading, every point re-expressed so the path holds in the world. A shape past the length range or hinge limit stops at the limit (core `flexPull`) | the flex conveyor, pulled into shape by its points |
 | `rigSize` | a `number` + a rig `link` and its local `axis` (`'x'` / `'z'`) | a dot on the link's axis at `value/2`, following the posed link; an `'x'` and a `'z'` handle on one link also draw the outline between them | twice the pointer's distance along that axis | the six-axis robot's EOAT tool size; rig parts only |
-| `sweep` | a `numberList` of `[extent, radius, rise, bank]` rows + a sibling `widthParam` | per row an extent dot on the centreline at its end and a rise dot standing outside the deck there, plus one width dot on the outer edge halfway along | the row's extent in its own declared unit (degrees of turn on a curved row, metres on a straight one), the row's rise, or the deck width | the swept bed, a deck that turns and climbs ([part-authoring-guide](part-authoring-guide.md#a-deck-that-turns-and-climbs-the-sweep-bed)); declaring it marks the part a swept conveyor and shapes its deck and collision facets |
+| `sweep` | a `numberList` of `[extent, radius, rise, bank]` rows + a sibling `widthParam` | per row an extent dot on the centreline at its end and a rise dot standing outside the deck there, plus one width dot on the outer edge halfway along | the row's extent in its own declared unit (degrees of turn on a curved row, metres on a straight one), the row's rise, or the deck width | the swept bed, a deck that turns and climbs ([part-authoring-guide](part-authoring-guide.md#a-deck-that-turns-and-climbs-the-sweep-bed)); with the manifest's `conveyor: { bed: 'sweep' }` it makes the part a swept conveyor and shapes its deck and collision facets, and without the bed it draws no dots |
 
 **A handle need not bind every number it shapes.** The `sweep` handle's radius column stays an Inspector field,
 as the `arc` handle's `innerRadius` does: dragging a radius swings everything downstream of the row about a centre
@@ -72,8 +72,9 @@ Every kind is in this table: `partGizmos.test.ts` fails if one is missing.
 
 **The belt's gizmo is a `path` handle**, not a special case. Its tail and segment dots come from
 declaring `handle: { kind: 'path', … }` on the `segments` numberList, and `face` on `width`. The
-layout and pick code composes several handles on one part. Any custom part that carries a `[length, tilt]` table
-gets the same handles with no extra code.
+manifest's `conveyor: { bed: 'path' }` is what makes the part a belt conveyor (core `isBeltLike`), and the tail
+and segment dots need it too. The layout and pick code composes several handles on one part. Any custom part that
+carries a `[length, tilt]` table and declares the `path` bed gets the same handles with no extra code.
 
 A handle may also carry **snap facts**: static geometry the snap engine needs that the handle's param
 already anchors.
@@ -117,23 +118,33 @@ generated-file change is needed to carry a handle. The author just adds the fiel
 
 Three places read the package's declared handles, not the static `PART_DEFS` table and not `part.type`:
 
-- **`effectiveResize(part)`** derives `{ x, y, z }` from a part's declared `face` handles (the static
+- **`effectiveResize(part)`** derives `{ x, y, z }` from a part's declared `face` handles, and a `path` handle also sets `x` (the static
   building keeps its `PART_DEFS[type].resize` flag). The resize-handle visibility check in
   [controller/gizmo.ts](../src/editor/controller/gizmo.ts) (`pushResizeHandles`) uses it.
 - [handles.ts](../src/render/viewport/handles.ts) does a **kind dispatch** over the part's declared handles
   (a `path` handle lays out belt dots).
-- `resizePart` in [partGeometry.ts](../src/core/parts/partGeometry.ts) is a **generic drag→param applier** driven
-  by the handle descriptor (which param, which column, which clamp), not an `axis → 'length' | 'width'` map.
+- `resizePart(part, axis, sign, newExtent)` in [partGeometry.ts](../src/core/parts/partGeometry.ts) applies a
+  face-handle drag. It writes the param `resizeParamKey` finds from the part's declared `face` handles, not a
+  fixed `axis → 'length' | 'width'` map. The caller clamps the extent to the param's min/max (`partNumberRange`)
+  first. `resizePart` applies the bay snap itself. It has no column handling: `path` rows go through the belt
+  functions below.
 
 **There is no scale gizmo, and R is unbound.** A scale gizmo would be a second, weaker resize path: fixed
 param keys, centre-symmetric (wrong for tail-origin conveyors), and none of `resizePart`'s rules (height,
 belt last segment, incline, bay snap). Parts have no transform scale at all (position + rotation + params).
 Size is a param the part rebuilds itself from, so a stretch gesture has nothing to act on. The face handles
 show in every gizmo tool, and **Select (V)** shows them without the move/rotate gizmo. That covers what a
-separate Resize tool would do, which would only be Select minus box-select. Every drag that changes a part's
-size goes through `resizePart`, which holds the opposite face fixed. For a vertical face it reads the
-origin's place in the height off the footprint before and after, so base-origin parts (fence, shape) and
-centre-origin cargo (the box) both resize correctly. Don't add a gizmo that changes size params directly.
+separate Resize tool would do, which would only be Select minus box-select.
+
+A face-handle drag goes through `resizePart`, which holds the opposite face fixed. For a vertical face it reads
+the origin's place in the height off the footprint before and after, so base-origin parts (fence, shape) and
+centre-origin cargo (the box) both resize correctly. The other handle kinds have their own paths in
+[controller/drag.ts](../src/editor/controller/drag.ts): an `arc` drag writes the sweep or width param with the
+position held, the belt dots use core `resizeBeltTail` / `resizeBeltSegmentLength`, a `sweep` dot uses core
+`resizeSweepRow`, and a `rigSize` dot writes its param in `moveRigGizmo`. A new size handle is a declared handle
+kind whose drag lives in drag.ts and streams transient scenes that commit as one undo step. Its geometry rule
+goes in a core resolver (reuse `resizePart` for a face), and a value it writes from a drag is clamped to the
+param's range with `partNumberRange`.
 
 ## Non-goals
 

@@ -1,8 +1,9 @@
 # Part SDK vocabulary
 
-The words a part is described in, where each is declared, and why. The current package format is 6
+The words a part is described in, where each is declared, and why. The current package format is 7
 (`PACKAGE_FORMAT` in [src/core/parts/partPackage.ts](../src/core/parts/partPackage.ts)). Stored packages from format 4 on load through
-`PACKAGE_UPGRADES` ([partUpgrade.ts](../src/core/parts/partUpgrade.ts)), which records what each of those formats renamed. This page describes only the current words.
+`PACKAGE_UPGRADES` ([partUpgrade.ts](../src/core/parts/partUpgrade.ts)), which records what each of those formats changed: the renamed words, and from format 6 a program
+param's default rows counted from 1. This page describes only the current words.
 
 ## The test
 
@@ -19,7 +20,7 @@ A part is five things, and each lives in one place:
 | **Params** | the part's Inspector interface: sizes, speeds, colours, PLC tags | script, `definePart({ params })` (so `ctx.params` is typed from it) |
 | **Body** | what it physically is: links (shape, place, look, physics), drawn submeshes, models, materials | manifest (links, assets, materials) + script `geometry()` (drawn submeshes) |
 | **Connectors** | how it meets other parts, and what meeting does to each | manifest (`snap`) |
-| **Behavior** | what it does each tick: tags, motion, sensing, cargo, lamps | script, `step(ctx)` |
+| **Behavior** | what it does each tick: tags, motion, sensing, cargo, lamps | script, `step(ctx)` or `react(ctx)` |
 
 **The one rule an author needs:** the manifest says what the part is (body and connectors). The script says what it
 does (behavior), what the user can set (params), and anything it draws in code. Names the manifest already declares
@@ -55,7 +56,8 @@ A one-box conveyor is a rig with one `conveys` box. There is no separate deck ge
   On a link, `finishParam` names an enum param whose options are finishes, so the Inspector picks the look.
 - **`material`** names a package material. **`color`** is a flat tint.
 - Belt scroll and roller spin go with the finish: they are how that material looks when it moves. A drawn submesh
-  can also declare `scroll` and `spin` itself (a chain's links, a pulley).
+  can also declare `scroll` and `spin` itself (a chain's links, a pulley). A mesh link turns its model's own nodes
+  (rollers, drums) with `spinNodes`.
 - **`outline`** is a primitive link's wireframe edge colour. **`opacity`** on a link is idle translucency. On a lamp
   it is the lit lens.
 
@@ -72,6 +74,7 @@ These are separate from `finish`, so a look never switches behaviour on:
 | `bed: true` | link on a conveying rig | the solid belongs to the conveyor bed, so cargo sliding across it does not snag |
 | `notchable: true` | box link | the walking deck, which a neighbour's edge mount notches ([part-snap-stairs.md](part-snap-stairs.md)) |
 | `conveys: true` | box link | a conveying surface, at the velocity the behavior sets |
+| `friction: number` | link | the surface's friction, on the scale of a conveyor's `frictionParam` (0 to 2). Omitted is the host's 0.6. A side guard has none, and a `conveys` deck takes the conveyor's `frictionParam` |
 
 `sideGuard` and the platform's railing cut are different words because the rules differ: a guard also thickens,
 merges and has no friction, while a railing does none of that.
@@ -79,13 +82,15 @@ merges and has no friction, while a railing does none of that.
 ## Solidity: `collision`
 
 - On a link, omitted means the shape's default: a `box` or `cylinder` collides as itself, and a `mesh`, `cone`,
-  `frame`, `label` or `leg` does not. `collision: 'none'` renders the link with no body. On a `mesh` link,
-  `collision: { box: [x, y, z] }` collides as a box centred on the link origin.
+  `frame`, `label` or `leg` does not. `collision: 'none'` renders the link with no body. On a `mesh` or `frame` link,
+  `collision: { box: [x, y, z] }` collides as a box centred on the link origin. On a `frame` that box draws nothing
+  of its own.
 - On a drawn submesh, `collision: 'box' | 'hull'` makes it solid. Omitted means decorative.
 
 ## Showing and hiding: `showParam`
 
-`showParam` names a boolean param that hides a link, arrayed or not, and it survives the railing cut. A sensor
+`showParam` names a boolean param that hides a link, arrayed or not, and it survives the railing cut. Written
+`'param=value'`, it names an enum param instead, and the link exists only while that param holds `value`. A sensor
 beam's own `showParam` hides only the drawn line. Its `rangeParam` sets the beam's length, for sensing and drawing.
 
 ## Lamps
@@ -96,8 +101,9 @@ A link or submesh carries `lamps: [{ name, emissive, offColor?, opacity? }]`. `e
 
 ## Grippers: `grip`
 
-A link with `grip` is a gripper, and the block sizes what it takes: `zone`, or `radius` (the pickup sphere), and
-`forks`. Any link can still be commanded to grip at the host's 0.2 m default reach. The script's `grippers` list is
+A link with `grip` is a gripper, and the block sizes what it takes: `zone`, or `radius` (the pickup sphere) with
+`radiusParams` to size it from params, and `forks`. `takes` names the one part the gripper is made for: it takes a
+single body of that part and holds it at a set place. Any link can still be commanded to grip at the host's 0.2 m default reach. The script's `grippers` list is
 only a typing aid, like `joints` and `lamps`.
 
 ## Footprint: `bounds`
@@ -116,9 +122,10 @@ way sizes follow params.
 
 The host reads no param by its name. A part declares what it means:
 
-- **`conveyor: { bed?, surface, speedParam?, reverseParam?, frictionParam? }`** in the manifest says the part is a
-  conveyor to its neighbours: its bed kind (`'straight'`, `'spur'`, `'path'`, `'arc'`, `'turntable'`), what cargo
-  rides on, and which params are the speed, the flow reversal and the surface's friction against a carton. The viewport's drag handles only decorate it; they do not decide it.
+- **`conveyor: { bed?, surface, speedParam?, reverseParam?, frictionParam?, endRollerInset? }`** in the manifest says
+  the part is a conveyor to its neighbours: its bed kind (`'straight'`, `'spur'`, `'path'`, `'arc'`, `'sweep'`,
+  `'turntable'`), what cargo rides on, and which params are the speed, the flow reversal and the surface's friction
+  against a carton. `endRollerInset` sets how far in from each end an `arc` roller bed's first and last axles stand. The viewport's drag handles only decorate it; they do not decide it.
 - **`commsParam`** names an optional boolean param that connects the part's tags to the PLC. The wiring check reads
   it. A part without one is connected by each tag field that names a tag; no built-in declares one.
 
@@ -139,7 +146,9 @@ a stored part keeps.
 
 ## Behavior
 
-`step(ctx)` runs each tick. The timestep is `ctx.dt`.
+`step(ctx)` runs each tick. The timestep is `ctx.dt`. A part that only answers its inputs has `react(ctx)` in its
+place: it is called on the first tick, when something the host hands it changes, and when its last call asked with
+`ctx.again()`. Otherwise what it last commanded stands. A part has one or the other, not both.
 
 - **`setJoint` / `setGrip` / `setEmissive` next to the `joints` / `grips` / `lamps` bags** are not duplicates: with
   names declared, a computed name (`'h' + i`) is a type error on the bag, and the setter is its typed spelling.

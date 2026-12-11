@@ -124,10 +124,12 @@ could point at a part the project does not have (`packageDependencies`). The cas
   (`productRefsOf`, followed by `missingLibraryCopies`, the CLIs' `projectLibrary` and the editor's `forSim`, which
   hands the sim worker every product the scene's parts name). The Spawner (`oip.box-spawner`) defaults to `oip.box`
   and the Pallet Spawner to `oip.pallet`.
-- The controller promotes a selected spawned body to the part of its kind by name (`promoteCargoBoxes`): `oip.tote`
-  or `oip.pallet` at a standard size, else `oip.box`. That makes run state (dropped at Stop), not a document part,
-  and the registry lookup resolves the project's copy. A body whose part the project does not hold (a tote in a project
-  that never added the Tote from Containers) stays transient.
+- The controller promotes a selected spawned body to the cargo part it was spawned as, with the params it was made
+  with and its live colour (`promoteCargoBoxes`, `promotedAs` in editor/controller/liveCargo.ts). A kind-only
+  `ctx.spawn({ kind })` names its part through `kindSpawnRef` (core/frame.ts): `oip.tote` or `oip.pallet` at a
+  standard size, else `oip.box`. That makes run state (dropped at Stop), not a document part, and the registry lookup
+  resolves the project's copy. A body made as no product stays transient, and so does a body whose part the project
+  does not hold (a tote in a project that never added the Tote from Containers).
 
 Updating a part offers to update the parts it names. Parts name each other by id, with no version ranges.
 
@@ -271,7 +273,9 @@ proves the old copies still draw (the Diverter's model and the six-axis robot's 
 ## Rooms
 
 A room carries copies of the parts in it, built-ins included, so definitions agree across peers. Each package
-travels in the Y.Doc as one JSON `blob`, re-sent whole when it changes (`src/collab/schema.ts` `packageFields`).
+travels in the Y.Doc as three fields (`src/collab/schema.ts` `packageFields`): `def` (the manifest as JSON),
+`behavior` (the source) and `blob` (its assets, materials and thumbnail as JSON, `''` when it has none).
+`writePackage` writes each field only when it differs, and a changed `blob` is re-sent whole.
 Embedded asset bytes in that blob would be re-sent with every change, and a reference with no hash would resolve
 against each peer's own app, so two app versions could draw different models in one room.
 

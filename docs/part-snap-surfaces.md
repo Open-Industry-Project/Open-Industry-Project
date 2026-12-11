@@ -41,11 +41,14 @@ The surface part never sees the device. This is the same host-resolves contract 
 that kind the target offers, and the mount is solved against each. The best-ranked one is taken, by the rule of
 [part-snap-connectors.md](part-snap-connectors.md):
 
-1. If `accepts === 'conveyorGuard'`, a conveyor advertises it automatically (every conveyor is an SDK part).
-   The rails are inferred from the bed by `straightGuardHost`, at **that bed's own origin convention**
-   (`isTailOriginConveyor`, the same predicate the side-merge segments use). A belt-like bed is tail-origin
-   (`x 0..length`). Every other straight conveyor, such as the SDK roller bed or a spur, is centre-origin
-   (`x −length/2..+length/2`). Assuming the tail form here would shift the mountable band half a bed forward on
+1. If `accepts === 'conveyorGuard'`, a conveyor with a `path` (belt-like) bed or a rectangle bed (`straight`
+   or `spur`, read by `rectangleBedOf`) advertises it automatically. An `arc`, `sweep` or `turntable` bed has
+   no implicit guard rails. The rails are inferred from the bed by `straightGuardHost`, at **that bed's own
+   origin convention** (`isTailOriginConveyor`, the same predicate the side-merge segments use). A belt-like
+   bed is tail-origin (bed `x 0..length`). Its mounting rail runs to the ends of its frame (`partFootprint`),
+   which reach past the bed by the end drums, so a device can stand at the discharge end where the belt hands
+   over. A straight or spur bed, such as the SDK roller bed, is centre-origin, and its rail runs
+   `x −length/2..+length/2`. Assuming the tail form here would shift the mountable band half a bed forward on
    a centre-origin host. The rear half of a roller bed would then refuse a device, and a bed's length of empty
    air past its discharge end would accept one.
 2. Each of the target's `snap.surfaces` whose `kind === accepts` is a rail pair. Its `lengthParam`/`widthParam`
@@ -86,8 +89,10 @@ engine, as with gizmo handle kinds ([part-gizmos.md](part-gizmos.md#non-goals)).
 
 ## Non-goals
 
-- **Inclined / non-flat surfaces** (`beltPath`): rails are flat, and the declaration has no height sampler
-  for a ramped mount surface.
+- **Inclined / non-flat declared surfaces** (`beltPath`): a declared surface's rails are flat, at the part's
+  origin height, and the declaration has no height sampler for a ramped mount surface. A conveyor's own guard
+  rails are not limited this way. They follow a belt's tilted segments and an inclined straight's tilt, so a
+  device seats at the rail's height where it lands.
 - **Explicit-segment surfaces**: surfaces reuse the conveyor's parallel-rail-pair model. Arbitrary mountable
   geometry needs an explicit segment list or a different kind. (The top-face case is the `deck` kind.)
 - **`track` surfaces** (the roller-grid seat): the harder twin. It is coupled to `rollerStations` and

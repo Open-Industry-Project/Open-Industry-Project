@@ -16,9 +16,10 @@ guard are all declarations.
 
 **A host has edges; a guest meets one; meeting it has declared effects; links react by declaration.**
 
-- **Edges come from what the host already is.** A `deck` surface (`snap.surfaces`, with a `heightParam` for anything
-  that climbs to it) has four edges, `posX`, `negX`, `posZ`, `negZ`. A conveyor bed has two guard edges, derived from
-  its geometry.
+- **Edges come from what the host already is.** A `deck` surface (`snap.surfaces`) has four edges, `posX`, `negX`,
+  `posZ`, `negZ`. The surface needs a `heightParam` for the host's cuts (`opens`, `notch`, `lift`) to resolve, and
+  for a guest that climbs from the floor. Without one a guest still seats, but nothing is cut. A conveyor bed has two
+  guard edges, derived from its geometry.
 - **A guest meets an edge through a connector it already declares.**
   - `snap.edgeMount` meets a deck edge. Facing `'along'` (the default) it lies on the rim, coplanar: a barrier, a gate.
     Facing `'into'` its `at` point (moved by `atParams`) sits on the edge and its `alongParam` width runs along it: a
@@ -46,7 +47,8 @@ The shipped stairs declare `edgeMount` facing `'into'` with `fromFloor` on `numS
 
 A gate in a platform railing is `edgeMount: { accepts: 'deck', alongParam: 'width', reach: 1, opens: true }`. A ramp is
 the stairs' declaration with a length param in place of the step count, with one caveat. `fromFloor` fits its param in
-whole units (rounded, at least 1; [snapEdges.ts](../src/core/snap/snapEdges.ts) `snapEdgeMountInto`). So a ramp gets a
+whole units: rounded, at least 1, and clamped to the param's declared range. The rise it fits to is the deck height,
+and at least `STAIRS_MIN_RISE` ([snapEdges.ts](../src/core/snap/snapEdges.ts) `snapEdgeMountInto`). So a ramp gets a
 continuous fit only by making its unit small (a fine `scale` on the axis-1 `atParams` entry), and `lift` absorbs the
 residual. None of them needs a new word.
 
@@ -55,7 +57,7 @@ residual. None of them needs a new word.
 | Piece | File |
 |---|---|
 | the words (`SnapEdgeMount`, `SnapParamOffset`, `SnapMount.opens`) | [partApi.ts](../src/core/parts/partApi.ts) |
-| the link words (`onEdge`, `anchor`, `dropWhenMounted`), validation, the format 2 -> 3 upgrade | [partPackage.ts](../src/core/parts/partPackage.ts) (types), [partValidateRig.ts](../src/core/parts/partValidateRig.ts) (validation), [partUpgrade.ts](../src/core/parts/partUpgrade.ts) (upgrade) |
+| the link words (`onEdge`, `anchor`, `dropWhenMounted`), validation, the refusal of the old words | [partPackage.ts](../src/core/parts/partPackage.ts) (types), [partValidateRig.ts](../src/core/parts/partValidateRig.ts) (validation, and the refusal of `railing`, `stairFoot` and `role`), [partValidate.ts](../src/core/parts/partValidate.ts) (the refusal of `snap.stairMount`) |
 | the contact point, shared by the seat and the cut so they cannot disagree | [snapConnectors.ts](../src/core/snap/snapConnectors.ts) `edgeMountContact` |
 | the seat (`'along'`: `snapEdgeMount`; `'into'`: `snapEdgeMountInto`) | [snapEdges.ts](../src/core/snap/snapEdges.ts) |
 | which guests meet which edges, and the gaps, notches and lifts | [structureConnections.ts](../src/core/structureConnections.ts) |

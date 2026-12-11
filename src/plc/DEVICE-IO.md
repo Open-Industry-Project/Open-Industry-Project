@@ -21,7 +21,7 @@ drops the program to STOP worker-side and comes back as a `plcFault` message.
 
 > **Why the worker.** In the render loop the scan would exchange tags at *frame* cadence: inputs sampled
 > from the last frame the rAF loop happened to see, outputs landing a frame hop later. Timer cadence is
-> frame-independent either way (the fixed-timestep `ScanEngine`), but input sampling and reaction latency
+> frame-independent either way (the fixed-timestep `TaskScheduler`), but input sampling and reaction latency
 > would depend on the render frame rate, so timing-sensitive logic would behave differently at 30 vs 120 fps. In
 > the step loop there is no main-thread hop on the latency path.
 
@@ -38,10 +38,11 @@ one. A frame's watch table is a copy of the program's memory taken between two s
 
 - **When.** One default controller, in a cross-origin isolated page (`plcThreadWanted`), whatever the program's
   size. `?plcthread=0` turns it off. Several controllers,
-  and a program on the walker engine, scan on the sim worker as before.
+  and a run under `?plcengine=walker` (which turns the thread off), scan on the sim worker as before.
 - **How they talk.** Two flags and a few buffers of shared memory ([`plcThreadWire.ts`](../sim/plcThreadWire.ts)).
   The sim worker asks from inside a step, where it cannot take a message, so nothing crosses by message once a run
-  has started. A tag crosses as a number in a slot its name was given once.
+  has started. A tag crosses as a number in a slot its name was given once; a text tag's UTF-16 units go in the table's text area,
+  written afresh with each table.
 - **What it gains.** The scan and the rest of the step overlap, so a step costs the parts plus the longer of the
   two. Measured on a 420-part line whose program scans in 1.6 ms a step: 4.4 to 3.2 ms a step. On the 2,000-part
   reference line (`e2e/_reference.mjs`), which has almost no physics to overlap with: 146 to 154 steps a second.
@@ -66,8 +67,8 @@ controller makes.
 - **What it gains.** Nothing is compiled, and the programs scan on the code the last run left optimised. Measured on
   a generated 6,000-line program: 336 ms to compile against 0.4 ms to restart, 35 ms for the first step's scans
   against 0.9 ms, and 0.7 to 0.8 ms a step over the first six seconds against 0.4 ms.
-- **When not.** A run that ended in a fault, other program text, other controllers, and a program on the walker
-  engine are compiled as on a first run. One controller is kept, and any other run ends it. The first run after a
+- **When not.** A run that ended in a fault, other program text, other controllers, and a run under
+  `?plcengine=walker` are compiled as on a first run. One controller is kept, and any other run ends it. The first run after a
   program edit is a first run.
 - **How it shows.** `StepStats.plcKept`.
 
@@ -77,17 +78,17 @@ Gated by the restart cases of `plcGroup.test.ts` and `plcThread.test.ts`, and by
 ## The device-IO tag bridge (the whole bus)
 
 An SDK part's behavior reads and writes PLC tags **by name**: `ctx.readTag`/`writeTag` (BOOL) and
-`ctx.readNumber`/`writeNumber` (INT/REAL). `writeTag` also takes a number and writes it as `writeNumber` does. A text travels the same way through `ctx.readText`/`writeText`, to and from a `STRING` or `WSTRING` variable: it is bound by name only, since a text has no direct address, and it is cut to the variable's capacity when stored. There is no per-type binding table: a part authored to read
+`ctx.readNumber`/`writeNumber` (INT/REAL). `writeTag` also takes a number and writes it as `writeNumber` does. A text travels the same way through `ctx.readText`/`writeText`, to and from a `STRING` or `WSTRING` variable: it is bound by name only, since a text has no direct address, and it is cut to the variable's capacity when stored (a part's write is first cut to 1,024 characters). There is no per-type binding table: a part authored to read
 `"Run"` and write `"AtEnd"` is wired as soon as a program declares those tags.
 
 ```
   each fixed step, in the worker (PlcHost.interleave, before world.step()):
 
-  behaviors' last-step ctx.writeTag/writeNumber ─► world.behaviorTagWrites()
-                                                          │
-  plc.setExternalInputs(flattened tags) ─► ScanEngine.advance(1/hz) ─► PlcLink.step(%I, dt) ─► %Q
-                                                          │
-  world.setBehaviorInputTags(%Q) ◄────────────────────────┘  ─► ctx.readTag/readNumber, the step about to run
+  behaviors' last-step ctx.writeTag/writeNumber/writeText ─► world.behaviorTagWrites()
+                                                                    │
+  plc.setExternalInputs(flattened tags) ─► TaskScheduler.advance(1/hz) ─► PlcLink.step(%I, dt) ─► %Q
+                                                                    │
+  world.setBehaviorInputTags(%Q) ◄──────────────────────────────────┘  ─► ctx.readTag/readNumber/readText, the step about to run
 ```
 
 - **part → PLC.** A behavior's tag writes are flattened across parts (`SimWorld.behaviorTagWrites`, same
@@ -135,9 +136,9 @@ the **parts** give it (`wiredBindings` in [`wiring.ts`](wiring.ts)):
 - a tag parts both publish and read is an input: a part drives it, so the program must not.
 
 That is the rule the OPC UA link follows on a real controller, where a variable is found by name and
-the parts decide which way it goes. The editor computes the bindings where the scene is (`controller.ts`
+the parts decide which way it goes. The editor computes the bindings where the scene is (`editor/controller/program.ts`
 `runProgram`), from the same `checkWiring` walk the Problems dock runs, and ships them with the source
-(`runProgram`'s `wired`); `LocalPlcLink(source, wired)` adds them to its I/O lists, ignoring any name the
+(each controller's `wired`, in the `PlcRun` list `runProgram` sends); `LocalPlcLink(source, wired)` adds them to its I/O lists, ignoring any name the
 program cannot bind that way, so a scene saved against another version of the program is harmless. Play, the
 Problems dock, `check-wiring` and the project-test runner all bind the same way, so a program that passes a
 project test runs the same in the app.
@@ -154,7 +155,7 @@ A program pasted from a PLC or another tool is usually one `PROGRAM Line ... END
 runs as an instance (the default controller table makes one per PROGRAM type, named after it), so its variables
 are `Line.EStopOK`, `Line.Run`. Without an alias, a part wired to `Run` would see nothing while everything
 validated and ran.
-Our rule ([`plcLink.ts`](plcLink.ts) `soleInstanceAliases`): **when the controller runs exactly one program
+Our rule ([`plcLink.ts`](link/plcLink.ts) `soleInstanceAliases`): **when the controller runs exactly one program
 instance, each of its variables is also the scene tag of its bare name.** `Run` and `Line.Run` are one variable,
 not a copy:
 
@@ -182,8 +183,9 @@ or a written CONFIGURATION with one instance answers to bare names as well, howe
 
 Real panels distinguish RUN from PROGRAM mode: a controller in RUN owns the outputs it declares; any other time a
 device is the operator's to hand-cycle. The bus models that as a **driven set**: the tag keys the attached program
-declares as outputs, or is bound to as outputs by wiring. It is static per program, so the controller ships it
-**once** on attach (`SimClient.setDrivenTags`, from `runProgram`) and clears it on detach (`stopProgram`); the
+declares as outputs, or is bound to as outputs by wiring. It changes only with the program's bindings, so the controller ships it
+on attach (`SimClient.setDrivenTags`, from `runProgram`), again when a scene edit re-binds the running program
+(`rebindProgram`), and clears it on detach (`stopProgram`); the
 worker hands it to each behavior beside the value table, as `ctx.tagDriven(name)`. Interactive devices gate
 their auto mode on it (`tagDriven(tag) ? readTag(tag) : manualLatch`), so a hand Use works whenever
 nothing is scanning (stopped scene, no program, undriven tag), and the program takes the device over as soon as it
@@ -286,7 +288,7 @@ The simulator is the **server** and the PLC polls it. That is how OpenPLC and mo
 as a Modbus master, and with a master PLC it is the only way round that works: Modbus has no function code
 that writes a discrete input or an input register, so a sim acting as a client could never feed its inputs.
 (A PLC that runs a Modbus SERVER instead is the other topology, below.) The protocol lives in
-[`modbusServer.ts`](modbusServer.ts) with no socket (`ModbusServerIo` maps the table to an image,
+[`modbusServer.ts`](link/modbusServer.ts) with no socket (`ModbusServerIo` maps the table to an image,
 `ModbusStream` reassembles one connection's frames); a host carries the bytes. This is also why this does not
 reuse oip-comms: every backend there is a client.
 
@@ -312,7 +314,7 @@ client WRITES holding registers to reach the PLC's inputs and READS input regist
 rule ([`registerImagePointFor`](../core/io/externalIo.ts)) is: `%IXb.n` is holding register `b>>1`, bit `(b&1)*8 + n`;
 `%IWn` is holding register `n`; `%IDn` is holding registers `2n, 2n+1`, low word first; `%Q` the same in the input
 registers. Coils are never used. The protocol lives in
-[`modbusClient.ts`](modbusClient.ts), again with no socket: `ModbusPoller` moves the whole holding block with one
+[`modbusClient.ts`](link/modbusClient.ts), again with no socket: `ModbusPoller` moves the whole holding block with one
 FC16 and reads the whole input block with one FC4 per cycle (split past 123 / 125 registers), and
 `ModbusClientStream` frames one connection. Its tests poll this repo's own server, so the two halves are checked
 against each other byte for byte.
@@ -449,7 +451,7 @@ address is the controller's own port), and the controller family. A Micro800 (Mi
 CIP tag services reached at the controller's own port, so it takes no path (a path kept from a Logix setup is not
 sent) and libplctag is told `plc=Micro800`; only its global variables answer over the network. On Play every tag is read once, which is how the controller says what
 type it holds (`raw_tag_type_bytes`: 0xC1 BOOL ... 0xCA REAL); `core/io/eip.ts` refuses a bit on a number and the
-reverse, structures, and LINT. Then one write+read cycle every 20 ms.
+reverse, structures, LINT and STRING (text travels to a program in the app, or over OPC UA). Then one write+read cycle every 20 ms.
 
 **The shell speaks the protocol** through libplctag (MPL-2.0 / LGPL, an unmodified release binary), loaded with
 koffi in `apps/desktop/eipIo.cjs`. Every call is started with timeout 0 and finished by polling its status, so
@@ -612,7 +614,7 @@ write to either reaches the program as a write to the element by its own name.
 An array longer than the watch table lists (512 elements) has only the one node, so a client reaches its
 elements by index range. Its values are not in a frame's keys: each update reads the whole array where the table
 keeps it (`readUnlistedArray`) and sends what changed by element name. That needs the table to be a copy of the
-program's memory, which the typed engine's is for one controller; on the walker, or with several controllers,
+program's memory, which the typed engine's is for one controller; under `?plcengine=walker`, or with several controllers,
 such an array reads `BadWaitingForInitialData` and refuses a write. Not published as one node: an array of
 structures or function blocks (its fields are variables), an array inside another array's element, a 64-bit one,
 and one of more than 65,536 elements.

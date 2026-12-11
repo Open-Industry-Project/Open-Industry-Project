@@ -10,8 +10,8 @@ see [Code or model?](#code-or-model-when-a-part-uses-geometry-and-when-a-glb).
 
 A part is **geometry** + **behavior**. They are separate seams that share one script:
 
-- **Behavior** = controls logic: the `step(ctx)` capability surface (tags, sense, joints, edges, slew).
-  Described in [custom-part-capability-surface.md](custom-part-capability-surface.md).
+- **Behavior** = controls logic: the `step(ctx)` or `react(ctx)` capability surface (tags, sense, joints, edges,
+  slew). Described in [custom-part-capability-surface.md](custom-part-capability-surface.md).
 - **Geometry** = the part's shape, described here.
 
 Keep them apart even inside one file. The behavior `ctx` must **not** grow geometry methods, and a
@@ -21,14 +21,17 @@ geometry function must **not** read tags or sim state. The same rule keeps `ctx`
 ```
 definePart({
   params,
-  geometry(g)  // author-time / on param change; deterministic; vertex-budget-capped; no tags
-  step(ctx)    // every sim tick; no geometry
+  geometry(g, p, ctx)  // on a param or placement change; deterministic; vertex-budget-capped; no tags
+  step(ctx)            // every sim tick, or react(ctx) when its inputs change; no geometry
 })
 ```
 
+The `ctx` handed to `geometry()` is a `GeometryContext`, worked out by the host from the part's placement: the
+roller grid (`deltas`, `pitch`) and whether each end meets a neighbour (`butt`). It may be empty.
+
 They share one script for correctness: geometry and behavior reference the *same* parameters and dimensions. The
-belt's `width` drives the deck mesh **and** the conveying surface. The six-axis link offsets drive the rendered
-mesh **and** the kinematics the behavior commands. Split across files or languages, they drift, and the visual
+belt's `width` drives the deck mesh **and** the conveying surface. The six-axis robot's tool-size params drive
+the end-of-arm tool's mesh **and** its grab zone. Split across files or languages, they drift, and the visual
 and the physics disagree.
 
 ## The authoring ladder
@@ -38,7 +41,7 @@ Start at the lowest tier that can express the part, and go up a tier only when i
 | Tier | Form | How authored | Covers |
 |---|---|---|---|
 | 0 | **params** | Inspector | reflow an existing topology (belt longer/wider) via paramgeo |
-| 1 | **manifest links** | GUI + viewport gizmos, edits portable `rig.json` | box / cylinder / cone / frame / mesh / label / leg (a conveying deck is a box with `conveys: true`, and an older package's `deck` shape is upgraded to one on load; [manifest.d.ts](../packages/part-sdk/manifest.d.ts)) + `sizeParams` / `offsetParams` / `array` (distribute, count). The straight roller conveyor is built this way. The belt, curved and spur conveyors declare `geometry: { kind: 'drawn' }` and are Tier 2. |
+| 1 | **manifest links** | GUI + viewport gizmos, edits portable `rig.json` | box / cylinder / cone / frame / mesh / label / leg (a conveying deck is a box with `conveys: true`; the validator refuses the `deck` shape, retired in package format 4; [manifest.d.ts](../packages/part-sdk/manifest.d.ts)) + `sizeParams` / `offsetParams` / `array` (distribute, count). The straight roller conveyor is a rig of this kind, with its rollers drawn on it by `geometry()` code. The belt, curved and spur conveyors declare `geometry: { kind: 'drawn' }` and are Tier 2. |
 | 2 | **geometry function** | code, in the same Monaco / eject-to-VS-Code flow as behavior | genuinely procedural shapes the manifest can't enumerate: swept/lofted/revolved profiles, the built-in belt's end-drum loop, runtime arc resize |
 
 Tier 2 is for shapes that are truly procedural. Most built-ins use it to *dress* a Tier-1 rig (below). The
@@ -58,8 +61,8 @@ swinging leaf) dressed by a `geometry()` wire-mesh grid, with the leaf's mesh fo
 The rule lives in one place, the author-facing
 [part-authoring-guide.md "Code or a model? Decide first"](part-authoring-guide.md#code-or-a-model-decide-first):
 build engineered hardware in code, and keep a model only when its look is the asset (textures, detailed CAD-style
-or organic shape, a vendor's model, scenery). It also lists the worked conversions and the two models kept
-and why. Change the rule there, not here.
+or organic shape, a vendor's model, scenery). It also lists the worked conversions. Three parts still use a
+model: the six-axis robot's arm, the gantry and the AGV (`public/models`). Change the rule there, not here.
 
 Two tempting arguments are **not** reasons either way:
 
@@ -69,7 +72,7 @@ Two tempting arguments are **not** reasons either way:
 - **Draw cost, in the common case.** `geometry()` submeshes join the scene-global pool by geometry content,
   the same as a GLB's leaves ([rigProcedural.ts](../src/render/parts/sdk/rigProcedural.ts), "Pool opt-in, the function tier's
   rule"), so identical copies merge and an extra copy costs the same draws in code as from a GLB. The exceptions
-  stay one draw per copy each: a `lamp` submesh, the belt fabric, and anything with `scroll` or `spin`.
+  stay one draw per copy each: a `lamp` submesh, the belt fabric, and anything with `scroll`, `spin` or `squash`.
   [verify-draw-budget.mjs](../e2e/verify-draw-budget.mjs) holds an extra copy to 3 draws, so count those before
   adding one.
 
@@ -77,8 +80,11 @@ Two tempting arguments are **not** reasons either way:
 
 A Tier-2 geometry function is code whose **output is data**: constructive ops that the host realizes. The ops on
 the `GeometryBuilder` in [index.d.ts](../packages/part-sdk/index.d.ts) are `sweep` a profile along a path,
-`fillet`, `arc`, `merge`, `box`, `bevelBox`, `lathe` (the revolve), `extrude`, `transform`, and `surface()` for raw
-`vertex` / `triangle` / `quad` meshes. There is no boolean op. Constructive ops produce a buffer-shaped
+`loft` between sections, `sweptPath` (a centreline from straight and curved rows), `fillet`, `arc`, `merge`,
+`box`, `bevelBox`, `cylinder`, `lathe` (the revolve), `extrude`, `transform`, `subtract`, and `surface()` for raw
+`vertex` / `triangle` / `quad` meshes. `subtract(solid, ...cutters)` is the one boolean op: it cuts each cutter
+out of the solid (a bore, a slot, a pocket). Every input must be a closed solid with its faces pointing out, or it
+throws. A cut costs far more than the other ops. Constructive ops produce a buffer-shaped
 `MeshDescription`, and a `geometry()` returns those (or `MeshPart`s that add a material and a rig link). The
 function is handed a description *builder*, **never a `THREE` scene**. In the same way, behavior emits
 *commands* on `ctx` rather than calling the engine.
@@ -120,8 +126,8 @@ cheap indirection. Don't add an abstract IR for a second renderer that doesn't e
 
 Two more parts of the description:
 
-- **Animated surfaces.** A `MeshPart` declares `scroll` (a scrolling surface, such as belt fabric) or `spin` (a
-  turning roller), and the host animates it.
+- **Animated surfaces.** A `MeshPart` declares `scroll` (a scrolling surface, such as belt fabric) `spin` (a
+  turning roller) or `squash` (a submesh that compresses while its lamp is lit), and the host animates it.
 - **Guard merges.** A rig link declares `sideGuard: 'left' | 'right'` (package format 4), and `rigGuardSide` in
   [guardOpenings.ts](../src/core/guards/guardOpenings.ts) reads it for any part, so a custom part's guards join the host
   guard-merge system.
@@ -129,7 +135,7 @@ Two more parts of the description:
 ## The description is the canonical definition
 
 A built-in is drawn *through* its geometry function. That description is the **canonical** definition of the
-part, and there is no separate render path for it (the six-axis robot and the belt conveyor are examples). Each
+part, and there is no separate render path for it (the belt conveyor and the push button are examples). Each
 host realizes the canonical description.
 
 A description pins dimensions and function, which is what the parity tests check. It does not pin tessellation,
@@ -140,7 +146,9 @@ geometry function: it only adds a second definition to drift from the first.
 ## Non-goals
 
 - **Raw `THREE` objects in a part script** (live handles). Three.js-shaped *data* only.
-- **Geometry that reads sim or tag state.** The `geometry(g)` callback is param-driven and side-effect-free.
-  Coupling between facets goes through shared params, not a back-channel.
+- **Geometry that reads sim or tag state.** The `geometry(g, p, ctx)` callback is driven by params and its
+  placement context, and has no side effects. Coupling between facets goes through shared params, not a
+  back-channel.
 - **An abstract cross-engine IR.** Unnecessary with a single renderer. Keep the description three.js-shaped.
-- **Per-tick geometry rebuild.** Geometry re-runs on *param change*, not every sim tick.
+- **Per-tick geometry rebuild.** Geometry re-runs when its params or its `GeometryContext` change, not every
+  sim tick.

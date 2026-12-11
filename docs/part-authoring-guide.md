@@ -82,7 +82,8 @@ A part is one portable, deterministic package:
 
   A part that declares none of these is not a conveyor, is always connected, connects to nothing, and
   stores nothing.
-- **Behavior**: one JS script calling `definePart({ params, step(ctx) { … } })`, run every fixed sim tick.
+- **Behavior**: one JS script calling `definePart({ params, step(ctx) { … } })`, run every fixed sim tick, or
+  with `react(ctx)` in place of `step`, called only when its inputs change ([`react`](#react-a-part-that-only-answers-its-inputs)).
   No imports, no DOM, no network; everything comes in through `ctx`.
 - **Params**: the schema you declare in `definePart` is baked into the package, so the Inspector renders your
   fields without running your code.
@@ -456,7 +457,9 @@ side-merge snapping), declare it in the manifest:
 - `frictionParam` names the number param that is the surface's friction against a standard carton, the figure a
   belt datasheet quotes (a smooth PVC belt about 0.4, a rough-top about 0.9, a low-friction modular belt about
   0.2). Other cargo grips by its own friction against it. Without one the surface grips as its `surface` kind
-  does: 0.59 against a carton for a belt, 0.42 for rollers. The shipped conveyors call theirs `friction`.
+  does: 0.59 against a carton for a belt, 0.42 for rollers. The shipped conveyors call theirs `friction`. The
+  physics has one friction value per contact, so when a source gives a static and a dynamic value, give the dynamic
+  one: cargo on a line spends most of its time sliding.
 
 ### A deck that turns and climbs (the `sweep` bed)
 
@@ -476,18 +479,26 @@ A row is `[extent, radius, rise, bank]`:
 A deck may declare up to 64 rows and 32 turns of total turning.
 
 Because the rise is spread along the row rather than tilting the whole deck, a row that turns while it rises is a
-**screw**, which is the one deck shape that can pass over itself in plan. A three-turn spiral is one row:
+**screw**, which is the one deck shape that can pass over itself in plan. A three-turn spiral is one row. The
+manifest declares the bed:
 
 ```jsonc
-"conveyor": { "bed": "sweep", "surface": "belt", "speedParam": "speed", "frictionParam": "friction" },
-"params": {
+"conveyor": { "bed": "sweep", "surface": "belt", "speedParam": "speed", "frictionParam": "friction" }
+```
+
+and the behavior declares the params it names, in `definePart`:
+
+```js
+params: {
   // 3 turns at a 0.8 m centreline, 3 m of lift
-  "rows": {
-    "type": "numberList", "arity": 4, "default": [[1080, 0.8, 3, 0]],
-    "handle": { "kind": "sweep", "widthParam": "width" }
+  rows: {
+    type: 'numberList', arity: 4, default: [[1080, 0.8, 3, 0]],
+    handle: { kind: 'sweep', widthParam: 'width' },
   },
-  "width": { "type": "number", "default": 0.7 }
-}
+  width: { type: 'number', default: 0.7, unit: 'm' },
+  speed: { type: 'number', default: 0.5, unit: 'm/s' },
+  friction: { type: 'number', default: 0.4, min: 0, max: 2 },
+},
 ```
 
 Draw the deck by lofting a cross-section along `g.sweptPath(rows)`, which is the same centreline the host builds
@@ -497,8 +508,8 @@ the collision facets from, so the deck you draw and the deck cargo rides on cann
 geometry(g, p) {
   const hw = p.width / 2
   const path = g.sweptPath(p.rows) // [[x, y, z], ...]
-  // [up, width] pairs, CCW: a slab with its top face at up = 0
-  const section = [[-0.08, -hw], [-0.08, hw], [0, hw], [0, -hw]]
+  // [up, width] pairs, CCW: a slab with its top face at up = 0. The cast types the rows as pairs, as g.sweep takes them
+  const section = /** @type {[number, number][]} */ ([[-0.08, -hw], [-0.08, hw], [0, hw], [0, -hw]])
   return g.sweep(section, path, { caps: true })
 }
 ```
@@ -564,15 +575,15 @@ drawn mesh only; the collision step does not move.
 
 **Side guards.** Name two boolean params on the handle and the host builds their colliders along the same
 centreline, cut into one box per deck wedge, so a rail that turns and climbs follows the deck instead of boxing in
-the whole helix:
+the whole helix. In `definePart`'s `params`:
 
-```jsonc
-"rows": {
-  "type": "numberList", "arity": 4, "default": [[1080, 0.8, 3, 0]],
-  "handle": { "kind": "sweep", "widthParam": "width", "leftGuardParam": "leftGuard", "rightGuardParam": "rightGuard" }
+```js
+rows: {
+  type: 'numberList', arity: 4, default: [[1080, 0.8, 3, 0]],
+  handle: { kind: 'sweep', widthParam: 'width', leftGuardParam: 'leftGuard', rightGuardParam: 'rightGuard' },
 },
-"leftGuard": { "type": "boolean", "default": true, "label": "Left guard", "group": "Guards" },
-"rightGuard": { "type": "boolean", "default": true, "label": "Right guard", "group": "Guards" }
+leftGuard: { type: 'boolean', default: true, label: 'Left guard', group: 'Guards' },
+rightGuard: { type: 'boolean', default: true, label: 'Right guard', group: 'Guards' },
 ```
 
 Left and right are looking along travel, so left is the inside of a positive-radius turn. `guardHeight` sets how
@@ -688,7 +699,7 @@ Every field is data the host reads; no field changes what another means.
 | Sensing and cargo | |
 |---|---|
 | `beam` | a sensor ray the behavior reads with `ctx.sense`. Every photoelectric sensor is this one ray: a diffuse eye, a retro-reflective eye and a through-beam pair all report the first target between the lens and the end of the range, so set the range to the reach (diffuse) or to the reflector or receiver (the other two), and draw the reflector or receiver as an ordinary link if the model has none. Cast from where its link stood at the end of the last step, so an eye on a moving link moves with it ([stretch-wrapper](../examples/parts/stretch-wrapper/)'s carriage eye). It sees cargo, the walking pilot, and a box the pilot carries. Length is the static `range`, or the `number` param named in `rangeParam` (what it senses and draws; a mount's `fitRangeParam` usually names the same one). `showParam` names a boolean that hides the drawn line. The host reads no param by its name: a param called `maxRange` does nothing until a beam names it. `axis` is the link-local direction (default +Z); `tint: 'hit'` colours a blocked beam with the cargo's tint instead of red (the colour sensor). With an `array` the link is a row of beams, one ray a copy: a light curtain is one link whose `array.pitch` fits as many rays as its height param allows, and a curtain of a fixed height is `array: { copies, step }`. `ctx.sense(name)` reads the row as one beam (its nearest hit, clear when every ray is clear) and `ctx.sense(name, i)` reads one ray. A placed part's pitch and roll turn its beams, zones and bodies with it, so an eye tilted to look down senses down. |
-| `camera` | a camera looking along the link's local +Z (local +Y up in the picture): `{ fovDeg, width, height, fps, near?, far? }`, each of the first four with an optional `*Param` naming a `number` param that sets it. The host renders the scene from there, without the editor's overlays, only while a program outside the app asks for pictures over the live link ([live-link.md](live-link.md), "Cameras"). The behavior cannot read it: a vision program finds what it finds outside the app and writes its result to the PLC (MQTT, OPC UA or the live link). Render-only. See [vision-camera](../examples/parts/vision-camera/) |
+| `camera` | a camera looking along the link's local +Z (local +Y up in the picture): `{ fovDeg, width, height, fps, near?, far? }`. `fovParam`, `widthParam`, `heightParam` and `fpsParam` each name a `number` param that sets the matching one of the first four. The host renders the scene from there, without the editor's overlays, only while a program outside the app asks for pictures over the live link ([live-link.md](live-link.md), "Cameras"). The behavior cannot read it: a vision program finds what it finds outside the app and writes its result to the PLC (MQTT, OPC UA or the live link). Render-only. See [vision-camera](../examples/parts/vision-camera/) |
 | `zone` | a cargo volume for `ctx.zone` / `ctx.despawn`: `{ size, sizeParams?, counts? }`, a box centred on the link and turned with it. It holds a body while the body's centre is inside (`counts: 'centre'`, the default: a sink, a counter) or while any of the body is (`counts: 'overlap'`: a detector head, a reader, a light curtain). Never counts the pilot or a box the pilot carries |
 | `loadCell` | this box link is a weighing platform, read with `ctx.weight` in kg. The host measures the force from the physics: each body resting on the link and everything stacked on it, at its own mass and with its vertical acceleration, so a landing or a lift starting reads high for a moment. A load on the link alone counts in full, even hanging past its edge; one that also rests on something else (a case crossing onto it, a pallet bridging two scales) is shared by where its centre of gravity falls between the two. Works on a `conveys` deck (a weigh belt) or a plain solid box (a platform scale) |
 | `grip` | a gripper link's pickup volume: `{ zone: { size, offset?, sizeParams? } }` (an oriented box in the link's frame) or `{ radius, radiusParams? }` (a reach past the link's extents; default 0.2 m). Any link can be commanded to grip; this sizes what it takes. Add `forks: { spread \| spreadParam, bladeWidth, bladeThickness }` for a fork gripper whose blades run along the link's +X; taking a pallet through a face its blades don't fit is reported on the part ([agv](../examples/parts/agv/)) |
@@ -1013,8 +1024,8 @@ conveyor's seam strip: a skewed bed ends in a cross member, not a roller, so at 
 end to the neighbour roller's face, and none at a free end
 ([roller-conveyor](../examples/parts/roller-conveyor/part.js)).
 
-Every field is optional and `ctx` may be empty (a headless call passes nothing), so write the placement-free
-geometry first and let `ctx` refine it. Stay deterministic: same `(params, ctx)`, same mesh.
+Every field is optional. The host always passes an object, and it is empty when the host resolved nothing (a
+headless build, a part away from any placement), so write the placement-free geometry first and let `ctx` refine it. Stay deterministic: same `(params, ctx)`, same mesh.
 
 ### Snapping (`snap` in the manifest)
 
@@ -1462,7 +1473,9 @@ as a guide and passed.
 Params are declared in `definePart({ params: { … } })`. The Inspector renders them, instances override them,
 and `ctx.params.*` reads them typed. A `ctx.params.<name>` the script reads that it does not declare is refused at
 its line (with the near name, for a typo), since it would read `undefined` with no error; a `.js` behavior has no
-types to catch it. The check reads the source, so a read through a destructured or renamed `ctx.params` is not seen.
+types to catch it. The check reads the source. It follows a name bound to `ctx.params` (`const p = ctx.params;
+p.x`), a quoted key (`ctx.params['x']`) and the keys of a destructuring. It does not see a computed key
+(`ctx.params[name]`), `ctx.params` handed to a function, or a script whose context argument is not named `ctx`.
 
 | Type | Renders as | Notes |
 |---|---|---|
@@ -1763,11 +1776,12 @@ a body late and lets go half a body early.
   marks say which slots are filled. A slot with `hold: true` is a fixture's: what it holds can be lifted out again
   with everything assembled on it. `becomes` swaps a finished product for one body
   ([cargo-bodies.md](cargo-bodies.md#assemblies)).
-- **Unit loads**: `definePart({ unit: { joinWhen?, dress? } })` makes the part a unit-load product type. Its scene
+- **Unit loads**: `definePart({ unit: { joinWhen?, dress?, pieces? } })` makes the part a unit-load product type. Its scene
   children are the load (nothing inferred), it selects as one, and it starts a run joined and dressed as its
   params say ([unit-load](../examples/parts/unit-load/)). With nothing filed under it, a unit load with a
   `courses` param above 0 stacks the standard load itself (a 48 x 40 in pallet under courses of the
-  0.6 x 0.4 x 0.4 case layer) as real cargo. A `size` param holding one of the pallet part's sizes puts it on that
+  0.6 x 0.4 x 0.4 case layer) as real cargo. `pieces: { pallet, case }` names, by package id, the pallet and case
+  it stacks, and a project that places the load copies them in too. Left out, they are `oip.pallet` and `oip.box`. A `size` param holding one of the pallet part's sizes puts it on that
   pallet, with the layer that fits the footprint. That is also what `ctx.spawn` makes of one, so a spawner set to a unit
   load feeds a line loaded pallets, wrapped or not as its settings say.
 
@@ -1780,13 +1794,14 @@ A part has one or the other.
 The host calls `react`:
 
 - on the part's first tick;
-- on a tick where something it hands the part differs from the last call: a tag, a beam or zone reading, a click
-  (`used()`), a measured joint, or a conveyor's speed if the part read one;
+- on a tick where something it hands the part differs from the last call: a tag, whether a tag is driven
+  (`tagDriven`), a beam or zone reading, a click (`used()`), a measured joint, a gripper's measured hold, the
+  part's own pose, or a conveyor's speed if the part read one;
 - on the tick after a call that asked for one with `ctx.again()`.
 
 On every other tick it is not called, and what it last commanded stands: the tags it wrote, surface speeds, joints,
-lamps, displays and outlines. A request made once (a spawn, a despawn, a mark, a log line) is made on the tick of
-the call and not repeated.
+lamps and displays. A request made once (a spawn, a despawn, a mark, a dispense) is made on the tick of the call
+and not repeated.
 
 ```js
 definePart({
@@ -1808,8 +1823,11 @@ Two rules:
   different (another part's tag changed the table it shares), so do not count calls as events. Detect an event the
   usual way, with `ctx.rising` / `ctx.falling` or by keeping the last value.
 
-A part that reads a load cell (`ctx.weight`) or a zone's marks is called on every tick while it does. A part with
-a servo is too: the host moves the servo.
+Some inputs are not compared, so a part that has them is called on every tick: a load cell (`ctx.weight`), a zone's
+marks (`ctx.marked`), and a zone read with a filter (`ctx.zone(name, { part })`, `ctx.zoneAge` with one). A part
+with a servo is too, since the host moves the servo. A part with a magazine is called on every tick while an item
+is moving or a request waits, and once more whenever the magazine's state changes, so the tags it writes from
+`ctx.magazine` stay current.
 
 **An encoder does not need the next tick.** A conveyor's encoder follows from its speed, so the part gives the host
 the speed and the host counts:
@@ -1993,6 +2011,13 @@ joint's limits) and poses the joint every tick; a write to `ctx.joints.x` is ign
 
 ```js
 definePart({
+  params: {
+    enableTag: { type: 'tag', dir: 'in', stType: 'BOOL', default: '' },
+    goTag: { type: 'tag', dir: 'in', stType: 'BOOL', default: '' },
+    targetTag: { type: 'tag', dir: 'in', stType: 'REAL', default: '' },
+    actualTag: { type: 'tag', dir: 'out', stType: 'REAL', default: '' },
+    inPositionTag: { type: 'tag', dir: 'out', stType: 'BOOL', default: '' },
+  },
   servos: ['x'],
   step(ctx) {
     const x = ctx.servos.x

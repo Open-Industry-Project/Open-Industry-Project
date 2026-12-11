@@ -25,8 +25,9 @@ cleanly, and a person, a script or an AI agent can read and write it directly:
 }
 ```
 
-`packages` embeds every part package the instances reference, so a saved scene is
-self-contained (elided above). Units: meters, radians, m/s, seconds. A conveyor's surface top
+In a standalone scene file, `packages` embeds every part package the instances reference, so
+the file is self-contained (elided above). A project's scene carries no copies: the project's
+library holds them (below). Units: meters, radians, m/s, seconds. A conveyor's surface top
 sits at origin y; local +X is the conveying direction (roller/straight beds keep their origin at
 the bed centre, belts at the tail), `rotationY` rotates about world +Y. A scene with an older
 `version` is upgraded on load.
@@ -51,8 +52,8 @@ What a script or an agent writing `position` / `rotationY` directly needs to kno
   removes boxes still on the belt: compare the zone's extent with the belt's `front` end in the catalog.
 - **`rotationY`** is radians about world +Y, and 0 aligns the part's local +X with world +X.
   Positive turns **counter-clockwise seen from above**: local +X goes toward world **-Z**, so
-  `rotationY = π/2` points it at -Z, `-π/2` at +Z and `π` at -X (`qFromAxisAngle([0, 1, 0], rotationY)`
-  in [rigPose.ts](../src/core/rig/rigPose.ts), and `toWorldXZ` in [partGeometry.ts](../src/core/parts/partGeometry.ts),
+  `rotationY = π/2` points it at -Z, `-π/2` at +Z and `π` at -X (`partRootQuat` in
+  [partRoot.ts](../src/core/rig/partRoot.ts), and `toWorldXZ` in [transforms.ts](../src/core/transforms.ts),
   which snapping and footprints use). `rotationX` / `rotationZ` (pitch / roll, optional) are for the
   rare tilted part; planar tools read `rotationY` only.
 - **Downstream is local +X.** A conveyor carries product toward its local +X while its speed is
@@ -63,7 +64,9 @@ What a script or an agent writing `position` / `rotationY` directly needs to kno
 
 A **project** ([src/core/project/project.ts](../src/core/project/project.ts)) is the thin container above that:
 one scene, the ST program that runs it, the project's part library (its own copy of every part the scene uses,
-built-ins included), and JSON control-logic tests. It
+built-ins included), and JSON control-logic tests. In place of the ST program it may run a module
+compiled outside the app ([projectModule.ts](../src/core/project/projectModule.ts)), and it may carry
+tutorials ([project-tutorials.md](project-tutorials.md)). It
 saves as one document or as a linked folder on disk (File System Access in the browser, the real
 filesystem under Electron). See [projects.md](projects.md) and
 [scene-composition.md](scene-composition.md).
@@ -74,14 +77,21 @@ Boxes are conveyed by physics, not animation: conveyor bodies are static boxes w
 a relative surface velocity (Jolt's conveyor-belt contact-listener pattern), so boxes accelerate
 from rest by friction, transfer across snapped junctions, and tumble off ends under gravity. The
 sim steps at a fixed rate in a worker: 60 Hz unless the project sets another (60 to 1000 Hz,
-"Physics rate" in the Inspector with nothing selected; `ProjectMachine.simHz`), with the PLC scan
-interleaved. Run/Stop hands the scene over and destroys
+"Physics rate" in the Inspector with nothing selected; `ProjectMachine.simHz`). The PLC program
+runs on the typed engine, compiled to WebAssembly ([plc-typed-storage.md](plc-typed-storage.md)).
+Its scans run on a worker of their own, beside the physics
+([src/sim/plcThread.ts](../src/sim/plcThread.ts), [DEVICE-IO.md](../src/plc/DEVICE-IO.md)). They run
+inline on the sim worker instead when the run has more than one controller or a named one, when
+the page is not cross-origin isolated, or under `?plcengine=walker`. A run is the same run either
+way. Run/Stop hands the scene over and destroys
 all spawned boxes on stop. [src/sim/world.test.ts](../src/sim/world.test.ts) exercises the full
 conveying acceptance (acceleration to belt speed, seam transfer without snagging or sinking,
 falling off the end, reverse belts) headlessly in Node against the real WASM build.
 
-Rollers sit on a world-space pitch grid (75/100/130 mm by duty class): offsets derive from world
-position, not the conveyor origin, so snapped neighbours read as one continuous bed.
+Rollers sit on a world-space pitch grid: offsets derive from world position, not the conveyor
+origin, so snapped neighbours read as one continuous bed. The pitch is the bed's world-phased
+`distribute.maxSpacing`, or 75 mm when it has none
+([rollerGrid.ts](../src/core/conveyor/rollerGrid.ts)).
 
 ## Parts
 
@@ -99,8 +109,9 @@ wrapper), structure
 The only static part types are the Group container, the Annotation (a screen-space note pinned
 to a place; [annotations.md](annotations.md)) and the Building, a warehouse shell tiled from
 real wall/roof/floor GLB modules. Part visuals all render through the generic SDK rig
-renderer ([src/render/parts/sdkPart.ts](../src/render/parts/sdkPart.ts)); GLB-rigged parts load
-their models from `public/models/`.
+renderer ([src/render/parts/sdkPart.ts](../src/render/parts/sdkPart.ts)). A built-in names its
+models by a `/models/` url, and `pinShippedAsset` ([shippedAssets.ts](../src/core/shippedAssets.ts))
+points that at the baked copy, `/part-assets/<sha256>.<ext>`.
 
 ## Headless tools
 
@@ -126,6 +137,6 @@ format), so an agent editing it reads the names instead of guessing them.
 ## Tests
 
 `npm test` runs the vitest units, including headless physics acceptance. End-to-end coverage is
-about 300 standalone Playwright scripts run with node (`node e2e/box-shot.mjs`);
+standalone Playwright scripts in `e2e/` run with node (`node e2e/box-shot.mjs`);
 `npm run build && npm run gates` runs the curated must-pass list. [AGENTS.md](../AGENTS.md)
 explains the harness conventions.

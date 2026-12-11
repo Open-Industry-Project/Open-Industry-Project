@@ -703,7 +703,7 @@ export class EditorStore {
       return
     } else {
       // the history holds documents: a box the run owns in either snapshot would come back as authored content
-      // from an undo after Stop (withRunParts puts the live ones back when an entry is applied mid-run)
+      // from an undo after Stop (adoptDocument, storeDocument.ts, puts the live ones back when an entry is applied mid-run)
       this.history.record({
         kind: 'scene',
         label,

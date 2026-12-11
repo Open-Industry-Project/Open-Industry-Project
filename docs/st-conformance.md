@@ -141,8 +141,10 @@ error (`generate_c_base.cc`), and its string functions and comparisons take no W
 declaration, a literal with its escapes, an assignment and the two conversions to and from `STRING`, and its
 output builds; it refuses a `STRING` stored into a `WSTRING`. Its runtime has no string function or comparison
 for the type, so those programs compile and then fail to build, and it reads no `WSTRING[n]`. MATIEC refuses
-the two mixing cases that hold no literal, which stay in the replay. Every other WSTRING case is withheld
-with this diagnosis and held to its goldens on both scan engines, and export warns when a program uses the type.
+the mixing cases of an assignment and a comparison that hold no literal, which stay in the replay. A string
+function given one of each is withheld too, since MATIEC's `CONCAT` refuses any WSTRING and so says nothing about
+mixing. Every other WSTRING case is withheld with this diagnosis and held to its goldens on both scan engines,
+and export warns when a program uses the type.
 
 ### BCD: the standard disagrees with itself
 
@@ -183,7 +185,8 @@ extensions are refused by name, each message naming the IEC form:
 | `REFERENCE TO`, `REF=`, `__ISVALIDREF` | not IEC 61131-3; declare `REF_TO`, give it `REF(place)`, dereference with `^`, compare with `NULL` |
 | `THIS^` | IEC writes `THIS.x`, `THIS.Method()` |
 | `POINTER TO` | not IEC 61131-3; use `REF_TO` |
-| `AND_THEN`, `OR_ELSE` | not part of IEC 61131-3; use nested IF statements, or `AND` / `OR` (which evaluate both sides) |
+| `AND_THEN` | not part of IEC 61131-3; use nested IF statements, or `AND` (which evaluates both sides) |
+| `OR_ELSE` | not part of IEC 61131-3; use IF ... ELSIF statements, or `OR` (which evaluates both sides) |
 | `TYPE B EXTENDS A : STRUCT` | a STRUCT cannot EXTEND another: IEC 61131-3 derives only function blocks and interfaces; declare the base's fields in the struct, or hold the base as one field |
 
 **THIS and SUPER**: `THIS` with no `^` (`THIS.x`, `THIS.M()`), `SUPER` with one (`SUPER^.M()`, `SUPER^()`), the forms
@@ -337,7 +340,7 @@ default. Capacity is not part of the type, so any `STRING` assigns to any other 
 fit, as MATIEC does, on variables, struct fields, array elements and function results alike. A `VAR_IN_OUT` is the
 exception: it stands for the caller's own variable, so the variable passed must have exactly the parameter's
 capacity (an unbounded `STRING` counts as 80). Literals use IEC's
-`$` escapes (`$$`, `$'`, `$L`/`$N`/`$P`/`$R`/`$T`, `$0D`). `STRING(20)` is accepted beside `STRING[20]`.
+`$` escapes (`$$`, `$'`, `$"`, `$L`/`$N`/`$P`/`$R`/`$T`, `$0D`). `STRING(20)` is accepted beside `STRING[20]`.
 
 **`STRING` is ordered, not arithmetic.** The comparisons order by character code; `MIN`/`MAX`/`LIMIT` and
 `SEL`/`MUX` accept strings. There is no string `+` (IEC defines none; the error names `CONCAT`). Nothing crosses
@@ -347,11 +350,13 @@ yielding 0 for nonsense (this engine's rule).
 
 **The string library.** `LEN`, `LEFT`, `RIGHT`, `MID`, `CONCAT`, `INSERT`, `DELETE`, `REPLACE`, `FIND`; positions
 1-based, `MID` is `(IN, L, P)`. A `STRING` or `WSTRING` variable is on the tag surface like a number: a part's text tag wires to it by name
-(src/plc/DEVICE-IO.md), and it can be written and forced while the program runs.
+(src/plc/DEVICE-IO.md), and it can be written and forced while the program runs. A forced text is written before
+and after each scan, not held through it as a forced number is, so a statement that stores to it is seen by the
+rest of that scan.
 
 **`WSTRING` is a type of its own.** `w : WSTRING[20]` is declared, bounded, truncated and defaulted to 80 as a
 `STRING` is, and it is a struct field, an array element, a function result, a `VAR_IN_OUT` and the target of a
-`REF_TO` on the same terms. Its literal is double-quoted (`"wide"`), with the escapes `$"`, `$$`,
+`REF_TO` on the same terms. Its literal is double-quoted (`"wide"`), with the escapes `$"`, `$'`, `$$`,
 `$L`/`$N`/`$P`/`$R`/`$T` and a four-hex-digit code unit (`$00E9`); a STRING literal keeps its two-digit `$0D`.
 A single quote is an ordinary character in a WSTRING literal, and a double quote in a STRING literal. The string
 library, the comparisons, `MIN`/`MAX`/`LIMIT` and `SEL`/`MUX` take either kind and answer the kind they were
@@ -371,7 +376,7 @@ the author's spelling. **`0` and `1` are `BOOL` literals** beside `FALSE`/`TRUE`
 context (`si : SINT := 127`, `rsi := si + 1`), through a standard function too (`lr := SQRT(2.0)` is an `LREAL` root); a typed literal that does not fit (`INT#40000`) is rejected.
 
 **Assignments and arguments are type-checked** (stores, initialisers, function arguments, block inputs). Only
-IEC's safe widenings are implicit: up a signed chain, up a bit-string chain, any integer into a real, `REAL`→
+IEC's safe widenings are implicit: up a signed chain, up an unsigned chain, up a bit-string chain, any integer into a real, `REAL`→
 `LREAL`. Narrowing, `BOOL`↔number, `TIME`↔number and signed↔bit-string need the conversion the error names
 (`write REAL_TO_INT(...)`).
 
@@ -438,8 +443,8 @@ together ([int64.test.ts](../src/plc/int64.test.ts), which also runs programs ma
   2^53, so nothing meets a bigint (which JSON refuses). `BigInt(value)` is exact from either form, and a write takes
   either. The editor shows the digits unquoted. A value typed into the Watch dock or held by a force travels to the
   simulation as a number, so it is exact up to 2^53 and refused past it.
-- **A 64-bit variable is not wired to a part or a protocol client.** A scene tag and every protocol here carry a
-  number. Such a variable is left out of the program's inputs, outputs and wirable tags, the Inspector and the
+- **A 64-bit variable is not wired to a part or a protocol client.** A scene tag carries a
+  number or a text, and every protocol here a number. Such a variable is left out of the program's inputs, outputs and wirable tags, the Inspector and the
   Problems panel say why a tag naming one connects to nothing, the OPC UA server does not publish it, and a
   long-word address (`%IL0`) is refused. Convert it into a `DINT` or an `LREAL` variable and wire that.
 
@@ -616,8 +621,10 @@ Each is exercised by a corpus case carrying a `divergence` note.
 4. **`REAL` division by zero yields IEEE ±Infinity**, matching PLC float hardware, which flags but does not fault.
    Integer division and `MOD` by zero fault the scan, this engine's choice: stopping shows the mistake instead of
    letting a made-up value drive the scene. A fault stops the program; the others are a subscript outside its
-   dimension, a `TON` with a negative preset, and a loop that does not end within the scan (the watchdog). The table
-   is at the top of [src/plc/faults.ts](../src/plc/faults.ts); the PLC panel shows each fault on its instruction.
+   dimension, a loop that does not end within the scan (the watchdog), a store outside a subrange, dereferencing
+   `NULL` or calling through an interface that holds nothing, method calls nested deeper than 64, and a calendar
+   value out of range. The two with a code of their own, subscript and watchdog, are the table at the top of
+   [src/plc/faults.ts](../src/plc/faults.ts); the PLC panel shows each fault on its instruction.
 5. **A timer's `ET` is not truncated to whole milliseconds.** `TIME` has ms resolution on real hardware; this clock
    counts whole nanoseconds of sim time (MATIEC's `__CURRENT_TIME` resolution), and a step is rarely whole
    milliseconds (60 Hz is 16.67 ms). A timer reaches `PT` on the scan whose clock is at least `PT` past its start.
@@ -700,7 +707,7 @@ portability failure as a divergence, pointed the other way.
    policy is *read the tolerated form, write what every compiler accepts*; each form is read by a rule of this
    engine's own:
    - no `;` after `END_IF`, `END_CASE`, `END_FOR`, `END_WHILE`, `END_REPEAT`, or after a `TYPE` block's last
-     declaration (`END_STRUCT` or an enumeration's `)` straight before `END_TYPE`);
+     declaration (a struct, an enumeration, an alias or a subrange straight before `END_TYPE`);
    - an enumeration member written `Mode.Idle` (IEC's `Mode#Idle`; where a variable is called `Mode`,
      `Mode.Idle` is that variable's member);
    - an argument named and given nothing, `Q => ,` / `IN := ,` (as if absent);

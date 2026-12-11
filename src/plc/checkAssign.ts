@@ -19,7 +19,7 @@ const FAMILIES = [SIGNED_WIDENING, UNSIGNED_WIDENING, BITSTRING_WIDENING]
 /**
  * Can a `vt` value be stored into a `tt` place with no explicit conversion?
  *
- * Only IEC's safe widenings: up a signed chain, up a bit-string chain, any integer into a
+ * Only IEC's safe widenings: up a signed chain, up an unsigned chain, up a bit-string chain, any integer into a
  * real, and REAL into LREAL. Everything else - narrowing, BOOL <-> number, TIME <-> number,
  * signed <-> bit-string - needs the author to write the conversion. Accepting more here would
  * be a portability defect: the program compiles in the simulator and then fails to build on

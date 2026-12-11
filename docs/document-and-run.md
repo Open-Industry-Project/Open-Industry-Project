@@ -21,8 +21,9 @@ undo after Stop bringing the run's box back as saved content.
 
 What counts as an edit is decided in one place, not by the write path a gesture happens to call.
 
-- **`documentOf(scene)`** ([storeDocument.ts](../src/editor/store/storeDocument.ts), which the store's own
-  `documentOf` calls with its live-cargo seam and designed poses) is the scene minus what the current run owns,
+- **`documentOf(scene)`** ([storeDocument.ts](../src/editor/store/storeDocument.ts), called through
+  `RunOwnership.documentOf`, which the store holds as `run` with its live-cargo seam and designed poses) is the
+  scene minus what the current run owns,
   the store's one definition of "run-owned". Two things:
   - **Parts the run owns**: the ids in `LiveCargoHost.runScopedIds()` and their subtrees. A box someone clicks,
     band-selects or picks up mid-run is promoted to a part so the editor can address it. Cargo dropped or
@@ -39,10 +40,14 @@ What counts as an edit is decided in one place, not by the write path a gesture 
   `RunOwnership`, which holds the run's cargo seam and designed poses; the rule itself is in
   [storeDocument.ts](../src/editor/store/storeDocument.ts)) and treats only a document change as an edit.
   Anything else (a run-owned box moved, deleted or copied; a re-commit of the same scene) is shown and
-  stops there. Parts are immutable, so the comparison is by reference and never serializes.
-- **The undo history holds documents**, never run-owned parts. `withRunParts` puts the live ones back when
-  an entry is applied mid-run, so an undo can't delete a box from under its body, and an undo after Stop
-  can't resurrect one.
+  stops there. Parts are immutable, so the comparison is by reference and never serializes. While a Catalog
+  part-definition edit session (`packageEdit`) is open, `documentChanged` answers false: the document is parked
+  in the session, and nothing done there changes it.
+- **The undo history holds documents**, never run-owned parts. When an entry is applied mid-run (undo or
+  redo), `adoptDocument` ([storeDocument.ts](../src/editor/store/storeDocument.ts), through `RunOwnership.adopt`)
+  puts the run's parts back, so an undo can't delete a box from under its body, and an undo after Stop can't
+  resurrect one. It keeps each placed box at its live pose, so an undo can't teleport it, and takes the box's
+  designed pose from the entry, so undoing a carry takes the designed pose back with it.
 - **`setAuthored`** (the Stop cleanup) saves only if the document changed. Dropping the run's boxes never
   changes it, so Stop writes nothing.
 - **Anything that creates run-owned parts must mark them run-owned before the commit that adds them.** The gate
