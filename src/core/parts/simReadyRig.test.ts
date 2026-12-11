@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { simReadyBehavior, simReadyPart, type SimReadyPart } from './simReadyRig'
+import { keepAuthored, simReadyBehavior, simReadyPart, type SimReadyPart } from './simReadyRig'
 import { qApply, rigWorldPoses, type Quat } from '../rig/rigPose'
 import { validatePartPackage } from './partValidate'
 
@@ -224,5 +224,48 @@ describe('simReadyPart', () => {
       assets: [{ id: 'model', mime: 'model/gltf-binary', data: 'Z2xURg==' }],
     })
     expect(problems).toEqual([])
+  })
+})
+
+describe('keepAuthored', () => {
+  // the part as its folder holds it: the import's rig, then a zone link, a joint on it and a port the author added,
+  // and a change to the model's beam
+  function authored(): { geometry: SimReadyPart['geometry']; ports: SimReadyPart['ports'] } {
+    const p = read(machine())
+    const links = p.geometry.links.map((l) => (l.name === 'PE_In' ? { ...l, beam: { range: 0.9 } } : l))
+    return {
+      geometry: {
+        ...p.geometry,
+        links: [...links, { name: 'WrapZone', shape: { kind: 'frame' }, offset: [0, 1.1, 0], zone: { size: [1.5, 2.2, 1.1] } }],
+        joints: [...p.geometry.joints, { name: 'lift', link: 'WrapZone', type: 'prismatic', axis: [0, 1, 0], min: 0, max: 1 }],
+      },
+      ports: [...p.ports, { name: 'extra', x: 0, y: 0, z: 0, out: [1, 0], flow: 'in', width: 0.4 }],
+    } as never
+  }
+
+  it('keeps what the author added to the part and takes the rest from the re-exported model', () => {
+    const next = read(machine({ pusher: { joint: { name: 'push', type: 'prismatic', axis: [0, 0, 1], min: 0, max: 0.6 } } }))
+    const k = keepAuthored(authored(), read(machine()), next)
+    if (!k.ok) throw new Error(k.problems.join('\n'))
+    expect(k.kept).toEqual({ links: ['WrapZone'], joints: ['lift'], ports: ['extra'] })
+    expect(k.geometry.links.map((l) => l.name)).toEqual([...next.geometry.links.map((l) => l.name), 'WrapZone'])
+    expect(k.geometry.joints.find((j) => j.name === 'push')?.max).toBe(0.6)
+    expect(k.geometry.links.find((l) => l.name === 'PE_In')?.beam).toEqual(next.geometry.links.find((l) => l.name === 'PE_In')?.beam)
+    expect(k.notes).toEqual(["link PE_In: your change to it was replaced by the model's link; make the change in the model"])
+    expect(k.ports.map((p) => p.name)).toEqual([...next.ports.map((p) => p.name), 'extra'])
+  })
+
+  it('refuses a name of the author that the new model now makes too, and notes a kept link whose parent is gone', () => {
+    const before = read(machine())
+    const next = read(machine())
+    const clash = { ...next.geometry, links: [...next.geometry.links, { name: 'WrapZone', shape: { kind: 'frame' }, offset: [0, 0, 0] }] } as never
+    const k = keepAuthored(authored(), before, { geometry: clash, ports: next.ports })
+    expect(k.ok).toBe(false)
+    expect(!k.ok && k.problems).toEqual(['link WrapZone is yours, and the new model now makes a link of that name too: rename one'])
+
+    const mine = authored()
+    const orphan = { ...mine, geometry: { ...mine.geometry, links: [...mine.geometry.links, { name: 'Probe', parent: 'Gone', shape: { kind: 'frame' }, offset: [0, 0, 0] }] } } as never
+    const k2 = keepAuthored(orphan, before, next)
+    expect(k2.ok && k2.notes).toContain('link Probe: its parent Gone is no longer in the model')
   })
 })

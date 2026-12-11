@@ -90,6 +90,11 @@ behavior uses.
   zones, lamps and decks (in the order `ctx.setSurfaceVelocity` takes them). It then runs `check-part` on the folder.
   `--update` rewrites the rig, bounds, ports, conveyor and model of a folder that already holds the part, and keeps
   its `behavior.js` and the rest of its manifest, so a re-exported model comes back without losing the script.
+  It also keeps the links, joints and ports the author added: it reads the folder's earlier model (the
+  `assets/<sha256>.glb` the manifest names) again, and whatever that model does not make is the author's
+  (`keepAuthored`). A link the model makes comes from the new model, and the output notes one the author had
+  changed, since that change belongs in the model. A name of the author's that the new model now makes too stops the
+  update. When the earlier model is gone, the update stops too; `--force` replaces the whole rig with the new model's.
 - Import part in the Parts dock makes a sim-ready GLB a new part and opens it.
 - The `import_model` agent tool does the same when it is given a path and no `id` or `link`.
 

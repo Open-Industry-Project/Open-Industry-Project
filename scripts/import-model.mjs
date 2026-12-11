@@ -10,7 +10,9 @@
 // (docs/sim-ready-models.md, core/parts/simReadyRig.ts). The import writes a part folder (manifest.json, the model
 // under assets/, and a behavior.js that does nothing yet), then runs check-part on it. --update rewrites the rig,
 // bounds, ports, conveyor and model of a folder that already holds the part and keeps its behavior.js and the rest of
-// its manifest, so a re-exported model comes back in without losing the script written for it. --name, --description
+// its manifest, so a re-exported model comes back in without losing the script written for it. It reads the folder's
+// earlier model again to tell the links, joints and ports the import made from those the author added, and keeps the
+// author's (core keepAuthored); with --force it replaces the whole rig. --name, --description
 // and --attribution set those manifest fields over the model's own (the credit a CC BY model asks for).
 //
 // Same kernel (occt-import-js) and same code (editor/stepConvert.ts -> core/stepToGlb.ts) as the app, with its
@@ -135,7 +137,7 @@ async function importSimReady(file) {
   let read
   try {
     const { parseGlb } = await server.ssrLoadModule('/src/core/glbBox.ts')
-    const { simReadyHeader, simReadyPart, simReadyBehavior } = await server.ssrLoadModule('/src/core/parts/simReadyRig.ts')
+    const { simReadyHeader, simReadyPart, simReadyBehavior, keepAuthored } = await server.ssrLoadModule('/src/core/parts/simReadyRig.ts')
     let json
     try {
       json = parseGlb(bytes).json
@@ -153,7 +155,8 @@ async function importSimReady(file) {
       }
       process.exit(1)
     }
-    read = { part: r.part, behavior: (name) => simReadyBehavior(r.part, name) }
+    // the reader and the merge are pure functions, and run after the server closes
+    read = { part: r.part, behavior: (name) => simReadyBehavior(r.part, name), parseGlb, simReadyPart, keepAuthored }
   } finally {
     await server.close()
   }
@@ -177,17 +180,46 @@ async function importSimReady(file) {
   // the text flags, trimmed; an empty one is left out
   const given = Object.fromEntries(['name', 'description', 'attribution'].map((k) => [k, flags.get(`--${k}`)?.trim()]).filter(([, v]) => v))
   const name = h.name ?? stem.replace(/[_-]+/g, ' ').trim()
+  // On --update, the folder's earlier model is read again: the links, joints and ports it makes are the import's, and
+  // any other in the manifest is the author's and is kept.
+  let geometry = part.geometry
+  let ports = part.ports
+  let keptByAuthor = null
+  if (kept && !(flags.has('--force'))) {
+    const earlier = (kept.assets ?? []).find((a) => a.id === 'model' && typeof a.file === 'string')
+    const earlierFile = earlier ? join(out, earlier.file) : null
+    let beforeModel = null
+    try {
+      if (earlierFile && existsSync(earlierFile)) {
+        const r = read.simReadyPart(read.parseGlb(new Uint8Array(readFileSync(earlierFile))).json, 'model')
+        if (r.ok) beforeModel = r.part
+      }
+    } catch {
+      beforeModel = null
+    }
+    if (!beforeModel || kept.geometry?.kind !== 'rig')
+      fail(`--update: ${earlierFile ?? `${out} names no model asset`} is missing or not a sim-ready model, so the links you added cannot be told from the model's. Put it back, or give --force to replace the whole rig with the new model's.`, 1)
+    const k = read.keepAuthored({ geometry: kept.geometry, ports: kept.ports }, beforeModel, { geometry: part.geometry, ports: part.ports })
+    if (!k.ok) {
+      console.error(`could not update ${out}:`)
+      for (const p of k.problems) console.error(`  ${p}`)
+      process.exit(1)
+    }
+    geometry = k.geometry
+    ports = k.ports
+    keptByAuthor = k
+  }
   const manifest = {
     ...(kept ?? { id, name, category: h.category ?? 'Equipment', ...(h.description ? { description: h.description } : {}), ...(h.attribution ? { attribution: h.attribution } : {}) }),
     ...(flags.has('--id') ? { id } : {}),
     ...given,
-    geometry: part.geometry,
+    geometry,
     assets: [...(kept?.assets ?? []).filter((a) => a.id !== 'model'), { id: 'model', mime: 'model/gltf-binary', file: assetPath }],
   }
   delete manifest.conveyor
   delete manifest.ports
   if (h.conveyor) manifest.conveyor = h.conveyor
-  if (part.ports.length) manifest.ports = part.ports
+  if (ports.length) manifest.ports = ports
   mkdirSync(join(out, 'assets'), { recursive: true })
   // an earlier export of the model is replaced; other assets the part holds stay
   const before = kept ?? (existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, 'utf8')) : null)
@@ -197,7 +229,7 @@ async function importSimReady(file) {
   const behaviorFile = join(out, 'behavior.js')
   if (!update || !existsSync(behaviorFile)) writeFileSync(behaviorFile, read.behavior(manifest.name))
 
-  const g = part.geometry
+  const g = geometry
   const report = {
     ok: true,
     out,
@@ -205,7 +237,8 @@ async function importSimReady(file) {
     updated: update,
     links: g.links.length,
     joints: g.joints.length,
-    ports: part.ports.length,
+    ports: ports.length,
+    ...(keptByAuthor ? { kept: keptByAuthor.kept, keptNotes: keptByAuthor.notes } : {}),
     bed: part.bed,
     handles: part.handles,
     notes: part.notes,
@@ -222,8 +255,14 @@ async function importSimReady(file) {
     process.exit(check.status === 0 ? 0 : 1)
   } else {
     console.log(`${update ? 'updated' : 'wrote'} ${out} (${manifest.id})`)
-    console.log(`  ${g.links.length} links, ${g.joints.length} joints, ${part.ports.length} ports${part.bed ? `, a straight bed ${part.bed.length} x ${part.bed.width} m` : ''}`)
+    console.log(`  ${g.links.length} links, ${g.joints.length} joints, ${ports.length} ports${part.bed ? `, a straight bed ${part.bed.length} x ${part.bed.width} m` : ''}`)
     if (update) console.log(`  behavior.js kept${part.bed ? `: its locked length and width params should read ${part.bed.length} and ${part.bed.width}` : ''}`)
+    if (keptByAuthor) {
+      const { links, joints, ports: p } = keptByAuthor.kept
+      const all = [...links.map((x) => `link ${x}`), ...joints.map((x) => `joint ${x}`), ...p.map((x) => `port ${x}`)]
+      console.log(all.length ? `  kept, as yours and not the model's: ${all.join(', ')}` : '  the earlier model made every link, joint and port: nothing of yours to keep')
+      for (const n of keptByAuthor.notes) console.log(`  note: ${n}`)
+    }
     for (const n of part.notes) console.log(`  note: ${n}`)
     console.log(`  check-part:`)
   }

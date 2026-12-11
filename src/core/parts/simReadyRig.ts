@@ -401,6 +401,70 @@ export function simReadyPart(json: GltfJson, asset = 'model'): SimReadyResult {
   return { ok: true, part: { header, geometry, ports, bed, handles, notes } }
 }
 
+/** What an author added to an imported part, carried onto the rig a re-exported model makes. */
+export type SimReadyKeep =
+  | { ok: true; geometry: RigGeometry; ports: PartPort[]; kept: { links: string[]; joints: string[]; ports: string[] }; notes: string[] }
+  | { ok: false; problems: string[] }
+
+/** equal as JSON, whatever order the keys were written in */
+function same(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i]))
+  if (isObj(a)) {
+    if (!isObj(b)) return false
+    const ka = Object.keys(a).filter((k) => a[k] !== undefined)
+    const kb = Object.keys(b).filter((k) => b[k] !== undefined)
+    return ka.length === kb.length && ka.every((k) => same(a[k], b[k]))
+  }
+  return a === b
+}
+
+/**
+ * The rig and ports a re-exported model makes, with what the author added to the part kept. `before` is the part as
+ * its folder holds it, `beforeModel` what the folder's earlier model makes when read again, and `next` what the new
+ * model makes. A link, joint or port of `before` that `beforeModel` does not make is the author's: it is kept, after
+ * the new model's own. One the model makes is the model's, and the new model's version replaces it; when the author
+ * had changed it, a note says so, since that change has to go into the model. A kept name that the new model now
+ * makes too is a problem, as the two cannot both be kept.
+ */
+export function keepAuthored(
+  before: { geometry: RigGeometry; ports?: readonly PartPort[] },
+  beforeModel: { geometry: RigGeometry; ports: readonly PartPort[] },
+  next: { geometry: RigGeometry; ports: readonly PartPort[] },
+): SimReadyKeep {
+  const problems: string[] = []
+  const notes: string[] = []
+  const pick = <T extends { name: string }>(what: string, mine: readonly T[], model: readonly T[], made: readonly T[]): T[] => {
+    const fromModel = new Map(model.map((x) => [x.name, x]))
+    const madeNow = new Set(made.map((x) => x.name))
+    const out: T[] = []
+    for (const x of mine) {
+      const was = fromModel.get(x.name)
+      if (was) {
+        if (!same(was, x)) notes.push(`${what} ${x.name}: your change to it was replaced by the model's ${what}; make the change in the model`)
+        continue
+      }
+      if (madeNow.has(x.name)) problems.push(`${what} ${x.name} is yours, and the new model now makes a ${what} of that name too: rename one`)
+      else out.push(x)
+    }
+    return out
+  }
+  const links = pick('link', before.geometry.links, beforeModel.geometry.links, next.geometry.links)
+  const joints = pick('joint', before.geometry.joints, beforeModel.geometry.joints, next.geometry.joints)
+  const ports = pick('port', before.ports ?? [], beforeModel.ports, next.ports)
+  if (problems.length) return { ok: false, problems }
+
+  const allLinks = new Set([...next.geometry.links, ...links].map((l) => l.name))
+  for (const l of links) if (l.parent !== undefined && !allLinks.has(l.parent)) notes.push(`link ${l.name}: its parent ${l.parent} is no longer in the model`)
+  for (const j of joints) if (!allLinks.has(j.link)) notes.push(`joint ${j.name}: its link ${j.link} is no longer in the model`)
+  return {
+    ok: true,
+    geometry: { ...next.geometry, links: [...next.geometry.links, ...links], joints: [...next.geometry.joints, ...joints] },
+    ports: [...next.ports, ...ports],
+    kept: { links: links.map((l) => l.name), joints: joints.map((j) => j.name), ports: ports.map((p) => p.name) },
+    notes,
+  }
+}
+
 /** The part's bounds from the drawn model's box (model coordinates) and the origin. */
 function boundsOf(box: Box3Like, origin: Vec3): RigGeometry['bounds'] | null {
   if (isEmpty(box)) return null
