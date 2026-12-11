@@ -7,6 +7,7 @@
 // backend directly.
 
 import { memoryTable, watchLists } from '../../core/watchTable'
+import type { WatchAliases } from '../../core/watchKeys'
 import { compile } from '../compile'
 import type { CompiledProgram, NumberCells, TagCell, TagPort, TagValue, TaskInfo, VarInfo, WatchPlan } from '../types'
 
@@ -209,6 +210,11 @@ export function aliasesOfProgram(prog: AliasSource): ReadonlyMap<string, string>
  *  the table was not built on demand. Every alias whose variable is one of those names is among them. */
 export function declaredAliases(aliases: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
   return aliases instanceof Aliases ? aliases.declared : aliases
+}
+
+/** A link's aliases as core/watchKeys.ts `resolveWatchKey` reads them: by `get`, and the declared ones in any case. */
+export function watchAliasesOf(aliases: ReadonlyMap<string, string> | null | undefined): WatchAliases | undefined {
+  return aliases ? { aliases, declared: declaredAliases(aliases) } : undefined
 }
 
 /** `names`, each followed by its bare alias when it has one. The names are ones a scene binds by. */
