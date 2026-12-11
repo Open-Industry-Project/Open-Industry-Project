@@ -1,6 +1,6 @@
 // Add parts to a project FOLDER, headless - the write half of `catalog`:
 //
-//   npm run add-part -- <project-folder> <part> [--params k=v,... | --params-file <file>] [--id <id>] [--at x,y,z] [--rot <deg>] [--tilt p,r] ... [--place]
+//   npm run add-part -- <project-folder> <part> [--params k=v,... | --params-file <file>] [--tag-prefix P] [--id <id>] [--at x,y,z] [--rot <deg>] [--tilt p,r] ... [--place]
 //
 // Each <part> is either
 //   • a BUILT-IN package id (`oip.roller-conveyor`, `oip.box` - `npm run catalog` lists them): copied to
@@ -30,6 +30,9 @@
 //                     A list is ONE comma-joined value: `--params 'boxColors=#e33,#3e3,width=1'`
 //   --params-file <file>  the same text from a file, for a value the shell would change (a line break in a text
 //                     param passes through no shell intact; scripts/lib/paramsFile.mjs says why)
+//   --tag-prefix P    P put before every tag its tag params name (`--tag-prefix MD_`: M_Run becomes MD_M_Run), so a
+//                     machine whose part names its own signals becomes one station's. An empty tag and a direct
+//                     address (%IX0.0) are left alone; a tag --params gives is taken as given.
 //   --id <id>         its scene id (default `<stem>-<n>`); an id already in the scene, or given twice, is an error
 //   --at x,z          its position on the floor, in metres: rested there by the editor's own rule (core floorRestPose:
 //                     its underside on the floor, a legged deck at its stand height). A placed part with no --at
@@ -67,11 +70,11 @@ const argv = process.argv.slice(2)
 const place = argv.includes('--place')
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
-  console.error('usage: npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,... | --params-file <file>] [--id <id>] [--at x,z | x,y,z] [--rot <deg>] [--tilt p,r] ... [--place]')
+  console.error('usage: npm run add-part -- <project-folder> <built-in id | own part id | part-folder> [--params k=v,... | --params-file <file>] [--tag-prefix P] [--id <id>] [--at x,z | x,y,z] [--rot <deg>] [--tilt p,r] ... [--place]')
   process.exit(2)
 }
 // the options after a part apply to that part: index into parts -> { params, id, at, rot }
-const PER_PART = new Set(['--params', '--params-file', '--id', '--at', '--rot', '--tilt'])
+const PER_PART = new Set(['--params', '--params-file', '--tag-prefix', '--id', '--at', '--rot', '--tilt'])
 const positional = []
 const optsFor = new Map()
 for (let i = 0; i < argv.length; i++) {
@@ -88,6 +91,9 @@ for (let i = 0; i < argv.length; i++) {
       } catch (e) {
         usage(e.message)
       }
+    } else if (a === '--tag-prefix') {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v)) usage(`--tag-prefix wants the start of a tag name (letters, digits, _), not "${v}"`)
+      o.tagPrefix = v
     } else if (a === '--id') {
       if (!/^[^\s,]+$/.test(v)) usage(`--id "${v}" is not an id`)
       o.id = v
@@ -158,6 +164,7 @@ try {
   const { registerPackage } = await vite.ssrLoadModule('/src/core/parts/partRegistry.ts')
   const { createSdkPart } = await vite.ssrLoadModule('/src/core/scene/scene.ts')
   const { parseParamArgs, withParamArgs } = await vite.ssrLoadModule('/src/core/parts/partParamArgs.ts')
+  const { tagPrefixArgs } = await vite.ssrLoadModule('/src/core/parts/partDuplicate.ts')
   const { packageParamSpecs } = await vite.ssrLoadModule('/src/core/packageParams.ts')
   const { floorRestPose } = await vite.ssrLoadModule('/src/core/parts/partGeometry.ts')
   // a new project has no parts of its own yet: a built-in id or a folder
@@ -238,13 +245,16 @@ try {
       if (o.tilt[0] !== 0) part.rotationX = r6((o.tilt[0] * Math.PI) / 180)
       if (o.tilt[1] !== 0) part.rotationZ = r6((o.tilt[1] * Math.PI) / 180)
     }
-    if (o.params !== undefined) {
+    if (o.params !== undefined || o.tagPrefix !== undefined) {
       // applied to the FULL part (an extent such as a belt's length resolves through its other params), and the
       // scene keeps what changed
       try {
         const full = createSdkPart(pkg, part.id, [0, 0, 0], 0, { placed: true, units: scene.units })
         const base = { ...full, params: { ...full.params, ...part.params } }
-        const args = parseParamArgs(o.params)
+        const given = o.params !== undefined ? parseParamArgs(o.params) : {}
+        const prefixed = o.tagPrefix !== undefined ? tagPrefixArgs(base, o.tagPrefix) : {}
+        const args = { ...prefixed, ...given }
+        if (o.tagPrefix !== undefined) console.log(`  ${arg} --tag-prefix ${o.tagPrefix}: ${Object.keys(prefixed).filter((k) => !(k in given)).length} tag(s) renamed`)
         const warnings = []
         const notes = []
         // a given param that only takes effect under a switch setting turns the switch to it (unless the switch is
@@ -256,7 +266,7 @@ try {
         for (const [k, v] of Object.entries(next.params)) if (!same(v, base.params[k])) part.params[k] = v
         // a value the part already has is not stored (the scene stays sparse): say so, so "dropped as the default"
         // is not mistaken for "ignored"
-        for (const [k, v] of Object.entries(args)) {
+        for (const [k, v] of Object.entries(given)) {
           if (!(k in pkg.params) || !same(next.params[k], base.params[k])) continue
           console.log(`  ${arg} --params: ${k}=${JSON.stringify(v)} is ${same(next.params[k], defaults.get(k)) ? 'the default' : 'what a part placed in this scene starts with'}, not stored`)
         }

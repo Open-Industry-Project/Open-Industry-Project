@@ -7,7 +7,7 @@
 
 import { descendantIds } from '../scene/hierarchy'
 import { packageParamSpecs } from '../packageParams'
-import { parseParamArgs, withParamArgs } from './partParamArgs'
+import { parseParamArgs, withParamArgs, type ParamArgs } from './partParamArgs'
 import { getPackage } from './partRegistry'
 import { createSdkPart } from '../scene/scene'
 import type { PartInstance, SdkPart, SdkPartParams } from '../types'
@@ -23,17 +23,17 @@ export interface ParamChange {
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /**
- * `part` (a saved scene part) with `paramsText` (`k=v,...` or a JSON object) applied: the params to store and what
+ * `part` (a saved scene part) with `paramsText` (`k=v,...`, a JSON object, or the args already parsed) applied: the params to store and what
  * changed. Throws an Error naming the bad piece (an unknown key, a value that does not fit its type). A given param
  * its visibleWhen switch hides is pushed onto `warnings`.
  */
-export function editPartParams(part: SdkPart, paramsText: string, warnings: string[] = []): { params: SdkPartParams; changes: ParamChange[] } {
+export function editPartParams(part: SdkPart, paramsText: string | ParamArgs, warnings: string[] = []): { params: SdkPartParams; changes: ParamChange[] } {
   const pkg = getPackage(part.packageId)
   if (!pkg) throw new Error(`params: ${part.packageId} is not registered`)
   // the part as loaded: absent params read as loading reads them (placed: false = a boolean's whenAbsent)
   const loaded = createSdkPart(pkg, part.id, part.position, part.rotationY)
   const base: SdkPart = { ...loaded, params: { ...loaded.params, ...part.params } }
-  const next = withParamArgs(base, parseParamArgs(paramsText), warnings)
+  const next = withParamArgs(base, typeof paramsText === 'string' ? parseParamArgs(paramsText) : paramsText, warnings)
   const defaults = new Map(packageParamSpecs(pkg).map((s) => [s.key, s.default as unknown]))
   const params: SdkPartParams = { ...part.params }
   const changes: ParamChange[] = []

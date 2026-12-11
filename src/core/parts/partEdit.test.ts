@@ -1,7 +1,7 @@
 // edit-part and duplicate-parts (scripts/edit-part.mjs, scripts/duplicate-parts.mjs): their pure halves.
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { duplicateParts, parseRenameMap, tagUses } from './partDuplicate'
+import { duplicateParts, parseRenameMap, tagPrefixArgs, tagUses } from './partDuplicate'
 import { editPartParams, editPartPose } from './partEdit'
 import { PACKAGE_FORMAT, type PartPackage } from './partPackage'
 import { clearPackages, registerPackage } from './partRegistry'
@@ -71,6 +71,33 @@ describe('editPartParams', () => {
     expect(() => editPartParams(belt, 'sped=1')).toThrow(/has no param "sped"/)
     expect(() => editPartParams(belt, 'speed=9')).toThrow(/does not fit.*from 0 to 3/)
     expect(() => editPartParams(belt, 'fpm=yes')).toThrow(/true or false/)
+  })
+})
+
+describe('tagPrefixArgs', () => {
+  const MACHINE = 'acme.machine'
+  beforeEach(() =>
+    registerPackage(
+      pkg(MACHINE, {
+        M_Run: { type: 'tag', dir: 'in', stType: 'BOOL', default: 'M_Run' },
+        PE_In: { type: 'tag', dir: 'out', stType: 'BOOL', default: 'PE_In' },
+        Spare: { type: 'tag', dir: 'out', stType: 'BOOL', default: '' },
+        Wired: { type: 'tag', dir: 'out', stType: 'BOOL', default: '' },
+        speed: { type: 'number', default: 0.4 },
+      } as PartPackage['params']),
+    ),
+  )
+
+  it('prefixes each tag, the stored value or else the default, and leaves empty tags and addresses alone', () => {
+    const m = part('m', MACHINE, { PE_In: 'Eye1', Wired: '%IX0.2' })
+    expect(tagPrefixArgs(m, 'MD_')).toEqual({ M_Run: 'MD_M_Run', PE_In: 'MD_Eye1' })
+  })
+
+  it('changes nothing the second time, and applies through editPartParams', () => {
+    const m = part('m', MACHINE, {}) as SdkPart
+    const once = editPartParams(m, tagPrefixArgs(m, 'MD_'))
+    expect(once.params).toEqual({ M_Run: 'MD_M_Run', PE_In: 'MD_PE_In' })
+    expect(tagPrefixArgs({ ...m, params: once.params } as PartInstance, 'MD_')).toEqual({})
   })
 })
 

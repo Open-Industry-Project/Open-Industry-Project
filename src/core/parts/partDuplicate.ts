@@ -80,6 +80,24 @@ export function tagUses(part: PartInstance): TagUse[] {
   return out
 }
 
+/**
+ * `prefix` put before every tag a part's tag params name (the stored value, else the param's default), keyed by
+ * param: what `add-part` and `edit-part` apply for `--tag-prefix`, so a machine placed with its own tag names
+ * (`M_Run`, `PE_Infeed`) becomes one station's (`MD_M_Run`) in one step. Left alone: an empty tag, a direct address
+ * (%IX0.0, as `tagSuffix` leaves it), and a tag that already starts with the prefix, so a second run changes nothing.
+ */
+export function tagPrefixArgs(part: PartInstance, prefix: string): Record<string, string> {
+  const params = part.params as Record<string, unknown>
+  const out: Record<string, string> = {}
+  for (const spec of partParamSpecs(part)) {
+    if (spec.kind !== 'tagRef') continue
+    const v = params[spec.key] ?? spec.default
+    if (typeof v !== 'string' || v === '' || looksLikeAddress(v) || v.startsWith(prefix)) continue
+    out[spec.key] = `${prefix}${v}`
+  }
+  return out
+}
+
 const nextName = (used: Set<string>, name: string): string => {
   const m = /^(.*?)(?:\s+(\d+))?$/.exec(name)
   const stem = m?.[1] ?? name

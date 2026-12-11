@@ -1,6 +1,6 @@
 // Change a PLACED part in a project folder, headless:
 //
-//   npm run edit-part -- <project-folder> <partId> [--params k=v,... | --params-file <file>] [--at x,y,z] [--rot <deg>] [--tilt p,r] [--name <text>] [--docks]
+//   npm run edit-part -- <project-folder> <partId> [--params k=v,... | --params-file <file>] [--tag-prefix P] [--at x,y,z] [--rot <deg>] [--tilt p,r] [--name <text>] [--docks]
 //
 //   --params k=v,...  checked against each param's declared type and applied the way add-part applies them
 //                     (core/parts/partParamArgs.ts): a param its `visibleWhen` switch hides is warned about, and
@@ -13,6 +13,9 @@
 //   --params-file <file>  the same text from a file, for a value the shell would change: a line break in a text
 //                     param (a robot's waypointNames, one name per line) passes through no shell intact
 //                     (scripts/lib/paramsFile.mjs says why).
+//   --tag-prefix P    put P before every tag the part's tag params name (`--tag-prefix MD_`: M_Run becomes MD_M_Run), so
+//                     a machine placed with its own tag names becomes one station's. An empty tag, a direct address
+//                     (%IX0.0) and a tag already starting with P are left alone; a tag --params gives is taken as given.
 //   --docks           on the building: print which perimeter cells each wall holds (what a rule's `start` counts)
 //                     and every dock door with its key, wall, position and whether it starts open. Alone, it writes
 //                     nothing.
@@ -40,7 +43,7 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
-  console.error('usage: npm run edit-part -- <project-folder> <partId> [--params k=v,... | --params-file <file>] [--at x,y,z] [--rot <deg>] [--tilt p,r] [--name <text>] [--docks]')
+  console.error('usage: npm run edit-part -- <project-folder> <partId> [--params k=v,... | --params-file <file>] [--tag-prefix P] [--at x,y,z] [--rot <deg>] [--tilt p,r] [--name <text>] [--docks]')
   process.exit(2)
 }
 const positional = []
@@ -48,7 +51,7 @@ const o = {}
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
   if (a === '--docks') o.docks = true
-  else if (a === '--params' || a === '--params-file' || a === '--at' || a === '--rot' || a === '--tilt' || a === '--name') {
+  else if (a === '--params' || a === '--params-file' || a === '--at' || a === '--rot' || a === '--tilt' || a === '--name' || a === '--tag-prefix') {
     const v = argv[++i]
     if (v === undefined) usage(`${a} wants a value`)
     if (a === '--params' || a === '--params-file') {
@@ -59,7 +62,10 @@ for (let i = 0; i < argv.length; i++) {
         usage(e.message)
       }
     } else if (a === '--name') o.name = v
-    else if (a === '--at') {
+    else if (a === '--tag-prefix') {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v)) usage(`--tag-prefix wants the start of a tag name (letters, digits, _), not "${v}"`)
+      o.tagPrefix = v
+    }    else if (a === '--at') {
       const xyz = v.split(',').map(Number)
       if (xyz.length !== 3 || xyz.some((n) => !Number.isFinite(n))) usage(`--at wants x,y,z in metres, not "${v}"`)
       o.at = xyz
@@ -78,8 +84,8 @@ for (let i = 0; i < argv.length; i++) {
 const [folder, partId, ...extra] = positional
 if (!folder || !partId) usage()
 if (extra.length) usage(`one part at a time (got ${[partId, ...extra].join(', ')})`)
-const edits = o.params !== undefined || o.at !== undefined || o.rot !== undefined || o.tilt !== undefined || o.name !== undefined
-if (!edits && !o.docks) usage('nothing to change: give --params, --at, --rot, --tilt or --name (or --docks to list a building\'s dock doors)')
+const edits = o.params !== undefined || o.tagPrefix !== undefined || o.at !== undefined || o.rot !== undefined || o.tilt !== undefined || o.name !== undefined
+if (!edits && !o.docks) usage('nothing to change: give --params, --tag-prefix, --at, --rot, --tilt or --name (or --docks to list a building\'s dock doors)')
 
 const r6 = (n) => Math.round(n * 1e6) / 1e6
 const shown = (v) => (v === undefined ? '(unset)' : JSON.stringify(v))
@@ -119,6 +125,11 @@ try {
     throw new Error('not a building')
   }
   const lines = []
+  if (o.tagPrefix !== undefined && part.type !== 'part') {
+    console.error(`✗ ${partId} is a ${part.type}: --tag-prefix renames a part's tag params`)
+    exit = 2
+    throw new Error('not a part')
+  }
   if (o.params !== undefined && part.type === 'building') {
     const { parseParamArgs } = await vite.ssrLoadModule('/src/core/parts/partParamArgs.ts')
     const notes = []
@@ -136,16 +147,19 @@ try {
     }
     for (const n of notes) lines.push(`  note: ${n}`)
     part.params = r.params
-  } else if (o.params !== undefined) {
+  } else if (o.params !== undefined || o.tagPrefix !== undefined) {
     if (part.type !== 'part') {
       console.error(`✗ ${partId} is a ${part.type}, not a part with a package: --params edits a part's package params`)
       exit = 2
       throw new Error('not a part')
     }
     const warnings = []
+    const { parseParamArgs } = await vite.ssrLoadModule('/src/core/parts/partParamArgs.ts')
+    const { tagPrefixArgs } = await vite.ssrLoadModule('/src/core/parts/partDuplicate.ts')
     let r
     try {
-      r = editPartParams(part, o.params, warnings)
+      const given = o.params !== undefined ? parseParamArgs(o.params) : {}
+      r = editPartParams(part, { ...(o.tagPrefix !== undefined ? tagPrefixArgs(part, o.tagPrefix) : {}), ...given }, warnings)
     } catch (e) {
       console.error(`✗ ${partId} --params: ${e.message}`)
       exit = 1
@@ -155,10 +169,9 @@ try {
     part.params = r.params
     for (const c of r.changes) lines.push(`  ${c.key}: ${shown(c.from)} -> ${shown(c.to)}${c.isDefault ? '  (the default)' : ''}`)
     // a declared param given at its current value is no change; say so, or the edit looks lost
-    const { parseParamArgs } = await vite.ssrLoadModule('/src/core/parts/partParamArgs.ts')
     const { getPackage } = await vite.ssrLoadModule('/src/core/parts/partRegistry.ts')
     const declared = getPackage(part.packageId)?.params ?? {}
-    const same = Object.keys(parseParamArgs(o.params)).filter((k) => k in declared && !r.changes.some((c) => c.key === k))
+    const same = Object.keys(o.params !== undefined ? parseParamArgs(o.params) : {}).filter((k) => k in declared && !r.changes.some((c) => c.key === k))
     if (same.length) lines.push(`  unchanged (already that value): ${same.join(', ')}`)
     if (r.changes.length === 0 && !same.length) lines.push('  params: no change')
   }
