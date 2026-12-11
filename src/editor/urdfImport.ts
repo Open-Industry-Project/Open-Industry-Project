@@ -19,18 +19,10 @@ import { expandXacro, isXacroEntry, isXacroText, XACRO_YAML_TAGS, xacroSwitches 
 import { safeRigName, urdfToRig, URDF_ASSET, type UrdfRigNote } from '../core/urdfRig'
 import { linkMeshesToGlb, type LinkImage, type LinkMeshes, type LinkPiece } from '../core/urdfGlb'
 import { robotBehavior } from '../core/robot/robotPart'
-import { robotKinematicsOf, robotReadyPose } from '../core/robot/robotIk'
-import type { RobotDecl } from '../core/robot/robotController'
 import { bytesToBase64 } from '../core/parts/partAssets'
 import type { Box3Like } from '../core/glbBox'
 import type { PartAsset, PartMaterial, RigGeometry } from '../core/parts/partPackage'
 import { ROBOT_TOOL_MATERIALS } from '../core/robot/robotTools'
-
-/** The pose an imported arm idles in and calls Home: elbow up, tool down, in front of it (robotReadyPose). */
-const readyPoseOf = (geometry: RigGeometry, decl: RobotDecl): Record<string, number> | null => {
-  const kin = robotKinematicsOf(geometry, decl)
-  return kin ? robotReadyPose(kin) : null
-}
 
 import { throwIfCancelled } from './importCancel'
 import { isUrdfFile } from './parts/modelPartImport'
@@ -222,7 +214,7 @@ export async function importUrdf(
     geometry: rig.geometry,
     assets,
     materials: decl?.tool ? ROBOT_TOOL_MATERIALS : [],
-    ...(decl ? { behavior: robotBehavior(name, decl, armJoints, { tools: decl.tool !== undefined, hand: rig.hand, ready: readyPoseOf(rig.geometry, decl) }) } : {}),
+    ...(decl ? { behavior: robotBehavior(name, decl, armJoints, { tools: decl.tool !== undefined, hand: rig.hand, ready: rig.ready }) } : {}),
     stats: { links: rig.linkNames.size, joints: rig.geometry.joints.length, triangles, sourceTriangles, glbBytes: nodes.length ? glb.length : 0 },
     missing: [...missing].sort(),
     unreadable: [...unreadable].sort(),

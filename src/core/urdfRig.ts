@@ -15,6 +15,7 @@ import type { PartBounds, RigGeometry, RigJoint, RigLink } from './parts/partPac
 import { qApply, qMul, rigWorldPoses, type Quat } from './rig/rigPose'
 import { rpyToQuat, type UrdfCollision, type UrdfRobot, type UrdfVec3 } from './urdf'
 import type { RobotDecl } from './robot/robotController'
+import { robotKinematicsOf, robotReadyPose } from './robot/robotIk'
 import { FINGER_TRAVEL, ROBOT_FINGER_LINKS, ROBOT_TOOL_DEFAULTS, ROBOT_TOOL_LAMP, robotToolParts, TOOL_GRIP_Y } from './robot/robotTools'
 import { createGeometryBuilder } from './geometry/geometryBuilder'
 import type { ParamValue } from './parts/partApi'
@@ -49,6 +50,9 @@ export interface UrdfRig {
   /** the arm has its own hand from the URDF (RobotDeclaration.hand), which it grips with until its `tool` param
    *  picks one of the app's tools */
   hand: boolean
+  /** the pose the arm idles in and calls Home (robotReadyPose), which its bounds are measured in; null for an arm
+   *  with none, which idles at joint value 0 */
+  ready: Record<string, number> | null
 }
 
 /** how far the app tool's grip zone reaches along the approach (m), centred on the grip point: a box is taken when
@@ -194,9 +198,11 @@ export function urdfToRig(robot: UrdfRobot, { drawn, boxes, collisionBoxes }: Ur
     const plate = toolBox({ tool: 'vacuum', ...ROBOT_TOOL_DEFAULTS }, robotArm.decl.tool)
     if (plate) rigBoxes.push([robotArm.decl.tool, plate])
   }
-  const bounds = rigBoxes.length ? restBounds(geometry, rigBoxes) : null
+  const kin = robotArm ? robotKinematicsOf(geometry, robotArm.decl) : null
+  const ready = kin ? robotReadyPose(kin) : null
+  const bounds = rigBoxes.length ? restBounds(geometry, rigBoxes, ready ?? {}) : null
   if (bounds) geometry.bounds = bounds
-  return { geometry, linkNames, notes, robot: robotArm?.decl ?? null, hand: robotArm?.hand ?? false }
+  return { geometry, linkNames, notes, robot: robotArm?.decl ?? null, hand: robotArm?.hand ?? false, ready }
 }
 
 /**
@@ -370,9 +376,10 @@ function toolBox(params: Readonly<Record<string, ParamValue>>, link: string): Bo
   return lo[0]! <= hi[0]! ? { min: lo, max: hi } : null
 }
 
-/** The part's footprint at joint value 0: every box, on the rig link it names, in the part's frame. */
-function restBounds(geometry: RigGeometry, boxes: readonly [string, Box3Like][]): PartBounds | null {
-  const poses = rigWorldPoses(geometry, {})
+/** The part's footprint in the pose it idles in (joint value 0 for a joint `pose` leaves out): every box, on the rig
+ *  link it names, in the part's frame. */
+function restBounds(geometry: RigGeometry, boxes: readonly [string, Box3Like][], pose: Readonly<Record<string, number>>): PartBounds | null {
+  const poses = rigWorldPoses(geometry, pose)
   const lo = [Infinity, Infinity, Infinity]
   const hi = [-Infinity, -Infinity, -Infinity]
   for (const [linkName, box] of boxes) {

@@ -174,6 +174,27 @@ describe('urdfToRig', () => {
     expect(lo[0]!).toBeLessThanOrEqual(-0.05)
   })
 
+  it('bounds an arm of revolute joints in the ready pose it idles in, not standing at joint value 0', () => {
+    const turns = ['0 0 1', '0 1 0', '0 1 0', '0 1 0', '0 0 1', '0 1 0']
+    const rise = [0.1, 0.1, 0.4, 0.35, 0.08, 0.08]
+    const names = ['base', 'l1', 'l2', 'l3', 'l4', 'l5', 'l6']
+    const arm = parseUrdf(
+      `<robot name="six">${[...names, 'tool0'].map((n) => `<link name="${n}"/>`).join('')}` +
+        turns
+          .map((axis, i) => `<joint name="j${i + 1}" type="revolute"><parent link="${names[i]}"/><child link="${names[i + 1]}"/><origin xyz="0 0 ${rise[i]}"/><axis xyz="${axis}"/><limit lower="-3.14" upper="3.14"/></joint>`)
+          .join('') +
+        '<joint name="flange" type="fixed"><parent link="l6"/><child link="tool0"/><origin xyz="0 0 0.04"/></joint></robot>',
+    )
+    const box = { min: [-0.03, -0.03, 0], max: [0.03, 0.03, 0.1] }
+    const { geometry, ready, robot: decl } = urdfToRig(arm, { drawn: new Set(names), boxes: new Map(names.map((n) => [n, box])) })
+    expect(ready).not.toBeNull()
+    const b = geometry.bounds!
+    // the tool mount in the ready pose is inside the bounds; at joint value 0 the arm stands 1.15 m tall
+    const mount = rigWorldPoses(geometry, ready!).get(decl!.tool!)!.pos
+    expect((b.centerX ?? 0) + b.length / 2).toBeGreaterThanOrEqual(mount[0] + 0.125)
+    expect(b.top).toBeLessThan(1)
+  })
+
   it('notes what it could not import as written', () => {
     const r = parseUrdf(`<robot name="r">
       <link name="a"/><link name="b"/><link name="c"/><link name="d"/>
