@@ -99,7 +99,6 @@ const AXIS_VIEWS = {
   'view.right': new Vector3(1, 0, 0),
   'view.left': new Vector3(-1, 0, 0),
   'view.top': new Vector3(0, 1, 0),
-  'view.bottom': new Vector3(0, -1, 0),
 } as const
 
 export type AxisViewId = keyof typeof AXIS_VIEWS

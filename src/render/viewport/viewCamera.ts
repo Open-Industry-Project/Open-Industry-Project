@@ -343,8 +343,50 @@ export function updateFollow(view: CameraHost): void {
   view.nav.followCenter.copy(anchor)
 }
 
-/** orbit-gizmo axis click: animate the camera to look down `dir` at the target */
+/** an axis view this far from its axis (radians) is out of the camera's reach, not a view of that axis */
+const AXIS_REACH = 0.1
+/** the camera rests in an axis view when it points within this of it; the angle auto-ortho reverts at (syncProjection) */
+const AXIS_AT = 0.01
+const axisSph = new Spherical()
+
+type PolarLimits = { readonly controls: Pick<CameraHost['controls'], 'minPolarAngle' | 'maxPolarAngle'> }
+
+/**
+ * The direction from the target the camera takes for the view down `dir`, or null when the camera cannot get there.
+ * OrbitControls' polar limits keep the camera just above the horizon, so a side view sits 0.05 rad above its axis and
+ * the bottom view is out of reach.
+ */
+export function axisViewDir(view: PolarLimits, dir: Vector3, out: Vector3): Vector3 | null {
+  axisSph.setFromVector3(dir)
+  const phi = Math.min(Math.max(axisSph.phi, view.controls.minPolarAngle), view.controls.maxPolarAngle)
+  if (Math.abs(phi - axisSph.phi) > AXIS_REACH) return null
+  axisSph.phi = phi
+  axisSph.radius = 1
+  axisSph.makeSafe()
+  return out.setFromSpherical(axisSph)
+}
+
+const axisDir = new Vector3()
+const axisOffset = new Vector3()
+
+/** whether the camera can take the view down `dir` */
+export function axisReachable(view: PolarLimits, dir: Vector3): boolean {
+  return axisViewDir(view, dir, axisDir) !== null
+}
+
+/** whether the camera rests in the view down `dir` (no ease in flight), as an axis click leaves it */
+export function atAxisView(view: CameraHost, dir: Vector3): boolean {
+  if (view.nav.focusAnim) return false
+  const want = axisViewDir(view, dir, axisDir)
+  if (!want) return false
+  const offset = axisOffset.subVectors(view.camera.position, view.controls.target)
+  return offset.lengthSq() > 1e-12 && offset.angleTo(want) < AXIS_AT
+}
+
+/** orbit-gizmo axis click: animate the camera to look down `dir` at the target; a view out of reach does nothing */
 export function snapToAxis(view: CameraHost, dir: Vector3): void {
+  const want = axisViewDir(view, dir, axisDir)
+  if (!want) return
   const target = view.controls.target
   const dist = Math.min(
     Math.max(view.camera.position.distanceTo(target), FOCUS_MIN_DISTANCE),
@@ -355,7 +397,7 @@ export function snapToAxis(view: CameraHost, dir: Vector3): void {
     fromTarget: target.clone(),
     toTarget: target.clone(),
     fromPos: view.camera.position.clone(),
-    toPos: target.clone().addScaledVector(dir, dist),
+    toPos: target.clone().addScaledVector(want, dist),
   }
   // an axis view is orthographic. Engaged as auto (orbiting off the axis reverts to
   // perspective, syncProjection) unless ortho is already explicit, which stays.
@@ -371,6 +413,11 @@ export function beginOrbit(view: CameraHost): void {
   view.nav.navStartProjection = snapshotProjection(view)
   // the gizmo is the orbit a trackpad has (no middle button), so it turns about the selection too
   view.nav.gizmoPivot = pickOrbitPivot(view)
+}
+
+/** orbit-gizmo drag released: the camera stays where the orbit left it */
+export function endOrbit(view: CameraHost): void {
+  view.nav.gizmoPivot = null
 }
 
 /** orbit-gizmo right-click abort: restore the camera to its pre-orbit pose */

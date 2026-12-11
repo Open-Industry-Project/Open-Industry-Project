@@ -5,7 +5,10 @@ import type { PerspectiveCamera } from 'three'
  * The X/Y/Z orbit gizmo in the top-right corner of the 3D editor viewport.
  * It shows the camera orientation
  * as six axis balls; clicking a ball snaps the camera to that orthographic-ish
- * view, and dragging anywhere inside the circle orbits the camera.
+ * view, and dragging anywhere inside the circle orbits the camera. Clicking the
+ * ball of the view the camera is already in turns it to the opposite side, whose
+ * ball is hidden under it. A ball whose view the camera cannot reach (the bottom)
+ * is drawn but not clickable.
  *
  * Drawn with Canvas2D as a DOM overlay sibling of the WebGL canvas in
  * immediate mode: line + filled ball + letter for
@@ -41,7 +44,7 @@ const AXIS_DIRS: readonly Vector3[] = [
 ]
 const LETTERS = ['X', 'Y', 'Z', '-X', '-Y', '-Z']
 
-interface Axis2D {
+export interface Axis2D {
   axis: number // 0-5
   x: number
   y: number
@@ -52,10 +55,16 @@ interface Axis2D {
 export interface OrbitGizmoCallbacks {
   /** snap the camera to look down `dir` (a unit world axis) toward the target */
   snapToAxis(dir: Vector3): void
+  /** whether the camera can take the view down `dir` */
+  canSnapTo(dir: Vector3): boolean
+  /** whether the camera already rests in the view down `dir` */
+  isAtAxis(dir: Vector3): boolean
   /** orbit the camera around the target by a pointer delta in css px */
   orbitBy(dxPx: number, dyPx: number): void
   /** orbit drag began: snapshot the camera so an aborted orbit can restore it */
   beginOrbit(): void
+  /** orbit drag released: the camera stays where it is */
+  endOrbit(): void
   /** right-click abort: restore the camera to its pre-orbit pose */
   cancelOrbit(): void
 }
@@ -73,14 +82,33 @@ function lighten(c: RGB, amt: number): RGB {
   return [c[0] + (255 - c[0]) * amt, c[1] + (255 - c[1]) * amt, c[2] + (255 - c[2]) * amt]
 }
 
+const layoutInv = new Quaternion()
+const layoutV = new Vector3()
+
+/**
+ * Where the six balls sit for a camera turned by `cameraQuat`, sorted far to near so nearer balls draw on top and win
+ * the hit test. Both balls of an axis are always placed: looking down an axis they overlap at the center, the near
+ * one on top.
+ */
+export function layoutAxes(cameraQuat: Quaternion, out: Axis2D[]): Axis2D[] {
+  layoutInv.copy(cameraQuat).invert()
+  out.length = 0
+  for (let i = 0; i < 3; i++) {
+    const v = layoutV.copy(AXIS_DIRS[i]!).applyQuaternion(layoutInv)
+    const sx = v.x * ORBIT_RADIUS
+    const sy = -v.y * ORBIT_RADIUS
+    out.push({ axis: i, x: CENTER + sx, y: CENTER + sy, z: v.z, positive: true })
+    out.push({ axis: i + 3, x: CENTER - sx, y: CENTER - sy, z: -v.z, positive: false })
+  }
+  return out.sort((a, b) => a.z - b.z)
+}
+
 export class OrbitGizmo {
   private readonly container: HTMLElement
   private readonly canvas: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
   private readonly camera: PerspectiveCamera
   private readonly callbacks: OrbitGizmoCallbacks
-  private readonly invQuat = new Quaternion()
-  private readonly tmp = new Vector3()
   private readonly prevQuat = new Quaternion(2, 0, 0, 0) // invalid → forces first draw
   private readonly axes: Axis2D[] = []
   private dpr = 1
@@ -124,6 +152,7 @@ export class OrbitGizmo {
     canvas.addEventListener('pointerdown', this.onPointerDown)
     canvas.addEventListener('pointermove', this.onPointerMove)
     canvas.addEventListener('pointerup', this.onPointerUp)
+    canvas.addEventListener('pointercancel', this.onPointerCancel)
     canvas.addEventListener('pointerleave', this.onLeave)
     canvas.addEventListener('contextmenu', this.onContextMenu)
     document.addEventListener('pointerlockchange', this.onLockChange)
@@ -146,9 +175,14 @@ export class OrbitGizmo {
   /** recompute axis layout from the camera and redraw when anything changed */
   update(): void {
     if (this.disposed) return
-    this.computeAxes()
-    if (!this.dirty && this.prevQuat.equals(this.camera.quaternion)) return
-    this.prevQuat.copy(this.camera.quaternion)
+    // browser zoom and a move to another screen change the pixel ratio without resizing the viewport
+    if (Math.min(window.devicePixelRatio || 1, 2) !== this.dpr) this.resize()
+    const turned = !this.prevQuat.equals(this.camera.quaternion)
+    if (!this.dirty && !turned) return
+    if (turned) {
+      this.prevQuat.copy(this.camera.quaternion)
+      layoutAxes(this.camera.quaternion, this.axes)
+    }
     this.dirty = false
     this.draw()
   }
@@ -163,6 +197,7 @@ export class OrbitGizmo {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)
     this.canvas.removeEventListener('pointermove', this.onPointerMove)
     this.canvas.removeEventListener('pointerup', this.onPointerUp)
+    this.canvas.removeEventListener('pointercancel', this.onPointerCancel)
     this.canvas.removeEventListener('pointerleave', this.onLeave)
     this.canvas.removeEventListener('contextmenu', this.onContextMenu)
     document.removeEventListener('pointerlockchange', this.onLockChange)
@@ -177,26 +212,6 @@ export class OrbitGizmo {
     this.canvas.height = Math.round(SIZE * this.dpr)
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
     this.dirty = true
-  }
-
-  /** sort the axis balls back-to-front in view space for correct overdraw */
-  private computeAxes(): void {
-    this.invQuat.copy(this.camera.quaternion).invert()
-    const axes = this.axes
-    axes.length = 0
-    for (let i = 0; i < 3; i++) {
-      const v = this.tmp.copy(AXIS_DIRS[i]!).applyQuaternion(this.invQuat)
-      const sx = v.x * ORBIT_RADIUS
-      const sy = -v.y * ORBIT_RADIUS
-      if (Math.abs(v.z) < 1) {
-        axes.push({ axis: i, x: CENTER + sx, y: CENTER + sy, z: v.z, positive: true })
-        axes.push({ axis: i + 3, x: CENTER - sx, y: CENTER - sy, z: -v.z, positive: false })
-      } else {
-        // camera looking straight down this axis: a single ball at the center
-        axes.push({ axis: i + (v.z <= 0 ? 0 : 3), x: CENTER, y: CENTER, z: 1, positive: v.z > 0 })
-      }
-    }
-    axes.sort((a, b) => a.z - b.z) // far first, so nearer balls draw on top
   }
 
   private draw(): void {
@@ -260,7 +275,7 @@ export class OrbitGizmo {
     let f = -2
     if (Math.hypot(x - CENTER, y - CENTER) < SIZE / 2) f = -1
     for (const a of this.axes) {
-      if (Math.hypot(x - a.x, y - a.y) < AXIS_RADIUS) f = a.axis
+      if (Math.hypot(x - a.x, y - a.y) < AXIS_RADIUS && this.callbacks.canSnapTo(AXIS_DIRS[a.axis]!)) f = a.axis
     }
     if (f !== this.focusedAxis) {
       this.focusedAxis = f
@@ -276,6 +291,11 @@ export class OrbitGizmo {
       e.preventDefault()
       e.stopPropagation()
       this.abortDrag()
+      return
+    }
+    // a second finger on the gizmo would take over the press and its abort snapshot
+    if (this.pressed) {
+      e.stopPropagation()
       return
     }
     if (e.button !== 0) return
@@ -296,6 +316,7 @@ export class OrbitGizmo {
 
   private readonly onPointerMove = (e: PointerEvent): void => {
     e.stopPropagation()
+    if (this.pressed && e.pointerId !== this.activePointerId) return
     // a chorded right-click (second button pressed while the orbit's left button
     // is held) arrives as a pointermove, not a pointerdown, so abort is read here
     if (this.pressed && (e.buttons & 2) !== 0) {
@@ -344,22 +365,40 @@ export class OrbitGizmo {
   }
 
   private readonly onPointerUp = (e: PointerEvent): void => {
-    if (!this.pressed || e.button !== 0) return
+    if (!this.pressed || e.button !== 0 || e.pointerId !== this.activePointerId) return
     e.stopPropagation()
     const wasDragging = this.dragging
     // exit warps the cursor back to where the lock engaged (over the gizmo)
     if (wasDragging && this.locked) document.exitPointerLock()
     this.endDrag()
-    if (!wasDragging && this.focusedAxis >= 0) this.callbacks.snapToAxis(AXIS_DIRS[this.focusedAxis]!)
+    if (wasDragging) this.callbacks.endOrbit()
+    else if (this.focusedAxis >= 0) this.clickAxis(this.focusedAxis)
     const p = this.localPoint(e)
     this.setFocus(p.x, p.y)
   }
 
+  /** snap to the clicked ball's view, or to the opposite side when the camera is already in it */
+  private clickAxis(axis: number): void {
+    let dir = AXIS_DIRS[axis]!
+    if (this.callbacks.isAtAxis(dir)) {
+      dir = AXIS_DIRS[(axis + 3) % 6]!
+      if (!this.callbacks.canSnapTo(dir)) return
+    }
+    this.callbacks.snapToAxis(dir)
+  }
+
   /** a press whose release never came: finish it without the click's axis snap */
   private releaseLost(): void {
-    if (this.dragging && this.locked) document.exitPointerLock()
+    const wasDragging = this.dragging
+    if (wasDragging && this.locked) document.exitPointerLock()
     this.endDrag()
+    if (wasDragging) this.callbacks.endOrbit()
     this.canvas.style.cursor = 'default'
+  }
+
+  // the browser took the pointer (a system gesture on touch): end the press as a lost release would
+  private readonly onPointerCancel = (e: PointerEvent): void => {
+    if (this.pressed && e.pointerId === this.activePointerId) this.releaseLost()
   }
 
   private readonly onBlur = (): void => {

@@ -1106,7 +1106,6 @@ const COMMAND_DEFS: readonly Command[] = [
   axisView('view.right', 'Right View'),
   axisView('view.left', 'Left View'),
   axisView('view.top', 'Top View'),
-  axisView('view.bottom', 'Bottom View'),
   {
     id: 'view.commandPalette',
     label: 'Command Palette…',
@@ -1520,7 +1519,6 @@ export const DESKTOP_MENU: readonly MenuSection[] = [
           { command: 'view.right' },
           { command: 'view.left' },
           { command: 'view.top' },
-          { command: 'view.bottom' },
         ],
       },
       { separator: true },

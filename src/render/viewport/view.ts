@@ -546,8 +546,11 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
 
     this.orbitGizmo = new OrbitGizmo(container, this.camera, {
       snapToAxis: (dir) => this.snapToAxis(dir),
+      canSnapTo: (dir) => viewCamera.axisReachable(this, dir),
+      isAtAxis: (dir) => viewCamera.atAxisView(this, dir),
       orbitBy: (dx, dy) => this.orbitBy(dx, dy),
       beginOrbit: () => this.beginOrbit(),
+      endOrbit: () => viewCamera.endOrbit(this),
       cancelOrbit: () => this.cancelOrbit(),
     })
 

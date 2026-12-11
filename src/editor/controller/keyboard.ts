@@ -218,7 +218,6 @@ export function onKeyDown(ec: EditorController, e: KeyboardEvent): void {
     case 'view.right':
     case 'view.left':
     case 'view.top':
-    case 'view.bottom':
       // the orbit gizmo's axis snap. Matched by e.code, so they work with NumLock off too.
       ec.viewAlongAxis(action)
       e.preventDefault()
