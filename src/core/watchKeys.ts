@@ -67,12 +67,16 @@ function elementKeyOf(table: Readonly<Record<string, WatchValue>>, name: string,
 /** The bare names a controller running one program instance answers to (src/plc/DEVICE-IO.md). */
 export interface WatchAliases {
   /** bare name -> the variable: the link's own aliases (controller.plcAliases). Only `get` is called, with the name
-   *  as given: walking an alias table built on demand (plc/link/plcLink.ts `Aliases`) builds every alias of the
-   *  program, about 210,000 entries and 0.9 s on an 800-part line. */
+   *  as given, and only when `instance` is not known: walking an alias table built on demand (plc/link/plcLink.ts
+   *  `Aliases`), or asking it for a path inside a variable, builds every alias of the program, about 210,000 entries
+   *  and 0.9 s on an 800-part line. */
   readonly aliases?: Pick<ReadonlyMap<string, string>, 'get'> | null
   /** the aliases of the names the program declares (plc/link/plcLink.ts `declaredAliases`): matched in any case,
    *  since they are few enough to index */
   readonly declared?: ReadonlyMap<string, string> | null
+  /** the sole program instance's prefix (`Main.`), when the aliases are its: every alias is this prefix and the bare
+   *  name, so a name is looked up under it in the table's own index instead of asking `aliases` */
+  readonly instance?: string | null
 }
 
 /** Where one reader of the table differs from the others on purpose. */
@@ -96,6 +100,12 @@ function declaredInAnyCase(declared: ReadonlyMap<string, string>, upper: string)
   return m.get(upper)
 }
 
+/** The table's listed key for `name` in any case, or null. */
+function listedKeyOf(table: Readonly<Record<string, WatchValue>>, name: string): string | null {
+  if (watchLists(table, name)) return name
+  return foldedKeysOf(table).get(name.toUpperCase()) ?? null
+}
+
 /** The table's own key for `name` in any case, or a value it answers without listing it. */
 function ownKeyOf(table: Readonly<Record<string, WatchValue>>, name: string, rules: WatchKeyRules | undefined): string | null {
   // (not watchNameOf: watchHas answers an unlisted element in any case, and the key is the table's own spelling)
@@ -115,14 +125,18 @@ function ownKeyOf(table: Readonly<Record<string, WatchValue>>, name: string, rul
  * 1. the table's own key, in any case (IEC names ignore case), or a value it answers without listing it (an element of
  *    an array too long to list, a function block's input). The table also answers those without their program
  *    instance when one instance holds them (core/watchTable.ts), unless `rules.elementAsSpelled`.
- * 2. a bare name's alias: a declared one in any case, any other by `aliases.get` in its declared case (a path inside
- *    a variable, `Lane1.Count`). The alias's variable is then looked up as in 1.
+ * 2. a bare name's alias: a declared one in any case, looked up as in 1. Any other (a path inside a variable,
+ *    `Lane1.Count`) is the instance's listed key under `names.instance`, in any case, as the alias table holds only
+ *    listed keys. Without `names.instance`, it is `aliases.get` in its declared case.
  */
 export function resolveWatchKey(table: Readonly<Record<string, WatchValue>>, name: string, names?: WatchAliases, rules?: WatchKeyRules): string | null {
   const own = ownKeyOf(table, name, rules)
   if (own !== null) return own
   const aliases = names?.aliases
   if (!aliases) return null
-  const target = (names.declared ? declaredInAnyCase(names.declared, name.toUpperCase()) : undefined) ?? aliases.get(name)
+  const declared = names.declared ? declaredInAnyCase(names.declared, name.toUpperCase()) : undefined
+  if (declared !== undefined) return ownKeyOf(table, declared, rules)
+  if (names.instance) return listedKeyOf(table, names.instance + name)
+  const target = aliases.get(name)
   return target === undefined ? null : ownKeyOf(table, target, rules)
 }

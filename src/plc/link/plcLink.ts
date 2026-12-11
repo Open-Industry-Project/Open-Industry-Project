@@ -133,7 +133,8 @@ export class Aliases implements ReadonlyMap<string, string> {
 
   constructor(
     private readonly prog: AliasSource,
-    private readonly prefix: string,
+    /** the sole instance's name and a dot (`Main.`): every alias is this and the bare name */
+    readonly prefix: string,
   ) {
     const P = prefix.toUpperCase()
     const own = (n: string): boolean => n.toUpperCase().startsWith(P)
@@ -212,9 +213,11 @@ export function declaredAliases(aliases: ReadonlyMap<string, string>): ReadonlyM
   return aliases instanceof Aliases ? aliases.declared : aliases
 }
 
-/** A link's aliases as core/watchKeys.ts `resolveWatchKey` reads them: by `get`, and the declared ones in any case. */
+/** A link's aliases as core/watchKeys.ts `resolveWatchKey` reads them: the declared ones in any case, and any other
+ *  under the instance's prefix, so a table built on demand is never asked for a path (which builds all of it). */
 export function watchAliasesOf(aliases: ReadonlyMap<string, string> | null | undefined): WatchAliases | undefined {
-  return aliases ? { aliases, declared: declaredAliases(aliases) } : undefined
+  if (!aliases) return undefined
+  return { aliases, declared: declaredAliases(aliases), instance: aliases instanceof Aliases ? aliases.prefix : null }
 }
 
 /** `names`, each followed by its bare alias when it has one. The names are ones a scene binds by. */

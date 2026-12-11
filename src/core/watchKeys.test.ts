@@ -61,6 +61,16 @@ describe('resolveWatchKey', () => {
     expect(resolveWatchKey(table, 'limit', names)).toBe('Limit')
   })
 
+  it("with the instance's prefix known, reads any other alias under it in any case and never asks the alias table", () => {
+    const paths = { 'Main.Zone[1].Run': true, 'Main.Count': 3 }
+    const asked = { get: (): string | undefined => { throw new Error('the alias table was asked') } }
+    const names = { aliases: asked, declared: new Map([['Count', 'Main.Count']]), instance: 'Main.' }
+    expect(resolveWatchKey(paths, 'Zone[1].Run', names)).toBe('Main.Zone[1].Run')
+    expect(resolveWatchKey(paths, 'zone[1].run', names)).toBe('Main.Zone[1].Run')
+    expect(resolveWatchKey(paths, 'count', names)).toBe('Main.Count')
+    expect(resolveWatchKey(paths, 'Zone[2].Run', names)).toBeNull()
+  })
+
   it('an alias to a variable the table does not hold is no key', () => {
     expect(resolveWatchKey(table, 'Gone', { aliases: getOnly([['Gone', 'Main.Gone']]) })).toBeNull()
   })

@@ -15,10 +15,11 @@ import { imageKey } from './stLang'
 const SOURCE = `PROGRAM Sorter
 VAR_INPUT Eye : BOOL; END_VAR
 VAR_OUTPUT Motor : BOOL; END_VAR
-VAR Fill : TON; Status : WORD; Big : ARRAY[0..999] OF INT; END_VAR
+VAR Fill : TON; Status : WORD; Big : ARRAY[0..999] OF INT; Few : ARRAY[0..3] OF BOOL; END_VAR
 Fill(IN := Eye, PT := T#5s);
 Motor := Fill.Q;
 Big[700] := 4;
+Few[2] := TRUE;
 END_PROGRAM
 CONFIGURATION C
   TASK T(INTERVAL := T#10ms, PRIORITY := 0);
@@ -43,6 +44,8 @@ describe('readers of a written name find its key one way', () => {
     expect(watchKeyOf(controller, 'MOTOR')).toBe('Main.Motor')
     expect(watchKeyOf(controller, 'fill.pt')).toBe('Main.Fill.PT')
     expect(watchKeyOf(controller, 'Big[700]')).toBe('Main.Big[700]')
+    // a listed path inside a variable, named bare and in another case
+    expect(watchKeyOf(controller, 'few[2]')).toBe('Main.Few[2]')
     // a name the program does not hold is handed back for the tool's refusal
     expect(watchKeyOf(controller, 'Nothing')).toBe('Nothing')
     expect(aliases.built).toBe(false)
@@ -60,11 +63,14 @@ describe('readers of a written name find its key one way', () => {
     expect(forceKeyOf('Main.Status.3', watch, aliases)).toBe('Main.Status.3')
     expect(forceKeyOf('%IX0.0', watch, aliases)).toBeNull()
     expect(forceKeyOf('Main.Fill.PT', watch, aliases)).toBeNull() // a block's value
-    expect(aliases.built).toBe(false)
     // never by a suffix: an unlisted element without its instance is not the part's tag
     expect(forceKeyOf('Big[700]', watch, aliases)).toBeNull()
     // one bit of a word named bare: the word's alias and the bit
     expect(forceKeyOf('Status.3', watch, aliases)).toBe('Main.Status.3')
+    // a listed path inside a variable, named bare and in another case
+    expect(forceKeyOf('Few[2]', watch, aliases)).toBe('Main.Few[2]')
+    expect(forceKeyOf('FEW[2]', watch, aliases)).toBe('Main.Few[2]')
+    expect(aliases.built).toBe(false)
   })
 
   it('the program text: any case, no aliases, an unlisted element only as spelled', () => {
@@ -79,7 +85,7 @@ describe('readers of a written name find its key one way', () => {
     const { watch, aliases } = running()
     const ctx = { state: { running: true }, controller: { placing: null, plcWatch: watch, plcAliases: aliases } } as unknown as TutorialContext
     const reads = (tag: string): boolean => !/no variable named/.test(gateOf({ when: 'tagValue', tag, equals: 0 }).waiting!(ctx) ?? '')
-    expect(['eye', 'MOTOR', 'Main.Eye', 'fill.pt', 'Big[700]'].map(reads)).toEqual([true, true, true, true, true])
+    expect(['eye', 'MOTOR', 'Main.Eye', 'fill.pt', 'Big[700]', 'few[2]'].map(reads)).toEqual([true, true, true, true, true, true])
     expect(reads('Nothing')).toBe(false)
     expect(aliases.built).toBe(false)
   })
