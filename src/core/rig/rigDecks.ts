@@ -69,7 +69,7 @@ export interface RestDeck {
 }
 
 /** which links a joint moves: the joint's own link and everything under it */
-function movedBy(geo: RigGeometry): (l: RigLink) => boolean {
+export function movedBy(geo: RigGeometry): (l: RigLink) => boolean {
   const byName = new Map(geo.links.map((l) => [l.name, l]))
   const jointed = new Set(geo.joints.map((j) => j.link))
   return (l) => {

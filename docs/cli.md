@@ -236,7 +236,9 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   one a test input drives is written; `--strict` fails on warnings.
 - **`npm run check-layout -- <path> [--strict] [--graph] [--json]`** - parts that declare they seat on something actually do. It reports
   disconnection, not collision: a naive overlap test flags 303 pairs on the correct demo scene (src/core/checkLayout.ts
-  explains). Its one collision check is a part standing in an interior building column (src/core/building/buildingColumns.ts).
+  explains). Its collision checks are a part standing in an interior building column (src/core/building/buildingColumns.ts)
+  and, as a warning, a part's fixed solid standing in another part's conveying lane (a pedestal or a frame placed over a
+  conveyor's edge, which cargo runs into; a part that seats on a host, such as a sensor, is left out).
   It also warns, and `--strict` fails, when a conveyor's end meets a spur's side (a spur takes end joins only, so its
   guard stays closed there), when a conveyor's end stands close to another's and is not mated to it (a gap, a
   height step or a few degrees: the snap engine is asked where the part would seat, so a pose typed in passes when

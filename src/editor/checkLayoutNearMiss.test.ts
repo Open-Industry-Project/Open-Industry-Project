@@ -61,6 +61,33 @@ describe('a conveyor close to mating another', () => {
   })
 })
 
+// A part's fixed solid in another part's conveying lane: a robot pedestal placed 65 mm over a pallet conveyor's edge
+// turned the first pallet 62 degrees, and the layout check passed it.
+describe('a solid in a conveyor lane', () => {
+  const inLane = (parts: PartInstance[]) => checkLayout(parts).filter((f) => f.kind === 'inLane')
+  const bed = (): PartInstance => ({ ...place('oip.roller-conveyor', 'bed', [0, 0.4, 0]), params: { length: 2, width: 1, standHeight: 0.4 } }) as PartInstance
+  const pedestal = (z: number): PartInstance =>
+    ({ ...place('oip.platform', 'pedestal', [0, 0.5618, z]), params: { length: 0.5, width: 0.5, height: 0.5618, showRailings: false, showSupports: false } }) as PartInstance
+
+  it('warns for a pedestal standing over the edge of the lane, and not once it stands clear', () => {
+    // the lane's edge is 0.5 m from the bed's centre line: the pedestal's near edge at 0.435, then at 0.535
+    const [f, ...rest] = inLane([bed(), pedestal(0.685)])
+    expect(rest).toEqual([])
+    expect(f!.partId).toBe('pedestal')
+    expect(f!.severity).toBe('warning')
+    expect(formatLayoutFinding(f!)).toMatch(/stands \d+ mm into the lane of bed \(bed\)/)
+    expect(inLane([bed(), pedestal(0.785)])).toEqual([])
+  })
+
+  it('passes a sensor mounted on the bed, a conveyor joined to it, and the demo', () => {
+    const eye = place('oip.diffuse-sensor', 'eye', [0.5, 0.45, 0.55], Math.PI)
+    const next = seated(place('oip.roller-conveyor', 'next', [4.1, Y, 0]), host())
+    expect(inLane([bed(), eye])).toEqual([])
+    expect(inLane([host(), next])).toEqual([])
+    expect(inLane(createPlcDemoScene().parts)).toEqual([])
+  })
+})
+
 // The run builds a rig's beams, zones and bodies at the part's tilt. A conveyor's joins and guards stay level.
 describe('a tilted conveyor', () => {
   const tilted = (parts: PartInstance[]) => checkLayout(parts).filter((f) => f.kind === 'tilted')
