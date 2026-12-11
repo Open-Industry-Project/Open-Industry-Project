@@ -11,9 +11,10 @@
 //
 // Several folders take the same edit (a project's copy and the copy a test project holds). Each folder's
 // manifest.json is written only when check-part passes on the result; otherwise the folder is left as it was and
-// check-part's problems are printed. A folder whose part is written as one part.js is refused: its manifest.json is
-// that file's build, so the rig changes in part.js. A change to a link a model made is replaced by the next
-// `import-model --update`, which brings the model's links back as the model has them.
+// check-part's problems are printed. The result's warnings are printed after a write, those the edit brought marked
+// new. A folder whose part is written as one part.js is refused: its manifest.json is that file's build, so the rig
+// changes in part.js. A change to a link a model made is replaced by the next `import-model --update`, which brings
+// the model's links back as the model has them.
 //
 // Exit 0 = written (or, with --dry-run, would be), 1 = check-part failed on a result or an edit did not apply,
 // 2 = usage or IO.
@@ -110,19 +111,33 @@ try {
     try {
       cpSync(folder, trial, { recursive: true })
       writeFileSync(join(trial, 'manifest.json'), after)
-      check = spawnSync(process.execPath, [join(repo, 'scripts/check-part.mjs'), trial, '--no-trial'], { encoding: 'utf8' })
+      // the folder as it is and the result in one run, so the result's warnings can be told apart from those it had
+      check = spawnSync(process.execPath, [join(repo, 'scripts/check-part.mjs'), folder, trial, '--no-trial', '--json'], { encoding: 'utf8' })
     } finally {
       rmSync(trial, { recursive: true, force: true })
     }
-    if (check.status !== 0) {
-      console.error(`✗ ${folder}: check-part fails on the result, so manifest.json is left as it was:`)
+    let was, now
+    try {
+      ;[was, now] = JSON.parse(check.stdout.slice(check.stdout.indexOf('[')))
+    } catch {
+      console.error(`✗ ${folder}: check-part did not run:`)
       console.error((check.stdout + check.stderr).trim().replaceAll(trial, folder).replace(/^/gm, '    '))
+      exit = Math.max(exit, 2)
+      continue
+    }
+    const own = (xs) => (xs ?? []).map((x) => (typeof x === 'string' ? x : x.message).replaceAll(trial, folder))
+    if (!now.ok) {
+      console.error(`✗ ${folder}: check-part fails on the result, so manifest.json is left as it was:`)
+      for (const p of now.problems) console.error(`    ✗ [${p.kind}] ${p.where ? `${p.where}: ` : ''}${own([p.message])[0]}`)
       exit = Math.max(exit, 1)
       continue
     }
     if (!dryRun) writeFileSync(manifestFile, after)
     console.log(`${dryRun ? 'would write' : 'wrote'} ${manifestFile} (check-part passes)`)
     for (const c of changes) console.log(`  ${c}`)
+    // a warning is advice, so it does not stop the write; one the edit brought is the one to read
+    const had = new Set(own(was.warnings))
+    for (const w of own(now.warnings)) console.log(`  ! ${had.has(w) ? '' : 'new: '}${w}`)
   }
 } finally {
   await vite.close()
