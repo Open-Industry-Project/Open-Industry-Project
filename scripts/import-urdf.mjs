@@ -2,13 +2,16 @@
 // (unzipped folder)..., so an agent or a script can bring a robot into a project without the app.
 //
 //   npm run import-urdf -- <robot-folder> [--root <description>] [--arg <name>=<value>]... [--out <part-folder>]
-//                          [--id <part-id>] [--tool-axis <+z|-z|+y|-y|+x|-x>] [--force] [--json]
+//                          [--id <part-id>] [--name <text>] [--description <text>] [--attribution <text>]
+//                          [--tool-axis <+z|-z|+y|-y|+x|-x>] [--force] [--json]
 //
 // <robot-folder> holds the description and its meshes: a ROS description package, or the repository it came from
 // when a xacro file includes other packages. --root names the description inside it (a path relative to the
 // folder) when there are several; otherwise the one nearest the top is taken, as the app does. --arg sets a xacro
 // argument and repeats. --tool-axis names the tool frame's axis out of the flange when the robot's documentation says
-// it is not +Z (ROS-Industrial's tool0): the app's tools hang along it.
+// it is not +Z (ROS-Industrial's tool0): the app's tools hang along it. --name, --description and --attribution go into
+// the manifest (a URDF carries none of them; the name is otherwise the robot's own, and a licence such as CC BY asks
+// for the credit in --attribution).
 //
 // Same code as the app (editor/urdfImport.ts), run in a headless browser on the editor's dev server, since COLLADA
 // meshes and their images need the browser's XML and image decoders. The folder written is what a project's
@@ -22,7 +25,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 
-const USAGE = 'usage: npm run import-urdf -- <robot-folder> [--root <description>] [--arg <name>=<value>]... [--out <part-folder>] [--id <part-id>] [--tool-axis <+z|-z|+y|-y|+x|-x>] [--force] [--json]'
+const USAGE = 'usage: npm run import-urdf -- <robot-folder> [--root <description>] [--arg <name>=<value>]... [--out <part-folder>] [--id <part-id>] [--name <text>] [--description <text>] [--attribution <text>] [--tool-axis <+z|-z|+y|-y|+x|-x>] [--force] [--json]'
 function fail(msg, code = 2) {
   console.error(msg)
   process.exit(code)
@@ -38,7 +41,7 @@ for (let i = 0; i < argv.length; i++) {
     console.log(USAGE)
     process.exit(0)
   } else if (a === '--json' || a === '--force') flags.set(a, true)
-  else if (a === '--root' || a === '--out' || a === '--id' || a === '--arg' || a === '--tool-axis') {
+  else if (a === '--root' || a === '--out' || a === '--id' || a === '--arg' || a === '--tool-axis' || a === '--name' || a === '--description' || a === '--attribution') {
     const v = argv[++i]
     if (v === undefined) fail(`${a} needs a value\n${USAGE}`)
     if (a === '--arg') {
@@ -149,6 +152,10 @@ try {
 }
 
 if (result.ok) {
+  for (const key of ['name', 'description', 'attribution']) {
+    const v = flags.get(`--${key}`)?.trim()
+    if (v) result.manifest[key] = v
+  }
   const slug = result.manifest.id.replace(/^user\./, '').replace(/[^A-Za-z0-9._-]+/g, '-')
   const out = resolve(flags.get('--out') ?? slug)
   if (existsSync(out) && readdirSync(out).length > 0 && !flags.has('--force')) {

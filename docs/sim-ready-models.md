@@ -28,8 +28,9 @@ A GLB in metres, +Y up, as glTF requires. The scene's `extras.oip` says the file
 ```
 
 - `v`: the convention's version, 1. The import refuses another.
-- `id`, `name`, `category`, `description`, `attribution`: the part's, as in a manifest. The CLI's `--id` overrides
-  `id`; the app keeps it unless the project already has a part with that id.
+- `id`, `name`, `category`, `description`, `attribution`: the part's, as in a manifest. The CLI's `--id`, `--name`,
+  `--description` and `--attribution` override them; the app keeps the id unless the project already has a part
+  with that id.
 - `origin`: the name of the node whose position is the part's origin. It must not be turned: the part's axes are
   the model's. A conveying machine puts it at mid-deck on the deck top ("A machine that conveys" in
   [part-authoring-guide.md](part-authoring-guide.md)), and the import says when it is not there. Without it the

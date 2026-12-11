@@ -3,13 +3,15 @@
 //
 //   npm run import-model -- <file.step|.stp> [--out <file.glb>] [--detail normal|coarse] [--min-part-mm <n>]
 //                           [--no-merge] [--up z|y] [--json]
-//   npm run import-model -- <file.glb> [--out <part-folder>] [--id <part-id>] [--update] [--force] [--json]
+//   npm run import-model -- <file.glb> [--out <part-folder>] [--id <part-id>] [--name <text>] [--description <text>]
+//                           [--attribution <text>] [--update] [--force] [--json]
 //
 // A GLB is a part when it is sim-ready: its nodes carry the rig's own fields in `extras.oip`
 // (docs/sim-ready-models.md, core/parts/simReadyRig.ts). The import writes a part folder (manifest.json, the model
 // under assets/, and a behavior.js that does nothing yet), then runs check-part on it. --update rewrites the rig,
 // bounds, ports, conveyor and model of a folder that already holds the part and keeps its behavior.js and the rest of
-// its manifest, so a re-exported model comes back in without losing the script written for it.
+// its manifest, so a re-exported model comes back in without losing the script written for it. --name, --description
+// and --attribution set those manifest fields over the model's own (the credit a CC BY model asks for).
 //
 // Same kernel (occt-import-js) and same code (editor/stepConvert.ts -> core/stepToGlb.ts) as the app, with its
 // defaults: normal detail, solids under 10 mm dropped, one mesh per colour, and the up axis guessed from the header's
@@ -29,7 +31,7 @@ import { createServer } from 'vite'
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const USAGE = `usage: npm run import-model -- <file.step|.stp> [--out <file.glb>] [--detail normal|coarse] [--min-part-mm <n>] [--no-merge] [--up z|y] [--json]
-       npm run import-model -- <file.glb> [--out <part-folder>] [--id <part-id>] [--update] [--force] [--json]`
+       npm run import-model -- <file.glb> [--out <part-folder>] [--id <part-id>] [--name <text>] [--description <text>] [--attribution <text>] [--update] [--force] [--json]`
 
 function fail(msg, code = 2) {
   console.error(msg)
@@ -44,7 +46,7 @@ for (let i = 0; i < argv.length; i++) {
     console.log(USAGE)
     process.exit(0)
   } else if (a === '--json' || a === '--no-merge' || a === '--update' || a === '--force') flags.set(a, true)
-  else if (a === '--out' || a === '--detail' || a === '--min-part-mm' || a === '--up' || a === '--id') {
+  else if (a === '--out' || a === '--detail' || a === '--min-part-mm' || a === '--up' || a === '--id' || a === '--name' || a === '--description' || a === '--attribution') {
     if (argv[i + 1] === undefined) fail(`${a} needs a value\n${USAGE}`)
     flags.set(a, argv[++i])
   } else if (a.startsWith('--')) fail(`unknown option ${a}\n${USAGE}`)
@@ -59,7 +61,7 @@ if (/^\.(usd|usda|usdc|usdz)$/i.test(extname(input)))
   fail(`${basename(input)} is USD, which converts in the app: the Inspector's Import model... on a rig node, or the desktop app's agent tool import_model`)
 if (/^\.glb$/i.test(extname(input))) await importSimReady(input)
 if (!/^\.(step|stp)$/i.test(extname(input))) fail(`${basename(input)} is not a .step, .stp or .glb file`)
-for (const f of ['--id', '--update', '--force']) if (flags.has(f)) fail(`${f} is for a sim-ready .glb\n${USAGE}`)
+for (const f of ['--id', '--name', '--description', '--attribution', '--update', '--force']) if (flags.has(f)) fail(`${f} is for a sim-ready .glb\n${USAGE}`)
 const detail = flags.get('--detail') ?? 'normal'
 if (detail !== 'normal' && detail !== 'coarse') fail(`--detail is normal or coarse, not ${detail}`)
 const minPartMm = flags.has('--min-part-mm') ? Number(flags.get('--min-part-mm')) : undefined
@@ -172,10 +174,13 @@ async function importSimReady(file) {
   }
   const sha = createHash('sha256').update(bytes).digest('hex')
   const assetPath = `assets/${sha}.glb`
+  // the text flags, trimmed; an empty one is left out
+  const given = Object.fromEntries(['name', 'description', 'attribution'].map((k) => [k, flags.get(`--${k}`)?.trim()]).filter(([, v]) => v))
   const name = h.name ?? stem.replace(/[_-]+/g, ' ').trim()
   const manifest = {
     ...(kept ?? { id, name, category: h.category ?? 'Equipment', ...(h.description ? { description: h.description } : {}), ...(h.attribution ? { attribution: h.attribution } : {}) }),
     ...(flags.has('--id') ? { id } : {}),
+    ...given,
     geometry: part.geometry,
     assets: [...(kept?.assets ?? []).filter((a) => a.id !== 'model'), { id: 'model', mime: 'model/gltf-binary', file: assetPath }],
   }
