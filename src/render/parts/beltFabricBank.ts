@@ -21,8 +21,9 @@ import type { BeltTextureVariant } from './common'
  *     scroll at their own rates.
  *
  * Sampled u = uv.x·fabricUv.x + fabricUv.y + (fabricScroll.x + fabricScroll.y·uBeltClock),
- * v = uv.y·fabricUv.z + fabricUv.w, the same math as the per-belt path. The u-sign is always +1: straight
- * beds bake u along +X, and curved parts (the arc-mirror rule) never bank.
+ * v = uv.y·fabricUv.z + fabricUv.w, the same math as the per-belt path. A belt running toward −u samples
+ * the weave mirrored, so the arrows point where it runs: its uMul and uAdd are negated (`uSign`, see
+ * functionMesh.ts's u-direction note), and the caller negates the scroll rate with them.
  *
  * WebGL: MeshStandardMaterial + an onBeforeCompile uv patch. WebGPU: the TSL twin
  * (beltFabricBankNodeMaterial.ts, injected by createRenderer). The textures are module-level singletons,
@@ -123,7 +124,7 @@ export function beltBankMaterialCount(): number {
  * after writeInstanceMatrices and before the scene-global pool first sees the mesh (the geometry
  * content key caches attribute names on first sight).
  */
-export function writeFabricBankAttributes(mesh: InstancedMesh, instances: readonly InstanceTransform[], base: number, rate: number): void {
+export function writeFabricBankAttributes(mesh: InstancedMesh, instances: readonly InstanceTransform[], base: number, rate: number, uSign = 1): void {
   const cap = mesh.instanceMatrix.count
   const geo = mesh.geometry
   let fUv = geo.getAttribute('fabricUv') as InstancedBufferAttribute | undefined
@@ -134,14 +135,26 @@ export function writeFabricBankAttributes(mesh: InstancedMesh, instances: readon
   const uvArr = fUv.array as Float32Array
   for (let i = 0; i < instances.length; i++) {
     const d = instances[i]!.data
-    uvArr[i * 4] = (d?.[0] ?? 1) / BELT_TEX_PERIOD
-    uvArr[i * 4 + 1] = (d?.[1] ?? 0) / BELT_TEX_PERIOD
+    uvArr[i * 4] = (uSign * (d?.[0] ?? 1)) / BELT_TEX_PERIOD
+    uvArr[i * 4 + 1] = (uSign * (d?.[1] ?? 0)) / BELT_TEX_PERIOD
     uvArr[i * 4 + 2] = d?.[2] ?? 1
     uvArr[i * 4 + 3] = d?.[3] ?? 0
   }
   fUv.needsUpdate = true
   mesh.userData.beltFabricBank = true
   writeFabricBankScroll(mesh, base, rate)
+}
+
+/** Mirror a bank's fabric along u in place (negate each instance's uMul and uAdd), for a belt that turned round. */
+export function flipFabricBankU(mesh: InstancedMesh): void {
+  const fUv = mesh.geometry.getAttribute('fabricUv') as InstancedBufferAttribute | undefined
+  if (!fUv) return
+  const arr = fUv.array as Float32Array
+  for (let i = 0; i < arr.length; i += 4) {
+    arr[i] = -arr[i]!
+    arr[i + 1] = -arr[i + 1]!
+  }
+  fUv.needsUpdate = true
 }
 
 /**

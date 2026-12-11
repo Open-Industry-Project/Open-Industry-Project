@@ -3,6 +3,7 @@ import type { Group, InstancedMesh, Material, Mesh } from 'three'
 import type { RollerGrid } from '../../../core/conveyor/rollerGrid'
 import type { RigParams } from '../../../core/rig/rigPose'
 import { evalPartGeometry, resolvePartParams } from '../../../core/geometry/geometryEval'
+import { foldConveyorSpeed } from '../../../core/conveyor/conveyorDirection'
 import { bedView } from '../../../core/parts/partGeometry'
 import { beltXToS, beltXToSExt, buildBeltPath } from '../../../core/conveyor/beltPath'
 import { withGuardGaps, type GuardOpenings } from '../../../core/guards/guardOpenings'
@@ -20,7 +21,7 @@ import { realizeInstancedTemplate, writeInstanceMatrices } from '../instancedTem
 import { realizeMeshDescription, rewriteMeshDescription } from '../meshDescriptionGeometry'
 import { BELT_TEX_PERIOD, beltVariantOf, boltMaterial, createBeltSurface, gapFillMaterial, guardMaterial, legMaterial, markTickUniformsAdvanced, railMaterial, rollerMaterial, deckTriplanarMaterial, shadowMesh } from '../common'
 import type { BeltTextureVariant } from '../common'
-import { acquireBeltBankMaterial, beltClockEpoch, releaseBeltBankMaterial, rebaseBeltScroll, rebaseBeltScrollForWrap, writeFabricBankAttributes, writeFabricBankScroll } from '../beltFabricBank'
+import { acquireBeltBankMaterial, beltClockEpoch, flipFabricBankU, releaseBeltBankMaterial, rebaseBeltScroll, rebaseBeltScrollForWrap, writeFabricBankAttributes, writeFabricBankScroll } from '../beltFabricBank'
 import { bumpRepaintEpoch, bumpStructureVersion } from '../structureRev'
 import { retireGeometry, retireInstancedMesh } from '../../gpuRetire'
 import { markLazyColliderBVH } from '../../bvh'
@@ -219,17 +220,29 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
   let arcHandle: { innerRadiusParam?: string; widthParam?: string } | null = null
   for (const spec of Object.values(pkg.params)) if (spec.handle?.kind === 'arc') { arcHandle = spec.handle; break }
   let arcRc = 0 // centreline radius (m), resolved from the live params on refresh
-  // Belt fabric u-direction. Every bed bakes u along travel - a straight one along +X, a curve as the
-  // arc-length growing with the sweep angle (pinned by curvedConveyorRigParity) - and the arrows weave points
-  // toward +u in the image, so the fabric is sampled unmirrored everywhere and the scroll just walks the
-  // offset backwards at the belt speed.
+  // Belt fabric u-direction. Every bed bakes u along its authored travel - a straight one along +X, a curve as
+  // the arc-length growing with the sweep angle (pinned by curvedConveyorRigParity), 0 at the +X inlet to ~2.0
+  // at the −Z outlet - and the arrows weave points toward +u in the image. A belt running the other way (a
+  // negative speed, or a curve the snap reversed) samples the image mirrored, so its chevrons point where the
+  // cargo goes. `uSign` is that mirror: +1 while the belt runs toward +u, −1 while it runs toward −u.
   //
-  // Caution: repeat.x and the scroll advance must always change together. Sampling mirrored
-  // (a negative repeat.x) flips the baked image and reverses which way an offset delta walks the pattern, so
-  // mirroring without flipping the advance fixes a backwards weave but makes the scroll run backwards. A curve must not
-  // mirror: its u runs 0 at the +X inlet to ~2.0 at the −Z outlet, so a −1 repeat samples the arrows weave
-  // backwards down the sweep (the diamond-symmetric plain weave hides it). Instanced fabric banks (a straight bed) carry their own uv
-  // and scroll in per-instance attributes - a separate path, untouched by any of this.
+  // Caution: the mirror and the scroll advance must always change together. Sampling mirrored flips the
+  // image AND reverses which way an offset delta walks the pattern, so every advance below is multiplied by
+  // uSign. The swept bed's mirror is repeat.x; an instanced bank's (a straight bed) is the sign of its
+  // per-instance fabricUv u terms (beltFabricBank.ts).
+  let uSign = 1
+  /** Mirror the fabric to match the direction of `s` (m/s). A stopped belt keeps the direction it last showed. */
+  const faceTravel = (s: number): boolean => {
+    const next = s > 0 ? 1 : s < 0 ? -1 : uSign
+    if (next === uSign) return false
+    uSign = next
+    if (belt) {
+      belt.uv.repeat.x = uSign / BELT_TEX_PERIOD
+      markTickUniformsAdvanced()
+    }
+    for (const im of instMeshes) if (im.mesh.userData.beltFabricBank === true) flipFabricBankU(im.mesh)
+    return true
+  }
 
   return {
     materials: allMats,
@@ -244,11 +257,13 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
       const params = withGuardMitres(pkg, withGuardHoles(p, pkg, withLegRests(p, withSnapExtents(p, withGuardGaps(p, withNeighborOpenings(p, pkg, resolvePartParams(pkg.params, overrides), openings), openings), extents), legRests), holes), openings, extents)
       // drives the fabric scroll (belt convention) - read the resolved speed: a belt left at its default speed
       // carries no override, so overrides.speed is undefined and the scroll would freeze. Folded with the
-      // snap-owned `reverse` flag (conveyorDirection.ts) so a snapped-reversed curve scrolls back down its own
+      // snap-owned `reverse` flag (conveyorDirection.ts foldConveyorSpeed, which drops the authored sign while a
+      // bound speed tag commands it) so a snapped-reversed curve scrolls back down its own
       // sweep; while the sim runs, applyConveyorSpeed's live value supersedes this and already carries the sign.
       // the default speed channel: the conveyor's declared speed param
-      const sk = pkg.conveyor?.speedParam, rk = pkg.conveyor?.reverseParam
-      speed = (sk && typeof params[sk] === 'number' ? (params[sk] as number) : 0) * (rk && params[rk] === true ? -1 : 1)
+      const sk = pkg.conveyor?.speedParam
+      speed = foldConveyorSpeed(p, sk && typeof params[sk] === 'number' ? (params[sk] as number) : 0)
+      if (liveSpeed === null) faceTravel(speed) // the stopped belt shows its authored direction
       if (arcHandle) {
         // resolve the arc centreline radius the same way the behavior does (its omega = speed / rc). The params
         // are schema-resolved (defaults filled), so the fallbacks only cover a package that declares neither
@@ -264,7 +279,7 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
       // tiling/scroll changes.
       if (belt) {
         belt.setVariant(beltVariantOf(params.beltTexture))
-        belt.uv.repeat.set(1 / BELT_TEX_PERIOD, 1)
+        belt.uv.repeat.set(uSign / BELT_TEX_PERIOD, 1)
       }
       lastParams = params
       const key = JSON.stringify(params)
@@ -377,11 +392,11 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
           if (slot.mat !== mat) { slot.mesh.material = mat; slot.mat = mat; structural = true } // pipeline/bindings swap
           if (slot.mesh.count !== insts.length) structural = true // a bundle bakes the draw's instance count
           writeInstanceMatrices(slot.mesh, insts)
-          if (isFabric) writeFabricBankAttributes(slot.mesh, insts, bankBase, bankRate)
+          if (isFabric) writeFabricBankAttributes(slot.mesh, insts, bankBase, bankRate, uSign)
         } else {
           if (slot) { root.remove(slot.mesh); retireInstancedMesh(slot.mesh) }
           const mesh = realizeInstancedTemplate(part.desc, insts, mat)
-          if (isFabric) writeFabricBankAttributes(mesh, insts, bankBase, bankRate) // before the pool first keys the geometry
+          if (isFabric) writeFabricBankAttributes(mesh, insts, bankBase, bankRate, uSign) // before the pool first keys the geometry
           root.add(mesh)
           instMeshes[i] = { mesh, desc: part.desc, mat }
           structural = true
@@ -400,7 +415,7 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
       let repainted = false
       if (belt) {
         belt.setVariant(beltVariantOf(params.beltTexture))
-        belt.uv.repeat.set(1 / BELT_TEX_PERIOD, 1)
+        belt.uv.repeat.set(uSign / BELT_TEX_PERIOD, 1)
         const tint = params.beltColor
         if (typeof tint === 'string' && /^#[0-9a-fA-F]{6}$/.test(tint)) {
           const beltMat = belt.material as MeshStandardMaterial
@@ -447,18 +462,19 @@ export function buildFunctionMesh(geo: Extract<PartPackage['geometry'], { kind: 
       // which happens on rate changes and clock wraps, not every frame. The texture-offset scroll
       // and the roller spin use the shared TICK uniform group (belt/metalNodeMaterial.ts): direct
       // byte uploads, no walk, so no mark.
-      let mutated = false
+      // a bank's flipped fabricUv is an attribute upload, which needs the walk
+      let mutated = faceTravel(s) && instMeshes.some((im) => im.mesh.userData.beltFabricBank === true)
       if (running && s !== 0 && belt) {
-        // Walk the offset backwards: the pattern sits at u = (texU − offset)·period, so a shrinking offset
-        // carries it forward at the belt speed. That holds only while the sampling stays unmirrored
-        // (repeat.x > 0) - see the u-direction note above before touching either sign.
-        belt.uv.offset.x = (belt.uv.offset.x - (s * dt) / BELT_TEX_PERIOD) % 1
+        // Walk the offset backwards: the pattern sits at u = (texU − offset)·period/uSign, so a shrinking
+        // offset carries it toward +u at the belt speed, and a mirrored sampling walks it the other way.
+        // See the u-direction note above before touching either sign.
+        belt.uv.offset.x = (belt.uv.offset.x - (uSign * s * dt) / BELT_TEX_PERIOD) % 1
         markTickUniformsAdvanced()
       }
       // Fabric banks: the rate the shader should integrate at this instant. Stopped (or stopping) is
       // rate 0, which freezes the bed at the phase it currently shows - the clock stops advancing too
       // (view.tickBody only advances it while the sim runs), so both halves of the freeze agree.
-      const rate = running ? -s / BELT_TEX_PERIOD : 0
+      const rate = running ? (-uSign * s) / BELT_TEX_PERIOD : 0
       const epoch = beltClockEpoch()
       let rebased = false
       // wrap first (it must consume the old rate - that's the rate the shader was integrating at)

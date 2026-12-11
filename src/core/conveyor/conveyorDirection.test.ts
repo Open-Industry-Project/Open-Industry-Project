@@ -24,6 +24,20 @@ const pkg = (id: string, conveyor?: PartPackage['conveyor']): PartPackage =>
 beforeAll(() => {
   registerPackage(pkg('acme.curve', { bed: 'arc', surface: 'roller', speedParam: 'speed', reverseParam: 'reverse' }))
   registerPackage(pkg('acme.robot'))
+  // a curve whose speed a program can command, in either unit: the m/s pair shown with the unit switch off, the FPM
+  // pair (the same label, so the twin of `speed`) with it on, and a tag that is no setpoint
+  registerPackage({
+    ...pkg('acme.tagged', { bed: 'arc', surface: 'belt', speedParam: 'speed', reverseParam: 'reverse' }),
+    params: {
+      fpmUnits: { type: 'boolean', default: true },
+      speedFpm: { type: 'number', default: 394, label: 'Speed', visibleWhen: { param: 'fpmUnits', is: true } },
+      speed: { type: 'number', default: 2, label: 'Speed', visibleWhen: { param: 'fpmUnits', is: false } },
+      reverse: { type: 'boolean', default: false, hidden: true },
+      speedTag: { type: 'tag', dir: 'in', stType: 'REAL', setpointFor: 'speed', default: '', visibleWhen: { param: 'fpmUnits', is: false } },
+      speedFpmTag: { type: 'tag', dir: 'in', stType: 'REAL', setpointFor: 'speedFpm', default: '', visibleWhen: { param: 'fpmUnits', is: true } },
+      runningTag: { type: 'tag', dir: 'out', stType: 'BOOL', default: '' },
+    },
+  } as PartPackage)
 })
 afterAll(() => clearPackages())
 
@@ -51,6 +65,22 @@ describe('conveyorSpeedOf (authored speed folded with the snap-owned reverse fla
     expect(conveyorSpeedOf(part({ speed: 2, reverse: true }, 'acme.robot'))).toBe(0) // a param named speed is not one
     expect(isConveyorReversed(part({ speed: 2, reverse: true }, 'acme.robot'))).toBe(false)
     expect(conveyorSpeedOf(part({ speed: 2, reverse: 'yes' }))).toBe(2) // only a real `true` reverses
+  })
+
+  it('drops the authored sign while a bound setpoint tag commands the speed, since a run never reads it', () => {
+    const tagged = (params: Record<string, unknown>): PartInstance => part(params, 'acme.tagged')
+    // the room this came from: typed −394 FPM, then snapped reversed, with the PLC commanding the speed
+    expect(conveyorSpeedOf(tagged({ speed: -2, speedFpm: -394, reverse: true, speedFpmTag: 'L2_TranSpd' }))).toBe(-2)
+    expect(conveyorSpeedOf(tagged({ speed: -2, speedFpmTag: 'L2_TranSpd' }))).toBe(2)
+    expect(conveyorSpeedOf(tagged({ speed: -2, fpmUnits: false, speedTag: 'L2_TranSpd' }))).toBe(2) // the m/s pair
+  })
+
+  it('keeps the authored sign when no setpoint tag is in force', () => {
+    const tagged = (params: Record<string, unknown>): PartInstance => part(params, 'acme.tagged')
+    expect(conveyorSpeedOf(tagged({ speed: -2, reverse: true }))).toBe(2) // nothing bound
+    expect(conveyorSpeedOf(tagged({ speed: -2, runningTag: 'Running' }))).toBe(-2) // a tag that is no setpoint
+    // the m/s tag is bound but the part speaks FPM, so that tag is not in use and the authored speed runs
+    expect(conveyorSpeedOf(tagged({ speed: -2, speedTag: 'L2_TranSpd' }))).toBe(-2)
   })
 
   it('isConveyorReversed reports the flag alone, independent of the speed sign', () => {
