@@ -6,7 +6,10 @@
 //      `npm run e2e:server`, if it's actually alive (stale sentinels are
 //      ignored). This is the zero-config path for a fleet of agents: boot one
 //      server once and every script reuses it without any env coordination.
-//   3. otherwise - cold-start a private `vite` on a free port
+//   3. a `vite` dev server already running in this checkout (`npm run dev`), found
+//      through vite's command lock (e2e/_viteLock.mjs): vite refuses a second one.
+//      An `isolated` run refuses it and says which server is in the way.
+//   4. otherwise - cold-start a private `vite` on a free port
 //      (--strictPort) so the script stays fully self-contained.
 //
 // Sharing avoids paying N Vite startups when many scripts/agents run at once.
@@ -23,6 +26,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { freePort } from './_port.mjs'
+import { runningDevServer } from './_viteLock.mjs'
 import { installCleanup, spawnedPids, treeKill } from './_procs.mjs'
 // Side-effect import: patches playwright's entry points so every page this script opens is watched
 // for uncaptured WebGPU device errors and reports at exit (e2e/_gpuGuard.mjs). It is imported here
@@ -97,6 +101,19 @@ export async function startServer({ appPath = '/app/', readyTimeoutMs = 30000, i
     }
     if (await isAlive(url)) return { url, port: shared.port, vite: inert }
     // stale sentinel - ignore and cold-start below
+  }
+  // Vite starts one dev server per checkout, so with `npm run dev` up a cold start below exits 1. Attach to that
+  // server instead, and say so: its page reloads when a file under src/ is saved.
+  const running = runningDevServer()
+  if (running && isolated) {
+    throw new Error(`a dev server is already running in this checkout at ${running.url} (PID ${running.pid}). Vite runs one per checkout, and this run needs its own: stop that one first`)
+  }
+  if (running) {
+    const url = `http://localhost:${running.port}${appPath}`
+    if (await isAlive(url)) {
+      console.error(`note: using the dev server already running in this checkout at ${running.url} (vite runs one per checkout; OIP_SHARED_PORT picks another)`)
+      return { url, port: running.port, vite: inert }
+    }
   }
   const port = await freePort()
   const url = `http://localhost:${port}${appPath}`

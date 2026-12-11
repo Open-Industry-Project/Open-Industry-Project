@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { chromium } from 'playwright'
 import { pkgThumbFile, RECORD_FILE, readRecord, staleThumbnails, thumbnailSources } from './lib/thumbnail-sources.mjs'
+import { runningDevServer } from '../e2e/_viteLock.mjs'
 
 const require = createRequire(import.meta.url)
 const sharp = require('sharp')
@@ -75,6 +76,9 @@ async function startVite() {
   // rendered every textured part black and dropped the GLB parts). Refuse instead.
   const taken = await fetch(URL).then(() => true, () => false)
   if (taken) throw new Error(`port ${PORT} is already in use: stop whatever is serving ${URL} and rerun`)
+  // vite runs one dev server per checkout, so with `npm run dev` up our own would exit 1 unexplained
+  const running = runningDevServer()
+  if (running) throw new Error(`a dev server is already running in this checkout at ${running.url} (PID ${running.pid}). Vite runs one per checkout and the pictures are rendered on a server of their own: stop that one and rerun`)
   const proc = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], {
     cwd: ROOT,
     shell: true,
