@@ -40,6 +40,7 @@
     "sdk-usage": "node scripts/sdk-usage.mjs",
     "add-part": "node scripts/add-part.mjs",
     "edit-part": "node scripts/edit-part.mjs",
+    "edit-rig": "node scripts/edit-rig.mjs",
     "remove-part": "node scripts/remove-part.mjs",
     "duplicate-parts": "node scripts/duplicate-parts.mjs",
     "inspect-glb": "node scripts/measure-glb.mjs",

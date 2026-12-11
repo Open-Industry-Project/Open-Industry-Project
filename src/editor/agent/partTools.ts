@@ -5,9 +5,10 @@
 // project's own version of it, as an in-app edit does.
 
 import { getPackage, hasPackage, registerPackage } from '../../core/parts/partRegistry'
-import { manifestOfPackage, type PackageManifest, type PartPackage, type PartPackageGeometry, type RigJoint, type RigLink } from '../../core/parts/partPackage'
+import { manifestOfPackage, type PackageManifest, type PartPackage, type PartPackageGeometry, type RigLink } from '../../core/parts/partPackage'
 import { partFootprint } from '../../core/parts/partGeometry'
 import { partAdvice } from '../../core/parts/partAdvice'
+import { mergeRigEdits, RigMergeError } from '../../core/parts/rigMerge'
 import { base64ToBytes } from '../../core/parts/partAssets'
 import { drawnElsewhere, emptyBox, growBox, meshLinkBox, parseGlb } from '../../core/glbBox'
 import { qApply, rigWorldPoses, type RigParams } from '../../core/rig/rigPose'
@@ -429,27 +430,12 @@ function patchedGeometry(geometry: PartPackageGeometry | undefined, args: Record
   if (args.links === undefined && args.joints === undefined) return undefined
   if ('geometry' in manifestGiven) throw new AgentToolError("give 'manifest.geometry' (the whole geometry) or 'links' / 'joints' (changes to it), not both")
   if (!geometry) throw new AgentToolError("'links' and 'joints' change an existing part's rig: give its 'id'")
-  if (geometry.kind !== 'rig') throw new AgentToolError("this part builds its geometry in code (geometry()), so it has no links or joints to change")
-  const merge = <T extends { name: string }>(key: 'links' | 'joints', have: readonly T[], needs: string): T[] => {
-    const given = args[key]
-    if (given === undefined) return [...have]
-    if (!Array.isArray(given) || given.length === 0) throw new AgentToolError(`'${key}' must be a non-empty array of objects, each with a 'name'`)
-    const out = [...have]
-    given.forEach((g: unknown, i) => {
-      const patch = (typeof g === 'object' && g !== null && !Array.isArray(g) ? g : {}) as Record<string, unknown>
-      if (typeof patch.name !== 'string' || patch.name === '') throw new AgentToolError(`${key}[${i}] needs a 'name'`)
-      const at = out.findIndex((x) => x.name === patch.name)
-      if (at < 0 && !(needs in patch)) {
-        throw new AgentToolError(`the rig has no ${key.slice(0, -1)} '${patch.name}' (it has: ${out.map((x) => x.name).join(', ') || 'none'}); a new one needs '${needs}' and the rest of its fields`)
-      }
-      const next = { ...(at >= 0 ? out[at] : {}), ...patch } as Record<string, unknown>
-      for (const k of Object.keys(next)) if (next[k] === null) delete next[k]
-      if (at >= 0) out[at] = next as unknown as T
-      else out.push(next as unknown as T)
-    })
-    return out
+  try {
+    return mergeRigEdits(geometry, { links: args.links, joints: args.joints })
+  } catch (e) {
+    if (e instanceof RigMergeError) throw new AgentToolError(e.message)
+    throw e
   }
-  return { ...geometry, links: merge<RigLink>('links', geometry.links, 'shape'), joints: merge<RigJoint>('joints', geometry.joints, 'link') }
 }
 
 /** The properties check_part and edit_part_definition share for a change given as its pieces. */

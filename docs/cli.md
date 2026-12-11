@@ -67,6 +67,15 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   that asks for credit (CC BY) carries it from the start. An SRDF in the folder with a `home` (or `ready`) pose for
   the arm gives the idle pose and Home waypoint, and the joints' `<limit velocity>` give Speed per joint; the output
   says where each came from. Exit 1 = the robot could not be imported.
+- **`npm run edit-rig -- <part-folder...> [--links <json | @file>] [--joints <json | @file>] [--dry-run]`** - change
+  a part definition's rig by link and joint name, as the agent tool `edit_part_definition`'s `links` and `joints`
+  do: a field given replaces that field (a `shape` or `offset` whole), null drops it, a new name adds one. It resizes
+  a model's collider without hand-editing a manifest of a hundred links:
+  `--links '[{"name":"COL_Body_64","shape":{"kind":"box","size":[6,0.27,0.14]},"offset":[0,-0.13,0.52]}]'`.
+  Each folder takes the same edit, and its `manifest.json` is written only when `check-part` passes on the result;
+  it prints each field old -> new. A folder with a `part.js` is refused (change the rig there and `build-parts`).
+  A change to a link a model made is replaced by the next `import-model --update`. Exit 1 = an edit did not apply
+  or `check-part` failed, 2 = usage or IO.
 - **`npm run shot-part -- <part-folder> [--pose j=v,...] [--sub-pose link=<json>]... [--focus x,y,z,r]`** - PNG views of
   one part at rest / posed, through the real renderer. `--sub-pose` poses a link as `ctx.setSubPose` does
   (`'carriage={"position":[0,0.2,0]}'`, `'slat[3]={"rotation":[0,0,1]}'` for one copy of a posable array);
