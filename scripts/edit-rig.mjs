@@ -136,9 +136,12 @@ try {
     if (!dryRun) writeFileSync(manifestFile, after)
     console.log(`${dryRun ? 'would write' : 'wrote'} ${manifestFile} (check-part passes)`)
     for (const c of changes) console.log(`  ${c}`)
-    // a warning is advice, so it does not stop the write; one the edit brought is the one to read
-    const had = new Set(own(was.warnings))
-    for (const w of own(now.warnings)) console.log(`  ! ${had.has(w) ? '' : 'new: '}${w}`)
+    // a warning is advice, so it does not stop the write; one the edit brought is the one to read. A folder that failed
+    // before the edit was never baked, so it has no warnings to compare: none is called new then
+    const had = was.ok ? new Set(own(was.warnings)) : null
+    const warnings = own(now.warnings)
+    if (!had && warnings.length) console.log(`  (the folder failed check-part before this edit, so its warnings then are not known)`)
+    for (const w of warnings) console.log(`  ! ${had && !had.has(w) ? 'new: ' : ''}${w}`)
     // a project holds its own copy of each part it uses, so an edit to the part's own folder reaches no project
     if (!dryRun && !(basename(dirname(folder)) === 'parts' && existsSync(join(folder, '..', '..', 'project.json')))) {
       console.log(`  a project that uses this part keeps its own copy: npm run add-part -- <project-folder> ${folder} replaces it`)
