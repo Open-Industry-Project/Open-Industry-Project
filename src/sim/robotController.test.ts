@@ -189,6 +189,20 @@ describe('a URDF robot', () => {
     destroy(h)
   })
 
+  it('counts a driven safety stop as closed until the program has written it', () => {
+    const { geometry, behavior } = robotPart()
+    const params = { commandTag: 'Cmd', executeTag: 'Exec', doneTag: 'Done', faultTag: 'Fault', stopTag: 'SafeOk', waypoints: [[0, 0], [90, 150]], jobs: [[1, ROBOT_OP.move, 1, 0]] }
+    const h = create(behavior, JSON.stringify(params), rigJointsJson(geometry))
+    // the parts' first step: the program drives SafeOk but its outputs have not arrived
+    let out = stepDirect(h, { simTime: 0, tags: { Cmd: 1, Exec: false }, driven: { SafeOk: true } }, DT)!
+    expect(out.tags.Fault).toBe(false)
+    const tick = (Exec: boolean) => stepDirect(h, { simTime: 0, tags: { Cmd: 1, Exec, SafeOk: true }, driven: { SafeOk: true } }, DT)!
+    out = tick(true)
+    for (let i = 0; i < 60 * 10 && out.tags.Done !== true; i++) out = tick(true)
+    expect(out.tags.Done).toBe(true)
+    destroy(h)
+  })
+
   it('paces a move by the joint whose own speed needs the longest', () => {
     const { geometry, behavior } = robotPart()
     // yaw turns 90° and reach slides 45 mm: the dominant joint is yaw, at 90 °/s the move takes about a second

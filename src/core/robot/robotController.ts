@@ -163,6 +163,9 @@ export interface RobotHost {
   heldReach?(gripper: string): number | undefined
   /** the part holds the robot this tick (`ctx.robot.step({ hold: true })`): it acts as it does with Enable off */
   hold?: boolean
+  /** whether `tag` has a value yet. A program's outputs reach the parts a step after its first scan, so a tag it
+   *  drives has none before then. A host without it answers yes. */
+  hasValue?(tag: string): boolean
   /** a job step failed and ended its job: which step, and why. The sim records it as a flow fact, since a Fault tag
    *  alone does not say which step or why. */
   failed?(message: string): void
@@ -422,11 +425,12 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     const jobRows = numberRows(P.jobs)
     const jobs = robotJobCount(jobRows, P.jobNames)
     const enableTag = tagName(P.enableTag)
-    // The safety stop: the circuit is closed while its tag reads true, and until a program drives it. When it opens
+    // The safety stop: the circuit is closed while its tag reads true, and until a program drives it and has written
+    // it (the parts' first step comes before any program output, and must not latch the stop). When it opens
     // the arm brakes to a stop, the job ends where it is, and the stop latches. Closing the circuit does not move the
     // arm: Reset clears the stop, and the next Execute starts a job.
     const stopTag = tagName(P.stopTag)
-    const circuitOpen = stopTag !== '' && io.tagDriven(stopTag) && !io.readTag(stopTag)
+    const circuitOpen = stopTag !== '' && io.tagDriven(stopTag) && host?.hasValue?.(stopTag) !== false && !io.readTag(stopTag)
     if (circuitOpen && !stopped) {
       stopped = true
       fault = true

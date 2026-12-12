@@ -680,6 +680,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
               robot.step(ctx, {
                 heldReach: (g: string) => heldWidths.v?.[g],
                 hold: typeof opts === 'object' && opts !== null && (opts as { hold?: unknown }).hold === true,
+                hasValue: (tag: string) => tagsBox.cur[tagKey(tag)] !== undefined,
                 ...(slot ? { slot } : {}),
                 failed: (message: string) => {
                   out.robotFailed = message
