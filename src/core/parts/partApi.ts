@@ -950,7 +950,9 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
    *
    * "The load", for dress and join, is the lowest pallet in the zone (else the lowest body) and everything resting
    * on it inside its footprint, course on course. A body that is not a pallet and has nothing on it is a load of one:
-   * dress fits its own box. A bare pallet is not a load, and dress leaves it.
+   * dress fits its own box. A bare pallet is not a load, and dress leaves it. On a pallet the dressing's sides are
+   * straight: a load that comes within 0.1 m of every edge of the pallet is dressed with the pallet, from the
+   * pallet's mid-height up (a stretch wrapper's bottom wraps), and a smaller load is dressed alone, from the deck up.
    *
    * To act on one body rather than on the cargo in a zone (a label on the case a pad touched), use {@link markHit}.
    */
