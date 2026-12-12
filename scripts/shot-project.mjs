@@ -15,7 +15,8 @@
 //
 // --when pictures the run at the first step a tag condition holds, so a moment is named by what the program is doing
 // and not by a time found beforehand: `--when PusherOut=true`, `--when Step=9`, `Count>=3` (also != > < <=). `+<s>`
-// pictures it that many seconds later (`Step=9+0.3`, a stroke part way). Every condition is watched from the start of
+// pictures it that many seconds later (`Step=9+0.3`, a stroke part way). Conditions joined by `&` must all hold on the
+// same step (`M_Belt=true&M_Arm=true`, every machine running at once). Every condition is watched from the start of
 // the run, to --until (default: the test's duration, else 60 s); one that never holds is an error. The picture is
 // named by its sim time, and the line printed for it says which condition that was.
 // --tags prints those tags' values at every pictured time, which says what the picture is a picture of.
@@ -42,9 +43,10 @@ import { createServer } from 'vite'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { readProjectFolder } from './lib/projectFolderFiles.mjs'
 import { pickFolderTests } from './lib/projectTests.mjs'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const USAGE = 'usage: npm run shot-project -- <project-folder> [--out <dir>] [--at <t>,<t>,...] [--when <tag=value>[+<s>],...] [--until <t>] [--tags <tag>,...] [--test <file-name-or-path>] [--parts <id>,<id>,...] [--focus <x>,<y>,<z>,<r>] [--views iso,top,front,side] [--headed]'
+const USAGE = 'usage: npm run shot-project -- <project-folder> [--out <dir>] [--at <t>,<t>,...] [--when <tag=value>[&<tag=value>...][+<s>],...] [--until <t>] [--tags <tag>,...] [--test <file-name-or-path>] [--parts <id>,<id>,...] [--focus <x>,<y>,<z>,<r>] [--views iso,top,front,side] [--headed]'
 const usage = (msg) => {
   if (msg) console.error(msg)
   console.error(USAGE)
@@ -59,7 +61,7 @@ const ALL_VIEWS = {
 }
 
 // ---- args -------------------------------------------------------------------------------------------------
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const opt = { out: null, at: null, when: null, until: null, test: null, parts: null, focus: null, views: null, tags: null }
 let folder = null
 const headed = argv.includes('--headed')
@@ -82,18 +84,26 @@ const outDir = resolve(opt.out ?? join(folder, 'shots'))
 const list = (s) => s.split(',').map((x) => x.trim()).filter(Boolean)
 const times = opt.at === null ? [] : list(opt.at).map(Number).sort((a, b) => a - b)
 if (times.some((t) => !Number.isFinite(t) || t < 0)) usage(`--at: expected sim times in seconds, got "${opt.at}"`)
-// --when: <tag><op><value>[+<seconds>], the value read as a test reads one (true, false, a number, else text)
+// --when: <tag><op><value>[&<tag><op><value>...][+<seconds>], each value read as a test reads one (true, false, a
+// number, else text); the conditions joined by & hold together
 const WHEN = /^([^=!<>\s]+)\s*(>=|<=|!=|=|>|<)\s*(.*?)(?:\+(\d+(?:\.\d+)?))?$/
 const conditions =
   opt.when === null
     ? []
     : list(opt.when).map((text) => {
-        const m = WHEN.exec(text)
-        if (!m || m[3] === '') usage(`--when: expected <tag>=<value> (also != >= <= > <, and +<seconds> after it), got "${text}"`)
-        const raw = m[3]
-        const value = raw === 'true' ? true : raw === 'false' ? false : raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : raw
-        if (m[2] !== '=' && m[2] !== '!=' && typeof value !== 'number') usage(`--when: ${m[2]} compares numbers, got "${text}"`)
-        return { text, tag: m[1], op: m[2], value, after: m[4] === undefined ? 0 : Number(m[4]) }
+        const parts = text.split('&')
+        let after = 0
+        const all = parts.map((part, i) => {
+          const m = WHEN.exec(part.trim())
+          if (!m || m[3] === '') usage(`--when: expected <tag>=<value> (also != >= <= > <, & to join more, and +<seconds> after it), got "${text}"`)
+          if (m[4] !== undefined && i < parts.length - 1) usage(`--when: +<seconds> goes at the end, after the last condition, in "${text}"`)
+          if (m[4] !== undefined) after = Number(m[4])
+          const raw = m[3]
+          const value = raw === 'true' ? true : raw === 'false' ? false : raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : raw
+          if (m[2] !== '=' && m[2] !== '!=' && typeof value !== 'number') usage(`--when: ${m[2]} compares numbers, got "${text}"`)
+          return { tag: m[1], op: m[2], value }
+        })
+        return { text, all, after }
       })
 const untilArg = opt.until === null ? null : Number(opt.until)
 if (untilArg !== null && !(untilArg > 0)) usage(`--until: expected a sim time in seconds, got "${opt.until}"`)
@@ -365,7 +375,7 @@ try {
             const watch = c.plcWatch
             const held = []
             conds.forEach((k, i) => {
-              if (holds(watch ? watch[c.plcAliases.get(k.tag) ?? k.tag] : undefined, k.op, k.value)) held.push(i)
+              if (k.all.every((w) => holds(watch ? watch[c.plcAliases.get(w.tag) ?? w.tag] : undefined, w.op, w.value))) held.push(i)
             })
             if (held.length > 0 || d.simTime >= until - 1e-9) return { simTime: d.simTime, held }
           }
@@ -427,7 +437,7 @@ try {
         await picture(target.why ? now : target.t, target.why)
       }
       if (now >= limit - 1e-9 && (pending.length > 0 || targets.length > 0)) {
-        for (const k of pending) errors.push(`--when ${k.text}: never held by t=${limit}s${opt.test === null ? ' (a line that waits for Start needs --test, for its inputs)' : ''}. --until <t> runs longer; npm run test-project -- <folder> --trace ${k.tag} lists every change of it`)
+        for (const k of pending) errors.push(`--when ${k.text}: never held by t=${limit}s${opt.test === null ? ' (a line that waits for Start needs --test, for its inputs)' : ''}. --until <t> runs longer; npm run test-project -- <folder> --trace ${k.all.map((w) => w.tag).join(',')} lists every change of ${k.all.length > 1 ? 'them' : 'it'}`)
         for (const target of targets) errors.push(`t=${Number(target.t.toFixed(3))}s is past --until ${limit}s`)
         failed = true
         break
