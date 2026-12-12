@@ -158,7 +158,9 @@ try {
   // to whichever theme the app is not in, so it is a real change whatever the machine's own setting is
   const flipped = await page.evaluate(async () => {
     const m = await import('/src/editor/appearance.ts')
-    const next = m.resolvedAppearance() === 'light' ? 'dark' : 'light'
+    const pref = m.appearancePref()
+    const current = pref === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : pref
+    const next = current === 'light' ? 'dark' : 'light'
     m.setAppearancePref(next)
     return next
   })

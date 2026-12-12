@@ -8,7 +8,6 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { computeAssetVersions } from './scripts/lib/asset-versions.mjs'
 import { bundledLicenses } from './scripts/lib/bundled-licenses.mjs'
-import { monacoDompurify } from './scripts/lib/monaco-dompurify.mjs'
 import { sitemapXml } from './scripts/lib/sitemap.mjs'
 
 const entry = (p: string): string => fileURLToPath(new URL(p, import.meta.url))
@@ -71,27 +70,6 @@ const coiHeadersOn304 = {
       for (const [k, v] of Object.entries(coiHeaders)) res.setHeader(k, v)
       next()
     })
-  },
-}
-
-// monaco's monarch compiler builds keyword tables with `result[e] = true` on a plain {}, and the
-// JS/TS keyword list contains 'constructor'. Under SES lockdown Object.prototype is frozen, so that
-// write is the override mistake (realmLockdown.ts): it throws, the tokenizer never compiles, and the
-// behavior editor loses its syntax highlighting with only an SES_UNHANDLED_REJECTION in the console.
-// defineProperty makes the same own property without the inherited setter. The table is read with
-// hasOwnProperty, so it must keep its prototype (Object.create(null) would break the reader). Applied
-// to the build and to dev's dependency pre-bundle (optimizeDeps below), which plugins don't reach.
-// Throws if the target line is gone, so a monaco upgrade makes someone re-check rather than silently
-// shipping the bug again; delete this when monaco stops assigning keyword hashes.
-const MONARCH_HASH_WRITE = 'result[e] = true;'
-const monarchKeywordHash = {
-  name: 'oip-monarch-keyword-hash',
-  transform(code: string, id: string) {
-    if (!id.replace(/\\/g, '/').endsWith('/monarch/monarchCompile.js')) return null
-    if (!code.includes(MONARCH_HASH_WRITE)) {
-      throw new Error(`oip-monarch-keyword-hash: "${MONARCH_HASH_WRITE}" not found in ${id}; monaco changed - re-check the SES override mistake (vite.config.ts)`)
-    }
-    return code.replace(MONARCH_HASH_WRITE, 'Object.defineProperty(result, e, { value: true, writable: true, enumerable: true, configurable: true });')
   },
 }
 
@@ -226,9 +204,6 @@ export default defineConfig({
     assetVersions,
     coiHeadersOn304,
     devProdAssets,
-    monarchKeywordHash,
-    // monaco's vendored DOMPurify -> the npm package package.json pins (scripts/lib/monaco-dompurify.mjs)
-    monacoDompurify(),
     // dist/THIRD_PARTY_LICENSES.txt: the license text of every package in the output (scripts/lib/bundled-licenses.mjs)
     bundledLicenses({ emit: true }),
     VitePWA({
@@ -331,7 +306,6 @@ export default defineConfig({
   optimizeDeps: {
     include: ['jolt-physics', 'jolt-physics/wasm', 'jolt-physics/wasm-multithread', 'iwer', '@iwer/devui', 'occt-import-js', 'meshoptimizer'],
     exclude: ['@huggingface/usd-web-viewer'],
-    rolldownOptions: { plugins: [monarchKeywordHash, monacoDompurify()] },
   },
   // The watcher walks the whole root before the first response goes out, so local tool output the app never imports
   // (oracle checkouts, tsc's declaration emit, census builds, e2e output) is ignored: tens of thousands of such files

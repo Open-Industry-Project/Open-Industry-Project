@@ -137,7 +137,8 @@ const stLanguage = StreamLanguage.define<StState>({
 })
 
 // One Dark-ish palette tuned to the panel's grays (#1f2023 chrome, #e6e6e6 text); each colour carries its light-theme twin.
-const stHighlight = HighlightStyle.define([
+// The behavior editor (BehaviorEditor.tsx) uses it, the theme below and the phrases too, so the two code editors look alike.
+export const stHighlight = HighlightStyle.define([
   { tag: t.keyword, color: 'light-dark(#ac3bce, #c678dd)' },
   { tag: t.typeName, color: 'light-dark(#2f7a83, #56b6c2)' },
   { tag: t.function(t.variableName), color: 'light-dark(#1e72b8, #61afef)' },
@@ -150,7 +151,7 @@ const stHighlight = HighlightStyle.define([
   { tag: t.punctuation, color: 'light-dark(#787c81, #7d8186)' },
 ])
 
-const stTheme = EditorView.theme(
+export const stTheme = EditorView.theme(
   {
     // fill the host (the panel sizes the host via flex); the scroller handles overflow
     '&': { color: 'var(--text-strong)', backgroundColor: 'light-dark(#ffffff, #141517)', border: '1px solid var(--line-soft)', borderRadius: '4px', height: '100%' },
@@ -424,7 +425,7 @@ const M = defineMessages('stLang', {
  * so the keys must match its source exactly. Built per editor, never at module scope: the locale
  * installs at boot, after modules load.
  */
-function stPhrases(): Extension {
+export function stPhrases(): Extension {
   return EditorState.phrases.of(stPhraseTable())
 }
 

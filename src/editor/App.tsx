@@ -132,7 +132,7 @@ import { importPartFiles, partFilesOf } from './parts/importPartFiles'
 import { handToPartsDock, readPartDrop } from './parts/partDrop'
 import { defineMessages, t } from '../core/i18n'
 
-// Lazy so Monaco + its TS worker stay OUT of the main bundle and only download when the editor is opened.
+// Lazy so the JavaScript language stays out of the main bundle and only downloads when the editor is opened.
 // One app-level mount (driven by store.behaviorEditTarget) is shared by every "edit behavior" entry point.
 // The import lives in behaviorEditorChunk so the </> / Edit-script triggers can preload it on hover.
 const BehaviorEditor = lazy(importBehaviorEditor)
@@ -1582,7 +1582,7 @@ export function App({ store, sim }: AppProps) {
           and the PLC panel, absent there), and a change of layout mounts it afresh, so the tour starts and resumes as
           it does on a wide one */}
       {controller && <TutorialOverlay key={isMobile ? 'narrow' : 'wide'} narrow={isMobile} store={store} state={state} controller={controller} view={view} />}
-      {/* in-browser behavior-script editor (Monaco) - one shared mount, opened from anywhere via the store */}
+      {/* in-browser behavior-script editor - one shared mount, opened from anywhere via the store */}
       {state.behaviorEditTarget && (
         <Suspense fallback={null}>
           <BehaviorEditor packageId={state.behaviorEditTarget} controller={controller} onClose={() => store.closeBehaviorEditor()} />

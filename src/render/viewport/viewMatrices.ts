@@ -167,7 +167,7 @@ export function syncMatrixFreeze(view: MatrixHost, entry: Entry): void {
  * The freeze cache's self-invalidation: the visual bumps userData.poseRev whenever a content update
  * moves any transform (see createCustomVisual's apply). If a frozen part's rev moved since its
  * matrices were last baked, re-bake them before they're read or rendered. This keeps "frozen" and
- * "correct" decoupled: no mutation path (author node drag, Monaco Apply, hot-reload, undo, collab)
+ * "correct" decoupled: no mutation path (author node drag, behavior editor Apply, hot-reload, undo, collab)
  * needs to know about the freeze, because moving a transform anywhere in the visual flags it.
  * Called per-frame from updateWorldMatrices (every frozen entry, before the render), from the
  * tick-registry loops (callback owners read matrices earlier in the frame), and before

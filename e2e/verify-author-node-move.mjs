@@ -15,7 +15,7 @@
 //   I) a jointed node's edited rest pose reaches the screen (joint posing must not read a stale copy either)
 // And the freeze seam: a jointless single-box rig (the "New part" blank) is matrix-static, so its subtree is
 // frozen (matrixAutoUpdate=false, view.syncMatrixFreeze). An offset edit must still move the rendered box
-// through both ways a package edit can arrive: the drag (A) and a background commit (B: Monaco Apply, desktop
+// through both ways a package edit can arrive: the drag (A) and a background commit (B: the behavior editor's Apply, desktop
 // hot-reload, undo). The bug this guards: the box stays at its spawn pose while the package data moves.
 //
 //   node e2e/verify-author-node-move.mjs

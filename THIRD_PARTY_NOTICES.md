@@ -134,11 +134,7 @@ The primary ones:
 | react, react-dom | MIT |
 | yjs, y-codemirror.next, y-indexeddb | MIT |
 | @hocuspocus/provider | MIT |
-| monaco-editor | MIT |
-| DOMPurify (Monaco's markdown sanitizer; the npm dompurify package, see below) | Apache-2.0 OR MPL-2.0 |
-| Codicons icon font (inside monaco-editor, `codicon-*.ttf`) | CC-BY-4.0 |
-| glob matcher by Nick Fitzgerald (inside monaco-editor's JSON language service) | MIT (file header); BSD-2-Clause upstream |
-| @codemirror/* , @lezer/highlight | MIT |
+| @codemirror/* , @lezer/highlight, @lezer/javascript | MIT |
 | three-mesh-bvh | MIT |
 | fflate (project archives, a lazy chunk) | MIT |
 | workbox-window (the PWA service worker's page side, via vite-plugin-pwa) | MIT |
@@ -159,8 +155,6 @@ see it and minification strips its own license header from the bundle:
 
 - in three, the meshoptimizer decoder (`three/addons/libs/meshopt_decoder.module.js`,
   MIT, Copyright Arseny Kapoulkine)
-- in monaco-editor, the Codicons font (CC-BY-4.0, Copyright Microsoft,
-  <https://github.com/microsoft/vscode-codicons>) and a glob matcher by Nick Fitzgerald
 - in ses, portions adapted from V8 (BSD-3-Clause)
 
 The build reads the leading comment of every shipped
@@ -171,11 +165,6 @@ about at build time. The service worker (`sw.js`, `workbox-*.js`) is written by
 workbox-build after the bundle, so the build reads the workbox modules it contains back
 from those files and lists them too.
 
-Monaco carries its own copy of DOMPurify (3.4.15 in monaco-editor 0.57). The build
-redirects Monaco's import of it to the npm `dompurify` package, which `package.json`
-pins to a patched version (its `//overrides-dompurify` note lists the advisories), so the sanitizer that ships
-is the pinned one and its license texts come with the npm package
-(`scripts/lib/monaco-dompurify.mjs`).
 `gltfpack` and `@gltf-transform/*`, which compress the models during
 `npm run build` (`scripts/optimize-assets.mjs`), are build-time tools only and
 none of their code is in the bundle.

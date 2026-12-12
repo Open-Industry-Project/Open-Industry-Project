@@ -6,7 +6,7 @@
 //
 // npm audit reads the lockfile, so no folder needs its node_modules installed. It asks the npm registry, so it needs
 // the network. When an advisory has no fixed release yet, pin a fixed transitive version through `overrides` with a
-// note on when to drop it (see "//overrides-dompurify" in package.json), rather than lowering the level here.
+// note on when to drop it (a "//overrides-<name>" entry in package.json), rather than lowering the level here.
 /* global process, console */
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'

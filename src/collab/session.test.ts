@@ -58,7 +58,7 @@ function makeFakeProvider() {
 
 // The soft lock is just an ephemeral awareness field: the holder publishes the package it has open,
 // and a second opener sees a non-empty peersEditingPart() and starts read-only. These cover the data
-// layer (the BehaviorEditor component is thin glue over it; the test env is `node`, no DOM/Monaco).
+// layer (the BehaviorEditor component is thin glue over it; the test env is `node`, no DOM, no editor).
 describe('behavior-editor soft lock (awareness signal)', () => {
   let f: ReturnType<typeof makeFakeProvider>
   beforeEach(() => {

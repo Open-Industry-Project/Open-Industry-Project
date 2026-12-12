@@ -389,7 +389,7 @@ const TreeRow = memo(function TreeRow(props: TreeRowProps) {
               className="tree-script"
               title={t(M.editScript)}
               draggable={false}
-              // preload the Monaco chunk on hover so the editor opens without its download spinner
+              // preload the behavior editor chunk on hover so the editor opens without its download spinner
               onPointerEnter={() => preloadBehaviorEditor()}
               onClick={(e) => {
                 e.stopPropagation()

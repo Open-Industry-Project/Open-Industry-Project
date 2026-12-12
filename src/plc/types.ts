@@ -1,6 +1,6 @@
 // Shared types for the in-browser Structured Text (IEC 61131-3 subset) toolchain.
 // The transpiler/interpreter consumes a plain ST *source string* - every authoring
-// surface (Monaco buffer, fetched `.st` asset, inline literal) reduces to that.
+// surface (editor buffer, fetched `.st` asset, inline literal) reduces to that.
 
 import type { WatchLayout } from '../core/watchTable'
 

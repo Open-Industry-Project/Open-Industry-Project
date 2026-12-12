@@ -19,10 +19,9 @@
 //      Back). A blank name is refused with a reason, the change is an undo step, and a built-in's are read-only.
 //   H. The in-app editor is "Edit behavior…" at every entry point, and the browser offers no
 //      external-editor button.
-//   S. The behavior editor has syntax highlighting. Monaco's monarch compiler assigns a 'constructor' key
-//      onto a plain {}, which SES's frozen intrinsics reject (the override mistake), so without the fix the
-//      tokenizer never compiles and the only trace is an SES_UNHANDLED_REJECTION in the console
-//      (vite.config.ts monarchKeywordHash).
+//   S. The behavior editor has syntax highlighting, and nothing in it trips SES's frozen intrinsics. A language
+//      module that assigns a key such as 'constructor' onto a plain {} throws under lockdown (the override
+//      mistake), and the only trace is an SES_UNHANDLED_REJECTION in the console.
 //
 // The desktop side (a part's files are the project folder's parts/, in-app and outside edits both go there, no
 // Save part at all) needs the real shell: verify-part-library-electron.mjs.
@@ -165,18 +164,18 @@ try {
 
   // ── A/B/E: the behavior editor ──────────────────────────────────────────────────────────────────
   await page.evaluate((id) => window.__oip.controller.openBehaviorEditor(id), pick.id)
-  await page.waitForSelector('.behavior-monaco .view-lines', { timeout: 60000 })
-  // without a tokenizer every span is the plain colour mtk1; a compiled one gives keywords, comments, strings
-  // their own. Bracket-pair colouring works without a tokenizer, so its spans prove nothing and are skipped
-  const tokenColours = () => page.evaluate(() => [...new Set([...document.querySelectorAll('.behavior-monaco .view-lines span[class^="mtk"]')]
-    .filter((s) => !s.className.includes('bracket-highlighting'))
-    .map((s) => s.className.split(' ')[0]))].length)
-  await page.waitForFunction(() => document.querySelector('.behavior-monaco .view-lines span[class^="mtk"]:not(.mtk1)'), null, { timeout: 15000, polling: 250 }).catch(() => {})
+  await page.waitForSelector('.behavior-code .cm-content', { timeout: 60000 })
+  // a highlighted token is a span with the highlight style's generated class; CodeMirror's own spans (lint
+  // marks, selection matches) are named cm-* and prove nothing
+  const tokenColours = () => page.evaluate(() => new Set([...document.querySelectorAll('.behavior-code .cm-line span')]
+    .map((s) => s.className)
+    .filter((c) => c && !c.startsWith('cm-'))).size)
+  await page.waitForFunction(() => [...document.querySelectorAll('.behavior-code .cm-line span')].some((s) => s.className && !s.className.startsWith('cm-')), null, { timeout: 15000, polling: 250 }).catch(() => {})
   check('S  the behavior editor highlights its syntax', (await tokenColours()) > 1, `${await tokenColours()} token colours`)
-  await page.click('.behavior-monaco .view-lines')
+  await page.click('.behavior-code .cm-content')
   await page.keyboard.press('Control+End')
   // only determinism problems carry a line (validatePart), so provoke one. Inserted in one go: typed key by
-  // key, Monaco's suggestion widget consumes some keys and the text becomes a syntax error, which has no line
+  // key, the completion list and bracket closing take some keys and the text becomes a syntax error, which has no line
   await page.keyboard.insertText('\nMath.random();\n')
   await page.waitForSelector('.behavior-problem-link', { timeout: 5000 }).catch(() => {})
   const links = page.locator('.behavior-problem-link')
@@ -193,7 +192,7 @@ try {
   if ((await links.count()) > 0) {
     await page.locator('.behavior-foot').click() // focus out of the editor, so the link has to bring it back
     await links.first().click()
-    check('E  clicking a problem focuses the editor at it', await page.evaluate(() => !!document.activeElement?.closest('.monaco-editor')))
+    check('E  clicking a problem focuses the editor at it', await page.evaluate(() => !!document.activeElement?.closest('.behavior-code .cm-editor')))
   }
   answer = true
   await page.click('.behavior-close')
@@ -202,7 +201,7 @@ try {
   answer = false
   dialogs.length = 0
   await page.evaluate((id) => window.__oip.controller.openBehaviorEditor(id), pick.id)
-  await page.waitForSelector('.behavior-monaco .view-lines', { timeout: 60000 })
+  await page.waitForSelector('.behavior-code .cm-content', { timeout: 60000 })
   const editorButtons = await page.evaluate(() => [...document.querySelectorAll('.behavior-btn')].map((b) => b.textContent ?? ''))
   check('B  no Save part in the browser behavior editor', !editorButtons.some((t) => t.includes('Save')), editorButtons.join(' | '))
   await page.click('.behavior-close')

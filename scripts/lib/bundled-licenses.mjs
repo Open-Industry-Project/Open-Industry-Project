@@ -18,7 +18,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 
-// LICENSE / COPYING / NOTICE, and the licenses of the code a package bundles: Monaco's ThirdPartyNotices.txt,
+// LICENSE / COPYING / NOTICE, and the licenses of the code a package bundles, such as
 // @huggingface/usd-web-viewer's THIRD_PARTY_LICENSES (the Rust crates compiled into its wasm)
 const LICENSE_FILE = /^(licen[sc]e|copying|notice|thirdpartynotices|third_party_licen[sc]es)([-._].*)?$/i
 
@@ -127,8 +127,8 @@ export function writePackageLicenses(file, title, roots, extra = []) {
 }
 
 // ── code inside a package that is not the package's own ──────────────────────────────────────────────
-// The per-package list above can't see third-party code NESTED in another package (monaco carries DOMPurify and
-// a glob matcher, three carries the meshoptimizer decoder), and minification strips those files' own license
+// The per-package list above can't see third-party code NESTED in another package (three carries the meshoptimizer
+// decoder, ses portions of V8), and minification strips those files' own license
 // headers out of the bundle. So the plugin reads the leading comment of every shipped source file under
 // node_modules and keeps each copyright header whose holder the package's own license files never name.
 // Known ones get a proper entry (KNOWN_EMBEDDED, with the full license text); any other is still printed
@@ -146,22 +146,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`
-
-const BSD2_TEXT = `Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
-following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
-   disclaimer.
-2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
-   disclaimer in the documentation and/or other materials provided with the distribution.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
-INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
-WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.`
 
 const BSD3_TEXT = `Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
 following conditions are met:
@@ -190,33 +174,6 @@ const versionOf = (...p) => readPackageLicense(nm(...p))?.version ?? '?'
  */
 const KNOWN_EMBEDDED = [
   {
-    key: 'dompurify',
-    // monaco's own copy (when scripts/lib/monaco-dompurify.mjs keeps it) or the npm package it is redirected to
-    module: /\/(monaco-editor\/esm\/vs\/base\/browser\/dompurify\/dompurify\.js|dompurify\/dist\/purify\.[^/]+)$/,
-    entry: (file) => {
-      const version = readFileSync(file, 'utf8').slice(0, 400).match(/DOMPurify (\d+\.\d+\.\d+)/)?.[1] ?? '?'
-      const npm = readPackageLicense(nm('dompurify'))
-      const viaNpm = /[\\/]dompurify[\\/]dist[\\/]/.test(file)
-      return {
-        name: 'DOMPurify (copyright notice)',
-        version,
-        license: 'Apache-2.0 OR MPL-2.0',
-        texts: [
-          {
-            file: 'attribution',
-            text:
-              `DOMPurify ${version}. (c) Cure53 and other contributors. https://github.com/cure53/DOMPurify\n` +
-              'Dual licensed under the Apache License 2.0 and the Mozilla Public License 2.0; distributed here under either.\n' +
-              (viaNpm
-                ? `Monaco's markdown sanitizer, bundled from the npm dompurify package (whose license texts are its own section, dompurify@${npm?.version ?? '?'}).`
-                : 'Monaco\'s markdown sanitizer, as distributed inside monaco-editor (esm/vs/base/browser/dompurify/dompurify.js).'),
-          },
-          ...(viaNpm ? [] : (npm?.texts ?? [])),
-        ],
-      }
-    },
-  },
-  {
     key: 'meshoptimizer',
     module: /\/three\/examples\/jsm\/libs\/meshopt_decoder\.module\.js$/,
     entry: (file) => ({
@@ -224,23 +181,6 @@ const KNOWN_EMBEDDED = [
       version: readFileSync(file, 'utf8').slice(0, 2000).match(/Built from meshoptimizer ([\d.]+)/)?.[1] ?? `three ${versionOf('three')}`,
       license: 'MIT',
       texts: [{ file: 'MIT', text: `meshoptimizer, https://github.com/zeux/meshoptimizer\n\nCopyright (C) 2016-2026, by Arseny Kapoulkine (arseny.kapoulkine@gmail.com)\n\n${MIT_TEXT}` }],
-    }),
-  },
-  {
-    key: 'glob-to-regexp',
-    module: /\/vscode-[a-z]+-languageservice\/lib\/esm\/utils\/glob\.js$/,
-    entry: () => ({
-      name: 'glob matcher by Nick Fitzgerald (vscode-json-languageservice utils/glob.js, as distributed in monaco-editor)',
-      version: `monaco-editor ${versionOf('monaco-editor')}`,
-      license: 'MIT (the file header); its origin, glob-to-regexp, is BSD-2-Clause',
-      texts: [
-        {
-          file: 'file header',
-          text: 'Copyright (c) Microsoft Corporation. All rights reserved.\nCopyright (c) 2013, Nick Fitzgerald\nLicensed under the MIT License.',
-        },
-        { file: 'MIT', text: `Copyright (c) Microsoft Corporation.\nCopyright (c) 2013, Nick Fitzgerald\n\n${MIT_TEXT}` },
-        { file: 'BSD-2-Clause (glob-to-regexp, https://github.com/fitzgen/glob-to-regexp)', text: `Copyright (c) 2013, Nick Fitzgerald\nAll rights reserved.\n\n${BSD2_TEXT}` },
-      ],
     }),
   },
   {
@@ -254,29 +194,6 @@ const KNOWN_EMBEDDED = [
         {
           file: 'BSD-3-Clause (V8, https://github.com/v8/v8/blob/main/LICENSE.v8)',
           text: `Portions adapted from V8 - Copyright 2016 the V8 project authors.\nCopyright 2006-2011, the V8 project authors. All rights reserved.\n\n${BSD3_TEXT}`,
-        },
-      ],
-    }),
-  },
-  {
-    key: 'codicons',
-    asset: /(^|\/)codicon[-.][^/]*\.(ttf|woff2?)$/,
-    entry: () => ({
-      name: 'Codicons (the icon font codicon.ttf, as distributed in monaco-editor)',
-      version: `monaco-editor ${versionOf('monaco-editor')}`,
-      license: 'CC-BY-4.0',
-      texts: [
-        {
-          file: 'attribution',
-          text: [
-            'Codicons, the Visual Studio Code icon font, by Microsoft. Copyright (c) Microsoft Corporation.',
-            'Source: https://github.com/microsoft/vscode-codicons',
-            'Licensed under the Creative Commons Attribution 4.0 International license (CC BY 4.0):',
-            'https://creativecommons.org/licenses/by/4.0/legalcode',
-            'Shipped unmodified, as monaco-editor distributes it (esm/vs/base/browser/ui/codicons/codicon/codicon.ttf); only',
-            'the file name changes (a content hash). The licensor offers the material as-is and makes no representations or',
-            'warranties of any kind (CC BY 4.0, section 5).',
-          ].join('\n'),
         },
       ],
     }),

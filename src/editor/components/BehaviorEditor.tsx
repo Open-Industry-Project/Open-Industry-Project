@@ -2,32 +2,29 @@
 //
 // A part = geometry (rig links/joints, edited in the Inspector) + a behavior script run every sim tick. On
 // the desktop the script ejects to a watched folder and opens in VS Code; this is the browser's way to author
-// it (docs/architecture.md). It mounts Monaco with the Part SDK `.d.ts` loaded, so `definePart`/`ctx.*`
-// autocomplete and type-check with no import in the script. Every Apply goes through the same validatePart()
-// the disk-import path uses, so the two surfaces can't drift.
+// it (docs/architecture.md). It is a CodeMirror editor with the ST editor's look (program/stLang.ts). Its only
+// problems are validatePart()'s, the same check every Apply, the disk import and the CLIs run, so the editor, an
+// agent and a CLI always report the same problems.
 //
-// Lazy-loaded (React.lazy from the Inspector) so Monaco + its TS worker stay out of the main editor bundle and
-// only download when someone actually opens the editor.
+// Lazy-loaded (behaviorEditorChunk.ts) so the JavaScript language stays out of the main editor bundle.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import * as monaco from 'monaco-editor'
-// monaco 0.54+ ships an exports map that rewrites every subpath as ./* -> ./esm/vs/*.js, so
-// 'monaco-editor/esm/vs/...' specifiers resolve to esm/vs/esm/vs/... and silently fail to load:
-// no worker, no editor, no error you would recognise. Address the files by their mapped paths.
-import editorWorker from 'monaco-editor/editor/editor.worker.js?worker'
-import tsWorker from 'monaco-editor/languages/features/typescript/ts.worker.js?worker'
-// The generated Part SDK types - the same surface an external author installs as `@oip/part-sdk`. Loaded as
-// raw text and handed to Monaco's TS service so the script gets real IntelliSense against ctx/definePart.
-import partSdkIndexDts from '../../../packages/part-sdk/index.d.ts?raw'
-import partSdkGlobalDts from '../../../packages/part-sdk/global.d.ts?raw'
-import partSdkManifestDts from '../../../packages/part-sdk/manifest.d.ts?raw'
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { javascript } from '@codemirror/lang-javascript'
+import { bracketMatching, indentOnInput, syntaxHighlighting } from '@codemirror/language'
+import { setDiagnostics, type Diagnostic } from '@codemirror/lint'
+import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
+import { Compartment, EditorState, type Text } from '@codemirror/state'
+import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
 import { getPackage } from '../../core/parts/partRegistry'
 import { peersEditingPart, setLocalEditingPart, subscribePeers, type RemotePeer } from '../../collab/session'
 import type { PartDiagnostic } from '../../sim/validatePart'
 import type { EditorController } from '../controller'
+import { stHighlight, stPhrases, stTheme } from '../program/stLang'
+import { stSearchPanel } from '../program/stSearchPanel'
 import { CloseIcon } from './toolbarIcons'
-import { appearanceRev, resolvedAppearance, subscribeAppearance } from '../appearance'
 import { defineMessages, t } from '../../core/i18n'
 
 const M = defineMessages('behaviorEditor', {
@@ -55,34 +52,38 @@ const M = defineMessages('behaviorEditor', {
   apply: 'Apply',
 })
 
-// One-time Monaco wiring: register only the editor + TypeScript workers (not css/html/json - they'd just bloat
-// the chunk), turn on JS type-checking, and load the SDK types as ambient libs so `definePart` is a typed
-// global. Guarded so re-opening the editor doesn't re-register.
-let configured = false
-function configureMonaco(): void {
-  if (configured) return
-  configured = true
-  ;(self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
-    getWorker(_id, label) {
-      return label === 'typescript' || label === 'javascript' ? new tsWorker() : new editorWorker()
-    },
-  }
-  const js = monaco.typescript.javascriptDefaults
-  js.setCompilerOptions({
-    target: monaco.typescript.ScriptTarget.ESNext,
-    allowJs: true,
-    checkJs: true,
-    moduleResolution: monaco.typescript.ModuleResolutionKind.NodeJs,
-    allowNonTsExtensions: true,
-    noEmit: true,
-  })
-  js.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false })
-  // Same directory + relative paths as the published package, so global.d.ts's `import './index'` resolves and
-  // its `declare global { function definePart }` augmentation applies to the (import-free) behavior script.
-  js.addExtraLib(partSdkIndexDts, 'file:///node_modules/@oip/part-sdk/index.d.ts')
-  js.addExtraLib(partSdkGlobalDts, 'file:///node_modules/@oip/part-sdk/global.d.ts')
-  // index.d.ts re-exports the manifest types, so the file it names has to be there too
-  js.addExtraLib(partSdkManifestDts, 'file:///node_modules/@oip/part-sdk/manifest.d.ts')
+/** A located problem as a CodeMirror diagnostic: one character at its line and column, clamped to the text. */
+function cmDiagnostic(doc: Text, d: PartDiagnostic): Diagnostic[] {
+  if (d.line === undefined) return []
+  const line = doc.line(Math.min(Math.max(d.line, 1), doc.lines))
+  const from = line.from + Math.min(Math.max((d.column ?? 1) - 1, 0), line.length)
+  return [{ from, to: Math.min(from + 1, line.to), severity: 'error', message: `[${d.kind}] ${d.message}` }]
+}
+
+function behaviorExtensions(readOnly: Compartment, isReadOnly: boolean, onChange: () => void) {
+  return [
+    lineNumbers(),
+    highlightActiveLine(),
+    drawSelection(),
+    history(),
+    indentOnInput(),
+    bracketMatching(),
+    closeBrackets(),
+    search({ top: true, createPanel: stSearchPanel }),
+    highlightSelectionMatches(),
+    EditorState.allowMultipleSelections.of(true),
+    // searchKeymap first: it binds Mod-f, which the browser would otherwise take for its own find
+    keymap.of([...searchKeymap, ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
+    javascript(),
+    syntaxHighlighting(stHighlight),
+    autocompletion(),
+    readOnly.of(EditorState.readOnly.of(isReadOnly)),
+    EditorView.updateListener.of((u) => {
+      if (u.docChanged) onChange()
+    }),
+    stTheme,
+    stPhrases(),
+  ]
 }
 
 interface Props {
@@ -93,14 +94,15 @@ interface Props {
 
 
 /**
- * Modal Monaco editor for a custom part's behavior script. Live-validates while typing (squiggles + a problem
+ * Modal code editor for a custom part's behavior script. Live-validates while typing (squiggles + a problem
  * list, validate-only - no commit) and applies the script to the live package on Apply, which is what keeps it:
  * the edit lands in the project's parts, stored with the project. Closing with unapplied changes asks first.
  * Default-exported for React.lazy.
  */
 export default function BehaviorEditor({ packageId, controller, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
+  const viewRef = useRef<EditorView | null>(null)
+  const readOnlyConf = useRef(new Compartment()).current
   // the script as last applied (or as opened): closing with anything else in the editor asks first
   const appliedRef = useRef('')
   const [diags, setDiags] = useState<PartDiagnostic[]>([])
@@ -116,62 +118,39 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
   const pkg = getPackage(packageId)
   const pkgName = pkg?.name ?? packageId
 
-  // Push validatePart's typed/located diagnostics onto the model as markers (squiggles) and into the panel list.
-  const applyDiagnostics = (model: monaco.editor.ITextModel, d: PartDiagnostic[]): void => {
+  // Show validatePart's diagnostics as marks in the text and in the problem list.
+  const showDiagnostics = (view: EditorView, d: PartDiagnostic[]): void => {
     setDiags(d)
-    monaco.editor.setModelMarkers(
-      model,
-      'oip-part',
-      d
-        .filter((x) => x.line !== undefined)
-        .map((x) => ({
-          severity: monaco.MarkerSeverity.Error,
-          message: `[${x.kind}] ${x.message}`,
-          startLineNumber: x.line!,
-          startColumn: x.column ?? 1,
-          endLineNumber: x.line!,
-          endColumn: (x.column ?? 1) + 1,
-        })),
-    )
+    view.dispatch(setDiagnostics(view.state, d.flatMap((x) => cmDiagnostic(view.state.doc, x))))
   }
 
   useEffect(() => {
-    configureMonaco()
     const host = hostRef.current
     if (!host) return
-    const model = monaco.editor.createModel(pkg?.behavior ?? '', 'javascript', monaco.Uri.parse(`file:///behavior-${packageId}.js`))
-    appliedRef.current = model.getValue()
-    const editor = monaco.editor.create(host, {
-      model,
-      theme: resolvedAppearance() === 'light' ? 'vs' : 'vs-dark',
-      automaticLayout: true,
-      minimap: { enabled: false },
-      fontSize: 13,
-      tabSize: 2,
-      scrollBeyondLastLine: false,
-      renderWhitespace: 'none',
-      readOnly,
-    })
-    editorRef.current = editor
-
-    // Debounced live validate (validate-only; no package commit) so squiggles track the script as you type.
+    // Debounced live validate (validate-only; no package commit) so the marks track the script as you type.
     let timer: ReturnType<typeof setTimeout> | undefined
-    const sub = model.onDidChangeContent(() => {
+    const validateSoon = (): void => {
       clearTimeout(timer)
-      timer = setTimeout(() => applyDiagnostics(model, controller?.validateBehavior(packageId, model.getValue()) ?? []), 500)
+      timer = setTimeout(() => {
+        const view = viewRef.current
+        if (view) showDiagnostics(view, controller?.validateBehavior(packageId, view.state.doc.toString()) ?? [])
+      }, 500)
+    }
+    const view = new EditorView({
+      parent: host,
+      state: EditorState.create({ doc: pkg?.behavior ?? '', extensions: behaviorExtensions(readOnlyConf, readOnly, validateSoon) }),
     })
-    // initial pass
-    applyDiagnostics(model, controller?.validateBehavior(packageId, model.getValue()) ?? [])
+    viewRef.current = view
+    appliedRef.current = view.state.doc.toString()
+    showDiagnostics(view, controller?.validateBehavior(packageId, appliedRef.current) ?? [])
 
     return () => {
       clearTimeout(timer)
-      sub.dispose()
-      editor.dispose()
-      model.dispose()
-      editorRef.current = null
+      view.destroy()
+      viewRef.current = null
     }
     // packageId is the identity of the part being edited; controller is stable for the session.
-  }, [packageId])
+  }, [packageId, readOnlyConf])
 
   // Soft lock over awareness. Claim the part whenever nobody else holds it (on open, or when the
   // current holder leaves - presence is ephemeral, so a disconnect releases it), and release on close.
@@ -196,17 +175,10 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
     }
   }, [packageId])
 
-  // Monaco takes a theme name, not CSS, so it follows the app's light / dark by hand (appearance.ts).
-  // setTheme is global to Monaco, which is right: there is one app theme.
-  const appearance = useSyncExternalStore(subscribeAppearance, appearanceRev)
+  // Keep the editor's editability in sync with the lock (e.g. after "Take over").
   useEffect(() => {
-    monaco.editor.setTheme(resolvedAppearance() === 'light' ? 'vs' : 'vs-dark')
-  }, [appearance])
-
-  // Keep Monaco's editability in sync with the lock (e.g. after "Take over").
-  useEffect(() => {
-    editorRef.current?.updateOptions({ readOnly })
-  }, [readOnly])
+    viewRef.current?.dispatch({ effects: readOnlyConf.reconfigure(EditorState.readOnly.of(readOnly)) })
+  }, [readOnly, readOnlyConf])
 
   // Grab the lock even though a peer holds it (soft, not enforced): both then see the warn banner.
   const takeOver = (): void => {
@@ -218,12 +190,13 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
   // Commit the script to the live package (registerPackage → instances pick it up on the next sim run).
   const apply = (): boolean => {
     if (readOnly) return false
-    const model = editorRef.current?.getModel()
-    if (!model) return false
-    const d = controller?.editBehavior(packageId, model.getValue()) ?? []
-    applyDiagnostics(model, d)
+    const view = viewRef.current
+    if (!view) return false
+    const source = view.state.doc.toString()
+    const d = controller?.editBehavior(packageId, source) ?? []
+    showDiagnostics(view, d)
     if (d.length === 0) {
-      appliedRef.current = model.getValue()
+      appliedRef.current = source
       setStatus(t(M.applied))
       return true
     }
@@ -233,16 +206,17 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
 
   // A problem's line: put the cursor there, scroll it into view and hand the keyboard back to the editor.
   const goTo = (line: number, column = 1): void => {
-    const editor = editorRef.current
-    if (!editor) return
-    editor.setPosition({ lineNumber: line, column })
-    editor.revealLineInCenterIfOutsideViewport(line)
-    editor.focus()
+    const view = viewRef.current
+    if (!view) return
+    const at = view.state.doc.line(Math.min(Math.max(line, 1), view.state.doc.lines))
+    const pos = at.from + Math.min(Math.max(column - 1, 0), at.length)
+    view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) })
+    view.focus()
   }
 
   // Close, but never silently drop an edit that hasn't been applied: the backdrop is one stray click away.
   const requestClose = (): void => {
-    const current = editorRef.current?.getModel()?.getValue()
+    const current = viewRef.current?.state.doc.toString()
     if (!readOnly && current !== undefined && current !== appliedRef.current && !window.confirm(t(M.confirmClose))) return
     onClose()
   }
@@ -252,8 +226,8 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
   })
   const dialogRef = useRef<HTMLDivElement>(null)
 
-  // Escape closes the dialog. Inside it, the dialog's onKeyDown below hears the key after Monaco, which handles it
-  // first when it has a use for it (the suggest list, the find widget, a selection) and stops it there. With focus
+  // Escape closes the dialog. Inside it, the dialog's onKeyDown below hears the key after CodeMirror, which handles it
+  // first when it has a use for it (the completion list, the find panel, several selections) and prevents its default. With focus
   // outside the dialog, this capture listener takes the key ahead of the editor controller, which would otherwise
   // read it as "clear the selection" behind the dialog.
   useEffect(() => {
@@ -302,7 +276,7 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
             )}
           </div>
         )}
-        <div ref={hostRef} className="behavior-monaco" />
+        <div ref={hostRef} className="behavior-code" />
         <div className="behavior-problems">
           {diags.length === 0 ? (
             <span className="behavior-ok">{t(M.noProblems)}</span>

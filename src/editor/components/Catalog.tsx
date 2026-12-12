@@ -853,7 +853,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
               className="catalog-card-code"
               disabled={!commandEnabledOn('part.editBehavior', { packageId: pkg.id })}
               title={t(M.editBehavior, { name: pkg.name })}
-              // preload the Monaco chunk on hover so the editor opens without its download spinner
+              // preload the behavior editor chunk on hover so the editor opens without its download spinner
               onPointerEnter={() => preloadBehaviorEditor()}
               onClick={() => runCommandOn('part.editBehavior', { packageId: pkg.id })}
             >

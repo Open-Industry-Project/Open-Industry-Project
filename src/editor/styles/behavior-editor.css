@@ -1,4 +1,4 @@
-/* In-browser behavior-script editor (Monaco) - modal over the editor */
+/* In-browser behavior-script editor (CodeMirror) - modal over the editor */
 .behavior-backdrop {
   position: fixed;
   inset: 0;
@@ -70,9 +70,19 @@
   background: rgba(231, 114, 74, 0.16);
 }
 
-.behavior-monaco {
+.behavior-code {
   flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* edge to edge in the dialog: the ST theme's frame (stLang.ts stTheme) is for a docked panel */
+.behavior-code .cm-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
 }
 
 .behavior-problems {

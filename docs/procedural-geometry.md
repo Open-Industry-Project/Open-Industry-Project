@@ -42,7 +42,7 @@ Start at the lowest tier that can express the part, and go up a tier only when i
 |---|---|---|---|
 | 0 | **params** | Inspector | reflow an existing topology (belt longer/wider) via paramgeo |
 | 1 | **manifest links** | GUI + viewport gizmos, edits portable `rig.json` | box / cylinder / cone / frame / mesh / label / leg (a conveying deck is a box with `conveys: true`; the validator refuses the `deck` shape, retired in package format 4; [manifest.d.ts](../packages/part-sdk/manifest.d.ts)) + `sizeParams` / `offsetParams` / `array` (distribute, count). The straight roller conveyor is a rig of this kind, with its rollers drawn on it by `geometry()` code. The belt, curved and spur conveyors declare `geometry: { kind: 'drawn' }` and are Tier 2. |
-| 2 | **geometry function** | code, in the same Monaco / eject-to-VS-Code flow as behavior | genuinely procedural shapes the manifest can't enumerate: swept/lofted/revolved profiles, the built-in belt's end-drum loop, runtime arc resize |
+| 2 | **geometry function** | code, in the same in-app editor / eject-to-VS-Code flow as behavior | genuinely procedural shapes the manifest can't enumerate: swept/lofted/revolved profiles, the built-in belt's end-drum loop, runtime arc resize |
 
 Tier 2 is for shapes that are truly procedural. Most built-ins use it to *dress* a Tier-1 rig (below). The
 ladder mirrors the behavior ladder (declarative tags → `rising` → custom logic). **The manifest is the
