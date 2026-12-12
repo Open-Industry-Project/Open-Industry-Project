@@ -108,6 +108,11 @@ A text (a `STRING` tag) is written `{"text": "..."}`, as an input's `value` and 
 `{ "at": 1, "tag": "Recipe", "value": {"text": "A-100"} }`, `{ "at": 5, "tag": "Label", "equals": {"text": "0012345"} }`.
 The wrapper keeps a text of digits apart from a number. The other predicates take no text.
 
+A `TIME` tag reads as its milliseconds. Its value, a bound or a `tolerance` may be written as a number of
+milliseconds or as an IEC TIME literal in quotes, which is read as the same number: `"max": "T#5s"` is `"max": 5000`,
+and `{ "at": 0, "tag": "Preset", "value": "T#1m30s" }` writes 90000 ms. The times a test runs at (`at`, `from`,
+`lasts`) stay in seconds.
+
 A `lasts` check states a duration: `{ "tag": "Step", "equals": 4, "lasts": { "min": 2.2, "max": 2.35 } }` says
 step 4 takes 2.2 to 2.35 s every time. A stretch runs from the first sample the predicate holds to the first one it
 no longer does. The window says where a stretch may begin, not where it must

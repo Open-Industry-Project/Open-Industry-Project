@@ -6,6 +6,7 @@
 // layer, the only one that can import both sim and plc (editor/project/projectTestRunner.ts).
 
 import { isWideDigits } from '../watchTable'
+import { timeLiteralMs } from '../iecDuration'
 
 /** A value a spec states: an input, a fault, a literal a check compares against. */
 export type TestValue = number | boolean
@@ -424,6 +425,22 @@ function quoted(v: unknown): string {
   return typeof v === 'string' ? ' (only a 64-bit integer past 2^53 goes in quotes, as its digits: "117095789334888449"; text is {"text": "..."})' : ''
 }
 
+/**
+ * A copy of `r` with each of `keys` written as an IEC TIME literal (`"T#5s"`) read as its milliseconds, the number
+ * a TIME tag reads as. A literal that does not parse is an error, and the key is left as written.
+ */
+function readTimeLiterals(r: unknown, keys: readonly string[], at: string, errors: string[]): Record<string, unknown> {
+  if (typeof r !== 'object' || r === null) return r as Record<string, unknown>
+  let out = r as Record<string, unknown>
+  for (const k of keys) {
+    const ms = timeLiteralMs(out[k])
+    if (ms === null) continue
+    if (typeof ms === 'object') errors.push(`${at}.${k} ${JSON.stringify(out[k])}: ${ms.error}`)
+    else out = { ...out, [k]: ms }
+  }
+  return out
+}
+
 function isValue(v: unknown): v is TestValue {
   return typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))
 }
@@ -735,7 +752,7 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
     if (!Array.isArray(d.inputs)) errors.push('inputs must be an array')
     else
       d.inputs.forEach((raw, i) => {
-        const r = raw as Record<string, unknown>
+        const r = readTimeLiterals(raw, ['value'], `inputs[${i}]`, errors)
         if (typeof r === 'object' && r !== null) refuseUnknownKeys(r, INPUT_KEYS, `inputs[${i}]`, errors)
         if (typeof r?.at !== 'number' || r.at < 0) errors.push(`inputs[${i}].at must be a time ≥ 0`)
         else if (r.at >= duration) errors.push(`inputs[${i}].at (${r.at}s) is not before the end of the run (duration ${duration}s)`)
@@ -827,8 +844,8 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
   }
   const checks: TestCheck[] = []
   d.checks.forEach((raw, i) => {
-    const c = raw as Record<string, unknown>
     const at = `checks[${i}]`
+    const c = readTimeLiterals(raw, [...PREDICATE_KEYS, 'tolerance'], at, errors)
     if (typeof c === 'object' && c !== null) refuseUnknownKeys(c, CHECK_KEYS, at, errors)
     // source: a tag or a world probe, never both, since everything downstream reads one value per step.
     const sources = SOURCE_KEYS.filter((k) => c?.[k] !== undefined)

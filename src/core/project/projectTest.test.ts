@@ -88,6 +88,22 @@ describe('validateTestSpec - what would run a different test than the one writte
     expect(errorsOf({ inputs: [{ at: 19.9, tag: 'Start', value: true }], faults: [{ at: 19, until: 30, kind: 'jam', zone }] })).toEqual([])
   })
 
+  it('reads an IEC TIME literal in a check or an input as its milliseconds', () => {
+    const res = validateTestSpec({
+      duration: 10,
+      inputs: [{ at: 0, tag: 'Preset', value: 'T#1m30s' }],
+      checks: [
+        { tag: 'Cycle', always: true, min: 't#4s500ms', max: 'TIME#5s' },
+        { tag: 'Cycle', at: 5, near: 'T#5s', tolerance: 'T#100ms' },
+      ],
+    })
+    if (!res.ok) throw new Error(res.errors.join('; '))
+    expect(res.spec.inputs?.[0]?.value).toBe(90000)
+    expect(res.spec.checks[0]).toMatchObject({ min: 4500, max: 5000 })
+    expect(res.spec.checks[1]).toMatchObject({ near: 5000, tolerance: 100 })
+    expect(errorsOf({ checks: [{ tag: 'Cycle', at: 1, max: 'T#5x' }] }).join()).toContain('checks[0].max "T#5x": x is not a duration unit')
+  })
+
   it('reports a boolean bound as an error and does not throw', () => {
     for (const pk of ['min', 'max', 'near']) {
       expect(errorsOf({ checks: [{ tag: 'Speed', at: 1, [pk]: true }] })).toEqual([`checks[0].${pk} must be a number, or {"tag": ...} / {"probe": ...}`])
