@@ -24,7 +24,10 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ID = 'OpenIndustryProject.OpenIndustryProject'
-const MANIFEST_VERSION = '1.10.0'
+const MANIFEST_VERSION = '1.28.0'
+// the publisher's own site; the app's is PackageUrl (package.json `homepage`)
+const PUBLISHER_URL = 'https://autstand.com/'
+const REPO = 'https://github.com/Open-Industry-Project/Open-Industry-Project'
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const shell = JSON.parse(readFileSync(join(root, 'apps', 'desktop', 'package.json'), 'utf8'))
@@ -65,12 +68,16 @@ Installers:
 ${installerEntry('user', '')}${installerEntry('machine', '  InstallerSwitches:\n    Custom: /allusers\n  ElevationRequirement: elevationRequired\n')}${tail('installer')}`,
   [`${ID}.locale.en-US.yaml`]: `${schema('defaultLocale')}${head}PackageLocale: en-US
 Publisher: ${shell.build.win.signtoolOptions.publisherName}
-PublisherUrl: ${shell.homepage}
+PublisherUrl: ${PUBLISHER_URL}
+PublisherSupportUrl: ${REPO}/issues
+Author: ${shell.author}
 PackageName: ${shell.build.productName}
 PackageUrl: ${shell.homepage}
 License: ${app.license}
-LicenseUrl: https://github.com/Open-Industry-Project/Open-Industry-Project/blob/main/LICENSE
+LicenseUrl: ${REPO}/blob/main/LICENSE
+Copyright: ${shell.build.copyright}
 ShortDescription: ${app.description}
+Description: ${shell.build.linux.description}
 Tags:
 - automation
 - iec-61131-3
