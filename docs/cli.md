@@ -198,7 +198,8 @@ Never hand-edit scene.json; these go through the same checks the editor does.
     station's in one step. An empty tag, a direct address (`%IX0.0`) and a tag already starting with P are left
     alone; a tag `--params` or `--params-file` gives is taken as given. The output names each tag left alone for starting with P, since
     a machine's own `MD_Detect` under `MD_` stays `MD_Detect` and a program reading `MD_MD_Detect` reads nothing.
-    edit-part takes it too, for a part already placed.
+    add-part also lists the tag params left empty, such as an imported robot's, which has no tag names: name those
+    in `--params`. edit-part takes it too, for a part already placed.
   - All or nothing: any bad part or value writes nothing and lists every error.
   - A built-in needs only its id (checked, then placed); an authored part is baked and added to the library. Creates
     the project if missing. A part in the project's `parts/` is named by its id, listed or not. A folder already in

@@ -257,6 +257,11 @@ try {
         const args = { ...prefixed, ...given }
         if (o.tagPrefix !== undefined) console.log(`  ${arg} --tag-prefix ${o.tagPrefix}: ${Object.keys(prefixed).filter((k) => !(k in given)).length} tag(s) renamed`)
         if (o.tagPrefix !== undefined) {
+          // a prefix goes before a name, so a tag param with none is left empty: say which, so they are named in --params
+          const unnamed = packageParamSpecs(pkg).filter((sp) => sp.kind === 'tagRef' && !(sp.key in given) && (base.params[sp.key] ?? sp.default ?? '') === '').map((sp) => sp.key)
+          if (unnamed.length) console.log(`  ${arg} --tag-prefix ${o.tagPrefix}: no name to put it before, so left empty (name them in --params): ${unnamed.join(', ')}`)
+        }
+        if (o.tagPrefix !== undefined) {
           const kept = Object.entries(tagPrefixKept(base, o.tagPrefix)).filter(([k]) => !(k in given))
           if (kept.length) console.log(`  ${arg} --tag-prefix ${o.tagPrefix}: left as it is, already starting with ${o.tagPrefix}: ${kept.map(([k, v]) => `${k} "${v}"`).join(", ")}`)
         }
