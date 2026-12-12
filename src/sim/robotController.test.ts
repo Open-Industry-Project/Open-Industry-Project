@@ -123,7 +123,7 @@ describe('a URDF robot', () => {
     destroy(h)
   })
 
-  it('latches a safety stop: brakes, ends the job, and moves again only after Reset and a new Execute', () => {
+  it('latches a safety stop: brakes, holds the job, and takes it up again only after Reset and an Execute', () => {
     const { geometry, behavior } = robotPart()
     const params = {
       commandTag: 'Cmd',
@@ -138,25 +138,38 @@ describe('a URDF robot', () => {
       waypoints: [
         [0, 0],
         [90, 150],
+        [0, 150],
       ],
-      jobs: [[1, ROBOT_OP.move, 1, 0]],
+      // job 1 goes out to waypoint 1, then back over to waypoint 2; job 2 goes to waypoint 0
+      jobs: [
+        [1, ROBOT_OP.move, 1, 0],
+        [1, ROBOT_OP.move, 2, 0],
+        [2, ROBOT_OP.move, 0, 0],
+      ],
     }
     const h = create(behavior, JSON.stringify(params), rigJointsJson(geometry))
     // the program drives the circuit
     const tick = (tags: Record<string, number | boolean>) => stepDirect(h, { simTime: 0, tags, driven: { SafeOk: true } }, DT)!
-    const run = (n: number, tags: Record<string, number | boolean>) => {
+    const run = (n: number, tags: Record<string, number | boolean>, each?: (yaw: number) => void) => {
       let out = tick(tags)
-      for (let i = 1; i < n; i++) out = tick(tags)
+      each?.(out.joints.yaw!)
+      for (let i = 1; i < n; i++) {
+        out = tick(tags)
+        each?.(out.joints.yaw!)
+      }
       return out
     }
     const base = { Cmd: 1, Exec: false, Reset: false, SafeOk: true }
     run(2, base)
-    run(30, { ...base, Exec: true })
-    // the circuit opens mid-move: the arm brakes to a stop and the stop latches
+    run(2, { ...base, Exec: true })
+    // out to waypoint 1, then partway back: the circuit opens in the second move, and the stop latches
+    let peak = 0
+    run(60 * 8, base, (yaw) => (peak = Math.max(peak, yaw)))
+    expect(peak).toBeCloseTo(Math.PI / 2, 6)
     const opened = run(120, { ...base, SafeOk: false })
-    const where = opened.joints.yaw
+    const where = opened.joints.yaw!
     expect(where).toBeGreaterThan(0)
-    expect(where).toBeLessThan(Math.PI / 2)
+    expect(where).toBeLessThan(Math.PI / 2 - 0.05)
     expect(opened.tags).toMatchObject({ Fault: true, Stopped: true, Ready: false, Done: false })
     // closing it does not move the arm, Execute is ignored, and Reset does nothing while it is open
     expect(run(60, base).joints.yaw).toBe(where)
@@ -170,10 +183,54 @@ describe('a URDF robot', () => {
     const reset = run(60, base)
     expect(reset.tags).toMatchObject({ Fault: false, Stopped: false, Ready: true, Done: false })
     expect(reset.joints.yaw).toBe(where)
-    run(2, { ...base, Exec: true })
-    const done = run(60 * 10, base)
+    // Execute takes job 1 up at its second step: straight on to waypoint 2, never back out to waypoint 1
+    let most = 0
+    run(2, { ...base, Exec: true }, (yaw) => (most = Math.max(most, yaw)))
+    const done = run(60 * 10, base, (yaw) => (most = Math.max(most, yaw)))
+    expect(most).toBeLessThanOrEqual(where + 1e-9)
     expect(done.tags.Done).toBe(true)
-    expect(done.joints.yaw).toBeCloseTo(Math.PI / 2, 9)
+    expect(done.joints.yaw).toBeCloseTo(0, 9)
+    destroy(h)
+  })
+
+  it('starts another job, not the one a safety stop cut off, when Execute names it', () => {
+    const { geometry, behavior } = robotPart()
+    const params = {
+      commandTag: 'Cmd',
+      executeTag: 'Exec',
+      doneTag: 'Done',
+      resetTag: 'Reset',
+      stopTag: 'SafeOk',
+      speed: 30,
+      waypoints: [
+        [0, 0],
+        [90, 150],
+        [45, 0],
+      ],
+      jobs: [
+        [1, ROBOT_OP.move, 1, 0],
+        [2, ROBOT_OP.move, 2, 0],
+        [3, ROBOT_OP.move, 0, 0],
+      ],
+    }
+    const h = create(behavior, JSON.stringify(params), rigJointsJson(geometry))
+    const tick = (tags: Record<string, number | boolean>) => stepDirect(h, { simTime: 0, tags, driven: { SafeOk: true } }, DT)!
+    const run = (n: number, tags: Record<string, number | boolean>) => {
+      let out = tick(tags)
+      for (let i = 1; i < n; i++) out = tick(tags)
+      return out
+    }
+    const base = { Cmd: 1, Exec: false, Reset: false, SafeOk: true }
+    run(2, base)
+    run(30, { ...base, Exec: true })
+    run(60, { ...base, SafeOk: false })
+    run(2, { ...base, Reset: true })
+    run(2, base)
+    // job 2 runs from where the arm stands, and job 1 is dropped: a later Execute for job 1 starts it from its start
+    run(2, { ...base, Cmd: 2, Exec: true })
+    const two = run(60 * 10, { ...base, Cmd: 2 })
+    expect(two.tags.Done).toBe(true)
+    expect(two.joints.yaw).toBeCloseTo(Math.PI / 4, 9)
     destroy(h)
   })
 

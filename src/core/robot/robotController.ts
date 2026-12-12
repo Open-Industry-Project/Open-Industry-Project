@@ -275,6 +275,8 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
   let fault = false
   // the safety stop opened and is latched, until the circuit is closed again and Reset rises
   let stopped = false
+  // the job the safety stop cut off: the next Execute for that job takes it up again at the step it was on
+  let cut: { job: number; steps: typeof steps; pc: number; index: number } | null = null
 
   // The landing angle nearest `from` that is congruent to `to` (mod 360°): a 350° command from 0 turns -10°.
   const shortestPath = (from: number, to: number): number => {
@@ -426,15 +428,17 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     const jobs = robotJobCount(jobRows, P.jobNames)
     const enableTag = tagName(P.enableTag)
     // The safety stop: the circuit is closed while its tag reads true, and until a program drives it and has written
-    // it (the parts' first step comes before any program output, and must not latch the stop). When it opens
-    // the arm brakes to a stop, the job ends where it is, and the stop latches. Closing the circuit does not move the
-    // arm: Reset clears the stop, and the next Execute starts a job.
+    // it (the parts' first step comes before any program output, and must not latch the stop). When it opens the arm
+    // brakes to a stop, the job is held at the step it was on, and the stop latches. Closing the circuit does not move
+    // the arm: Reset clears the stop, and the next Execute takes the job up again at that step, as a robot controller
+    // keeps its place in a program through a stop. An Execute for another job starts that job instead.
     const stopTag = tagName(P.stopTag)
     const circuitOpen = stopTag !== '' && io.tagDriven(stopTag) && host?.hasValue?.(stopTag) !== false && !io.readTag(stopTag)
     if (circuitOpen && !stopped) {
       stopped = true
       fault = true
-      if (moving) host?.failed?.(`the safety stop ${stopTag} opened: ${job >= 0 ? `job ${job} ended at step ${Math.min(pc + 1, steps.length)}` : 'the move ended'} and the robot waits for Reset`)
+      if (moving) host?.failed?.(`the safety stop ${stopTag} opened: ${job >= 0 ? `job ${job} held at step ${Math.min(pc + 1, steps.length)}; after Reset, Execute takes it up there` : 'the move ended'} and the robot waits for Reset`)
+      cut = moving && job >= 0 && pc < steps.length ? { job, steps, pc, index } : null
       moving = false
       ended = false
       job = -1
@@ -459,7 +463,7 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     const resetTag = tagName(P.resetTag)
     const execute = io.rising(tagName(P.executeTag))
     // Reset clears a fault. A robot with no Reset tag clears it on the next Execute, which then starts. A safety stop
-    // clears only with its circuit closed, and the arm stands where it braked: the move it was on is not taken up again.
+    // clears only with its circuit closed, and the arm stands where it braked until an Execute takes the job up again.
     if (fault && !circuitOpen && (resetTag === '' ? execute : io.rising(resetTag))) {
       fault = false
       // the job that failed did not finish
@@ -478,18 +482,28 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
       // a command with nothing behind it ignores the edge: stay put, Done stays as it was
       if (jobs > 0 && cmd >= 1 && cmd <= jobs) {
         job = cmd
-        const indexTag = tagName(P.indexTag)
-        index = indexTag === '' ? 0 : Math.round(io.readNumber(indexTag))
-        steps = []
-        jobRows.forEach((values, row) => {
-          if (values[0] === job) steps.push({ row, values })
-        })
-        pc = 0
+        if (cut?.job === cmd) {
+          // the job the safety stop cut off, from the step it was on (a move goes on from where the arm stands, a Wait
+          // starts its time again), with the index it started with
+          steps = cut.steps
+          pc = cut.pc
+          index = cut.index
+        } else {
+          const indexTag = tagName(P.indexTag)
+          index = indexTag === '' ? 0 : Math.round(io.readNumber(indexTag))
+          steps = []
+          jobRows.forEach((values, row) => {
+            if (values[0] === job) steps.push({ row, values })
+          })
+          pc = 0
+        }
+        cut = null
         started = false
         moving = true
         ended = false
         busySec = 0
       } else if (jobs === 0 && cmd >= 0 && cmd < poses.length) {
+        cut = null
         target = cmd
         startMove(poses[target]!)
         moving = true

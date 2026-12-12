@@ -2133,10 +2133,12 @@ definePart({
   ends at the failed step and Done reads true, so name a Fault tag on any robot whose jobs check a grip or limit a
   wait. Enable is not a fault: dropping it holds the job, and raising it carries on.
 - **The safety stop latches.** `stopTag` is the robot's stop circuit, wired as an E-stop chain is: true while closed,
-  and closed until a program drives it. When it opens, the arm brakes to a stop and the job ends where it is. Fault
-  and `stoppedTag` then read true, and closing the circuit does not move the arm: the program resets the robot
-  (Reset with the circuit closed) and runs a job from where it stands, as a real cell does after an E-stop.
-  `stoppedTag` tells a stop from a failed step.
+  and closed until a program drives it. When it opens, the arm brakes to a stop and the job holds at the step it was
+  on. Fault and `stoppedTag` then read true, and closing the circuit does not move the arm. The program resets the
+  robot (Reset with the circuit closed), and the next Execute for that job takes it up at that step: a move goes on
+  from where the arm stands, and a Wait starts its time again. This is how a robot controller keeps its place in a
+  program through an E-stop. An Execute for another job starts that job instead, for a program that sends the arm
+  home first. `stoppedTag` tells a stop from a failed step.
 - **A pause the part owns** (a door switch in the robot's base that only holds it) goes in as
   `ctx.robot.step({ hold: ctx.params.doorOpen })`. A held robot acts as it does with Enable off, and carries on when
   the hold drops. An E-stop on the robot's own control box latches, so give it to the `stopTag` circuit instead.

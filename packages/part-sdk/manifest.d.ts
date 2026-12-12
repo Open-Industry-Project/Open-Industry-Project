@@ -934,9 +934,10 @@ export interface RobotDeclaration {
  * checked Grip holding nothing) stops the job there. With `faultTag` or `resetTag` named the failure latches: Fault
  * reads true, Done and Ready false, and Execute is ignored until Reset rises (with no `resetTag`, the next Execute
  * clears it and starts). With neither named the job ends at that step. `stopTag` is the robot's safety stop circuit,
- * true while closed and closed until a program drives it: when it opens the arm brakes to a stop, the job ends, and
- * the stop latches, Fault and `stoppedTag` reading true until the circuit is closed and Reset rises (with no
- * `resetTag`, the next Execute). Closing the circuit does not move the arm. Every tag is optional. Positions are
+ * true while closed and closed until a program drives it: when it opens the arm brakes to a stop, the job holds at the
+ * step it was on, and the stop latches, Fault and `stoppedTag` reading true until the circuit is closed and Reset rises
+ * (with no `resetTag`, the next Execute). Closing the circuit does not move the arm. The next Execute for that job
+ * takes it up at that step; one for another job starts that job. Every tag is optional. Positions are
  * degrees for a revolute joint and millimetres for a prismatic one. The six-axis robot declares them all.
  *
  * `step({ hold: true })` holds the robot for that tick as an Enable tag reading false does: the arm brakes to a stop,
