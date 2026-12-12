@@ -317,7 +317,7 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   sets how many, `--jobs 1` one after another). `--list` first adds each `tests/*.test.json` that project.json's
   `tests` does not list, so the app runs it too.
 - **`npm run check-flow -- <project-folder> [--test <name>] [--seconds N] [--input Tag=v@t] [--json]`** - what
-  physically happened on the line: boxes dropped or lost, tipped, eye flickers with the tags that toggled, boxes still
+  physically happened on the line: bodies spawned inside a solid, boxes dropped or lost, tipped, eye flickers with the tags that toggled, boxes still
   on a running conveyor. `--test` runs that test's timeline (inputs, uses, faults, duration) without its checks,
   named as `test-project --only` names one; `test-project`'s "flow facts" line gives the command. These are facts,
   never verdicts: a row former's stall is normal accumulation. `test-project` prints the same facts before a failure ([project-tests.md](project-tests.md) "Flow facts"). The tracker (core/flow/flowFacts.ts,

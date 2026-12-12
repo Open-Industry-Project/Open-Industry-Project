@@ -499,6 +499,7 @@ listed too, for the reader to weigh; a fact never fails a test and never changes
 
 | kind | when | names |
 |---|---|---|
+| `inside` | a part spawns a body that reaches more than 5 mm into a solid: a deck, a frame, the floor. The solver pushes it out or holds it there, so a spawner set too low shows here at the moment it spawned | the part that spawned it, and in `against` each solid with how far the body reached into it (`depth` is the deepest, m) |
 | `dropped` | a box (not a pallet) that was clear of the floor for 0.2 s reaches it (bottom below 0.03 m) and is still there 0.25 s later. Not a box that starts on the floor, one a holder sets down, or one a sink on the floor takes as it lands | the conveyor it was last over (else the part that spawned it), and the height it fell from |
 | `lost` | a body is culled below the world (it fell off the edge of the ground) | the same |
 | `tipped` | a body's up axis passes 40 degrees from vertical; again only after it has righted itself (under 20) | the conveyor under it, the angle |

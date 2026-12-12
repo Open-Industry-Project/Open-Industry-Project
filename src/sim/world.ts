@@ -75,7 +75,7 @@ import type { RigBodySink } from './rigBuild'
 import { RigDriver } from './rigDriver'
 import { SensorRegistry } from './sensorRegistry'
 import { LoadCells } from './loadCells'
-import { cargoContacts, stallContacts } from './cargoContacts'
+import { cargoContacts, spawnOverlaps, stallContacts } from './cargoContacts'
 import { behaviorRecord, marksOf, partPackageRev, partSignature } from './worldTypes'
 import type { BehaviorRecord, BodyHolder, JoltModule, KinematicScratch, LiveBox, PartGroup, RigBody, StepClock, UnitLoad } from './worldTypes'
 
@@ -326,12 +326,12 @@ export class SimWorld implements SimCore<BoxFrame> {
     this.rigDriver = new RigDriver(this.bodyInterface, this.kin, this.dt, boxes, this.cargo, this.holds, this.sensors, this.rigMsByPart)
     this.flow = new CargoFlow(this.cargo, boxes, this.holds, this.sensors, this.rigDriver.rigs, this.partGroups, this.cargo.dressings, this.clock, this.hz)
     this.rigDriver.gripTargets = (picked) => this.flow.gripTargets(picked)
+    const contactSources = () => ({ system: this.system, boxes: this.boxes, groups: this.bodies.groups, ground: this.bodies.ground })
     this.flowFacts =
       opts.flowFacts === false
         ? null
-        : new SimFlowFacts(scene.parts, this.cargo, boxes, this.holds, this.sensors, this.bus, this.clock, this.hz, (box, conveyor) =>
-            stallContacts(this.J, { system: this.system, boxes: this.boxes, groups: this.bodies.groups, ground: this.bodies.ground }, box, conveyor),
-          )
+        : new SimFlowFacts(scene.parts, this.cargo, boxes, this.holds, this.sensors, this.bus, this.clock, this.hz,
+            (box, conveyor) => stallContacts(this.J, contactSources(), box, conveyor), (spawned) => spawnOverlaps(this.J, contactSources(), spawned))
     this.boxes = boxes
     this.units = this.cargo.units
     this.dressings = this.cargo.dressings

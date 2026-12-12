@@ -4,7 +4,7 @@
 // behaviors, the speeds from the bus. So it cannot move a body, and a run's fingerprint is the same with it or
 // without it (bench-sim). SimWorld owns one; the worker ships what it collects on each posted frame (protocol.ts).
 import { FlowFactTracker } from '../core/flow/flowFacts'
-import type { FlowBeamReading, FlowBeamTarget, FlowContact, FlowFact } from '../core/flow/flowFacts'
+import type { FlowBeamReading, FlowBeamTarget, FlowContact, FlowFact, FlowOverlap } from '../core/flow/flowFacts'
 import type { PartInstance } from '../core/types'
 import type { BehaviorBus } from './behaviorBus'
 import type { BodyHolds } from './bodyHolds'
@@ -46,6 +46,8 @@ export class SimFlowFacts {
     private readonly hz: number,
     /** what a cargo body touches, besides its conveyor's decks, the floor and cargo (cargoContacts.ts stallContacts) */
     contacts?: (box: LiveBox, conveyor: string) => FlowContact[],
+    /** the solids just-spawned bodies start inside (cargoContacts.ts spawnOverlaps) */
+    private readonly overlaps?: (boxes: readonly LiveBox[]) => Map<LiveBox, FlowOverlap[]>,
   ) {
     this.tracker = new FlowFactTracker(parts)
     const holders = holds.holders
@@ -116,6 +118,12 @@ export class SimFlowFacts {
   /** a part spawned the cargo rows from `fromRow` on (CargoFlow.fulfillSpawns appends them) */
   spawned(fromRow: number, partId: string): void {
     for (let i = fromRow; i < this.boxes.length; i++) this.tracker.noteOrigin(this.boxes[i]!.id, partId)
+    if (!this.overlaps || fromRow >= this.boxes.length) return
+    const t = this.clock.step / this.hz
+    for (const [box, list] of this.overlaps(this.boxes.slice(fromRow))) {
+      const p = box.body.GetPosition()
+      this.tracker.startedInside(box.id, t, [p.GetX(), p.GetY(), p.GetZ()], box.kind, partId, list)
+    }
   }
 
   /** a body is about to be culled below the world, at height y */

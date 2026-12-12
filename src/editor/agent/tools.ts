@@ -767,7 +767,7 @@ const getProblems: AgentTool = {
   description:
     'Check the scene the way the Problems panel does: program compile errors, wiring (tags nothing drives or reads, ' +
     'two writers, type clashes), part build and runtime errors. Also notes on what could not be checked. `flowFacts` ' +
-    '(not shown in the panel) lists what physically happened in the current or last run (a box dropped, tipped, held still on a running ' +
+    '(not shown in the panel) lists what physically happened in the current or last run (a box spawned inside a deck, dropped, tipped, held still on a running ' +
     'conveyor, an eye flickering): facts, not errors, so judge them against what the line is meant to do. ' +
     '`folderError` (the project folder cannot be read or synced, so edits made there do not load) and `folderNote` ' +
     '(files in the folder that project.json does not list, so loading ignored them) are the folder banner\'s text.',

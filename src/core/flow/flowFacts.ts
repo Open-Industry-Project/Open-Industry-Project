@@ -15,10 +15,10 @@ import { conveyingSurfaceAt } from '../conveyor/conveyorSurface'
 import { CARGO_CAP_HEAVY, capsOfKind, cargoKindName } from '../frame'
 import type { PartInstance } from '../types'
 
-export type FlowFactKind = 'dropped' | 'tipped' | 'stalled' | 'flicker' | 'lost' | 'failed'
+export type FlowFactKind = 'dropped' | 'tipped' | 'stalled' | 'flicker' | 'lost' | 'failed' | 'inside'
 
 /** The kinds, in the order a report lists them. */
-export const FLOW_FACT_KINDS: readonly FlowFactKind[] = ['dropped', 'lost', 'tipped', 'flicker', 'stalled', 'failed']
+export const FLOW_FACT_KINDS: readonly FlowFactKind[] = ['inside', 'dropped', 'lost', 'tipped', 'flicker', 'stalled', 'failed']
 
 /**
  * One physical fact about the run. `id` is the fact's own: a fact that is still unfolding (a stall) is reported when
@@ -59,8 +59,11 @@ export interface FlowFact {
   /** stalled: the conveyor's live commanded speed (m/s, or rad/s for a curve) when it started */
   speed?: number
   /** stalled: the solids the stalled boxes touched when each stopped, other than the conveyor's own decks, the floor
-   *  and other cargo: a part id, with the link for a part of several solids (`wrapper-1 (COL_Body_64)`) */
+   *  and other cargo: a part id, with the link for a part of several solids (`wrapper-1 (COL_Body_64)`).
+   *  inside: the solids the body started in, deepest first, named the same way, and `floor` for the floor */
   against?: string[]
+  /** inside: how far (m) the body reached into the deepest of the solids it started in */
+  depth?: number
   message: string
 }
 
@@ -115,6 +118,14 @@ export interface FlowStepInput {
 export interface FlowContact {
   part: string
   link?: string
+}
+
+/** A solid a body started inside, and how far (m) into it: a part (with its link), or the floor. */
+export interface FlowOverlap {
+  part?: string
+  link?: string
+  floor?: boolean
+  depth: number
 }
 
 /** A blocked beam's point (world m) and the cargo body there, if one is. */
@@ -335,6 +346,25 @@ export class FlowFactTracker {
       message: `${st ? cargoKindName(st.kind) : 'cargo'} ${id} fell off the world (below the ground) at x ${fmt(x)} z ${fmt(z)}${over ? `, last over ${this.label(over)}` : part ? `, from ${this.label(part)}` : ''}`,
     })
     if (st) this.forget(id, st, t)
+  }
+
+  /** A part spawned a body reaching into a solid: a deck, a frame, the floor. The solver then pushes it out, or holds
+   *  it there, riding in the deck, so it is reported where it started. `kind` is the body's cargo kind, `at` its
+   *  centre. */
+  startedInside(id: number, t: number, at: readonly number[], kind: number, origin: string, overlaps: readonly FlowOverlap[]): void {
+    if (overlaps.length === 0) return
+    const sorted = [...overlaps].sort((a, b) => b.depth - a.depth)
+    const named = sorted.map((o) => `${o.floor ? 'the floor' : o.link === undefined ? this.label(o.part!) : `${this.label(o.part!)} link '${o.link}'`} (${Math.round(o.depth * 1000)} mm)`)
+    this.emit({
+      kind: 'inside',
+      t,
+      at: [round3(at[0] ?? 0), round3(at[1] ?? 0), round3(at[2] ?? 0)],
+      cargo: id,
+      part: origin,
+      depth: round3(sorted[0]!.depth),
+      against: sorted.map((o) => (o.floor ? 'floor' : o.link === undefined ? o.part! : `${o.part!} (${o.link})`)),
+      message: `${cargoKindName(kind)} ${id} started inside ${named.join(', ')} when ${this.label(origin)} spawned it`,
+    })
   }
 
   /** a robot's job ended on a failed step: a grip that held nothing, a wait whose limit ran out. It is the cargo's

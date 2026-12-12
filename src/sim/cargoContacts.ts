@@ -14,11 +14,14 @@
 // supporting faces are within it (faceGap).
 
 import type Jolt from 'jolt-physics'
-import type { FlowContact } from '../core/flow/flowFacts'
+import type { FlowContact, FlowOverlap } from '../core/flow/flowFacts'
 import type { JoltModule, LiveBox, PartGroup } from './worldTypes'
 
 /** how far apart two shapes may be and still count as touching, m: resting contact sits within the collision margin */
 const TOUCH_GAP = 0.005
+/** how far (m) a spawned body may reach into a solid before it counts as started inside it: more than a resting
+ *  contact's overlap, less than any placement mistake worth naming */
+const INSIDE_DEPTH = 0.005
 /** how far the query reaches, m: the touch gap plus the most two shapes' rounding can hide, a convex radius each
  *  (a box's is at most 0.02, a hull's Jolt's default 0.05) */
 const REACH = TOUCH_GAP + 2 * 0.05
@@ -139,9 +142,15 @@ function owners(src: ContactSources): Map<number, Owner> {
   return owner
 }
 
+/** A body found by the query, with how far (m) the two shapes overlap: negative while they stand apart. */
+interface Hit {
+  owner: Owner
+  depth: number
+}
+
 /** The owners of every body within TOUCH_GAP of each of `boxes`' shapes, where it stands, measured by the rounded
  *  shapes or by their square faces (faceGap), whichever is nearer. */
-function collide(J: JoltModule, src: ContactSources, boxes: readonly LiveBox[], owner: ReadonlyMap<number, Owner>, each: (box: LiveBox, hits: Owner[]) => void): void {
+function collide(J: JoltModule, src: ContactSources, boxes: readonly LiveBox[], owner: ReadonlyMap<number, Owner>, each: (box: LiveBox, hits: Hit[]) => void): void {
   const settings = new J.CollideShapeSettings()
   settings.mMaxSeparationDistance = REACH
   settings.mCollectFacesMode = J.ECollectFacesMode_CollectFaces
@@ -156,14 +165,16 @@ function collide(J: JoltModule, src: ContactSources, boxes: readonly LiveBox[], 
       const collector = new J.CollideShapeAllHitCollisionCollector()
       const notSelf = new J.IgnoreSingleBodyFilter(box.body.GetID())
       query.CollideShape(box.body.GetShape(), scale, box.body.GetCenterOfMassTransform(), settings, offset, collector, anyBroadPhase, anyObject, notSelf, anyShape)
-      const hits: Owner[] = []
+      const hits: Hit[] = []
       for (let i = 0; i < collector.mHits.size(); i++) {
         const h = collector.mHits.at(i)
-        if (h.mPenetrationDepth < -TOUCH_GAP) {
+        let depth = h.mPenetrationDepth
+        if (depth < -TOUCH_GAP) {
           const gap = faceGap(vec(h.mPenetrationAxis), faceOf(h.mShape1Face), faceOf(h.mShape2Face))
           if (gap === undefined || gap > TOUCH_GAP) continue
+          depth = -gap
         }
-        hits.push(owner.get(h.mBodyID2.GetIndexAndSequenceNumber()) ?? UNNAMED)
+        hits.push({ owner: owner.get(h.mBodyID2.GetIndexAndSequenceNumber()) ?? UNNAMED, depth })
       }
       J.destroy(notSelf)
       J.destroy(collector)
@@ -193,7 +204,7 @@ function faceOf(face: Jolt.CollideShapeResultFace): V3[] {
  *  collision boxes is otherwise found by listing every box. A body touching nothing has an empty list. */
 export function cargoContacts(J: JoltModule, src: ContactSources): Map<number, string[]> {
   const out = new Map<number, string[]>()
-  collide(J, src, src.boxes, owners(src), (box, hits) => out.set(box.id, [...new Set(hits.map((h) => h.name))].sort()))
+  collide(J, src, src.boxes, owners(src), (box, hits) => out.set(box.id, [...new Set(hits.map((h) => h.owner.name))].sort()))
   return out
 }
 
@@ -204,7 +215,7 @@ export function stallContacts(J: JoltModule, src: ContactSources, box: LiveBox, 
   const out: FlowContact[] = []
   const seen = new Set<string>()
   collide(J, src, [box], owners(src), (_, hits) => {
-    for (const h of hits) {
+    for (const { owner: h } of hits) {
       if (h.part === undefined || h.cargo) continue
       if (h.part === conveyor && (h.deck || h.link === undefined)) continue
       if (seen.has(h.name)) continue
@@ -213,4 +224,25 @@ export function stallContacts(J: JoltModule, src: ContactSources, box: LiveBox, 
     }
   })
   return out.sort((a, b) => (a.part === b.part ? (a.link ?? '').localeCompare(b.link ?? '') : a.part.localeCompare(b.part)))
+}
+
+/** The solids other than cargo that `boxes` (just spawned) reach more than INSIDE_DEPTH into, by body: each body is
+ *  asked once, though a spawned unit load's pieces share one. The deepest overlap per solid is kept. Asked when a
+ *  part spawns, so the owner table is built for the call. */
+export function spawnOverlaps(J: JoltModule, src: ContactSources, boxes: readonly LiveBox[]): Map<LiveBox, FlowOverlap[]> {
+  const out = new Map<LiveBox, FlowOverlap[]>()
+  const seen = new Set<number>()
+  const once = boxes.filter((b) => !seen.has(b.key) && (seen.add(b.key), true))
+  if (once.length === 0) return out
+  collide(J, src, once, owners(src), (box, hits) => {
+    const deepest = new Map<string, FlowOverlap>()
+    for (const { owner: h, depth } of hits) {
+      if (h.cargo || h === UNNAMED || depth <= INSIDE_DEPTH) continue
+      const prev = deepest.get(h.name)
+      if (prev && prev.depth >= depth) continue
+      deepest.set(h.name, h.part === undefined ? { floor: true, depth } : h.link === undefined ? { part: h.part, depth } : { part: h.part, link: h.link, depth })
+    }
+    if (deepest.size > 0) out.set(box, [...deepest.values()])
+  })
+  return out
 }

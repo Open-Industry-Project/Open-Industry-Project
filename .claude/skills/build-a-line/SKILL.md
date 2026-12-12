@@ -59,9 +59,10 @@ a hand-written pose or param skips them.
   for one, fix the part (the `make-a-part` skill, "A machine that conveys" in the part guide), not the placement.
 - Set sizes through the params the catalog lists. A belt has no `length`; it is shaped by `segments`. `add-part`
   and `edit-part` refuse a param the part does not have.
-- A spawner drops each item with its centre 0.2 m below the spawner's origin. Place the spawner so that point is
-  above the belt: an item that appears inside the belt falls through it. A line that starts with loaded pallets
-  sets the spawner's product to `oip.unit-load`: the pallet's underside appears at that point.
+- A spawner drops each item with its centre 0.2 m below the spawner's origin, so its underside is half its height
+  lower still. Place the spawner so the underside is above the belt: an item that appears inside the belt falls
+  through it or rides in it, and `check-flow` reports it as `inside`. A line that starts with loaded pallets sets
+  the spawner's product to `oip.unit-load`: the pallet's underside, not its centre, appears at that point.
 - A sink removes an item when the item's centre enters its volume. Put the volume over the last stretch of the lane
   it empties, at deck height, so the centre enters while the item still rides the conveyor. A sink on the floor
   past the end takes a pallet only after it has tipped off, and what it carried slides. A sink counts every body
@@ -107,6 +108,6 @@ the other colours go. Keep a `passed` + `color` check per lane.
 
 - `tag ... never appeared` usually means the program was never loaded (a file not listed in `project.json`) or
   the name is wired under an instance prefix. It is rarely a typo.
-- A box that never reaches an eye: run `check-flow`. It reports drops, tips, stalls and eye flicker as facts.
+- A box that never reaches an eye: run `check-flow`. It reports bodies spawned inside a solid, drops, tips, stalls and eye flicker as facts.
   A row former's stall is normal accumulation, not a fault.
 - Flow facts are facts, not problems. Don't add workarounds to make them go away.
