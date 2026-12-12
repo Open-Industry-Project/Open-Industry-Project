@@ -1416,13 +1416,14 @@ export class TraceRecorder {
   }
 }
 
-/** A trace as lines of text, for a terminal or a log: `Stop  FALSE -> 3.100s TRUE`. A tag that changes too often to
+/** A trace as lines of text, for a terminal or a log: `Stop  FALSE, at 3.100s TRUE`, each time joined to the value it
+ *  starts (an arrow between a value and the next time read as that value's time). A tag that changes too often to
  *  read (an encoder, a position) is cut to its first and last few changes, with the count between. With `between`
  *  (seconds, from and to) a line shows that stretch of the run only: the value going into it, then each change in it. */
 export function formatTrace(traces: readonly TagTrace[], maxChanges = 8, between?: readonly [number, number]): string[] {
-  // a string is a 64-bit integer's digits or a STRING's text, shown as it is
-  const show = (v: SampleValue): string => (typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : typeof v === 'string' || Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(6))))
-  const at = (c: { t: number; v: SampleValue }): string => `${c.t.toFixed(3)}s ${show(c.v)}`
+  // a string is a 64-bit integer's digits or a STRING's text, shown as it is (an empty one as '')
+  const show = (v: SampleValue): string => (typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : v === '' ? "''" : typeof v === 'string' || Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(6))))
+  const at = (c: { t: number; v: SampleValue }): string => `at ${c.t.toFixed(3)}s ${show(c.v)}`
   const width = Math.max(0, ...traces.map((t) => t.tag.length))
   return traces.map((t) => {
     const before = between ? t.changes.filter((c) => c.t < between[0]) : []
@@ -1430,6 +1431,6 @@ export function formatTrace(traces: readonly TagTrace[], maxChanges = 8, between
     const head = start === undefined ? '(none)' : show(start)
     const cs = between ? t.changes.filter((c) => c.t >= between[0] && c.t <= between[1]) : t.changes
     const shown = cs.length <= maxChanges ? cs.map(at) : [...cs.slice(0, maxChanges / 2).map(at), `... ${cs.length - maxChanges} more ...`, ...cs.slice(-maxChanges / 2).map(at)]
-    return `${t.tag.padEnd(width)}  ${[head, ...shown].join(' -> ')}`
+    return `${t.tag.padEnd(width)}  ${[head, ...shown].join(', ')}`
   })
 }

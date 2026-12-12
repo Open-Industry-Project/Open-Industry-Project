@@ -350,7 +350,7 @@ the program commanded, from the program's own watch: the PLC believes it is driv
 exactly what a feedback check has to catch.
 
 **The trace shows the fault.** Every failed check's lead-up (and `--trace`) carries one row per fault,
-`actuatorDead(m1)  FALSE -> 1.017s TRUE` (a network loss is `commsLoss(all)`; a jam's row turns true when a box
+`actuatorDead(m1)  FALSE, at 1.017s TRUE` (a network loss is `commsLoss(all)`; a jam's row turns true when a box
 actually sticks, not when the jam arms), so the cause is printed beside its effects. Trace only: no check
 can name it.
 
