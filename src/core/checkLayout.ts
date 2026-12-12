@@ -416,34 +416,62 @@ function fixedSolids(part: PartInstance): { link: string; corners: [number, numb
   return out
 }
 
+/** the spacing of the points a drawn conveyor's surface is read at under a solid (m) */
+const LANE_STEP = 0.05
+
 /**
  * Every part with a fixed solid standing in another part's conveying lane: a pedestal, a frame or a machine placed
  * so it reaches over a conveyor's deck. Cargo riding the deck runs into it, and the run shows only a jam or a load
- * turned askew. The lane is each level `conveys` deck of a rig at rest, in plan, from its top up; a solid counts when
- * it starts at or near the deck top, rises above it, and reaches more than LANE_INSET into the deck in plan. check-part
- * reports the same of a part's own solids (rig/rigDecks.ts laneObstructions). Left out: cargo, a part that seats onto a
- * host (a sensor, a blade stop or a transfer seated in a bed declares that it belongs there), and what
+ * turned askew. The lane is each level `conveys` deck of a rig at rest, in plan, from its top up. A conveyor drawn
+ * from its bed (a built-in belt) has no decks, and its lane is its bed's conveying surface, read every LANE_STEP under
+ * the solid. A solid counts when it starts at or near the deck top, rises above it, and reaches more than LANE_INSET
+ * into the deck in plan. Which parts reach a lane is read from their solids, not their footprint: a machine from a
+ * model has the plan of its bed as its footprint, and its body (an operator panel) can stand well outside it.
+ * check-part reports the same of a part's own solids (rig/rigDecks.ts laneObstructions). Left out: cargo, a part that
+ * seats onto a host (a sensor, a blade stop or a transfer seated in a bed declares that it belongs there), and what
  * {@link fixedSolids} leaves out.
  */
 function laneFindings(parts: readonly PartInstance[], boxes: readonly WorldBox[]): LayoutFinding[] {
   const boxOf = new Map(boxes.map((b) => [b.part.id, b]))
-  const solidsOf = new Map<string, ReturnType<typeof fixedSolids>>()
   const out: LayoutFinding[] = []
+  // a part's fixed solids and the world box around them, worked out once
+  const reachOf = new Map<string, { solids: ReturnType<typeof fixedSolids>; box: WorldBox | null }>()
+  const reach = (other: PartInstance): { solids: ReturnType<typeof fixedSolids>; box: WorldBox | null } => {
+    let r = reachOf.get(other.id)
+    if (r) return r
+    const solids = fixedSolids(other)
+    let box: WorldBox | null = null
+    for (const s of solids) {
+      for (const c of s.corners) {
+        box ??= { part: other, x0: c[0], x1: c[0], z0: c[2], z1: c[2], y0: c[1], y1: c[1] }
+        box.x0 = Math.min(box.x0, c[0])
+        box.x1 = Math.max(box.x1, c[0])
+        box.z0 = Math.min(box.z0, c[2])
+        box.z1 = Math.max(box.z1, c[2])
+        box.y0 = Math.min(box.y0, c[1])
+        box.y1 = Math.max(box.y1, c[1])
+      }
+    }
+    reachOf.set(other.id, (r = { solids, box }))
+    return r
+  }
   for (const host of parts) {
     if (host.type !== 'part' || !level(host)) continue
     const pkg = getPackage(host.packageId)
-    if (!pkg || isCargoPackage(pkg) || pkg.geometry.kind !== 'rig' || !pkg.geometry.links.some((l) => l.conveys)) continue
+    if (!pkg || isCargoPackage(pkg)) continue
     const hb = boxOf.get(host.id)
     if (!hb) continue
-    const params = resolvePartParams(pkg.params, (host.params ?? {}) as Record<string, ParamValue>) as unknown as RigParams
-    const decks = restDecks(pkg.geometry, params)
-    if (decks.length === 0) continue
+    // a rig's level decks; with none, a drawn conveyor's bed
+    const rigged = pkg.geometry.kind === 'rig' && pkg.geometry.links.some((l) => l.conveys)
+    const params = rigged ? (resolvePartParams(pkg.params, (host.params ?? {}) as Record<string, ParamValue>) as unknown as RigParams) : null
+    const decks = rigged && pkg.geometry.kind === 'rig' ? restDecks(pkg.geometry, params!) : []
+    const bed = !rigged ? bedOf(host) : null
+    if (decks.length === 0 && !bed) continue
     for (const other of parts) {
       if (other === host || other.type !== 'part' || !level(other) || guestKinds(other).length > 0) continue
-      const ob = boxOf.get(other.id)
-      if (!ob || !inContact(hb, ob) || cargoView(other) !== null) continue
-      let solids = solidsOf.get(other.id)
-      if (!solids) solidsOf.set(other.id, (solids = fixedSolids(other)))
+      if (!boxOf.has(other.id) || cargoView(other) !== null) continue
+      const { solids, box: ob } = reach(other)
+      if (!ob || !inContact(hb, ob)) continue
       const hit = (() => {
         for (const s of solids) {
           // the solid's box in the host's frame, where its decks are boxes
@@ -462,7 +490,35 @@ function laneFindings(parts: readonly PartInstance[], boxes: readonly WorldBox[]
             if (max[1]! <= top + LANE_RISE || min[1]! > top + LANE_STANDS) continue
             const ix = Math.min(max[0]!, d.box.max[0]) - Math.max(min[0]!, d.box.min[0])
             const iz = Math.min(max[2]!, d.box.max[2]) - Math.max(min[2]!, d.box.min[2])
-            if (ix > LANE_INSET && iz > LANE_INSET) return { link: s.link, deck: d.name, inset: Math.min(ix, iz), top: max[1]! - top }
+            if (ix > LANE_INSET && iz > LANE_INSET) return { link: s.link, deck: `deck "${d.name}"`, inset: Math.min(ix, iz), top: max[1]! - top }
+          }
+          if (bed) {
+            // the surface under the solid, LANE_INSET in from its sides, so a solid that only touches the edge of
+            // the lane is left out as a deck's is
+            const x0 = min[0]! + LANE_INSET, x1 = max[0]! - LANE_INSET
+            const z0 = min[2]! + LANE_INSET, z1 = max[2]! - LANE_INSET
+            if (x0 > x1 || z0 > z1) continue
+            const nx = Math.min(Math.ceil((x1 - x0) / LANE_STEP), 200)
+            const nz = Math.min(Math.ceil((z1 - z0) / LANE_STEP), 200)
+            let rise: number | null = null
+            for (let i = 0; i <= nx; i++) {
+              for (let k = 0; k <= nz; k++) {
+                const lx = nx === 0 ? x0 : x0 + ((x1 - x0) * i) / nx
+                const lz = nz === 0 ? z0 : z0 + ((z1 - z0) * k) / nz
+                const surface = bed.surfaceAt(host, lx, lz)
+                if (!surface) continue
+                const top = surface.y - host.position[1]
+                if (max[1]! <= top + LANE_RISE || min[1]! > top + LANE_STANDS) continue
+                rise = Math.max(rise ?? 0, max[1]! - top)
+              }
+            }
+            if (rise !== null) {
+              // how far it reaches in, as for a deck: its overlap with the bed's plan, the less of the two ways
+              const fp = bed.footprint(host)
+              const ix = Math.min(max[0]!, (fp.cx ?? 0) + fp.hx) - Math.max(min[0]!, (fp.cx ?? 0) - fp.hx)
+              const iz = Math.min(max[2]!, (fp.cz ?? 0) + fp.hz) - Math.max(min[2]!, (fp.cz ?? 0) - fp.hz)
+              return { link: s.link, deck: '', inset: Math.min(ix, iz), top: rise }
+            }
           }
         }
         return null
@@ -477,7 +533,7 @@ function laneFindings(parts: readonly PartInstance[], boxes: readonly WorldBox[]
         packageId: other.packageId,
         kind: 'inLane',
         severity: 'warning',
-        detail: `its solid "${hit.link}" stands ${mm(hit.inset)} into the lane of ${hostName} (deck "${hit.deck}") and ${mm(hit.top)} above its top: cargo riding that conveyor runs into it. Move it clear of the lane`,
+        detail: `its solid "${hit.link}" stands ${mm(hit.inset)} into the lane of ${hostName}${hit.deck ? ` (${hit.deck})` : ''} and ${mm(hit.top)} above its top: cargo riding that conveyor runs into it. Move it clear of the lane`,
       })
     }
   }

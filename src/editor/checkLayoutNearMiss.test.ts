@@ -79,6 +79,16 @@ describe('a solid in a conveyor lane', () => {
     expect(inLane([bed(), pedestal(0.785)])).toEqual([])
   })
 
+  it('warns for a solid over a drawn belt, whose lane is its bed and not a deck', () => {
+    // a belt 1 m wide at 0.5 m, its lane z -0.5..0.5 along x 0..4: the pedestal over its edge, then clear of it
+    const belt = { ...place('oip.belt-conveyor', 'belt', [0, 0.5, 0]), params: { width: 1 } } as PartInstance
+    const [f, ...rest] = inLane([belt, { ...pedestal(0.685), position: [2, 0.5618, 0.685] } as PartInstance])
+    expect(rest).toEqual([])
+    expect(f!.partId).toBe('pedestal')
+    expect(formatLayoutFinding(f!)).toMatch(/stands \d+ mm into the lane of belt \(belt\) and/)
+    expect(inLane([belt, { ...pedestal(0.785), position: [2, 0.5618, 0.785] } as PartInstance])).toEqual([])
+  })
+
   it('passes a sensor mounted on the bed, a conveyor joined to it, and the demo', () => {
     const eye = place('oip.diffuse-sensor', 'eye', [0.5, 0.45, 0.55], Math.PI)
     const next = seated(place('oip.roller-conveyor', 'next', [4.1, Y, 0]), host())

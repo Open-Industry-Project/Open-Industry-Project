@@ -284,7 +284,9 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   disconnection, not collision: a naive overlap test flags 303 pairs on the correct demo scene (src/core/checkLayout.ts
   explains). Its collision checks are a part standing in an interior building column (src/core/building/buildingColumns.ts)
   and, as a warning, a part's fixed solid standing in another part's conveying lane (a pedestal or a frame placed over a
-  conveyor's edge, which cargo runs into; a part that seats on a host, such as a sensor, is left out).
+  conveyor's edge, which cargo runs into; a part that seats on a host, such as a sensor, is left out). A lane is a
+  rig's `conveys` decks, or a drawn conveyor's bed (a built-in belt), and a part's reach is its solids, so a machine's
+  operator panel well outside its bed is checked.
   It also warns, and `--strict` fails, when a conveyor's end meets a spur's side (a spur takes end joins only, so its
   guard stays closed there), when a conveyor's end stands close to another's and is not mated to it (a gap, a
   height step or a few degrees: the snap engine is asked where the part would seat, so a pose typed in passes when
