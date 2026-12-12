@@ -12,8 +12,10 @@
 // bounds, ports, conveyor and model of a folder that already holds the part and keeps its behavior.js and the rest of
 // its manifest, so a re-exported model comes back in without losing the script written for it. It reads the folder's
 // earlier model again to tell the links, joints and ports the import made from those the author added, and keeps the
-// author's (core keepAuthored); with --force it replaces the whole rig. --name, --description
-// and --attribution set those manifest fields over the model's own (the credit a CC BY model asks for).
+// author's (core keepAuthored); with --force it replaces the whole rig. The part's name, description, category and
+// attribution follow the new model the same way: one the author left as the earlier model had it takes the new
+// model's, and one the author changed stays theirs. --name, --description and --attribution set those manifest fields
+// over the model's own (the credit a CC BY model asks for).
 //
 // Same kernel (occt-import-js) and same code (editor/stepConvert.ts -> core/stepToGlb.ts) as the app, with its
 // defaults: normal detail, solids under 10 mm dropped, one mesh per colour, and the up axis guessed from the header's
@@ -185,6 +187,10 @@ async function importSimReady(file) {
   let geometry = part.geometry
   let ports = part.ports
   let keptByAuthor = null
+  // the part's words: on --update a field the author left as the earlier model had it takes the new model's, and one
+  // the author changed stays theirs, as the links do
+  const fromModel = {}
+  const textKept = []
   if (kept && !(flags.has('--force'))) {
     const earlier = (kept.assets ?? []).find((a) => a.id === 'model' && typeof a.file === 'string')
     const earlierFile = earlier ? join(out, earlier.file) : null
@@ -208,10 +214,18 @@ async function importSimReady(file) {
     geometry = k.geometry
     ports = k.ports
     keptByAuthor = k
+    const was = beforeModel.header ?? {}
+    for (const key of ['name', 'description', 'category', 'attribution']) {
+      const next = h[key]
+      if (next === undefined || next === kept[key]) continue
+      if (kept[key] === undefined || kept[key] === was[key]) fromModel[key] = next
+      else textKept.push(key)
+    }
   }
   const manifest = {
     ...(kept ?? { id, name, category: h.category ?? 'Equipment', ...(h.description ? { description: h.description } : {}), ...(h.attribution ? { attribution: h.attribution } : {}) }),
     ...(flags.has('--id') ? { id } : {}),
+    ...fromModel,
     ...given,
     geometry,
     assets: [...(kept?.assets ?? []).filter((a) => a.id !== 'model'), { id: 'model', mime: 'model/gltf-binary', file: assetPath }],
@@ -239,6 +253,7 @@ async function importSimReady(file) {
     joints: g.joints.length,
     ports: ports.length,
     ...(keptByAuthor ? { kept: keptByAuthor.kept, keptNotes: keptByAuthor.notes } : {}),
+    ...(update ? { textFromModel: Object.keys(fromModel).filter((k) => !(k in given)), textKept: textKept.filter((k) => !(k in given)) } : {}),
     bed: part.bed,
     handles: part.handles,
     notes: part.notes,
@@ -263,6 +278,8 @@ async function importSimReady(file) {
       console.log(all.length ? `  kept, as yours and not the model's: ${all.join(', ')}` : '  the earlier model made every link, joint and port: nothing of yours to keep')
       for (const n of keptByAuthor.notes) console.log(`  note: ${n}`)
     }
+    for (const k of Object.keys(fromModel)) if (!(k in given)) console.log(`  ${k} from the model: ${JSON.stringify(fromModel[k])}`)
+    for (const k of textKept) if (!(k in given)) console.log(`  ${k} kept as yours (you changed it; the model now says ${JSON.stringify(h[k])}${k === 'category' ? '' : `; --${k} sets it`})`)
     for (const n of part.notes) console.log(`  note: ${n}`)
     console.log(`  check-part:`)
   }

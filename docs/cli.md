@@ -51,8 +51,10 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   drive, then runs `check-part` on the folder. `--update` brings a re-exported model into a folder that holds the part
   and keeps its `behavior.js`, and the links, joints and ports the author added: those the folder's earlier model
   does not make, read from it again ([sim-ready-models.md](sim-ready-models.md) "The import"). It notes a model link
-  the author had changed, whose change is replaced. `--update --force` replaces the whole rig. `--name`,
-  `--description` and `--attribution` set those manifest fields over the model's own. A GLB without the scene's
+  the author had changed, whose change is replaced. The name, description, category and attribution follow the
+  same rule: one left as the earlier model had it takes the new model's, and one the author changed is kept (the
+  output says which). `--update --force` replaces the whole rig. `--name`, `--description` and `--attribution` set
+  those manifest fields over the model's own. A GLB without the scene's
   `extras.oip` is refused. Exit 1 = the model could not be read as written (each problem names the node and the
   field), or `check-part` found problems.
 - **`npm run import-urdf -- <robot-folder> [--root <description>] [--arg name=value]... [--out <part-folder>]`** - a
