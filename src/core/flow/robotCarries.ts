@@ -35,7 +35,8 @@ export function robotDeclOfPackage(pkg: PartPackage): RobotDecl | null {
   if (decl === undefined) {
     // a script that cannot be read is no robot here; loading the part reports why
     try {
-      decl = /\brobot\s*:/.test(pkg.behavior) ? robotDeclOfScript(pkg.behavior) : null
+      // the key may be quoted (`"robot": {...}`), as a script written out by JSON.stringify has it
+      decl = /\brobot['"]?\s*:/.test(pkg.behavior) ? robotDeclOfScript(pkg.behavior) : null
     } catch {
       decl = null
     }

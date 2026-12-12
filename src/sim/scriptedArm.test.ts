@@ -26,6 +26,13 @@ describe('scriptedArmJoints', () => {
     expect(scriptedArmJoints(scripted)).toEqual(['j1', 'j2', 'j3', 'j4', 'j5', 'j6'])
   })
 
+  it('reads a robot declared under a quoted key as a robot', () => {
+    const robot = build('six-axis-robot')
+    const quoted: PartPackage = { ...robot, behavior: robot.behavior.replace(/^(\s*)robot(\s*):/m, '$1"robot"$2:') }
+    expect(quoted.behavior).toMatch(/"robot"\s*:/)
+    expect(scriptedArmJoints(quoted)).toEqual([])
+  })
+
   it('leaves out a lift under a gripper, and axes that are servos', () => {
     expect(scriptedArmJoints(build('agv'))).toEqual([])
     expect(scriptedArmJoints(build('gantry'))).toEqual([])
