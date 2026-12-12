@@ -10,7 +10,7 @@
 //   proj.project                                          // core ProjectJSON
 //   proj.write(nextProject)                               // -> the paths written or removed
 
-import { existsSync, unlinkSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, renameSync, unlinkSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { declareBuiltIns } from './builtIns.mjs'
 import { readProjectFolder } from './projectFolderFiles.mjs'
@@ -59,6 +59,22 @@ export async function openProgramProject(vite, folder) {
       ...[...files].filter(([path]) => path.startsWith('plc/')),
     ])
     const written = []
+    // A file whose name differs from one on disk only in case (POU Main written over plc/main.st) is renamed
+    // first. On Windows and macOS a write would keep the old case and the manifest would name a file the
+    // folder reader does not find, and the removal below would then delete the file just written.
+    const onDisk = new Map([...before.keys()].map((path) => [path.toLowerCase(), path]))
+    for (const path of out.keys()) {
+      const was = onDisk.get(path.toLowerCase())
+      if (was === undefined || was === path || before.has(path)) continue
+      const from = join(folder, ...was.split('/'))
+      const step = `${from}.oip-case`
+      renameSync(from, step)
+      renameSync(step, join(folder, ...path.split('/')))
+      before.set(path, before.get(was))
+      before.delete(was)
+      written.push(`${path} (renamed from ${was})`)
+    }
+    const kept = new Set([...out.keys()].map((path) => path.toLowerCase()))
     for (const [path, contents] of out) {
       if (before.get(path) === contents) continue
       const target = join(folder, ...path.split('/'))
@@ -68,7 +84,7 @@ export async function openProgramProject(vite, folder) {
     }
     // a program file the old manifest listed and the new one does not
     for (const path of manifest.program ?? []) {
-      if (out.has(path) || !before.has(path)) continue
+      if (kept.has(path.toLowerCase()) || !before.has(path)) continue
       unlinkSync(join(folder, ...path.split('/')))
       written.push(`${path} (removed)`)
     }
