@@ -58,6 +58,9 @@ export interface FlowFact {
   boxes?: number
   /** stalled: the conveyor's live commanded speed (m/s, or rad/s for a curve) when it started */
   speed?: number
+  /** stalled: the solids the stalled boxes touched when each stopped, other than the conveyor's own decks, the floor
+   *  and other cargo: a part id, with the link for a part of several solids (`wrapper-1 (COL_Body_64)`) */
+  against?: string[]
   message: string
 }
 
@@ -103,6 +106,15 @@ export interface FlowStepInput {
   /** where a beam is blocked, `distance` along it, and by which cargo body; asked only on a beam's edges. The body
    *  is what tells a gap between two boxes from a flicker of one */
   beamTarget?: (part: string, link: string, distance: number) => FlowBeamTarget | undefined
+  /** the solids a cargo body touches, other than `conveyor`'s decks, the floor and other cargo. Asked once for each
+   *  body that starts to stall, so a stall can say what holds the load back */
+  touching?: (cargo: number, conveyor: string) => readonly FlowContact[]
+}
+
+/** A solid a body touches: a part, and its link when the part has several solids. */
+export interface FlowContact {
+  part: string
+  link?: string
 }
 
 /** A blocked beam's point (world m) and the cargo body there, if one is. */
@@ -211,6 +223,8 @@ interface StallEpisode {
   bodies: Set<number>
   /** when its last body stopped stalling (undefined while one still is) */
   emptySince: number | undefined
+  /** what its boxes touched when each stopped (FlowFact.against) */
+  against: FlowContact[]
 }
 
 interface BeamState {
@@ -481,7 +495,7 @@ export class FlowFactTracker {
       }
       if (st.runFrom === undefined) st.runFrom = Math.max(st.at, t)
       const from = Math.max(st.at, st.runFrom)
-      if (!st.stalling && t - from >= STALL_TIME) this.joinStall(b, st, from, x, y, z, speed)
+      if (!st.stalling && t - from >= STALL_TIME) this.joinStall(b, st, from, x, y, z, speed, input.touching)
     }
 
     if (rows.length > count) rows.length = count
@@ -626,7 +640,7 @@ export class FlowFactTracker {
 
   // ---- stalls ---------------------------------------------------------------------------------------------------
 
-  private joinStall(b: FlowBody, st: BodyState, from: number, x: number, y: number, z: number, speed: number): void {
+  private joinStall(b: FlowBody, st: BodyState, from: number, x: number, y: number, z: number, speed: number, touching: FlowStepInput['touching']): void {
     const part = st.support!
     let ep = this.stalls.get(part)
     if (!ep) {
@@ -641,14 +655,20 @@ export class FlowFactTracker {
         speed: round3(speed),
         message: '',
       })
-      ep = { part, fact, bodies: new Set(), emptySince: undefined }
+      ep = { part, fact, bodies: new Set(), emptySince: undefined, against: [] }
       this.stalls.set(part, ep)
     }
     ep.bodies.add(b.id)
     ep.emptySince = undefined
+    for (const c of touching?.(b.id, part) ?? []) {
+      const key = c.link === undefined ? c.part : `${c.part} (${c.link})`
+      if (ep.against.some((a) => (a.link === undefined ? a.part : `${a.part} (${a.link})`) === key)) continue
+      ep.against.push(c)
+      ;(ep.fact.against ??= []).push(key)
+    }
     st.stalling = ep
     if (ep.bodies.size > (ep.fact.boxes ?? 0)) ep.fact.boxes = ep.bodies.size
-    ep.fact.message = this.stallMessage(ep.fact)
+    ep.fact.message = this.stallMessage(ep.fact, ep.against)
     this.dirty.add(ep.fact)
   }
 
@@ -668,15 +688,17 @@ export class FlowFactTracker {
     const f = ep.fact
     f.duration = round3(Math.max(0, end - f.t))
     if (ongoing) f.ongoing = true
-    f.message = this.stallMessage(f)
+    f.message = this.stallMessage(f, ep.against)
     this.dirty.add(f)
   }
 
-  private stallMessage(f: FlowFact): string {
+  private stallMessage(f: FlowFact, against: readonly FlowContact[]): string {
     const n = f.boxes ?? 1
     const who = n > 1 ? `${n} boxes (first box ${f.cargo})` : `box ${f.cargo}`
     const long = f.duration === undefined ? '' : f.ongoing ? ` for ${fmt(f.duration, 1)} s, still at the end of the run` : ` for ${fmt(f.duration, 1)} s`
-    return `${who} sat still on ${this.label(f.part!)} while it ran (speed ${fmt(f.speed ?? 0)})${long}`
+    const named = against.map((c) => (c.link === undefined ? this.label(c.part) : `${this.label(c.part)} link '${c.link}'`))
+    const rest = named.length ? `, against ${named.join(', ')}` : ''
+    return `${who} sat still on ${this.label(f.part!)} while it ran (speed ${fmt(f.speed ?? 0)})${rest}${long}`
   }
 
   // ---- shared ---------------------------------------------------------------------------------------------------

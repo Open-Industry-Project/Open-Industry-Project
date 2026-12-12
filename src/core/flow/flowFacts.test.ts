@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CARGO_KIND_BOX, CARGO_KIND_PALLET, CARGO_KIND_TOTE } from '../frame'
 import { DROP_CONFIRM, FlowFactTracker, MAX_FACTS, STALL_MERGE_GAP, STALL_TIME, summarizeFlowFacts } from './flowFacts'
-import type { FlowBeamReading, FlowFact, FlowStepInput } from './flowFacts'
+import type { FlowBeamReading, FlowContact, FlowFact, FlowStepInput } from './flowFacts'
 import { PACKAGE_FORMAT } from '../parts/partPackage'
 import type { PartPackage } from '../parts/partPackage'
 import { clearPackages, registerPackage } from '../parts/partRegistry'
@@ -48,6 +48,8 @@ interface Step {
   /** the body the beam is blocked by, as the sim would find it */
   target?: number
   tags?: Record<string, boolean>
+  /** what each body touches besides its conveyor's decks, the floor and cargo, as the sim would find it */
+  touching?: Record<number, FlowContact[]>
 }
 
 /** feed `steps` to the tracker, one per DT from `t0`; returns the time after the last */
@@ -67,6 +69,7 @@ function feed(tr: FlowFactTracker, steps: Step[], t0 = 0): number {
       poses,
       isHeld: (id) => s.held?.includes(id) ?? false,
       speeds: new Map([['r', s.speed ?? 1]]),
+      ...(s.touching ? { touching: (id: number) => s.touching![id] ?? [] } : {}),
       ...(s.beam
         ? {
             beamHits: new Map([['eye', { beam: s.beam }]]),
@@ -205,6 +208,26 @@ describe('stalled', () => {
     expect(f[0]!.t).toBeLessThan(0.3)
     expect(f[0]!.duration).toBeCloseTo(3, 0)
     expect(f[0]!.ongoing).toBeUndefined()
+  })
+
+  it('names the solids the stalled boxes rest against, once each, as ids in the fact and names in the message', () => {
+    const tr = new FlowFactTracker([roller(), eye()])
+    const lip: FlowContact = { part: 'eye', link: 'COL_Lip' }
+    feed(tr, repeat(180, () => ({ bodies: [{ id: 1, pos: [0.5, DECK + H, 0] }, { id: 2, pos: [0.85, DECK + H, 0] }], touching: { 1: [lip], 2: [lip, { part: 'eye' }] } })))
+    tr.finish()
+    const [f] = tr.facts()
+    expect(f!.kind).toBe('stalled')
+    expect(f!.against).toEqual(['eye (COL_Lip)', 'eye'])
+    expect(f!.message).toContain("against 'Eye 1' (eye) link 'COL_Lip', 'Eye 1' (eye)")
+  })
+
+  it('a stall against nothing but its own conveyor names nothing', () => {
+    const tr = new FlowFactTracker([roller()])
+    feed(tr, repeat(180, () => ({ bodies: [{ id: 1, pos: [0.5, DECK + H, 0] }], touching: {} })))
+    tr.finish()
+    const [f] = tr.facts()
+    expect(f!.against).toBeUndefined()
+    expect(f!.message).not.toContain('against')
   })
 
   it('not a box held still on a stopped conveyor (an accumulating line holding product)', () => {

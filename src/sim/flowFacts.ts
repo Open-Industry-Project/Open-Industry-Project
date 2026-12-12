@@ -4,7 +4,7 @@
 // behaviors, the speeds from the bus. So it cannot move a body, and a run's fingerprint is the same with it or
 // without it (bench-sim). SimWorld owns one; the worker ships what it collects on each posted frame (protocol.ts).
 import { FlowFactTracker } from '../core/flow/flowFacts'
-import type { FlowBeamReading, FlowBeamTarget, FlowFact } from '../core/flow/flowFacts'
+import type { FlowBeamReading, FlowBeamTarget, FlowContact, FlowFact } from '../core/flow/flowFacts'
 import type { PartInstance } from '../core/types'
 import type { BehaviorBus } from './behaviorBus'
 import type { BodyHolds } from './bodyHolds'
@@ -33,6 +33,7 @@ export class SimFlowFacts {
   private rows: ArrayLike<number> = NO_ROWS
   private readonly isHeld: (id: number) => boolean
   private readonly beamTarget: (part: string, link: string, distance: number) => FlowBeamTarget | undefined
+  private readonly touching: ((cargo: number, conveyor: string) => readonly FlowContact[]) | undefined
 
   constructor(
     parts: readonly PartInstance[],
@@ -43,11 +44,17 @@ export class SimFlowFacts {
     private readonly bus: BehaviorBus,
     private readonly clock: StepClock,
     private readonly hz: number,
+    /** what a cargo body touches, besides its conveyor's decks, the floor and cargo (cargoContacts.ts stallContacts) */
+    contacts?: (box: LiveBox, conveyor: string) => FlowContact[],
   ) {
     this.tracker = new FlowFactTracker(parts)
     const holders = holds.holders
     this.isHeld = (id) => holders.has(id)
     this.beamTarget = (part, link, distance) => this.targetOf(part, link, distance)
+    this.touching = contacts && ((cargo, conveyor) => {
+      const box = this.boxes.find((b) => b.id === cargo)
+      return box ? contacts(box, conveyor) : []
+    })
   }
 
   /** after tickBehaviors: the rows as the behaviors just sensed them, and the beams they were handed */
@@ -101,6 +108,7 @@ export class SimFlowFacts {
       poses: rows,
       isHeld: this.isHeld,
       speeds: this.bus.conveyorSpeeds,
+      ...(this.touching ? { touching: this.touching } : {}),
       ...(beamHits.size > 0 ? { beamHits, partTags, beamTarget: this.beamTarget, beamParts: changed } : {}),
     })
   }
