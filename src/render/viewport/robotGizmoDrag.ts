@@ -13,14 +13,16 @@ import type { RenderView } from './view'
 const ROBOT_HANDLE_PICK_PX = 16
 /** ...the end-effector's, tighter: a tool-roll ring (J6) circles it, and must stay grabbable round it */
 const ROBOT_EE_PICK_PX = 12
-/** ...and within which a joint's ring is, anywhere along it, when no handle is that close */
+/** ...and within which a joint's ring or track is, anywhere along it, when no handle is that close */
 const ROBOT_RING_PICK_PX = 7
 const RING_PICK_SEGMENTS = 48
 
-/** active robot-gizmo drag: a joint screen-turntable, the EE IK plane drag, or a tool-size axis drag
- *  (a `size:<param>` rigSize handle - the pointer ray's closest approach to the tool axis line) */
+/** active robot-gizmo drag: a revolute joint's screen turntable, a prismatic joint's slide along its axis, the EE IK
+ *  plane drag, or a tool-size axis drag (a `size:<param>` rigSize handle). Both axis drags follow the pointer ray's
+ *  closest approach to the axis line. */
 export type RobotDrag =
   | { kind: 'joint'; pivotX: number; pivotY: number; prevAngle: number; accum: number; sign: number }
+  | { kind: 'slide'; origin: Vector3; dir: Vector3; unit: number; t0: number }
   | { kind: 'ee'; plane: Plane; gizmo: RobotGizmoApi }
   | { kind: 'size'; origin: Vector3; dir: Vector3; unit: number }
 
@@ -56,7 +58,7 @@ export function updateRobotGizmo(view: RenderView, viewportHeight: number): void
   const joint = handle && /^j\d$/.test(handle) ? overlay.joint(Number(handle.slice(1))) : null
   const dot = joint && handle ? overlay.jointHandlePos(Number(handle.slice(1))) : null
   if (joint && dot) {
-    const value = joint.revolute ? `${((joint.angle * 180) / Math.PI).toFixed(1)} deg` : joint.angle.toFixed(3)
+    const value = joint.revolute ? `${((joint.angle * 180) / Math.PI).toFixed(1)} deg` : `${joint.angle.toFixed(3)} m`
     view.showAnchoredReadout(`${joint.label} ${value}`, dot)
     view.robotReadout = true
   } else if (view.robotReadout) {
@@ -94,11 +96,11 @@ export function pickRobotHandle(view: RenderView, clientX: number, clientY: numb
     }
   }
   if (best) return best
-  // no dot that close: a joint's ring grabs anywhere along it (the transform gizmo's rings do), which is also how a
-  // joint whose dot is hidden under another is reached
+  // no dot that close: a joint's ring or track grabs anywhere along it (the transform gizmo's rings do), which is also
+  // how a joint whose dot is hidden under another is reached
   let ringDist = ROBOT_RING_PICK_PX
   for (let i = 0; ; i++) {
-    const pts = view.rigGizmoOverlay.ringPoints(i, RING_PICK_SEGMENTS)
+    const pts = view.rigGizmoOverlay.pathPoints(i, RING_PICK_SEGMENTS)
     if (pts.length === 0) break
     let prev: { x: number; y: number } | null = null
     for (const p of pts) {
@@ -153,6 +155,14 @@ function robotDragFor(view: RenderView, handle: RobotHandle, clientX: number, cl
   }
   const joint = view.rigGizmoOverlay.joint(Number(handle.slice(1)))
   if (!joint) return null
+  if (!joint.revolute) {
+    // a slide follows the pointer along the joint's axis, measured from where the press met it
+    const origin = joint.center.clone()
+    const dir = joint.axis.clone()
+    const t0 = alongAxis(view, clientX, clientY, origin, dir)
+    if (t0 === null || joint.unit < 1e-9) return null
+    return { kind: 'slide', origin, dir, unit: joint.unit, t0 }
+  }
   // the turntable turns about the ring the user sees (its centre may sit along the axis from the pivot)
   const s = toScreen(view, joint.center)
   if (!s) return null
@@ -162,7 +172,7 @@ function robotDragFor(view: RenderView, handle: RobotHandle, clientX: number, cl
 }
 
 /** `free`: an end-effector drag lets the tool's orientation go (Alt held), instead of keeping it */
-export function robotDragResult(view: RenderView, clientX: number, clientY: number, free = false): { jointDeltaDeg?: number; ik?: number[]; sizeValue?: number } | null {
+export function robotDragResult(view: RenderView, clientX: number, clientY: number, free = false): { jointDelta?: number; ik?: number[]; sizeValue?: number } | null {
   const d = view.robotDrag
   if (!d) return null
   if (d.kind === 'joint') {
@@ -170,24 +180,33 @@ export function robotDragResult(view: RenderView, clientX: number, clientY: numb
     // accumulate the small per-move step (handles wrap past +-180 cleanly)
     d.accum += Math.atan2(Math.sin(a - d.prevAngle), Math.cos(a - d.prevAngle))
     d.prevAngle = a
-    return { jointDeltaDeg: (d.accum * 180) / Math.PI * d.sign }
+    return { jointDelta: (d.accum * 180) / Math.PI * d.sign }
+  }
+  if (d.kind === 'slide') {
+    const t = alongAxis(view, clientX, clientY, d.origin, d.dir)
+    return t === null ? null : { jointDelta: (t - d.t0) / d.unit }
   }
   if (d.kind === 'size') {
-    // closest approach of the pointer ray to the tool-axis line; the size is twice the (link-local)
-    // distance from the tool centre - closest-points-between-segments math
-    view.setPointerRay(clientX, clientY)
-    const ray = view.raycaster.ray
-    const w0 = new Vector3().subVectors(d.origin, ray.origin)
-    const b = d.dir.dot(ray.direction)
-    const denom = 1 - b * b
-    if (Math.abs(denom) < 1e-6) return null // axis parallel to the view ray: no stable solution
-    const t = (b * w0.dot(ray.direction) - w0.dot(d.dir)) / denom // distance along the axis from the origin
-    return { sizeValue: (Math.abs(t) * 2) / d.unit }
+    // the size is twice the (link-local) distance from the tool centre
+    const t = alongAxis(view, clientX, clientY, d.origin, d.dir)
+    return t === null ? null : { sizeValue: (Math.abs(t) * 2) / d.unit }
   }
   view.setPointerRay(clientX, clientY)
   const target = view.raycaster.ray.intersectPlane(d.plane, new Vector3())
   if (!target) return null
   return { ik: d.gizmo.solveIK(target, free) }
+}
+
+/** where the pointer ray passes closest to the line `origin + t dir`: t (world metres), or null when the line runs along
+ *  the view ray and has no stable answer. Closest-points-between-lines math. */
+function alongAxis(view: RenderView, clientX: number, clientY: number, origin: Vector3, dir: Vector3): number | null {
+  view.setPointerRay(clientX, clientY)
+  const ray = view.raycaster.ray
+  const w0 = new Vector3().subVectors(origin, ray.origin)
+  const b = dir.dot(ray.direction)
+  const denom = 1 - b * b
+  if (Math.abs(denom) < 1e-6) return null
+  return (b * w0.dot(ray.direction) - w0.dot(dir)) / denom
 }
 
 export function endRobotDrag(view: RenderView): void {

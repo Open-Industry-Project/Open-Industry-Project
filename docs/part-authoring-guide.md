@@ -612,9 +612,12 @@ A rig is a flat list of links, each `{ name, parent?, shape, offset, rotation?|q
   native unit (the turntable's `{ param: 'deckAngleDeg', scale: π/180 }`). The host can then mirror the
   settled pose (the pilot's surface-carry direction on a held deck) without running the behavior.
 
-`posable: true` on the rig geometry opts the part into the **teach-by-pose gizmo**: joint rings and an IK
-end-effector handle, shown when the placed part is selected and the sim is stopped. Hovering a handle names
-the joint and shows its angle; a joint with limits draws only the arc it can reach. Up to eight joints get rings.
+`posable: true` on the rig geometry opts the part into the **teach-by-pose gizmo**, shown when the placed part is
+selected and the sim is stopped. A revolute joint draws as a ring you turn, and a prismatic joint as a short track
+along its axis with a handle you slide; a joint with limits draws only the arc or track it can reach. Hovering a
+handle names the joint and shows its angle in degrees, or its slide in metres. Up to eight joints get a handle.
+When the chain to the tool has two joints or more, an IK end-effector handle drags them all at once; a single joint
+(an AGV's lift) has only its own handle.
 The end-effector is the rig's `tool` link (a flange or TCP frame), else the last posable joint's link, and a drag
 moves only the joints between the root and it, so a gripper's fingers beside the tool keep their place. On a chain
 of six or more joints, three of them revolute, dragging the end-effector keeps the tool's orientation, whatever the

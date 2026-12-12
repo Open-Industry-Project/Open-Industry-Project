@@ -11,17 +11,21 @@
 // - A ring is a thin tube over a darker, wider one, so it reads on the light walls and the dark floor alike.
 // - A revolute joint with limits draws only its reachable arc, so a drag that stops at the end of the arc
 //   explains itself.
+// - A prismatic joint draws as a short track along its axis through its handle, cut off where its limits stop the
+//   slide, for the same reason. A ring would say it turns.
 // - Tool-size dots are the app's resize-handle orange; hover is the app's handle hover yellow.
 
 import {
   BufferAttribute,
   BufferGeometry,
+  CylinderGeometry,
   Group,
   Line,
   LineBasicMaterial,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  Quaternion,
   Sprite,
   SpriteMaterial,
   TorusGeometry,
@@ -41,6 +45,8 @@ const SHADOW_COLOR = 0x000000
 /** ring radius (px) by joint index: the base's ring widest, so concentric wrist rings stay apart. The last (a tool
  *  roll, J6) is centred on the end-effector dot, so it is wider than that dot's grab radius (robotGizmoDrag.ts). */
 const RING_PX = [46, 40, 34, 29, 25, 30]
+/** how far (px) a prismatic joint's track reaches each way from its handle, where its limits allow */
+const TRACK_PX = 40
 const RING_LINE_PX = 2.5
 const RING_SHADOW_PX = 5
 const DOT_PX = 14
@@ -54,7 +60,9 @@ const FULL_TURN = Math.PI * 2 - 1e-3
 // one drawn on top
 const RENDER_ORDER = 1000
 
+/** one joint's drawing: a ring (revolute) or a track (prismatic), its shadow and its handle dot */
 interface RingSlot {
+  track: boolean
   ring: Mesh
   shadow: Mesh
   dot: Sprite
@@ -66,11 +74,24 @@ interface RingSlot {
   x: Vector3
   y: Vector3
   r: number
+  /** as last laid out, a track's two ends */
+  a: Vector3
+  b: Vector3
 }
 
 const _m = new Matrix4()
 const _x = new Vector3()
 const _y = new Vector3()
+const _up = new Vector3(0, 1, 0)
+const _dir = new Vector3()
+const _q = new Quaternion()
+
+/** a unit-length tube from y = 0 to y = 1, laid along a track by scale and turn */
+function trackGeometry(): CylinderGeometry {
+  const g = new CylinderGeometry(0.5, 0.5, 1, 8, 1, true)
+  g.translate(0, 0.5, 0)
+  return g
+}
 
 function overlayObject<T extends Object3D>(o: T, order: number): T {
   o.layers.enable(OVERLAY_LAYER)
@@ -134,14 +155,21 @@ export class RigGizmoOverlay {
   }
 
   private ringFor(j: RobotGizmoJoint, px: number): RingSlot {
-    const limited = j.revolute && j.max - j.min < FULL_TURN
+    if (!j.revolute) {
+      const ring = overlayObject(new Mesh(trackGeometry(), this.jointMat), RENDER_ORDER + 1)
+      const shadow = overlayObject(new Mesh(trackGeometry(), this.shadowMat), RENDER_ORDER)
+      const dot = overlayObject(new Sprite(this.dotMats.joint), RENDER_ORDER + 2)
+      this.root.add(shadow, ring, dot)
+      return { track: true, ring, shadow, dot, start: 0, arc: 0, x: new Vector3(), y: new Vector3(), r: 0, a: new Vector3(), b: new Vector3() }
+    }
+    const limited = j.max - j.min < FULL_TURN
     const arc = limited ? j.max - j.min : Math.PI * 2
     // the tube radius is half the line's pixel width, in units of the ring radius (the mesh is scaled by it)
     const ring = overlayObject(new Mesh(new TorusGeometry(1, RING_LINE_PX / 2 / px, 6, 96, arc), this.jointMat), RENDER_ORDER + 1)
     const shadow = overlayObject(new Mesh(new TorusGeometry(1, RING_SHADOW_PX / 2 / px, 6, 96, arc), this.shadowMat), RENDER_ORDER)
     const dot = overlayObject(new Sprite(this.dotMats.joint), RENDER_ORDER + 2)
     this.root.add(shadow, ring, dot)
-    return { ring, shadow, dot, start: limited ? j.min : 0, arc, x: new Vector3(), y: new Vector3(), r: 0 }
+    return { track: false, ring, shadow, dot, start: limited ? j.min : 0, arc, x: new Vector3(), y: new Vector3(), r: 0, a: new Vector3(), b: new Vector3() }
   }
 
   private clearRings(): void {
@@ -178,21 +206,23 @@ export class RigGizmoOverlay {
     const out: { handle: RobotHandle; pos: Vector3 }[] = []
     if (!this.layoutNow) return out
     this.rings.forEach((r, i) => { if (r.dot.visible) out.push({ handle: `j${i}` as RobotHandle, pos: r.dot.position }) })
-    out.push({ handle: 'ee', pos: this.ee.position })
+    if (this.layoutNow.ee) out.push({ handle: 'ee', pos: this.ee.position })
     for (const [handle, dot] of this.sizeDots) out.push({ handle: handle as RobotHandle, pos: dot.position })
     return out
   }
 
-  /** where joint i's handle sits on its ring (drawn or hidden under another dot): the readout's anchor */
+  /** where joint i's handle sits on its ring or track (drawn or hidden under another dot): the readout's anchor */
   jointHandlePos(i: number): Vector3 | null {
     return this.rings[i]?.dot.position ?? null
   }
 
-  /** joint i's drawn ring as `n + 1` world points along its arc (picking a ring anywhere along it) */
-  ringPoints(i: number, n: number): Vector3[] {
+  /** joint i's drawn path as world points: `n + 1` along a ring's arc, or a track's two ends (picking a joint
+   *  anywhere along it) */
+  pathPoints(i: number, n: number): Vector3[] {
     const slot = this.rings[i]
     const j = this.layoutNow?.joints[i]
     if (!slot || !j) return []
+    if (slot.track) return [slot.a.clone(), slot.b.clone()]
     const pts: Vector3[] = []
     for (let k = 0; k <= n; k++) {
       const t = (k / n) * slot.arc
@@ -212,6 +242,15 @@ export class RigGizmoOverlay {
     layout.joints.forEach((j, i) => {
       const slot = this.rings[i]
       if (!slot) return
+      const lit = active === `j${i}`
+      slot.ring.material = lit ? this.hoverMat : this.jointMat
+      slot.dot.material = lit ? this.dotMats.hover : this.dotMats.joint
+      slot.dot.position.copy(j.center)
+      slot.dot.scale.setScalar(DOT_PX * wpp(j.center))
+      if (slot.track) {
+        this.layTrack(slot, j, wpp(j.center))
+        return
+      }
       const px = RING_PX[i] ?? RING_PX[RING_PX.length - 1]!
       const r = px * wpp(j.center)
       // torus basis: +X = the arc's start, +Z = the joint axis, so the arc runs the joint's positive way
@@ -226,15 +265,15 @@ export class RigGizmoOverlay {
         mesh.quaternion.setFromRotationMatrix(_m)
         mesh.scale.setScalar(r)
       }
-      slot.dot.position.copy(j.center).addScaledVector(j.handleDir, r)
+      slot.dot.position.addScaledVector(j.handleDir, r)
       slot.dot.scale.setScalar(DOT_PX * wpp(slot.dot.position))
-      const lit = active === `j${i}`
-      slot.ring.material = lit ? this.hoverMat : this.jointMat
-      slot.dot.material = lit ? this.dotMats.hover : this.dotMats.joint
     })
-    this.ee.position.copy(layout.ee)
-    this.ee.scale.setScalar(EE_DOT_PX * wpp(layout.ee))
-    this.ee.material = active === 'ee' ? this.dotMats.hover : this.dotMats.ee
+    this.ee.visible = layout.ee !== null
+    if (layout.ee) {
+      this.ee.position.copy(layout.ee)
+      this.ee.scale.setScalar(EE_DOT_PX * wpp(layout.ee))
+      this.ee.material = active === 'ee' ? this.dotMats.hover : this.dotMats.ee
+    }
     // hide a joint dot sitting on the end-effector's or on an earlier joint's (on screen, in px)
     const halfH = viewportHeight / 2
     const halfW = halfH * camera.aspect
@@ -242,7 +281,7 @@ export class RigGizmoOverlay {
       const v = p.clone().project(camera)
       return v.set(v.x * halfW, v.y * halfH, v.z)
     }
-    const taken: Vector3[] = [screen(this.ee.position)]
+    const taken: Vector3[] = layout.ee ? [screen(this.ee.position)] : []
     for (const slot of this.rings) {
       const sp = screen(slot.dot.position)
       slot.dot.visible = !taken.some((t) => Math.hypot(t.x - sp.x, t.y - sp.y) < DOT_CLEAR_PX)
@@ -273,6 +312,23 @@ export class RigGizmoOverlay {
       loop.geometry.computeBoundingSphere()
     })
     return true
+  }
+
+  /** a track along the joint's axis through its handle: TRACK_PX each way, or less where a limit is nearer */
+  private layTrack(slot: RingSlot, j: RobotGizmoJoint, wpp: number): void {
+    const reach = TRACK_PX * wpp
+    const back = Math.min(reach, Math.max(0, (j.angle - j.min) * j.unit))
+    const fwd = Math.min(reach, Math.max(0, (j.max - j.angle) * j.unit))
+    slot.a.copy(j.center).addScaledVector(j.axis, -back)
+    slot.b.copy(j.center).addScaledVector(j.axis, fwd)
+    const len = back + fwd
+    _q.setFromUnitVectors(_up, _dir.copy(j.axis))
+    for (const [mesh, px] of [[slot.ring, RING_LINE_PX], [slot.shadow, RING_SHADOW_PX]] as const) {
+      mesh.visible = len > 1e-9
+      mesh.position.copy(slot.a)
+      mesh.quaternion.copy(_q)
+      mesh.scale.set(px * wpp, len, px * wpp)
+    }
   }
 
   dispose(): void {

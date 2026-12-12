@@ -91,6 +91,9 @@ export function buildRigGizmo(
   // An end-effector drag keeps the tool's orientation when the chain can turn it every way: six joints, three of them
   // revolute (a six-axis robot, a 7-joint arm). Anything less (a gantry, an AGV lift) drags the tool point alone.
   const holdsOrientation = ik.length >= ORIENT_DOF && ik.filter((j) => j.type === 'revolute').length >= 3
+  // With one joint in the chain, an end-effector drag moves the same joint its own handle does (an AGV's lift), so
+  // the gizmo leaves the end-effector handle out instead of showing two handles for one motion.
+  const eeHandle = ik.length >= 2
   // Recompose the rig's world matrices from TRS before a read. Posable rigs are matrix-frozen
   // (matrixAutoUpdate=false subtree, viewMatrices.ts syncMatrixFreeze), so a plain updateMatrixWorld(true)
   // would multiply stale local matrices after applyJoints moved a link's TRS; updateMatrix() must
@@ -144,11 +147,15 @@ export function buildRigGizmo(
   let idleKey: string | null = null // ...until that idle pose changes
   let idlePose: Record<string, number> = {} // the authored idle pose last applied: what Reset returns to
 
-  const setJointAngle = (i: number, deg: number): void => {
+  // the gizmo's joint unit: degrees for a revolute joint, the joint's own metres for a prismatic one
+  const toGizmo = (j: RigJoint, v: number): number => (j.type === 'revolute' ? (v * 180) / Math.PI : v)
+  const fromGizmo = (j: RigJoint, v: number): number => (j.type === 'revolute' ? (v * Math.PI) / 180 : v)
+
+  const setJointAngle = (i: number, value: number): void => {
     const j = shown[i]
     if (!j) return
     dragged = true
-    pose[j.name] = clamp((deg * Math.PI) / 180, j.min, j.max)
+    pose[j.name] = clamp(fromGizmo(j, value), j.min, j.max)
     applyJoints(pose)
   }
 
@@ -245,7 +252,7 @@ export function buildRigGizmo(
       }
       applyJoints(pose)
     }
-    return shown.map((j) => ((pose[j.name] ?? 0) * 180) / Math.PI)
+    return shown.map((j) => toGizmo(j, pose[j.name] ?? 0))
   }
 
   const layout = (): RobotGizmoLayout => {
@@ -266,12 +273,14 @@ export function buildRigGizmo(
       // A ring on a pivot at the part origin (a robot's J1) would sit inside the transform gizmo, which is drawn
       // there, and a press on its handle would look like a press on the transform gizmo. Slide it along its own
       // axis to the next joint's level: still a ring about the same axis, where the joint's turn shows.
+      // A prismatic joint's handle is its link, which the slide moves: sliding it elsewhere would put it off the part.
       const center = pivot.clone()
-      if (pivot.distanceTo(origin) < ORIGIN_SHARED * scale) {
+      if (revolute && pivot.distanceTo(origin) < ORIGIN_SHARED * scale) {
         const next = shown[i + 1] ? linkGroups.get(shown[i + 1]!.link)?.getWorldPosition(new Vector3()) : ee
         if (next) center.addScaledVector(axis, next.clone().sub(pivot).dot(axis))
       }
-      joints.push({ label: `J${i + 1}`, center, axis, handleDir, zeroDir, angle, min: j.min, max: j.max, revolute })
+      const unit = g.getWorldScale(_s).x // as the IK reads a slide (solveIK)
+      joints.push({ label: `J${i + 1}`, center, axis, handleDir, zeroDir, angle, min: j.min, max: j.max, revolute, unit })
     })
     const sizes = sizeHandles.map((sh) => ({
       handle: `size:${sh.key}` as const,
@@ -283,7 +292,7 @@ export function buildRigGizmo(
         const m = linkGroups.get(r.link)!.matrixWorld
         return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => new Vector3((sx! * r.x) / 2, r.frameY, (sz! * r.z) / 2).applyMatrix4(m))
       })
-    return { joints, ee, sizes, toolOutlines }
+    return { joints, ee: eeHandle ? ee : null, sizes, toolOutlines }
   }
 
   const api: RobotGizmoApi = {
@@ -307,7 +316,7 @@ export function buildRigGizmo(
     setJointAngle,
     jointAngle: (i: number) => {
       const j = shown[i]
-      return j ? ((pose[j.name] ?? 0) * 180) / Math.PI : 0
+      return j ? toGizmo(j, pose[j.name] ?? 0) : 0
     },
     // the full held pose (name → radians/metres) - the Inspector's "Capture Pose" waypoint-teach source
     rigPose: () => ({ ...pose }),

@@ -1326,7 +1326,7 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     robotGizmoDrag.beginRobotDrag(this, handle, clientX, clientY)
   }
 
-  robotDragResult(clientX: number, clientY: number, free?: boolean): { jointDeltaDeg?: number; ik?: number[]; sizeValue?: number } | null {
+  robotDragResult(clientX: number, clientY: number, free?: boolean): { jointDelta?: number; ik?: number[]; sizeValue?: number } | null {
     return robotGizmoDrag.robotDragResult(this, clientX, clientY, free)
   }
 
@@ -1341,14 +1341,15 @@ export class RenderView implements IRenderView, IRenderViewTestSurface {
     return robotGizmoDrag.hasRigGizmo(this, partId)
   }
 
-  /** the current held pose angle (deg) of a rig gizmo's joint i - the drag-start reference */
+  /** the current held value of a rig gizmo's joint i (deg, or metres for a prismatic joint) - the drag-start reference */
   rigGizmoJointAngle(partId: string, i: number): number {
     return robotGizmoDrag.rigGizmoJointAngle(this, partId, i)
   }
 
-  /** pose a rig gizmo's joint i to an absolute angle (deg) - the joint-drag path (the IK path is solveIK) */
-  poseRigGizmoJoint(partId: string, i: number, deg: number): void {
-    robotGizmoDrag.poseRigGizmoJoint(this, partId, i, deg)
+  /** pose a rig gizmo's joint i to an absolute value (deg, or metres for a prismatic joint) - the joint-drag path
+   *  (the IK path is solveIK) */
+  poseRigGizmoJoint(partId: string, i: number, value: number): void {
+    robotGizmoDrag.poseRigGizmoJoint(this, partId, i, value)
   }
 
   /** the rig gizmo's full held authoring pose (joint name → radians / metres) - the teach-pendant capture

@@ -135,6 +135,50 @@ describe('rig gizmo layout', () => {
   })
 })
 
+// an AGV's fork lift: one prismatic joint, its link at the part origin
+function lift(scale = 1) {
+  const part = new Group()
+  part.scale.setScalar(scale)
+  const carriage = new Group()
+  part.add(carriage)
+  const links = new Map<string, Group>([['carriage', carriage]])
+  const geo = {
+    kind: 'rig', posable: true, links: [],
+    joints: [{ name: 'lift', link: 'carriage', type: 'prismatic', axis: [0, 1, 0], min: 0, max: 8 }],
+  } as unknown as RigGeo
+  const applied: Record<string, number>[] = []
+  const applyJoints = (pose: Record<string, number>): void => {
+    applied.push({ ...pose })
+    carriage.position.set(0, pose.lift ?? 0, 0)
+  }
+  return { gizmo: buildRigGizmo(geo, part, links, applyJoints, {})!, applied }
+}
+
+describe('rig gizmo on a prismatic joint', () => {
+  it('poses and reports the slide in metres', () => {
+    const { gizmo, applied } = lift()
+    gizmo.api.setJointAngle!(0, 0.5)
+    expect(applied.at(-1)!.lift).toBeCloseTo(0.5)
+    expect(gizmo.api.jointAngle!(0)).toBeCloseTo(0.5)
+    gizmo.api.setJointAngle!(0, 12) // clamped to the joint's limit
+    expect(applied.at(-1)!.lift).toBe(8)
+  })
+
+  it('puts the handle on the moving link, even at the part origin, with the part scale as its unit', () => {
+    const { gizmo } = lift(2)
+    gizmo.api.setJointAngle!(0, 0.5)
+    const j = gizmo.api.layout().joints[0]!
+    expect(j.revolute).toBe(false)
+    expect(j.unit).toBeCloseTo(2)
+    expect(j.center.distanceTo(new Vector3(0, 1, 0))).toBeLessThan(1e-6)
+  })
+
+  it('has no end-effector handle for a one-joint chain, and one for a longer chain', () => {
+    expect(lift().gizmo.api.layout().ee).toBeNull()
+    expect(arm([0, 0, 0]).gizmo.api.layout().ee).not.toBeNull()
+  })
+})
+
 describe('rig gizmo jog', () => {
   it('is jogged only while held off the saved idle pose, and Reset goes back to it', () => {
     const { gizmo, applied } = arm([0, 0, 0])
@@ -270,7 +314,7 @@ describe('rig gizmo on an imported arm', () => {
     const { gizmo, part, tcp, pose } = offsetArm()
     expect(gizmo.api.layout().joints.map((j) => j.label)).toEqual(['J1', 'J2', 'J3', 'J4', 'J5', 'J6', 'J7', 'J8'])
     part.updateWorldMatrix(true, true)
-    expect(gizmo.api.layout().ee.distanceTo(tcp.getWorldPosition(new Vector3()))).toBeLessThan(1e-9)
+    expect(gizmo.api.layout().ee!.distanceTo(tcp.getWorldPosition(new Vector3()))).toBeLessThan(1e-9)
     gizmo.api.solveIK(tcp.getWorldPosition(new Vector3()).add(new Vector3(-0.1, -0.15, 0.1)), true)
     expect(pose.grip ?? 0).toBe(0)
   })

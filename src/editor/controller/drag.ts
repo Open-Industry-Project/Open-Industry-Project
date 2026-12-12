@@ -484,8 +484,8 @@ export function moveRigGizmo(ec: EditorController, drag: Drag & { kind: 'rigGizm
   }
   // EE drag: solveIK already posed the live rig (the gizmo holds it). Joint drag: apply the accumulated
   // delta to the held pose. Either way the visual owns the pose - no scene mutation / undo entry.
-  if (drag.joint >= 0 && r.jointDeltaDeg !== undefined) {
-    ec.view.poseRigGizmoJoint(drag.id, drag.joint, drag.startAngle + r.jointDeltaDeg)
+  if (drag.joint >= 0 && r.jointDelta !== undefined) {
+    ec.view.poseRigGizmoJoint(drag.id, drag.joint, drag.startAngle + r.jointDelta)
   }
 }
 

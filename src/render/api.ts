@@ -261,29 +261,33 @@ export interface PilotHandlers {
  */
 export type RobotHandle = `j${number}` | 'ee' | `size:${string}`
 
-/** one gizmo joint (J1-J5) as the overlay draws it; world space, directions unit length */
+/** one gizmo joint (J1-J8) as the overlay draws it; world space, directions unit length. A revolute joint draws as a
+ *  ring about its axis, a prismatic one as a track along it with the handle on the moving link. */
 export interface RobotGizmoJoint {
   /** 'J1'... - the readout's name for it */
   label: string
-  /** the ring's centre, on the joint axis: the pivot, or slid along the axis off the part origin (rigGizmo.ts) */
+  /** a revolute joint's ring centre, on the axis: the pivot, or slid along the axis off the part origin (rigGizmo.ts).
+   *  A prismatic joint's handle: its link's origin, where the slide has put it. */
   center: Vector3
   axis: Vector3
   /** perpendicular to the axis, turning with the joint: where the handle sits on the ring */
   handleDir: Vector3
   /** perpendicular to the axis, fixed: where the handle sits at angle 0 (limits are measured from it) */
   zeroDir: Vector3
-  /** the held angle (rad for a revolute joint) */
+  /** the held value: rad for a revolute joint, the joint's metres for a prismatic one */
   angle: number
   min: number
   max: number
   revolute: boolean
+  /** world metres one unit of a prismatic joint's value moves its link (the part's scale) */
+  unit: number
 }
 
 /** where everything the robot gizmo draws sits right now, in world space */
 export interface RobotGizmoLayout {
   joints: RobotGizmoJoint[]
-  /** the end-effector handle */
-  ee: Vector3
+  /** the end-effector handle; null when the IK chain is a single joint, whose own handle already moves the tool */
+  ee: Vector3 | null
   sizes: { handle: `size:${string}`; pos: Vector3 }[]
   /** each tool outline's four corners, a closed loop */
   toolOutlines: Vector3[][]
@@ -303,15 +307,16 @@ export interface RobotGizmoApi {
   /** an end-effector drag starts: take the tool orientation the drag will hold */
   beginIK?(): void
   /** CCD IK toward a world target for the tool, keeping the orientation taken by beginIK unless `free`; returns the
-   *  resulting gizmo joints' degrees */
+   *  resulting gizmo joints' values (deg, or metres for a prismatic joint) */
   solveIK(target: Vector3, free?: boolean): number[]
   /** true for a custom-rig gizmo that poses its own visual (vs the built-in robot, whose pose is written to
    *  the part's j1..j6 params). When set, the editor routes drags through setJointAngle / solveIK rather than
    *  editing params, and the visual holds the gizmo pose at idle. */
   rig?: boolean
-  /** set joint i to an absolute angle (deg), posing + holding the visual - the rig-gizmo joint-drag path */
-  setJointAngle?(i: number, deg: number): void
-  /** the current held pose angle (deg) of joint i - the drag's start reference for a rig gizmo */
+  /** set joint i to an absolute value (deg for a revolute joint, metres for a prismatic one), posing + holding the
+   *  visual - the rig-gizmo joint-drag path */
+  setJointAngle?(i: number, value: number): void
+  /** the current held value of joint i (deg, or metres for a prismatic joint) - the drag's start reference */
   jointAngle?(i: number): number
   /** the full held authoring pose (joint name → radians / metres) - the teach-pendant capture source */
   rigPose?(): Record<string, number>
@@ -467,16 +472,16 @@ export interface IRenderView {
   setRobotHighlight(handle: RobotHandle | null): void
   /** begin a robot gizmo drag: cache the joint screen-angle basis, or the IK drag plane */
   beginRobotDrag(handle: RobotHandle, clientX: number, clientY: number): void
-  /** drag result: a joint's signed angle delta (deg) for a joint handle, the IK-solved [j1..j6] for the EE
-   *  handle, or the dragged tool size (link-local metres) for a `size:<param>` handle */
-  robotDragResult(clientX: number, clientY: number, free?: boolean): { jointDeltaDeg?: number; ik?: number[]; sizeValue?: number } | null
+  /** drag result: a joint's signed delta for a joint handle (deg, or metres for a prismatic joint), the IK-solved
+   *  joint values for the EE handle, or the dragged tool size (link-local metres) for a `size:<param>` handle */
+  robotDragResult(clientX: number, clientY: number, free?: boolean): { jointDelta?: number; ik?: number[]; sizeValue?: number } | null
   endRobotDrag(): void
   /** true if a part's gizmo is a self-posing custom-rig gizmo (vs the built-in robot's param-driven one) */
   hasRigGizmo(partId: string): boolean
-  /** current held pose angle (deg) of a rig gizmo joint - the joint-drag start reference */
+  /** current held value of a rig gizmo joint (deg, or metres for a prismatic joint) - the joint-drag start reference */
   rigGizmoJointAngle(partId: string, i: number): number
-  /** pose a rig gizmo joint to an absolute angle (deg) */
-  poseRigGizmoJoint(partId: string, i: number, deg: number): void
+  /** pose a rig gizmo joint to an absolute value (deg, or metres for a prismatic joint) */
+  poseRigGizmoJoint(partId: string, i: number, value: number): void
   /** the rig gizmo's full held pose (joint name → radians / metres), or null for a part with no rig gizmo */
   rigJointPose(partId: string): Record<string, number> | null
   /** pose a self-posing rig gizmo's whole rig (joint name → radians / metres); a no-op for a part without one */

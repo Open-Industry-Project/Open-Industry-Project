@@ -78,7 +78,7 @@ try {
   const h0 = await handles()
   const names = h0.list.map((h) => h.handle).sort()
   check('selecting the robot draws its gizmo', h0.shown)
-  const rings = await page.evaluate(() => [0, 1, 2, 3, 4, 5, 6].filter((i) => window.__oip.view.rigGizmoOverlay.ringPoints(i, 4).length > 0).length)
+  const rings = await page.evaluate(() => [0, 1, 2, 3, 4, 5, 6].filter((i) => window.__oip.view.rigGizmoOverlay.pathPoints(i, 4).length > 0).length)
   check('six joint rings (J6, the tool roll, included)', rings === 6, `${rings}`)
   check('the end-effector and the two tool-size dots', ['ee', 'size:toolSizeX', 'size:toolSizeZ'].every((n) => names.includes(n)), names.join(' '))
   // no two drawn dots sit on each other: one that would is hidden, and its ring is grabbed instead
@@ -91,7 +91,7 @@ try {
     const out = []
     for (let i = 0; i < 6; i++) {
       // a point a third of the way round each ring, clear of its dot
-      const pts = v.rigGizmoOverlay.ringPoints(i, 48)
+      const pts = v.rigGizmoOverlay.pathPoints(i, 48)
       const p = pts[Math.round(pts.length / 3)]
       const s = v.worldToScreen(p.x, p.y, p.z)
       out.push(v.pickRobotHandle(s.x, s.y))
