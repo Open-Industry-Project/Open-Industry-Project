@@ -110,17 +110,6 @@ export default tseslint.config(
     ignores: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
     rules: { 'max-lines': ['warn', { max: 1500 }] },
   },
-  // Files already over the limit. Each may not grow past its own ceiling: its size when the limit came in, plus
-  // headroom. Shrink a ceiling when a split shrinks the file, and delete the entry once it is under 1,500.
-  ...Object.entries({
-    'src/editor/store/store.ts': 2300,
-    'src/render/viewport/view.ts': 2500,
-    'src/editor/components/plc/LadderView.tsx': 1800,
-    'src/editor/controller.ts': 2000,
-    'src/core/parts/partApi.ts': 1705,
-    'src/editor/App.tsx': 1700,
-    'src/sim/world.ts': 1700,
-  }).map(([file, max]) => ({ files: [file], rules: { 'max-lines': ['warn', { max }] } })),
   {
     // Data, not logic: conformance cases and demo scenes grow by adding entries, and nobody reads them end to end.
     files: ['src/plc/conformanceCases.ts', 'src/editor/demo/demoScenes.ts'],
