@@ -2,7 +2,7 @@
 // its own, and it drives every other area, so every function takes the owning controller (`ec`) and reaches
 // each area through the controller's entry points.
 
-import { resolveKeyAction } from '../../core/keymap'
+import { axisKeyOf, resolveKeyAction } from '../../core/keymap'
 import { isElement, keyBelongsToTarget } from '../dialogHost'
 import * as dragOps from './drag'
 import * as placementOps from './placement'
@@ -40,7 +40,8 @@ export function onKeyDown(ec: EditorController, e: KeyboardEvent): void {
     return
   }
   // an in-flight Shift+G reposition is modal: Esc cancels, C pins grabbed cargo (as above), Alt
-  // engages the face snap, X/Y/Z pick its alignment axis; everything else waits
+  // engages the face snap, an axis key picks its alignment axis; everything else waits. Alt is the
+  // keymap's fixed `place.faceAlign`: held state, read off pointer events too
   if (ec.reposition) {
     if (e.key === 'Escape') {
       ec.cancelReposition()
@@ -52,24 +53,22 @@ export function onKeyDown(ec: EditorController, e: KeyboardEvent): void {
       if (ec.lastPointer) ec.updateReposition(ec.lastPointer.x, ec.lastPointer.y, true)
       e.preventDefault()
     } else {
-      // X/Y/Z pick which local axis aligns to the surface normal (Shift = negative)
-      const k = e.key.toLowerCase()
-      if (k === 'x' || k === 'y' || k === 'z') {
-        ec.surfaceAlignAxis = (k === 'x' ? 0 : k === 'y' ? 1 : 2) + (e.shiftKey ? 3 : 0)
+      // an axis key picks which local axis aligns to the surface normal (Shift = negative)
+      const axis = axisKeyOf(e)
+      if (axis !== null) {
+        ec.surfaceAlignAxis = axis + (e.shiftKey ? 3 : 0)
         if (ec.lastPointer) ec.updateReposition(ec.lastPointer.x, ec.lastPointer.y, e.altKey)
         e.preventDefault()
       }
     }
     return
   }
-  // Face snap while placing from the catalog (Alt held): Alt engages immediately and
-  // X/Y/Z pick the alignment axis (Shift = negative) - same keys as the reposition gesture
+  // Face snap while placing from the catalog (Alt held): Alt engages immediately and an
+  // axis key picks the alignment axis (Shift = negative) - same keys as the reposition gesture
   if (e.altKey && ec.store.getState().mode === 'placing') {
-    const k = e.key.toLowerCase()
-    if (e.key === 'Alt' || k === 'x' || k === 'y' || k === 'z') {
-      if (k === 'x' || k === 'y' || k === 'z') {
-        ec.surfaceAlignAxis = (k === 'x' ? 0 : k === 'y' ? 1 : 2) + (e.shiftKey ? 3 : 0)
-      }
+    const axis = axisKeyOf(e)
+    if (e.key === 'Alt' || axis !== null) {
+      if (axis !== null) ec.surfaceAlignAxis = axis + (e.shiftKey ? 3 : 0)
       if (ec.lastPointer) placementOps.previewPlacing(ec.placement, ec, ec.lastPointer.x, ec.lastPointer.y, true)
       e.preventDefault()
       return

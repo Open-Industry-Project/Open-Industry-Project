@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setLocale } from './i18n'
 import {
+  axisKeyOf,
   bindingMatches,
   DEFAULT_KEYMAP,
   KEY_GROUPS,
@@ -203,6 +204,36 @@ describe('modes', () => {
 
   it('never resolves a fixed binding - its handler pre-empts it', () => {
     expect(resolveKeyAction(press('Escape', 'Escape'), 'editor')).toBeNull()
+    expect(resolveKeyAction(press('AltLeft', 'Alt', { altKey: true }), 'editor')).toBeNull()
+  })
+})
+
+describe('the axis keys', () => {
+  it('pick an axis inside a gesture, where Y is not grid snap', () => {
+    expect(axisKeyOf(press('KeyX', 'x'))).toBe(0)
+    expect(axisKeyOf(press('KeyY', 'y'))).toBe(1)
+    expect(axisKeyOf(press('KeyZ', 'z'))).toBe(2)
+    expect(resolveKeyAction(press('KeyY', 'y'), 'editor')).toBe('snap.grid')
+    expect(axisKeyOf(press('KeyG', 'g'))).toBeNull()
+  })
+
+  it('leave Shift and Alt to the gesture: a plane, a negative side, the face snap', () => {
+    expect(axisKeyOf(press('KeyX', 'X', { shiftKey: true }))).toBe(0)
+    // Option held on a Mac makes X report "≈"; the key is read by its position
+    expect(axisKeyOf(press('KeyX', '≈', { altKey: true }))).toBe(0)
+    expect(axisKeyOf(press('KeyZ', 'Ω', { altKey: true, shiftKey: true }))).toBe(2)
+  })
+
+  it('follow the printed letter, which names the axis, on AZERTY and QWERTZ', () => {
+    // AZERTY prints Z where QWERTY has W; QWERTZ swaps Y and Z
+    expect(axisKeyOf(press('KeyW', 'z'))).toBe(2)
+    expect(axisKeyOf(press('KeyZ', 'w'))).toBeNull()
+    expect(axisKeyOf(press('KeyY', 'z'))).toBe(2)
+    expect(axisKeyOf(press('KeyZ', 'y'))).toBe(1)
+  })
+
+  it('follow a rebinding', () => {
+    expect(axisKeyOf(press('KeyC', 'c'), resolveKeymap({ 'axis.x': ['KeyC'] }))).toBe(0)
   })
 })
 

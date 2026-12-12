@@ -269,11 +269,13 @@ eslint enforces both.
   browser's Translator API translates the messages instead ([autoTranslate.ts](src/editor/autoTranslate.ts)), with
   English as the fallback and a Settings choice. Gated by `i18nCoverage.test.ts` and `verify-auto-translate.mjs`;
   `node scripts/i18n-scan.mjs <file>` lists a file's strings.
-- **Keyboard bindings live in [src/core/keymap.ts](src/core/keymap.ts); never compare `e.key` inline.** Spatial keys
+- **An app shortcut lives in [src/core/keymap.ts](src/core/keymap.ts); never compare `e.key` for one inline.** That
+  includes a key a gesture reads while it is in flight (the axis keys, `axisKeyOf`). A key a widget uses for itself
+  (Enter to commit a field, arrows in a list, Tab in a menu) is compared in the widget. Spatial keys
   (tools, snapping, WASD) match `e.code` (position, so AZERTY works); the Ctrl family matches `e.key` (undo on the
   printed Z). Modifier matching is exact, so a key held through a modal gesture needs `anyModifiers`, or it goes dead
-  under Shift and its keyup is swallowed. `Escape` is `fixed`: documented in the table, never routed through the
-  resolver. Rebinding goes through `resolveKeymap(overrides)` ([keymapPrefs.ts](src/editor/keymapPrefs.ts)). Gated
+  under Shift and its keyup is swallowed. `Escape` and the face-snap `Alt` are `fixed`: documented in the table, never
+  routed through the resolver. Rebinding goes through `resolveKeymap(overrides)` ([keymapPrefs.ts](src/editor/keymapPrefs.ts)). Gated
   by [e2e/verify-keymap.mjs](e2e/verify-keymap.mjs).
 - **Never `dispose()` a geometry, instanced mesh or texture in `src/render/`; use `retireGeometry()` /
   `retireInstancedMesh()` / `retireTexture()`** ([gpuRetire.ts](src/render/gpuRetire.ts)). A WebGPU render bundle

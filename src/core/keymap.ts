@@ -23,8 +23,9 @@
 import { defineMessage, t, type MessageId } from './i18n'
 
 /** the modal context a binding belongs to. Chords only conflict within a mode (W is both the
- *  Move tool and fly-forward, which is fine: the modes are never live at the same time) */
-export type KeyMode = 'editor' | 'fly' | 'pilot' | 'ladder'
+ *  Move tool and fly-forward, which is fine: the modes are never live at the same time). `axis` is
+ *  live inside a gesture in flight (a drag, a reposition, a placement with Alt held), ahead of `editor`. */
+export type KeyMode = 'editor' | 'fly' | 'pilot' | 'ladder' | 'axis'
 
 /**
  * How a chord's key token is compared against the event:
@@ -128,7 +129,18 @@ export const KEY_BINDINGS = [
   { id: 'snap.live', mode: 'editor', group: 'Snapping', label: 'Part snap', keys: ['KeyN'], hint: 'declared mates: conveyor ends, device mounts' },
   { id: 'snap.face', mode: 'editor', group: 'Snapping', label: 'Face snap', keys: ['shift+KeyN'], hint: 'flush a box onto a neighbour face' },
   { id: 'place.floor', mode: 'editor', group: 'Snapping', label: 'Drop to floor', keys: ['PageDown'] },
-  { id: 'place.reposition', mode: 'editor', group: 'Snapping', label: 'Reposition on surfaces', keys: ['shift+KeyG'], hint: 'then Alt aligns to the face, X/Y/Z pick the axis' },
+  { id: 'place.reposition', mode: 'editor', group: 'Snapping', label: 'Reposition on surfaces', keys: ['shift+KeyG'], hint: 'then Alt aligns to the face, and an axis key picks the axis' },
+  // Alt is read off pointer events too (a drag's face snap), so it is held state, not a key to rebind
+  { id: 'place.faceAlign', mode: 'editor', group: 'Snapping', label: 'Align to the face', keys: ['Alt'], fixed: true, hint: 'hold while placing or repositioning' },
+
+  // --- axis keys -----------------------------------------------------------
+  // One press picks an axis while a gesture is in flight, where Y is not grid snap. Shift is the gesture's to read (a
+  // move's plane, a reposition's negative side), so they take any modifiers. The letter names the axis, so they
+  // match the printed letter (QWERTZ swaps Y and Z), and by position while Alt is held, which changes the character
+  // a key reports (Option+X is ≈ on a Mac).
+  { id: 'axis.x', mode: 'axis', group: 'Axis keys', label: 'X axis', keys: ['KeyX'], match: 'logical', anyModifiers: true, hint: 'dragging: lock to it, Shift to the plane across it. Repositioning or placing: align it to the face, Shift its negative side' },
+  { id: 'axis.y', mode: 'axis', group: 'Axis keys', label: 'Y axis', keys: ['KeyY'], match: 'logical', anyModifiers: true },
+  { id: 'axis.z', mode: 'axis', group: 'Axis keys', label: 'Z axis', keys: ['KeyZ'], match: 'logical', anyModifiers: true },
 
   // --- view & camera -------------------------------------------------------
   { id: 'view.focus', mode: 'editor', group: 'View', label: 'Focus selection', keys: ['KeyF'], hint: 'press again to follow it as it moves' },
@@ -227,7 +239,7 @@ export type KeyActionId = (typeof KEY_BINDINGS)[number]['id']
 export const DEFAULT_KEYMAP: readonly KeyBinding[] = KEY_BINDINGS
 
 /** the groups in the order the shortcuts panel should show them */
-export const KEY_GROUPS = ['File', 'Tools', 'Edit', 'Snapping', 'View', 'Simulation', 'Ladder', 'Free fly', 'Pilot mode', 'Help'] as const
+export const KEY_GROUPS = ['File', 'Tools', 'Edit', 'Snapping', 'Axis keys', 'View', 'Simulation', 'Ladder', 'Free fly', 'Pilot mode', 'Help'] as const
 
 // ---------------------------------------------------------------------------
 // display text
@@ -323,8 +335,9 @@ export function matchesChord(
     if (c.shift !== e.shiftKey || c.alt !== e.altKey) return false
   }
   // Alt changes the legend a key reports: Option+F on macOS is 'ƒ', and AltGr types a third character elsewhere.
-  // So an Alt chord is matched by position, whichever way its binding matches.
-  if (((opts.match ?? 'physical') === 'physical' || c.alt) && e.code) return e.code === c.token
+  // So an Alt chord is matched by position, whichever way its binding matches, and so is a press of a binding that
+  // takes any modifiers while Alt is held.
+  if (((opts.match ?? 'physical') === 'physical' || c.alt || (opts.anyModifiers && e.altKey)) && e.code) return e.code === c.token
   return e.key.toLowerCase() === logicalKeyOf(c.token)
 }
 
@@ -344,6 +357,12 @@ export function resolveKeyAction(
     }
   }
   return null
+}
+
+/** The axis an axis key picks (0 X, 1 Y, 2 Z), or null. Its modifiers are the gesture's to read. */
+export function axisKeyOf(e: KeyEventLike, keymap: readonly KeyBinding[] = activeKeymap()): 0 | 1 | 2 | null {
+  const id = resolveKeyAction(e, 'axis', keymap)
+  return id === 'axis.x' ? 0 : id === 'axis.y' ? 1 : id === 'axis.z' ? 2 : null
 }
 
 // ---------------------------------------------------------------------------

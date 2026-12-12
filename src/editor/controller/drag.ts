@@ -4,6 +4,7 @@
 
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { isCargoPart } from '../../core/frame'
+import { axisKeyOf } from '../../core/keymap'
 import { clamp, normalizeAngle, quatFromYXZ } from '../../core/math'
 import { subtreeIds } from '../../core/scene/hierarchy'
 import { bandSelection } from '../../core/selection'
@@ -740,6 +741,10 @@ export function moveGizmo(ec: EditorController, drag: Drag & { kind: 'gizmo' }, 
   ec.view.setTransformReadout(`Move  ${fmtTranslate(applied)}`)
 }
 
+/** what an axis key locks a drag to (core/keymap.ts axisKeyOf): the axis, or with Shift the plane across it */
+const AXES = ['x', 'y', 'z'] as const satisfies readonly GizmoConstraint[]
+const PLANES = ['yz', 'xz', 'xy'] as const satisfies readonly GizmoConstraint[]
+
 /**
  * keyboard transform lock: X/Y/Z constrains an active
  * move drag to that axis, Shift+X/Y/Z to the perpendicular plane; pressing the
@@ -750,12 +755,10 @@ export function moveGizmo(ec: EditorController, drag: Drag & { kind: 'gizmo' }, 
 export function constrainActiveDrag(ec: EditorController, e: KeyboardEvent): boolean {
   const drag = ec.drag
   if (!drag || e.ctrlKey || e.metaKey || e.repeat) return false
+  const axis = axisKeyOf(e)
+  if (axis === null) return false
   if (drag.kind === 'gizmo') {
-    const map: Record<string, GizmoConstraint> = e.shiftKey
-      ? { x: 'yz', y: 'xz', z: 'xy' }
-      : { x: 'x', y: 'y', z: 'z' }
-    const target = map[e.key.toLowerCase()]
-    if (!target) return false
+    const target = (e.shiftKey ? PLANES : AXES)[axis]
     ec.view.gizmoConstrain(target)
     // re-run the drag at the cursor so the new constraint takes effect immediately
     if (ec.lastPointer) moveGizmo(ec, drag, ec.lastPointer.x, ec.lastPointer.y, false, e.altKey, e.shiftKey)
@@ -765,9 +768,7 @@ export function constrainActiveDrag(ec: EditorController, e: KeyboardEvent): boo
     // a node drag constrains exactly as a part's: a translation takes an axis or (Shift) a plane, a ring an axis
     const rotation = isRigNodeRotation(drag)
     if (rotation && e.shiftKey) return false
-    const map: Record<string, GizmoConstraint> = e.shiftKey ? { x: 'yz', y: 'xz', z: 'xy' } : { x: 'x', y: 'y', z: 'z' }
-    const target = map[e.key.toLowerCase()]
-    if (!target) return false
+    const target = (e.shiftKey ? PLANES : AXES)[axis]
     ec.view.gizmoConstrain(target)
     if (ec.lastPointer) moveRigNode(ec, drag, ec.lastPointer.x, ec.lastPointer.y, false, false)
     return true
@@ -776,8 +777,7 @@ export function constrainActiveDrag(ec: EditorController, e: KeyboardEvent): boo
     // rotation re-picks the axis only (no plane lock for rotate); Shift is
     // reserved for snap-subdivide, so it isn't a constraint here
     if (e.shiftKey) return false
-    const target = ({ x: 'x', y: 'y', z: 'z' } as Record<string, GizmoConstraint>)[e.key.toLowerCase()]
-    if (!target) return false
+    const target = AXES[axis]
     ec.view.gizmoConstrain(target)
     if (ec.lastPointer) moveRotate(ec, drag, ec.lastPointer.x, ec.lastPointer.y, false, false, e.altKey)
     return true
