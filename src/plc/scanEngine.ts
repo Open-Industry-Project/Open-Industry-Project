@@ -84,6 +84,7 @@ export class TaskScheduler {
   #acc: number[] = [0]
   #period: number
   #maxCatchUp: number
+  #onScan: ((behind: number) => void) | undefined
   // the tasks that have a turn each step, in the order they have it
   #stepTasks: { of: readonly TaskInfo[]; order: number[] } | null = null
   // cumulative telemetry for a HUD / debugging
@@ -95,10 +96,18 @@ export class TaskScheduler {
 
   constructor(
     private readonly target: Schedulable,
-    opts: { periodSec?: number; maxCatchUp?: number } = {},
+    opts: {
+      periodSec?: number
+      maxCatchUp?: number
+      /** called after each periodic scan with how long (s) before the end of the time `advance` was handed that
+       *  scan was released, so a reader can say when within a step each scan ran. Not after an event or step task,
+       *  which runs once at the end of the step. */
+      onScan?: (behind: number) => void
+    } = {},
   ) {
     this.#period = opts.periodSec ?? DEFAULT_SCAN_PERIOD_SEC
     this.#maxCatchUp = opts.maxCatchUp ?? DEFAULT_MAX_CATCHUP_SCANS
+    this.#onScan = opts.onScan
     if (!(this.#period > 0)) throw new Error(`ScanEngine period must be > 0 (got ${this.#period})`)
     if (!(this.#maxCatchUp >= 1)) throw new Error(`ScanEngine maxCatchUp must be >= 1 (got ${this.#maxCatchUp})`)
   }
@@ -141,6 +150,7 @@ export class TaskScheduler {
       this.target.tick(this.#period)
       this.#acc[0]! -= this.#period
       scans++
+      this.#onScan?.(Math.max(0, this.#acc[0]!))
     }
     const shed = this.#acc[0]! >= threshold
     if (shed) this.#acc[0] = 0 // shed backlog so we never death-spiral (mirrors sim/worker.ts)
@@ -179,6 +189,7 @@ export class TaskScheduler {
       acc[pick]! -= period
       ran[pick]!++
       scans++
+      this.#onScan?.(Math.max(0, acc[pick]!))
     }
     let shed = false
     tasks.forEach((t, i) => {

@@ -409,6 +409,18 @@ describe('runProjectTest - scan time', () => {
   const scanned = (p: ProjectJSON, scans: number, scanMs?: number): boolean =>
     runProjectTest(Jolt, p, { duration: 1, ...(scanMs !== undefined ? { scanMs } : {}), checks: [{ at: 1, tag: 'Scans', near: scans, tolerance: 3 }] }).ok
 
+  it('sees a value the program holds for one scan, at the time that scan ran', () => {
+    // Blip is TRUE for one 10 ms scan in five. A step is 16.7 ms, so a sample taken only after each step misses most of
+    // them; a sample at each scan that changed a read value sees every one, 50 ms apart.
+    const p: ProjectJSON = { ...project(), stProgram: 'VAR_OUTPUT Blip : BOOL; END_VAR\nVAR N : INT; END_VAR\nN := N + 1;\nBlip := (N MOD 5) = 0;' }
+    const trace = new TraceRecorder(['Blip'])
+    const result = runProjectTest(Jolt, p, { duration: 1, checks: [{ tag: 'Blip', equals: true, every: { min: 0.045, max: 0.055 }, from: 0.1 }, { tag: 'Blip', equals: true, lasts: { max: 0.011 } }] }, { trace })
+    expect(result.checks.map((c) => c.ok)).toEqual([true, true])
+    expect(result.checks[0]!.detail).toMatch(/came 1[89] times/)
+    const row = trace.result().find((t) => t.tag === 'Blip')!
+    expect(row.changes.filter((c) => c.v === true).length).toBeGreaterThanOrEqual(19)
+  })
+
   it("scans at the project's scan time, the editor's default when it saved none, and a spec's scanMs over both", () => {
     expect(scanned(counting(), 100)).toBe(true) // 10 ms
     expect(scanned(counting(), 60)).toBe(false) // not one scan per 16.7 ms step

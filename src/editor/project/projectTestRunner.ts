@@ -234,13 +234,19 @@ export function runProjectTest(
     opts?.kept?.set(key, link)
     return link
   }
+  // A scheduler's scan hook (TaskScheduler onScan), set below once the readers exist: which controller scanned (its
+  // index in `others`, or -1 for the main program) and how long before the end of the step its scan ran.
+  let onScan: (controller: number, behind: number) => void = () => {}
   const plc = opts?.module ? linkFor(null, '', scene.parts) : mainRun ? linkFor(null, runnableSource(mainRun.source, mainRun.table), scene.parts) : null
+  let otherCount = 0
   const others = runs.flatMap((r) => {
     if (r.controller === null) return []
     const name = r.controller
+    const index = otherCount++
     const link = linkFor(name, runnableSource(r.source, r.table), partsForController(scene.parts, name))
     const ctl = new SimController(link)
-    return [{ name, link, ctl, scheduler: new TaskScheduler(ctl, { periodSec: defaultMs / 1000, maxCatchUp: MAX_SCANS_PER_STEP }), out: {} as Record<string, SampleValue> }]
+    const scheduler = new TaskScheduler(ctl, { periodSec: defaultMs / 1000, maxCatchUp: MAX_SCANS_PER_STEP, onScan: (behind) => onScan(index, behind) })
+    return [{ name, link, ctl, scheduler, out: {} as Record<string, SampleValue> }]
   })
   /** `tags` with `name` put on every key, as the parts spell another controller's tags */
   const named = (tags: Readonly<Record<string, unknown>>, name: string): Record<string, SampleValue> =>
@@ -287,7 +293,7 @@ export function runProjectTest(
   // accumulator that runs at most one scan per step would quietly slow every timer whenever a spec
   // asks for a scan time shorter than the step.
   const ctl = plc ? new SimController(plc) : null
-  const scheduler = ctl ? new TaskScheduler(ctl, { periodSec: scanPeriod, maxCatchUp: MAX_SCANS_PER_STEP }) : null
+  const scheduler = ctl ? new TaskScheduler(ctl, { periodSec: scanPeriod, maxCatchUp: MAX_SCANS_PER_STEP, onScan: (behind) => onScan(-1, behind) }) : null
   // the program held in lockstep, built exactly as the scene's own is
   const ls = opts?.lockstep
   const lsDeclared = ls ? new LocalPlcLink(runnableSource(ls.stProgram, controllerFor(ls.stProgram, ls.controller ?? undefined, defaultMs)), undefined) : null
@@ -320,6 +326,23 @@ export function runProjectTest(
   // what the part published, so the part's own tag is the one a check reads (a normally closed input reads TRUE).
   let unscanned = true
   let flow: { facts: readonly FlowFact[]; overflow: number }
+  // The values a sample reads, as each scan of this step left them. A program scans every 10 ms by default and a step
+  // is 1/60 s, so a value a program holds for one scan can come and go between two samples. Each scan that changed
+  // one becomes a sample of its own, at the time it ran (before the step's sample, below). Not until every checked
+  // tag has appeared: until then a sample is the whole table, so that a missing tag's message can list the others.
+  // The keys read at a scan are those the samples read, or, when a trace takes every tag, those the checks read: a
+  // run's verdict does not depend on how much of it is traced.
+  const scanKeys = wanted ?? evaluator.reads.filter((k) => k.charCodeAt(0) !== 0)
+  const scanPlcRead = wanted ? plcRead : plc ? plc.tagReader(scanKeys) : null
+  const scanOtherReads = wanted ? otherReads : others.map((o) => o.link.tagReader(scanKeys.map((k) => (k.startsWith(o.name + CONTROLLER_SEP) ? k.slice(o.name.length + CONTROLLER_SEP.length) : ''))))
+  const scans: { behind: number; values: readonly unknown[] }[] = []
+  onScan = (controller, behind) => {
+    if (evaluator.needsNames) return
+    const read = controller < 0 ? scanPlcRead : scanOtherReads[controller]
+    if (read) scans.push({ behind, values: [...read()] })
+  }
+  /** the last sample the checks were handed, which a scan's sample starts from */
+  let prevSample: Record<string, SampleValue> | null = null
   const tLoop = performance.now()
   let simMs = 0
 
@@ -436,17 +459,43 @@ export function runProjectTest(
         }
         Object.assign(sample, probed)
       }
-      evaluator.sample(simTime, sample)
-      if (frame) opts?.onFrame?.(frame, frameExtras)
       // the trace also shows each fault coming and going (`actuatorDead(m1)  FALSE -> 1.000s TRUE`), so a failure's
       // lead-up names its cause beside its effects. Trace only: no check can name a fault row
-      if (opts?.trace) {
+      const traceRows = (): Record<string, TestValue> => {
         const rows: Record<string, TestValue> = {}
         for (const r of faults) rows[describeFault(r.fault)] ||= faultActive(r.fault, time)
         // a jam's row is whether it is holding a body: it turns true when a box actually sticks, not when it arms
         for (const j of jams) rows[describeFault(j.fault)] ||= j.body !== null
-        opts.trace.sample(simTime, { ...sample, ...rows })
+        return rows
       }
+      // each scan of this step that changed a value a sample reads, as a sample at the time it ran: the sample before
+      // with the program's values as that scan left them. A test input or a fault on the tag still outranks the program.
+      if (scans.length > 0) {
+        if (prevSample) {
+          scans.sort((a, b) => b.behind - a.behind)
+          for (const scan of scans) {
+            const at = simTime - scan.behind
+            if (at >= simTime - 1e-9) continue // the step's own sample holds it
+            let next: Record<string, SampleValue> | null = null
+            for (let k = 0; k < scanKeys.length; k++) {
+              const key = scanKeys[k]!
+              const v = scan.values[k]
+              if (v === undefined || (next ?? prevSample)[key] === v || Object.hasOwn(faultToPlc, key) || Object.hasOwn(overlay, key)) continue
+              next ??= { ...prevSample }
+              next[key] = v as SampleValue
+            }
+            if (!next) continue
+            evaluator.sample(at, next)
+            if (opts?.trace) opts.trace.sample(at, { ...next, ...traceRows() })
+            prevSample = next
+          }
+        }
+        scans.length = 0
+      }
+      evaluator.sample(simTime, sample)
+      prevSample = sample
+      if (frame) opts?.onFrame?.(frame, frameExtras)
+      if (opts?.trace) opts.trace.sample(simTime, { ...sample, ...traceRows() })
     }
     if (opts?.timing) {
       const loopMs = performance.now() - tLoop

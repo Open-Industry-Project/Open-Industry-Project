@@ -109,15 +109,22 @@ A text (a `STRING` tag) is written `{"text": "..."}`, as an input's `value` and 
 The wrapper keeps a text of digits apart from a number. The other predicates take no text.
 
 A `lasts` check states a duration: `{ "tag": "Step", "equals": 4, "lasts": { "min": 2.2, "max": 2.35 } }` says
-step 4 takes 2.2 to 2.35 s every time. A stretch runs from the first step the predicate holds to the first step it
-no longer does, so it is a whole number of sim steps. The window says where a stretch may begin, not where it must
+step 4 takes 2.2 to 2.35 s every time. A stretch runs from the first sample the predicate holds to the first one it
+no longer does. The window says where a stretch may begin, not where it must
 end: narrow it to time one cycle out of several. A stretch still holding when the run ends has no known length. It
 fails the check, unless the check gives only `min` and the stretch has already lasted that long.
 
 An `every` check states a cycle time: `{ "tag": "Step", "equals": 1, "every": { "min": 8.0, "max": 8.3 } }` says the
-machine comes back to step 1 every 8.0 to 8.3 s. An interval runs from one step the predicate becomes true to the
+machine comes back to step 1 every 8.0 to 8.3 s. An interval runs from one sample the predicate becomes true to the
 next, and is judged where it ends, so the window picks the cycles that finish inside it. The predicate has to become
 true twice for there to be an interval; once, or never, fails the check.
+
+The checks are judged on samples. One is taken after each sim step (1/60 s), and one at each scan of the program
+that changed a value a check or the trace reads, at the time that scan ran. A program scans every 10 ms by default,
+so a step can hold two scans, and a value the program holds for a single scan is still seen: `lasts` and `every`
+measure a program's own variables to the scan. A part's tags and the probes change only with the step. The scans
+are read once every tag the checks name has appeared, so a state in the run's first scans, before that, is seen at
+step resolution.
 
 An `eventually` over a window that starts with the run, and already holds on its first sample, passes with a
 warning: nothing had to happen for it to pass. A fresh output reads false and a sensor starts clear, so
