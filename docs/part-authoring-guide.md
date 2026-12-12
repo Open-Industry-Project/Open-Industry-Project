@@ -2086,6 +2086,11 @@ definePart({
   whole joint speed. The row's `job` is the number the command tag sends: command 1 runs the rows that start with 1,
   and 0 on the command tag is no job. A row that starts with 0 is refused (`check-part` on a default, `add-part` and
   `edit-part` on `--params`). A command whose job has no rows runs nothing, and Busy drops at once.
+- **The other steps' rows**: Grip `[job, 2, close, check]` (close 1 or open 0; check 1 = Must hold), Wait
+  `[job, 3, seconds]`, Wait for `[job, 4, input, state, seconds]` and Set output `[job, 5, output, state]` (state 1
+  on, 0 off). In a row, waypoints, inputs and outputs count from 0, though the Inspector names them from 1:
+  waypoint 0 is the first row of `waypoints`, input 0 is `in1Tag` (Input 1) and output 0 is `out1Tag` (Output 1).
+  So `[1, 5, 0, 1]` switches on the output `out1Tag` names. Only `job` counts from 1, as the command tag does.
 - **A row of places is one job with a Move by index**, `[job, 6, first, corner, speed]`: a Move to waypoint
   `first` + the index, the number `indexTag` held when Execute started the job (0 with no tag named). Teach the slots
   of a pallet or the lanes of a rack as consecutive waypoints, one block for each height the job visits (above the
