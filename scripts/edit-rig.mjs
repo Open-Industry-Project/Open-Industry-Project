@@ -14,7 +14,8 @@
 // check-part's problems are printed. The result's warnings are printed after a write, those the edit brought marked
 // new. A folder whose part is written as one part.js is refused: its manifest.json is that file's build, so the rig
 // changes in part.js. A change to a link a model made is replaced by the next `import-model --update`, which brings
-// the model's links back as the model has them.
+// the model's links back as the model has them. A project keeps its own copy of a part, so an edit to the part's own
+// folder reaches a project through `add-part <project> <folder>`, which this prints after a write.
 //
 // Exit 0 = written (or, with --dry-run, would be), 1 = check-part failed on a result or an edit did not apply,
 // 2 = usage or IO.
@@ -22,7 +23,7 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
@@ -138,6 +139,10 @@ try {
     // a warning is advice, so it does not stop the write; one the edit brought is the one to read
     const had = new Set(own(was.warnings))
     for (const w of own(now.warnings)) console.log(`  ! ${had.has(w) ? '' : 'new: '}${w}`)
+    // a project holds its own copy of each part it uses, so an edit to the part's own folder reaches no project
+    if (!dryRun && !(basename(dirname(folder)) === 'parts' && existsSync(join(folder, '..', '..', 'project.json')))) {
+      console.log(`  a project that uses this part keeps its own copy: npm run add-part -- <project-folder> ${folder} replaces it`)
+    }
   }
 } finally {
   await vite.close()

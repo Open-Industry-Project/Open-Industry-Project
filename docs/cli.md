@@ -77,7 +77,9 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   Each folder takes the same edit, and its `manifest.json` is written only when `check-part` passes on the result;
   it prints each field old -> new, then the result's warnings, marking `new:` those the edit brought. A folder with
   a `part.js` is refused (change the rig there and `build-parts`). A change to a link a model made is replaced by
-  the next `import-model --update`. Exit 1 = an edit did not apply or `check-part` failed, 2 = usage or IO.
+  the next `import-model --update`. A project keeps its own copy of the part: after editing the part's own folder,
+  `add-part <project-folder> <part-folder>` brings the change to it (the output names the command). Exit 1 = an edit
+  did not apply or `check-part` failed, 2 = usage or IO.
 - **`npm run shot-part -- <part-folder> [--pose j=v,...] [--sub-pose link=<json>]... [--focus x,y,z,r]`** - PNG views of
   one part at rest / posed, through the real renderer. `--sub-pose` poses a link as `ctx.setSubPose` does
   (`'carriage={"position":[0,0.2,0]}'`, `'slat[3]={"rotation":[0,0,1]}'` for one copy of a posable array);
@@ -191,6 +193,10 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   - A built-in needs only its id (checked, then placed); an authored part is baked and added to the library. Creates
     the project if missing. A part in the project's `parts/` is named by its id, listed or not. A folder already in
     `parts/` is listed, not copied, and moved to `parts/<id>/` (with its `part.js`) when it has another name.
+  - A part folder whose part the project already holds replaces the project's copy (its manifest, behavior and
+    assets), and says which files changed. This is how a part changed in its own folder (`edit-rig`,
+    `import-model --update`) reaches a project. Given with no options after it, it places nothing; with `--at` or
+    another option it also places one more.
   - `building` places the building (at most one per scene; id `bld_1`; `--at x,z` is its floor centre). Its
     `--params` are the ones edit-part takes on it.
 - **`npm run edit-part -- <project-folder> <partId> [--params k=v,... | --params-file <file>] [--tag-prefix P] [--at x,y,z] [--rot deg] [--tilt p,r] [--name text] [--docks]`** -

@@ -240,7 +240,12 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
         project.packages = project.packages.filter((p) => p !== old)
         log(`  ${pkg.id}: moved ${old}/ to ${ref}/, the folder the app keeps it in`)
       } else {
-        if (existsSync(join(dest, 'manifest.json'))) copy = ', its files replaced from the folder given'
+        if (existsSync(join(dest, 'manifest.json'))) {
+          // a part changed in its own folder reaches the project this way: say whether the copy changed
+          const differs = (name, from) => !existsSync(join(dest, name)) || !readFileSync(join(dest, name)).equals(readFileSync(from))
+          const changed = [['manifest.json', from.baked.manifestPath], ['behavior.js', from.baked.behaviorPath]].filter(([n, f]) => differs(n, f)).map(([n]) => n)
+          copy = changed.length ? `, its ${changed.join(' and ')} replaced from the folder given` : ', the same as the folder given'
+        }
         mkdirSync(dest, { recursive: true })
         copyFileSync(from.baked.manifestPath, join(dest, 'manifest.json'))
         copyFileSync(from.baked.behaviorPath, join(dest, 'behavior.js'))
