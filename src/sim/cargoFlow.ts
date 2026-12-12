@@ -9,10 +9,10 @@ import type { Pose } from '../core/cargoAssembly'
 import { fitLoad, wrapAnchor } from '../core/cargoWrap'
 import type { WrapBody } from '../core/cargoWrap'
 import type { AssemblySlot, CargoMarkValue } from '../core/parts/partPackage'
-import { isCargoPackage } from '../core/parts/partPackage'
+import { isCargoPackage, unitPiecesOf } from '../core/parts/partPackage'
 import type { Quat, Vec3 } from '../core/rig/rigPose'
 import { reportPartDiagnostic } from '../core/parts/partDiagnostics'
-import { getPackage } from '../core/parts/partRegistry'
+import { getPackage, listPackages } from '../core/parts/partRegistry'
 import { hexToRgb } from '../core/math'
 import type { PartInstance } from '../core/types'
 import { BOX_FRICTION, BOX_MASS, PALLET_FRICTION, TOTE_FRICTION, TOTE_MASS } from '../core/types'
@@ -553,7 +553,13 @@ export class CargoFlow {
         this.dressLoad(b, z, op, bodies)
       } else if (op.op === 'join') {
         const load = loadInZone(z, bodies, this.boxes)
-        if (load && load.rows.length > 1) this.cargo.joinRows(load.rows)
+        if (load && load.rows.length > 1) {
+          const unit = this.cargo.joinRows(load.rows)
+          // A load put together on a pallet in the line (an empty pallet, then cases placed on it) is a unit load
+          // once joined, so a filter on the unit load product counts it as it counts one spawned or placed whole.
+          const anchor = this.boxes[load.rows[0]!]!
+          if (unit && anchor.load === null && (anchor.caps & CARGO_CAP_LOAD_BASE) !== 0) anchor.load = unitLoadOn(anchor.product)
+        }
       } else if (op.op === 'become') {
         this.becomeInZone(b, z, op.part, bodies)
       }
@@ -723,4 +729,12 @@ function kindOwn(kind: number, size: readonly [number, number, number]): { key: 
 /** `slot` with its place moved to `at` (a fixture's slot taking the one body its part's product became) */
 function slotFor(slot: AssemblySlot, at: { p: Vec3; q: Quat }): AssemblySlot {
   return { ...slot, at: [at.p[0], at.p[1], at.p[2]], quat: [at.q[0], at.q[1], at.q[2], at.q[3]] }
+}
+
+/** The unit load product that stacks on a pallet of `pallet` (its `unit` names that pallet), the first by id when
+ *  several do; null when none does. */
+function unitLoadOn(pallet: string): string | null {
+  let found: string | null = null
+  for (const p of listPackages()) if (unitPiecesOf(p)?.pallet === pallet && (found === null || p.id < found)) found = p.id
+  return found
 }

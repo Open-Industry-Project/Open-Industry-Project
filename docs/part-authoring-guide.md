@@ -1777,7 +1777,9 @@ a body late and lets go half a body early.
   package's materials (film, straps). `upTo` clips it at a height above your origin, and it only grows;
   `web: { link, offset, height }` draws the sheet paying out from a roll on that link.
 - `join(zone)` makes the load one unit load: a single rigid body, every piece still drawn, counted and sensed
-  where it stands; a gripper closing on any piece lifts the whole unit.
+  where it stands; a gripper closing on any piece lifts the whole unit. A load built on a pallet in the line (an
+  empty pallet, then cases put on it) counts from then on as the unit load that stacks on that pallet, as a spawned
+  one does: on an `oip.pallet`, a sink's `countOnly: oip.unit-load` counts it once.
 - `become(zone, part)` turns each item in the zone into another product where it stands: a labeller makes a jar a
   labelled jar, a sealer a tray a bagged tray. It stays the same item, moving as it was, with its marks and its age,
   and is not counted as finished, so a line's cycle time covers the whole trip. Give the two products the same size

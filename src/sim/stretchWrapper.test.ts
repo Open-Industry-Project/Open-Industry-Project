@@ -383,6 +383,59 @@ describe('film web on a turntable', () => {
   })
 })
 
+describe('a load joined on a pallet', () => {
+  // a part that joins whatever load stands in its zone, the way a wrapper does when its film is on
+  const joiner = buildPackage(
+    {
+      id: 'acme.joiner',
+      name: 'Joiner',
+      geometry: {
+        kind: 'rig',
+        links: [{ name: 'here', hidden: true, collision: 'none', shape: { kind: 'box', size: [1.4, 1.8, 1.4] }, offset: [0, 0.9, 0], zone: { size: [1.4, 1.8, 1.4] } }],
+        joints: [],
+        bounds: { length: 1.4, width: 1.4, top: 1.8 },
+      },
+    },
+    `definePart({ step(ctx) { if (ctx.simTime > 0.5) ctx.join('here') } })`,
+  )
+  const deck = buildPackage(
+    {
+      id: 'acme.slab',
+      name: 'Slab',
+      geometry: { kind: 'rig', links: [{ name: 'slab', shape: { kind: 'box', size: [2, 0.1, 2] }, offset: [0, -0.05, 0] }], joints: [], bounds: { length: 2, width: 2, top: 0.1 } },
+    },
+    'definePart({ step() {} })',
+  )
+
+  it('counts as the unit load product once joined, so a sink filtering on it counts the load once', () => {
+    const pallet = loadExample('pallet')
+    const box = loadExample('box')
+    const unitLoad = loadExample('unit-load')
+    const res = validateScene({
+      version: SCENE_VERSION,
+      packages: [joiner, deck, buildPackage(pallet.manifest, pallet.behavior), buildPackage(box.manifest, box.behavior), buildPackage(unitLoad.manifest, unitLoad.behavior)],
+      parts: [
+        { id: 'slab', type: 'part', packageId: 'acme.slab', position: [0, DECK_Y, 0], rotationY: 0, params: {} },
+        { id: 'j', type: 'part', packageId: 'acme.joiner', position: [0, DECK_Y, 0], rotationY: 0, params: {} },
+        ...load(0),
+      ],
+    })
+    if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
+    const w = new SimWorld(Jolt, res.scene)
+    const inner = w as unknown as { boxes: { partId: string | null; load: string | null }[] }
+    const palletLoad = () => inner.boxes.find((b) => b.partId === 'pal')!.load
+    for (let s = 0; s < 20; s++) w.step()
+    // loose: the pallet and its cases are only themselves
+    expect(palletLoad()).toBeNull()
+    for (let s = 0; s < 40; s++) w.step()
+    expect(productState(w).units).toBe(1)
+    expect(palletLoad()).toBe('oip.unit-load')
+    // only the pallet carries it, so the load counts once and not once a piece
+    expect(inner.boxes.filter((b) => b.load !== null)).toHaveLength(1)
+    w.dispose()
+  })
+})
+
 // A small stack on a big pallet (2 x 2 packs a layer on a 1.22 x 1.02 pallet). The film hugs the packs,
 // not the pallet's whole deck, and ends at the top pack.
 const PACK = { x: 0.205, y: 0.2, z: 0.139 }
