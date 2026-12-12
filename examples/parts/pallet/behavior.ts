@@ -7,7 +7,7 @@ definePart({
   params: {
     size: {
       type: 'enum', default: '1219x1016', label: 'Size',
-      desc: 'Footprint, from the six of ISO 6780; Height sets how tall it is. The built-in AGV\'s forks enter the long face of every size, and the short face of the three square sizes too, above the bottom runners.',
+      desc: 'Footprint, from the six of ISO 6780; Height sets how tall it is. 1200 x 800 and 1200 x 1000 mm are built as EUR pallets, with the top and bottom boards along the length, so a pallet truck takes the short face; the others have their bottom runners across the length. The built-in AGV\'s forks enter the long face of every size and the short face of the three square sizes too. A face whose bottom boards cross the forks\' path is entered over them.',
       options: [
         { value: '1219x1016', label: '48 x 40 in (1219 x 1016 mm)' },
         { value: '1200x800', label: '1200 x 800 mm' },

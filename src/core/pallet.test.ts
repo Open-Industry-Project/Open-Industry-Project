@@ -23,6 +23,7 @@ import type { PalletPiece } from './pallet'
 import { AGV_TINE_OFFSET, AGV_TINE_THICKNESS, AGV_TINE_WIDTH } from './types'
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const ORDER = ['runner', 'block', 'stringer', 'deck']
 const AGV = { spread: AGV_TINE_OFFSET * 2, bladeWidth: AGV_TINE_WIDTH, bladeThickness: AGV_TINE_THICKNESS }
 
 const box = (p: PalletPiece): { lo: number[]; hi: number[] } => ({
@@ -36,7 +37,10 @@ describe('the pallet, described once', () => {
   for (const std of PALLET_STANDARDS) {
     it(`${std.label}: fills exactly its footprint, and no two pieces overlap`, () => {
       const pieces = palletPieces(std.length, std.width)
-      expect(pieces.map((p) => p.kind)).toEqual(PALLET_PIECES.map((p) => p.kind)) // same pieces, same order (the atlas)
+      // the default's design has its pieces in the same order (the atlas); every design lists them by kind, bottom up
+      if (std.design === 'block') expect(pieces.map((p) => p.kind)).toEqual(PALLET_PIECES.map((p) => p.kind))
+      const kinds = pieces.map((p) => p.kind)
+      expect(kinds).toEqual([...kinds].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)))
       const boxes = pieces.map(box)
       const size = [std.length, PALLET_SIZE[1], std.width]
       for (let k = 0; k < 3; k++) {
@@ -54,7 +58,7 @@ describe('the pallet, described once', () => {
       const blockTop = Math.max(...blocks.map((b) => b.center[1] + b.half[1]))
       expect(PALLET_SIZE[1] / 2 - blockTop).toBeCloseTo(c.deckThickness, 9)
       expect(c.blocks.map((b) => [b.x, b.z])).toEqual(blocks.map((b) => [b.center[0], b.center[2]]))
-      expect(c.runners.map((r) => r.x)).toEqual(pieces.filter((p) => p.kind === 'runner').map((r) => r.center[0]))
+      expect(c.runners.map((r) => r.at)).toEqual(c.runners.map((r, i) => pieces.filter((p) => p.kind === 'runner')[i]!.center[r.along === 'z' ? 0 : 2]))
     })
   }
 
@@ -69,33 +73,60 @@ describe('the pallet, described once', () => {
     expect(PALLET_RUNNERS).toEqual(c.runners)
   })
 
-  it('lets a blade centred in the pocket pass the long face through the drawn pallet, at every size', () => {
-    // The demo's trucks enter the long face, blade centred in the pocket (demoScenes forkEnter). Every drawn piece
-    // must leave that path clear. A board across it shows a blade driving through wood, and the collider (a proxy)
-    // cannot detect that. Bottom boards across this path would do exactly that.
-    const y0 = -PALLET_SIZE[1] / 2 + (PALLET_POCKET_HEIGHT - AGV_TINE_THICKNESS) / 2
+  it('lets a blade pass every face it fits through the drawn pallet, centred in the opening the fit names', () => {
+    // A truck enters a face with its blades in the opening palletForkEntry gives (the demo's trucks the long face,
+    // blade centred in the pocket, demoScenes forkEnter). Every drawn piece must leave that path clear. A board across
+    // it shows a blade driving through wood, and the collider (a proxy) cannot detect that.
     for (const std of PALLET_STANDARDS) {
-      for (const side of [-1, 1]) {
-        const blade = {
-          lo: [side * AGV_TINE_OFFSET - AGV_TINE_WIDTH / 2, y0, -1],
-          hi: [side * AGV_TINE_OFFSET + AGV_TINE_WIDTH / 2, y0 + AGV_TINE_THICKNESS, 1],
-        }
-        for (const p of palletPieces(std.length, std.width)) {
-          expect(overlaps(blade, box(p)), `${std.label}: ${p.kind} at ${p.center.join(',')}`).toBe(false)
+      for (const face of ['long', 'short'] as const) {
+        const run = fittingSpreads(std.length, std.width, face, AGV)
+        if (!run) continue
+        for (const spread of run) {
+          const e = palletForkEntry(std.length, std.width, { ...AGV, spread })[face]
+          const y0 = -PALLET_SIZE[1] / 2 + (e.from + e.to - AGV_TINE_THICKNESS) / 2
+          for (const side of [-1, 1]) {
+            const m = (side * spread) / 2
+            const across: [number, number] = [m - AGV_TINE_WIDTH / 2, m + AGV_TINE_WIDTH / 2]
+            const blade = face === 'long'
+              ? { lo: [across[0], y0, -1], hi: [across[1], y0 + AGV_TINE_THICKNESS, 1] }
+              : { lo: [-1, y0, across[0]], hi: [1, y0 + AGV_TINE_THICKNESS, across[1]] }
+            for (const p of palletPieces(std.length, std.width)) {
+              expect(overlaps(blade, box(p)), `${std.label} ${face} at ${spread}: ${p.kind} at ${p.center.join(',')}`).toBe(false)
+            }
+          }
         }
       }
     }
   })
 
+  it('builds the 1200 mm EUR sizes with the boards along the length, so a pallet truck takes the short face from the floor', () => {
+    for (const [width, boards] of [[0.8, 5], [1.0, 7]] as const) {
+      const pieces = palletPieces(1.2, width)
+      const deck = pieces.filter((p) => p.kind === 'deck')
+      expect(deck).toHaveLength(boards)
+      expect(deck.every((p) => p.half[0] === 0.6)).toBe(true)
+      expect(pieces.filter((p) => p.kind === 'runner').every((p) => p.half[0] === 0.6)).toBe(true)
+      const run = fittingSpreads(1.2, width, 'short', AGV)!
+      expect(palletForkEntry(1.2, width, { ...AGV, spread: (run[0] + run[1]) / 2 }).short.from).toBe(0)
+      expect(palletForkEntry(1.2, width, AGV).long.from).toBeCloseTo(0.022, 9)
+    }
+    // the 48 x 40 in pallet the other way round
+    expect(palletForkEntry(PALLET_SIZE[0], PALLET_SIZE[2], AGV).long.from).toBe(0)
+    expect(palletForkEntry(PALLET_SIZE[0], PALLET_SIZE[2], AGV).short.from).toBeGreaterThan(0)
+  })
+
   it('says truthfully which faces the built-in AGV can enter, in the pallet part\'s own words', () => {
     // examples/parts/pallet/behavior.ts's Size description makes this claim; recompute it so the text cannot drift
     const entry = PALLET_STANDARDS.map((s) => ({ s, e: palletForkEntry(s.length, s.width, AGV) }))
-    expect(entry.every(({ e }) => e.long.fits && e.long.from === 0)).toBe(true) // the long face of every size, from the floor
+    expect(entry.every(({ e }) => e.long.fits)).toBe(true) // the long face of every size...
     const short = entry.filter(({ e }) => e.short.fits).map(({ s }) => s.value)
-    expect(short).toEqual(['1165x1165', '1100x1100', '1067x1067']) // ...the short face of the square ones
-    expect(entry.every(({ e }) => !e.short.fits || e.short.from > 0)).toBe(true) // ...above the runners
+    expect(short).toEqual(['1165x1165', '1100x1100', '1067x1067']) // ...and the short face of the square ones
+    // over the bottom boards where they cross the path: the short face of the block design, the long face of the EUR
+    expect(entry.filter(({ e }) => e.long.from > 0).map(({ s }) => s.value)).toEqual(['1200x800', '1200x1000'])
+    expect(entry.every(({ e }) => !e.short.fits || e.short.from > 0)).toBe(true)
     const behavior = readFileSync(join(repo, 'examples', 'parts', 'pallet', 'behavior.ts'), 'utf8')
-    expect(behavior).toContain('enter the long face of every size, and the short face of the three square sizes too, above the bottom runners')
+    expect(behavior).toContain('forks enter the long face of every size and the short face of the three square sizes too.')
+    expect(behavior).toContain('1200 x 800 and 1200 x 1000 mm are built as EUR pallets')
   })
 
   it('offers the part the same sizes it describes', () => {

@@ -30,11 +30,12 @@ const SPREAD_MAX = 0.9 // the blades' outer edges inside the carriage's 1.26 wid
 // What each spread fits, read off the pallets themselves (core/pallet.ts fittingSpreads). agvRigParity.test.ts
 // derives this text from them and fails when a pallet changes and this sentence was not updated.
 const SPREAD_DESC =
-  'Blade centre to centre, set the way a fork positioner is set for the pallets a site handles. Between 210-490 mm ' +
+  'Blade centre to centre, set the way a fork positioner is set for the pallets a site handles. Between 265-480 mm ' +
   'the forks enter every face of every pallet size. At the default 730 mm they enter the long face of every size ' +
-  'and the short face of 1165 x 1165 mm, 1100 x 1100 mm, 1067 x 1067 mm. A short face is entered over the bottom ' +
-  'runners, about 3 cm above what the pallet stands on. Taking a pallet through a face the blades do not fit is ' +
-  'reported on the truck.'
+  'and the short face of 1165 x 1165 mm, 1100 x 1100 mm, 1067 x 1067 mm. A face whose bottom boards cross the ' +
+  "blades' path is entered over them, 22-25 mm above what the pallet stands on: the long face of 1200 x 800 mm, " +
+  '1200 x 1000 mm and the short face of 48 x 40 in (1219 x 1016 mm), 1165 x 1165 mm, 1100 x 1100 mm, 1067 x 1067 mm. ' +
+  'Taking a pallet through a face the blades do not fit is reported on the truck.'
 
 const D2R = Math.PI / 180
 const WHEEL_RADIUS = 0.125 // AGV.glb wheel radius (core AGV_WHEEL_RADIUS)

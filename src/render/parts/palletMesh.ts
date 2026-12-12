@@ -2,12 +2,15 @@
 // the textures onto exactly these UVs. A change to the pieces (core/pallet.ts) or the packing here needs a rerun of
 // that script. The three.js side (geometry, material) is pallet.ts.
 //
-// Every footprint shares one texture: the atlas is packed for the default pallet, and a pallet of another size lays
-// each face of each piece onto that same rectangle (the pieces come in the same order at every size), so its grain
-// is stretched or squeezed by the ratio of the sizes, at most ~22% (800 against 1020 mm), and its contact shadows
-// and nail heads sit within a centimetre or two of its own joints.
-import { PALLET_PIECES, PALLET_SIZE, palletPieces } from '../../core/pallet'
-import { appendRoundedBox, faceAxes, newMeshBuilder } from './roundedBoxMesh'
+// Every footprint shares one texture: the atlas is packed for the default pallet. A pallet of the default's design
+// lays each face of each piece onto that same rectangle (its pieces come in the same order), so its grain is
+// stretched or squeezed by the ratio of the sizes, at most ~22% (800 against 1020 mm), and its contact shadows and
+// nail heads sit within a centimetre or two of its own joints. A pallet of the other design (core/pallet.ts 'eur')
+// takes each face from the default piece of the same kind, the face of the same proportion (its broad, long or end
+// face), with the grain turned along the board.
+import { PALLET_PIECES, PALLET_SIZE, palletDesign, palletPieces } from '../../core/pallet'
+import type { PalletPiece } from '../../core/pallet'
+import { BOX_FACES, appendRoundedBox, faceAxes, newMeshBuilder } from './roundedBoxMesh'
 import type { FaceRect } from './roundedBoxMesh'
 import type { CargoMesh } from './cargoBoxMesh'
 
@@ -99,15 +102,47 @@ function packAtlas(): FaceRect[][] {
   return table
 }
 
+// a face's normal axis and sign, from where its point (0, 0) sits
+const faceNormal = (face: number): [number, number] => {
+  const o = BOX_FACES[face]!.point(0, 0)
+  const axis = o.findIndex((v) => v !== 0)
+  return [axis, Math.sign(o[axis]!)]
+}
+
+/** The atlas rectangle for face `face` of `p`, the `nth` piece of its kind in a pallet of the other design: the face
+ *  of the default's piece of that kind whose normal is the same rank of the piece's extents (thinnest, middle, longest)
+ *  and points the same way, turned so the rectangle's long side runs along the face's longer side. */
+function kindRect(atlas: FaceRect[][], p: PalletPiece, nth: number, face: number): FaceRect {
+  const ofKind = PALLET_PIECES.map((q, i) => [q, i] as const).filter(([q]) => q.kind === p.kind)
+  const [tpl, ti] = ofKind[nth % ofKind.length]!
+  const rank = (half: readonly number[], axis: number): number => [0, 1, 2].sort((a, b) => half[a]! - half[b]! || a - b).indexOf(axis)
+  const [axis, sign] = faceNormal(face)
+  const want = rank(p.half, axis)
+  const tplAxis = [0, 1, 2].find((a) => rank(tpl.half, a) === want)!
+  const tplFace = BOX_FACES.findIndex((_, f) => {
+    const [a, s] = faceNormal(f)
+    return a === tplAxis && s === sign
+  })
+  const r = atlas[ti]![tplFace]!
+  const [sa, ta] = faceAxes(face)
+  const rotated = p.half[ta]! > p.half[sa]!
+  return rotated ? [r[0], r[1], r[2], r[3], 'rotated'] : [r[0], r[1], r[2], r[3]]
+}
+
 /** the pallet at `length` x `width` x `height` as plain arrays in metres, plus each vertex's piece index (for the
  *  texture generator, which paints the default size). A taller pallet's blocks take their faces' texture stretched. */
 export function palletMesh(length = PALLET_SIZE[0], width = PALLET_SIZE[2], height = PALLET_SIZE[1]): CargoMesh & { piece: Uint8Array } {
   const atlas = packAtlas()
   const b = newMeshBuilder()
   const piece: number[] = []
-  palletPieces(length, width, height).forEach((p, i) => {
+  const pieces = palletPieces(length, width, height)
+  const sameDesign = palletDesign(length, width) === palletDesign(PALLET_SIZE[0], PALLET_SIZE[2])
+  const seen = new Map<PalletPiece['kind'], number>()
+  pieces.forEach((p, i) => {
     const before = b.positions.length / 3
-    appendRoundedBox(b, p.center, p.half, EDGE_RADIUS, EDGE_STEPS, (f) => atlas[i]![f]!)
+    const nth = seen.get(p.kind) ?? 0
+    seen.set(p.kind, nth + 1)
+    appendRoundedBox(b, p.center, p.half, EDGE_RADIUS, EDGE_STEPS, sameDesign ? (f) => atlas[i]![f]! : (f) => kindRect(atlas, p, nth, f))
     for (let v = before; v < b.positions.length / 3; v++) piece.push(i)
   })
   return {

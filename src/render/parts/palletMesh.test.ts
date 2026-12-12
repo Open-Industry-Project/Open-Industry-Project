@@ -3,10 +3,10 @@ import { PALLET_SIZE, PALLET_STANDARDS, palletPieces } from '../../core/pallet'
 import { PALLET_PIECES, palletMesh } from './palletMesh'
 
 /** each face's UV bounds, to 1e-6 (a face is a run of vertices; every piece has six) */
-function faceRects(uvs: Float32Array): number[][] {
-  const perFace = uvs.length / 2 / PALLET_PIECES.length / 6
+function faceRects(uvs: Float32Array, pieces = PALLET_PIECES.length): number[][] {
+  const perFace = uvs.length / 2 / pieces / 6
   const out: number[][] = []
-  for (let f = 0; f < PALLET_PIECES.length * 6; f++) {
+  for (let f = 0; f < pieces * 6; f++) {
     let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity
     for (let i = f * perFace; i < (f + 1) * perFace; i++) {
       u0 = Math.min(u0, uvs[i * 2]!)
@@ -47,9 +47,14 @@ describe('palletMesh', () => {
         const c = [0, 1, 2].map((k) => (v[0]![k]! + v[1]![k]! + v[2]![k]!) / 3)
         expect(n[0]! * c[0]! + n[1]! * c[1]! + n[2]! * c[2]!).toBeGreaterThan(0)
       }
-      // every size lays each face on the default pallet's rectangle of the atlas, so one texture serves them all
-      // (inside a rectangle the chamfer rows sit where that size's board puts them)
-      expect(faceRects(mesh.uvs)).toEqual(faceRects(m.uvs))
+      // every size lays each face on one of the default pallet's rectangles of the atlas, so one texture serves them
+      // all: the same rectangle face for face at the default's design (inside a rectangle the chamfer rows sit where
+      // that size's board puts them), a rectangle of the same kind of piece at the EUR design
+      if (std.design === 'block') expect(faceRects(mesh.uvs)).toEqual(faceRects(m.uvs))
+      else {
+        const known = new Set(faceRects(m.uvs).map((r) => r.join(',')))
+        for (const r of faceRects(mesh.uvs, pieces.length)) expect(known.has(r.join(','))).toBe(true)
+      }
     })
   }
 

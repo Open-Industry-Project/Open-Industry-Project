@@ -3,30 +3,43 @@
 // read from these pieces, so the drawn pallet and the one a blade physically enters are the same.
 //
 // A four-way block pallet, 0.135 m tall unless its Height param says otherwise (a EUR pallet is 0.144 m), centred on
-// its origin, x along the long side. Bottom to top: three runners
-// along Z, nine blocks standing on them, three stringer boards along X across the blocks, eight deck boards along Z.
-// The runners run along the path of a fork entering the long face, so that entry is open from the floor up to the
-// stringers (a pallet with bottom boards across that path has to be entered above them); entering the short face
-// crosses the runners, and is open only above them.
+// its origin, x along the long side. Bottom to top: three bottom boards (runners), nine blocks standing on them, three
+// stringer boards across the blocks, and the top deck boards. A fork whose path runs along the bottom boards enters
+// from the floor between them; one whose path crosses them is open only above them.
 //
-// One design at any footprint: the boards keep their sections and the layout follows the length and width, so the
-// six footprints of ISO 6780 (PALLET_STANDARDS) are the same construction, not each region's own. The height is a
-// param of its own, not the size's: 0.135 m by default at every size, so a stack's pitch and the fork pocket stay as
-// they were for every part that counts on them (the pallet dispenser stacks at that pitch). A taller pallet keeps the
-// boards' sections and its blocks grow, so the pocket grows with it.
+// Two constructions, each the one its footprint is built to (PALLET_STANDARDS `design`):
+// - 'block', the 48 x 40 in and the square sizes: runners along Z, stringers along X, eight deck boards along Z. The
+//   long face is entered from the floor, the short face over the runners.
+// - 'eur', 1200 x 800 and 1200 x 1000 mm (EN 13698-1 and -2): every board 22 mm thick; the top boards run along the
+//   length, five on a 1200 x 800 and seven on a 1200 x 1000, 145 mm wide at both edges and the middle and 100 mm
+//   between; three 145 mm stringer boards run across the width over the blocks; the bottom boards run along the length
+//   under the blocks. So the short face is entered from the floor, as a pallet truck takes one, and the long face over
+//   the bottom boards.
+// The height is a param of its own, not the size's: 0.135 m by default at every size, so a stack's pitch stays as it
+// was for every part that counts on it (the pallet dispenser stacks at that pitch). A taller pallet keeps the boards'
+// sections and its blocks grow, so the pocket grows with it.
 
 /** footprint of the pallet a scene gets by default: 48 x 40 in [x = length, y = height, z = width] */
 export const PALLET_SIZE: readonly [number, number, number] = [1.22, 0.135, 1.02]
 
 /** The footprints a pallet part offers: the six of ISO 6780, length (x) first. `value` is what a part stores. */
-export const PALLET_STANDARDS: readonly { value: string; label: string; length: number; width: number }[] = [
-  { value: '1219x1016', label: '48 x 40 in (1219 x 1016 mm)', length: PALLET_SIZE[0], width: PALLET_SIZE[2] },
-  { value: '1200x800', label: '1200 x 800 mm', length: 1.2, width: 0.8 },
-  { value: '1200x1000', label: '1200 x 1000 mm', length: 1.2, width: 1.0 },
-  { value: '1165x1165', label: '1165 x 1165 mm', length: 1.165, width: 1.165 },
-  { value: '1100x1100', label: '1100 x 1100 mm', length: 1.1, width: 1.1 },
-  { value: '1067x1067', label: '1067 x 1067 mm', length: 1.067, width: 1.067 },
+export const PALLET_STANDARDS: readonly { value: string; label: string; length: number; width: number; design: PalletDesign }[] = [
+  { value: '1219x1016', label: '48 x 40 in (1219 x 1016 mm)', length: PALLET_SIZE[0], width: PALLET_SIZE[2], design: 'block' },
+  { value: '1200x800', label: '1200 x 800 mm', length: 1.2, width: 0.8, design: 'eur' },
+  { value: '1200x1000', label: '1200 x 1000 mm', length: 1.2, width: 1.0, design: 'eur' },
+  { value: '1165x1165', label: '1165 x 1165 mm', length: 1.165, width: 1.165, design: 'block' },
+  { value: '1100x1100', label: '1100 x 1100 mm', length: 1.1, width: 1.1, design: 'block' },
+  { value: '1067x1067', label: '1067 x 1067 mm', length: 1.067, width: 1.067, design: 'block' },
 ]
+
+/** how a pallet is built (the header): 'eur' for the footprints built to EN 13698, 'block' for the rest */
+export type PalletDesign = 'block' | 'eur'
+
+/** the construction of a pallet at `length` x `width`: its standard's, and 'block' for a footprint of no standard */
+export function palletDesign(length: number, width: number): PalletDesign {
+  const std = PALLET_STANDARDS.find((p) => Math.abs(p.length - length) < 0.001 && Math.abs(p.width - width) < 0.001)
+  return std?.design ?? 'block'
+}
 export const DEFAULT_PALLET_STANDARD = PALLET_STANDARDS[0]!.value
 
 /** the heights a pallet's Height param takes (m): enough below and above the default for the standard pallets */
@@ -76,9 +89,14 @@ const TOP_BOARD_W = [0.107, 0.087, 0.095, 0.105, 0.098, 0.095, 0.095, 0.095]
 const TOP_BOARD_AT = [0, 0.1474, 0.2897, 0.4293, 0.5716, 0.7157, 0.8580, 1]
 const FIRST_BOARD_INSET = 0.0555
 
-/** the pallet at `length` x `width` and `height`: the same pieces in the same order at every size (the texture atlas
- *  relies on it). A height other than the default changes only the blocks. */
+/** the pallet at `length` x `width` and `height`, built as its footprint's design (palletDesign). Pieces come runners
+ *  first, then blocks, stringers and deck boards; the drawn pallet takes each piece's texture from the default pallet's
+ *  piece of the same kind (render/parts/palletMesh.ts). A height other than the default changes only the blocks. */
 export function palletPieces(length: number, width: number, height = HEIGHT): PalletPiece[] {
+  return palletDesign(length, width) === 'eur' ? eurPieces(length, width, height) : blockPieces(length, width, height)
+}
+
+function blockPieces(length: number, width: number, height: number): PalletPiece[] {
   const top = height / 2
   const bottom = -height / 2
   const stringerUnder = top - DECK_T - STRINGER_T
@@ -105,6 +123,43 @@ export function palletPieces(length: number, width: number, height = HEIGHT): Pa
   ]
 }
 
+const EUR_T = 0.022 // every board
+const EUR_WIDE = 0.145 // the edge and middle boards, top and bottom, the stringer boards and the blocks along the length
+const EUR_NARROW = 0.1 // the other top boards, the edge bottom boards and the outer blocks across the width
+
+/** top boards across the width, edge to edge: wide at both edges and the middle, narrow between */
+function eurTopBoards(width: number): number[] {
+  return width > 0.9 ? [EUR_WIDE, EUR_NARROW, EUR_NARROW, EUR_WIDE, EUR_NARROW, EUR_NARROW, EUR_WIDE] : [EUR_WIDE, EUR_NARROW, EUR_WIDE, EUR_NARROW, EUR_WIDE]
+}
+
+function eurPieces(length: number, width: number, height: number): PalletPiece[] {
+  const top = height / 2
+  const bottom = -height / 2
+  const stringerUnder = top - 2 * EUR_T
+  const runnerTop = bottom + EUR_T
+  const xs = [-(length / 2 - EUR_WIDE / 2), 0, length / 2 - EUR_WIDE / 2]
+  // across the width: the outer rows narrow and flush with the sides, the middle row wide
+  const zs: [number, number][] = [[-(width / 2 - EUR_NARROW / 2), EUR_NARROW / 2], [0, EUR_WIDE / 2], [width / 2 - EUR_NARROW / 2, EUR_NARROW / 2]]
+  const boards = eurTopBoards(width)
+  const gap = (width - boards.reduce((a, b) => a + b, 0)) / (boards.length - 1)
+  let at = -width / 2
+  const deck = boards.map((w): PalletPiece => {
+    const piece: PalletPiece = { kind: 'deck', center: [0, top - EUR_T / 2, at + w / 2], half: [length / 2, EUR_T / 2, w / 2] }
+    at += w + gap
+    return piece
+  })
+  return [
+    ...zs.map(([z, hz]): PalletPiece => ({ kind: 'runner', center: [0, bottom + EUR_T / 2, z], half: [length / 2, EUR_T / 2, hz] })),
+    ...xs.flatMap((x) => zs.map(([z, hz]): PalletPiece => ({
+      kind: 'block',
+      center: [x, (runnerTop + stringerUnder) / 2, z],
+      half: [EUR_WIDE / 2, (stringerUnder - runnerTop) / 2, hz],
+    }))),
+    ...xs.map((x): PalletPiece => ({ kind: 'stringer', center: [x, stringerUnder + EUR_T / 2, 0], half: [EUR_WIDE / 2, EUR_T / 2, width / 2] })),
+    ...deck,
+  ]
+}
+
 /** the default pallet's pieces */
 export const PALLET_PIECES: readonly PalletPiece[] = palletPieces(PALLET_SIZE[0], PALLET_SIZE[2])
 
@@ -119,17 +174,23 @@ export interface PalletCollider {
   deckThickness: number
   /** block columns: centre (x, z) and half-widths (x, z) */
   blocks: { x: number; z: number; hx: number; hz: number }[]
-  /** runners: centre x, half width (x), thickness; each runs the full width (z) */
-  runners: { x: number; halfWidth: number; thickness: number }[]
+  /** runners, each the full length or width of the pallet: the axis it runs `along`, its centre `at` on the other
+   *  horizontal axis, its half width on that axis, and its thickness */
+  runners: { along: 'x' | 'z'; at: number; halfWidth: number; thickness: number }[]
 }
 
 /** the collider of the pallet at `length` x `width` and `height` */
 export function palletCollider(length: number, width: number, height = HEIGHT): PalletCollider {
   const pieces = palletPieces(length, width, height)
+  const blocks = pieces.filter((p) => p.kind === 'block')
   return {
-    deckThickness: DECK_T + STRINGER_T,
-    blocks: pieces.filter((p) => p.kind === 'block').map((b) => ({ x: b.center[0], z: b.center[2], hx: b.half[0], hz: b.half[2] })),
-    runners: pieces.filter((p) => p.kind === 'runner').map((r) => ({ x: r.center[0], halfWidth: r.half[0], thickness: r.half[1] * 2 })),
+    deckThickness: height / 2 - Math.max(...blocks.map((b) => b.center[1] + b.half[1])),
+    blocks: blocks.map((b) => ({ x: b.center[0], z: b.center[2], hx: b.half[0], hz: b.half[2] })),
+    runners: pieces
+      .filter((p) => p.kind === 'runner')
+      .map((r) => (r.half[0] > r.half[2]
+        ? { along: 'x' as const, at: r.center[2], halfWidth: r.half[2], thickness: r.half[1] * 2 }
+        : { along: 'z' as const, at: r.center[0], halfWidth: r.half[0], thickness: r.half[1] * 2 })),
   }
 }
 
@@ -172,24 +233,28 @@ export function palletForkEntry(length: number, width: number, fork: ForkSpec, h
   const ceiling = height - c.deckThickness
   const CLEAR = 0.004 // per side, so a blade grazing a block does not count as in
   const blades = [-fork.spread / 2, fork.spread / 2].map((m) => [m - fork.bladeWidth / 2, m + fork.bladeWidth / 2] as const)
+  // Each blade must lie inside a fork channel, a gap between two neighbouring rows of blocks. Clearing the blocks is not
+  // enough: a blade wide of the outer blocks clears them too, by passing beside the pallet instead of into it.
+  const inChannels = (rows: (readonly [number, number])[]): boolean => {
+    const sorted = [...new Map(rows.map((r) => [`${r[0]},${r[1]}`, r])).values()].sort((a, b) => a[0] - b[0])
+    return blades.every(([lo, hi]) => sorted.some((r, i) => i + 1 < sorted.length && lo - CLEAR >= r[1] && hi + CLEAR <= sorted[i + 1]![0]))
+  }
   const clearOf = (spans: (readonly [number, number])[]): boolean =>
     blades.every(([lo, hi]) => spans.every(([a, b]) => hi + CLEAR <= a || lo - CLEAR >= b))
-  // Each blade must lie inside a fork channel, between the centre block and an outer one. Clearing the blocks is not
-  // enough: a blade wide of the outer blocks clears them too, by passing beside the pallet instead of into it.
-  const inChannels = (centres: number[], half: number): boolean => {
-    const outer = Math.max(...centres)
-    return blades.every(([lo, hi]) => (lo > 0 ? lo - CLEAR >= half && hi + CLEAR <= outer - half : hi + CLEAR <= -half && lo - CLEAR >= -outer + half))
-  }
-  const blocksX = [...new Set(c.blocks.map((b) => b.x))]
-  const blocksZ = [...new Set(c.blocks.map((b) => b.z))]
-  const runnersAcrossX = c.runners.map((r) => [r.x - r.halfWidth, r.x + r.halfWidth] as const)
   const tall = (from: number): boolean => ceiling - from >= fork.bladeThickness + 2 * CLEAR
-  // long face: from the floor if the blades also pass between the runners, else only over them
-  const longFrom = clearOf(runnersAcrossX) ? 0 : DECK_T
-  const shortFrom = DECK_T
+  // A face is open from the floor when its blades run along the runners and pass between them, else only over them.
+  // The long face's blades run along z, the short face's along x.
+  const from = (along: 'x' | 'z'): number => {
+    const runners = c.runners.filter((r) => r.along === along)
+    const across = c.runners.filter((r) => r.along !== along)
+    if (across.length > 0) return Math.max(...across.map((r) => r.thickness))
+    return clearOf(runners.map((r) => [r.at - r.halfWidth, r.at + r.halfWidth] as const)) ? 0 : Math.max(0, ...runners.map((r) => r.thickness))
+  }
+  const longFrom = from('z')
+  const shortFrom = from('x')
   return {
-    long: { fits: inChannels(blocksX, BLOCK_HALF[0]) && tall(longFrom), from: longFrom, to: ceiling },
-    short: { fits: inChannels(blocksZ, BLOCK_HALF[1]) && tall(shortFrom), from: shortFrom, to: ceiling },
+    long: { fits: inChannels(c.blocks.map((b) => [b.x - b.hx, b.x + b.hx] as const)) && tall(longFrom), from: longFrom, to: ceiling },
+    short: { fits: inChannels(c.blocks.map((b) => [b.z - b.hz, b.z + b.hz] as const)) && tall(shortFrom), from: shortFrom, to: ceiling },
   }
 }
 

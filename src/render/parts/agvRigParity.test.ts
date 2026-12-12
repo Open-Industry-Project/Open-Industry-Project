@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { rigWorldPoses } from '../../core/rig/rigPose'
 import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
 import { validatePartPackage } from '../../core/parts/partValidate'
-import { PALLET_STANDARDS, fittingSpreads } from '../../core/pallet'
+import { PALLET_STANDARDS, fittingSpreads, palletForkEntry } from '../../core/pallet'
 import { instantiatePartScript } from '../../core/parts/partScript'
 import { AGV_LOAD_AHEAD, AGV_TINE_HEEL, AGV_TINE_LENGTH, AGV_TINE_OFFSET, AGV_TINE_RISE, AGV_TINE_THICKNESS, AGV_TINE_WIDTH } from '../../core/types'
 import { examplePart, type RigGeo } from './examplePart'
@@ -138,11 +138,19 @@ describe('AGV custom-part rig - C-drive mobile manipulator on the real AGV.glb (
       })
     const sizes = (list: typeof PALLET_STANDARDS) => (list.length === PALLET_STANDARDS.length ? 'every size' : list.length ? list.map((s) => s.label).join(', ') : 'no size')
     const mm = (r: number[]) => `${Math.round(r[0]! * 1000)}-${Math.round(r[1]! * 1000)} mm`
+    // the faces whose bottom boards cross the blades' path, at a spread that fits them, and how high that puts the blades
+    const over = (face: 'long' | 'short') =>
+      PALLET_STANDARDS.map((std) => {
+        const r = fittingSpreads(std.length, std.width, face, blade)
+        return { std, from: r ? palletForkEntry(std.length, std.width, { ...blade, spread: (r[0] + r[1]) / 2 })[face].from : 0 }
+      }).filter((o) => o.from > 0)
+    const raised = [...over('long'), ...over('short')].map((o) => o.from)
+    const listOf = (face: 'long' | 'short') => sizes(over(face).map((o) => o.std))
     const want = [
       'Blade centre to centre, set the way a fork positioner is set for the pallets a site handles.',
       every && every[0]! <= every[1]! ? `Between ${mm(every)} the forks enter every face of every pallet size.` : '',
       `At the default ${Math.round(spread.default * 1000)} mm they enter the long face of ${sizes(fitsAtDefault('long'))} and the short face of ${sizes(fitsAtDefault('short'))}.`,
-      'A short face is entered over the bottom runners, about 3 cm above what the pallet stands on.',
+      `A face whose bottom boards cross the blades' path is entered over them, ${mm([Math.min(...raised), Math.max(...raised)])} above what the pallet stands on: the long face of ${listOf('long')} and the short face of ${listOf('short')}.`,
       'Taking a pallet through a face the blades do not fit is reported on the truck.',
     ].filter(Boolean).join(' ')
     expect(spread.desc).toBe(want)

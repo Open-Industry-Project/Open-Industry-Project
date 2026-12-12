@@ -56,9 +56,12 @@ export function buildPalletShape(J: JoltModule, length: number, width: number, h
   // normal flips downward and the stack falls through itself. Over a column the foot meets 135 mm of solid
   // (palletStack.test.ts).
   for (const b of c.blocks) add(makeBoxShape(J, b.hx, sy / 2, b.hz), 0, b.x, b.z)
-  // The runners under the blocks, the full width. The space between them is the path of a fork entering the long
-  // face, open from the floor; a fork entering the short face has to pass over them.
-  for (const r of c.runners) add(makeBoxShape(J, r.halfWidth, r.thickness / 2, sz / 2), -sy / 2 + r.thickness / 2, r.x)
+  // The runners under the blocks, each the full length or width. The space between them is the path of a fork
+  // running along them, open from the floor; a fork crossing them has to pass over them.
+  for (const r of c.runners) {
+    if (r.along === 'z') add(makeBoxShape(J, r.halfWidth, r.thickness / 2, sz / 2), -sy / 2 + r.thickness / 2, r.at)
+    else add(makeBoxShape(J, sx / 2, r.thickness / 2, r.halfWidth), -sy / 2 + r.thickness / 2, 0, r.at)
+  }
   const result = settings.Create()
   if (result.HasError()) throw new Error(`pallet compound: ${result.GetError().c_str()}`)
   const shape = result.Get()
