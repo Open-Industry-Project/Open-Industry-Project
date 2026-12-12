@@ -2092,11 +2092,12 @@ definePart({
   whole joint speed. The row's `job` is the number the command tag sends: command 1 runs the rows that start with 1,
   and 0 on the command tag is no job. A row that starts with 0 is refused (`check-part` on a default, `add-part` and
   `edit-part` on `--params`). A command whose job has no rows runs nothing, and Busy drops at once.
-- **The other steps' rows**: Grip `[job, 2, close, check]` (close 1 or open 0; check 1 = Must hold), Wait
-  `[job, 3, seconds]`, Wait for `[job, 4, input, state, seconds]` and Set output `[job, 5, output, state]` (state 1
-  on, 0 off). In a row, waypoints, inputs and outputs count from 0, though the Inspector names them from 1:
+- **The other steps' rows**: Grip `[job, 2, close, check, 0]` (close 1 or open 0; check 1 = Must hold), Wait
+  `[job, 3, seconds, 0, 0]`, Wait for `[job, 4, input, state, seconds]` and Set output `[job, 5, output, state, 0]`
+  (state 1 on, 0 off). Every row has five numbers: a step that uses fewer fills the rest with 0, and a shorter row
+  is refused. In a row, waypoints, inputs and outputs count from 0, though the Inspector names them from 1:
   waypoint 0 is the first row of `waypoints`, input 0 is `in1Tag` (Input 1) and output 0 is `out1Tag` (Output 1).
-  So `[1, 5, 0, 1]` switches on the output `out1Tag` names. Only `job` counts from 1, as the command tag does.
+  So `[1, 5, 0, 1, 0]` switches on the output `out1Tag` names. Only `job` counts from 1, as the command tag does.
 - **A row of places is one job with a Move by index**, `[job, 6, first, corner, speed]`: a Move to waypoint
   `first` + the index, the number `indexTag` held when Execute started the job (0 with no tag named). Teach the slots
   of a pallet or the lanes of a rack as consecutive waypoints, one block for each height the job visits (above the
@@ -2128,7 +2129,7 @@ definePart({
   the program (`out1Tag`..`out4Tag`). A robot with jobs has no tag for its tool: `gripperTag` is the input a robot
   without jobs takes its grip from.
 - **A step can fail**, and the job stops at it: a Move whose waypoint is gone, a Wait for with a limit
-  (`[job, 4, input, state, seconds]`) that waited longer, and a Grip told to check its hold (`[job, 2, 1, 1]`) that
+  (`[job, 4, input, state, seconds]`) that waited longer, and a Grip told to check its hold (`[job, 2, 1, 1, 0]`) that
   has nothing in it 0.3 s after closing. With `faultTag` or `resetTag` declared and named, the failure latches: Fault
   reads true, Done and Ready read false, and Execute is ignored until a rising edge on Reset. A robot with a Fault
   tag and no Reset tag clears the fault on the next Execute. The arm, the grip and the outputs stay as the job left

@@ -71,7 +71,10 @@ export function checkParamSpecs(params: ParamSchema): AuthoringProblem[] {
         break
       case 'numberList':
         expect(Array.isArray(d) && d.every((r) => Array.isArray(r) && r.every((n) => typeof n === 'number' && Number.isFinite(n))), 'an array of number rows')
-        if (s.arity !== undefined && Array.isArray(d) && d.some((r) => Array.isArray(r) && r.length !== s.arity)) add(key, '.default', `every row must have arity ${s.arity} numbers`)
+        if (s.arity !== undefined && Array.isArray(d)) {
+          const bad = d.findIndex((r) => Array.isArray(r) && r.length !== s.arity)
+          if (bad >= 0) add(key, '.default', `every row must have ${s.arity} numbers, and row ${bad + 1} has ${(d[bad] as unknown[]).length}; fill a place a row does not use with 0`)
+        }
         if (s.rows !== undefined && !(Number.isInteger(s.rows) && (s.rows as number) >= 1)) add(key, '.rows', 'rows must be a whole number of at least 1')
         else if (s.rows !== undefined && Array.isArray(d) && d.length !== s.rows) add(key, '.default', `a fixed-row list needs exactly ${s.rows} default row(s) - the Inspector offers no Add`)
         if (s.columns !== undefined && !(Array.isArray(s.columns) && s.columns.length === (s.arity ?? 1))) add(key, '.columns', `columns needs one header per column (${s.arity ?? 1})`)
