@@ -6,6 +6,12 @@
 // world (the narrow phase). Jolt's contact record (WereBodiesInContact) is not used: a sleeping or pinned body keeps
 // no contacts, so a box lying on the floor would read as touching nothing. A stall's flow fact asks the same of one
 // body when it stops (stallContacts), to name the solid that holds it back.
+//
+// Jolt measures the distance between shapes with their edges rounded by the convex radius, but its solver builds a
+// contact from their square faces. Where a corner meets an edge the two differ by more than the touch gap: a
+// collider whose square corner reached 4 mm into a pallet's top board, and stopped it, measured 12 mm away. So the
+// query reaches as far as the rounding can hide, and a shape further than the touch gap counts when its square
+// supporting faces are within it (faceGap).
 
 import type Jolt from 'jolt-physics'
 import type { FlowContact } from '../core/flow/flowFacts'
@@ -13,6 +19,86 @@ import type { JoltModule, LiveBox, PartGroup } from './worldTypes'
 
 /** how far apart two shapes may be and still count as touching, m: resting contact sits within the collision margin */
 const TOUCH_GAP = 0.005
+/** how far the query reaches, m: the touch gap plus the most two shapes' rounding can hide, a convex radius each
+ *  (a box's is at most 0.02, a hull's Jolt's default 0.05) */
+const REACH = TOUCH_GAP + 2 * 0.05
+
+type V3 = readonly [number, number, number]
+const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+/** The gap between two supporting faces along `n` (from face 1 towards face 2), over the part where they overlap seen
+ *  along `n`, as Jolt's solver builds a contact from them: negative where they overlap. Undefined when either face is
+ *  not a polygon, stands edge-on to `n`, or the two do not overlap seen along `n`. */
+export function faceGap(n: V3, face1: readonly V3[], face2: readonly V3[]): number | undefined {
+  if (face1.length < 3 || face2.length < 3) return undefined
+  const len = Math.hypot(n[0], n[1], n[2])
+  if (len === 0) return undefined
+  const d: V3 = [n[0] / len, n[1] / len, n[2] / len]
+  const u0: V3 = Math.abs(d[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
+  const u = norm(cross(d, u0))
+  const w = cross(d, u)
+  const plane = (face: readonly V3[]): { m: V3; c: number } | undefined => {
+    let m: V3 = [0, 0, 0]
+    for (let i = 0; i < face.length; i++) {
+      const a = face[i]!
+      const b = face[(i + 1) % face.length]!
+      m = [m[0] + (a[1] - b[1]) * (a[2] + b[2]), m[1] + (a[2] - b[2]) * (a[0] + b[0]), m[2] + (a[0] - b[0]) * (a[1] + b[1])]
+    }
+    const ml = Math.hypot(m[0], m[1], m[2])
+    if (ml === 0 || Math.abs(dot(m, d)) < 1e-4 * ml) return undefined
+    return { m, c: dot(m, face[0]!) }
+  }
+  const p1 = plane(face1)
+  const p2 = plane(face2)
+  if (p1 === undefined || p2 === undefined) return undefined
+  const flat = (face: readonly V3[]): [number, number][] => {
+    const pts = face.map((v): [number, number] => [dot(v, u), dot(v, w)])
+    let area = 0
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i]!
+      const b = pts[(i + 1) % pts.length]!
+      area += a[0] * b[1] - b[0] * a[1]
+    }
+    return area < 0 ? pts.reverse() : pts
+  }
+  const overlap = clip(flat(face2), flat(face1))
+  if (overlap.length === 0) return undefined
+  // where the line through (x, y) along d meets a face's plane, as a distance along d
+  const along = (p: { m: V3; c: number }, x: number, y: number): number => (p.c - x * dot(p.m, u) - y * dot(p.m, w)) / dot(p.m, d)
+  let gap = Infinity
+  for (const [x, y] of overlap) gap = Math.min(gap, along(p2, x, y) - along(p1, x, y))
+  return gap
+}
+
+function norm(a: V3): V3 {
+  const l = Math.hypot(a[0], a[1], a[2])
+  return [a[0] / l, a[1] / l, a[2] / l]
+}
+
+/** `subject` clipped to the convex, anticlockwise polygon `clipper` (Sutherland-Hodgman) */
+function clip(subject: [number, number][], clipper: readonly [number, number][]): [number, number][] {
+  let out = subject
+  for (let i = 0; i < clipper.length && out.length > 0; i++) {
+    const a = clipper[i]!
+    const b = clipper[(i + 1) % clipper.length]!
+    const side = (p: readonly [number, number]): number => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+    const input = out
+    out = []
+    for (let j = 0; j < input.length; j++) {
+      const p = input[j]!
+      const q = input[(j + 1) % input.length]!
+      const sp = side(p)
+      const sq = side(q)
+      if (sp >= 0) out.push(p)
+      if ((sp >= 0) !== (sq >= 0)) {
+        const t = sp / (sp - sq)
+        out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t])
+      }
+    }
+  }
+  return out
+}
 
 export interface ContactSources {
   system: Jolt.PhysicsSystem
@@ -53,10 +139,12 @@ function owners(src: ContactSources): Map<number, Owner> {
   return owner
 }
 
-/** The owners of every body within TOUCH_GAP of each of `boxes`' shapes, where it stands. */
+/** The owners of every body within TOUCH_GAP of each of `boxes`' shapes, where it stands, measured by the rounded
+ *  shapes or by their square faces (faceGap), whichever is nearer. */
 function collide(J: JoltModule, src: ContactSources, boxes: readonly LiveBox[], owner: ReadonlyMap<number, Owner>, each: (box: LiveBox, hits: Owner[]) => void): void {
   const settings = new J.CollideShapeSettings()
-  settings.mMaxSeparationDistance = TOUCH_GAP
+  settings.mMaxSeparationDistance = REACH
+  settings.mCollectFacesMode = J.ECollectFacesMode_CollectFaces
   const scale = new J.Vec3(1, 1, 1)
   const offset = new J.RVec3(0, 0, 0)
   const anyBroadPhase = new J.BroadPhaseLayerFilter()
@@ -69,7 +157,14 @@ function collide(J: JoltModule, src: ContactSources, boxes: readonly LiveBox[], 
       const notSelf = new J.IgnoreSingleBodyFilter(box.body.GetID())
       query.CollideShape(box.body.GetShape(), scale, box.body.GetCenterOfMassTransform(), settings, offset, collector, anyBroadPhase, anyObject, notSelf, anyShape)
       const hits: Owner[] = []
-      for (let i = 0; i < collector.mHits.size(); i++) hits.push(owner.get(collector.mHits.at(i).mBodyID2.GetIndexAndSequenceNumber()) ?? UNNAMED)
+      for (let i = 0; i < collector.mHits.size(); i++) {
+        const h = collector.mHits.at(i)
+        if (h.mPenetrationDepth < -TOUCH_GAP) {
+          const gap = faceGap(vec(h.mPenetrationAxis), faceOf(h.mShape1Face), faceOf(h.mShape2Face))
+          if (gap === undefined || gap > TOUCH_GAP) continue
+        }
+        hits.push(owner.get(h.mBodyID2.GetIndexAndSequenceNumber()) ?? UNNAMED)
+      }
       J.destroy(notSelf)
       J.destroy(collector)
       each(box, hits)
@@ -85,6 +180,13 @@ function collide(J: JoltModule, src: ContactSources, boxes: readonly LiveBox[], 
 }
 
 const UNNAMED: Owner = { name: 'an unnamed body' }
+
+const vec = (v: Jolt.Vec3): V3 => [v.GetX(), v.GetY(), v.GetZ()]
+function faceOf(face: Jolt.CollideShapeResultFace): V3[] {
+  const out: V3[] = []
+  for (let i = 0; i < face.size(); i++) out.push(vec(face.at(i)))
+  return out
+}
 
 /** By cargo frame id: what that body touches, as part ids, `cargo <id>` and `floor`, sorted. A rig part with more
  *  than one solid is named with the link touched, `<part id> (<link>)`: a load jammed in a machine of sixty

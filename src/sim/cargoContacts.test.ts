@@ -9,6 +9,7 @@ import type { PartInstance } from '../core/types'
 import { SCENE_VERSION } from '../core/types'
 import { buildPackage } from './buildPackage'
 import type { PackageManifest } from './buildPackage'
+import { faceGap } from './cargoContacts'
 import { SimWorld } from './world'
 
 // What a test run's cargo snapshot says each body touches (cargoContacts.ts), in a real SimWorld: the part under it,
@@ -24,6 +25,14 @@ const deck = buildPackage(
   { id: 'acme.deck', name: 'Deck', geometry: { kind: 'rig', links: [{ name: 'deck', shape: { kind: 'box', size: [4, 0.1, 1.4] }, offset: [0, -0.05, 0], conveys: true }], joints: [], bounds: { length: 4, width: 1.4, top: 0.1 } } },
   'definePart({ step(ctx) { ctx.setSurfaceVelocity({ x: 0, y: 0, z: 0 }) } })',
 )
+
+const pallet = JSON.parse(readFileSync(join(repo, 'examples', 'parts', 'pallet', 'rig.json'), 'utf8')) as { id: string; name: string; geometry: PackageManifest['geometry'] }
+const palletPkg = buildPackage({ id: pallet.id, name: pallet.name, geometry: pallet.geometry }, readFileSync(join(repo, 'examples', 'parts', 'pallet', 'behavior.ts'), 'utf8'))
+const solid = (id: string, size: [number, number, number]): ReturnType<typeof buildPackage> =>
+  buildPackage(
+    { id, name: id, geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size }, offset: [0, size[1] / 2, 0] }], joints: [], bounds: { length: size[0], width: size[2], top: size[1] } } },
+    'definePart({ step() {} })',
+  )
 
 const at = (id: string, x: number, y: number): PartInstance => ({ id, type: 'part', packageId: 'oip.box', position: [x, y, 0], rotationY: 0, params: {} })
 
@@ -77,5 +86,80 @@ describe('cargo contacts', () => {
     const f = w.frame()
     expect(w.cargoContacts().get(f.ids[f.partIds.indexOf('case')]!)).toEqual(['m (deck)'])
     w.dispose()
+  })
+
+  it("names a solid whose square corner holds a pallet, though its rounded edges stand 12 mm off", () => {
+    // a turned box hanging 4 mm below a conveyed pallet's top stops it on its square corner; Jolt's rounded-shape
+    // distance puts the two 12 mm apart
+    const moving = buildPackage(
+      { id: 'acme.belt', name: 'Belt', geometry: { kind: 'rig', links: [{ name: 'deck', shape: { kind: 'box', size: [6, 0.04, 0.8] }, offset: [0, -0.02, 0], conveys: true }], joints: [], bounds: { length: 6, width: 0.8, top: 0.04 } } },
+      'definePart({ step(ctx) { ctx.setSurfaceVelocity({ x: 0.4, y: 0, z: 0 }) } })',
+    )
+    const run = (drop: number): string[] | undefined => {
+      const res = validateScene({
+        version: SCENE_VERSION,
+        packages: [moving, palletPkg, solid('acme.post', [0.43238, 0.67, 0.456])],
+        parts: [
+          { id: 'belt', type: 'part', packageId: 'acme.belt', position: [8, 0.4, -1.1], rotationY: 0, params: {} },
+          { id: 'post', type: 'part', packageId: 'acme.post', position: [9.42819, 0.544 - drop, -1.39047], rotationY: 1.2549, params: {} },
+          { id: 'pal', type: 'part', packageId: 'oip.pallet', position: [7.6, 0.472, -1.12], rotationY: 0, params: { size: '1200x800', height: 0.144 } },
+        ],
+      })
+      if (!res.ok) throw new Error(res.errors.join('; '))
+      const w = new SimWorld(Jolt, res.scene)
+      w.setBehaviorInputTags({})
+      for (let i = 0; i < 360; i++) w.step()
+      const f = w.frame()
+      const j = f.partIds.indexOf('pal')
+      const x = f.positions[j * 3]!
+      const out = x < 9 ? w.cargoContacts().get(f.ids[j]!) : undefined
+      w.dispose()
+      return out
+    }
+    expect(run(0.004)).toContain('post')
+    expect(run(-0.008)).toBeUndefined()
+  })
+
+  it('names nothing beside a case that its square faces stand clear of', () => {
+    const res = validateScene({
+      version: SCENE_VERSION,
+      packages: [deck, box, solid('acme.wall', [0.1, 0.5, 1])],
+      parts: [
+        { id: 'deck', type: 'part', packageId: 'acme.deck', position: [0, 1, 0], rotationY: 0, params: {} },
+        { ...at('case', 0, 1.3), params: { length: 0.4, width: 0.4, height: 0.3 } },
+        { id: 'near', type: 'part', packageId: 'acme.wall', position: [0.252, 1, 0], rotationY: 0, params: {} },
+        { id: 'far', type: 'part', packageId: 'acme.wall', position: [-0.28, 1, 0], rotationY: 0, params: {} },
+      ],
+    })
+    if (!res.ok) throw new Error(res.errors.join('; '))
+    const w = new SimWorld(Jolt, res.scene)
+    w.setBehaviorInputTags({})
+    for (let i = 0; i < 240; i++) w.step()
+    const f = w.frame()
+    expect(w.cargoContacts().get(f.ids[f.partIds.indexOf('case')]!)).toEqual(['deck', 'near'])
+    w.dispose()
+  })
+})
+
+describe('faceGap', () => {
+  const square = (y: number, s = 1, dx = 0): [number, number, number][] => [
+    [dx - s, y, -s],
+    [dx + s, y, -s],
+    [dx + s, y, s],
+    [dx - s, y, s],
+  ]
+  it('measures facing faces along the axis, negative where they overlap', () => {
+    expect(faceGap([0, 1, 0], square(0), square(0.01))).toBeCloseTo(0.01, 9)
+    expect(faceGap([0, 1, 0], square(0), square(-0.004, 0.5))).toBeCloseTo(-0.004, 9)
+  })
+  it('takes the nearest point of a tilted face over the overlap only', () => {
+    // face 2 rises 0.1 per metre along x and overlaps face 1 from x = 0.5 to 1
+    const tilted: [number, number, number][] = [[0.5, 0.02, -1], [2.5, 0.22, -1], [2.5, 0.22, 1], [0.5, 0.02, 1]]
+    expect(faceGap([0, 1, 0], square(0), tilted)).toBeCloseTo(0.02, 9)
+  })
+  it('is undefined for faces that miss each other, stand edge-on or are not polygons', () => {
+    expect(faceGap([0, 1, 0], square(0), square(0.01, 1, 3))).toBeUndefined()
+    expect(faceGap([1, 0, 0], square(0), square(0.01))).toBeUndefined()
+    expect(faceGap([0, 1, 0], square(0).slice(0, 2), square(0.01))).toBeUndefined()
   })
 })

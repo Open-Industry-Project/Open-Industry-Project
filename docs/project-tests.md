@@ -404,7 +404,9 @@ are the boxes", which is what you need to place a `count` zone or a `passed` gat
 box that tips or falls. `--json` carries it as `cargo` per test, and the agent's `run_test` takes the same times as
 `cargo` (core/project/projectProbe.ts `CargoSnapshots` serves both).
 The `touching` column names what each body's shape is within 5 mm of (sim/cargoContacts.ts), not what carries it: a
-body riding one deck also lists a second deck or a frame that lies up to 5 mm under it.
+body riding one deck also lists a second deck or a frame that lies up to 5 mm under it. The distance is the square
+faces', as the physics pushes on them, not Jolt's rounded-edge distance, which puts a corner that holds a box up to
+tens of millimetres away.
 
 **Why a check failed is printed with it.** A failed check says what was wrong; the cause is in the other tags
 just before (a stop went on, an eye saw a box). The run is deterministic, so a failed test is run a second time
