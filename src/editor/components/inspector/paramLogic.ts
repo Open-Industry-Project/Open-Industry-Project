@@ -11,7 +11,14 @@ export function isArrayKind(k: ParamSpec['kind']): boolean {
   return k === 'wallRules' || k === 'numberList'
 }
 
-const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+/** whether a field offers Capture Pose for a rig whose posable joint row is `jointCount` long: a plain pose grid
+ *  (not a program's steps, not a row set) whose row width fits the row. The jogged banner reads it too, so it
+ *  never names a button the panel does not show. */
+export function offersCapture(spec: ParamSpec, jointCount: number | undefined): boolean {
+  return spec.kind === 'numberList' && !spec.program && !spec.rowsOf && jointCount !== undefined && spec.arity === jointCount
+}
+
+const isFiniteNumber =(v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 /** whether a param value differs from the spec default (drives the revert affordance) */
 export function isModified(spec: ParamSpec, v: ParamValue | undefined): boolean {

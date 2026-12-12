@@ -33,6 +33,7 @@ import {
   knownMarks,
   ownSpec,
   normalizeNumber,
+  offersCapture,
   rowsEqual,
   sharedParam,
   shownNumber,
@@ -87,7 +88,7 @@ const M = defineMessages('inspector.paramField', {
   setpointBound: 'While the scene runs, this part reads “{tag}” instead of this value. It reads 0 while nothing drives that tag.',
 })
 
-export { buildGroupTree } from './paramLogic'
+export { buildGroupTree, offersCapture } from './paramLogic'
 
 // a product's own settings (productSettings.tsx) render only under a product param, so they load when one shows
 const ProductSettings = lazy(() => import('./productSettings').then((m) => ({ default: m.ProductSettings })))
@@ -608,7 +609,7 @@ export function ParamField({
       }
       // teach-pendant capture: offered when the selected rig's joint row fits this grid's row width. A fixed-row
       // grid (a single pose) takes the capture as its value; a table appends it.
-      const canCapture = canPose === spec.arity
+      const canCapture = offersCapture(spec, canPose)
       const onCapture = canCapture
         ? () => {
             const captured = capturePose!()

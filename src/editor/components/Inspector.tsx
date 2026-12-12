@@ -23,7 +23,7 @@ import { sceneDisplayUnits } from '../../core/scene/sceneUnits'
 import type { LiveEditGate } from './inspector/fields'
 import { ContextMenu, menuItemsFor } from './inspector/menu'
 import type { OpenCtx, PropMenuState } from './inspector/menu'
-import { GroupSection, ParamField, buildGroupTree } from './inspector/paramField'
+import { GroupSection, ParamField, buildGroupTree, offersCapture } from './inspector/paramField'
 import { buildSceneTagIndex, firstTagKey, sharedSpecs } from './inspector/paramLogic'
 import type { SceneTagIndex, SelectionKindSpecs } from './inspector/paramLogic'
 import { HoldsSection } from './inspector/holds'
@@ -51,6 +51,7 @@ const M = defineMessages('inspector', {
   creditFrom: 'from {from}',
   usedBanner: 'Operated by Use. Showing its current state, not the saved one.',
   joggedBanner: 'Jogged with the pose gizmo. Not saved: Capture Pose keeps it.',
+  joggedBannerNoCapture: 'Jogged with the pose gizmo. Not saved.',
   reset: 'Reset',
   sessionCopy:
     "Name and Category are the part's own. The fields below them only preview this copy and are dropped when you go back; each placed {kind} keeps its own.",
@@ -441,7 +442,12 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
   // numberList grid (waypoints / idle pose) can offer "Capture Pose" (see controller.captureRigPose)
   const capturePose = !multi && part.type === 'part' && controller ? () => controller.captureRigPose(part.id) : undefined
   // ...and the way back: show a waypoint's (or a Move step's) joint row on the arm, while the scene is stopped
-  const previewPose = !multi && part.type === 'part' && controller && !state.running ? (row: readonly number[]) => controller.previewRigPose(part.id, row) : undefined
+  // the jogged banner names Capture Pose only when one of this part's grids offers it (an AGV's waypoint rows are
+  // wider than its one posable joint, so none does)
+  const jogged = !multi && !state.running && state.joggedIds.includes(part.id)
+  const jointCount = jogged ? capturePose?.()?.length : undefined
+  const joggedCanCapture = jogged && editableSpecs.some((s) => offersCapture(s, jointCount))
+  const previewPose = !multi && part.type === 'part' && controller && !state.running ?(row: readonly number[]) => controller.previewRigPose(part.id, row) : undefined
   // a tag field forces the program variable its tag names, only while the scene runs (inspector/tagForce.tsx)
   const forcing = state.running ? controller : null
 
@@ -512,7 +518,7 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
           way to keep it (Capture Pose, on the pose and waypoint grids) and the way back. See controller useSessions. */}
       {!multi && !state.running && state.joggedIds.includes(part.id) && (
         <div className="inspector-used" role="status" data-testid="inspector-jogged">
-          <span>{t(M.joggedBanner)}</span>
+          <span>{t(joggedCanCapture ? M.joggedBanner : M.joggedBannerNoCapture)}</span>
           <button type="button" data-testid="inspector-jogged-reset" onClick={() => controller?.resetJog(part.id)}>
             {t(M.reset)}
           </button>
