@@ -9,7 +9,8 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
 ## Parts
 
 - **`npm run catalog`** - every part: footprint / origin / conveyor ends / zones / beams at default params, PLC
-  signals, params by group. `-- <partId>` shows one part in full with each param's range, unit and doc line;
+  signals, params by group. A part whose solids reach more than 0.1 m past its footprint (a machine from a model, whose
+  footprint is its bed) also prints how far they reach. `-- <partId>` shows one part in full with each param's range, unit and doc line;
   `-- <partId> --params length=4,...` its frame facts at those params; `--verbose`; `--json` carries every param's
   full spec. A part of your own: `-- <part-folder>` (baked as `add-part` bakes it), `-- <project-folder>` (every part
   in that project's library), or `-- <partId> --project <project-folder>` (the project's parts answer to their ids

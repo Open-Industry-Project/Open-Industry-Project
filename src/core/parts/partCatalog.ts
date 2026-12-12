@@ -14,6 +14,7 @@ import type { PartPackage } from './partPackage'
 import { partLocalPorts } from './partPorts'
 import { withParamArgs, type ParamArgs } from './partParamArgs'
 import { beamCopyOffsets, qApply, resolvedBeamRange, resolvedBoxSize, rigWorldPoses, type RigParams } from '../rig/rigPose'
+import { rigSolids } from '../rig/rigSolids'
 import { createSdkPart } from '../scene/scene'
 
 /** A param as declared: its key plus every field of its spec (label, desc, group, unit, range, options...). */
@@ -42,6 +43,9 @@ export interface CatalogFrame {
   footprint?: { x: Range; y: Range; z: Range }
   /** where the origin sits along each horizontal axis of the footprint */
   origin?: { x: string; z: string }
+  /** the box around the part's collision solids at rest, given only where it reaches past the footprint: a machine
+   *  from a model has its bed's plan as its footprint, and its body (an operator panel, a frame) can stand outside it */
+  solids?: { x: Range; y: Range; z: Range }
   /** conveying ends (part-local): 'back' feeds in and 'front' discharges while the speed is positive */
   ends?: { end: 'front' | 'back'; at: [number, number, number]; out: [number, number]; faceWidth: number }[]
   /** the ports it declares (PartPort), part-local: where a conveyor joins it by name */
@@ -131,6 +135,28 @@ export function catalogFrame(pkg: PartPackage, args?: ParamArgs): CatalogFrame {
   const z: Range = [r3(cz - fp.hz), r3(cz + fp.hz)]
   frame.footprint = { x, y: [r3(fp.y0), r3(fp.y1)], z }
   frame.origin = { x: originAlong(x[0], x[1], 'X'), z: originAlong(z[0], z[1], 'Z') }
+  if (pkg.geometry.kind === 'rig') {
+    const params = part.params as RigParams
+    const lo = [Infinity, Infinity, Infinity]
+    const hi = [-Infinity, -Infinity, -Infinity]
+    // side guards and rails left out, as the layout check leaves them out: a neighbour's guard at a join is trimmed
+    const guards = new Set(pkg.geometry.links.filter((l) => l.sideGuard || l.sideRail).map((l) => l.name))
+    for (const sol of rigSolids(pkg.geometry, params, params as unknown as Record<string, unknown>)) {
+      if (guards.has(sol.link)) continue
+      for (let i = 0; i < 8; i++) {
+        const c = qApply(sol.quat, [i & 1 ? sol.he[0] : -sol.he[0], i & 2 ? sol.he[1] : -sol.he[1], i & 4 ? sol.he[2] : -sol.he[2]])
+        for (let k = 0; k < 3; k++) {
+          lo[k] = Math.min(lo[k]!, c[k]! + sol.pos[k]!)
+          hi[k] = Math.max(hi[k]!, c[k]! + sol.pos[k]!)
+        }
+      }
+    }
+    // a frame that overhangs a few centimetres is not news; a body standing well outside it is
+    const past = 0.1
+    if (lo[0]! < x[0] - past || hi[0]! > x[1] + past || lo[2]! < z[0] - past || hi[2]! > z[1] + past) {
+      frame.solids = { x: [r3(lo[0]!), r3(hi[0]!)], y: [r3(lo[1]!), r3(hi[1]!)], z: [r3(lo[2]!), r3(hi[2]!)] }
+    }
+  }
   const ends = conveyorLocalEnds(part)
   if (ends.length > 0) {
     frame.ends = ends.map((e) => ({ end: e.end, at: [r3(e.x), r3(e.y ?? 0), r3(e.z)], out: [r3(e.outX), r3(e.outZ)], faceWidth: r3(e.faceWidth) }))
@@ -281,6 +307,7 @@ function frameLines(e: CatalogEntry, verbose: boolean): string[] {
   const at = e.frameParams ? `at ${Object.entries(e.frameParams).map(([k, v]) => `${k}=${formatValue(v)}`).join(', ')}` : 'default params'
   if (f.footprint) out.push(`  footprint (m, part-local, ${at}): ${box(f.footprint)}`)
   if (f.origin) out.push(`  origin: x ${f.origin.x}, z ${f.origin.z}`)
+  if (f.solids) out.push(`  solids reach (m, part-local, ${at}): ${box(f.solids)}, past the footprint: keep other parts' lanes clear of them`)
   for (const end of f.ends ?? []) out.push(`  end ${end.end.padEnd(5)} at ${v3(end.at)} facing ${v3(end.out)} (x, z), ${end.faceWidth} m wide`)
   for (const port of f.ports ?? []) out.push(`  port ${port.name}: at ${v3(port.at)} facing ${v3(port.out)} (x, z), cargo ${port.flow === 'both' ? 'either way' : port.flow}  (npm run snap-part -- <conveyor> --host <this part> --port ${port.name})`)
   const zones = f.zones ?? []
