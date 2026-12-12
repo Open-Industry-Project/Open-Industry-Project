@@ -922,6 +922,13 @@
           "items": {
             "$ref": "#/$defs/MeshNodeSpin"
           }
+        },
+        "slideNodes": {
+          "description": "nodes of the model that slide with a drive and wrap every pitch: a modular belt's top or a chain's links, whose\nshape repeats every pitch, so a slide of one pitch and back looks like an endless run. The other half of\n{@link spinNodes}: a node turns or slides with a drive, nothing more. Render-only, not on an arrayed link. See\n{@link MeshNodeSlide}.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MeshNodeSlide"
+          }
         }
       },
       "additionalProperties": false,
@@ -993,6 +1000,37 @@
         "nodes",
         "axis",
         "radius"
+      ]
+    },
+    "MeshNodeSlide": {
+      "description": "One `slideNodes` entry on a mesh link: the model nodes that slide alike. Each named node, with what is under it,\nmoves along `axis` (in the node's own frame) at `speed` m/s while the sim runs, and goes back by `pitch` each time\nit has moved one, so it never leaves its place by more than a pitch. A belt top whose ridges repeat every 25.3 mm\nand carries cargo toward the part's +X slides along `[1, 0, 0]` with a pitch of 0.0253.",
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "description": "GLB node names among those the link draws",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "axis": {
+          "description": "the direction it moves for a positive speed, in each node's own frame",
+          "$ref": "#/$defs/Vec3Tuple"
+        },
+        "pitch": {
+          "description": "the distance after which the node's shape repeats (m), so the jump back by it does not show",
+          "type": "number"
+        },
+        "speed": {
+          "description": "the value that drives it, in m/s: one the behavior reports (`ctx.report`), else the param of that name. Left\nout, it is the conveyor's declared speed param; a part that is no conveyor must name it.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "nodes",
+        "axis",
+        "pitch"
       ]
     },
     "RigLabelShape": {

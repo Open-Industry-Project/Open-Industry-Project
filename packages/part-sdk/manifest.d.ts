@@ -320,6 +320,11 @@ export interface RigMeshShape {
      *  drums and sprockets, turned as modelled with no link, joint or servo each. Render-only: cargo is moved by the
      *  `conveys` decks. Not on an arrayed link. See {@link MeshNodeSpin}. */
     spinNodes?: MeshNodeSpin[];
+    /** nodes of the model that slide with a drive and wrap every pitch: a modular belt's top or a chain's links, whose
+     *  shape repeats every pitch, so a slide of one pitch and back looks like an endless run. The other half of
+     *  {@link spinNodes}: a node turns or slides with a drive, nothing more. Render-only, not on an arrayed link. See
+     *  {@link MeshNodeSlide}. */
+    slideNodes?: MeshNodeSlide[];
 }
 
 /**
@@ -335,6 +340,24 @@ export interface MeshNodeSpin {
     axis: Vec3Tuple;
     /** the radius at which the surface moves at `speed` (m): the roller's own radius for no slip */
     radius: number;
+    /** the value that drives it, in m/s: one the behavior reports (`ctx.report`), else the param of that name. Left
+     *  out, it is the conveyor's declared speed param; a part that is no conveyor must name it. */
+    speed?: string;
+}
+
+/**
+ * One `slideNodes` entry on a mesh link: the model nodes that slide alike. Each named node, with what is under it,
+ * moves along `axis` (in the node's own frame) at `speed` m/s while the sim runs, and goes back by `pitch` each time
+ * it has moved one, so it never leaves its place by more than a pitch. A belt top whose ridges repeat every 25.3 mm
+ * and carries cargo toward the part's +X slides along `[1, 0, 0]` with a pitch of 0.0253.
+ */
+export interface MeshNodeSlide {
+    /** GLB node names among those the link draws */
+    nodes: string[];
+    /** the direction it moves for a positive speed, in each node's own frame */
+    axis: Vec3Tuple;
+    /** the distance after which the node's shape repeats (m), so the jump back by it does not show */
+    pitch: number;
     /** the value that drives it, in m/s: one the behavior reports (`ctx.report`), else the param of that name. Left
      *  out, it is the conveyor's declared speed param; a part that is no conveyor must name it. */
     speed?: string;

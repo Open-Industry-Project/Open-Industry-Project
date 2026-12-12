@@ -40,7 +40,7 @@ import { buildRigGizmo } from './rigGizmo'
 import { LAMP_OFF_COLOR, ownedMeshLamp, paintLamp, SQUASH_TAU } from './rigLamps'
 import type { LampMat } from './rigLamps'
 import { createProcGeometry } from './rigProcedural'
-import { advanceNodeSpins, collectNodeSpins, restNodeSpins } from './nodeSpin'
+import { advanceNodeSpins, collectNodeSlides, collectNodeSpins, restNodeSpins } from './nodeSpin'
 import type { NodeSpin } from './nodeSpin'
 import { createRigPlacement } from './rigPlacement'
 import { placePosedArray } from './rigArrayPose'
@@ -295,7 +295,7 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
   const paramMeshes: { group: Group; sizeParams: NonNullable<Extract<RigShape, { kind: 'mesh' }>['sizeParams']> }[] = []
   // ...and those of them that re-tile a repeating texture along the stretch instead of smearing it (tileUv)
   const tiledMeshLinks: TiledMeshLink[] = []
-  // spinNodes: the model nodes that turn with a drive (nodeSpin.ts), collected as each link's model arrives
+  // spinNodes and slideNodes: the model nodes that turn or slide with a drive (nodeSpin.ts), collected as each link's model arrives
   const nodeSpins: NodeSpin[] = []
   const tintColorParam = (cm: { mat: MeshStandardMaterial; param: string; lamp?: LampMat }, params: RigParams): void => {
     const v = params[cm.param]
@@ -311,7 +311,7 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
       cm.mat.color.set(v.slice(0, 7))
     }
   }
-  const hasNodeSpins = geo.links.some((l) => l.shape.kind === 'mesh' && l.shape.spinNodes !== undefined && !l.array)
+  const hasNodeSpins = geo.links.some((l) => l.shape.kind === 'mesh' && (l.shape.spinNodes !== undefined || l.shape.slideNodes !== undefined) && !l.array)
   // a param-driven offset (C-paramgeo) or a whole-bed incline makes the refresh re-place the links (placeLinks)
   const paramPose = !!geo.inclineParam || geo.links.some((l) => !!l.offsetParams || !!l.rotationParams)
   // C-emissive: a link with a lamp (`lamps`) gets its own material so it can be lit per-tick. `off` is the
@@ -550,11 +550,13 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
       } else {
         const poolable = poolableLink(link)
         const spinNodes = link.shape.spinNodes
-        attachMesh(g, root, meshShape, assets, single, perMat, referencedNodes, poolable || tiled || spinNodes ? (inst) => {
+        const slideNodes = link.shape.slideNodes
+        attachMesh(g, root, meshShape, assets, single, perMat, referencedNodes, poolable || tiled || spinNodes || slideNodes ? (inst) => {
           prepareTiled(inst)
           if (poolable) tagPoolLeaves(inst)
           // after the pool tags: a turning node's meshes come back out of the pool
           if (spinNodes) nodeSpins.push(...collectNodeSpins(inst, spinNodes, pkg.conveyor?.speedParam))
+          if (slideNodes) nodeSpins.push(...collectNodeSlides(inst, slideNodes, pkg.conveyor?.speedParam))
         } : undefined, owned)
       }
       if (!link.lamps?.length && link.colorParam && !link.finish && link.shape.material) {
@@ -859,7 +861,7 @@ export function buildRig(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>,
     : undefined
   const conveyorSpeedKey = pkg.conveyor?.speedParam
   const procTick = proc.tick
-  // spinNodes turn at a value the behavior reports while the sim runs (a program-commanded speed), else at the
+  // spinNodes and slideNodes move at a value the behavior reports while the sim runs (a program-commanded speed), else at the
   // part's param of that name: the rule geometry()'s spin and scroll follow (rigProcedural.ts)
   let nodeSpinValues: Record<string, number | boolean> | null = null
   let nodeSpinParams: Record<string, ParamValue> = hasNodeSpins ? resolvePartParams(paramSpecs, {}) : {}

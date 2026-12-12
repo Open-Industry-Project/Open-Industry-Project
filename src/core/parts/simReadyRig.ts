@@ -3,7 +3,7 @@
 // fields give what the link is. Pure: it reads the parsed glTF JSON and returns the rig, bounds, ports and conveyor,
 // or the problems that stop it. The model itself is the part's one asset, carved into links by `keepNode` and
 // `hideNodes`.
-import type { ConveyorDecl, MeshNodeSpin, PartPort, RigGeometry, RigJoint, RigLink } from './partPackage'
+import type { ConveyorDecl, MeshNodeSlide, MeshNodeSpin, PartPort, RigGeometry, RigJoint, RigLink } from './partPackage'
 import { apply, emptyBox, growBox, isEmpty, mul, nodeMatrix, type Box3Like } from '../glbBox'
 
 /** The convention's version this reader knows. */
@@ -18,9 +18,9 @@ type GltfNode = any
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 /** The fields a node's `extras.oip` may hold. Each but `link`, `flow`, `joint` and `port` is a RigLink field;
- *  `lamps` go on the mesh link that draws the node, and `spinNodes` on that link's mesh shape. */
+ *  `lamps` go on the mesh link that draws the node, and `spinNodes` and `slideNodes` on that link's mesh shape. */
 const LINK_FIELDS = ['shape', 'hidden', 'collision', 'conveys', 'bed', 'friction', 'sideGuard', 'sideRail', 'beam', 'zone', 'grip', 'loadCell', 'camera', 'array'] as const
-const NODE_FIELDS = new Set<string>(['link', 'flow', 'joint', 'port', 'lamps', 'spinNodes', ...LINK_FIELDS])
+const NODE_FIELDS = new Set<string>(['link', 'flow', 'joint', 'port', 'lamps', 'spinNodes', 'slideNodes', ...LINK_FIELDS])
 const SCENE_FIELDS = new Set(['v', 'id', 'name', 'description', 'category', 'attribution', 'origin', 'conveyor'])
 
 /** What the scene's `extras.oip` says about the part. */
@@ -208,6 +208,8 @@ export function simReadyPart(json: GltfJson, asset = 'model'): SimReadyResult {
     if (o.lamps !== undefined && !Array.isArray(o.lamps)) problems.push(`node "${n.name}": extras.oip.lamps is a list of RigLamp`)
     if (o.spinNodes !== undefined && (!Array.isArray(o.spinNodes) || !o.spinNodes.every(isObj)))
       problems.push(`node "${n.name}": extras.oip.spinNodes is a list of MeshNodeSpin`)
+    if (o.slideNodes !== undefined && (!Array.isArray(o.slideNodes) || !o.slideNodes.every(isObj)))
+      problems.push(`node "${n.name}": extras.oip.slideNodes is a list of MeshNodeSlide`)
     if (o.shape !== undefined && !isObj(o.shape)) problems.push(`node "${n.name}": extras.oip.shape is a RigShape object`)
     if (o.joint !== undefined && o.hidden === true && n.node.mesh != null)
       problems.push(`node "${n.name}": a node that moves cannot be hidden while it draws; put the hidden collider on a child node`)
@@ -291,24 +293,25 @@ export function simReadyPart(json: GltfJson, asset = 'model'): SimReadyResult {
       ;(drawn.lamps ??= []).push(...(o.lamps as NonNullable<RigLink['lamps']>))
       for (const l of o.lamps as { name?: string }[]) handles.lamps.push(l.name ?? drawn.name)
     }
-    if (o.spinNodes !== undefined) {
-      // each entry turns nodes the same mesh link draws; without `nodes` it turns this node
+    for (const key of ['spinNodes', 'slideNodes'] as const) {
+      if (o[key] === undefined) continue
+      // each entry moves nodes the same mesh link draws; without `nodes` it moves this node
       const owner = isMover(n) ? n : moverOf(n)
       const drawn = meshLinkOf.get(owner)!
-      const shape = drawn.shape as { spinNodes?: MeshNodeSpin[] }
-      for (const s of o.spinNodes as Record<string, unknown>[]) {
+      const shape = drawn.shape as { spinNodes?: MeshNodeSpin[]; slideNodes?: MeshNodeSlide[] }
+      for (const s of o[key] as Record<string, unknown>[]) {
         const names = s.nodes === undefined ? [n.name] : s.nodes
         if (!Array.isArray(names) || !names.every((x) => typeof x === 'string')) {
-          problems.push(`node "${n.name}": extras.oip.spinNodes[].nodes is a list of node names`)
+          problems.push(`node "${n.name}": extras.oip.${key}[].nodes is a list of node names`)
           continue
         }
         for (const name of names) {
           const t = byName.get(name)
-          if (!t) problems.push(`node "${n.name}": extras.oip.spinNodes names "${name}", which is not a node of the model`)
+          if (!t) problems.push(`node "${n.name}": extras.oip.${key} names "${name}", which is not a node of the model`)
           else if ((isMover(t) ? t : moverOf(t)) !== owner)
-            problems.push(`node "${n.name}": extras.oip.spinNodes names "${name}", which ${drawn.name} does not draw (a joint moves one of them)`)
+            problems.push(`node "${n.name}": extras.oip.${key} names "${name}", which ${drawn.name} does not draw (a joint moves one of them)`)
         }
-        ;(shape.spinNodes ??= []).push({ ...s, nodes: names } as unknown as MeshNodeSpin)
+        ;((shape[key] ??= []) as unknown[]).push({ ...s, nodes: names })
       }
     }
     if (isObj(o.port)) {

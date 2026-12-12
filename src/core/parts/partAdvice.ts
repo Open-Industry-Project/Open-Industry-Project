@@ -200,11 +200,13 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
             const carved = { ...l.shape, drawnElsewhere: drawnElsewhere(rig.links, l) }
             const b = json ? meshLinkBox(json, carved) : null
             const extras = json ? nodeRefExtras(json, carved) : []
-            // a spinNodes name the link does not draw turns nothing, with no error at run time
-            if (json && l.shape.spinNodes) {
+            // a spinNodes or slideNodes name the link does not draw moves nothing, with no error at run time
+            for (const key of ['spinNodes', 'slideNodes'] as const) {
+              const list = l.shape[key]
+              if (!json || !list) continue
               const drawn = meshLinkNodeNames(json, carved)
-              const lost = [...new Set(l.shape.spinNodes.flatMap((sp) => sp.nodes))].filter((n) => !drawn.has(n))
-              if (lost.length > 0) warn(`link "${l.name}": spinNodes names ${lost.slice(0, 6).map((n) => `"${n}"`).join(', ')}${lost.length > 6 ? ` and ${lost.length - 6} more` : ''}, which this link does not draw (not a node of the model, or taken out by \`hideNodes\`, \`keepNode\` or another link), so nothing turns`)
+              const lost = [...new Set(list.flatMap((sp) => sp.nodes))].filter((n) => !drawn.has(n))
+              if (lost.length > 0) warn(`link "${l.name}": ${key} names ${lost.slice(0, 6).map((n) => `"${n}"`).join(', ')}${lost.length > 6 ? ` and ${lost.length - 6} more` : ''}, which this link does not draw (not a node of the model, or taken out by \`hideNodes\`, \`keepNode\` or another link), so nothing ${key === 'spinNodes' ? 'turns' : 'slides'}`)
             }
             // a whole-scene link still draws a node that a `node` link of the same model names
             if (json && l.shape.node === undefined) {

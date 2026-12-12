@@ -1,6 +1,6 @@
 import { Group, Mesh, Object3D, Quaternion, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
-import { advanceNodeSpins, collectNodeSpins, restNodeSpins } from './nodeSpin'
+import { advanceNodeSpins, collectNodeSlides, collectNodeSpins, restNodeSpins } from './nodeSpin'
 
 /** a model instance with two rollers (one turned a quarter turn about Y as modelled) and a frame */
 function model(): { inst: Group; a: Object3D; b: Object3D; frame: Mesh } {
@@ -68,5 +68,32 @@ describe('spinNodes: model nodes that turn with a drive', () => {
   it('names no drive when the entry and the part name none, so it holds still', () => {
     const { inst } = model()
     expect(collectNodeSpins(inst, [{ nodes: ['Roller_01'], axis: [0, 0, 1], radius: 0.1 }], undefined)[0]!.speed).toBe('')
+  })
+})
+
+describe('slideNodes: model nodes that slide with a drive and wrap every pitch', () => {
+  it('slides each node along its own axis, wraps it every pitch, either way, and puts it back at rest', () => {
+    const { inst, a, b } = model()
+    a.position.set(1, 2, 3)
+    const slides = collectNodeSlides(inst, [{ nodes: ['Roller_01', 'Roller_02', 'Gone'], axis: [1, 0, 0], pitch: 0.025 }], 'speed')
+    expect(slides.map((s) => s.node.name)).toEqual(['Roller_01', 'Roller_02'])
+    expect((a.children[0] as Mesh).userData.poolUnit).toBeUndefined()
+    // 0.4 m/s for 0.05 s is 20 mm, inside one pitch
+    expect(advanceNodeSpins(slides, () => 0.4, 0.05)).toBe(true)
+    expect(a.position.x).toBeCloseTo(1.02, 9)
+    expect([a.position.y, a.position.z]).toEqual([2, 3])
+    // Roller_02 is turned a quarter about Y as modelled, so its own +X is the parent's -Z
+    expect(b.position.z).toBeCloseTo(-0.02, 9)
+    expect(b.position.x).toBeCloseTo(0, 9)
+    // 10 mm more is 30 mm, one pitch and 5 mm: it wraps to 5 mm
+    advanceNodeSpins(slides, () => 0.4, 0.025)
+    expect(a.position.x).toBeCloseTo(1.005, 9)
+    // backwards past its rest it wraps to the far end of the pitch
+    advanceNodeSpins(slides, () => -0.4, 0.025)
+    expect(a.position.x).toBeCloseTo(1.02, 9)
+    expect(a.quaternion.angleTo(new Quaternion())).toBe(0)
+    expect(restNodeSpins(slides)).toBe(true)
+    expect(a.position.toArray()).toEqual([1, 2, 3])
+    expect(b.position.toArray()).toEqual([0, 0, 0])
   })
 })

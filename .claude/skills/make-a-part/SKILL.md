@@ -87,7 +87,8 @@ lines say what a case and a pallet did when set on the deck with the part runnin
 rests above the deck top or ends against a named link has a solid in its way; one that never moves may only be
 waiting for signals the trial does not give together. When the case does not fit the lane the line says so: run it
 again with the machine's own product, `--load <length>x<width>x<height>`. The model's own
-rollers, drums and sprockets turn with the drive when the mesh link names them in `spinNodes` (same guide section).
+rollers, drums and sprockets turn with the drive when the mesh link names them in `spinNodes`, and a belt top or a
+chain slides with it in `slideNodes` (same guide section).
 
 ## 4. Prove it in a scene
 

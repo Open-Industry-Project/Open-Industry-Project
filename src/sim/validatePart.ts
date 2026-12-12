@@ -290,11 +290,14 @@ export function validatePart(manifest: PackageManifest, behaviorSource: string):
   // conveyor there is nothing to turn with, and it would sit frozen while the sim runs.
   const unnamed = pkg.conveyor?.speedParam === undefined && drawn.some((p) => (p.spin && p.spin.speed === undefined) || (p.scroll && p.scroll.speed === undefined))
   if (unnamed) diagnostics.push({ kind: 'package', message: "geometry(): a submesh's spin or scroll names no speed, and this part declares no conveyor speed param to turn with; name the param that drives it (spin: { ..., speed: 'fanSpeed' })" })
-  // The same rule for a mesh link's spinNodes, which turn nodes of the model.
+  // The same rule for a mesh link's spinNodes and slideNodes, which move nodes of the model.
   if (pkg.conveyor?.speedParam === undefined && manifest.geometry.kind === 'rig') {
     for (const l of manifest.geometry.links) {
-      if (l.shape.kind === 'mesh' && l.shape.spinNodes?.some((sp) => sp.speed === undefined)) {
-        diagnostics.push({ kind: 'rig', message: `link "${l.name}": a spinNodes entry names no speed, and this part declares no conveyor speed param to turn with; name the param that drives it (spinNodes: [{ ..., speed: 'fanSpeed' }])` })
+      if (l.shape.kind !== 'mesh') continue
+      for (const key of ['spinNodes', 'slideNodes'] as const) {
+        if (l.shape[key]?.some((sp) => sp.speed === undefined)) {
+          diagnostics.push({ kind: 'rig', message: `link "${l.name}": a ${key} entry names no speed, and this part declares no conveyor speed param to move with; name the param that drives it (${key}: [{ ..., speed: 'fanSpeed' }])` })
+        }
       }
     }
   }

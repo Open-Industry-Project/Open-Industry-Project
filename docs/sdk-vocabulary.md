@@ -57,7 +57,7 @@ A one-box conveyor is a rig with one `conveys` box. There is no separate deck ge
 - **`material`** names a package material. **`color`** is a flat tint.
 - Belt scroll and roller spin go with the finish: they are how that material looks when it moves. A drawn submesh
   can also declare `scroll` and `spin` itself (a chain's links, a pulley). A mesh link turns its model's own nodes
-  (rollers, drums) with `spinNodes`.
+  (rollers, drums) with `spinNodes` and slides them (a belt top, a chain) with `slideNodes`.
 - **`outline`** is a primitive link's wireframe edge colour. **`opacity`** on a link is idle translucency. On a lamp
   it is the lit lens.
 

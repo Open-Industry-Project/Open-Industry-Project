@@ -156,6 +156,15 @@ describe('simReadyPart', () => {
     expect(part.geometry.links.some((l) => l.name === 'Drum')).toBe(false)
   })
 
+  it('puts slideNodes on the mesh shape that draws the node, as it puts spinNodes', () => {
+    const json = machine({})
+    json.nodes.push({ name: 'Belt', translation: [0, 0.75, 0], extras: { oip: { slideNodes: [{ axis: [1, 0, 0], pitch: 0.0253 }] } } })
+    ;(json.nodes[0] as { children: number[] }).children.push(json.nodes.length - 1)
+    const part = read(json)
+    expect(part.geometry.links.find((l) => l.name === 'body')!.shape).toMatchObject({ slideNodes: [{ nodes: ['Belt'], axis: [1, 0, 0], pitch: 0.0253 }] })
+    expect(part.geometry.links.some((l) => l.name === 'Belt')).toBe(false)
+  })
+
   it('refuses a spinNodes entry naming a node another link draws', () => {
     const r = simReadyPart(machine({ deck: { spinNodes: [{ nodes: ['Pusher'], axis: [0, 0, 1], radius: 0.1 }] } }))
     expect(!r.ok && r.problems.join('\n')).toMatch(/node "COL_Deck": extras.oip.spinNodes names "Pusher", which body does not draw/)

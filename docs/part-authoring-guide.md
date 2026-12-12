@@ -1480,6 +1480,16 @@ The decks move the cargo, and the model's own belt, drums and rollers stand stil
   program stops reports its running speed (`ctx.report('speed', running ? p.speed : 0)`) and its rollers stop
   with it, and Stop puts every node back as modelled. It is drawn only: the `conveys` decks move the cargo.
   `check-part` warns of a name the link does not draw.
+- a belt top or a chain that is a node of the model, ridged or linked so its shape repeats every pitch: name it in
+  the mesh link's `slideNodes`. It slides along `axis` (in its own frame) at the speed and goes back a pitch each
+  time it has moved one, so it looks like an endless run:
+
+  ```jsonc
+  "slideNodes": [{ "nodes": ["BeltTop"], "axis": [1, 0, 0], "pitch": 0.0253 }]
+  ```
+
+  The speed is read as for `spinNodes`, and the same rules hold. A node turns or slides with a drive, nothing
+  more: a piece that moves any other way is a link with a joint.
 - a shaft the program positions, or whose angle the script needs (an arm, an indexing wheel): a link of its own
   (`keepNode`) on a revolute joint with a `servo`.
 
