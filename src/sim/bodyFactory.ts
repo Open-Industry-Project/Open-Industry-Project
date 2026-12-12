@@ -30,11 +30,11 @@ export const BUILDING_FRICTION = 0.5
  * Built once per footprint and shared by every pallet body of that size (cargoRegistry). Jolt shapes are
  * ref-counted, so the sub-shapes take one shape per size in the scene, not a dozen per pallet.
  */
-export function buildPalletShape(J: JoltModule, length: number, width: number): Jolt.Shape {
+export function buildPalletShape(J: JoltModule, length: number, width: number, height: number = PALLET_SIZE[1]): Jolt.Shape {
   const sx = length
-  const sy = PALLET_SIZE[1]
+  const sy = height
   const sz = width
-  const c = palletCollider(length, width)
+  const c = palletCollider(length, width, height)
   const settings = new J.StaticCompoundShapeSettings()
   const add = (shape: Jolt.Shape, y: number, x = 0, z = 0): void => {
     const pos = new J.Vec3(x, y, z)

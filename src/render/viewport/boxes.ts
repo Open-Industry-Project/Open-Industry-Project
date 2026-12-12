@@ -157,7 +157,7 @@ export class SimBoxes {
     // geometry under a live render bundle, or wipes the selection channel, once the batch is drawing
     this.box = this.newBatch('box', createCargoBoxGeometry(), createCargoBoxMaterial(), null)
     this.palletMaterial = createPalletMaterial()
-    this.palletBatch(PALLET_SIZE[0] / 2, PALLET_SIZE[2] / 2)
+    this.palletBatch(PALLET_SIZE[0] / 2, PALLET_SIZE[1] / 2, PALLET_SIZE[2] / 2)
   }
 
   /** @internal test hook: the box batch's mesh */
@@ -195,14 +195,14 @@ export class SimBoxes {
     }
   }
 
-  /** the batch for pallets of footprint 2hx x 2hz, made on first sight. Compared as numbers, within half a
+  /** the batch for pallets of size 2hx x 2hy x 2hz, made on first sight. Compared as numbers, within half a
    *  millimetre: this runs per pallet per frame, and a string key per row would be garbage at 60 Hz. */
-  private palletBatch(hx: number, hz: number): CargoBatch {
+  private palletBatch(hx: number, hy: number, hz: number): CargoBatch {
     for (const b of this.pallets) {
-      if (Math.abs(b.size![0] / 2 - hx) < 0.0005 && Math.abs(b.size![2] / 2 - hz) < 0.0005) return b
+      if (Math.abs(b.size![0] / 2 - hx) < 0.0005 && Math.abs(b.size![1] / 2 - hy) < 0.0005 && Math.abs(b.size![2] / 2 - hz) < 0.0005) return b
     }
-    const size = [hx * 2, PALLET_SIZE[1], hz * 2] as const
-    const b = this.newBatch('pallet', createPalletGeometry(size[0], size[2]), this.palletMaterial, size)
+    const size = [hx * 2, hy * 2, hz * 2] as const
+    const b = this.newBatch('pallet', createPalletGeometry(size[0], size[2], size[1]), this.palletMaterial, size)
     this.pallets.push(b)
     return b
   }
@@ -472,7 +472,7 @@ export class SimBoxes {
       if (own) {
         for (const b of own) this.writeRow(b, frame, pi, id, partId, hx, hy, hz, anyTiers)
       } else {
-        const b = kind === CARGO_KIND_PALLET ? this.palletBatch(hx, hz) : kind === CARGO_KIND_TOTE ? this.toteBatch(hx, hy, hz) : this.box
+        const b = kind === CARGO_KIND_PALLET ? this.palletBatch(hx, hy, hz) : kind === CARGO_KIND_TOTE ? this.toteBatch(hx, hy, hz) : this.box
         this.writeRow(b, frame, pi, id, partId, hx, hy, hz, anyTiers)
       }
     }

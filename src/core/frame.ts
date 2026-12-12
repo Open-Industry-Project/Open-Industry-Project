@@ -4,7 +4,7 @@ import { hexToRgb, quatFromYXZ, quatToYXZ } from './math'
 import { getPackage, registryRevision } from './parts/partRegistry'
 import type { PartInstance } from './types'
 import { BOX_FRICTION, PALLET_FRICTION, PALLET_SIZE, TOTE_FRICTION, TOTE_MASS } from './types'
-import { DEFAULT_PALLET_STANDARD, PALLET_STANDARDS, palletStandardSize } from './pallet'
+import { DEFAULT_PALLET_STANDARD, PALLET_STANDARDS, palletHeight, palletStandardSize } from './pallet'
 import { TOTE_FOOT_H, TOTE_STANDARDS, toteStandardSize } from './tote'
 import { rotateXZ } from './transforms'
 import type { CargoMarkValue, PartPackage, RigGeometry } from './parts/partPackage'
@@ -294,12 +294,14 @@ export function unitPieces(parts: readonly PartInstance[], unit: PartInstance, k
   // a load given a mass: the pallet keeps its own and the cases share the rest
   const lm = unit.params.mass ?? pkg.params.mass?.default
   const caseMass = typeof lm === 'number' && lm > 0 && courses * layer.length > 0 ? { mass: Math.max(UNIT_CASE_MIN_MASS, (lm - UNIT_PALLET_MASS) / (courses * layer.length)) } : {}
-  add(pieces.pallet, [0, PALLET_SIZE[1] / 2, 0], 0, sized ? { size } : {})
+  // the pallet's height, from the load's Pallet height param; the default height is left off the piece
+  const ph = palletHeight(unit.params.palletHeight ?? pkg.params.palletHeight?.default)
+  add(pieces.pallet, [0, ph / 2, 0], 0, { ...(sized ? { size } : {}), ...(ph !== PALLET_SIZE[1] ? { height: ph } : {}) })
   for (let c = 0; c < courses; c++) {
     const flip = c % 2 === 1 ? -1 : 1
     for (const { dx, dz, turned } of layer) {
       const turns = (turned ? -1 : 0) + (flip < 0 ? 2 : 0)
-      add(pieces.case, [loadDx + flip * dx, PALLET_SIZE[1] + caseHeight * (c + 0.5), flip * dz], turns * (Math.PI / 2), {
+      add(pieces.case, [loadDx + flip * dx, ph + caseHeight * (c + 0.5), flip * dz], turns * (Math.PI / 2), {
         length: UNIT_CASE[0], height: caseHeight, width: UNIT_CASE[2], color: caseColor, ...caseMass,
       })
     }
@@ -355,7 +357,7 @@ export function cargoView(part: PartInstance): CargoView | null {
   const color = typeof cv === 'string' ? cv : '#ffffff'
   const attrs = productAttributes(pkg, part.params)
   if (pkg.geometry.cargoKind === 'pallet') {
-    const size = palletStandardSize(part.params.size ?? pkg.params.size?.default)
+    const size = palletStandardSize(part.params.size ?? pkg.params.size?.default, part.params.height ?? pkg.params.height?.default)
     return { kind: CARGO_KIND_PALLET, halfExtents: [size[0] / 2, size[1] / 2, size[2] / 2], color, mass: num('mass', 20), attributes: attrs.values, attributeTypes: attrs.types, ...what }
   }
   if (pkg.geometry.cargoKind === 'tote') {

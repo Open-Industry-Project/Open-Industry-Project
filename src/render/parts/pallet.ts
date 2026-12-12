@@ -14,9 +14,9 @@ export const PALLET_TEXTURES = {
   roughness: '/textures/PalletWoodRoughness.webp',
 } as const
 
-/** the pallet at `length` x `width` (the default pallet when omitted), centred on its origin */
-export function createPalletGeometry(length?: number, width?: number): BufferGeometry {
-  const m = palletMesh(length, width)
+/** the pallet at `length` x `width` x `height` (the default pallet's when omitted), centred on its origin */
+export function createPalletGeometry(length?: number, width?: number, height?: number): BufferGeometry {
+  const m = palletMesh(length, width, height)
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new BufferAttribute(m.positions, 3))
   geometry.setAttribute('normal', new BufferAttribute(m.normals, 3))

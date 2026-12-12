@@ -53,7 +53,7 @@ export class CargoRegistry {
   private stepSnap: Float32Array | null = null
   /** a step is running (beginStep..endStep): a pose write then leaves the step's snapshot as it is (placeBody) */
   private stepping = false
-  /** the pallet colliders (bodyFactory buildPalletShape), built once per footprint (mm) and shared by every pallet body
+  /** the pallet colliders (bodyFactory buildPalletShape), built once per size (mm) and shared by every pallet body
    *  of that size */
   private readonly palletShapes = new Map<string, Jolt.Shape>()
   /** the tote colliders (bodyFactory buildToteShape), built once per size (half-mm) and shared the same way */
@@ -157,11 +157,11 @@ export class CargoRegistry {
     return shape
   }
 
-  private palletShape(hx: number, hz: number): Jolt.Shape {
-    const key = `${Math.round(hx * 2000)}x${Math.round(hz * 2000)}`
+  private palletShape(hx: number, hy: number, hz: number): Jolt.Shape {
+    const key = `${Math.round(hx * 2000)}x${Math.round(hy * 2000)}x${Math.round(hz * 2000)}`
     let shape = this.palletShapes.get(key)
     if (!shape) {
-      shape = this.keep(buildPalletShape(this.J, hx * 2, hz * 2))
+      shape = this.keep(buildPalletShape(this.J, hx * 2, hz * 2, hy * 2))
       this.palletShapes.set(key, shape)
     }
     return shape
@@ -184,7 +184,7 @@ export class CargoRegistry {
   private cargoShape(kind: number, hx: number, hy: number, hz: number, shapeKey?: string): Jolt.Shape {
     const own = shapeKey !== undefined ? this.partShapes.get(shapeKey) : undefined
     if (own) return own
-    if (kind === CARGO_KIND_PALLET) return this.palletShape(hx, hz)
+    if (kind === CARGO_KIND_PALLET) return this.palletShape(hx, hy, hz)
     if (kind === CARGO_KIND_TOTE) return this.toteShape(hx, hy, hz)
     const J = this.J
     const halfExtent = new J.Vec3(hx, hy, hz)

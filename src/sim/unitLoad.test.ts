@@ -309,6 +309,27 @@ describe('authored unit loads (oip.unit-load: its children are the load)', () =>
     w.dispose()
   })
 
+  it('stacks on a pallet of its Pallet height, and a pallet takes the height its Height param gives', () => {
+    const tall: PartInstance = { id: 'ul', type: 'part', packageId: 'oip.unit-load', position: [0, DECK_Y, 0], rotationY: 0, params: { courses: 1, size: '1200x800', palletHeight: 0.144 } }
+    const lone: PartInstance = { id: 'eur', type: 'part', packageId: 'oip.pallet', position: [3, DECK_Y + 0.072, 0], rotationY: 0, params: { size: '1200x800', height: 0.144 } }
+    const plain: PartInstance = { id: 'std', type: 'part', packageId: 'oip.pallet', position: [-3, DECK_Y + PALLET_H / 2, 0], rotationY: 0, params: {} }
+    const w = worldOf([tall, lone, plain])
+    steps(w, 30, { deck: 0 })
+    const f = w.frame()
+    const rows = Array.from(f.ids, (_, i) => ({ part: f.partIds[i], hy: f.halfExtents[i * 3 + 1]!, y: f.positions[i * 3 + 1]! }))
+    const pallets = rows.filter((r) => Math.abs(r.hy - 0.072) < 1e-6)
+    // the load's own pallet and the lone one, each 0.144 m tall and standing on the deck
+    expect(pallets).toHaveLength(2)
+    for (const r of pallets) expect(r.y).toBeCloseTo(DECK_Y + 0.072, 2)
+    // a pallet with no Height is as tall as every pallet has been
+    expect(rows.find((r) => r.part === 'std')!.hy).toBeCloseTo(PALLET_H / 2, 6)
+    // the cases stand on the taller pallet's deck
+    const cases = rows.filter((r) => Math.abs(r.hy - CASE_H / 2) < 1e-6)
+    expect(cases.length).toBeGreaterThan(0)
+    for (const r of cases) expect(r.y).toBeCloseTo(DECK_Y + 0.144 + CASE_H / 2, 2)
+    w.dispose()
+  })
+
   it('selects as one: a click on any of its pieces resolves to the unit load', () => {
     const parts = authored(true)
     expect(groupRoot(parts, 'c5')).toBe('ul')

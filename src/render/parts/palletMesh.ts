@@ -99,13 +99,13 @@ function packAtlas(): FaceRect[][] {
   return table
 }
 
-/** the pallet at `length` x `width` as plain arrays in metres, plus each vertex's piece index (for the texture
- *  generator, which paints the default size) */
-export function palletMesh(length = PALLET_SIZE[0], width = PALLET_SIZE[2]): CargoMesh & { piece: Uint8Array } {
+/** the pallet at `length` x `width` x `height` as plain arrays in metres, plus each vertex's piece index (for the
+ *  texture generator, which paints the default size). A taller pallet's blocks take their faces' texture stretched. */
+export function palletMesh(length = PALLET_SIZE[0], width = PALLET_SIZE[2], height = PALLET_SIZE[1]): CargoMesh & { piece: Uint8Array } {
   const atlas = packAtlas()
   const b = newMeshBuilder()
   const piece: number[] = []
-  palletPieces(length, width).forEach((p, i) => {
+  palletPieces(length, width, height).forEach((p, i) => {
     const before = b.positions.length / 3
     appendRoundedBox(b, p.center, p.half, EDGE_RADIUS, EDGE_STEPS, (f) => atlas[i]![f]!)
     for (let v = before; v < b.positions.length / 3; v++) piece.push(i)

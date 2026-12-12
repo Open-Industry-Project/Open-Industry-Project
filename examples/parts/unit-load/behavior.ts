@@ -30,7 +30,7 @@ definePart({
     wrapped: { type: 'boolean', default: false, attribute: true, label: 'Stretch wrapped', desc: 'The load is stretch-wrapped: at Run it is one rigid body with film round it, and it carries the mark wrapped for anything downstream that checks. Off, its pieces start loose.' },
     loadId: { type: 'string', default: '', attribute: true, label: 'Load ID', desc: 'The label on the load (an SSCC, a licence plate). Carried as the mark loadId, so a scanner or a program can tell loads apart.' },
     courses: { type: 'number', default: 3, min: 0, max: 4, step: 1, label: 'Courses', group: 'Stack', desc: 'With no cargo filed under the load, it stacks this many courses of cases on a pallet itself (each as tall as Case height; three of 0.4 m is a full load). 0 = the load is the pallet and cases filed under it.' },
-    caseHeight: { type: 'number', unit: 'm', default: 0.4, min: 0.05, max: 1, step: 0.005, label: 'Case height', group: 'Stack', desc: 'Height of each case it stacks itself. The load stands the pallet (0.135 m) plus Courses times this tall, so a load of a given height is its height less the pallet, divided by the courses.' },
+    caseHeight: { type: 'number', unit: 'm', default: 0.4, min: 0.05, max: 1, step: 0.005, label: 'Case height', group: 'Stack', desc: 'Height of each case it stacks itself. The load stands the pallet (Pallet height) plus Courses times this tall, so a load of a given height is its height less the pallet, divided by the courses.' },
     mass: { type: 'number', unit: 'kg', default: 0, min: 0, max: 3000, step: 5, label: 'Load mass', group: 'Stack', desc: 'Mass of the whole load it stacks itself, pallet included: the pallet keeps its 20 kg and the cases share the rest evenly. 0 = each case is its own 10 kg.' },
     size: {
       type: 'enum', default: '1219x1016', label: 'Pallet size', group: 'Stack',
@@ -44,6 +44,7 @@ definePart({
         { value: '1067x1067', label: '1067 x 1067 mm' },
       ],
     },
+    palletHeight: { type: 'number', unit: 'm', default: 0.135, min: 0.1, max: 0.2, step: 0.001, label: 'Pallet height', group: 'Stack', desc: 'Height of the pallet it stacks on. A EUR pallet (1200 x 800 mm) is 0.144 m; the default 0.135 m stacks as every load has.' },
     caseColor: { type: 'color', default: '#ffffff', label: 'Case color', group: 'Stack', desc: 'Tint of the cases it stacks itself. White leaves the cardboard untinted.' },
     filmColor: { type: 'color', default: '#dcecf2', label: 'Film color', group: 'Film', desc: 'Colour of the stretch film: clear film has a faint blue, and loads are also wrapped in white or black film to hide what is inside.' },
     filmOpacity: { type: 'number', unit: '%', default: 0.42, min: 0.1, max: 1, step: 0.01, label: 'Film opacity', group: 'Film', desc: 'How see-through the film is. Clear film shows the cases through it; white or black film is nearly opaque.' },

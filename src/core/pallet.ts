@@ -2,15 +2,18 @@
 // buildPalletShape) and the fork interface a truck is built against (core/types PALLET_POCKET_HEIGHT, AGV_*) are all
 // read from these pieces, so the drawn pallet and the one a blade physically enters are the same.
 //
-// A four-way block pallet, 0.135 m tall, centred on its origin, x along the long side. Bottom to top: three runners
+// A four-way block pallet, 0.135 m tall unless its Height param says otherwise (a EUR pallet is 0.144 m), centred on
+// its origin, x along the long side. Bottom to top: three runners
 // along Z, nine blocks standing on them, three stringer boards along X across the blocks, eight deck boards along Z.
 // The runners run along the path of a fork entering the long face, so that entry is open from the floor up to the
 // stringers (a pallet with bottom boards across that path has to be entered above them); entering the short face
 // crosses the runners, and is open only above them.
 //
 // One design at any footprint: the boards keep their sections and the layout follows the length and width, so the
-// six footprints of ISO 6780 (PALLET_STANDARDS) are the same construction, not each region's own. All of them keep
-// the one height, so stack pitch and the fork pocket are the same for every size.
+// six footprints of ISO 6780 (PALLET_STANDARDS) are the same construction, not each region's own. The height is a
+// param of its own, not the size's: 0.135 m by default at every size, so a stack's pitch and the fork pocket stay as
+// they were for every part that counts on them (the pallet dispenser stacks at that pitch). A taller pallet keeps the
+// boards' sections and its blocks grow, so the pocket grows with it.
 
 /** footprint of the pallet a scene gets by default: 48 x 40 in [x = length, y = height, z = width] */
 export const PALLET_SIZE: readonly [number, number, number] = [1.22, 0.135, 1.02]
@@ -26,16 +29,26 @@ export const PALLET_STANDARDS: readonly { value: string; label: string; length: 
 ]
 export const DEFAULT_PALLET_STANDARD = PALLET_STANDARDS[0]!.value
 
-/** the [length, height, width] of a stored footprint value; an unknown one is the default */
-export function palletStandardSize(value: unknown): [number, number, number] {
+/** the heights a pallet's Height param takes (m): enough below and above the default for the standard pallets */
+export const PALLET_HEIGHT_RANGE: readonly [number, number] = [0.1, 0.2]
+
+/** a pallet's height from its Height param, within PALLET_HEIGHT_RANGE; the default height for none or a bad value */
+export function palletHeight(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return PALLET_SIZE[1]
+  return Math.min(PALLET_HEIGHT_RANGE[1], Math.max(PALLET_HEIGHT_RANGE[0], value))
+}
+
+/** the [length, height, width] of a stored footprint value and Height param; an unknown footprint is the default,
+ *  and no height the default height */
+export function palletStandardSize(value: unknown, height?: unknown): [number, number, number] {
   const s = PALLET_STANDARDS.find((p) => p.value === value) ?? PALLET_STANDARDS[0]!
-  return [s.length, PALLET_SIZE[1], s.width]
+  return [s.length, palletHeight(height), s.width]
 }
 
 /**
  * The pallet a spawn asks for: its footprint snapped to a standard one when within 6 mm (a part that names 48 x 40 in
  * as 1.219 x 1.016 gets the same pallet as one placed from the catalog), any other footprint as given, and always the
- * pallet's one height. No size is the default pallet.
+ * default height: a spawn by kind has no Height param. No size is the default pallet.
  */
 export function palletFootprint(size?: readonly [number, number, number]): [number, number, number] {
   if (!size) return [PALLET_SIZE[0], PALLET_SIZE[1], PALLET_SIZE[2]]
@@ -63,13 +76,13 @@ const TOP_BOARD_W = [0.107, 0.087, 0.095, 0.105, 0.098, 0.095, 0.095, 0.095]
 const TOP_BOARD_AT = [0, 0.1474, 0.2897, 0.4293, 0.5716, 0.7157, 0.8580, 1]
 const FIRST_BOARD_INSET = 0.0555
 
-const top = HEIGHT / 2
-const bottom = -HEIGHT / 2
-const stringerUnder = top - DECK_T - STRINGER_T
-const runnerTop = bottom + DECK_T
-
-/** the pallet at `length` x `width`: the same pieces in the same order at every size (the texture atlas relies on it) */
-export function palletPieces(length: number, width: number): PalletPiece[] {
+/** the pallet at `length` x `width` and `height`: the same pieces in the same order at every size (the texture atlas
+ *  relies on it). A height other than the default changes only the blocks. */
+export function palletPieces(length: number, width: number, height = HEIGHT): PalletPiece[] {
+  const top = height / 2
+  const bottom = -height / 2
+  const stringerUnder = top - DECK_T - STRINGER_T
+  const runnerTop = bottom + DECK_T
   const bx = length / 2 - BLOCK_INSET[0]
   const bz = width / 2 - BLOCK_INSET[1]
   const rx = length / 2 - BOARD_INSET
@@ -110,9 +123,9 @@ export interface PalletCollider {
   runners: { x: number; halfWidth: number; thickness: number }[]
 }
 
-/** the collider of the pallet at `length` x `width` */
-export function palletCollider(length: number, width: number): PalletCollider {
-  const pieces = palletPieces(length, width)
+/** the collider of the pallet at `length` x `width` and `height` */
+export function palletCollider(length: number, width: number, height = HEIGHT): PalletCollider {
+  const pieces = palletPieces(length, width, height)
   return {
     deckThickness: DECK_T + STRINGER_T,
     blocks: pieces.filter((p) => p.kind === 'block').map((b) => ({ x: b.center[0], z: b.center[2], hx: b.half[0], hz: b.half[2] })),
@@ -154,9 +167,9 @@ export interface FaceEntry {
  * between the runners), `short` the short face (blades running along the length, over the runners). A face fits when
  * both blades clear the blocks with room to spare and the opening is taller than the blade.
  */
-export function palletForkEntry(length: number, width: number, fork: ForkSpec): { long: FaceEntry; short: FaceEntry } {
-  const c = palletCollider(length, width)
-  const ceiling = HEIGHT - c.deckThickness
+export function palletForkEntry(length: number, width: number, fork: ForkSpec, height = HEIGHT): { long: FaceEntry; short: FaceEntry } {
+  const c = palletCollider(length, width, height)
+  const ceiling = height - c.deckThickness
   const CLEAR = 0.004 // per side, so a blade grazing a block does not count as in
   const blades = [-fork.spread / 2, fork.spread / 2].map((m) => [m - fork.bladeWidth / 2, m + fork.bladeWidth / 2] as const)
   const clearOf = (spans: (readonly [number, number])[]): boolean =>

@@ -25,7 +25,7 @@
   "public/thumbnails/pkg/oip.light-curtain.webp": "580baab15770d45f",
   "public/thumbnails/pkg/oip.pallet-dispenser.webp": "d0bc040f6b750517",
   "public/thumbnails/pkg/oip.pallet-spawner.webp": "3049e9f386720a5e",
-  "public/thumbnails/pkg/oip.pallet.webp": "3995b1092cbca9cd",
+  "public/thumbnails/pkg/oip.pallet.webp": "cdbe3b48c600579b",
   "public/thumbnails/pkg/oip.platform.webp": "eae80a0580bbcb8a",
   "public/thumbnails/pkg/oip.push-button.webp": "567f31d16f9cee5b",
   "public/thumbnails/pkg/oip.rack.webp": "afae0c92f0caeec2",
@@ -39,6 +39,6 @@
   "public/thumbnails/pkg/oip.stairs.webp": "54ff674913793971",
   "public/thumbnails/pkg/oip.stretch-wrapper.webp": "66e9459384a6a8d4",
   "public/thumbnails/pkg/oip.turntable-conveyor.webp": "402b60b38c82c777",
-  "public/thumbnails/pkg/oip.unit-load.webp": "e1d598f1eddd3adf",
+  "public/thumbnails/pkg/oip.unit-load.webp": "48332e969438095e",
   "public/thumbnails/pkg/oip.vision-camera.webp": "7d0329f3841895aa"
 }

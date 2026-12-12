@@ -23,11 +23,11 @@ import type { Content } from './types'
 // size), held for the session and never freed; only the material is per visual, for its tint.
 let boxGeometry: BufferGeometry | null = null
 const palletGeometries = new Map<string, BufferGeometry>()
-function palletGeometry(length: number, width: number): BufferGeometry {
-  const key = `${Math.round(length * 1000)}x${Math.round(width * 1000)}`
+function palletGeometry(length: number, width: number, height: number = PALLET_SIZE[1]): BufferGeometry {
+  const key = `${Math.round(length * 1000)}x${Math.round(height * 1000)}x${Math.round(width * 1000)}`
   let g = palletGeometries.get(key)
   if (!g) {
-    g = createPalletGeometry(length, width)
+    g = createPalletGeometry(length, width, height)
     palletGeometries.set(key, g)
   }
   return g
@@ -68,7 +68,7 @@ export function buildCargo(geo: Extract<PartPackage['geometry'], { kind: 'cargo'
       if (isPallet || isTote) {
         // a pallet or a tote is built at its own size; a new size is a different (shared, never freed) geometry
         const [hx, hy, hz] = view.halfExtents
-        const g = isPallet ? palletGeometry(hx * 2, hz * 2) : toteGeometry(hx * 2, hy * 2, hz * 2)
+        const g = isPallet ? palletGeometry(hx * 2, hz * 2, hy * 2) : toteGeometry(hx * 2, hy * 2, hz * 2)
         if (mesh.geometry !== g) {
           mesh.geometry = g
           bumpStructureVersion(root) // re-tag a staged preview onto the new geometry (attachMesh)
