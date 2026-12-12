@@ -61,6 +61,8 @@ function walk(dir) {
 // Resolve every target to a file list. An explicitly named file is always taken, even under a
 // dot-folder - explicit beats the walk's skip rules.
 const files = []
+// files named on the command line: one a project does not list is still checked, alone
+const named = new Set()
 for (const target of targets) {
   let stats
   try {
@@ -70,7 +72,10 @@ for (const target of targets) {
     process.exit(2)
   }
   if (stats.isDirectory()) files.push(...walk(resolve(target)))
-  else files.push(resolve(target))
+  else {
+    files.push(resolve(target))
+    named.add(resolve(target))
+  }
 }
 const unique = [...new Set(files)]
 
@@ -126,9 +131,22 @@ if (unique.length === 0) {
   process.exit(2)
 }
 const programs = new Map()
+// A file found by walking a project folder that the project does not list is not part of what the project runs (a
+// draft, a copy kept beside it), so it is skipped and named, not checked alone: alone it fails on the blocks other
+// files declare, and that failure says nothing about the program.
+const skipped = []
 for (const abs of unique) {
   const program = programOf(abs)
+  if (program.unlistedIn && !named.has(abs)) {
+    skipped.push(program)
+    continue
+  }
   if (!programs.has(program.key)) programs.set(program.key, program)
+}
+if (programs.size === 0) {
+  for (const p of skipped) console.error(`note: ${p.files[0]} is not in the "program" list of ${join(p.unlistedIn, 'project.json')}`)
+  console.error(`✗ no program file to check: the project lists none of the .st or .ld files found (npm run set-program -- <project> <files in order> makes the program of them)`)
+  process.exit(2)
 }
 
 // appType 'custom' on the CLI server: no HTTP server, no HTML handling - just the module runner.
@@ -207,11 +225,14 @@ try {
   const bad = results.filter((r) => !r.ok)
   const total = bad.reduce((n, r) => n + r.diagnostics.filter((d) => d.severity !== 'warning').length, 0)
 
-  // A file in a project folder that the manifest does not list was checked alone. Say so: it compiling, or failing on
-  // a block another file declares, says nothing about the program the project runs.
-  const notes = [...programs.values()]
-    .filter((p) => p.unlistedIn)
-    .map((p) => `${shown(p.files[0])} is not in the "program" list of ${shown(join(p.unlistedIn, 'project.json'))}: it was checked alone, and the project does not run it (npm run set-program -- <project> <files in order> makes the program of them)`)
+  // A named file the manifest does not list was checked alone. Say so: it compiling, or failing on a block another
+  // file declares, says nothing about the program the project runs.
+  const notes = [
+    ...[...programs.values()]
+      .filter((p) => p.unlistedIn)
+      .map((p) => `${shown(p.files[0])} is not in the "program" list of ${shown(join(p.unlistedIn, 'project.json'))}: it was checked alone, and the project does not run it (npm run set-program -- <project> <files in order> makes the program of them)`),
+    ...skipped.map((p) => `${shown(p.files[0])} is not in the "program" list of ${shown(join(p.unlistedIn, 'project.json'))}, so it was not checked (name the file to check it alone; npm run set-program -- <project> <files in order> makes the program of them)`),
+  ]
   if (asJson) {
     console.log(JSON.stringify({ ok: bad.length === 0, files: results.length, errors: total, results, notes }, null, 2))
   } else {

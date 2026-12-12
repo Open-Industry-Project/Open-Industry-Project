@@ -281,9 +281,9 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   `--write` removes from a project folder's scene file the param keys loading drops (one a part's newer version no
   longer declares) and changes nothing else.
 - **`npm run check-st -- <path...>`** - ST compiles. A project's program files are checked together, as the program
-  they make, and each error is reported at its own file and line. A `.st` file in a project folder that the
-  manifest's `program` does not list is checked alone, with a note that the project does not run it (`set-program`
-  lists it).
+  they make, and each error is reported at its own file and line. A `.st` file found in a project folder that the
+  manifest's `program` does not list is not checked, and a note names it: the project does not run it (`set-program`
+  lists it). Named on the command line, such a file is checked alone.
 - **`npm run check-wiring -- <path>`** - tags connect. The project's tests count, so a tag a test checks is read and
   one a test input drives is written; `--strict` fails on warnings.
 - **`npm run check-layout -- <path> [--strict] [--graph] [--json]`** - parts that declare they seat on something actually do. It reports
