@@ -36,6 +36,7 @@
 // Exit 0 = shots written, 1 = render or run problem, 2 = usage/IO, 3 = the project does not load.
 
 /* global window */
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -184,6 +185,11 @@ const written = []
 const notes = []
 const moments = [] // what each timed picture shows: the condition it answers and the --tags values there
 let failed = false
+/** the page navigated after the scene was loaded (a dev server's reload on a saved file) */
+let reloaded = false
+/** how many times this run was started again after such a reload (the child runs get it in OIP_SHOT_RELOADS) */
+const reloads = Number(process.env.OIP_SHOT_RELOADS ?? 0)
+const RELOAD_RETRIES = 2
 
 const { url, vite } = await startServer({ quiet: true }).catch((e) => {
   console.error(`✗ the editor's dev server did not start (${e.message}).`)
@@ -215,11 +221,14 @@ try {
     const loadError = await page.evaluate((text) => {
       const err = window.__oip.loadSceneText(text)
       window.__oip.store.setState({ selectedIds: [] })
+      window.__shotScene = true
       return err
     }, sceneText)
     if (loadError) throw new Error(`the editor refused the scene: ${loadError}`)
     await page.waitForFunction(
       (ids) => {
+        // a page that reloaded has lost the scene: say so as a navigation, which boots again
+        if (!window.__shotScene) throw new Error('navigation: the page reloaded while the scene loaded')
         const o = window.__oip
         if (ids.some((id) => !o.view.entries.get(id)?.visual.object) || (o.assetsBusy?.() ?? false)) {
           o.__shotQuiet = 0
@@ -242,6 +251,12 @@ try {
       await page.waitForLoadState('load').catch(() => {})
     }
   }
+  // From here a reload loses the run: the scene, the time it was stepped to and what was read. A dev server reloads
+  // the page when a file under src/ is saved, which another session or an editor may do at any time.
+  // `load` fires on a new document only, not on a change of the URL within the page.
+  page.on('load', () => {
+    reloaded = true
+  })
 
   // the world box of every visible mesh of the framed parts (shot-part's measure, over several roots)
   const measure = () =>
@@ -450,10 +465,23 @@ try {
   }
 } catch (e) {
   failed = true
-  errors.push(`script: ${e.message}`)
+  // the first line: Playwright follows the message with the stack of the page function that threw
+  errors.push(`script: ${String(e.message).split('\n')[0]}`)
 } finally {
   await browser?.close().catch(() => {})
   vite.kill()
+}
+
+// A reload after the scene loaded means the pictures and the values read may come from two pages. The run is
+// deterministic, so the whole of it runs again from the start, in a fresh process.
+if (reloaded) {
+  if (reloads < RELOAD_RETRIES) {
+    console.error(`! the editor page reloaded during the run, most likely because a file under src/ was saved; running it again (${reloads + 1} of ${RELOAD_RETRIES})`)
+    const again = spawnSync(process.execPath, process.argv.slice(1), { stdio: 'inherit', env: { ...process.env, OIP_SHOT_RELOADS: String(reloads + 1) } })
+    process.exit(again.status ?? 1)
+  }
+  console.log(`✗ "${projectName}": the editor page reloaded during each of ${RELOAD_RETRIES + 1} runs, most likely because files under src/ are being saved. Run it again when they are not, or attach to a dev server that does not watch files (OIP_SHARED_PORT).`)
+  process.exit(1)
 }
 
 for (const f of written) console.log(f)

@@ -109,7 +109,8 @@ minus (`--at=-3.6,0.8,0`), and stops with its usage line on a flag it does not k
   one that never holds is an error. `--tags` prints those tags' values at every pictured time.
   `--parts` frames only those parts and `--focus` a sphere round a world point. Writes
   into `<project-folder>/shots/` unless `--out` names a folder. Exit 1 = render or run problem, 3 = the project
-  does not load.
+  does not load. A dev server reloads the page when a file under `src/` is saved. A reload during the run starts
+  the whole run again, up to twice, and says so; a third one stops with that reason.
   Both shot commands start the editor's dev server, and Vite runs one per checkout. While `npm run dev` is up, point
   them at it: `OIP_SHARED_PORT=5173 npm run shot-part -- ...`.
 - **`npm run build-part-sdk`** - regenerates `packages/part-sdk` from src/core, refusing output that doesn't compile;
