@@ -23,11 +23,13 @@ import { join } from 'node:path'
 import { availableParallelism } from 'node:os'
 import { Worker } from 'node:worker_threads'
 import { openProjectTests } from './lib/projectTestRun.mjs'
+import { cliArgs } from './lib/cliArgs.mjs'
 
 const started = performance.now()
-const args = process.argv.slice(2)
 const USAGE =
   'usage: npm run test-project -- <project-folder> [--only <file-name-or-path>] [--list] [--trace <tag,tag,...|all>] [--between <from>,<to>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json]'
+// --test is --only, as check-flow and shot-project name it
+const args = cliArgs({ flags: ['--json', '--list'], valued: ['--only', '--test', '--trace', '--between', '--context', '--cargo', '--jobs'] }, USAGE).map((a) => (a === '--test' ? '--only' : a))
 // the exit codes (docs/project-tests.md "The runner")
 const EXIT_FAILED = 1
 const EXIT_USAGE = 2

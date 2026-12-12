@@ -26,9 +26,10 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import * as Y from 'yjs'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const opt = (name) => {
   const i = argv.indexOf(name)
   return i >= 0 ? argv[i + 1] : undefined

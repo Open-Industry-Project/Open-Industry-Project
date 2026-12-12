@@ -19,9 +19,10 @@ import { createServer } from 'vite'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { readProjectFolder } from './lib/projectFolderFiles.mjs'
 import { pickFolderTests } from './lib/projectTests.mjs'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const args = process.argv.slice(2)
+const args = splitEqualsArgs()
 const USAGE = 'usage: npm run check-flow -- <project-folder> [--test <name-or-path>] [--seconds 30] [--input <tag>=<value>[@<t>]]... [--json]'
 const EXIT_USAGE = 2
 const EXIT_UNRUNNABLE = 3

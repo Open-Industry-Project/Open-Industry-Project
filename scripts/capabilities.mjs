@@ -27,12 +27,13 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
 import { renderPlcPage } from './lib/plc-page.mjs'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MANIFEST_PATH = join(repo, 'public', 'st-capabilities.json')
 const PAGE_PATH = join(repo, 'plc', 'index.html')
 
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const MODES = ['--json', '--write', '--check']
 const unknown = argv.filter((a) => !MODES.includes(a))
 if (unknown.length > 0) {

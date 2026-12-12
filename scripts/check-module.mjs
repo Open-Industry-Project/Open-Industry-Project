@@ -14,8 +14,9 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { createServer } from 'vite'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
-const args = process.argv.slice(2)
+const args = splitEqualsArgs()
 const stamp = args.includes('--stamp')
 const [wasmPath, manifestPath, ...extra] = args.filter((a) => a !== '--stamp')
 if (!wasmPath || !manifestPath || extra.length || !existsSync(wasmPath) || !existsSync(manifestPath)) {

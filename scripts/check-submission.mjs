@@ -20,9 +20,10 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const flag = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined)
 const many = (name) => argv.flatMap((a, i) => (a === name && argv[i + 1] ? [argv[i + 1]] : []))
 const valued = new Set(['--namespaces', '--author', '--orgs', '--part', '--pr-body'])

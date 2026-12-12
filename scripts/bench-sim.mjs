@@ -16,9 +16,10 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const args = process.argv.slice(2)
+const args = splitEqualsArgs()
 const USAGE = 'usage: npm run bench-sim -- <project.oip | project-folder> [--label <name>] [--seconds 60] [--warm 10] [--reps 3] [--hz <rate>] [--scan-ms <ms>] [--engine typed|walker] [--jolt wasm|compat|mt] [--json]'
 const valued = new Set(['--label', '--seconds', '--warm', '--reps', '--hz', '--scan-ms', '--engine', '--jolt'])
 const flag = (name) => {

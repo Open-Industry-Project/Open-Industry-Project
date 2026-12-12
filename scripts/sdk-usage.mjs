@@ -31,11 +31,12 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const sdkDir = join(repo, 'packages/part-sdk')
 const partsDir = join(repo, 'examples/parts')
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const asJson = argv.includes('--json')
 const showAll = argv.includes('--all')
 

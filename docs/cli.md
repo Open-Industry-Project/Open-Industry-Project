@@ -6,6 +6,9 @@ The everyday commands (dev, test, build, gates) are in [AGENTS.md](../AGENTS.md)
 Scene conventions the tools assume (rotationY direction, +X downstream, left = -Z):
 [technical-overview.md](technical-overview.md).
 
+Every one of them reads `--name=value` as `--name value`, which is how PowerShell passes a value that starts with a
+minus (`--at=-3.6,0.8,0`), and stops with its usage line on a flag it does not know.
+
 ## Parts
 
 - **`npm run catalog`** - every part: footprint / origin / conveyor ends / zones / beams at default params, PLC

@@ -26,9 +26,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const asJson = argv.includes('--json')
 const targets = argv.filter((a) => a !== '--json')
 if (targets.length === 0) {

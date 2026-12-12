@@ -39,9 +39,10 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { readParamsFile } from './lib/paramsFile.mjs'
 import { openProjectForEdit } from './lib/projectLibrary.mjs'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
   console.error('usage: npm run edit-part -- <project-folder> <partId> [--params k=v,... | --params-file <file>] [--tag-prefix P] [--at x,y,z] [--rot <deg>] [--tilt p,r] [--name <text>] [--docks]')

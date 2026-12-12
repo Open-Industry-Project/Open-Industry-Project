@@ -27,9 +27,10 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { openProjectForEdit } from './lib/projectLibrary.mjs'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
   console.error('usage: npm run duplicate-parts -- <project-folder> <partId...> --offset dx,dy,dz [--rename Old=New,...] [--tag-suffix S] [--id-suffix S] [--strict]')

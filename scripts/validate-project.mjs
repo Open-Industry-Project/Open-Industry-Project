@@ -31,9 +31,10 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { readProjectFolder } from './lib/projectFolderFiles.mjs'
+import { cliArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const args = process.argv.slice(2)
+const args = cliArgs({ flags: ['--strict', '--write'] }, 'usage: npm run validate-project -- <project-folder | project.oip | scene.json> [--strict] [--write]')
 const strict = args.includes('--strict')
 const write = args.includes('--write')
 const target = args.find((a) => !a.startsWith('--'))

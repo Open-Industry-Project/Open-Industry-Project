@@ -32,10 +32,11 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { buildPart, hasPartSource, isExamplePart } from './lib/buildPart.mjs'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)))
 const partsDir = join(repo, 'examples', 'parts')
-const args = process.argv.slice(2)
+const args = splitEqualsArgs()
 const check = args.includes('--check')
 const force = args.includes('--force')
 const wanted = args.filter((a) => !a.startsWith('--'))

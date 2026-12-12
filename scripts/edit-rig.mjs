@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { DefaultsError, setParamDefaults } from './lib/paramDefaults.mjs'
 import { readParamsFile } from './lib/paramsFile.mjs'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const USAGE = 'usage: npm run edit-rig -- <part-folder...> [--links <json | @file>] [--joints <json | @file>] [--materials <json | @file>] [--defaults k=v,... | --defaults-file <file>] [--dry-run]'
@@ -42,7 +43,7 @@ const usage = (why) => {
   process.exit(2)
 }
 
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const folders = []
 const edits = {}
 let dryRun = false

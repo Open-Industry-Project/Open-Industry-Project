@@ -21,9 +21,10 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const args = process.argv.slice(2)
+const args = splitEqualsArgs()
 const publishedAt = args.indexOf('--published')
 const publishedPath = publishedAt >= 0 ? args.splice(publishedAt, 2)[1] : undefined
 const indexPath = args[0]

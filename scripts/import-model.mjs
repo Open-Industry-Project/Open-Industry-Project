@@ -31,9 +31,10 @@ import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const USAGE = `usage: npm run import-model -- <file.step|.stp> [--out <file.glb>] [--detail normal|coarse] [--min-part-mm <n>] [--no-merge] [--up z|y] [--json]
        npm run import-model -- <file.glb> [--out <part-folder>] [--id <part-id>] [--name <text>] [--description <text>] [--attribution <text>] [--update] [--force] [--json]`
 

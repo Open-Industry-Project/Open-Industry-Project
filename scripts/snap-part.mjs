@@ -54,9 +54,16 @@ import { createServer } from 'vite'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { readParamsFile } from './lib/paramsFile.mjs'
 import { bakeBundled, bakeFolder, isFolder, loadProject, projectLibrary } from './lib/projectLibrary.mjs'
+import { cliArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = process.argv.slice(2)
+const argv = cliArgs(
+  {
+    flags: ['--json', '--local', '--write'],
+    valued: ['--onto', '--at', '--rot', '--host-params', '--host-at', '--host-rot', '--params', '--params-file', '--project', '--host', '--id', '--port'],
+  },
+  'usage: npm run snap-part -- <part> --onto <host> | --project <folder> [...]   (npm run snap-part -- --help for the rest)',
+)
 const asJson = argv.includes('--json')
 const local = argv.includes('--local')
 const write = argv.includes('--write')

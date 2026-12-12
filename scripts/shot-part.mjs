@@ -33,6 +33,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const USAGE = 'usage: node scripts/shot-part.mjs <part-folder> [--out <dir>] [--pose <joint>=<value>,...] [--sub-pose <link>=<json>]... [--params <k>=<v>,...] [--focus <x>,<y>,<z>,<r>] [--headed]'
@@ -43,7 +44,7 @@ const usage = (msg) => {
 }
 
 // ---- args -------------------------------------------------------------------------------------------------
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 let folder = null
 let outDir = null
 let poseArg = null

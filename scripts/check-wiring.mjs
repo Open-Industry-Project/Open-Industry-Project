@@ -30,9 +30,10 @@ import { createServer } from 'vite'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { collectTests, listedTestPaths, readTestSpecs, testLabel } from './lib/projectTests.mjs'
 import { readProjectFolder } from './lib/projectFolderFiles.mjs'
+import { cliArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = process.argv.slice(2)
+const argv = cliArgs({ flags: ['--json', '--strict'] }, 'usage: npm run check-wiring -- <project-folder | project.json | scene.json> [--strict] [--json]')
 const asJson = argv.includes('--json')
 const strict = argv.includes('--strict')
 const target = argv.find((a) => !a.startsWith('--'))

@@ -24,6 +24,7 @@
 /* global window */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const USAGE = 'usage: npm run import-urdf -- <robot-folder> [--root <description>] [--arg <name>=<value>]... [--out <part-folder>] [--id <part-id>] [--name <text>] [--description <text>] [--attribution <text>] [--tool-axis <+z|-z|+y|-y|+x|-x>] [--force] [--json]'
 function fail(msg, code = 2) {
@@ -31,7 +32,7 @@ function fail(msg, code = 2) {
   process.exit(code)
 }
 
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const flags = new Map()
 const xacroArgs = {}
 const positional = []

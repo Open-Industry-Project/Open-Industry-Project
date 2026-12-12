@@ -25,9 +25,10 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { readProjectFolder } from './lib/projectFolderFiles.mjs'
+import { cliArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = process.argv.slice(2)
+const argv = cliArgs({ flags: ['--json', '--strict', '--graph'] }, 'usage: npm run check-layout -- <project-folder | project.json | scene.json> [--strict] [--graph] [--json]')
 const asJson = argv.includes('--json')
 const strict = argv.includes('--strict')
 const showGraph = argv.includes('--graph')

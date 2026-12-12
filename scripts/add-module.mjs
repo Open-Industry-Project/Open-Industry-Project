@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { loadProject } from './lib/projectLibrary.mjs'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
@@ -23,7 +24,7 @@ const usage = (why) => {
 const positional = []
 let name = null
 let remove = false
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--name') name = argv[++i] ?? usage('--name wants a name')
   else if (argv[i] === '--remove') remove = true

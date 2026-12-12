@@ -20,9 +20,10 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const only = argv.includes('--index') ? argv[argv.indexOf('--index') + 1] : undefined
 const dir = join(repo, '.cache', 'library-corpus')
 mkdirSync(dir, { recursive: true })

@@ -48,9 +48,10 @@ import { createServer } from 'vite'
 import { buildPart, hasPartSource } from './lib/buildPart.mjs'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { checkManifestSchema } from './lib/manifestSchema.mjs'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = process.argv.slice(2)
+const argv = splitEqualsArgs()
 const asJson = argv.includes('--json')
 const noTrial = argv.includes('--no-trial')
 const USAGE = 'usage: npm run check-part -- <part-folder...> [--json] [--no-trial] [--load <length>x<width>x<height>]   (a folder holding manifest.json + behavior.js, or a part.js)'

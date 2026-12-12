@@ -29,10 +29,11 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { bakeFolder, isFolder } from './lib/projectLibrary.mjs'
+import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const USAGE = 'usage: npm run catalog -- [<partId | part-folder | project-folder...>] [--project <folder>] [--params k=v,...] [--json] [--verbose]'
-const rawArgv = process.argv.slice(2)
+const rawArgv = splitEqualsArgs()
 // `--params k=v,...` and `--project <folder>` (also `--params=...`, `--project=...`): their values are not part ids
 let paramsText = null
 let projectArg = null
