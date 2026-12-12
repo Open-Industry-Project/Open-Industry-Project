@@ -64,6 +64,11 @@ A file without a scene `extras.oip` is not sim-ready and is put on a link as any
 A field the import does not know, or the wrong kind of value, is refused with the node's name and the field. The rig
 checks the values themselves, as it checks any part.
 
+A switch that a machine's own moving piece trips (a limit switch, a proximity switch at a cylinder's end, a home
+cam) has no field. The behavior sets its tag from the joint's position: `ctx.measured.joints.<name>` for a joint it
+commands, or the servo's `position` for a servo, compared with the switch's position and its window. A beam or a zone
+senses cargo, not the part's own links.
+
 **The model.** One whole-scene mesh link (`body`) draws everything no joint moves. A node with a `joint` becomes a
 `frame` link at the node's pose carrying the joint, and a mesh link under it (`<link>_model`, `keepNode` the node)
 that draws its subtree. Links of nodes under a moving node hang from its frame. A joint's axis is in the node's
