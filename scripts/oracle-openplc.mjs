@@ -53,7 +53,7 @@
 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { createServer } from 'vite'
+import { createServer } from './lib/cliVite.mjs'
 import {
   compileChain,
   EDITOR,
@@ -174,7 +174,7 @@ function slug(name) {
 // ---- loading both sides ----
 
 async function loadOurs() {
-  const vite = await createServer({ configFile: false, root: ROOT, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  const vite = await createServer({ configFile: false, root: ROOT, logLevel: 'error', optimizeDeps: { noDiscovery: true } })
   try {
     const m = async (p) => vite.ssrLoadModule(p)
     return {

@@ -13,7 +13,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
-import { createServer } from 'vite'
+import { createServer } from './lib/cliVite.mjs'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const args = splitEqualsArgs()
@@ -45,7 +45,6 @@ const vite = await createServer({
   configFile: false,
   root: resolve(dirname(fileURLToPath(import.meta.url)), '..'),
   logLevel: 'error',
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   appType: 'custom',
   optimizeDeps: { noDiscovery: true },
 })

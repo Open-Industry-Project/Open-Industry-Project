@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
-import { createServer as createVite } from 'vite'
+import { createServer as createVite } from '../scripts/lib/cliVite.mjs'
 import { startServer } from './_server.mjs'
 import { cleanShot } from './_shot.mjs'
 
@@ -36,7 +36,6 @@ const builder = await createVite({
   configFile: false,
   root: repo,
   logLevel: 'error',
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   appType: 'custom',
   optimizeDeps: { noDiscovery: true },
 })

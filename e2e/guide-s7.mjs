@@ -34,7 +34,7 @@
 import { readFileSync } from 'node:fs'
 import { createServer as createTcpServer } from 'node:net'
 import { join } from 'node:path'
-import { createServer as createVite } from 'vite'
+import { createServer as createVite } from '../scripts/lib/cliVite.mjs'
 import { boxX, commsGroup, guidePictures, guideTest, LINE_CAMERA, labelled, launchShell, loadParts, openExternalPlc, ROOT, settledX, shot as shotTo, sleep, DESKTOP_DIR, squash, waitForReset, wire as wireRow } from './_guide.mjs'
 
 const argv = process.argv.slice(2)
@@ -84,7 +84,7 @@ async function statusUntil(page, test, timeoutMs) {
 
 /** The unit tests' strict fake S7-1200, on a TCP port of this machine, running the page's program every 10 ms. */
 async function standInCpu({ run: out, eye: input }) {
-  const vite = await createVite({ configFile: false, root: ROOT, logLevel: 'error', server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', optimizeDeps: { noDiscovery: true } })
+  const vite = await createVite({ configFile: false, root: ROOT, logLevel: 'error', appType: 'custom', optimizeDeps: { noDiscovery: true } })
   const { FakeS7Cpu } = await vite.ssrLoadModule('/src/plc/link/s7FakeCpu.ts')
   await vite.close()
   // step 6's data block, as TIA Portal makes a new one: optimized

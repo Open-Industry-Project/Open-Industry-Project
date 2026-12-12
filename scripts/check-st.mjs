@@ -25,7 +25,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createServer } from './lib/cliVite.mjs'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -131,12 +131,11 @@ for (const abs of unique) {
   if (!programs.has(program.key)) programs.set(program.key, program)
 }
 
-// middlewareMode + appType 'custom': no HTTP server, no HTML handling - just the module runner.
+// appType 'custom' on the CLI server: no HTTP server, no HTML handling - just the module runner.
 const vite = await createServer({
   configFile: false,
   root: repo,
   logLevel: 'error',
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   appType: 'custom',
   // src/plc has no bare-import deps; without this, vite's scanner walks the whole app entry and
   // complains about plugin-provided virtual modules (the PWA register) our bare config doesn't have

@@ -23,7 +23,7 @@ import sharp from 'sharp'
 import { mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createServer } from './lib/cliVite.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const TEXTURES = join(repo, 'public', 'textures')
@@ -154,7 +154,6 @@ const nrmBuf = new Float32Array(N * 3)
     configFile: false,
     root: repo,
     logLevel: 'error',
-    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     appType: 'custom',
     optimizeDeps: { noDiscovery: true },
   })

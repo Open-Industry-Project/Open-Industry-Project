@@ -4,14 +4,13 @@
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parentPort, workerData } from 'node:worker_threads'
-import { createServer } from 'vite'
+import { createServer } from './cliVite.mjs'
 
 const SCANS = 400
 const vite = await createServer({
   configFile: false,
   root: resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'),
   logLevel: 'error',
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   appType: 'custom',
   optimizeDeps: { noDiscovery: true },
 })

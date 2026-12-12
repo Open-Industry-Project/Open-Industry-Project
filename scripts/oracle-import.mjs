@@ -20,7 +20,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createServer } from './lib/cliVite.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const WORK = join(ROOT, '.oracle-import')
@@ -172,7 +172,7 @@ async function main() {
   console.log('ST import oracle - real files, from projects this one did not write\n')
   mkdirSync(WORK, { recursive: true })
 
-  const vite = await createServer({ configFile: false, root: ROOT, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false, watch: null } })
+  const vite = await createServer({ configFile: false, root: ROOT, logLevel: 'error' })
   let importIecText, importPlcopenXml, parseXml, parseAndCheck
   try {
     ;({ importIecText } = await vite.ssrLoadModule('/src/plc/exchange/importText.ts'))

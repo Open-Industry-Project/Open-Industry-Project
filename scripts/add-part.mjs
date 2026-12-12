@@ -61,7 +61,7 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createServer } from './lib/cliVite.mjs'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { readParamsFile } from './lib/paramsFile.mjs'
 import { bakeBundled, bakeFolder, freshParams, isFolder, loadProject, projectLibrary } from './lib/projectLibrary.mjs'
@@ -132,7 +132,6 @@ const vite = await createServer({
   configFile: false,
   root: repo,
   logLevel: 'error',
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   appType: 'custom',
   optimizeDeps: { noDiscovery: true },
 })

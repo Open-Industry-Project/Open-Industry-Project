@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { createRequire } from 'node:module'
 import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createServer } from 'vite'
+import { createServer } from './cliVite.mjs'
 import { HarnessError } from './harness.mjs'
 
 // one class for every harness, so a script that loads several can tell a harness failure by instanceof
@@ -215,7 +215,6 @@ export async function loadEditor(entries = ORACLE_ENTRIES) {
     configFile: false,
     root: EDITOR_DIR,
     logLevel: 'error',
-    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     // SSR loading needs no pre-bundling, and a discovery scan of a partial tree only makes noise
     optimizeDeps: { noDiscovery: true },
     resolve: { alias: [{ find: /^@root\//, replacement: `${EDITOR_DIR.replace(/\\/g, '/')}/src/` }] },

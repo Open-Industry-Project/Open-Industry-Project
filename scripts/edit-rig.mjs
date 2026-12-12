@@ -30,7 +30,7 @@ import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createServer } from './lib/cliVite.mjs'
 import { DefaultsError, setParamDefaults } from './lib/paramDefaults.mjs'
 import { readParamsFile } from './lib/paramsFile.mjs'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
@@ -86,7 +86,6 @@ const vite = await createServer({
   configFile: false,
   root: repo,
   logLevel: 'error',
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   appType: 'custom',
   optimizeDeps: { noDiscovery: true },
 })

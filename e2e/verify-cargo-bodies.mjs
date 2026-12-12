@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
-import { createServer as createVite } from 'vite'
+import { createServer as createVite } from '../scripts/lib/cliVite.mjs'
 import { startServer } from './_server.mjs'
 import { cleanShot } from './_shot.mjs'
 
@@ -33,7 +33,6 @@ const vite = await createVite({
   configFile: false,
   root: repo,
   logLevel: 'error',
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   appType: 'custom',
   optimizeDeps: { noDiscovery: true },
 })

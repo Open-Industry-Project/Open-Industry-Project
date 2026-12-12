@@ -21,7 +21,7 @@
 
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createServer } from './cliVite.mjs'
 import { HarnessError } from './harness.mjs'
 
 export { HarnessError }
@@ -116,7 +116,7 @@ END_IF;
  * module graph, so it sees the same registered parts.
  */
 export async function loadOurs(more = {}) {
-  const vite = await createServer({ configFile: false, root: ROOT, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom', optimizeDeps: { noDiscovery: true } })
+  const vite = await createServer({ configFile: false, root: ROOT, logLevel: 'error', appType: 'custom', optimizeDeps: { noDiscovery: true } })
   try {
     const m = (p) => vite.ssrLoadModule(p)
     const ours = {

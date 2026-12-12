@@ -4,7 +4,7 @@
 
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createServer } from './cliVite.mjs'
 import { declareBuiltIns } from './builtIns.mjs'
 import { pickFolderTests } from './projectTests.mjs'
 import { readProjectFolder } from './projectFolderFiles.mjs'
@@ -28,9 +28,6 @@ export async function openProjectTests({ target, only, traceTags, cargoTimes, co
     configFile: false,
     root: repo,
     logLevel: 'error',
-    // watch null: nothing here reloads a module, and watching the repository's files took most of the time before the
-    // first test (about 8 of 11 s)
-    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     appType: 'custom',
     optimizeDeps: { noDiscovery: true },
   })

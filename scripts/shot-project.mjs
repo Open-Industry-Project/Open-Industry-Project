@@ -40,7 +40,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createServer } from './lib/cliVite.mjs'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { readProjectFolder } from './lib/projectFolderFiles.mjs'
 import { pickFolderTests } from './lib/projectTests.mjs'
@@ -123,7 +123,6 @@ let sceneText, sceneParts, projectName, inputs = [], testDuration = null
     configFile: false,
     root: repo,
     logLevel: 'error',
-    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     appType: 'custom',
     optimizeDeps: { noDiscovery: true },
   })

@@ -20,7 +20,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createServer } from './lib/cliVite.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const WORK = join(ROOT, '.oracle-xml')
@@ -52,7 +52,7 @@ async function main() {
   // loader the way exportText.ts can - vite's SSR loader is how the other project scripts
   // (validate-project, test-project) reach src/, and it keeps this pointed at the REAL
   // exporter rather than a copy.
-  const vite = await createServer({ configFile: false, root: ROOT, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false, watch: null } })
+  const vite = await createServer({ configFile: false, root: ROOT, logLevel: 'error' })
   let cases
   let toPlcopenXml
   try {

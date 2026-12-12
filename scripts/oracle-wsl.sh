@@ -21,7 +21,7 @@
 # does not predict CI's result. Move a pin there and the next run rebuilds.
 #
 # The other two oracle jobs are not here. `st-oracle:xml` (PLCopen TC6 schema)
-# and `st-oracle:import` both `import { createServer } from 'vite'`, so they need a Linux
+# and `st-oracle:import` both load vite, so they need a Linux
 # node_modules - which on /mnt/c is the WINDOWS one, with win32 esbuild/rollup binaries that
 # will not load. Supporting them means a second checkout inside WSL that silently drifts from
 # the one being edited, and a stale copy answering a conformance question is worse than no
