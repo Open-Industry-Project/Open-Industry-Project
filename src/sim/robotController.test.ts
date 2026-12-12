@@ -123,6 +123,72 @@ describe('a URDF robot', () => {
     destroy(h)
   })
 
+  it('latches a safety stop: brakes, ends the job, and moves again only after Reset and a new Execute', () => {
+    const { geometry, behavior } = robotPart()
+    const params = {
+      commandTag: 'Cmd',
+      executeTag: 'Exec',
+      doneTag: 'Done',
+      readyTag: 'Ready',
+      faultTag: 'Fault',
+      resetTag: 'Reset',
+      stopTag: 'SafeOk',
+      stoppedTag: 'Stopped',
+      speed: 30,
+      waypoints: [
+        [0, 0],
+        [90, 150],
+      ],
+      jobs: [[1, ROBOT_OP.move, 1, 0]],
+    }
+    const h = create(behavior, JSON.stringify(params), rigJointsJson(geometry))
+    // the program drives the circuit
+    const tick = (tags: Record<string, number | boolean>) => stepDirect(h, { simTime: 0, tags, driven: { SafeOk: true } }, DT)!
+    const run = (n: number, tags: Record<string, number | boolean>) => {
+      let out = tick(tags)
+      for (let i = 1; i < n; i++) out = tick(tags)
+      return out
+    }
+    const base = { Cmd: 1, Exec: false, Reset: false, SafeOk: true }
+    run(2, base)
+    run(30, { ...base, Exec: true })
+    // the circuit opens mid-move: the arm brakes to a stop and the stop latches
+    const opened = run(120, { ...base, SafeOk: false })
+    const where = opened.joints.yaw
+    expect(where).toBeGreaterThan(0)
+    expect(where).toBeLessThan(Math.PI / 2)
+    expect(opened.tags).toMatchObject({ Fault: true, Stopped: true, Ready: false, Done: false })
+    // closing it does not move the arm, Execute is ignored, and Reset does nothing while it is open
+    expect(run(60, base).joints.yaw).toBe(where)
+    run(2, { ...base, Exec: true })
+    expect(run(60, base).joints.yaw).toBe(where)
+    run(2, { ...base, SafeOk: false })
+    run(2, { ...base, SafeOk: false, Reset: true })
+    expect(run(2, base).tags).toMatchObject({ Fault: true, Stopped: true })
+    // Reset with the circuit closed clears it; the arm stands where it braked until the next Execute
+    run(2, { ...base, Reset: true })
+    const reset = run(60, base)
+    expect(reset.tags).toMatchObject({ Fault: false, Stopped: false, Ready: true, Done: false })
+    expect(reset.joints.yaw).toBe(where)
+    run(2, { ...base, Exec: true })
+    const done = run(60 * 10, base)
+    expect(done.tags.Done).toBe(true)
+    expect(done.joints.yaw).toBeCloseTo(Math.PI / 2, 9)
+    destroy(h)
+  })
+
+  it('counts an undriven safety stop as closed', () => {
+    const { geometry, behavior } = robotPart()
+    const params = { commandTag: 'Cmd', executeTag: 'Exec', doneTag: 'Done', stopTag: 'SafeOk', waypoints: [[0, 0], [90, 150]], jobs: [[1, ROBOT_OP.move, 1, 0]] }
+    const h = create(behavior, JSON.stringify(params), rigJointsJson(geometry))
+    const tick = (tags: Record<string, number | boolean>) => stepDirect(h, { simTime: 0, tags }, DT)!
+    tick({ Cmd: 1, Exec: false })
+    let out = tick({ Cmd: 1, Exec: true })
+    for (let i = 0; i < 60 * 10 && out.tags.Done !== true; i++) out = tick({ Cmd: 1, Exec: true })
+    expect(out.tags.Done).toBe(true)
+    destroy(h)
+  })
+
   it('paces a move by the joint whose own speed needs the longest', () => {
     const { geometry, behavior } = robotPart()
     // yaw turns 90° and reach slides 45 mm: the dominant joint is yaw, at 90 °/s the move takes about a second

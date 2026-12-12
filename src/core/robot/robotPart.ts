@@ -109,9 +109,11 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
     readyTag: tag('out', 'BOOL', 'Ready tag', 'True while the robot would take an Execute now: enabled, idle and not in fault.', 'Comms/Status'),
     busyTag: tag('out', 'BOOL', 'Busy tag', 'True from the Execute the robot takes until its job or move is over.', 'Comms/Status'),
     homeTag: tag('out', 'BOOL', 'At home tag', 'True while the arm stands still at its first waypoint.', 'Comms/Status'),
-    faultTag: tag('out', 'BOOL', 'Fault tag', 'True once a step of a job has failed: a Move whose waypoint is gone, a Wait for past its limit, a Grip set to Must hold that closed on nothing. The job stops at that step, Done and Ready read false, and Execute is ignored until Reset.', 'Comms/Status'),
+    faultTag: tag('out', 'BOOL', 'Fault tag', 'True once a step of a job has failed (a Move whose waypoint is gone, a Wait for past its limit, a Grip set to Must hold that closed on nothing) or the safety stop has opened. The job stops there, Done and Ready read false, and Execute is ignored until Reset.', 'Comms/Status'),
     resetTag: tag('in', 'BOOL', 'Reset tag (rising edge clears a fault)', 'Pulse this false to true to clear a fault. The robot stays where it stopped, so run a job that takes it home. With no tag here, the next Execute clears the fault and starts.', 'Comms/Status'),
     enableTag: { ...tag('in', 'BOOL', 'Enable tag', 'The robot moves only while this is true: drop it and the arm brakes to a stop and the job holds. Until a program drives it the robot is always enabled.'), onlyWhenDriven: true },
+    stopTag: { ...tag('in', 'BOOL', 'Safety stop tag (true while the circuit is closed)', 'The robot\'s stop circuit, wired as an E-stop chain is: true while closed. When it opens the arm brakes to a stop, the job ends, and the stop latches: Fault and Stopped read true until the circuit is closed again and Reset rises. Closing it does not move the arm; the next Execute starts a job. Until a program drives it the circuit counts as closed.', 'Comms/Status'), onlyWhenDriven: true },
+    stoppedTag: tag('out', 'BOOL', 'Stopped tag', 'True from the moment the safety stop opens until Reset clears it, so a program can tell a stop from a failed step.', 'Comms/Status'),
     gripperTag: tag('in', 'BOOL', 'Grip tag', 'For a robot with no jobs: close the gripper while this is true. A robot with jobs grips with its Grip steps.'),
   }
   for (let i = 1; i <= ROBOT_IO_COUNT; i++) {

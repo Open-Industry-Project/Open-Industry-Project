@@ -878,12 +878,15 @@ export interface RobotDeclaration {
  * waypoint), `faultTag` and `resetTag`. A step that fails (a Move whose waypoint is gone, a Wait for past its limit, a
  * checked Grip holding nothing) stops the job there. With `faultTag` or `resetTag` named the failure latches: Fault
  * reads true, Done and Ready false, and Execute is ignored until Reset rises (with no `resetTag`, the next Execute
- * clears it and starts). With neither named the job ends at that step. Every tag is optional. Positions are degrees
- * for a revolute joint and millimetres for a prismatic one. The six-axis robot declares them all.
+ * clears it and starts). With neither named the job ends at that step. `stopTag` is the robot's safety stop circuit,
+ * true while closed and closed until a program drives it: when it opens the arm brakes to a stop, the job ends, and
+ * the stop latches, Fault and `stoppedTag` reading true until the circuit is closed and Reset rises (with no
+ * `resetTag`, the next Execute). Closing the circuit does not move the arm. Every tag is optional. Positions are
+ * degrees for a revolute joint and millimetres for a prismatic one. The six-axis robot declares them all.
  *
  * `step({ hold: true })` holds the robot for that tick as an Enable tag reading false does: the arm brakes to a stop,
- * the job and its clocks wait, and Ready reads false. It is for a stop the part itself owns, such as an E-stop on its
- * own control box.
+ * the job and its clocks wait, and Ready reads false, and the job carries on when the hold drops. It is for a pause the
+ * part itself owns. A stop that must latch until Reset, as an E-stop does, is the `stopTag` circuit.
  */
 export interface RobotController {
   step(options?: { hold?: boolean }): void

@@ -16,6 +16,12 @@
 // is ignored until Reset rises (with no Reset tag, the next Execute clears it and starts). With neither named the job
 // just ends there. These rules are this controller's own.
 //
+// A robot with a Safety stop tag has a stop circuit, closed while the tag reads true (wired as an E-stop chain is).
+// When it opens the arm brakes to a stop and the job ends, and the stop latches as a real robot's does: Fault and
+// Stopped read true, and closing the circuit again does not move the arm. Reset, with the circuit closed, clears it,
+// and the next Execute starts a job from where the arm stands. A machine that restarted on its own when a stop
+// cleared would be unsafe, so a line program written against this one has to reset it as a real cell does.
+//
 // It reads its settings from the part's params by fixed names (ROBOT_PARAMS), which the part declares in definePart
 // like any other params. Positions are in the Inspector's units: degrees for a revolute joint, millimetres for a
 // prismatic one, so `speed` and `accel` are degrees (or millimetres) per second along the dominant joint.
@@ -70,6 +76,8 @@ export const ROBOT_PARAMS = {
   homeTag: 'tag',
   faultTag: 'tag',
   resetTag: 'tag',
+  stopTag: 'tag',
+  stoppedTag: 'tag',
   ...Object.fromEntries(Array.from({ length: ROBOT_IO_COUNT }, (_, i) => [[`in${i + 1}Tag`, 'tag'], [`out${i + 1}Tag`, 'tag']]).flat()),
 } as Readonly<Record<string, 'number' | 'numberList' | 'string' | 'tag'>>
 
@@ -262,6 +270,8 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
   let index = 0
   // a step failed and the failure is latched (only with a Fault or a Reset tag named)
   let fault = false
+  // the safety stop opened and is latched, until the circuit is closed again and Reset rises
+  let stopped = false
 
   // The landing angle nearest `from` that is congruent to `to` (mod 360°): a 350° command from 0 turns -10°.
   const shortestPath = (from: number, to: number): number => {
@@ -412,7 +422,23 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     const jobRows = numberRows(P.jobs)
     const jobs = robotJobCount(jobRows, P.jobNames)
     const enableTag = tagName(P.enableTag)
-    const enabled = host?.hold !== true && (!io.tagDriven(enableTag) || io.readTag(enableTag))
+    // The safety stop: the circuit is closed while its tag reads true, and until a program drives it. When it opens
+    // the arm brakes to a stop, the job ends where it is, and the stop latches. Closing the circuit does not move the
+    // arm: Reset clears the stop, and the next Execute starts a job.
+    const stopTag = tagName(P.stopTag)
+    const circuitOpen = stopTag !== '' && io.tagDriven(stopTag) && !io.readTag(stopTag)
+    if (circuitOpen && !stopped) {
+      stopped = true
+      fault = true
+      if (moving) host?.failed?.(`the safety stop ${stopTag} opened: ${job >= 0 ? `job ${job} ended at step ${Math.min(pc + 1, steps.length)}` : 'the move ended'} and the robot waits for Reset`)
+      moving = false
+      ended = false
+      job = -1
+      steps = []
+      pc = 0
+      started = false
+    }
+    const enabled = !stopped && host?.hold !== true && (!io.tagDriven(enableTag) || io.readTag(enableTag))
     const dt = io.dt
     const blend = num('blendDeg', 12)
 
@@ -428,11 +454,17 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     // io.rising diffs the begin-of-tick snapshot, so an edge held over the async tag bus can't be lost
     const resetTag = tagName(P.resetTag)
     const execute = io.rising(tagName(P.executeTag))
-    // Reset clears a fault. A robot with no Reset tag clears it on the next Execute, which then starts.
-    if (fault && (resetTag === '' ? execute : io.rising(resetTag))) {
+    // Reset clears a fault. A robot with no Reset tag clears it on the next Execute, which then starts. A safety stop
+    // clears only with its circuit closed, and the arm stands where it braked: the move it was on is not taken up again.
+    if (fault && !circuitOpen && (resetTag === '' ? execute : io.rising(resetTag))) {
       fault = false
       // the job that failed did not finish
       ended = false
+      if (stopped) {
+        stopped = false
+        seg = segment(cur)
+        tails = []
+      }
     }
     if (execute && !moving && !fault) {
       // A robot with jobs and no command tag runs its first job: a cell with one program has a start signal and no
@@ -528,6 +560,8 @@ export function createRobot(decl: RobotDecl, rigJoints: readonly RobotJoint[]): 
     if (busyTag) io.writeTag(busyTag, moving)
     const faultTag = tagName(P.faultTag)
     if (faultTag) io.writeTag(faultTag, fault)
+    const stoppedTag = tagName(P.stoppedTag)
+    if (stoppedTag) io.writeTag(stoppedTag, stopped)
     const homeTag = tagName(P.homeTag)
     if (homeTag) {
       // standing still at the first waypoint: a blend passing through it is not at home. A revolute joint a whole turn
