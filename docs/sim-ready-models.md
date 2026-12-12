@@ -54,7 +54,7 @@ A file without a scene `extras.oip` is not sim-ready and is put on a link as any
 | `extras.oip` field | Becomes |
 |---|---|
 | `link` | the link's name (default: the node's name, with anything but letters, digits, `_` and `-` made `_`) |
-| `shape`, `hidden`, `collision`, `conveys`, `bed`, `friction`, `sideGuard`, `sideRail`, `beam`, `zone`, `grip`, `loadCell`, `camera`, `array` | the same `RigLink` field (`array` makes a row of the node's link: a light curtain's rays from one beam node) |
+| `shape`, `hidden`, `collision`, `conveys`, `bed`, `friction`, `sideGuard`, `sideRail`, `beam`, `zone`, `grip`, `loadCell`, `camera`, `array` | the same `RigLink` field (`array` makes a row of the node's link: a light curtain's rays from one beam node). `friction` is for a solid that is not a deck: a `conveys` deck's grip is the conveyor's `frictionParam`, and the import refuses `friction` on one |
 | `flow` | the deck's travel direction in the node's frame, when it is not +X |
 | `lamps` | `RigLamp`s on the mesh link that draws the node |
 | `spinNodes` | `MeshNodeSpin`s on the shape of the mesh link that draws the node: rollers and drums that turn with a drive. An entry without `nodes` turns the node itself; one that names a node a joint moves apart from this one is refused |
@@ -109,7 +109,9 @@ All three call one pure function, `simReadyPart` in
 - PLC tags, cycle steps, product definitions and timing tables. The machine's documentation keeps them, and the
   behavior and program are written from it.
 - A friction pair. OIP's contacts take one coefficient, so `friction` is one number. An exporter with a static and
-  a dynamic value writes the dynamic one.
+  a dynamic value writes the dynamic one: on a solid as its `friction`. A deck's is the default of the conveyor's
+  `frictionParam`, which the import declares at its surface kind's grip: set it after the import with
+  `npm run edit-rig -- <part-folder> --defaults <param>=<value>`.
 - The glTF physics extensions (`KHR_physics_rigid_bodies`, `KHR_implicit_shapes`). They are Khronos drafts and are
   not read; the import says when a file uses them. Everything they would carry can be written in `extras.oip`.
 - A node's own scale on a moving frame: frames are rigid, and only a collider box takes its node's scale.
