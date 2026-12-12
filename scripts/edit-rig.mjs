@@ -210,6 +210,36 @@ function describeMaterials(was, now) {
   return lines
 }
 
+/** Which of its parent's axes a turned link's own x, y and z run along ("-z, y, x"), or undefined for a link that is
+ *  not turned. A turn that is not a quarter turn about each axis is given as its nearest axes, marked "about". */
+function turnedAxes(link) {
+  let [qx, qy, qz, qw] = [0, 0, 0, 1]
+  if (Array.isArray(link.quat) && link.quat.length === 4) [qx, qy, qz, qw] = link.quat
+  else if (Array.isArray(link.rotation) && link.rotation.length === 3) {
+    // Euler XYZ (intrinsic), as three.js reads it
+    const [a, b, c] = link.rotation.map((r) => r / 2)
+    const [c1, c2, c3, s1, s2, s3] = [Math.cos(a), Math.cos(b), Math.cos(c), Math.sin(a), Math.sin(b), Math.sin(c)]
+    qx = s1 * c2 * c3 + c1 * s2 * s3
+    qy = c1 * s2 * c3 - s1 * c2 * s3
+    qz = c1 * c2 * s3 + s1 * s2 * c3
+    qw = c1 * c2 * c3 - s1 * s2 * s3
+  }
+  // the columns of the rotation matrix: where each own axis points in the parent
+  const cols = [
+    [1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy + qz * qw), 2 * (qx * qz - qy * qw)],
+    [2 * (qx * qy - qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qx * qw)],
+    [2 * (qx * qz + qy * qw), 2 * (qy * qz - qx * qw), 1 - 2 * (qx * qx + qy * qy)],
+  ]
+  let exact = true
+  const names = cols.map((v) => {
+    const i = [0, 1, 2].reduce((best, k) => (Math.abs(v[k]) > Math.abs(v[best]) ? k : best), 0)
+    if (Math.abs(Math.abs(v[i]) - 1) > 1e-3) exact = false
+    return `${v[i] < 0 ? '-' : ''}${'xyz'[i]}`
+  })
+  if (exact && names.join() === 'x,y,z') return undefined
+  return `${exact ? '' : 'about '}${names.join(', ')}`
+}
+
 /** Each field of a link or joint that differs, old -> new, and each one added or removed. */
 function describe(was, now) {
   const lines = []
@@ -222,11 +252,17 @@ function describe(was, now) {
         lines.push(`${key.slice(0, -1)} ${x.name}: added`)
         continue
       }
+      let shaped = false
       for (const f of new Set([...Object.keys(o), ...Object.keys(x)])) {
         const a = JSON.stringify(o[f])
         const b = JSON.stringify(x[f])
-        if (a !== b) lines.push(`${key.slice(0, -1)} ${x.name}.${f}: ${a ?? '(none)'} -> ${b ?? '(none)'}`)
+        if (a !== b) {
+          lines.push(`${key.slice(0, -1)} ${x.name}.${f}: ${a ?? '(none)'} -> ${b ?? '(none)'}`)
+          if (f === 'shape' || f === 'offset') shaped = true
+        }
       }
+      const turned = key === 'links' && shaped ? turnedAxes(x) : undefined
+      if (turned) lines.push(`  (${x.name} is turned in ${x.parent ? `link ${x.parent}` : 'the part'}: its size is in its own axes, and its x, y, z run along the parent's ${turned}; its offset is in the parent's axes)`)
     }
   }
   return lines
