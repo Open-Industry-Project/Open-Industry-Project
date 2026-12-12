@@ -137,9 +137,12 @@ async function importSimReady(file) {
     optimizeDeps: { noDiscovery: true },
   })
   let read
+  let textLimits = {}
   try {
     const { parseGlb } = await server.ssrLoadModule('/src/core/glbBox.ts')
     const { simReadyHeader, simReadyPart, simReadyBehavior, keepAuthored } = await server.ssrLoadModule('/src/core/parts/simReadyRig.ts')
+    const { PACKAGE_TEXT_LIMITS } = await server.ssrLoadModule('/src/core/parts/partValidate.ts')
+    textLimits = PACKAGE_TEXT_LIMITS
     let json
     try {
       json = parseGlb(bytes).json
@@ -234,6 +237,11 @@ async function importSimReady(file) {
   delete manifest.ports
   if (h.conveyor) manifest.conveyor = h.conveyor
   if (ports.length) manifest.ports = ports
+  // a text field over the manifest's limit is refused before anything is written, with where it came from
+  const tooLong = Object.entries(textLimits).filter(([k, max]) => typeof manifest[k] === 'string' && manifest[k].length > max)
+  if (tooLong.length) {
+    fail(tooLong.map(([k, max]) => `${k} is ${manifest[k].length} characters, over the ${max} a part's manifest holds (${k in given ? `--${k}` : kept && !(k in fromModel) ? 'the part\'s manifest' : 'the model\'s extras.oip'}): shorten it${k in given ? '' : ` or give --${k}`}`).join('\n'), 1)
+  }
   mkdirSync(join(out, 'assets'), { recursive: true })
   // an earlier export of the model is replaced; other assets the part holds stay
   const before = kept ?? (existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, 'utf8')) : null)

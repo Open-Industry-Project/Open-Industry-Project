@@ -6,6 +6,9 @@ import { RETIRED_SNAP_ADVICE, RETIRED_SNAP_KINDS, RETIRED_SWEEP_ADVICE, RETIRED_
 import { MAGAZINE_OUTS, PACKAGE_FORMAT, parseCopyGripName, type ConveyorDecl, type PackageProblem, type PartCredit, type PartPackage } from './partPackage'
 
 /** Structural validation of an untrusted, imported package. Returns [] when OK. */
+/** The most characters a manifest's description and attribution may hold (import-model checks them before it writes). */
+export const PACKAGE_TEXT_LIMITS = { description: 600, attribution: 300 } as const
+
 export function validatePartPackage(pkg: unknown): PackageProblem[] {
   const problems: PackageProblem[] = []
   const p = pkg as Partial<PartPackage> | null | undefined
@@ -22,7 +25,7 @@ export function validatePartPackage(pkg: unknown): PackageProblem[] {
   )
   need(typeof p?.id === 'string' && p.id.length > 0, 'id', 'id must be a non-empty string')
   need(typeof p?.name === 'string' && p.name.length > 0, 'name', 'name must be a non-empty string')
-  for (const [field, max] of [['description', 600], ['attribution', 300]] as const) {
+  for (const [field, max] of Object.entries(PACKAGE_TEXT_LIMITS) as [keyof typeof PACKAGE_TEXT_LIMITS, number][]) {
     const v = (p as Record<string, unknown> | undefined)?.[field]
     need(v === undefined || (typeof v === 'string' && v.trim() !== '' && v.length <= max), field, `${field} must be a non-empty string of at most ${max} characters`)
   }
