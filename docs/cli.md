@@ -179,7 +179,9 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   - `--params` values are checked against each param's declared type, and a given value is never written over. One
     that needs a switch setting turns the switch and says so (`speedFpm=200` sets `fpmUnits=true`). One equal to
     what the part already has is printed as not stored. A list is one comma-joined value:
-    `--params 'boxColors=#e33,#3e3,width=1'`. A value that parses as JSON is read as JSON, so a `numberList` is
+    `--params 'boxColors=#e33,#3e3,width=1'`. Any text with commas in it is written the same way, with no escape:
+    a piece with no `=` continues the value before it (`mixAttribute=metal,code`), and a backslash before a comma
+    is refused. A value that parses as JSON is read as JSON, so a `numberList` is
     written as one: `--params 'segments=[[3,0],[1,10]]'`. A spawner's product may be any cargo part the project
     holds or the app ships (a built-in is copied in), and the product's own params are given one at a time under
     the settings param, which needs no quoting in any shell:

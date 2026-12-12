@@ -30,6 +30,13 @@ describe('parseParamArgs', () => {
     expect(() => parseParamArgs('boxColors="#e33","#3e3"')).toThrow("boxColors=#e33,#3e3")
   })
 
+  it('refuses a backslash before a comma and shows the form that parses', () => {
+    expect(() => parseParamArgs('mixAttribute=metal\\, code,count=2')).toThrow('needs no backslash')
+    expect(() => parseParamArgs('mixAttribute=metal\\, code,count=2')).toThrow("'mixAttribute=metal,code,count=2'")
+    expect(parseParamArgs('label="a\\\\, b"')).toEqual({ label: 'a\\, b' })
+    expect(parseParamArgs('file=C:\\parts\\a.glb')).toEqual({ file: 'C:\\parts\\a.glb' })
+  })
+
   it('reads back what formatParamArgs writes', () => {
     const args = { mixValues: 'false,false,true', boxColors: '#e33,#3e3', width: 1, name: 'true' }
     expect(parseParamArgs(formatParamArgs(args))).toEqual(args)

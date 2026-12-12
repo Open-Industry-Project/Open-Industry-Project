@@ -45,7 +45,32 @@ export function parseParamArgs(text: string): ParamArgs {
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`params: ${t} is not a JSON object`)
     return v as ParamArgs
   }
+  if (escapedComma(t)) {
+    // `mixAttribute=metal\, code`: a comma inside a text value needs no escape, and the backslash would be kept
+    const plain = t.replace(/\\,/g, ',')
+    let fixed = ''
+    try {
+      fixed = ` Write ${shellQuoted(formatParamArgs(parsePairs(plain, false)))}.`
+    } catch {
+      /* say only what is wrong */
+    }
+    throw new Error(`params: a comma in a text value needs no backslash: a piece with no = continues the value before it.${fixed}`)
+  }
   return parsePairs(t, false)
+}
+
+/** whether `s` has a backslash before a comma outside a double-quoted string */
+function escapedComma(s: string): boolean {
+  let quoted = false
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (quoted) {
+      if (c === '\\') i++
+      else if (c === '"') quoted = false
+    } else if (c === '"') quoted = true
+    else if (c === '\\' && s[i + 1] === ',') return true
+  }
+  return false
 }
 
 /** The pairs of `t`. `lenient` also lets a `,piece` continue a quoted string value, unquoting a quoted piece: it
