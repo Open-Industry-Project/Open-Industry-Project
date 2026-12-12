@@ -404,7 +404,7 @@ class OverlaySource implements WatchSource {
 
   get keys(): readonly string[] {
     if (!this.#keys) {
-      const keys = Object.keys(this.under)
+      const keys = [...watchKeysOf(this.under)]
       const mine = new Set(keys)
       for (const k of watchKeysOf(this.over)) if (!mine.has(k)) keys.push(k)
       this.#keys = keys
@@ -451,13 +451,32 @@ class OverlaySource implements WatchSource {
 }
 
 const SOURCE = Symbol('watch source')
+
+let listingRefused = false
+const LISTED =
+  'A watch table was listed the way an object is (Object.keys, a spread, for..in, JSON.stringify). A large program ' +
+  'holds half a million values: use watchKeysOf, forEachWatchValue or watchKeyCount (core/watchTable.ts).'
+
+/**
+ * Make listing a table the way an object is listed (Object.keys, a spread, for..in, JSON.stringify) throw, with the
+ * helpers to use instead. The unit tests turn it on (lockdown.testSetup.ts), so a listing in code they reach fails
+ * where it is written. The app leaves it off: React's development build lists a component's changed props to log a
+ * render, which would throw for any component handed a table. A listing the tests miss is slow, never broken. The
+ * helpers read the table's source and are unaffected.
+ */
+export function refuseWatchListing(on: boolean): void {
+  listingRefused = on
+}
 type Target = { [SOURCE]: WatchSource }
 const sources = new WeakMap<object, WatchSource>()
 
 const handler: ProxyHandler<Target> = {
   get: (t, p) => (typeof p === 'string' ? t[SOURCE].get(p) : undefined),
   has: (t, p) => typeof p === 'string' && t[SOURCE].has(p),
-  ownKeys: (t) => t[SOURCE].keys as string[],
+  ownKeys: (t) => {
+    if (listingRefused) throw new Error(LISTED)
+    return t[SOURCE].keys as string[]
+  },
   getOwnPropertyDescriptor: (t, p) => {
     if (typeof p !== 'string') return undefined
     const value = t[SOURCE].get(p)

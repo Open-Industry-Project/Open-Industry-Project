@@ -3,11 +3,18 @@
 // A value past 2^53 reads as its decimal digits (types.ts TagValue), which is how the expectations are written.
 
 import { describe, expect, it } from 'vitest'
-import { memoryTable, watchKeysOf } from '../core/watchTable'
+import { forEachWatchValue, memoryTable, watchKeysOf } from '../core/watchTable'
 import { compile } from './compile'
 import { setScanEngine, type ScanEngine } from './walker'
 import { compareEngines } from './scanEngineOracle'
 import type { CompiledProgram, TagValue } from './types'
+
+/** a table's values as a plain object, read the way the app reads them: listing it as an object throws in the specs */
+function plain(table: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  forEachWatchValue(table as Readonly<Record<string, string | number | boolean>>, (k, v) => (out[k] = v))
+  return out
+}
 
 function build(engine: ScanEngine, src: string): CompiledProgram {
   const was = setScanEngine(engine)
@@ -290,7 +297,7 @@ two := Twice(a[0]); el := a[ix];`,
     expect(table.l).toBe(MIN)
     expect(table.u).toBe(UMAX)
     expect(table.small).toBe(-7)
-    expect(table).toEqual(p.watch)
+    expect(plain(table)).toEqual(p.watch)
   })
 
   it('restarts to its starting values', () => {

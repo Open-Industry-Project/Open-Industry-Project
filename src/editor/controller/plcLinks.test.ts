@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { forEachWatchValue } from '../../core/watchTable'
 import type { PartPackage } from '../../core/parts/partPackage'
 import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
 import { clearPackages, registerPackage } from '../../core/parts/partRegistry'
@@ -175,6 +176,13 @@ describe('named controllers in a run', () => {
   })
 })
 
+/** a table's values as a plain object, read the way the app reads them: listing it as an object throws in the specs */
+function plain(table: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  forEachWatchValue(table as Readonly<Record<string, string | number | boolean>>, (k, v) => (out[k] = v))
+  return out
+}
+
 describe('the values watched with a PLC outside the app (plcImage)', () => {
   const frame = (tags: Record<string, Record<string, number | boolean>>) => ({ tags }) as unknown as Parameters<typeof plcImage>[2]
 
@@ -190,8 +198,8 @@ describe('the values watched with a PLC outside the app (plcImage)', () => {
     l.externalSession = {} as PlcLinkState['externalSession']
     l.linkOut = { Run: true }
     const f = frame({ eye: { Eye: true }, belt: { Speed: 1.5 } })
-    expect(plcImage(l, null, f)).toEqual({ Eye: true, Speed: 1.5, Run: true })
-    expect(plcImage(l, { Count: 3 }, f)).toEqual({ Eye: true, Speed: 1.5, Run: true, Count: 3 })
+    expect(plain(plcImage(l, null, f)!)).toEqual({ Eye: true, Speed: 1.5, Run: true })
+    expect(plain(plcImage(l, { Count: 3 }, f)!)).toEqual({ Eye: true, Speed: 1.5, Run: true, Count: 3 })
   })
 
   it('is the same object until the frame, the outputs or the program image change, since it is read every frame', () => {
@@ -203,7 +211,7 @@ describe('the values watched with a PLC outside the app (plcImage)', () => {
     expect(plcImage(l, null, f)).toBe(first)
     l.linkOut = { Run: false }
     const next = plcImage(l, null, f)
-    expect(next).not.toBe(first)
+    expect(next === first).toBe(false)
     expect(next?.Run).toBe(false)
   })
 })

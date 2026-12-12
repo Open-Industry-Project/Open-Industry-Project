@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { withWatchValue } from '../core/watchKeys'
-import { forEachWatchValue, memoryTable, overlayTable, readUnlistedArray, watchElementKey, watchElementsUnder } from '../core/watchTable'
+import { forEachWatchValue, memoryTable, overlayTable, readUnlistedArray, watchElementKey, watchElementsUnder, watchKeysOf } from '../core/watchTable'
 import { CONFORMANCE_CASES } from './conformanceCases'
 import { compile } from './compile'
 import { setScanEngine } from './walker'
@@ -97,7 +97,7 @@ Count := Count + 1;`)
     expect(difference(program)).toBe('')
     const plan = program.watchPlan!()!
     const table = memoryTable(plan.layout, plan.memory.slice(0))
-    expect(Object.keys(table)).toEqual(Object.keys(program.watch))
+    expect(watchKeysOf(table)).toEqual(Object.keys(program.watch))
     expect(table.Count).toBe(program.watch.Count)
   })
 
@@ -135,7 +135,7 @@ Zones[2].Buf[599] := 1.5;`)
     expect(difference(program)).toBe('')
     const plan = program.watchPlan!()!
     const table = memoryTable(plan.layout, plan.memory.slice(0))
-    expect(Object.keys(table).some((k) => k.startsWith('Big') || k.startsWith('Wide'))).toBe(false)
+    expect(watchKeysOf(table).some((k) => k.startsWith('Big') || k.startsWith('Wide'))).toBe(false)
     const memory = program.memory
     for (const key of ['Big[10]', 'Big[709]', 'Big[1009]', 'Wide[900].Ok', 'Wide[900].N', 'Wide[999].Grid[2,1]', 'Wide[0].Grid[1,0]', 'Zones[2].Buf[599]', 'Zones[1].Buf[0]']) {
       expect(key in table, key).toBe(true)

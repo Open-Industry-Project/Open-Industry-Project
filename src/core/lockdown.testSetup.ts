@@ -6,3 +6,8 @@
 import { lockdownRealm } from './realmLockdown'
 
 if (!lockdownRealm()) throw new Error('lockdown() did not take - the unit project would not be testing the sandboxed app')
+
+// a watch table listed as an object fails the spec that lists it (core/watchTable.ts refuseWatchListing). Imported
+// after lockdown, so the module is evaluated in the locked-down realm as every other one is.
+const { refuseWatchListing } = await import('./watchTable')
+refuseWatchListing(true)

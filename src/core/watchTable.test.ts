@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { keySetOf, markKeySet, withWatchValue } from './watchKeys'
-import { forEachWatchValue, lazyTable, memoryTable, overlayTable, putWatchValue, WATCH_KIND, watchHas, watchIsEmpty, watchKeyCount, watchKeysOf, type WatchLayout } from './watchTable'
+import { forEachWatchValue, lazyTable, memoryTable, overlayTable, putWatchValue, refuseWatchListing, WATCH_KIND, watchHas, watchIsEmpty, watchKeyCount, watchKeysOf, type WatchLayout } from './watchTable'
 
 // A table read from a copy of a controller's memory must answer as the object it replaces, for every way a reader
 // asks. (That it holds the same values as the engine's own table is the engine's test: plc/watchPlan.test.ts.)
@@ -29,6 +29,16 @@ function memory(): { layout: WatchLayout; bytes: ArrayBuffer } {
 }
 const VALUES = { Run: true, Byte: 200, Small: -7, Count: -100000, Speed: 1.5, Time: 2.25, Name: 'ok', Empty: '' }
 
+/** `read` with listing allowed, as in a build: the specs refuse it (lockdown.testSetup.ts) */
+function listed<T>(read: () => T): T {
+  refuseWatchListing(false)
+  try {
+    return read()
+  } finally {
+    refuseWatchListing(true)
+  }
+}
+
 describe('a table read from a copy of memory', () => {
   it('answers every read an object answers', () => {
     const { layout, bytes } = memory()
@@ -40,13 +50,30 @@ describe('a table read from a copy of memory', () => {
     expect('Nope' in table).toBe(false)
     expect(Object.hasOwn(table, 'Speed')).toBe(true)
     expect(Object.hasOwn(table, 'Nope')).toBe(false)
-    expect(Object.keys(table)).toEqual(Object.keys(VALUES))
-    expect(Object.entries(table)).toEqual(Object.entries(VALUES))
-    expect({ ...table }).toEqual(VALUES)
-    expect(JSON.parse(JSON.stringify(table))).toEqual(VALUES)
-    const seen: string[] = []
-    for (const k in table) seen.push(k)
-    expect(seen).toEqual(Object.keys(VALUES))
+    listed(() => {
+      expect(Object.keys(table)).toEqual(Object.keys(VALUES))
+      expect(Object.entries(table)).toEqual(Object.entries(VALUES))
+      expect({ ...table }).toEqual(VALUES)
+      expect(JSON.parse(JSON.stringify(table))).toEqual(VALUES)
+      const seen: string[] = []
+      for (const k in table) seen.push(k)
+      expect(seen).toEqual(Object.keys(VALUES))
+    })
+  })
+
+  it('refuses to be listed as an object while listing is refused, and the helpers still read it', () => {
+    const { layout, bytes } = memory()
+    const table = memoryTable(layout, bytes)
+    expect(() => Object.keys(table)).toThrow(/watchKeysOf/)
+    expect(() => ({ ...table })).toThrow(/watchKeysOf/)
+    expect(() => JSON.stringify(table)).toThrow(/watchKeysOf/)
+    expect(() => {
+      for (const k in table) void k
+    }).toThrow(/watchKeysOf/)
+    expect(watchKeysOf(table)).toEqual(Object.keys(VALUES))
+    expect(watchKeyCount(overlayTable(table, { Extra: 1 }))).toBe(9)
+    // a plain object is not a table the guard knows: it lists as it always does
+    expect(Object.keys({ ...VALUES })).toEqual(Object.keys(VALUES))
   })
 
   it('holds no name an object inherits, and takes no write', () => {
@@ -82,7 +109,7 @@ describe('a table read from a copy of memory', () => {
     const set = {}
     markKeySet(table, set)
     const next = withWatchValue(table, 'Run', false)
-    expect(next).not.toBe(table)
+    expect(next === table).toBe(false)
     expect(next.Run).toBe(false)
     expect(keySetOf(next)).toBe(set)
     expect(withWatchValue(next, 'Count', 12).Count).toBe(12)
@@ -100,8 +127,10 @@ describe('one table laid over another', () => {
     const under = { 'Cell2::Go': true, Count: 5, Link: 3 }
     const table = overlayTable(under, over)
     const spread = { ...under, ...VALUES }
-    expect({ ...table }).toEqual(spread)
-    expect(Object.keys(table)).toEqual(Object.keys(spread))
+    listed(() => {
+      expect({ ...table }).toEqual(spread)
+      expect(Object.keys(table)).toEqual(Object.keys(spread))
+    })
     expect(table.Count).toBe(-100000) // the table on top wins
     expect(table.Link).toBe(3)
     expect('Cell2::Go' in table).toBe(true)
@@ -154,7 +183,7 @@ describe('64-bit integers in a copy of the memory', () => {
     expect(table.Most).toBe('18446744073709551615')
     expect(table.Edge).toBe(9007199254740991)
     // never a bigint, so the table still goes through JSON
-    expect(JSON.parse(JSON.stringify({ ...table }))).toEqual({ Small: -7, Least: '-9223372036854775808', Most: '18446744073709551615', Edge: 9007199254740991 })
+    expect(listed(() => JSON.parse(JSON.stringify({ ...table })))).toEqual({ Small: -7, Least: '-9223372036854775808', Most: '18446744073709551615', Edge: 9007199254740991 })
   })
 
   it('takes a written value as a number or as digits', () => {

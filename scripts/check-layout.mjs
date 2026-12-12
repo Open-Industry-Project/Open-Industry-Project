@@ -153,7 +153,7 @@ try {
       // only built if a feed asks: most projects have none
       feedRunsWithoutBelt = (a, b) => {
         try {
-          probe ??= exerciseProgram(driven.link, (entry.stScanMs ?? 100) / 1000)
+          probe ??= exerciseProgram(driven.link, (entry.stScanMs ?? 100) / 1000, driven.tags)
         } catch {
           return undefined
         }

@@ -194,10 +194,16 @@ export interface LayoutCheckOptions {
 /** What {@link exerciseProgram} drives: a compiled program's link (plc/link/plcLink.ts LocalPlcLink), structurally. */
 export interface ExercisableProgram {
   readonly inputs: readonly string[]
-  /** the program's variables by the scene's tag names */
+  /** the program's variables by the scene's tag names. Each read may build every value the program holds. */
   readonly tagView: Readonly<Record<string, unknown>>
+  /** reads just `names` from the program's memory, in their order (LocalPlcLink.tagReader); null when it cannot */
+  tagReader?(names: readonly string[]): (() => readonly unknown[]) | null
   step(inputs: Readonly<Record<string, boolean | number>>, dt: number): unknown
 }
+
+/** what one scan saw of a recorded tag */
+const ON = 1
+const OFF = 2
 
 /**
  * Run a program for `scans` scans with its BOOL and numeric inputs flipped at random (seeded, so a run repeats; each
@@ -205,32 +211,56 @@ export interface ExercisableProgram {
  * whether it ever drove tag `a` on while tag `b` was off: the {@link LayoutCheckOptions.feedRunsWithoutBelt}
  * evidence. A "no" means nothing was seen, not that it cannot happen. Mutates the program's state: give it a link of
  * its own.
+ *
+ * Only the tags in `record` are kept, read each scan from the program's memory. Recording every value instead took
+ * 70 times as long as the scans themselves on a program of 13,000 values, and a site program holds half a million. A
+ * tag left out of `record` was never seen, so a question about it answers false. The layout check asks only about
+ * driven tags, so it records those.
  */
-export function exerciseProgram(link: ExercisableProgram, scanSeconds: number, scans = 4000): (a: string, b: string) => boolean {
+export function exerciseProgram(link: ExercisableProgram, scanSeconds: number, record: Iterable<string>, scans = 4000): (a: string, b: string) => boolean {
   let seed = 0x2545f491
   const rnd = (): number => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296
   const inputs: Record<string, boolean | number> = {}
+  // one read of the view for all of them: each read may build the whole table
+  const start = link.tagView
   for (const name of link.inputs) {
-    const v = link.tagView[name]
+    const v = start[name]
     if (typeof v === 'boolean' || typeof v === 'number') inputs[name] = v
   }
-  const names = Object.keys(inputs)
-  const seen: Readonly<Record<string, unknown>>[] = []
+  const flipped = Object.keys(inputs)
+  const tags = [...new Set(record)]
+  const column = new Map(tags.map((name, i) => [name, i]))
+  const read = link.tagReader?.(tags) ?? null
+  // scan i's tag j is at i * tags.length + j: ON, OFF, or 0 for anything else
+  const seen = new Uint8Array(scans * tags.length)
   for (let i = 0; i < scans; i++) {
-    for (const name of names) {
+    for (const name of flipped) {
       if (rnd() >= 0.03) continue
       inputs[name] = typeof inputs[name] === 'boolean' ? !inputs[name] : Math.round(rnd() * 100) / 10
     }
     link.step(inputs, scanSeconds)
-    seen.push({ ...link.tagView })
+    const values: readonly unknown[] = read ? read() : tagsOf(link.tagView, tags)
+    for (let j = 0; j < tags.length; j++) seen[i * tags.length + j] = values[j] === true ? ON : values[j] === false ? OFF : 0
   }
   const memo = new Map<string, boolean>()
   return (a, b) => {
+    const ja = column.get(a)
+    const jb = column.get(b)
+    if (ja === undefined || jb === undefined) return false
     const key = `${a}\u0000${b}`
     let hit = memo.get(key)
-    if (hit === undefined) memo.set(key, (hit = seen.some((w) => w[a] === true && w[b] === false)))
+    if (hit === undefined) {
+      hit = false
+      for (let i = 0; i < scans && !hit; i++) hit = seen[i * tags.length + ja] === ON && seen[i * tags.length + jb] === OFF
+      memo.set(key, hit)
+    }
     return hit
   }
+}
+
+/** `names`' values from one read of a view */
+function tagsOf(view: Readonly<Record<string, unknown>>, names: readonly string[]): unknown[] {
+  return names.map((name) => view[name])
 }
 
 /**

@@ -117,15 +117,35 @@ Feed := Running;
 BeltRun := Running AND NOT Eye;`
 
   it('sees a feed that stays on while its belt accumulates (the merge an agent wrote)', () => {
-    const seen = exerciseProgram(link(ACCUMULATE), 0.1)
+    const seen = exerciseProgram(link(ACCUMULATE), 0.1, ['Feed', 'BeltRun'])
     expect(seen('Feed', 'BeltRun')).toBe(true)
     // ...and never the belt on with the feed off: BeltRun implies Running = Feed
     expect(seen('BeltRun', 'Feed')).toBe(false)
   })
 
+  it('reads the whole view once, and each scan only the tags it records', () => {
+    // each read of tagView builds every value the program holds: once a scan made it 70 times as slow as the scans
+    const real = link(ACCUMULATE)
+    let views = 0
+    const counted = {
+      inputs: real.inputs,
+      get tagView() {
+        views++
+        return real.tagView
+      },
+      tagReader: (names: readonly string[]) => real.tagReader(names),
+      step: (inputs: Readonly<Record<string, boolean | number>>, dt: number) => real.step(inputs, dt),
+    }
+    const seen = exerciseProgram(counted, 0.1, ['Feed', 'BeltRun'], 500)
+    expect(views).toBe(1)
+    expect(seen('Feed', 'BeltRun')).toBe(true)
+    // a tag it did not record was never seen
+    expect(seen('Running', 'BeltRun')).toBe(false)
+  })
+
   it('repeats: it is seeded', () => {
-    const a = exerciseProgram(link(ACCUMULATE), 0.1, 300)
-    const b = exerciseProgram(link(ACCUMULATE), 0.1, 300)
+    const a = exerciseProgram(link(ACCUMULATE), 0.1, ['Feed', 'BeltRun'], 300)
+    const b = exerciseProgram(link(ACCUMULATE), 0.1, ['Feed', 'BeltRun'], 300)
     expect(a('Feed', 'BeltRun')).toBe(b('Feed', 'BeltRun'))
   })
 })
@@ -141,7 +161,7 @@ describe('the demo scene', () => {
     expect(tags.has('FlexRun')).toBe(true)
     const source = parts.find((p) => p.type === 'part' && p.packageId === 'oip.box-spawner')!
     const asked: string[] = []
-    const seen = exerciseProgram(base.withBindings(wiredBindings(parts, base)), 0.1)
+    const seen = exerciseProgram(base.withBindings(wiredBindings(parts, base)), 0.1, tags)
     const found = checkLayout(parts, { drivenTags: tags, feedRunsWithoutBelt: (a, b) => (asked.push(`${a}>${b}`), seen(a, b)) })
     expect(found.filter((f) => f.kind === 'feed')).toEqual([])
     expect(asked).toEqual(['LoadFlex>FlexRun'])
