@@ -621,7 +621,8 @@ const getProgram: AgentTool = {
     'set_task takes) and its task table (`controller`, null when it has none). A scene program is bare VAR blocks and statements; its variable names ARE the tags parts wire to. ' +
     'A program that is ONE `PROGRAM X ... END_PROGRAM` and nothing else answers to both `Var` and `X.Var`; with two or ' +
     'more PROGRAMs only `X.Var` binds. The first scan runs after the parts have stepped once, so it reads what they ' +
-    'publish (a normally-closed input is TRUE on scan 1).',
+    'publish (a normally-closed input is TRUE on scan 1). A part reads what the last scan of a sim step left, so an ' +
+    'output TRUE for one scan can be missed: hold a request until the part answers (its count moves, its done tag sets).',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   run: ({ store }) => {
     const s = store.getState()

@@ -94,7 +94,11 @@ An SDK part's behavior reads and writes PLC tags **by name**: `ctx.readTag`/`wri
 - **part → PLC.** A behavior's tag writes are flattened across parts (`SimWorld.behaviorTagWrites`, same
   last-wins order as `frame.tags`) and latched into the %I image via `SimController.setExternalInputs`.
 - **PLC → part.** After the scans (outputs hold in between, like a real PLC), every program output value
-  is written back to the world's tag table for each behavior's next `step`, which reads them by name.
+  is written back to the world's tag table for each behavior's next `step`, which reads them by name. Only the
+  values the step's last scan left reach the parts: with a scan shorter than the step (10 ms against 1/60 s), an
+  output that is TRUE for one scan can be FALSE again before any part reads it. A program that asks a part for
+  something holds the request until the part answers (a count that moves, a done or busy tag), as it would with a
+  real device that samples its inputs.
 
 ### The first scan follows the parts' first step
 

@@ -81,6 +81,8 @@ a hand-written pose or param skips them.
   instances, a part wires to `Instance.Name`. The guide explains this.
 - The first scan runs after the parts' first step, so a normally closed input (an E-stop, a Stop button) already
   reads TRUE on scan 1. Write the latch so it starts stopped.
+- A part reads the outputs the last scan of a step left, so a one-scan pulse can be missed. Hold a request to a
+  part (a spawner's run tag, a robot's start) until it answers: its count moves, or its busy or done tag changes.
 
 ## 3. Test so that a wrong program fails
 
