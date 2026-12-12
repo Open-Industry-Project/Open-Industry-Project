@@ -123,6 +123,23 @@ describe("each body's own shape (core/cargoBody.ts)", () => {
     expect(send(undefined, { a: ref('acme.drum', 1), b: ref('acme.drum', 2) })).toEqual({ partIdsKept: true })
   })
 
+  it('sends the loads like the shapes: in full when they change, Kept while they hold, absent when none', () => {
+    const enc = new FrameWireEncoder()
+    const dec = new FrameWireDecoder()
+    const send = (loads: (string | null)[] | undefined) => {
+      const wire = structuredClone(enc.encode([], undefined, undefined, undefined, loads))
+      dec.accept(wire)
+      expect(dec.loads).toEqual(loads)
+      return wire
+    }
+    expect(send(['oip.unit-load', null]).loads).toEqual(['oip.unit-load', null])
+    expect(send(['oip.unit-load', null]).loadsKept).toBe(true)
+    expect(send([null, 'oip.unit-load']).loads).toEqual([null, 'oip.unit-load'])
+    expect(send(undefined).loads).toBeUndefined()
+    enc.reset()
+    expect(send(['oip.unit-load']).loads).toEqual(['oip.unit-load'])
+  })
+
   it('sends every ref again after a reset (a new world)', () => {
     const enc = new FrameWireEncoder()
     enc.encode([], undefined, ['a'], { a: ref('acme.drum', 1) })

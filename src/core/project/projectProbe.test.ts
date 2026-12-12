@@ -364,4 +364,16 @@ describe('ProbeSampler - product', () => {
     // a frame that names no products matches none
     expect(read({ probe: { count: { product: 'oip.box' } }, at: 0, min: 0 }, frame([{ pos: [0, 0, 0] }]))).toBe(0)
   })
+
+  it('counts a unit load once, by the pallet that anchors it, beside its pieces own products', () => {
+    const refs = { 'oip.pallet|[]': { packageId: 'oip.pallet', params: {} }, 'oip.box|[]': { packageId: 'oip.box', params: {} } }
+    const f = frame([{ pos: [0, 0, 0] }, { pos: [0, 0, 0] }, { pos: [0, 0, 0] }], {
+      shapes: ['oip.pallet|[]', 'oip.box|[]', 'oip.box|[]'],
+      shapeRefs: refs,
+      loads: ['oip.unit-load', null, null],
+    })
+    expect(read({ probe: { count: { product: 'oip.unit-load' } }, at: 0, min: 0 }, f)).toBe(1)
+    expect(read({ probe: { count: { product: 'oip.pallet' } }, at: 0, min: 0 }, f)).toBe(1)
+    expect(read({ probe: { count: { product: 'oip.box' } }, at: 0, min: 0 }, f)).toBe(2)
+  })
 })

@@ -618,6 +618,10 @@ export interface BoxFrame {
    *  kind CARGO_KIND_PART, its shape key, core/cargoBody.ts cargoShapeKey), null for a body made as no product.
    *  Absent when no body has one. Read-only, shared across frames like partIds. */
   shapes?: readonly (string | null)[]
+  /** length count; the package id of the unit load each body anchors (the pallet of a load a unit-load part stacked
+   *  or a part joined on it, sim LiveBox.load), null for any other body. A test probe's `product` filter matches it, so
+   *  a load counts once under its own product. Absent when no body anchors one. Read-only, shared like partIds. */
+  loads?: readonly (string | null)[]
   /** what each key in `shapes` is: the product and params it was made from, so the view draws a part's own visual and
    *  the editor makes a selected spawned body that part. Every key this run has used, not only this frame's. */
   shapeRefs?: Readonly<Record<string, CargoShapeRef>>

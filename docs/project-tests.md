@@ -177,7 +177,9 @@ Every probe's `part` is a placed part's id in the scene (`box1`), never a part t
 part's own `ctx.zone(name, { part })` filter takes). A `count` or `passed` probe whose `part` is not a placed part is
 refused before the run, since it would count nothing without saying so; to count every case of a type, leave `part`
 out or filter by `kind`. `product` is narrower: the package id of the cargo part a body is, as a spawner's Product
-names it, and the way to pick out a project's own cargo part (`kind` knows boxes, pallets and totes only).
+names it, and the way to pick out a project's own cargo part (`kind` knows boxes, pallets and totes only). A unit
+load is its pieces' products and its own: `"product": "oip.unit-load"` counts each load once, by the pallet it
+stands on, while `oip.pallet` and `oip.box` still count the pieces.
 
 ```jsonc
 // throughput: 10 boxes reached the discharge zone within 25 s

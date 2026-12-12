@@ -205,6 +205,9 @@ export type WorkerToMain =
       shapes?: readonly (string | null)[]
       shapesKept?: true
       shapeRefsNew?: Record<string, CargoShapeRef>
+      // the unit load each body anchors (frameWire.ts); none = no body anchors one
+      loads?: readonly (string | null)[]
+      loadsKept?: true
       marks?: Record<string, Record<string, number | boolean | string>>
       // published while paused: a held edit (a gizmo drag teleporting a body, a live scene edit) changed the
       // world and the view has to catch up, or a Step advanced it by one step. Neither says anything about how

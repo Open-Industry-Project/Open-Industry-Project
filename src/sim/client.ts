@@ -190,6 +190,7 @@ export class SimClient {
           ...this.frameWire.records,
           ...(this.frameWire.dressings ? { dressings: this.frameWire.dressings } : {}),
           ...(this.frameWire.shapes ? { shapes: this.frameWire.shapes, shapeRefs: this.frameWire.shapeRefs } : {}),
+          ...(this.frameWire.loads ? { loads: this.frameWire.loads } : {}),
         }
         this.frameTap?.(frame)
         this.onFrame(frame)

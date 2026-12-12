@@ -71,6 +71,13 @@ export function buildFrame(
     shapes[i] = box.shapeKey
   }
   const refs = shapes && shapeRefs.size > 0 ? Object.fromEntries(shapeRefs) : undefined
+  // the unit load each anchor body stands for
+  let loads: (string | null)[] | undefined
+  for (const [i, box] of boxes.entries()) {
+    if (box.load === null) continue
+    loads ??= new Array<string | null>(count).fill(null)
+    loads[i] = box.load
+  }
   // live product state on each authored product (the Inspector's readout of its attributes)
   let marks: Record<string, Record<string, CargoMarkValue>> | undefined
   for (const box of boxes) {
@@ -109,5 +116,5 @@ export function buildFrame(
       if (v !== undefined) (conveyorSpeeds ??= {})[b.partId] = v
     }
   }
-  return { count, ids, positions, quats, halfExtents, colors, kinds, caps, partIds, simTime, ...(joints ? { joints } : {}), ...(subPoses ? { subPoses } : {}), ...(copySpeeds ? { copySpeeds } : {}), ...(lamps ? { lamps } : {}), ...(values ? { values } : {}), ...(displays ? { displays } : {}), ...(tags ? { tags } : {}), ...(basePoses ? { basePoses } : {}), ...(conveyorSpeeds ? { conveyorSpeeds } : {}), ...(beamHits ? { beamHits } : {}), ...(dressings ? { dressings } : {}), ...(marks ? { marks } : {}), ...(shapes ? { shapes } : {}), ...(refs ? { shapeRefs: refs } : {}) }
+  return { count, ids, positions, quats, halfExtents, colors, kinds, caps, partIds, simTime, ...(joints ? { joints } : {}), ...(subPoses ? { subPoses } : {}), ...(copySpeeds ? { copySpeeds } : {}), ...(lamps ? { lamps } : {}), ...(values ? { values } : {}), ...(displays ? { displays } : {}), ...(tags ? { tags } : {}), ...(basePoses ? { basePoses } : {}), ...(conveyorSpeeds ? { conveyorSpeeds } : {}), ...(beamHits ? { beamHits } : {}), ...(dressings ? { dressings } : {}), ...(marks ? { marks } : {}), ...(shapes ? { shapes } : {}), ...(refs ? { shapeRefs: refs } : {}), ...(loads ? { loads } : {}) }
 }

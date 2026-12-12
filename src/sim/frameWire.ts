@@ -108,6 +108,8 @@ export interface FrameWireFields extends Partial<FrameRecords> {
   shapes?: readonly (string | null)[]
   shapesKept?: true
   shapeRefsNew?: Record<string, CargoShapeRef>
+  loads?: readonly (string | null)[]
+  loadsKept?: true
 }
 
 /** worker side: one per worker, `reset()` whenever the world is rebuilt or dropped */
@@ -115,6 +117,7 @@ export class FrameWireEncoder {
   private sentPartIds: readonly (string | null)[] | null = null
   private sentDressings: string[] | null = null // per-entry JSON of what the client holds; null = it holds none
   private sentShapes: readonly (string | null)[] | null = null
+  private sentLoads: readonly (string | null)[] | null = null
   private sentShapeRefs = new Set<string>()
   private readonly records = new Map(FRAME_RECORDS.map((field) => [field, new RecordEncoder()]))
 
@@ -141,6 +144,7 @@ export class FrameWireEncoder {
     this.sentPartIds = null
     this.sentDressings = null
     this.sentShapes = null
+    this.sentLoads = null
     this.sentShapeRefs = new Set()
   }
 
@@ -149,10 +153,11 @@ export class FrameWireEncoder {
     dressings: readonly Readonly<FrameDressing>[] | undefined,
     shapes?: readonly (string | null)[],
     shapeRefs?: Readonly<Record<string, CargoShapeRef>>,
+    loads?: readonly (string | null)[],
   ): FrameWireFields {
     const idsKept = this.sentPartIds !== null && sameIds(this.sentPartIds, partIds)
     if (!idsKept) this.sentPartIds = partIds
-    return { ...(idsKept ? { partIdsKept: true as const } : { partIds }), ...this.encodeDressings(dressings), ...this.encodeShapes(shapes, shapeRefs) }
+    return { ...(idsKept ? { partIdsKept: true as const } : { partIds }), ...this.encodeDressings(dressings), ...this.encodeShapes(shapes, shapeRefs), ...this.encodeLoads(loads) }
   }
 
   private encodeShapes(shapes: readonly (string | null)[] | undefined, refs: Readonly<Record<string, CargoShapeRef>> | undefined): FrameWireFields {
@@ -170,6 +175,16 @@ export class FrameWireEncoder {
     const kept = this.sentShapes !== null && sameIds(this.sentShapes, shapes)
     if (!kept) this.sentShapes = shapes
     return { ...out, ...(kept ? { shapesKept: true as const } : { shapes }) }
+  }
+
+  private encodeLoads(loads: readonly (string | null)[] | undefined): FrameWireFields {
+    if (!loads) {
+      this.sentLoads = null // absent on the wire = no body anchors a load this frame
+      return {}
+    }
+    const kept = this.sentLoads !== null && sameIds(this.sentLoads, loads)
+    if (!kept) this.sentLoads = loads
+    return kept ? { loadsKept: true } : { loads }
   }
 
   private encodeDressings(dressings: readonly Readonly<FrameDressing>[] | undefined): FrameWireFields {
@@ -194,6 +209,7 @@ export class FrameWireDecoder {
   partIds: readonly (string | null)[] = []
   dressings: readonly Readonly<FrameDressing>[] | undefined = undefined
   shapes: readonly (string | null)[] | undefined = undefined
+  loads: readonly (string | null)[] | undefined = undefined
   /** every shape the run has used; a new object when one is added, so a consumer can compare by identity */
   shapeRefs: Readonly<Record<string, CargoShapeRef>> = {}
   /** the frame's records by part: each the last copy, a new object when it changed, absent when the frame has none */
@@ -212,6 +228,8 @@ export class FrameWireDecoder {
     if (msg.shapeRefsNew) this.shapeRefs = { ...this.shapeRefs, ...msg.shapeRefsNew }
     if (msg.shapes) this.shapes = msg.shapes
     else if (!msg.shapesKept) this.shapes = undefined
+    if (msg.loads) this.loads = msg.loads
+    else if (!msg.loadsKept) this.loads = undefined
     if (msg.dressings) this.dressings = msg.dressings
     else if (msg.dressingsPatch) {
       const { length, changed } = msg.dressingsPatch

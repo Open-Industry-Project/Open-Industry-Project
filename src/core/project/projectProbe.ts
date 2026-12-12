@@ -114,9 +114,11 @@ function matchesFilters(spec: CountProbe, frame: BoxFrame, i: number, marks?: Ro
   if (spec.marked !== undefined && !markMatches(spec.marked, marks?.[i])) return false
   if (spec.kind !== undefined && cargoKindName(frame.kinds[i]!) !== spec.kind) return false
   if (spec.product !== undefined) {
-    // a body is the product its shape key was made from; one made as no product matches none
+    // a body is the product its shape key was made from, and the anchor of a unit load is that load too (so a load
+    // counts once under its own product); one made as no product matches none
     const key = frame.shapes?.[i]
-    if (key === null || key === undefined || frame.shapeRefs?.[key]?.packageId !== spec.product) return false
+    const made = key === null || key === undefined ? undefined : frame.shapeRefs?.[key]?.packageId
+    if (made !== spec.product && frame.loads?.[i] !== spec.product) return false
   }
   if (spec.color !== undefined && !colorMatches(spec.color, frame, i)) return false
   return true
