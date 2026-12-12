@@ -2,7 +2,7 @@
 // (`links`, `joints`) and the edit-rig CLI apply. A rig of many links (an imported model has dozens) changes by the
 // link that differs, never by sending the whole geometry back.
 
-import type { PartPackageGeometry, RigJoint, RigLink } from './partPackage'
+import type { PartMaterial, PartPackageGeometry, RigJoint, RigLink } from './partPackage'
 
 /** A change that cannot be merged: the message says why, in terms of the edit given. */
 export class RigMergeError extends Error {}
@@ -47,4 +47,23 @@ function namesOf(xs: readonly { name: string }[]): string {
   if (xs.length === 0) return 'none'
   const shown = xs.slice(0, 30).map((x) => x.name).join(', ')
   return xs.length > 30 ? `${shown} and ${xs.length - 30} more` : shown
+}
+
+/**
+ * `edits` merged into a part's `materials` by id, as links merge by name: a field given replaces that field, null
+ * drops it, and an id the part lacks adds a material. edit-rig's `--materials`.
+ */
+export function mergeMaterialEdits(materials: readonly PartMaterial[] | undefined, edits: unknown): PartMaterial[] {
+  if (!Array.isArray(edits) || edits.length === 0) throw new RigMergeError("'materials' must be a non-empty array of objects, each with an 'id'")
+  const out = [...(materials ?? [])]
+  edits.forEach((g: unknown, i) => {
+    const patch = (typeof g === 'object' && g !== null && !Array.isArray(g) ? g : {}) as Record<string, unknown>
+    if (typeof patch.id !== 'string' || patch.id === '') throw new RigMergeError(`materials[${i}] needs an 'id'`)
+    const at = out.findIndex((m) => m.id === patch.id)
+    const next = { ...(at >= 0 ? out[at] : {}), ...patch } as Record<string, unknown>
+    for (const k of Object.keys(next)) if (next[k] === null) delete next[k]
+    if (at >= 0) out[at] = next as unknown as PartMaterial
+    else out.push(next as unknown as PartMaterial)
+  })
+  return out
 }

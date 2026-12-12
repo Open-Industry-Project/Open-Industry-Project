@@ -20,7 +20,7 @@ the procedure only.
 | Start from an example | `get_part_source` on the nearest built-in | `examples/parts/<name>/` |
 | Check a draft | `check_part` (keeps nothing) | `npm run check-part -- <folder>` |
 | Make it | `create_part` | write `manifest.json` + `behavior.js` in the project's `parts/<slug>/`, or one `part.js` there and `npm run build-parts -- <folder>` |
-| Change it | `edit_part_definition` (one undo step) | edit the folder (its `part.js` if it has one, then build); a rig link or joint by name: `npm run edit-rig -- <folder> --links '[...]'`; the desktop app's folder sync reads it back, and `sync_folder` says when it has (a part change stops a running sim) |
+| Change it | `edit_part_definition` (one undo step) | edit the folder (its `part.js` if it has one, then build); a rig link or joint by name: `npm run edit-rig -- <folder> --links '[...]'`, a material `--materials`, a param's default `--defaults k=v`; the desktop app's folder sync reads it back, and `sync_folder` says when it has (a part change stops a running sim) |
 | Bring a model | `import_model` (.glb, .step, .stp) | `npm run import-model`, `npm run import-urdf` (a robot), `npm run inspect-glb` |
 | Look at it | `add_part`, then `capture_view` | `npm run shot-part -- <folder>` |
 | Prove it | `run_test` with a spec on a scene using it | `npm run test-project -- <project>` |

@@ -1,6 +1,7 @@
-// Change a part definition's rig by link and joint name, headless:
+// Change a part definition's rig by link and joint name, its materials by id, and its params' defaults, headless:
 //
-//   npm run edit-rig -- <part-folder...> [--links <json | @file>] [--joints <json | @file>] [--dry-run]
+//   npm run edit-rig -- <part-folder...> [--links <json | @file>] [--joints <json | @file>] [--materials <json | @file>]
+//                       [--defaults k=v,... | --defaults-file <file>] [--dry-run]
 //
 // Each edit names a link or joint: a field given replaces that field (a `shape` or `offset` is replaced whole), null
 // drops it, and a name the rig lacks adds a new one (src/core/parts/rigMerge.ts, the same merge as the agent tool
@@ -8,6 +9,10 @@
 // back:
 //
 //   npm run edit-rig -- parts/wrapper --links '[{"name":"COL_Body_64","shape":{"kind":"box","size":[6.01,0.27,0.14]},"offset":[0,-0.13,0.52]}]'
+//
+// `--materials` merges into the manifest's materials the same way, by `id`. `--defaults` sets the default of params the
+// behavior declares (a robot's taught `waypoints` and `jobs`, a tag param's signal), as add-part's --params reads its
+// values; only the text of each `default:` in definePart's params changes (scripts/lib/paramDefaults.mjs).
 //
 // Several folders take the same edit (a project's copy and the copy a test project holds). Each folder's
 // manifest.json is written only when check-part passes on the result; otherwise the folder is left as it was and
@@ -26,9 +31,11 @@ import { spawnSync } from 'node:child_process'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
+import { DefaultsError, setParamDefaults } from './lib/paramDefaults.mjs'
+import { readParamsFile } from './lib/paramsFile.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const USAGE = 'usage: npm run edit-rig -- <part-folder...> [--links <json | @file>] [--joints <json | @file>] [--dry-run]'
+const USAGE = 'usage: npm run edit-rig -- <part-folder...> [--links <json | @file>] [--joints <json | @file>] [--materials <json | @file>] [--defaults k=v,... | --defaults-file <file>] [--dry-run]'
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
   console.error(USAGE)
@@ -39,10 +46,20 @@ const argv = process.argv.slice(2)
 const folders = []
 const edits = {}
 let dryRun = false
+let defaultsText
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
   if (a === '--dry-run') dryRun = true
-  else if (a === '--links' || a === '--joints') {
+  else if (a === '--defaults' || a === '--defaults-file') {
+    const v = argv[++i]
+    if (v === undefined) usage(`${a} wants ${a === '--defaults' ? 'k=v pairs' : 'a file'}`)
+    if (defaultsText !== undefined) usage('give --defaults or --defaults-file once')
+    try {
+      defaultsText = a === '--defaults' ? v : readParamsFile(v)
+    } catch (e) {
+      usage(e.message)
+    }
+  } else if (a === '--links' || a === '--joints' || a === '--materials') {
     const v = argv[++i]
     if (v === undefined) usage(`${a} wants a JSON array, or @<file> holding one`)
     let text = v
@@ -62,7 +79,7 @@ for (let i = 0; i < argv.length; i++) {
   else folders.push(resolve(a))
 }
 if (folders.length === 0) usage('give a part folder')
-if (edits.links === undefined && edits.joints === undefined) usage('give --links or --joints')
+if (edits.links === undefined && edits.joints === undefined && edits.materials === undefined && defaultsText === undefined) usage('give --links, --joints, --materials or --defaults')
 
 const vite = await createServer({
   configFile: false,
@@ -74,11 +91,18 @@ const vite = await createServer({
 })
 let exit = 0
 try {
-  const { mergeRigEdits, RigMergeError } = await vite.ssrLoadModule('/src/core/parts/rigMerge.ts')
+  const { mergeRigEdits, mergeMaterialEdits, RigMergeError } = await vite.ssrLoadModule('/src/core/parts/rigMerge.ts')
+  const { parseParamArgs } = await vite.ssrLoadModule('/src/core/parts/partParamArgs.ts')
+  let defaults
+  try {
+    defaults = defaultsText === undefined ? undefined : parseParamArgs(defaultsText)
+  } catch (e) {
+    usage(`--defaults: ${e.message}`)
+  }
   for (const folder of folders) {
     const manifestFile = join(folder, 'manifest.json')
     if (existsSync(join(folder, 'part.js'))) {
-      console.error(`✗ ${folder}: the part is written as part.js, and manifest.json is its build. Change the rig in part.js, then npm run build-parts -- ${folder}`)
+      console.error(`✗ ${folder}: the part is written as part.js, and manifest.json and behavior.js are its build. Make the change in part.js, then npm run build-parts -- ${folder}`)
       exit = Math.max(exit, 2)
       continue
     }
@@ -91,27 +115,39 @@ try {
       continue
     }
     const manifest = JSON.parse(before)
-    let geometry
+    const behaviorFile = join(folder, 'behavior.js')
+    let geometry = manifest.geometry
+    let materials = manifest.materials
+    let behavior
+    const changes = []
     try {
-      geometry = mergeRigEdits(manifest.geometry ?? { kind: 'code' }, edits)
+      if (edits.links !== undefined || edits.joints !== undefined) geometry = mergeRigEdits(manifest.geometry ?? { kind: 'code' }, edits)
+      if (edits.materials !== undefined) materials = mergeMaterialEdits(manifest.materials, edits.materials)
+      if (defaults !== undefined) {
+        if (!existsSync(behaviorFile)) throw new RigMergeError('no behavior.js, so there are no params to set defaults on')
+        const r = setParamDefaults(readFileSync(behaviorFile, 'utf8'), defaults)
+        behavior = r.text
+        for (const c of r.changes) if (c.from !== c.to) changes.push(`param ${c.key}.default: ${c.from ?? '(none)'} -> ${c.to}`)
+      }
     } catch (e) {
-      if (!(e instanceof RigMergeError)) throw e
+      if (!(e instanceof RigMergeError) && !(e instanceof DefaultsError)) throw e
       console.error(`✗ ${folder}: ${e.message}`)
       exit = Math.max(exit, 1)
       continue
     }
-    const changes = describe(manifest.geometry, geometry)
+    changes.unshift(...describe(manifest.geometry, geometry), ...describeMaterials(manifest.materials, materials))
     if (changes.length === 0) {
       console.log(`${folder}: nothing to change`)
       continue
     }
-    const after = JSON.stringify({ ...manifest, geometry }, null, 2) + '\n'
+    const after = JSON.stringify({ ...manifest, geometry, ...(materials ? { materials } : {}) }, null, 2) + '\n'
     // checked in a copy of the folder, so the folder itself changes only once the result passes
     const trial = mkdtempSync(join(tmpdir(), 'oip-edit-rig-'))
     let check
     try {
       cpSync(folder, trial, { recursive: true })
       writeFileSync(join(trial, 'manifest.json'), after)
+      if (behavior !== undefined) writeFileSync(join(trial, 'behavior.js'), behavior)
       // the folder as it is and the result in one run, so the result's warnings can be told apart from those it had
       check = spawnSync(process.execPath, [join(repo, 'scripts/check-part.mjs'), folder, trial, '--no-trial', '--json'], { encoding: 'utf8' })
     } finally {
@@ -128,13 +164,16 @@ try {
     }
     const own = (xs) => (xs ?? []).map((x) => (typeof x === 'string' ? x : x.message).replaceAll(trial, folder))
     if (!now.ok) {
-      console.error(`✗ ${folder}: check-part fails on the result, so manifest.json is left as it was:`)
+      console.error(`✗ ${folder}: check-part fails on the result, so the folder is left as it was:`)
       for (const p of now.problems) console.error(`    ✗ [${p.kind}] ${p.where ? `${p.where}: ` : ''}${own([p.message])[0]}`)
       exit = Math.max(exit, 1)
       continue
     }
-    if (!dryRun) writeFileSync(manifestFile, after)
-    console.log(`${dryRun ? 'would write' : 'wrote'} ${manifestFile} (check-part passes)`)
+    const manifestChanged = after !== before
+    if (!dryRun && manifestChanged) writeFileSync(manifestFile, after)
+    if (!dryRun && behavior !== undefined) writeFileSync(behaviorFile, behavior)
+    const files = [...(manifestChanged ? [manifestFile] : []), ...(behavior !== undefined ? [behaviorFile] : [])]
+    console.log(`${dryRun ? 'would write' : 'wrote'} ${files.join(' and ')} (check-part passes)`)
     for (const c of changes) console.log(`  ${c}`)
     // a warning is advice, so it does not stop the write; one the edit brought is the one to read. A folder that failed
     // before the edit was never baked, so it has no warnings to compare: none is called new then
@@ -152,9 +191,29 @@ try {
 }
 process.exit(exit)
 
+/** Each field of a material that differs, old -> new, and each one added. */
+function describeMaterials(was, now) {
+  const lines = []
+  const old = new Map((was ?? []).map((m) => [m.id, m]))
+  for (const m of now ?? []) {
+    const o = old.get(m.id)
+    if (!o) {
+      lines.push(`material ${m.id}: added`)
+      continue
+    }
+    for (const f of new Set([...Object.keys(o), ...Object.keys(m)])) {
+      const a = JSON.stringify(o[f])
+      const b = JSON.stringify(m[f])
+      if (a !== b) lines.push(`material ${m.id}.${f}: ${a ?? '(none)'} -> ${b ?? '(none)'}`)
+    }
+  }
+  return lines
+}
+
 /** Each field of a link or joint that differs, old -> new, and each one added or removed. */
 function describe(was, now) {
   const lines = []
+  if (!was || !now || was === now) return lines
   for (const key of ['links', 'joints']) {
     const old = new Map((was[key] ?? []).map((x) => [x.name, x]))
     for (const x of now[key]) {

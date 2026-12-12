@@ -1206,7 +1206,8 @@ one GLB, a node per link, drawn by that link (`node`).
   missing joint, or of one that follows another itself, moves on its own and is listed.
 - **Not imported**: inertia, effort limits, floating and planar joints (the link stays put), Gazebo tags, and an
   SRDF's groups, collision exclusions and poses other than its home. The floating and planar joints are listed in a
-  message after the import.
+  message after the import. A robot program a description ships beside the URDF (waypoints, a job, the tags its
+  controller answers to) becomes the part's defaults with `npm run edit-rig -- <part> --defaults-file <file>`.
 - **xacro** is expanded to URDF first (core/xacro.ts), as ROS's `xacro` tool does, so a description published only
   as xacro imports without ROS. Properties, arguments, macros (defaults, `^`, `*block`, `**content`), includes, `if`
   and `unless`, `insert_block`, `element` and `attribute` are read, with `$(arg)`, `$(find)`, `$(eval)`,

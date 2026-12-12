@@ -68,15 +68,23 @@ Scene conventions the tools assume (rotationY direction, +X downstream, left = -
   that axis. `--name`, `--description` and `--attribution` set those manifest fields, so a model under a licence
   that asks for credit (CC BY) carries it from the start. An SRDF in the folder with a `home` (or `ready`) pose for
   the arm gives the idle pose and Home waypoint, and the joints' `<limit velocity>` give Speed per joint; the output
-  says where each came from. Exit 1 = the robot could not be imported.
-- **`npm run edit-rig -- <part-folder...> [--links <json | @file>] [--joints <json | @file>] [--dry-run]`** - change
+  says where each came from. Its waypoints, jobs and tag params start empty: `edit-rig --defaults-file` gives the
+  part a program it ships with. Exit 1 = the robot could not be imported.
+- **`npm run edit-rig -- <part-folder...> [--links <json | @file>] [--joints <json | @file>] [--materials <json | @file>] [--defaults k=v,... | --defaults-file <file>] [--dry-run]`** - change
   a part definition's rig by link and joint name, as the agent tool `edit_part_definition`'s `links` and `joints`
   do: a field given replaces that field (a `shape` or `offset` whole), null drops it, a new name adds one. It resizes
   a model's collider without hand-editing a manifest of a hundred links:
   `--links '[{"name":"COL_Body_64","shape":{"kind":"box","size":[6,0.27,0.14]},"offset":[0,-0.13,0.52]}]'`.
-  Each folder takes the same edit, and its `manifest.json` is written only when `check-part` passes on the result;
+  `--materials` merges into the manifest's materials by `id` the same way (`'[{"id":"film","color":[0.85,0.9,0.95]}]'`).
+  `--defaults` sets the default of params the behavior declares, read as add-part's `--params` reads values, and
+  `--defaults-file` reads them from a file (a JSON object or `k=v` pairs). An imported robot is given its taught
+  program this way: `waypoints`, `waypointNames`, `jobs` and its tag params (`executeTag=CMD_Start`). Only the text of
+  each `default:` in `definePart({ params })` changes; a script whose params are not written there as object
+  literals is refused, as is a param it does not declare (the error lists those it does).
+  Each folder takes the same edit, and its `manifest.json` and `behavior.js` are written only when `check-part` passes on the result,
+  which checks each default against its param's type;
   it prints each field old -> new, then the result's warnings, marking `new:` those the edit brought. A folder with
-  a `part.js` is refused (change the rig there and `build-parts`). A change to a link a model made is replaced by
+  a `part.js` is refused (make the change there and `build-parts`). A change to a link a model made is replaced by
   the next `import-model --update`. A project keeps its own copy of the part: after editing the part's own folder,
   `add-part <project-folder> <part-folder>` brings the change to it (the output names the command). Exit 1 = an edit
   did not apply or `check-part` failed, 2 = usage or IO.
