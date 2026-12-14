@@ -35,7 +35,7 @@ import { storedDialect } from '../../core/dialect'
 import { isZipData, oipBytesToProject, projectToOipBytes } from '../../core/project/projectArchive'
 import { bakePart } from '../parts/bakePart'
 import type { ProjectModule } from '../../core/project/projectModule'
-import { noticeLeftOutOfExport } from './sceneFile'
+import { missingPartsText, partsWithoutDefinition } from './roomUnread'
 // the legacy single-key program buffer, read only by the one-time migration below
 import { readStProgram, readStScanMs } from '../program/stProgram'
 import type { EditorStore } from '../store/store'
@@ -786,6 +786,13 @@ export function clearParkedSplitOff(): void {
 }
 
 // ───────────────────────── .oip export / import ─────────────────────────
+
+function noticeLeftOutOfExport(store: EditorStore, project: ProjectJSON): void {
+  const compiled = store.getState().plcModuleHeld
+  if (compiled) store.showSaveNotice('Saved without the compiled program', `“${compiled.name}” isn't allowed to run here, so it was saved without it.`)
+  const missing = store.getState().collab ? partsWithoutDefinition(project) : []
+  if (missing.length > 0) store.showSaveNotice('Saved without some parts', `${missingPartsText(missing)} Export again once they are here, or the file may not open.`)
+}
 
 /**
  * Download the full project (the scene, its program, the authored library and tests) as one `.oip`
