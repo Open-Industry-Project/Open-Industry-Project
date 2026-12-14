@@ -3106,5 +3106,14 @@ export function createPlcDemoScene(): SceneJSON {
 
   // embed every SDK package the demo used so it is self-contained (registerScenePackages on load). The demo is
   // metric: its conveyors are built here in m/s (fpmUnits takes whenAbsent, false), and a part added to it should match.
-  return { ...sceneSoFar(), packages: [...packages.values()], units: 'metric' }
+  return {
+    ...sceneSoFar(),
+    packages: [...packages.values()],
+    units: 'metric',
+    // Cases queue against the row stop and can briefly clear the eye as they settle.
+    ignoredEvents: [
+      { kind: 'stalled', part: rowFormer.id },
+      { kind: 'flicker', part: rowEye.id, link: 'lens' },
+    ],
+  }
 }

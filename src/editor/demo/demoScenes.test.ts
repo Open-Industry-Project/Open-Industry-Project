@@ -168,6 +168,17 @@ describe('PLC demo scene', () => {
     expect(validateScene(createPlcDemoScene()).ok).toBe(true)
   })
 
+  it('ignores only stalls on the row former and flicker at the row-complete lens', () => {
+    const result = validateScene(createPlcDemoScene())
+    if (!result.ok) throw new Error(result.errors.join('; '))
+    const { parts, ignoredEvents } = result.scene
+    const former = parts.find(p => p.name === 'Row former')!
+    const eye = parts.find(p => p.name === 'Row complete')!
+    expect(ignoredEvents).toHaveLength(2)
+    expect(ignoredEvents).toContainEqual({ kind: 'stalled', part: former.id })
+    expect(ignoredEvents).toContainEqual({ kind: 'flicker', part: eye.id, link: 'lens' })
+  })
+
   it('is built entirely from bundled SDK parts (only meta nodes + the building shell are built-in)', () => {
     const scene = createPlcDemoScene()
     // `annotation` joins `group` here for the reason that distinction exists: it is a meta node, not a piece
