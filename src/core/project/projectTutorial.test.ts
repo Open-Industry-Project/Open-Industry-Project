@@ -40,6 +40,17 @@ const errorsOf = (raw: unknown): string => {
 }
 
 describe('a tutorial file', () => {
+  it('accepts replay conditions but rejects actions and ambiguous or invalid targets', () => {
+    const lesson = (fields: Record<string, unknown>) => ({ ...gripper(), steps: [{ title: 'Review', text: 'Inspect the fall.', spotlight: 'replay-timeline', ...fields }] })
+    const at = (fields: Record<string, unknown>) => errorsOf(lesson({ advance: { when: 'replayAt', ...fields } }))
+    expect(at({ time: 0 })).toBe('')
+    expect(at({ event: 'dropped', occurrence: 2, offset: -1, tolerance: 0.1 })).toBe('')
+    for (const bad of [{}, { event: 'other' }, { time: -1 }, { time: 2, event: 'lost' }, { time: 1, offset: 1 },
+      { event: 'lost', occurrence: 0 }, { event: 'lost', offset: Infinity }, { time: 2, tolerance: 0 }, { time: 2, selector: '.rec-strip' }])
+      expect(at(bad)).not.toBe('')
+    expect(errorsOf(lesson({ run: { when: 'replayOpen' } }))).toMatch(/run is not a step field/)
+  })
+
   it('reads every field the format has', () => {
     const v = validateTutorial(gripper())
     expect(v.ok && v.tutorial).toEqual(gripper())

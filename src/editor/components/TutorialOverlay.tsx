@@ -804,7 +804,11 @@ export function TutorialOverlay({ store, state, controller, view, narrow = false
   // one-click wiring), then on. A gated step moves on through `done` instead.
   const pressCta = useCallback(() => {
     if (step?.action && controller) {
-      step.action({ state: store.getState(), store, controller, msOnStep: 0 })
+      const reason = step.action({ state: store.getState(), store, controller, msOnStep: 0 })
+      if (reason) {
+        setWaiting(reason)
+        return
+      }
       if (!step.done) advance()
     } else advance()
   }, [step, controller, store, advance])
@@ -1007,7 +1011,7 @@ export function TutorialOverlay({ store, state, controller, view, narrow = false
           )}
           {!reviewing && step.offer && <TutorialOffer command={step.offer} />}
           {/* a walkthrough explains, so a step waiting on the line never holds the person */}
-          {walking && !reviewing && step.done && (
+          {walking && !reviewing && (step.done || waiting) && (
             <button className="tut-btn tut-btn-ghost" data-testid="tutorial-skip-step" onClick={advance}>
               {t(M.skipStep)}
             </button>

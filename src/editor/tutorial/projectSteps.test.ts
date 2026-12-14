@@ -73,6 +73,42 @@ describe('places', () => {
 })
 
 describe('conditions', () => {
+  it('checks retained replay samples without seeking, including event offsets and gaps', () => {
+    const recording = { history: { start: 3, end: 9, count: 100 }, time: 6.12, expanded: false, preview: { gap: false } }
+    const sim = { flowFacts: { shown: () => [{ kind: 'dropped', t: 2 }, { kind: 'lost', t: 5 }, { kind: 'dropped', t: 7 }] } }
+    const c = ctx({}, { recording, sim })
+    const open = gateOf({ when: 'replayOpen' })
+    const at = gateOf({ when: 'replayAt', event: 'dropped', occurrence: 2, offset: -1 })
+    expect(open.done(c)).toBe(false)
+    expect(at.done(c)).toBe(false)
+    recording.expanded = true
+    expect(open.done(c)).toBe(true)
+    expect(at.done(c)).toBe(true)
+    expect(gateOf({ when: 'replayAt', time: 6, tolerance: 0.05 }).done(c)).toBe(false)
+    expect(gateOf({ when: 'replayAt', event: 'dropped' }).waiting!(c)).toMatch(/older/)
+    expect(gateOf({ when: 'replayAt', event: 'failed' }).waiting!(c)).toMatch(/missing/)
+    expect(gateOf({ when: 'replayAt', time: 10 }).waiting!(c)).toMatch(/not reached/)
+    recording.preview.gap = true
+    expect(at.done(c)).toBe(false)
+    recording.history.count = 0
+    expect(open.done(c)).toBe(false)
+  })
+
+  it('requires leaving a preview in the same run to pass replayLive', () => {
+    const recording = { history: { count: 2 }, preview: null as object | null }
+    const sim = { runEpoch: 1 }
+    const c = ctx({}, { recording, sim })
+    const gate = gateOf({ when: 'replayLive' })
+    gate.begin!(c)
+    expect(gate.done(c)).toBe(false)
+    recording.preview = {}
+    expect(gate.done(c)).toBe(false)
+    recording.preview = null
+    expect(gate.done(c)).toBe(true)
+    sim.runEpoch++
+    expect(gate.done(c)).toBe(false)
+  })
+
   it('has a test for every condition the format names', () => {
     for (const when of Object.keys(TUTORIAL_CONDITIONS)) {
       const gate = gateOf({ when, tag: 'T', equals: true, param: 'p', tags: ['A', 'B'], name: 'TON', node: 'N', mark: 'm' } as unknown as TutorialAdvance)

@@ -229,7 +229,7 @@ function Track({ controller }: Props) {
   return <div className="rec-strip" data-review={!!r.preview}>
     <div className="rec-transport">
       <button title={t(M.previous)} aria-label={t(M.previous)} disabled={time <= start} onClick={() => r.seek(h.adjacent(time, -1))}><StepIcon back /></button>
-      <button aria-label={t(playing ? M.pause : M.play)} title={t(playing ? M.pause : M.play)}
+      <button data-tutorial="replay-play" aria-label={t(playing ? M.pause : M.play)} title={t(playing ? M.pause : M.play)}
         onClick={() => r.seek(!playing && time >= end ? start : time, !playing)}>{playing ? <PauseIcon /> : <PlayIcon />}</button>
       <button title={t(M.next)} aria-label={t(M.next)} disabled={time >= end} onClick={() => r.seek(h.adjacent(time, 1))}><StepIcon /></button>
       <select value={speed} aria-label={t(M.speed)} onChange={e => setSpeed(Number(e.target.value))}>
@@ -269,7 +269,7 @@ function Track({ controller }: Props) {
           <p>{t(M.sampled)}</p>
         </div>
       </>}
-      <button className={running ? 'rec-live' : undefined} title={t(running ? M.returnHint : M.exit)}
+      <button data-tutorial="replay-live" className={running ? 'rec-live' : undefined} title={t(running ? M.returnHint : M.exit)}
         aria-label={t(running ? M.live : M.exit)} onClick={() => r.leave()}>
         {t(running ? M.liveLabel : M.exit)}
       </button>

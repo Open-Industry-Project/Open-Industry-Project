@@ -151,8 +151,8 @@ export interface TutorialStep {
   done?: (ctx: TutorialContext) => boolean
   /** primary button label. For gated steps with an `action` it performs the setup; for un-gated steps it advances. */
   cta?: string
-  /** optional one-click setup the `cta` runs (e.g. wiring the conveyor). After it runs, `done` should become true and auto-advance. */
-  action?: (ctx: TutorialContext) => void
+  /** The button runs this setup. Returning a message keeps the step open to retry or skip. */
+  action?: (ctx: TutorialContext) => string | void
   /** dim the app around the card (default true): a full backdrop behind a centered/bottom card, or
    *  the surround of a spotlight. Set false on beats that ask the user to watch something - the dim
    *  would grey out the thing the card is pointing at. A spotlight step with `dim: false` keeps its

@@ -6,19 +6,18 @@
 // The agent tool hands one over here, and the overlay picks it up. The overlay says back where the person is in it
 // and how it ended, which get_context reports.
 //
-// Unlike a tutorial file, a walkthrough may operate the run: a step can play, pause or stop the simulation. The
-// agent that shows it can already do that with its own tools, so this adds no power. It only ties the run to the
-// step. It happens when the person presses the step before's button, which says so. It never edits the document.
+// A walkthrough may operate the run or navigate replay when the person presses the preceding step's
+// labeled button. It never edits the document.
 // A tutorial file holds no action (projectTutorial.ts), and save_tutorial turns each one into a wait.
 
-import type { ProjectTutorial } from '../../core/project/projectTutorial'
+import type { ProjectTutorial, ReplayCondition } from '../../core/project/projectTutorial'
 
 /** The run id of a walkthrough. A tutorial file's id cannot start with '~' (projectTutorial.ts TUTORIAL_ID). */
 export const WALKTHROUGH_ID = '~walkthrough'
 
 /** what a walkthrough step does to the run as the person continues onto it. `play` starts it or carries on a paused one. */
 export const WALKTHROUGH_RUNS = ['play', 'pause', 'stop'] as const
-export type WalkthroughRun = (typeof WALKTHROUGH_RUNS)[number]
+export type WalkthroughRun = (typeof WALKTHROUGH_RUNS)[number] | ReplayCondition
 
 /** how the last walkthrough ended: the person went through every step, or closed it early */
 export type WalkthroughEnd = 'finished' | 'closed'

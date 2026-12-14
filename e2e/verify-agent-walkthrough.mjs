@@ -51,6 +51,7 @@ try {
   const boot = async () => {
     await page.goto(`${BASE}?scene=demo`)
     await page.waitForFunction(() => !!(window.__oip?.controller && window.__agentBridge?.tools && window.__oip.store.getState().scene.parts.length > 0), null, { timeout: 60000 })
+    await page.waitForFunction(() => !window.__oip.assetsBusy(), null, { timeout: 120000 })
   }
   await boot()
   const call = (name, args = {}) => page.evaluate(([n, a]) => window.__agentCall(n, a), [name, args])
@@ -129,12 +130,11 @@ try {
   await call('show_walkthrough', { title: 'Before reload', steps })
   await page.waitForSelector('[data-lesson="~walkthrough"]', { timeout: 5000 }).catch(() => {})
   await boot()
-  await page.waitForTimeout(1500)
   check('a reload shows no walkthrough', (await page.locator('[data-lesson="~walkthrough"]').count()) === 0 && (await walk()) === null)
 
   // a small window is in the phone layout: no docks, so the step shows on the card, and the part is still ringed
-  await page.setViewportSize({ width: 590, height: 734 })
-  await page.waitForTimeout(500)
+  await page.setViewportSize({ width: 540, height: 734 })
+  await page.waitForSelector('.mobile-tabbar')
   const narrow = await call('show_walkthrough', { title: 'Narrow', steps: [steps[0], steps[2]] })
   check('show_walkthrough is accepted in the narrow layout', narrow.ok, JSON.stringify(narrow))
   await page.waitForSelector('.tut-card .tut-title', { timeout: 5000 }).catch(() => {})
@@ -150,6 +150,46 @@ try {
   await page.waitForFunction(() => document.querySelector('.tut-card .tut-title')?.textContent === 'Done', null, { timeout: 5000 }).catch(() => {})
   ctx = await walk()
   check('Continue on the card moves it on', ctx?.step === 2, JSON.stringify(ctx))
+
+  // Record an actual drop so the target is tied to an event, independent of the run speed.
+  await page.setViewportSize({ width: 1400, height: 900 })
+  await page.goto(BASE)
+  await page.waitForFunction(() => window.__agentBridge?.tools && window.__oip?.controller && !!window.__oip.getPackage?.('oip.box-spawner') && !!window.__oip.getPackage('oip.roller-conveyor'))
+  await page.evaluate(() => {
+    const { store, getPackage } = window.__oip
+    store.loadScene({ version: 4, packages: [getPackage('oip.roller-conveyor'), getPackage('oip.box-spawner')], parts: [
+      { id: 'belt', type: 'part', packageId: 'oip.roller-conveyor', name: 'Line', position: [0, 0.45, 0], rotationY: 0, params: { length: 4 } },
+      { id: 'infeed', type: 'part', packageId: 'oip.box-spawner', name: 'Infeed', position: [-1.5, 1, 0], rotationY: 0, params: { boxesPerMinute: 30 } },
+    ] })
+  })
+  const target = { when: 'replayAt', event: 'dropped', offset: -1 }
+  const review = await call('show_walkthrough', { title: 'Trace a drop', steps: [
+    { title: 'Find the drop', text: 'Review one second before the first drop.', spotlight: 'record' },
+    { title: 'Before impact', text: 'Check the timeline.', run: target, spotlight: 'replay-timeline' },
+    { title: 'Return', text: 'Choose Live.', spotlight: 'replay-live', advance: { when: 'replayLive' } },
+    { title: 'Done', text: 'The line stays paused.' },
+  ] })
+  check('walkthrough accepts an event-relative time', review.ok, JSON.stringify(review))
+  const lesson = page.locator('[data-testid="lesson-panel"]')
+  const press = () => lesson.locator('[data-testid="tutorial-cta"]').click()
+  await press()
+  await lesson.locator('[data-testid="tutorial-waiting"]').waitFor()
+  check('without samples a seek stays on its step and offers Skip', (await walk()).step === 1 && await lesson.locator('[data-testid="tutorial-skip-step"]').isVisible())
+  await page.click('.run-button.play')
+  await page.waitForFunction(() => window.__oip.controller.sim.flowFacts.shown().some(f => f.kind === 'dropped'), null, { timeout: 60000 })
+  check('the event alone never pauses or seeks', await page.evaluate(() => !window.__oip.store.getState().paused && !window.__oip.controller.recording.preview))
+  await press()
+  await page.waitForSelector('[data-lesson-step="1"]')
+  check('the press pauses and seeks one second before the drop', await page.evaluate(() => {
+    const { controller, store } = window.__oip
+    return store.getState().paused && controller.recording.preview !== null &&
+      Math.abs(controller.recording.time - (controller.sim.flowFacts.shown().find(f => f.kind === 'dropped').t - 1)) < 0.001
+  }))
+  await press()
+  await lesson.locator('[data-testid="tutorial-waiting"]').waitFor()
+  await page.locator('.rec-live').click()
+  await page.waitForSelector('[data-lesson-step="3"]')
+  check('Live advances the lesson and keeps the simulation paused', await page.evaluate(() => window.__oip.store.getState().paused && !window.__oip.controller.recording.preview))
 } finally {
   await browser.close()
   vite.kill()

@@ -739,6 +739,31 @@ describe('agent tools: run_test', () => {
     ])
   })
 
+  it('keeps replay navigation on walkthrough buttons and saves only conditions', async () => {
+    const c = ctx()
+    const target = { when: 'replayAt', event: 'dropped', offset: -1 }
+    const steps = [
+      { title: 'Review', text: 'Open Replay.' },
+      { title: 'Seek', text: 'Find the drop.', run: { when: 'replayOpen' } },
+      { title: 'Inspect', text: 'Check the box.', run: target },
+      { title: 'Live', text: 'You are back.', run: { when: 'replayLive' } },
+    ]
+    const leave = walkthroughOverlayMounted()
+    try {
+      await ok(c, 'show_walkthrough', { title: 'Review', steps })
+      expect(walkthrough()?.runs[2]).toEqual(target)
+      expect(await refused(c, 'show_walkthrough', { title: 'Review', steps: [steps[0], { ...steps[1], run: { when: 'running' } }] })).toMatch(/replayOpen/)
+      expect(await refused(c, 'show_walkthrough', { title: 'Review', steps: [{ ...steps[0], actions: [] }, steps[1]] })).toMatch(/actions/)
+    } finally {
+      leave()
+      endWalkthrough('closed', 0)
+    }
+    await ok(c, 'save_tutorial', { tutorial: { format: 1, id: 'review', title: 'Review', steps } })
+    expect(c.store.projectTutorials()[0]!.steps).toEqual(steps.map(({ title, text }, i) => ({
+      title, text, ...(i < steps.length - 1 ? { advance: steps[i + 1]!.run, dim: false } : {}),
+    })))
+  })
+
   it('save_test keeps a named spec in the project; run_test with no spec runs the kept ones', async () => {
     const c = ctx()
     const spec = { name: 'belt runs', duration: 1, checks: [{ tag: 'Run', at: 1, equals: true }] }

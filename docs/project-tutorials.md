@@ -82,7 +82,8 @@ would delete its file on the next save.
 
 ### Places
 
-`play`, `stop`, `help`, `viewport`, `scene`, `inspector`, `parts`, `plc`, `problems`, `import-part`, `close-part` (the
+`play`, `pause`, `stop`, `record`, `replay`, `replay-timeline`, `replay-play`, `replay-speed`, `replay-live`,
+`help`, `viewport`, `scene`, `inspector`, `parts`, `plc`, `problems`, `import-part`, `close-part` (the
 Scene button that closes the Part Editor), and eight that take a name. A panel that is behind another one in its dock has its tab ringed, so the person can bring it forward.
 
 | | |
@@ -111,6 +112,9 @@ thing a ring does to the window: it changes neither the project nor the run.
 |---|---|---|
 | `running` | the simulation is running and not paused | |
 | `stopped` | the simulation is stopped | |
+| `replayOpen` | the timeline is open with recorded samples | |
+| `replayAt` | the learner is previewing a recorded moment | `time` or `event`, optional `tolerance`. An event also accepts `occurrence` and `offset` |
+| `replayLive` | the learner has left a preview observed during this step in the same run | |
 | `paused` | the simulation is running and paused | |
 | `partPlaced` | a part was placed since the step came up | `part` (a part id) |
 | `partSelected` | one part is selected | `part`, `name` (the placed part's name) |
@@ -155,6 +159,25 @@ Three conditions check an outcome, where the others check an action:
 - `running`, `stopped` and `paused` show Run, Stop and Pause as a button the same way. While the run is paused,
   `running` waits for the person to carry on with Play.
 
+### Reviewing a drop
+
+These steps use the learner's recording. Start with a run that has a dropped box in Events.
+The ring points to the recording menu when the timeline controls are hidden.
+
+```json
+[
+  { "title": "Open Replay", "text": "Open the timeline.", "spotlight": "replay", "advance": { "when": "replayOpen" } },
+  { "title": "Before the drop", "text": "Move the slider to one second before the first drop. Where is the box?", "spotlight": "replay-timeline", "advance": { "when": "replayAt", "event": "dropped", "offset": -1 } },
+  { "title": "Return to the line", "text": "Choose Live to leave replay. The line stays paused.", "spotlight": "replay-live", "advance": { "when": "replayLive" } }
+]
+```
+
+Use `time` for absolute simulation seconds. For an event, choose `inside`, `through`, `dropped`, `lost`, `tipped`,
+`flicker`, `stalled` or `failed`. Occurrences count from 1 in visible event log order. The default is the first
+match with zero offset. A negative offset moves earlier. Times, offsets and tolerance are in seconds.
+The default tolerance is 0.15 seconds. A missing event or an expired target leaves the step waiting.
+Returning to Live or exiting a stopped replay counts only after the step has seen a preview.
+
 ## A programming lesson
 
 A lesson that teaches control logic is the same file, used this way:
@@ -190,12 +213,13 @@ A walkthrough is the same run as a project's tutorial, with these differences:
 
 - It may operate the run, which a tutorial file never does. A step with `run: "play"`, `"pause"` or `"stop"` puts the
   run that way when the person presses the step before's button, and that button says so ("Continue and play"). So
-  the step before ends on its button, with no `advance` or `question`, and the first step has no `run`. Going back
-  and forward again does not repeat it. A walkthrough never edits the document. The agent that shows it can already
-  operate the run with its own tools, so this adds nothing it could not do. It ties the run to the step the person is
-  reading, at the person's pace.
+  the preceding step has no `advance`, `actions` or `question`, and the first step has no `run`.
+  A walkthrough never edits the document.
+- The same button can open replay, seek or exit using a replay condition as `run`. For example,
+  `"run": {"when":"replayAt","event":"dropped","offset":-1}` pauses the run and shows the second before the
+  first drop. If the moment is unavailable, the learner can retry or skip.
 - `save_tutorial` keeps the same steps as a lesson by turning each `run` into a wait on the step before: `running`,
-  `paused` or `stopped`, with the command as a button. The person presses it.
+  `paused` or `stopped`, or the corresponding replay condition. The learner operates the controls.
 - A step that waits has a Skip button, since a walkthrough explains and never holds the person. So a step can wait
   for a moment in the run, such as a load leaving the deck, and the person can still move on before it comes.
 

@@ -2,7 +2,7 @@
 // JSON and the app checks it: the format first (core/project/projectTutorial.ts), then what the steps name against the
 // open project, since a step that waits on a tag the program does not have never moves on.
 
-import { isReadableTutorial, TUTORIAL_CONDITION_CHOICES, TUTORIAL_CONDITIONS, TUTORIAL_CONTROLS, TUTORIAL_FORMAT, TUTORIAL_IMPORT_CHOICES, TUTORIAL_ON_OPEN, TUTORIAL_PLACE_OPTIONS, TUTORIAL_PLACES, tutorialPartRefs, validateTutorial, type ProjectTutorial } from '../../core/project/projectTutorial'
+import { isReadableTutorial, TUTORIAL_CONDITION_CHOICES, TUTORIAL_CONDITIONS, TUTORIAL_CONTROLS, TUTORIAL_FORMAT, TUTORIAL_IMPORT_CHOICES, TUTORIAL_ON_OPEN, TUTORIAL_PLACE_OPTIONS, TUTORIAL_PLACES, tutorialPartRefs, validateAdvance, validateTutorial, type ProjectTutorial } from '../../core/project/projectTutorial'
 import type { EditorStore } from '../store/store'
 import { programUses } from '../tutorial/projectSteps'
 import { lessonView } from '../tutorial/lessonView'
@@ -22,6 +22,7 @@ export function vocabulary(): Record<string, unknown> {
     controls: { ...TUTORIAL_CONTROLS },
     conditions: Object.fromEntries(Object.entries(TUTORIAL_CONDITIONS).map(([when, fields]) => [when, Object.entries(fields).map(([k, f]) => `${k}${f.required ? '' : '?'}`)])),
     conditionChoices: { ...TUTORIAL_CONDITION_CHOICES },
+    replay: 'replayOpen waits for the timeline. replayAt takes time in simulation seconds OR event with optional occurrence (1-based, in visible log order) and signed offset in seconds. Default tolerance is 0.15 s. replayLive waits for a return from preview. Use any of these condition objects as run in show_walkthrough for navigation on a button press.',
     importChoices: [...TUTORIAL_IMPORT_CHOICES],
     question: "{ choices: ['...', '...'], answer: <index from 0>, explain?: '...' }",
     rule: "A tutorial's step never acts for the person: it holds no selector and no script, and its `actions` are what the person does, each checked by a condition. Grade the work with `testsPassed` and tests kept by save_test. Only a walkthrough (show_walkthrough) may operate the run, with `run`; save_tutorial turns that into a wait.",
@@ -103,12 +104,20 @@ export function takeRuns(steps: unknown): { steps: unknown; runs: (WalkthroughRu
       return s
     }
     const { run, ...rest } = s as Record<string, unknown>
-    if (!(WALKTHROUGH_RUNS as readonly unknown[]).includes(run)) throw new AgentToolError(`step ${i + 1}: 'run' must be one of ${WALKTHROUGH_RUNS.join(', ')}`)
+    if (run !== null && typeof run === 'object') {
+      const errors: string[] = []
+      const target = validateAdvance(run, `step ${i + 1}.run`, errors)
+      if (!target || (target.when !== 'replayOpen' && target.when !== 'replayAt' && target.when !== 'replayLive'))
+        throw new AgentToolError(errors.join('; ') || 'A replay run needs replayOpen, replayAt or replayLive')
+      runs.push(target)
+    } else {
+      if (!(WALKTHROUGH_RUNS as readonly unknown[]).includes(run)) throw new AgentToolError(`step ${i + 1}: 'run' must be one of ${WALKTHROUGH_RUNS.join(', ')} or a replay condition`)
+      runs.push(run as WalkthroughRun)
+    }
     if (i === 0) throw new AgentToolError("step 1: 'run' happens on the press that moves onto the step, and the first step comes up with none: put it on a later step")
     const before = steps[i - 1] as Record<string, unknown> | null
-    if (before !== null && typeof before === 'object' && ('advance' in before || 'question' in before))
-      throw new AgentToolError(`step ${i + 1}: 'run' happens on step ${i}'s Continue button, and step ${i} moves on by ${'advance' in before ? 'its advance' : 'its question'}: give step ${i} neither`)
-    runs.push(run as WalkthroughRun)
+    if (before !== null && typeof before === 'object' && ('advance' in before || 'question' in before || 'actions' in before))
+      throw new AgentToolError(`step ${i + 1}: 'run' happens on step ${i}'s Continue button, and step ${i} moves on by its ${'advance' in before ? 'advance' : 'question' in before ? 'question' : 'actions'}`)
     return rest
   })
   return { steps: bare, runs }
@@ -120,7 +129,7 @@ export function runsAsWaits(steps: unknown): unknown {
   if (!runs.some((r) => r !== undefined)) return bare
   return (bare as unknown[]).map((s, i) => {
     const next = runs[i + 1]
-    return next === undefined ? s : { ...(s as Record<string, unknown>), advance: { when: RUN_WAIT[next] }, dim: false }
+    return next === undefined ? s : { ...(s as Record<string, unknown>), advance: typeof next === 'object' ? next : { when: RUN_WAIT[next] }, dim: false }
   })
 }
 
@@ -192,13 +201,13 @@ export const showWalkthroughTool: AgentTool = {
     '`[the eye](part:Name#node)`; quote Structured Text as its own paragraph. Explain one thing a step, in the order ' +
     'it happens. To show it happening, give a step `run: "play"` (or "pause", "stop"): the run is put that way when ' +
     'the person presses the step before\'s button, which says so, so that step ends on Continue (no advance or ' +
-    'question), and the first step has none. The line does not move at reading speed: to show a moment, a step can ' +
+    'actions or question), and the first step has none. The line does not move at reading speed: to show a moment, a step can ' +
     'wait for it with `advance` on `tagValue` or `tagSequence` and `dim: false` (the person can Skip a step that ' +
     'waits), or ask a `question`. The camera frames from a corner that can see the marked part, above the card. ' +
     'One thing to point at is one step. The project does not keep it: nothing is saved ' +
     'or written, and a reload drops it. A walkthrough already showing is replaced. The person moves it on; ' +
     'get_context `walkthrough` says which step they are on or how it ended. save_tutorial keeps the same steps as a ' +
-    'lesson if the person wants it again, each `run` turned into a wait for the person to press Play, Pause or Stop. ' +
+    'lesson with each `run` turned into a wait. For replay use run: {when:"replayOpen"}, {when:"replayAt",event:"dropped",offset:-2} or {when:"replayLive"}. Seeking pauses the run. ' +
     '`warnings` lists what the steps name that the project does not have.',
   inputSchema: {
     type: 'object',

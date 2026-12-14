@@ -37,6 +37,7 @@ import { editTarget } from '../store/store'
 import { problemsClearFor, testFailedLast, testFailedWhy, testMark, testPassedSince } from './observed'
 import type { TutorialContext, TutorialStep } from './steps'
 import type { WalkthroughRun } from './walkthrough'
+import { navigateReplay, replayGate, replayLabel } from './replay'
 import { ISO_CORNERS } from '../../render/api'
 
 const M = defineMessages('projectTutorialSteps', {
@@ -118,6 +119,13 @@ function wayToCard(part: string): string[] {
  */
 export const PLACE_SELECTORS: Readonly<Record<TutorialPlaceName, (arg: string) => string[]>> = {
   play: () => ['[data-tutorial="play"]'],
+  pause: () => ['.run-transport .pause'],
+  record: () => ['.rec-settings'],
+  replay: () => ['.rec-toggle', '.rec-details:popover-open > button.rec-actions', '.rec-settings'],
+  'replay-timeline': () => ['.rec-track', ...PLACE_SELECTORS.replay('')],
+  'replay-play': () => ['[data-tutorial="replay-play"]', ...PLACE_SELECTORS.replay('')],
+  'replay-speed': () => ['.rec-transport select', ...PLACE_SELECTORS.replay('')],
+  'replay-live': () => ['[data-tutorial="replay-live"]', '.rec-track', ...PLACE_SELECTORS.replay('')],
   stop: () => ['[data-tutorial="stop"]'],
   help: () => ['[data-tutorial="shortcuts"]'],
   viewport: () => ['.viewport'],
@@ -373,6 +381,10 @@ interface Gate {
 /** How each condition is tested. */
 export function gateOf(a: TutorialAdvance): Gate {
   switch (a.when) {
+    case 'replayOpen':
+    case 'replayAt':
+    case 'replayLive':
+      return replayGate(a)
     // a paused run is not running here: a step after "pause and look" that waits on Play must wait for it
     case 'running':
       return { done: (ctx) => ctx.state.running && !ctx.state.paused, waiting: (ctx) => t(ctx.state.paused ? M.waitResume : M.waitPlay), offer: 'sim.run' }
@@ -772,8 +784,9 @@ export const heldClipCount = (): number => clipUrls.size
 
 const RUN_LABEL = { play: M.continuePlay, pause: M.continuePause, stop: M.continueStop } as const
 
-/** Put the run the way a walkthrough step asks: as the toolbar's Play, Pause and Stop would, and nothing if it already is. */
-export function operateRun(ctx: TutorialContext, run: WalkthroughRun): void {
+/** Apply a walkthrough's run or replay request on the preceding button press. */
+export function operateRun(ctx: TutorialContext, run: WalkthroughRun): string | void {
+  if (typeof run === 'object') return navigateReplay(ctx, run)
   const { running, paused } = ctx.state
   if (run === 'play') {
     if (!running) ctx.controller.run()
@@ -836,7 +849,7 @@ export function stepsOfTutorial(tutorial: ProjectTutorial, imageData: (name: str
       // the next step's run, done on this button (show_walkthrough has checked that this step ends on a button)
       const next = i < last ? runs[i + 1] : undefined
       if (next !== undefined) step.action = (ctx) => operateRun(ctx, next)
-      Object.defineProperty(step, 'cta', { enumerable: true, get: () => t(next !== undefined ? RUN_LABEL[next] : i === last ? M.finish : M.continue) })
+      Object.defineProperty(step, 'cta', { enumerable: true, get: () => typeof next === 'object' ? replayLabel(next) : t(next !== undefined ? RUN_LABEL[next] : i === last ? M.finish : M.continue) })
     }
     return step
   })

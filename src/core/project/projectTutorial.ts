@@ -17,6 +17,7 @@
 // editor's (editor/tutorial/projectSteps.ts).
 
 import { base64ToBytes } from '../parts/partAssets'
+import { FLOW_FACT_KINDS, type FlowFactKind } from '../flow/eventRules'
 
 /** the tutorial file format this build reads; a file says which it is in `format` */
 export const TUTORIAL_FORMAT = 1
@@ -30,6 +31,13 @@ export type TutorialValue = boolean | number | string
  */
 export const TUTORIAL_PLACES = {
   play: null,
+  pause: null,
+  record: null,
+  replay: null,
+  'replay-timeline': null,
+  'replay-play': null,
+  'replay-speed': null,
+  'replay-live': null,
   stop: null,
   help: null,
   viewport: null,
@@ -157,6 +165,7 @@ export type TutorialSpotlight =
  * came up, so a scene that already holds a part does not pass "place a part".
  */
 export type TutorialAdvance =
+  | ReplayCondition
   /** the simulation is running and not paused */
   | { when: 'running' }
   /** the simulation is stopped */
@@ -214,6 +223,12 @@ export type TutorialAdvance =
 /** three numbers: a direction, a size or a place, as X, Y, Z */
 export type TutorialVector = [number, number, number]
 
+export type ReplayCondition =
+  | { when: 'replayOpen' }
+  | { when: 'replayAt'; time: number; tolerance?: number }
+  | { when: 'replayAt'; event: FlowFactKind; occurrence?: number; offset?: number; tolerance?: number }
+  | { when: 'replayLive' }
+
 type FieldKind = 'string' | 'value' | 'count' | 'names' | 'number' | 'vector'
 const req = (kind: FieldKind) => ({ kind, required: true }) as const
 const opt = (kind: FieldKind) => ({ kind, required: false }) as const
@@ -223,6 +238,9 @@ export const TUTORIAL_CONDITIONS: Readonly<Record<TutorialAdvance['when'], Reado
   running: {},
   stopped: {},
   paused: {},
+  replayOpen: {},
+  replayAt: { time: opt('number'), event: opt('string'), occurrence: opt('count'), offset: opt('number'), tolerance: opt('number') },
+  replayLive: {},
   partPlaced: { part: opt('string') },
   partSelected: { part: opt('string'), name: opt('string') },
   partOpened: { part: opt('string') },
@@ -248,6 +266,7 @@ export const TUTORIAL_CONDITIONS: Readonly<Record<TutorialAdvance['when'], Reado
  * condition could never hold, and its step would never move on.
  */
 export const TUTORIAL_CONDITION_CHOICES: Readonly<Partial<Record<TutorialAdvance['when'], Readonly<Record<string, readonly string[]>>>>> = {
+  replayAt: { event: FLOW_FACT_KINDS },
   jointValue: { type: ['revolute', 'prismatic'], control: ['none', 'twoPositions', 'spin', 'position'] },
   gripValue: { takes: ['any', 'part'], control: ['none', 'grip'] },
   magazineValue: { out: ['down', 'xPlus', 'xMinus', 'zPlus', 'zMinus'], control: ['none', 'tag'] },
@@ -456,7 +475,7 @@ function validateSpotlight(raw: unknown, at: string, errors: string[]): Tutorial
   return { place, [arg]: value, ...extra }
 }
 
-function validateAdvance(raw: unknown, at: string, errors: string[]): TutorialAdvance | undefined {
+export function validateAdvance(raw: unknown, at: string, errors: string[]): TutorialAdvance | undefined {
   const when = isRecord(raw) ? raw.when : undefined
   if (!isRecord(raw) || typeof when !== 'string' || !Object.hasOwn(TUTORIAL_CONDITIONS, when)) {
     errors.push(`${at}.when must be one of: ${Object.keys(TUTORIAL_CONDITIONS).join(', ')}`)
@@ -505,6 +524,14 @@ function validateAdvance(raw: unknown, at: string, errors: string[]): TutorialAd
       continue
     }
     out[key] = Array.isArray(v) ? [...(v as unknown[])] : v
+  }
+  if (ok && when === 'replayAt') {
+    const before = errors.length
+    if ((out.time === undefined) === (out.event === undefined)) errors.push(`${at}: replayAt needs exactly one of time or event`)
+    else if (out.event === undefined && (out.offset !== undefined || out.occurrence !== undefined)) errors.push(`${at}: offset and occurrence need an event`)
+    else if (typeof out.time === 'number' && out.time < 0) errors.push(`${at}.time must be nonnegative`)
+    else if (typeof out.tolerance === 'number' && out.tolerance <= 0) errors.push(`${at}.tolerance must be positive`)
+    ok = errors.length === before
   }
   return ok ? (out as unknown as TutorialAdvance) : undefined
 }

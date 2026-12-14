@@ -158,6 +158,7 @@ export function LessonPanel({ store, state }: LessonPanelProps): ReactElement {
   // Forward goes as far as the person has got. On a step that only has a Continue button it is that button.
   const reads = !reviewing && !!step.cta && !step.question && view.index < view.steps.length - 1
   const canNext = reviewing || reads
+  const nextLabel = !reviewing && step.action && step.cta ? step.cta : t(M.nextStep)
   return (
     <div className="lesson-panel" ref={root} data-testid="lesson-panel" data-lesson={view.id} data-lesson-step={view.index}>
       <div className="lesson-head">
@@ -172,8 +173,8 @@ export function LessonPanel({ store, state }: LessonPanelProps): ReactElement {
             type="button"
             className="lesson-nav-btn"
             data-testid="lesson-next"
-            title={t(canNext ? M.nextStep : M.nextLocked)}
-            aria-label={t(M.nextStep)}
+            title={canNext ? nextLabel : t(M.nextLocked)}
+            aria-label={nextLabel}
             disabled={!canNext}
             onClick={reviewing ? view.next : view.cta}
           >
@@ -211,7 +212,7 @@ export function LessonPanel({ store, state }: LessonPanelProps): ReactElement {
               <div className="lesson-body">
                 <TutorialStepText body={step.body} image={step.image} video={step.video} actions={step.actions} actionsDone={view.actionsDone} />
                 {step.question && !reviewing && <TutorialQuestion key={step.id} question={step.question} onRight={view.next} />}
-                {!reviewing && !step.cta && !step.question && (
+                {!reviewing && (!step.cta || view.waiting) && !step.question && (
                   <p className="lesson-waiting" data-testid="tutorial-waiting">
                     {view.waiting ?? t(M.waiting)}
                   </p>
@@ -224,7 +225,7 @@ export function LessonPanel({ store, state }: LessonPanelProps): ReactElement {
                   )}
                   {!reviewing && step.offer && <TutorialOffer command={step.offer} />}
                   {/* a walkthrough explains, so a step waiting on the line never holds the person */}
-                  {!reviewing && view.skip && step.done && (
+                  {!reviewing && view.skip && (step.done || view.waiting) && (
                     <button className="tut-btn tut-btn-ghost" data-testid="tutorial-skip-step" onClick={view.skip}>
                       {t(M.skipStep)}
                     </button>
