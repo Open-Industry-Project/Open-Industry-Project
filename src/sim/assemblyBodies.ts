@@ -25,15 +25,18 @@ let rev = -1
 const pieces = new Set<string>()
 /** the parts with a joining slot */
 const bases = new Set<string>()
+let hasSlots = false
 
 function read(): void {
   if (rev === registryRevision()) return
   rev = registryRevision()
   pieces.clear()
   bases.clear()
+  hasSlots = false
   for (const pkg of listPackages()) {
     const decl = pkg.assembly
     if (!decl) continue
+    if (decl.slots.length) hasSlots = true
     for (const s of decl.slots) {
       if (!joins(decl, s.hold)) continue
       bases.add(pkg.id)
@@ -48,6 +51,12 @@ function read(): void {
 export function anyAssembly(): boolean {
   read()
   return bases.size > 0
+}
+
+/** Loose slots need placement checks even though they never change a collision layer. */
+export function anyAssemblySlots(): boolean {
+  read()
+  return hasSlots
 }
 
 /** the object layer of the body `box` is in, `held` when something holds it (BodyHolds.holders) */

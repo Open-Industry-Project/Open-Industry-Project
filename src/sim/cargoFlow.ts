@@ -20,6 +20,7 @@ import { BOX_FRICTION, BOX_MASS, PALLET_FRICTION, TOTE_FRICTION, TOTE_MASS } fro
 import { palletFootprint } from '../core/pallet'
 import { toteSizeOf } from '../core/tote'
 import type { BodyHolds } from './bodyHolds'
+import { anyAssemblySlots } from './assemblyBodies'
 import { filmWeb, loadInZone, markPiece, packageMaterialColor, rowsInZone } from './cargoLoads'
 import type { CargoRegistry } from './cargoRegistry'
 import { bodyInZone } from './cargoSensing'
@@ -57,6 +58,7 @@ export class CargoFlow {
   /** line completions (items removed by a despawner) and their summed cycle time, for measurements() */
   private completedCount = 0
   private totalCycleSeconds = 0
+  private hadSlots = false
 
   /**
    * `boxes` is the registry's cargo list; `holds` says which cargo a person carries (never despawned); `sensors`
@@ -204,7 +206,7 @@ export class CargoFlow {
    * Bases in row order, their slots in declared order, pieces in row order, one piece a base a step, so a run is the
    * same every time. A piece something holds is left alone: a piece in a gripper is taken when the gripper opens. A
    * base something holds takes pieces all the same, and stays held. A base seated in another's slot (a product in
-   * its fixture) takes pieces too. In a run with no base it does nothing, for two passes over the rows.
+   * its fixture) takes pieces too. A project with no slots skips the row scans.
    *
    * A load has one set of marks, so a fixture and the product in it read as one: a sensor on either sees `occupied`
    * and `assembled` alike. They are told apart again when the product is lifted out (liftSeated).
@@ -212,6 +214,10 @@ export class CargoFlow {
    * Fastening (a screw, a weld) is not modelled: `mode` is all that says whether a placed piece is fixed.
    */
   snapAssemblies(): void {
+    const slots = anyAssemblySlots()
+    // Run the cleanup pass once if a live edit removed the last assembly.
+    if (!slots && !this.hadSlots) return
+    this.hadSlots = slots
     const boxes = this.boxes
     /** the pieces placed on each base, by the base's id; built on the first loose base that needs it */
     let placedOn: Map<number, LiveBox[]> | null = null
