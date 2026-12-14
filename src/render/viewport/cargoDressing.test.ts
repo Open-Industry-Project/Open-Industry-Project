@@ -36,6 +36,27 @@ const meshes = (d: CargoDressing): { sleeve: InstancedMesh; web: InstancedMesh }
 const drawn = (m: InstancedMesh) => m.onAfterRender(undefined as never, undefined as never, undefined as never, undefined as never, undefined as never, undefined as never)
 
 describe('CargoDressing: an empty batch mesh stops drawing once it has drawn once', () => {
+  it('follows an anchor across row swaps, removal and reuse of the same frame buffers', () => {
+    const d = new CargoDressing()
+    const f = {
+      ...frame([film(7)]), count: 2, ids: Uint32Array.of(7, 8),
+      positions: Float32Array.of(1, 0, 0, 4, 0, 0), quats: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1),
+    }
+    d.apply(f)
+    const { sleeve } = meshes(d)
+    expect(sleeve.instanceMatrix.array[12]).toBe(1)
+    f.ids.reverse()
+    d.apply(f)
+    expect(sleeve.instanceMatrix.array[12]).toBe(4)
+    f.count = 1
+    d.apply(f)
+    expect(sleeve.count).toBe(0)
+    f.ids[0] = 7
+    d.apply(f)
+    expect(sleeve.count).toBe(1)
+    expect(sleeve.instanceMatrix.array[12]).toBe(1)
+  })
+
   it('keeps the empty web visible until its first draw, then hides it', () => {
     const d = new CargoDressing()
     d.apply(frame([film(7)]))

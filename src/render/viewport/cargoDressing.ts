@@ -101,7 +101,7 @@ export class CargoDressing {
   private readonly sleeveGeo = sleeveGeometry()
   private readonly webGeo = webGeometry()
   private readonly batches = new Map<number, Batch>()
-  /** frame id -> row, reused per apply */
+  /** Body rows usually stay put. Validate just the anchors before reusing this index. */
   private readonly rowOf = new Map<number, number>()
   /** dressings per opacity step, reused per apply */
   private readonly byOpacity = new Map<number, FrameDressing[]>()
@@ -186,8 +186,17 @@ export class CargoDressing {
       }
     }
     const rowOf = this.rowOf
-    rowOf.clear()
-    if (all?.length) for (let i = 0; i < frame.count; i++) rowOf.set(frame.ids[i]!, i)
+    if (!all?.length) {
+      if (rowOf.size) rowOf.clear()
+    } else {
+      for (const d of all) {
+        const row = rowOf.get(d.anchor)
+        if (row !== undefined && row < frame.count && frame.ids[row] === d.anchor) continue
+        rowOf.clear()
+        for (let i = 0; i < frame.count; i++) rowOf.set(frame.ids[i]!, i)
+        break
+      }
+    }
     for (const [step, list] of groups) {
       if (list.length === 0 && !this.batches.has(step)) continue
       const b = this.batch(step)
@@ -289,6 +298,7 @@ export class CargoDressing {
   }
 
   clear(): void {
+    this.rowOf.clear()
     for (const b of this.batches.values()) {
       b.sleeve.count = 0
       b.web.count = 0

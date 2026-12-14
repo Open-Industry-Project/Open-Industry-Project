@@ -50,16 +50,19 @@ interface BoxMeta {
 }
 
 /**
- * Mark the first `items` values of a per-instance attribute for upload. Only the live rows go to the GPU: a batch's
+ * Mark a span of a per-instance attribute for upload. Only the live rows go to the GPU: a batch's
  * buffers are sized to the shared capacity, and uploading all of it for every batch on every frame was 2 MB a frame
  * on a line with a hundred batches. A range still waiting (a frame applied but never drawn) is kept, so a row it
  * covered is not lost when the next frame has fewer rows.
  */
-function uploadRows(attr: BufferAttribute, items: number): void {
+function uploadRows(attr: BufferAttribute, end: number, start = 0): void {
   const waiting = attr.updateRanges[0]
-  const count = waiting ? Math.max(waiting.count, items) : items
+  if (waiting) {
+    start = Math.min(start, waiting.start)
+    end = Math.max(end, waiting.start + waiting.count)
+  }
   attr.clearUpdateRanges()
-  attr.addUpdateRange(0, count)
+  attr.addUpdateRange(start, end - start)
   attr.needsUpdate = true
 }
 
@@ -94,6 +97,10 @@ interface CargoBatch {
   meta: BoxMeta[]
   /** last raw tint written per slot (see SimBoxes.apply) */
   colorSrc: Float32Array
+  /** Quaternion and half extents per occupied slot. Position is already in the matrix. */
+  basisSrc: Float32Array
+  firstChanged: number
+  lastChanged: number
   // per-apply scratch
   count: number
   selDirty: boolean
@@ -188,6 +195,9 @@ export class SimBoxes {
       mesh: this.mintMesh(geometry, material),
       meta: [],
       colorSrc: new Float32Array(this.capacity * 3).fill(NaN),
+      basisSrc: new Float32Array(0),
+      firstChanged: Infinity,
+      lastChanged: -1,
       count: 0,
       selDirty: false,
       colorDirty: false,
@@ -378,7 +388,7 @@ export class SimBoxes {
 
   /** grow every batch mesh to hold `n` bodies - a re-mint (same policy as instanceBank.growBank:
    *  never shrink, power-of-two buckets at ≥2× headroom, so growth is O(log N) mints over a scene's
-   *  life). Called at the top of apply(), which rewrites every slot right after, so the fresh empty
+   *  life). Called at the top of apply(), which fills the new buffers right after, so the fresh empty
    *  buffers never reach the screen. The one-time WebGPU pipeline compile on a mint happens at the
    *  scene edit that crossed the bucket, not per frame. */
   private ensureCapacity(n: number): void {
@@ -393,18 +403,60 @@ export class SimBoxes {
       b.mesh = this.mintMesh(b.geometry, b.material)
       // fresh instanceColor buffers are all-white; the old cache would vouch for them
       b.colorSrc = new Float32Array(this.capacity * 3).fill(NaN)
+      b.basisSrc = new Float32Array(0)
     }
   }
 
-  /** write one body into the next slot of batch `b`: its matrix (tmpPos / tmpQuat, set by the caller), tint, row and
-   *  selection tier */
+  private writeMatrix(b: CargoBatch, slot: number, frame: BoxFrame, pi: number, hx: number, hy: number, hz: number): void {
+    const k = slot * 7
+    let basis = b.basisSrc
+    // Size this cache by each batch's occupancy. A scene can have many one-body shapes.
+    if (k >= basis.length) {
+      const grown = new Float32Array(Math.max(56, basis.length * 2)).fill(NaN)
+      grown.set(basis)
+      b.basisSrc = basis = grown
+    }
+    const q = frame.quats
+    const qi = pi / 3 * 4
+    const p = frame.positions
+    const m = b.mesh.instanceMatrix.array
+    const offset = slot * 16 + 12
+    if (basis[k] !== q[qi] || basis[k + 1] !== q[qi + 1] || basis[k + 2] !== q[qi + 2] || basis[k + 3] !== q[qi + 3]
+      || basis[k + 4] !== hx || basis[k + 5] !== hy || basis[k + 6] !== hz) {
+      basis[k] = q[qi]!
+      basis[k + 1] = q[qi + 1]!
+      basis[k + 2] = q[qi + 2]!
+      basis[k + 3] = q[qi + 3]!
+      basis[k + 4] = hx
+      basis[k + 5] = hy
+      basis[k + 6] = hz
+      // Write the scaled rotation columns directly. The last row stays [0, 0, 0, 1] from mesh creation.
+      const x = q[qi]!, y = q[qi + 1]!, z = q[qi + 2]!, w = q[qi + 3]!
+      const sx = b.size ? hx / (b.size[0] / 2) : hx * 2
+      const sy = b.size ? hy / (b.size[1] / 2) : hy * 2
+      const sz = b.size ? hz / (b.size[2] / 2) : hz * 2
+      const base = slot * 16
+      m[base] = (1 - 2 * (y * y + z * z)) * sx
+      m[base + 1] = 2 * (x * y + w * z) * sx
+      m[base + 2] = 2 * (x * z - w * y) * sx
+      m[base + 4] = 2 * (x * y - w * z) * sy
+      m[base + 5] = (1 - 2 * (x * x + z * z)) * sy
+      m[base + 6] = 2 * (y * z + w * x) * sy
+      m[base + 8] = 2 * (x * z + w * y) * sz
+      m[base + 9] = 2 * (y * z - w * x) * sz
+      m[base + 10] = (1 - 2 * (x * x + y * y)) * sz
+    } else if (m[offset] === p[pi] && m[offset + 1] === p[pi + 1] && m[offset + 2] === p[pi + 2]) return
+    m[offset] = p[pi]!
+    m[offset + 1] = p[pi + 1]!
+    m[offset + 2] = p[pi + 2]!
+    if (slot < b.firstChanged) b.firstChanged = slot
+    b.lastChanged = slot
+  }
+
+  /** Write one body into the next slot of its batch. */
   private writeRow(b: CargoBatch, frame: BoxFrame, pi: number, id: number, partId: string | null, hx: number, hy: number, hz: number, anyTiers: boolean): void {
-    // a pallet or tote batch's geometry is built at its size, so its scale is ~1; a box is the unit cube scaled
-    if (b.size) tmpScale.set(hx / (b.size[0] / 2), hy / (b.size[1] / 2), hz / (b.size[2] / 2))
-    else tmpScale.set(hx * 2, hy * 2, hz * 2)
-    tmpMat.compose(tmpPos, tmpQuat, tmpScale)
     const slot = b.count++
-    b.mesh.setMatrixAt(slot, tmpMat)
+    this.writeMatrix(b, slot, frame, pi, hx, hy, hz)
     // Last raw (pre-transform) rgb written into each batch slot, so a body whose tint did not change
     // skips setColorAt and its sRGB→linear transform. That transform is 3 Math.pow per body and
     // measured 64% of the whole per-body loop (e2e/probes/cargo-apply-breakdown.mjs: 0.0179 of
@@ -426,8 +478,8 @@ export class SimBoxes {
     // reuse the slot's record when it still describes this body - the steady state, since rows
     // keep their order frame to frame; a fresh object per body per frame costs 17% of the loop
     const key = frame.shapes?.[pi / 3] ?? null
-    const m = b.meta[slot]
-    if (m === undefined || m.id !== id || m.partId !== partId || m.key !== key) b.meta[slot] = { id, partId, key }
+    const meta = b.meta[slot]
+    if (meta === undefined || meta.id !== id || meta.partId !== partId || meta.key !== key) b.meta[slot] = { id, partId, key }
     // whether any row's tier is non-zero is the outline mask's draw gate (selTierChannel.ts),
     // so it is computed in this loop rather than in a second sweep
     const tier = anyTiers && partId !== null ? (this.tiers.get(partId) ?? 0) : 0
@@ -446,6 +498,8 @@ export class SimBoxes {
     const n = frame.count
     for (const b of this.batches()) {
       b.count = 0
+      b.firstChanged = Infinity
+      b.lastChanged = -1
       b.selDirty = false
       b.colorDirty = false
       b.selected = false
@@ -458,7 +512,6 @@ export class SimBoxes {
     const anyTiers = this.tiers.size > 0
     for (let i = 0; i < n; i++) {
       const pi = i * 3
-      const qi = i * 4
       const id = frame.ids[i]!
       const partId = frame.partIds[i] ?? null
       const hx = frame.halfExtents[pi]!
@@ -467,8 +520,6 @@ export class SimBoxes {
       // a new footprint or shape mints its batch here, so it is in batches() before the upload pass below
       const kind = frame.kinds[i]
       const own = kind === CARGO_KIND_PART ? this.partBatches(frame, i, hx, hy, hz) : null
-      tmpPos.set(frame.positions[pi]!, frame.positions[pi + 1]!, frame.positions[pi + 2]!)
-      tmpQuat.set(frame.quats[qi]!, frame.quats[qi + 1]!, frame.quats[qi + 2]!, frame.quats[qi + 3]!)
       if (own) {
         for (const b of own) this.writeRow(b, frame, pi, id, partId, hx, hy, hz, anyTiers)
       } else {
@@ -477,21 +528,18 @@ export class SimBoxes {
       }
     }
     for (const b of this.batches()) {
+      if (b.lastChanged >= 0 || b.mesh.count !== b.count) b.mesh.boundingSphere = null
       b.mesh.count = b.count
       b.meta.length = b.count
       // A batch with no rows draws nothing, so it uploads nothing and leaves the frame: a shape stays here after its
       // last body is gone, and each one cost a draw, a shadow draw and its buffer updates on every frame.
       b.mesh.visible = b.count > 0 || b.mesh.userData.drawnOnce !== true
-      if (b.count > 0) uploadRows(b.mesh.instanceMatrix, b.count * 16)
+      if (b.lastChanged >= 0) uploadRows(b.mesh.instanceMatrix, (b.lastChanged + 1) * 16, b.firstChanged * 16)
       // tints upload only when a slot's source rgb moved (static for cargo at steady state)
       if (b.colorDirty && b.mesh.instanceColor) uploadRows(b.mesh.instanceColor, b.count * 3)
       if (b.selDirty) selChannel(b.geometry)!.needsUpdate = true
       // rows repack every frame, so the gate is re-derived every frame with them
       markBatchSelection(b.mesh, b.selected)
-      // instances moved/spawned: drop the cached batch bounding spheres so the next pick()
-      // recomputes from current instances, once per applied frame, not once per pick (the
-      // pilot crosshair picks every rendered frame)
-      b.mesh.boundingSphere = null
     }
     this.dressing.apply(frame)
   }
