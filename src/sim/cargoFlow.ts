@@ -175,7 +175,7 @@ export class CargoFlow {
     const a = wrapAnchor(member.map((i) => ({ index: i, y: bodies[i]!.pos[1], pallet: (this.boxes[i]!.caps & CARGO_CAP_LOAD_BASE) !== 0 })))
     const rows = [a, ...member.filter((i) => i !== a)]
     const anchor = this.boxes[a]!
-    anchor.load = product
+    this.cargo.setLoad(anchor, product)
     const box = fitLoad(a, rows, bodies as WrapBody[], (anchor.caps & CARGO_CAP_LOAD_BASE) !== 0)
     for (const d of start.dress) this.cargo.setDressing({ anchor: anchor.id, id: d.id, min: [...box.min], max: [...box.max], color: [...d.color], opacity: d.opacity })
     return rows
@@ -562,7 +562,7 @@ export class CargoFlow {
           // A load put together on a pallet in the line (an empty pallet, then cases placed on it) is a unit load
           // once joined, so a filter on the unit load product counts it as it counts one spawned or placed whole.
           const anchor = this.boxes[load.rows[0]!]!
-          if (unit && anchor.load === null && (anchor.caps & CARGO_CAP_LOAD_BASE) !== 0) anchor.load = unitLoadOn(anchor.product)
+          if (unit && anchor.load === null && (anchor.caps & CARGO_CAP_LOAD_BASE) !== 0) this.cargo.setLoad(anchor, unitLoadOn(anchor.product))
         }
       } else if (op.op === 'become') {
         this.becomeInZone(b, z, op.part)

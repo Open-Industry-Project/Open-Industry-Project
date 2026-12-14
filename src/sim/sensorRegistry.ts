@@ -113,17 +113,21 @@ export class SensorRegistry {
   private nearStep = -1
   private nearRev = -1
   private nearMaxR = 0
+  /** Radius of the last successful nothingNear query. */
+  get beamReach(): number {
+    return this.boxes.length < GRID_MIN_ROWS ? this.nearMaxR : this.cargo.maxRowRadius + 1e-6
+  }
   private nearPilot: { x: number; z: number } | null = null
 
   /** True when no cargo body and no pilot can be on any of these beams on this step, so each reads clear at its full
-   *  range. `rec` holds the floor box the beams lie in. False on the step that box is measured, or measured again
+   *  range. `rec` holds the box the beams lie in. False on the step that box is measured, or measured again
    *  because a beam was re-aimed: the caller casts then.
    *
    *  A line has far more beams than cargo (832 beams and a dozen boxes on a 420-part sorter), and almost every beam
    *  has nothing near it. Casting each one against every body cost a quarter of the parts phase there.
    *
-   *  The test is castBeam's own, made once for the part: a body whose centre is farther from the beams' floor box
-   *  than the largest body's bounding radius cannot touch a beam inside it. */
+   *  The grid looks up the footprint widened by the largest radius. A candidate's own
+   *  bounding sphere must reach the beams' box in three dimensions. */
   nothingNear(emitters: readonly BeamEmitter[], rec: { beamBounds?: BeamBounds }): boolean {
     const cargo = this.cargo
     const snap = cargo.stepSnapshot()
@@ -140,13 +144,16 @@ export class SensorRegistry {
       }
     }
     if (!fresh) {
-      bounds = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, origins: [], dirs: [], ranges: [] }
+      bounds = { x0: Infinity, y0: Infinity, z0: Infinity, x1: -Infinity, y1: -Infinity, z1: -Infinity, origins: [], dirs: [], ranges: [] }
       for (let i = 0; i < n; i++) {
         const e = emitters[i]!
         const ex = e.origin[0] + e.dir[0] * e.range
+        const ey = e.origin[1] + e.dir[1] * e.range
         const ez = e.origin[2] + e.dir[2] * e.range
         bounds.x0 = Math.min(bounds.x0, e.origin[0], ex)
         bounds.x1 = Math.max(bounds.x1, e.origin[0], ex)
+        bounds.y0 = Math.min(bounds.y0, e.origin[1], ey)
+        bounds.y1 = Math.max(bounds.y1, e.origin[1], ey)
         bounds.z0 = Math.min(bounds.z0, e.origin[2], ez)
         bounds.z1 = Math.max(bounds.z1, e.origin[2], ez)
         bounds.origins.push(e.origin)
@@ -162,10 +169,7 @@ export class SensorRegistry {
     if (this.nearStep !== this.clock.step || this.nearRev !== cargo.listRev) {
       this.nearStep = this.clock.step
       this.nearRev = cargo.listRev
-      if (rows >= GRID_MIN_ROWS) {
-        cargo.ensureRowGrid(snap)
-        this.nearMaxR = cargo.maxRowRadius + 1e-6
-      } else {
+      if (rows < GRID_MIN_ROWS) {
         let maxRSq = 0
         for (let i = 0; i < rows; i++) {
           const box = boxes[i]!
@@ -185,16 +189,13 @@ export class SensorRegistry {
       const r = PILOT_BODY_RADIUS + 1e-6
       if (pilot.x >= b.x0 - r && pilot.x <= b.x1 + r && pilot.z >= b.z0 - r && pilot.z <= b.z1 + r) return false
     }
+    if (rows >= GRID_MIN_ROWS) return cargo.noRowsNear(snap, b) === true
     const reach = this.nearMaxR
     const x0 = b.x0 - reach
     const x1 = b.x1 + reach
     const z0 = b.z0 - reach
     const z1 = b.z1 + reach
     if (!(x1 - x0 < Infinity && z1 - z0 < Infinity)) return false // a beam that is not finite: cast it
-    if (rows >= GRID_MIN_ROWS) {
-      // many bodies: the floor grid's cells under the box
-      return cargo.noRowsNear(snap, x0, z0, x1, z1) === true
-    }
     for (let i = 0; i < rows; i++) {
       const o = i * 7
       const cx = snap[o] as number

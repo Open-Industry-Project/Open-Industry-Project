@@ -19,14 +19,25 @@ import { anyAssembly, assemblyMarkNames, cargoLayer, seatedCollides } from './as
 import type { BodyHolds } from './bodyHolds'
 import { composeUnitRows, refreshWrapBodies, wrapBodies } from './cargoLoads'
 import { FrameTemplate } from './frameBuild'
+import { CargoPoseChanges } from './cargoPoseChanges'
+import { CargoSlots } from './cargoSlots'
+import type { BeamBounds } from './cargoSensing'
 import { LAYER_MOVING } from './layers'
 import { bodyKey } from './worldTypes'
 import type { JoltModule, LiveBox, PartGroup, StepClock, UnitLoad } from './worldTypes'
 
 /** rowsNear's floor cell (m), and the sizes below which / above which the plain row scan runs instead */
-const GRID_CELL = 2
+export const GRID_CELL = 2
 export const GRID_MIN_ROWS = 64
-const GRID_MAX_CELLS = 256
+export const GRID_MAX_CELLS = 256
+
+/** A box can reach the beam group's bounds in any orientation only within this sphere. */
+export function reachesBeams(bounds: BeamBounds, box: LiveBox, x: number, y: number, z: number): boolean {
+  const dx = Math.max(bounds.x0 - x, x - bounds.x1, 0)
+  const dy = Math.max(bounds.y0 - y, y - bounds.y1, 0)
+  const dz = Math.max(bounds.z0 - z, z - bounds.z1, 0)
+  return !(dx * dx + dy * dy + dz * dz > box.hx * box.hx + box.hy * box.hy + box.hz * box.hz + 1e-6)
+}
 const QUERY_SLOTS = 64
 interface CellQuery {
   revision: number
@@ -42,10 +53,13 @@ const ascending = (a: number, b: number): number => a - b
 
 export class CargoRegistry {
   readonly frameTemplate = new FrameTemplate()
+  readonly slots: CargoSlots
   /** every live cargo body, in creation order (the frame's row order); read anywhere, written only here */
   readonly boxes: LiveBox[]
   /** bumped on every boxes add/remove so a cached beam snapshot can't outlive the list it indexes */
   private boxesRev = 0
+  private movedDuringStep = false
+  private deckReach = 0
   private nextBoxId = 1
   /** every live unit load (ctx.join) */
   readonly units = new Set<UnitLoad>()
@@ -58,19 +72,21 @@ export class CargoRegistry {
   readonly dressings = new Map<number, Map<string, FrameDressing>>()
   /** the Jolt build's batched pos/quat reader for the frame walk + beam casts */
   private bodySnapshot: Jolt.BodySnapshot | null = null
+  private changedRuns?: Uint32Array
   private snapIds: Uint32Array | null = null
   private snapOut: Float32Array | null = null
   /** Consecutive pieces of a unit share one native pose. Joining or splitting changes boxesRev. */
   private layoutRev = -1
   private readonly runEnds: number[] = []
-  private unitPoses = new Float32Array(0)
+  private poseBits: Uint32Array = new Uint32Array(0)
+  readonly changes = new CargoPoseChanges()
+  private cullRevision = -1
+  private gridPoseRevision = -1
   private expanded = new Float32Array(0)
   /** (step, boxesRev) the cached step snapshot was taken at - see stepSnapshot() */
   private stepSnapStep = -1
   private stepSnapRev = -1
   private stepSnap: Float32Array | null = null
-  /** counts the snapshots kept as the step's, so what is derived from one can be kept with it */
-  private stepSnapGen = 0
   /** wrapBodies' answer, kept while the snapshot it was read from is the step's, with the row each entry was read
    *  for and the step it was made on */
   private wrapKept: { gen: number; step: number; bodies: WrapBody[]; boxes: LiveBox[] } | null = null
@@ -99,17 +115,16 @@ export class CargoRegistry {
   // returns ascending row indices, so it visits rows in the scan's own order: every sum, count and
   // tie-break comes out exactly as the full scan's (the golden trace does not move). Below GRID_MIN_ROWS, or for a
   // query spanning more than GRID_MAX_CELLS, the plain scan is cheaper and is what runs.
-  // The rows are filed by a hash of their cell into flat arrays (a counting sort, so a bucket lists its rows in
-  // ascending order), and a query keeps only the rows whose own cell is the one asked.
+  // Doubly linked buckets let a row change cells without shifting its neighbours.
+  // Only rowsNear needs sorted output. Hash collisions are filtered by exact cell.
   private gridMask = 0
-  /** bucket b's rows are gridRows[gridStart[b] .. gridStart[b + 1]) */
-  private gridStart = new Int32Array(0)
-  private gridRows = new Int32Array(0)
+  private gridHead = new Int32Array(0)
+  private gridNext = new Int32Array(0)
+  private gridPrev = new Int32Array(0)
   /** each row's floor cell; a row whose centre is not finite is in no bucket */
   private rowCellX = new Int32Array(0)
   private rowCellZ = new Int32Array(0)
   private rowBucket = new Int32Array(0)
-  private rowGridStep = -1
   private rowGridRev = -1
   /** the largest bounding radius of any row this step: how far a beam can reach into a neighbouring cell */
   private rowGridMaxR = 0
@@ -134,6 +149,7 @@ export class CargoRegistry {
     private readonly partGroups: ReadonlyMap<string, PartGroup>,
   ) {
     this.boxes = boxes
+    this.slots = new CargoSlots(boxes)
   }
 
   /** how many cargo bodies this world has created (measurements' spawnedTotal) */
@@ -168,7 +184,15 @@ export class CargoRegistry {
     if (!body) return -1
     const id = this.nextBoxId++
     this.boxesRev++
-    this.boxes.push({ id, body, key: bodyKey(body), hx, hy, hz, kind, partId, color: [color[0], color[1], color[2]], spawnTime: this.clock.step / this.hz, mass, friction, unit: null, local: null, marks: null, attrTypes: null, ownerId: null, load: null, product: own?.product ?? cargoKindProduct(kind), ...(own ? { shapeKey: own.key } : {}), caps, pieces: own?.pieces ?? cargoKindPieces(kind, hx, hy, hz) })
+    // A compound can extend beyond its nominal half extents. Bound the rotated
+    // local AABB of its pieces about the body origin, including off-centre parts.
+    const pieces = own?.pieces ?? cargoKindPieces(kind, hx, hy, hz)
+    this.deckReach = Math.max(this.deckReach, Math.hypot(hx, hy, hz) + 0.01)
+    if (pieces) for (const p of pieces) {
+      const r = p.shape === 'box' ? Math.hypot(...p.half) : Math.hypot(p.radius, p.halfHeight)
+      this.deckReach = Math.max(this.deckReach, Math.sqrt(3) * (Math.hypot(...p.pos) + r) + 0.01)
+    }
+    this.slots.add({ id, body, key: bodyKey(body), hx, hy, hz, kind, partId, color: [color[0], color[1], color[2]], spawnTime: this.clock.step / this.hz, mass, friction, unit: null, local: null, marks: null, attrTypes: null, ownerId: null, load: null, product: own?.product ?? cargoKindProduct(kind), ...(own ? { shapeKey: own.key } : {}), caps, pieces })
     this.relayer(this.boxes[this.boxes.length - 1]!)
     return id
   }
@@ -238,7 +262,7 @@ export class CargoRegistry {
       else this.splitUnit(box.unit)
     }
     this.boxesRev++
-    this.boxes.splice(index, 1)
+    this.slots.remove(index)
     this.dressings.delete(box.id) // a dressing goes with the pallet it was on
     this.holds.forget(box.id)
     // keep the owning part group's boxIds accurate when a cargo body is culled/despawned
@@ -643,18 +667,18 @@ export class CargoRegistry {
   wrapBodies(): WrapBody[] {
     const snap = this.stepSnapshot()
     const kept = this.wrapKept
-    if (kept !== null && kept.gen === this.stepSnapGen) return kept.bodies
+    if (kept !== null && kept.gen === this.changes.revision) return kept.bodies
     const step = this.clock.step
     // A list from an earlier step is held by nobody (every op reads it within its call), so its entries are updated
     // in place for the rows that hold the same body. One made again within this step is new, since an op may still
     // hold the one it replaces (a join re-reads the list while the op that asked for it runs).
     if (kept !== null && kept.step !== step) {
       refreshWrapBodies(kept.bodies, kept.boxes, this.boxes, snap)
-      kept.gen = this.stepSnapGen
+      kept.gen = this.changes.revision
       kept.step = step
       return kept.bodies
     }
-    this.wrapKept = { gen: this.stepSnapGen, step, bodies: wrapBodies(this.boxes, snap), boxes: [...this.boxes] }
+    this.wrapKept = { gen: this.changes.revision, step, bodies: wrapBodies(this.boxes, snap), boxes: [...this.boxes] }
     return this.wrapKept.bodies
   }
 
@@ -670,15 +694,14 @@ export class CargoRegistry {
     if (pos && rot) this.bodyInterface.SetPositionAndRotation(id, pos, rot, J.EActivation_Activate)
     else if (pos) this.bodyInterface.SetPosition(id, pos, J.EActivation_Activate)
     else if (rot) this.bodyInterface.SetRotation(id, rot, J.EActivation_Activate)
-    if (!this.stepping) {
-      this.stepSnapStep = -1
-      this.rowGridStep = -1
-    }
+    if (!this.stepping) this.stepSnapStep = -1
+    else this.movedDuringStep = true
   }
 
   /** SimWorld.step brackets the step with these, so placeBody knows which side of one a write is on */
   beginStep(): void {
     this.stepping = true
+    this.movedDuringStep = false
     // a part made an assembly, or no longer one, while the run goes on: every body's layer is read again
     if (this.layerRev !== registryRevision()) {
       this.layerRev = registryRevision()
@@ -702,22 +725,23 @@ export class CargoRegistry {
     const J = this.J
     const Snapshot = (J as unknown as { BodySnapshot: new (cap: number) => Jolt.BodySnapshot }).BodySnapshot
     if (!this.bodySnapshot || this.bodySnapshot.GetCapacity() < count) {
-      if (this.bodySnapshot) J.destroy(this.bodySnapshot)
+      this.releaseSnapshot()
       let cap = 4096
       while (cap < count) cap *= 2
       this.bodySnapshot = new Snapshot(cap)
       const heap = J as unknown as { HEAPU32: Uint32Array; HEAPF32: Float32Array }
       this.snapIds = new Uint32Array(heap.HEAPU32.buffer, this.bodySnapshot.GetIdsPtr(), cap)
       this.snapOut = new Float32Array(heap.HEAPF32.buffer, this.bodySnapshot.GetOutPtr(), cap * 7)
+      this.poseBits = new Uint32Array(this.snapOut.buffer, this.snapOut.byteOffset, cap * 7)
     }
     return { ids: this.snapIds as Uint32Array, out: this.snapOut as Float32Array }
   }
 
-  /** One WASM call reads every live box's pos+quat (7 floats each, box-list order). It replaces the
-   *  ~9 getter crossings per box the frame walk / beam casts would otherwise make (~1 µs per box). */
-  snapshotBoxes(): Float32Array {
+  /** Refresh the active bodies and any that went to sleep since the last read. */
+  private snapshotBoxes(): Float32Array {
     const n = this.boxes.length
     const s = this.ensureSnapshot(n)
+    const snapshot = this.bodySnapshot!
     const rebuild = this.layoutRev !== this.boxesRev
     const ends = this.runEnds
     if (rebuild) {
@@ -731,29 +755,31 @@ export class CargoRegistry {
       }
       if (this.units.size && this.expanded.length < n * 7) {
         this.expanded = new Float32Array(s.out.length)
-        this.unitPoses = new Float32Array(s.out.length)
       }
+      this.changedRuns = snapshot.StartTracking?.(this.system, ends.length)
+        ? new Uint32Array(s.out.buffer, snapshot.GetChangedPtr(), snapshot.GetCapacity())
+        : undefined
     }
-    ;(this.bodySnapshot as Jolt.BodySnapshot).Fill(this.system, ends.length)
+    let changedCount = 0
+    if (!this.changedRuns) snapshot.Fill(this.system, ends.length)
+    else if (!rebuild) changedCount = snapshot.FillChanged(this.system)
+    const changes = this.changes
+    changes.update(this.poseBits, ends, rebuild, this.changedRuns, changedCount)
+    this.frameTemplate.observe(changes)
     if (!this.units.size) return s.out
     const out = this.expanded
-    const prev = this.unitPoses
     const poses = s.out
-    for (let r = 0, start = 0; r < ends.length; r++) {
+    const nRuns = changes.full ? ends.length : changes.runCount
+    for (let j = 0; j < nRuns; j++) {
+      const r = changes.full ? j : changes.runs[j]!
+      const start = r === 0 ? 0 : ends[r - 1]!
       const at = r * 7
       const end = ends[r]!
       if (!this.boxes[start]!.local) {
         for (let k = 0; k < 7; k++) out[start * 7 + k] = poses[at + k]!
       } else {
-        // Compare the actual pose, since a sleeping pallet can be repositioned between steps.
-        let changed = rebuild
-        for (let k = 0; !changed && k < 7; k++) changed = !Object.is(prev[at + k], poses[at + k])
-        if (changed) {
-          for (let k = 0; k < 7; k++) prev[at + k] = poses[at + k]!
-          composeUnitRows(this.boxes, out, start, end, poses, at)
-        }
+        composeUnitRows(this.boxes, out, start, end, poses, at)
       }
-      start = end
     }
     return out
   }
@@ -780,83 +806,95 @@ export class CargoRegistry {
 
   private keepAsStepSnapshot(snap: Float32Array): Float32Array {
     this.stepSnap = snap
-    this.stepSnapGen++
     this.stepSnapStep = this.clock.step
     this.stepSnapRev = this.boxesRev
     return snap
   }
 
+  /** Called once per step after reading the snapshot, before any removals. */
+  cullChanges(): CargoPoseChanges | null {
+    const changes = this.changes
+    const consecutive = this.cullRevision + 1 === changes.revision
+    this.cullRevision = changes.revision
+    return consecutive && !changes.full ? changes : null
+  }
+
   ensureRowGrid(snap: Float32Array): void {
-    if (this.rowGridStep === this.clock.step && this.rowGridRev === this.boxesRev) return
-    this.rowGridStep = this.clock.step
-    if (this.rowGridRev === this.boxesRev && this.sameCells(snap)) return
+    if (this.gridPoseRevision === this.changes.revision) return
+    const consecutive = this.gridPoseRevision + 1 === this.changes.revision
+    this.gridPoseRevision = this.changes.revision
+    if (this.rowGridRev === this.boxesRev) {
+      this.moveRows(snap, consecutive && !this.changes.full)
+      return
+    }
     this.gridRevision++
     this.rowGridRev = this.boxesRev
     const boxes = this.boxes
     const n = boxes.length
     let buckets = 64
     while (buckets < 2 * n) buckets *= 2
-    if (this.gridStart.length < buckets + 1) this.gridStart = new Int32Array(buckets + 1)
+    if (this.gridHead.length < buckets) this.gridHead = new Int32Array(buckets)
+    this.gridHead.fill(-1, 0, buckets)
+    this.gridMask = buckets - 1
     if (this.rowCellX.length < n) {
       const cap = Math.max(n, this.rowCellX.length * 2)
       this.rowCellX = new Int32Array(cap)
       this.rowCellZ = new Int32Array(cap)
       this.rowBucket = new Int32Array(cap)
-      this.gridRows = new Int32Array(cap)
+      this.gridNext = new Int32Array(cap)
+      this.gridPrev = new Int32Array(cap)
     }
-    const mask = buckets - 1
-    this.gridMask = mask
-    const start = this.gridStart
-    start.fill(0, 0, buckets + 1)
-    const cellX = this.rowCellX
-    const cellZ = this.rowCellZ
-    const bucketOf = this.rowBucket
     let maxRSq = 0
-    for (let i = 0; i < n; i++) {
+    for (let i = n - 1; i >= 0; i--) {
       const box = boxes[i]!
-      const o = i * 7
-      const x = snap[o] as number
-      const z = snap[o + 2] as number
       const rSq = box.hx * box.hx + box.hy * box.hy + box.hz * box.hz
       if (rSq > maxRSq) maxRSq = rSq
-      if (!Number.isFinite(x) || !Number.isFinite(z)) {
-        bucketOf[i] = -1 // not finite: no query reaches it
-        continue
-      }
-      const ix = Math.floor(x / GRID_CELL) | 0
-      const iz = Math.floor(z / GRID_CELL) | 0
-      cellX[i] = ix
-      cellZ[i] = iz
-      const b = cellBucket(ix, iz, mask)
-      bucketOf[i] = b
-      start[b + 1] = start[b + 1]! + 1
+      this.insertRow(i, Math.floor(snap[i * 7]! / GRID_CELL), Math.floor(snap[i * 7 + 2]! / GRID_CELL))
     }
-    for (let b = 0; b < buckets; b++) start[b + 1] = start[b + 1]! + start[b]!
-    // filled in row order, so each bucket's rows come out ascending; the fill moves each bucket's start to its end,
-    // and walking back down puts the starts back
-    const rows = this.gridRows
-    for (let i = 0; i < n; i++) {
-      const b = bucketOf[i]!
-      if (b < 0) continue
-      const k = start[b]!
-      rows[k] = i
-      start[b] = k + 1
-    }
-    for (let b = buckets; b > 0; b--) start[b] = start[b - 1]!
-    start[0] = 0
     this.rowGridMaxR = Math.sqrt(maxRSq)
   }
 
-  /** Cell membership determines the entire index. Exact positions still come from this step's snapshot. */
-  private sameCells(snap: Float32Array): boolean {
-    const n = this.boxes.length
-    const xs = this.rowCellX
-    const zs = this.rowCellZ
-    for (let i = 0; i < n; i++) {
-      if (Math.floor(snap[i * 7]! / GRID_CELL) !== xs[i] || Math.floor(snap[i * 7 + 2]! / GRID_CELL) !== zs[i]
-        || this.rowBucket[i]! < 0) return false
+  private insertRow(i: number, x: number, z: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) {
+      this.rowBucket[i] = -1
+      return
     }
-    return true
+    const bucket = cellBucket(x, z, this.gridMask)
+    const head = this.gridHead[bucket]!
+    this.rowCellX[i] = x
+    this.rowCellZ[i] = z
+    this.rowBucket[i] = bucket
+    this.gridPrev[i] = -1
+    this.gridNext[i] = head
+    if (head >= 0) this.gridPrev[head] = i
+    this.gridHead[bucket] = i
+  }
+
+  private moveRows(snap: Float32Array, sparse: boolean): void {
+    const n = sparse ? this.changes.length : this.boxes.length
+    const rows = this.changes.rows
+    for (let j = 0; j < n; j++) {
+      const i = sparse ? rows[j]! : j
+      const x = Math.floor(snap[i * 7]! / GRID_CELL)
+      const z = Math.floor(snap[i * 7 + 2]! / GRID_CELL)
+      const bucket = this.rowBucket[i]!
+      if (bucket >= 0) {
+        if (this.rowCellX[i] === x && this.rowCellZ[i] === z) continue
+        const prev = this.gridPrev[i]!, next = this.gridNext[i]!
+        if (prev < 0) this.gridHead[bucket] = next
+        else this.gridNext[prev] = next
+        if (next >= 0) this.gridPrev[next] = prev
+      }
+      this.insertRow(i, x, z)
+      this.gridRevision++
+    }
+  }
+
+  /** A join can change a load without adding or removing any rows. */
+  setLoad(box: LiveBox, product: string | null): void {
+    if (box.load === product) return
+    box.load = product
+    this.frameTemplate.loadsDirty = true
   }
 
   /** A newly authored owner changes the identity reported by flow facts even for a sleeping box. */
@@ -873,6 +911,21 @@ export class CargoRegistry {
   /** the largest bounding radius of any row, as of the last ensureRowGrid */
   get maxRowRadius(): number {
     return this.rowGridMaxR
+  }
+
+  /** The final contact test reads live Jolt bounds. A joined body spans multiple
+   *  rows and an in-step pose write can be newer than the sensing snapshot. */
+  deckRows(bounds: Float64Array): readonly number[] | null {
+    if (this.boxes.length < GRID_MIN_ROWS || this.units.size || this.movedDuringStep) return null
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity
+    for (let o = 0; o < bounds.length; o += 6) {
+      x0 = Math.min(x0, bounds[o]!)
+      z0 = Math.min(z0, bounds[o + 2]!)
+      x1 = Math.max(x1, bounds[o + 3]!)
+      z1 = Math.max(z1, bounds[o + 5]!)
+    }
+    const r = this.deckReach
+    return this.rowsNear(this.stepSnapshot(), x0 - r, z0 - r, x1 + r, z1 + r)
   }
 
   /** Candidate rows in ascending order, valid until the next query. Null means scan every row. */
@@ -895,12 +948,11 @@ export class CargoRegistry {
     q.z1 = iz1
     const out = q.rows
     out.length = 0
-    const { gridMask: mask, gridStart: start, gridRows: rows, rowCellX: cellX, rowCellZ: cellZ } = this
+    const { gridMask: mask, gridHead: head, gridNext: next, rowCellX: cellX, rowCellZ: cellZ } = this
     for (let ix = ix0; ix <= ix1; ix++) {
       for (let iz = iz0; iz <= iz1; iz++) {
         const b = cellBucket(ix, iz, mask)
-        for (let k = start[b]!, end = start[b + 1]!; k < end; k++) {
-          const i = rows[k]!
+        for (let i = head[b]!; i >= 0; i = next[i]!) {
           if (cellX[i] === ix && cellZ[i] === iz) out.push(i)
         }
       }
@@ -908,41 +960,49 @@ export class CargoRegistry {
     return out.length < 2 ? out : out.sort(ascending)
   }
 
-  /** Whether {@link rowsNear} would answer with no rows, and null where it answers null. It stops at the first cell
-   *  that holds a row and lists none: a sensor beside a full rack asks this on every step, and listing and sorting
-   *  the rack's rows to learn there is one cost more than every beam cast of the step. */
-  noRowsNear(snap: Float32Array, x0: number, z0: number, x1: number, z1: number): boolean | null {
-    if (this.boxes.length < GRID_MIN_ROWS) return null
-    const ix0 = Math.floor(x0 / GRID_CELL)
-    const ix1 = Math.floor(x1 / GRID_CELL)
-    const iz0 = Math.floor(z0 / GRID_CELL)
-    const iz1 = Math.floor(z1 / GRID_CELL)
-    if (!((ix1 - ix0 + 1) * (iz1 - iz0 + 1) <= GRID_MAX_CELLS)) return null // huge, or not finite
+  /** Test each candidate sphere against the beam group without listing or sorting a rack's rows.
+   *  The floor grid alone includes bodies on every shelf. */
+  noRowsNear(snap: Float32Array, bounds: BeamBounds): boolean | null {
     this.ensureRowGrid(snap)
-    const { gridMask: mask, gridStart: start, gridRows: rows, rowCellX: cellX, rowCellZ: cellZ } = this
+    const reach = this.rowGridMaxR + 1e-6
+    const ix0 = Math.floor((bounds.x0 - reach) / GRID_CELL)
+    const ix1 = Math.floor((bounds.x1 + reach) / GRID_CELL)
+    const iz0 = Math.floor((bounds.z0 - reach) / GRID_CELL)
+    const iz1 = Math.floor((bounds.z1 + reach) / GRID_CELL)
+    if (!((ix1 - ix0 + 1) * (iz1 - iz0 + 1) <= GRID_MAX_CELLS)) return null // huge, or not finite
+    const { gridMask: mask, gridHead: head, gridNext: next, rowCellX: cellX, rowCellZ: cellZ } = this
     for (let ix = ix0; ix <= ix1; ix++) {
       for (let iz = iz0; iz <= iz1; iz++) {
         const b = cellBucket(ix, iz, mask)
-        for (let k = start[b]!, end = start[b + 1]!; k < end; k++) {
-          const i = rows[k]!
-          if (cellX[i] === ix && cellZ[i] === iz) return false
+        for (let i = head[b]!; i >= 0; i = next[i]!) {
+          if (cellX[i] !== ix || cellZ[i] !== iz) continue
+          const o = i * 7
+          const x = snap[o]!, y = snap[o + 1]!, z = snap[o + 2]!
+          if (reachesBeams(bounds, this.boxes[i]!, x, y, z)) return false
         }
       }
     }
     return true
   }
 
-  /** free the snapshot reader; after the world's JoltInterface is gone */
+  /** Detach the snapshot listener while the world's physics system is still alive. */
   dispose(): void {
     // the cache's own references (keep): the bodies are gone, so this frees the shapes
     for (const shapes of [this.palletShapes, this.toteShapes, this.partShapes]) {
       for (const shape of shapes.values()) shape.Release()
       shapes.clear()
     }
+    this.releaseSnapshot()
+  }
+
+  private releaseSnapshot(): void {
     if (this.bodySnapshot) {
+      if (this.changedRuns) this.bodySnapshot.StopTracking(this.system)
+      this.changedRuns = undefined
       this.J.destroy(this.bodySnapshot)
       this.bodySnapshot = null
       this.snapIds = this.snapOut = this.stepSnap = null
+      this.poseBits = new Uint32Array(0)
     }
   }
 }

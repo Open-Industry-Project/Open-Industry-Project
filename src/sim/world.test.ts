@@ -11,6 +11,7 @@ import { clearPartDiagnostics, partDiagnosticsFor } from '../core/parts/partDiag
 import { registerPackage, unregisterPackage } from '../core/parts/partRegistry'
 import { buildPackage } from './buildPackage'
 import { SimWorld } from './world'
+import type { CargoRegistry } from './cargoRegistry'
 
 const Jolt = await initJolt()
 const SLOW = { timeout: 60000 }
@@ -755,6 +756,47 @@ describe('freeze body (gizmo grab)', () => {
     world.dispose()
   })
 
+  it('updates cell membership in row order across repeated crossings and hash collisions', () => {
+    const world = new SimWorld(Jolt, scene(...Array.from({ length: 80 }, (_, i) => boxPart('box' + i, 3 * i, 1, 0))))
+    const { cargo } = world as unknown as { cargo: CargoRegistry }
+    const near = (x: number) => cargo.rowsNear(cargo.stepSnapshot(), x, 0, x, 0)
+    try {
+      expect(near(0)).toEqual([0])
+      for (const i of [6, 2, 4]) {
+        world.moveBody('box' + i, [0, 2 * i, 0], null)
+        expect(near(i * 3)).toEqual([])
+      }
+      expect(near(0)).toEqual([0, 2, 4, 6])
+      for (const i of [2, 4, 6]) {
+        world.moveBody('box' + i, [-512, 2 * i, 0], null)
+        expect(near(-512)).toContain(i)
+      }
+      expect(near(0)).toEqual([0])
+      expect(near(-512)).toEqual([2, 4, 6])
+    } finally {
+      world.dispose()
+    }
+  })
+
+  it('grid and culling catch a move even when two frames pass before their next read', () => {
+    const world = new SimWorld(Jolt, scene(...Array.from({ length: 80 }, (_, i) => boxPart('box' + i, 3 * i, 1, 0))))
+    const { cargo } = world as unknown as { cargo: CargoRegistry }
+    const near = () => cargo.rowsNear(cargo.stepSnapshot(), -10, 0, -10, 0)
+    try {
+      world.step()
+      expect(near()).toEqual([])
+      world.moveBody('box4', [-10, -10, 0], null)
+      world.frame()
+      world.frame()
+      expect(near()).toEqual([4])
+      world.step()
+      expect(world.frame().count).toBe(79)
+      expect(near()).toEqual([])
+    } finally {
+      world.dispose()
+    }
+  })
+
   it('a body moved between steps after something read the snapshot is still seen by the next step', () => {
     const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', 0, 0.95, 0)))
     world.step()
@@ -917,6 +959,28 @@ describe('live editing (updateScene)', () => {
     const f = world.frame()
     expect(f.positions[1]!).toBeGreaterThan(0.7) // riding the new belt, not fallen to the floor
     expect(f.positions[0]!).toBeGreaterThan(0.05) // conveyed +x
+    world.dispose()
+  })
+
+  it('publishes load and mark changes on stationary cargo without changing earlier frames', SLOW, () => {
+    const world = new SimWorld(Jolt, scene(boxPart('bx_1', 0, 1, 0)))
+    const { cargo } = world as unknown as { cargo: CargoRegistry }
+    const box = cargo.boxes[0]!
+    const first = world.frame(true)
+    cargo.setLoad(box, 'pallet')
+    box.marks = { batch: 1 }
+    const loaded = world.frame(true)
+    expect(loaded.ids.buffer).toBe(first.ids.buffer)
+    expect(first.loads).toBeUndefined()
+    expect(loaded.loads).toEqual(['pallet'])
+    box.marks = { batch: 2 }
+    const next = world.frame(true)
+    expect(next.marks?.bx_1).toEqual({ batch: 2 })
+    expect(loaded.marks?.bx_1).toEqual({ batch: 1 })
+    expect(next.loads).not.toBe(loaded.loads)
+    cargo.setLoad(box, null)
+    expect(world.frame(true).loads).toBeUndefined()
+    expect(loaded.loads).toEqual(['pallet'])
     world.dispose()
   })
 

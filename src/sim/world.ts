@@ -55,6 +55,7 @@ import {
   toSimRate,
 } from '../core/types'
 import { BehaviorBus } from './behaviorBus'
+import type { FrameWireEncoder } from './frameWire'
 import { BUILDING_FRICTION, GROUND_FRICTION } from './bodyFactory'
 import { ConveyorSeams } from './conveyorSeams'
 import { BodyHolds } from './bodyHolds'
@@ -71,6 +72,7 @@ import { DrivenContacts } from './drivenContacts'
 import { SimFlowFacts } from './flowFacts'
 import { hashWorld } from './stateHash'
 import { buildFrame } from './frameBuild'
+import { partOutputs } from './partFrames'
 import { LAYER_ASSEMBLY, LAYER_HELD_PIECE, LAYER_MOVING, LAYER_NON_MOVING, NUM_BROAD_PHASE_LAYERS, NUM_OBJECT_LAYERS } from './layers'
 import { BodyTableFull, PartBodies } from './partBodies'
 import { PilotCapsule } from './pilotCapsule'
@@ -466,7 +468,9 @@ export class SimWorld implements SimCore<BoxFrame> {
     const cargo = this.cargo
     const boxes = this.boxes
     const cullSnap = cargo.stepSnapshot()
-    for (let i = boxes.length - 1; i >= 0; i--) {
+    const moved = cargo.cullChanges()
+    for (let j = (moved?.length ?? boxes.length) - 1; j >= 0; j--) {
+      const i = moved ? moved.rows[j]! : j
       const box = boxes[i]
       if (!box) continue
       const y = cullSnap[i * 7 + 1] as number
@@ -1533,9 +1537,18 @@ export class SimWorld implements SimCore<BoxFrame> {
     return hashWorld(this.stepCount, this.cargo.stepSnapshot(), this.boxes, this.bus.behaviors, this.conveyorSpeeds)
   }
 
-  frame(): BoxFrame {
+  publicationFrame(shared: boolean, encoder: FrameWireEncoder) {
+    const frame = this.cargoFrame(shared)
+    return { frame, records: encoder.encodeParts(this.bus, frame.marks) }
+  }
+
+  frame(shared = false): BoxFrame {
+    return Object.assign(this.cargoFrame(shared), partOutputs(this.bus.behaviors, this.conveyorSpeeds))
+  }
+
+  private cargoFrame(shared: boolean): BoxFrame {
     // one WASM call for all pos+quats, kept as the next step's snapshot (frameSnapshot)
-    return buildFrame(this.cargo.frameTemplate, this.cargo.listRev, this.boxes, this.cargo.frameSnapshot(), this.bus.behaviors, this.units, this.dressings, this.conveyorSpeeds, this.clock.step / this.hz, this.cargo.shapeRefs)
+    return buildFrame(this.cargo.frameTemplate, this.cargo.listRev, this.boxes, this.cargo.frameSnapshot(), this.units, this.dressings, this.clock.step / this.hz, this.cargo.shapeRefs, shared)
   }
 
   /** each cargo row's marks (ctx.mark, markHit, product attributes), index-aligned with frame(); null for a row with
@@ -1737,7 +1750,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     const pos = new J.RVec3(position[0], position[1], position[2])
     const zero = new J.Vec3(0, 0, 0)
     for (const boxId of group.boxIds) {
-      const box = this.boxes.find((b) => b.id === boxId)
+      const box = this.cargo.slots.get(boxId)
       if (!box) continue
       this.takeOut(box) // a hand moving one piece takes it out of its load
       const id = box.body.GetID()
@@ -1767,7 +1780,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     const group = this.partGroups.get(partId)
     if (!group) return
     for (const boxId of [...group.boxIds]) {
-      const box = this.boxes.find((b) => b.id === boxId)
+      const box = this.cargo.slots.get(boxId)
       if (!box) continue
       const pinned = this.holders.get(boxId)?.kind === 'pin'
       if (frozen && !pinned) this.takeOut(box) // pinning one piece takes it out of its load
@@ -1785,7 +1798,7 @@ export class SimWorld implements SimCore<BoxFrame> {
    */
   pinBody(bodyId: number, pinned: boolean): boolean {
     if (this.disposed) return false
-    const box = this.boxes.find((b) => b.id === bodyId)
+    const box = this.cargo.slots.get(bodyId)
     if (!box) return false
     const holder = this.holders.get(bodyId)
     if (pinned) {
@@ -1816,13 +1829,13 @@ export class SimWorld implements SimCore<BoxFrame> {
       return
     }
     for (const boxId of [...group.boxIds]) {
-      const box = this.boxes.find((b) => b.id === boxId)
+      const box = this.cargo.slots.get(boxId)
       if (box) this.takeOut(box) // picking one piece up takes it out of its load
       if (box && this.holders.get(boxId)?.kind !== 'pilot') this.holds.claim(box, { kind: 'pilot', partId })
     }
     // seed the target at the body's current pose so it doesn't lurch before the
     // first setHoldTarget arrives
-    const box = this.boxes.find((b) => b.id === group.boxIds[0])
+    const box = this.cargo.slots.get(group.boxIds[0]!)
     const p = box?.body.GetPosition()
     if (p) this.holds.holdTarget(partId, p.GetX(), p.GetY(), p.GetZ())
     else this.holds.holdTarget(partId, 0, 0, 0)
@@ -1854,7 +1867,7 @@ export class SimWorld implements SimCore<BoxFrame> {
    */
   grabBody(bodyId: number): void {
     if (this.disposed || this.holders.has(bodyId)) return
-    const box = this.boxes.find((b) => b.id === bodyId)
+    const box = this.cargo.slots.get(bodyId)
     if (box) this.takeOut(box) // a bare grab by body id takes one piece out of its load
     if (box) this.holds.claim(box, { kind: 'grip', rig: null, gripper: '' })
   }
@@ -1875,7 +1888,7 @@ export class SimWorld implements SimCore<BoxFrame> {
   /** bind an existing live body to a newly-authored part so updateScene leaves it be */
   adopt(bodyId: number, partId: string): void {
     if (this.disposed) return
-    const box = this.boxes.find((b) => b.id === bodyId)
+    const box = this.cargo.slots.get(bodyId)
     if (!box) return
     this.cargo.adopt(box, partId)
     this.bodies.adoptBox(partId, bodyId)
@@ -1915,9 +1928,9 @@ export class SimWorld implements SimCore<BoxFrame> {
     this.loadCells.clear()
     this.loadCells.dispose()
     this.seams.dispose()
+    this.cargo.dispose()
     J.destroy(this.joltInterface)
     this.facets.dispose()
-    this.cargo.dispose()
     J.destroy(this.axisY)
     J.destroy(this.kin.pos)
     J.destroy(this.kin.quat)
