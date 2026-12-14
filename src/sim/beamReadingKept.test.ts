@@ -5,6 +5,8 @@ import { clearPackages } from '../core/parts/partRegistry'
 import { validateScene } from '../core/scene/scene'
 import { SCENE_VERSION } from '../core/types'
 import { buildPackage } from './buildPackage'
+import { GRID_MIN_ROWS } from './cargoRegistry'
+import type { SensorRegistry } from './sensorRegistry'
 import { SimWorld } from './world'
 
 const Jolt = await initJolt()
@@ -13,15 +15,8 @@ const Jolt = await initJolt()
 // record of its beams (SimWorld.tickBehaviors, castBeamRows). The readings must still be what a cast with nothing
 // to compare against gives.
 
-type Vec = [number, number, number]
-interface Emitter {
-  name: string
-  origin: Vec
-  dir: Vec
-  range: number
-}
 interface Inside {
-  sensors: { beamsOf(id: string): Emitter[] | undefined; castBeam(origin: Vec, dir: Vec, range: number, prev?: FrameBeamHit): FrameBeamHit }
+  sensors: SensorRegistry
 }
 
 const twoBeams = buildPackage(
@@ -41,12 +36,22 @@ const twoBeams = buildPackage(
   "definePart({ react(ctx){ ctx.writeTag('seen', ctx.sense('ahead').hit) } })",
 )
 
-function world(): SimWorld {
+function world(withSpawner = false): SimWorld {
   clearPackages() // SimWorld registers the scene's embedded packages itself
+  const packages = [twoBeams]
+  const parts = [{ id: 'eye', type: 'part', packageId: twoBeams.id, position: [0, 0, 0], rotationY: 0, params: {} }]
+  if (withSpawner) {
+    const source = buildPackage({
+      id: 'acme.source', name: 'Source',
+      geometry: { kind: 'rig', links: [{ name: 'root', shape: { kind: 'frame' }, offset: [0, 0, 0] }], joints: [] },
+    }, "definePart({ step(ctx){ if (ctx.readTag('Spawn')) ctx.spawn({ offset: [0, 0.3, 1], size: [0.2, 0.2, 0.2] }) } })")
+    packages.push(source)
+    parts.unshift({ id: 'source', type: 'part', packageId: source.id, position: [0, 0, 0], rotationY: 0, params: {} })
+  }
   const res = validateScene({
     version: SCENE_VERSION,
-    packages: [twoBeams],
-    parts: [{ id: 'eye', type: 'part', packageId: twoBeams.id, position: [0, 0, 0], rotationY: 0, params: {} }],
+    packages,
+    parts,
   })
   if (!res.ok) throw new Error('scene')
   return new SimWorld(Jolt, res.scene)
@@ -61,6 +66,80 @@ function fresh(w: SimWorld): Record<string, FrameBeamHit> {
 }
 
 describe('a beam reading is kept until the beam reads something new', () => {
+  it('skips proximity checks for distant movement and wakes when a box enters the beam', () => {
+    const w = world()
+    try {
+      const id = w.spawnBoxAt(20, 3, 1, 0.1, 0.1, 0.1)
+      const sensors = (w as unknown as Inside).sensors
+      const near = sensors.nothingNear.bind(sensors)
+      let visits = 0
+      Object.defineProperty(sensors, 'nothingNear', {
+        value: (...args: Parameters<typeof near>) => {
+          visits++
+          return near(...args)
+        },
+      })
+      for (let i = 0; i < 8; i++) w.step()
+      const first = visits
+      expect(first).toBeGreaterThan(0)
+      for (let i = 0; i < 8; i++) w.step()
+      expect(visits).toBe(first)
+      w.grabBody(id)
+      w.setGrabbedPose(id, [0, 0.3, 1], [0, 0, 0, 1])
+      w.step()
+      expect(w.behaviorTagWrites().seen).toBe(true)
+    } finally {
+      w.dispose()
+    }
+  })
+
+  it('sees cargo spawned by an earlier behavior in the same step', () => {
+    const w = world(true)
+    try {
+      for (let i = 0; i < 8; i++) w.step()
+      expect(w.behaviorTagWrites().seen).toBe(false)
+      w.setBehaviorInputTags({ Spawn: true })
+      w.step()
+      expect(w.behaviorTagWrites().seen).toBe(true)
+    } finally {
+      w.dispose()
+    }
+  })
+
+  it('skips cargo above the beams and sees it fall through them in the same floor cell', () => {
+    const w = world()
+    try {
+      for (let i = 0; i < GRID_MIN_ROWS; i++) w.spawnBoxAt(20 + i, 0.2, 0, 0.1, 0.1, 0.1, 0, 1, [1, 1, 1])
+      w.spawnBoxAt(0, 2, 1, 0.08, 0.08, 0.08, 0, 1, [1, 0, 0])
+      const sensors = (w as unknown as Inside).sensors
+      const cast = sensors.castBeam.bind(sensors)
+      let casts = 0
+      Object.defineProperty(sensors, 'castBeam', {
+        value: (...args: Parameters<typeof cast>) => {
+          casts++
+          return cast(...args)
+        },
+      })
+      w.step()
+      const first = casts
+      expect(first).toBeGreaterThan(0)
+      for (let i = 0; i < 5; i++) w.step()
+      expect(casts).toBe(first)
+      let blocked = false
+      for (let i = 0; i < 120; i++) {
+        const want = fresh(w)
+        w.step()
+        const got = w.frame().beamHits!.eye!
+        expect(got).toEqual(want)
+        if (got.ahead!.hit) blocked = true
+      }
+      expect(blocked).toBe(true)
+      expect(w.behaviorTagWrites().seen).toBe(false)
+    } finally {
+      w.dispose()
+    }
+  })
+
   it('keeps the record and each reading while nothing is in the beams', () => {
     const w = world()
     w.step()

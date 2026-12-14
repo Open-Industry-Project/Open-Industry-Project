@@ -3,6 +3,7 @@
 // conveying part's commanded speed (the spawner interlock's source). SimWorld owns one; its tickBehaviors drives
 // the records through it each step.
 import * as behavior from './embeddedBehavior'
+import { PartSchedule } from './partSchedule'
 import { flatRecEq } from './worldTypes'
 import type { BehaviorRecord } from './worldTypes'
 import type { TagChange } from '../core/live/tagChanges'
@@ -23,6 +24,7 @@ export class BehaviorBus {
   // custom-part behavior scripts (src/sim/embeddedBehavior.ts) driving a deck's surface velocity each
   // tick. Each holds a mutable `linear` ConveyorEntry that the contact listener reads live. Attach order is run order.
   readonly behaviors: BehaviorRecord[] = []
+  readonly schedule = new PartSchedule()
   // PLC→part device-IO bus: the latest tag values behaviors read. Two writers fill it: the program in the worker,
   // each scan (setInputTags), and the links to PLCs outside the app, from the main thread (setLinkTags). A run can
   // have both, the program for the default controller's tags and a named controller's link for `Cell2::...` ones
@@ -102,6 +104,7 @@ export class BehaviorBus {
   }
 
   private layoutChanged(): void {
+    this.schedule.reset()
     this.pendingFrame = undefined
     this.writers = this.sensors = undefined
     this.tagsRev++

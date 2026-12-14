@@ -577,16 +577,24 @@ export class SimWorld implements SimCore<BoxFrame> {
     // cargo inspected, and no test asking for every part or every beam.
     const calm = !this.wakeAllParts && !this.castAllBeams && !bus.anyUse
     const senseRev = sensors.rev * 4096 + this.loadCells.rev
-    for (const b of behaviors) {
+    const schedule = bus.schedule
+    let cargoRev = this.cargo.listRev
+    schedule.begin(behaviors.length, calm, tags, driven, conveyorSpeeds, senseRev, this.rigDriver.moved, this.cargo, !!this.pilot.body)
+    const check = waitCheck.on
+    for (let at = check ? 0 : schedule.next(0); at < behaviors.length; at = check ? at + 1 : schedule.next(at + 1)) {
+      const b = behaviors[at]!
+      const skipped = check && schedule.next(at) !== at
       // a waiting part with nothing new to be handed is left out before its input is put together (partSleep.ts)
       let unasked = false
       if (calm && stillWaiting(b, tags, driven, conveyorSpeeds, senseRev, sensors, this.loadCells)) {
-        if (!waitCheck.on) {
+        if (!skipped) schedule.park(b, at, sensors.beamReach)
+        if (!check) {
           this.countWaiting(b, dt)
           continue
         }
         unasked = true // (a test's check: asked the long way below, which has to agree)
       }
+      if (skipped && !unasked) throw new Error(`part '${b.partId}' was left out of the schedule with changed inputs`)
       // C-sensing: cast this part's sensor beams against cargo and hand the nearest hits in as `input.beams`
       const emitters = b.partId ? sensors.beamsOf(b.partId) : undefined
       let beams: Record<string, FrameBeamHit> | undefined
@@ -830,6 +838,10 @@ export class SimWorld implements SimCore<BoxFrame> {
         b.calmRev = b.feedbackRev ?? 0
       } catch {
         // a script error already surfaced via behavior.error(); leave the last velocity/joints in place
+      }
+      if (this.cargo.listRev !== cargoRev) {
+        cargoRev = this.cargo.listRev
+        schedule.cargoEdited(at)
       }
     }
     for (const b of started) this.wakeCargoOn(b)
