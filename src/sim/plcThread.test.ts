@@ -79,6 +79,29 @@ function runHere(steps: number): StubWorld {
 }
 
 describe('the controller on a worker of its own', () => {
+  it('keeps scanning timers while the input image stays unchanged', () => {
+    const { thread } = threaded()
+    let writes = 0
+    const world = Object.assign(new StubWorld(), {
+      behaviorTagRevision: 0,
+      eachBehaviorTagWrite(put: (name: string, value: boolean) => void) {
+        writes++
+        put('Eye', this.behaviorTagRevision === 0)
+      },
+    })
+    for (let i = 1; i <= 8; i++) {
+      world.stepCount = i
+      thread.beforeStep(world, 0.01)
+    }
+    expect(writes).toBe(1)
+    expect(world.handed.at(-1)?.Run).toBe(true)
+    world.behaviorTagRevision++
+    world.stepCount++
+    thread.beforeStep(world, 0.01)
+    expect(writes).toBe(2)
+    expect(world.handed.at(-1)?.Run).toBe(false)
+  })
+
   it('hands the world what a controller on this thread hands it, step for step', () => {
     const here = runHere(40)
     const world = new StubWorld()

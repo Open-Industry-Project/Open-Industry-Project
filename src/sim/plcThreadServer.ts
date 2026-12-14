@@ -91,7 +91,7 @@ export class PlcThreadServer {
         // One table, brought up to date in place. The controller reads a tag from it by name on each scan and keeps
         // nothing of it between scans, so it need not be a new object, as the one a controller on the sim worker
         // is handed is.
-        this.#inputs = this.#in.update()
+        if (!ctl[Ctl.InputsKept]) this.#inputs = this.#in.update()
         this.#changed = false
         const before = this.group.perf.scans
         this.group.interleave(this.#port, this.#num[Num.StepSec]!)

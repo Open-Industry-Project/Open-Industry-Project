@@ -35,7 +35,9 @@ export const Ctl = {
   /** 1 when the answer should leave a copy of the program's memory in the shared watch buffer */
   WantWatch: 13,
   StateHash: 14,
-  Words: 15,
+  /** The preceding scan already read this input image. */
+  InputsKept: 15,
+  Words: 16,
 } as const
 export const Ask = {
   None: 0,

@@ -25,6 +25,8 @@ export interface PlcWorldPort {
   behaviorTagWrites(): Record<string, number | boolean | string>
   /** the same writes one at a time and in the same order, where the world can give them without building the table */
   eachBehaviorTagWrite?(put: (name: string, value: number | boolean | string) => void): void
+  /** Unchanged while all input writers and their values are unchanged. */
+  readonly behaviorTagRevision?: number
   /** PLC→part: hold the scan's output tags for behaviors to read on their next step */
   setBehaviorInputTags(tags: Record<string, number | boolean | string>): void
   /** physics steps taken so far: 0 means no part has published a tag yet (see {@link PlcHost.interleave}) */

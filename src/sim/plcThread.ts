@@ -73,6 +73,7 @@ export class PlcThread {
   #commands: PlcCommand[] = []
   /** the world last scanned for, and its tag writes as a frame shows them (built when a frame asks, once a step) */
   #world: PlcWorldPort | null = null
+  #tagRevision?: number
   #inputs: Record<string, number | boolean | string> = {}
   #inputsAt = -1
   /** the outputs as last answered, and whether the world has been handed them */
@@ -185,11 +186,17 @@ export class PlcThread {
     this.#answer()
     // Each part's writes go straight into the shared table where the world can give them one at a time. The merged
     // table it would build first, and this would then walk, cost 1.9 ms a step on a line of 8,000 wired tags.
-    if (world.eachBehaviorTagWrite) {
-      this.#in.begin()
-      world.eachBehaviorTagWrite(this.#in.put)
-      this.#in.end()
-    } else this.#in.write(world.behaviorTagWrites())
+    const revision = world.behaviorTagRevision
+    const kept = world === this.#world && revision !== undefined && revision === this.#tagRevision
+    this.#ctl[Ctl.InputsKept] = kept ? 1 : 0
+    if (!kept) {
+      if (world.eachBehaviorTagWrite) {
+        this.#in.begin()
+        world.eachBehaviorTagWrite(this.#in.put)
+        this.#in.end()
+      } else this.#in.write(world.behaviorTagWrites())
+      this.#tagRevision = revision
+    }
     this.#world = world
     this.#scannedFor = stepCount
     this.#ask(Ask.Scan, stepCount, stepSec)

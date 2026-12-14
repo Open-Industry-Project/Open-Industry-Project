@@ -924,6 +924,8 @@ export class SimWorld implements SimCore<BoxFrame> {
     return this.bus.tagWrites()
   }
 
+  get behaviorTagRevision(): number { return this.bus.tagRevision }
+
   /** {@link behaviorTagWrites} as one write at a time, with no table built (BehaviorBus.eachTagWrite). */
   eachBehaviorTagWrite(put: (name: string, value: number | boolean | string) => void): void {
     this.bus.eachTagWrite(put)
