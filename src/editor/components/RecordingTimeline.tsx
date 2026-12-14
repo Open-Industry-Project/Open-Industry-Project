@@ -9,11 +9,18 @@ import './recording.css'
 
 const M = defineMessages('timeline', {
   settings: 'Recording settings', enable: 'Automatically record simulations', record: 'Record', rec: 'REC', off: 'Recording off',
+  tooltip: 'Automatically record simulations for playback and inspection.',
+  overview: 'Recording captures motion, events and selected Watch values so you can review what happened.',
+  guide: 'How it works',
+  start: 'With automatic recording on, press Play to start recording.',
+  review: 'Pause or stop the simulation, then select Replay.',
+  inspect: 'Drag the timeline to inspect an earlier moment.',
+  clear: 'Starting a new simulation clears the previous recording.',
   timeline: 'Recording time', previous: 'Previous sample', next: 'Next sample', play: 'Play recording',
   pause: 'Pause recording playback', speed: 'Playback speed', live: 'Return to live', liveLabel: 'Live', returnHint: 'Return to the live frame. The simulation stays paused.', offset: '−{time} s', exit: 'Exit replay',
   reviewing: 'Replay', gap: 'Recording gap', failure: 'Recording stopped. The recorder failed or a snapshot exceeded the memory budget.',
   history: 'Recorded Watch values', memory: '{used} of {limit} MiB', storage: 'Storage', duration: 'History',
-  limit: 'Up to 10 minutes. Older samples expire as storage fills. Starting a new run clears the recording.',
+  limit: 'Up to 10 minutes of history. Older samples expire as storage fills.',
   signals: 'Watch selection', chosen: '{count} of 64', rate: 'Sample rate', hz: '{rate} Hz',
   clip: 'Save recording', from: 'From (s)', to: 'To (s)', save: 'Save clip', cancel: 'Cancel', empty: 'No samples in this interval.',
   format: 'Downloads run.oiprec with recorded motion, signals and events for the command-line reader.',
@@ -61,8 +68,18 @@ function RecordingDetails({ controller }: Props) {
   }
   return <>
     <strong>{t(M.settings)}</strong>
+    <p>{t(M.overview)}</p>
     <label><input type="checkbox" checked={r.enabled} onChange={e => r.enable(e.target.checked)} /> {t(M.enable)}</label>
     {r.failed && <div className="rec-error" role="alert">{t(M.failure)}</div>}
+    <section className="rec-guide">
+      <strong>{t(M.guide)}</strong>
+      <ol>
+        <li>{t(M.start)}</li>
+        <li>{t(M.review)}</li>
+        <li>{t(M.inspect)}</li>
+      </ol>
+      <p>{t(M.clear)}</p>
+    </section>
     <dl>
       <dt>{t(M.duration)}</dt><dd>{t(M.seconds, { time: duration.toFixed(3) })}</dd>
       <dt>{t(M.storage)}</dt><dd>{t(h.bytes && h.bytes < 104858 ? M.small : M.memory, { used: h.bytes && h.bytes < 104858 ? Math.ceil(h.bytes / 1024) : (h.bytes / 1048576).toFixed(1), limit: h.budget / 1048576 })}</dd>
@@ -115,7 +132,7 @@ export function RecordingControls({ controller }: Props) {
       aria-expanded={r.expanded} onClick={() => r.timeline(!r.expanded)}>
       <ReplayIcon /><span>{t(M.reviewing)}</span>
     </button>}
-    <button className="rec-settings" popoverTarget={id} aria-label={t(M.settings)} aria-description={r.failed ? t(M.failure) : label} title={t(r.failed ? M.failure : M.settings)}
+    <button className="rec-settings" popoverTarget={id} aria-label={t(M.settings)} aria-description={r.failed ? t(M.failure) : label} title={t(r.failed ? M.failure : M.tooltip)}
       data-active={active} data-enabled={r.enabled} data-error={r.failed}>
       {!replay && <><i /><span>{label}</span></>}
       {r.failed && <b role="alert">!</b>}

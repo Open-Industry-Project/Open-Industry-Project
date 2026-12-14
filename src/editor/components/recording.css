@@ -77,6 +77,9 @@
 .rec-details:popover-open { display: grid; gap: 10px; }
 .rec-details :is(p, dl, dd) { margin: 0; }
 .rec-details p { color: var(--text-dim); font-size: 12px; }
+.rec-guide { padding-block: 10px; border-block: 1px solid var(--line); }
+.rec-guide ol { margin: 6px 0 8px; padding-inline-start: 20px; }
+.rec-guide li + li { margin-top: 4px; }
 .rec-details dl { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
 .rec-details dd { text-align: end; }
 .rec-details progress, .rec-details table { width: 100%; }
