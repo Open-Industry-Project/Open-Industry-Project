@@ -23,6 +23,15 @@ describe('a project test run, as its flow facts', () => {
     expect(v.beforeFailure?.earlier).toBe(0)
   })
 
+  it("counts the facts the project's ignore rules match apart, and marks them, without dropping any", () => {
+    const facts = [fact(1, 1), fact(2, 2, 'stalled'), { ...fact(3, 3, 'stalled'), part: 'lane' }]
+    const v = testFactsView([{ ok: false, failedAt: 5 }], facts, 0, 10, [{ kind: 'stalled', part: 'lane' }])
+    expect(v.summary).toBe('1 dropped, 1 stalled, 1 ignored')
+    expect(v.total).toBe(3)
+    expect(v.beforeFailure?.lines).toHaveLength(3)
+    expect(v.beforeFailure?.lines.map((l) => l.endsWith('(ignored)'))).toEqual([false, false, true])
+  })
+
   it('keeps the latest ones when there are many, and counts the rest', () => {
     const facts = Array.from({ length: TEST_FACTS_SHOWN + 5 }, (_, i) => fact(i + 1, i))
     const v = testFactsView([{ ok: false }], facts, 0, 1000)

@@ -202,7 +202,7 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
         console.log(`      physical facts before the failure (t <= ${until.toFixed(3)}s):`)
         const shown = before.slice(-FACTS_SHOWN)
         if (before.length > shown.length) console.log(`        ... ${before.length - shown.length} earlier`)
-        for (const f of shown) console.log(`        ${formatFlowFact(f)}`)
+        for (const f of shown) console.log(`        ${formatFlowFact(f, r.ignoredEvents)}`)
       }
       for (const c of r.checks) {
         console.log(`    ${c.ok ? '✓' : '✗'} ${c.detail}`)
@@ -223,7 +223,7 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
       // the summary counts them; check-flow runs the same timeline and lists each (a spec named by its path keeps it)
       const quoted = (t) => (/\s/.test(t) ? `"${t}"` : t)
       const factsOf = /\.test\.json$/i.test(only ?? '') && /[\\/]/.test(only) ? only : r.name
-      console.log(`    flow facts: ${summarizeFlowFacts(r.facts, r.factsOverflow ?? 0)}${inRepo && r.facts.length > 0 ? ` (npm run check-flow -- ${quoted(target)} --test ${quoted(factsOf)} lists them)` : ''}`)
+      console.log(`    flow facts: ${summarizeFlowFacts(r.facts, r.factsOverflow ?? 0, r.ignoredEvents)}${inRepo && r.facts.length > 0 ? ` (npm run check-flow -- ${quoted(target)} --test ${quoted(factsOf)} lists them)` : ''}`)
       console.log(`    ${formatTiming(r.duration, r.timing)}`)
       if (r.trace) {
         const traced = r.trace

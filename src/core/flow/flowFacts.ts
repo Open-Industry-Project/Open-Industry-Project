@@ -9,16 +9,28 @@
 // Pure and deterministic: fed one step at a time from the same rows the frame carries (ids, poses, sizes, kinds), the
 // sensor beams' raw hits, the parts' tag writes and the live conveyor speeds. The sim runs it after every step
 // (sim/flowFacts.ts); the headless runner and check-flow read what it collected (docs/project-tests.md "Flow facts").
+import { partDisplayNames } from '../parts/partDisplayName'
 import { bedOf } from '../conveyor/conveyorBeds'
 import { conveyorSpeedParams } from '../conveyor/conveyorDirection'
 import { conveyingSurfaceAt } from '../conveyor/conveyorSurface'
 import { CARGO_CAP_HEAVY, capsOfKind, cargoKindName } from '../frame'
 import type { PartInstance } from '../types'
 
-export type FlowFactKind = 'dropped' | 'tipped' | 'stalled' | 'flicker' | 'lost' | 'failed' | 'inside' | 'through'
+import { FLOW_FACT_KINDS, ignoredEvent, sameEvent, type EventMatch, type FlowFactKind } from './eventRules'
+export { FLOW_FACT_KINDS, sameEvent, type EventMatch, type FlowFactKind } from './eventRules'
 
-/** The kinds, in the order a report lists them. */
-export const FLOW_FACT_KINDS: readonly FlowFactKind[] = ['inside', 'through', 'dropped', 'lost', 'tipped', 'flicker', 'stalled', 'failed']
+export interface FlowBreakpoints {
+  ignored?: readonly EventMatch[]
+  repeats?: readonly EventMatch[]
+  kinds: readonly FlowFactKind[]
+  stallSeconds: number
+  variable?: string
+  zone?: { part: string; link: string; cargo?: number }
+}
+
+export type BreakpointHit = FlowFact
+  | { kind: 'variable'; t: number; variable: string; before: number | boolean | string; after: number | boolean | string }
+  | { kind: 'zone'; t: number; part: string; link: string; cargo: number; at: [number, number, number] }
 
 /**
  * One physical fact about the run. `id` is the fact's own: a fact that is still unfolding (a stall) is reported when
@@ -35,6 +47,8 @@ export interface FlowFact {
   cargo?: number
   /** the cargo's own scene part id, for authored cargo */
   cargoPart?: string
+  /** The scene tree label at the event, retained after the product leaves the scene. */
+  cargoName?: string
   /** the part the fact is about: the conveyor a box was on or over, the sensor that flickered, or the part the box
    *  came from when it was over nothing */
   part?: string
@@ -210,6 +224,7 @@ const STILL_DIST2 = STILL_DIST * STILL_DIST
 
 interface BodyState {
   id: number
+  partId: string | null
   /** CARGO_KIND_*, for what a fact calls it */
   kind: number
   /** last step's x, z and w (with prevY: an unchanged pose is a sleeping body, and its step is skipped) */
@@ -310,6 +325,26 @@ export class FlowFactTracker {
   private positions = new Map<string, [number, number, number]>()
   private readonly stored: FlowFact[] = []
   private readonly dirty = new Set<FlowFact>()
+  breakpoints: FlowBreakpoints = { kinds: [], stallSeconds: 3 }
+  private hit?: FlowFact
+  private readonly pausedStalls = new WeakSet<FlowFact>()
+
+  /** A merged stall can linger after the last box moves. Pause only while a box is still held. */
+  takeBreakpoint(): FlowFact | undefined {
+    if (this.hit) {
+      const hit = this.hit
+      this.hit = undefined
+      return hit
+    }
+    if (this.stalls.size && (this.breakpoints.kinds.includes('stalled') || this.breakpoints.repeats?.length)) {
+      for (const { fact, bodies } of this.stalls.values()) {
+        if (!this.matchesBreakpoint(fact) || !bodies.size || this.lastT - fact.t + 1e-9 < this.breakpoints.stallSeconds || this.pausedStalls.has(fact)) continue
+        this.pausedStalls.add(fact)
+        return fact
+      }
+    }
+  }
+
   private nextId = 1
   private stamp = 0
   private lastT = 0
@@ -323,10 +358,9 @@ export class FlowFactTracker {
   /** the scene changed while running (a live edit): conveyors and names are read from the new parts */
   setParts(parts: readonly PartInstance[]): void {
     const conveyors: { part: PartInstance; reach2: number }[] = []
-    const names = new Map<string, string>()
+    const names = partDisplayNames(parts)
     const positions = new Map<string, [number, number, number]>()
     for (const p of parts) {
-      if (p.name) names.set(p.id, p.name)
       positions.set(p.id, [round3(p.position[0]), round3(p.position[1]), round3(p.position[2])])
       const reach = conveyorReach(p)
       if (reach !== null) conveyors.push({ part: p, reach2: (reach + 0.05) * (reach + 0.05) })
@@ -370,7 +404,7 @@ export class FlowFactTracker {
       ...(cargoPart ? { cargoPart } : {}),
       ...(part ? { part } : {}),
       ...(st && st.sBottom > ELEVATED ? { from: round3(st.sBottom) } : {}),
-      message: `${st ? cargoKindName(st.kind) : 'cargo'} ${id} fell off the world (below the ground) at x ${fmt(x)} z ${fmt(z)}${over ? `, last over ${this.label(over)}` : part ? `, from ${this.label(part)}` : ''}`,
+      message: `${this.product(id, cargoPart, st?.kind)} fell off the world (below the ground) at x ${fmt(x)} z ${fmt(z)}${over ? `, last over ${this.label(over)}` : part ? `, from ${this.label(part)}` : ''}`,
     })
     if (st) this.forget(id, st, t)
   }
@@ -457,7 +491,7 @@ export class FlowFactTracker {
   }
 
   private throughMessage(f: FlowFact, h: FlowThrough): string {
-    const who = h.cargo !== undefined ? `the load ${this.label(h.part)} holds (cargo ${h.cargo})` : `${this.label(h.part)} link '${h.link}'`
+    const who = h.cargo !== undefined ? `the load ${this.label(h.part)} holds (${f.cargoName ?? 'cargo ' + h.cargo})` : `${this.label(h.part)} link '${h.link}'`
     const solid = h.against.part === undefined ? 'the floor' : h.against.link === undefined ? this.label(h.against.part) : `${this.label(h.against.part)} link '${h.against.link}'`
     const times = f.count && f.count > 1 ? ` (${f.count} times)` : ''
     return `${who} passed through ${solid}, ${Math.round((f.depth ?? 0) * 1000)} mm deep${times}${f.seated ? ' (one is seated on the other)' : ''}`
@@ -486,6 +520,7 @@ export class FlowFactTracker {
         if (i < rows.length) rows[i] = st
         else rows.push(st)
       }
+      if (st && st.partId !== b.partId) st.partId = b.partId
       // a sleeping body (exactly where it was), with nothing pending on it and nothing under it to stall on: no news
       if (st !== undefined && x === st.px && y === st.prevY && z === st.pz && qw === st.pqw && st.pending === null && st.support === null && st.stalling === null) {
         st.seen = stamp
@@ -509,7 +544,7 @@ export class FlowFactTracker {
         // a body that bears loads (a pallet) is set down and lifted by machines as a matter of course: never a drop
         const heavy = ((b.caps ?? capsOfKind(b.kind)) & CARGO_CAP_HEAVY) !== 0
         const armed = !held && bottom > ELEVATED && !heavy
-        st = { id: b.id, kind: b.kind, px: x, pz: z, pqw: qw, seen: stamp, prevY: y, prevT: t, armed, supportedFor: 0, sx: x, sz: z, sBottom: bottom, trail: new Float32Array(SUPPORT_SLOTS * 3).fill(Number.NaN), trailAt: 0, trailT: -Infinity, tipped: r11 < COS_TIP, ax: x, ay: y, az: z, at: t, support: undefined, runFrom: undefined, stalling: null, origin, pending: null }
+        st = { id: b.id, kind: b.kind, partId: b.partId, px: x, pz: z, pqw: qw, seen: stamp, prevY: y, prevT: t, armed, supportedFor: 0, sx: x, sz: z, sBottom: bottom, trail: new Float32Array(SUPPORT_SLOTS * 3).fill(Number.NaN), trailAt: 0, trailT: -Infinity, tipped: r11 < COS_TIP, ax: x, ay: y, az: z, at: t, support: undefined, runFrom: undefined, stalling: null, origin, pending: null }
         this.bodies.set(b.id, st)
         rows[i] = st
         continue
@@ -560,7 +595,7 @@ export class FlowFactTracker {
               ...(b.partId ? { cargoPart: b.partId } : {}),
               ...(part ? { part } : {}),
               from: round3(st.sBottom),
-              message: `${cargoKindName(b.kind)} ${b.id} fell to the floor at x ${fmt(x)} z ${fmt(z)} from ${fmt(st.sBottom)} m${over ? `, last on ${this.label(over)}` : part ? `, from ${this.label(part)} (over no conveyor)` : ''}`,
+              message: `${this.product(b.id, b.partId, b.kind)} fell to the floor at x ${fmt(x)} z ${fmt(z)} from ${fmt(st.sBottom)} m${over ? `, last on ${this.label(over)}` : part ? `, from ${this.label(part)} (over no conveyor)` : ''}`,
             }
           }
         }
@@ -581,7 +616,7 @@ export class FlowFactTracker {
             ...(b.partId ? { cargoPart: b.partId } : {}),
             ...(part ? { part } : {}),
             angle: Math.round(angle),
-            message: `${cargoKindName(b.kind)} ${b.id} tipped past ${TIP_DEG} degrees at x ${fmt(x)} z ${fmt(z)}${over ? ` on ${this.label(over)}` : ''}`,
+            message: `${this.product(b.id, b.partId, b.kind)} tipped past ${TIP_DEG} degrees at x ${fmt(x)} z ${fmt(z)}${over ? ` on ${this.label(over)}` : ''}`,
           })
         } else if (st.tipped && r11 > COS_RIGHT) st.tipped = false
       }
@@ -760,8 +795,10 @@ export class FlowFactTracker {
   }
 
   private flickerMessage(part: string, link: string, gap: number, tags: readonly string[], count: number, cargo: number | undefined): string {
+    const body = cargo === undefined ? undefined : this.bodies.get(cargo)
+    const by = cargo === undefined ? '' : ` by ${this.product(cargo, body?.partId, body?.kind)}`
     const what = tags.length ? `; ${tags.join(', ')} toggled` : '; no BOOL tag of the part toggled'
-    return `${this.label(part)} beam '${link}' read clear for ${Math.round(gap * 1000)} ms between two blocked periods${cargo !== undefined ? ` by box ${cargo}` : ''}${count > 1 ? ` (${count} times)` : ''}${what}`
+    return `${this.label(part)} beam '${link}' read clear for ${Math.round(gap * 1000)} ms between two blocked periods${by}${count > 1 ? ` (${count} times)` : ''}${what}`
   }
 
   // ---- stalls ---------------------------------------------------------------------------------------------------
@@ -820,7 +857,8 @@ export class FlowFactTracker {
 
   private stallMessage(f: FlowFact, against: readonly FlowContact[]): string {
     const n = f.boxes ?? 1
-    const who = n > 1 ? `${n} boxes (first box ${f.cargo})` : `box ${f.cargo}`
+    const first = f.cargoName ?? `box ${f.cargo}`
+    const who = n > 1 ? `${n} boxes (first ${first})` : first
     const long = f.duration === undefined ? '' : f.ongoing ? ` for ${fmt(f.duration, 1)} s, still at the end of the run` : ` for ${fmt(f.duration, 1)} s`
     const named = against.map((c) => (c.link === undefined ? this.label(c.part) : `${this.label(c.part)} link '${c.link}'`))
     const rest = named.length ? `, against ${named.join(', ')}` : ''
@@ -867,13 +905,31 @@ export class FlowFactTracker {
     return best
   }
 
+  private product(id: number, partId: string | null | undefined, kind: number | undefined): string {
+    return (partId && this.names.get(partId)) || `${kind === undefined ? 'cargo' : cargoKindName(kind)} ${id}`
+  }
+
   private label(partId: string): string {
     const name = this.names.get(partId)
     return name && name !== partId ? `'${name}' (${partId})` : `'${partId}'`
   }
 
+  private matchesBreakpoint(f: EventMatch): boolean {
+    const matches = this.breakpoints.kinds.includes(f.kind) || this.breakpoints.repeats?.some(rule => sameEvent(rule, f))
+    return !!matches && !ignoredEvent(this.breakpoints.ignored, f)
+  }
+
   private emit(f: Omit<FlowFact, 'id'>): FlowFact {
     const fact: FlowFact = { id: this.nextId++, ...f }
+    if (fact.cargo !== undefined) {
+      const partId = fact.cargoPart ?? this.bodies.get(fact.cargo)?.partId
+      if (partId) {
+        fact.cargoPart = partId
+        const name = this.names.get(partId)
+        if (name) fact.cargoName = name
+      }
+    }
+    if (f.kind !== 'stalled' && this.matchesBreakpoint(f)) this.hit ??= fact
     if (this.stored.length >= MAX_FACTS) {
       this.overflow++
       return fact // reported nowhere: counted, so a reader knows the list is not the whole run
@@ -884,16 +940,23 @@ export class FlowFactTracker {
   }
 }
 
-/** Counts by kind, in report order: "2 tipped, 1 flicker" (or "none"). */
-export function summarizeFlowFacts(facts: readonly FlowFact[], overflow = 0): string {
+/** Counts by kind, in report order: "2 tipped, 1 flicker" (or "none"). Facts the project's ignore rules match are
+ *  counted apart ("3 ignored"), as the Events dock hides them but keeps them. */
+export function summarizeFlowFacts(facts: readonly FlowFact[], overflow = 0, ignored?: readonly EventMatch[]): string {
   const counts = new Map<FlowFactKind, number>()
-  for (const f of facts) counts.set(f.kind, (counts.get(f.kind) ?? 0) + 1)
+  let muted = 0
+  for (const f of facts) {
+    if (ignoredEvent(ignored, f)) muted++
+    else counts.set(f.kind, (counts.get(f.kind) ?? 0) + 1)
+  }
   const parts = FLOW_FACT_KINDS.filter((k) => counts.has(k)).map((k) => `${counts.get(k)} ${k}`)
+  if (muted > 0) parts.push(`${muted} ignored`)
   if (overflow > 0) parts.push(`${overflow} more not kept`)
   return parts.length ? parts.join(', ') : 'none'
 }
 
-/** One line per fact: `t=12.345s  tipped  box 7 tipped past 40 degrees ... [x, y, z]`. */
-export function formatFlowFact(f: FlowFact): string {
-  return `t=${f.t.toFixed(3)}s  ${f.kind.padEnd(7)}  ${f.message}  [${f.at.join(', ')}]`
+/** One line per fact: `t=12.345s  tipped  box 7 tipped past 40 degrees ... [x, y, z]`, marked when an ignore rule
+ *  matches it. */
+export function formatFlowFact(f: FlowFact, ignored?: readonly EventMatch[]): string {
+  return `t=${f.t.toFixed(3)}s  ${f.kind.padEnd(7)}  ${f.message}  [${f.at.join(', ')}]${ignoredEvent(ignored, f) ? '  (ignored)' : ''}`
 }

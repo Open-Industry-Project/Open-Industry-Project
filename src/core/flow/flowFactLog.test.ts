@@ -5,6 +5,42 @@ import type { FlowFact } from './flowFacts'
 const fact = (id: number, over: Partial<FlowFact> = {}): FlowFact => ({ id, kind: 'dropped', t: id, at: [0, 0, 0], message: `fact ${id}`, ...over })
 
 describe('FlowFactLog: the main thread record of a run', () => {
+  it('keeps the triggering rule and pause time separate from the event start and last hit', () => {
+    const log = new FlowFactLog()
+    const hit = fact(1, { kind: 'stalled' })
+    log.configure({ kinds: ['stalled'], stallSeconds: 5 })
+    log.accept([hit], 0, hit, 6)
+    log.configure({ kinds: [], stallSeconds: 3 })
+    expect(log.pause).toMatchObject({ time: 6, hit: { t: 1 }, rules: { stallSeconds: 5 } })
+    log.clearPause()
+    expect(log.pause).toBeUndefined()
+    expect(log.lastHit).toEqual(hit)
+    expect(log.get(1)).toEqual(hit)
+    log.accept([], 0, hit, 7)
+    log.clear()
+    expect(log.pause).toBeUndefined()
+    expect(log.lastHit).toBeUndefined()
+  })
+
+  it('filters the shared view while preserving the full log, and ignores take precedence', () => {
+    const log = new FlowFactLog()
+    const rule = { kind: 'stalled' as const, part: 'lane' }
+    log.accept([fact(1, rule), fact(2, { ...rule, part: 'other' }), fact(3)])
+    log.configure({ kinds: ['stalled'], repeats: [rule], stallSeconds: 3 })
+    log.setIgnored([rule])
+    expect(log.activeCount).toBe(1)
+    expect(log.shown().map(f => f.id)).toEqual([2, 3])
+    expect(log.get(1)).toMatchObject(rule)
+    log.showIgnoredEvents(true)
+    expect(log.shown()).toBe(log.all())
+    log.setIgnored([{ kind: 'stalled' }])
+    expect(log.activeCount).toBe(0)
+    log.setIgnored()
+    expect(log.showIgnored).toBe(false)
+    expect(log.activeCount).toBe(2)
+    expect(log.shown()).toHaveLength(3)
+  })
+
   it('keeps the latest record per id, so a stall that ended replaces its start', () => {
     const log = new FlowFactLog()
     log.accept([fact(1, { kind: 'stalled', part: 'belt' })])

@@ -36,6 +36,7 @@ const eye = (): PartInstance => ({ id: 'eye', name: 'Eye 1', type: 'part', packa
 
 interface Body {
   id: number
+  partId?: string
   pos: [number, number, number]
   quat?: [number, number, number, number]
   kind?: number
@@ -65,7 +66,7 @@ function feed(tr: FlowFactTracker, steps: Step[], t0 = 0): number {
     const input: FlowStepInput = {
       t,
       count: s.bodies.length,
-      bodies: s.bodies.map((b) => ({ id: b.id, hx: H, hy: H, hz: H, kind: b.kind ?? CARGO_KIND_BOX, partId: null })),
+      bodies: s.bodies.map((b) => ({ id: b.id, hx: H, hy: H, hz: H, kind: b.kind ?? CARGO_KIND_BOX, partId: b.partId ?? null })),
       poses,
       isHeld: (id) => s.held?.includes(id) ?? false,
       speeds: new Map([['r', s.speed ?? 1]]),
@@ -196,6 +197,36 @@ describe('tipped', () => {
 })
 
 describe('stalled', () => {
+  it('names a stalled case from its scene part, independent of its physics id', () => {
+    const tr = new FlowFactTracker([roller(), { ...eye(), id: 'case_part', name: 'Case 2' }])
+    tr.breakpoints = { kinds: ['stalled'], stallSeconds: 2 }
+    feed(tr, repeat(180, () => ({ bodies: [{ id: 47, partId: 'case_part', pos: [0.5, DECK + H, 0] as [number, number, number] }] })))
+    expect(tr.takeBreakpoint()).toMatchObject({ cargo: 47, cargoPart: 'case_part', cargoName: 'Case 2' })
+    expect(tr.facts()[0]!.message).toMatch(/^Case 2 sat still on 'Lane'/)
+  })
+
+  it('retains stalls on an ignored conveyor without firing a general or repeat breakpoint', () => {
+    const tr = new FlowFactTracker([roller()])
+    const rule = { kind: 'stalled' as const, part: 'r' }
+    tr.breakpoints = { kinds: ['stalled'], repeats: [rule], stallSeconds: 2, ignored: [rule] }
+    feed(tr, repeat(180, () => ({ bodies: [{ id: 1, pos: [0.5, DECK + H, 0] as [number, number, number] }] })))
+    expect(tr.takeBreakpoint()).toBeUndefined()
+    expect(tr.facts()[0]).toMatchObject(rule)
+  })
+
+  it('breaks once per active episode at the requested duration, never during the merge gap', () => {
+    const still = repeat(90, () => ({ bodies: [{ id: 1, pos: [0.5, DECK + H, 0] as [number, number, number] }] }))
+    for (const held of [true, false]) {
+      const tr = new FlowFactTracker([roller()])
+      tr.breakpoints = { kinds: ['stalled'], stallSeconds: 2 }
+      const t = feed(tr, still)
+      expect(tr.takeBreakpoint()).toBeUndefined()
+      feed(tr, held ? still : repeat(60, () => ({ bodies: [] })), t)
+      expect(tr.takeBreakpoint()?.kind).toBe(held ? 'stalled' : undefined)
+      expect(tr.takeBreakpoint()).toBeUndefined()
+    }
+  })
+
   it('a box still on a running conveyor: one fact from when it stopped, with its duration once it moves', () => {
     const tr = new FlowFactTracker([roller()])
     const still = repeat(180, () => ({ bodies: [{ id: 1, pos: [0.5, DECK + H, 0] as [number, number, number] }] }))
@@ -279,6 +310,19 @@ describe('flicker', () => {
   const box = (id: number): Body => ({ id, pos: [1, DECK + H, 0] })
   const blocked = (id: number, n: number): Step[] => repeat(n, () => ({ bodies: [box(id)], beam: { hit: true, distance: 0.3 }, target: id, tags: { Eye: true } }))
   const clear = (n: number, bodies: Body[] = [box(1)]): Step[] => repeat(n, () => ({ bodies, beam: { hit: false, distance: 1 }, tags: { Eye: false } }))
+
+  it('scopes a flicker ignore rule to the beam, sensor or entire kind', () => {
+    for (const [part, link, suppressed] of [
+      ['eye', 'beam', true], ['eye', 'other', false], ['eye', undefined, true],
+      ['other', undefined, false], [undefined, undefined, true],
+    ] as const) {
+      const tr = new FlowFactTracker([roller(), eye()])
+      tr.breakpoints = { kinds: ['flicker'], stallSeconds: 3, ignored: [{ kind: 'flicker', part, link }] }
+      feed(tr, [...blocked(1, 30), ...clear(3), ...blocked(1, 30)])
+      expect(tr.takeBreakpoint()?.kind).toBe(suppressed ? undefined : 'flicker')
+      expect(kinds(tr)).toEqual(['flicker'])
+    }
+  })
 
   it('a beam clear for under 100 ms between two blocked periods by the same box, naming the tag that toggled', () => {
     const tr = new FlowFactTracker([roller(), eye()])
@@ -376,4 +420,14 @@ describe('through: a driven body inside another part', () => {
     tr.through(4 + THROUGH_MERGE + 1, [hit(0.01)])
     expect(summarizeFlowFacts(tr.facts())).toBe('3 through')
   })
+})
+
+it('pauses on the chosen component without pausing on the same event elsewhere', () => {
+  const tracker = new FlowFactTracker([])
+  tracker.breakpoints = { kinds: [], repeats: [{ kind: 'failed', part: 'robotA' }], stallSeconds: 3 }
+  tracker.failed('robotB', 1, [0, 0, 0], 'missed')
+  expect(tracker.takeBreakpoint()).toBeUndefined()
+  tracker.failed('robotA', 2, [0, 0, 0], 'missed')
+  expect(tracker.takeBreakpoint()?.part).toBe('robotA')
+  expect(tracker.facts()).toHaveLength(2)
 })

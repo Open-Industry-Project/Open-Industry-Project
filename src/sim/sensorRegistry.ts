@@ -2,6 +2,7 @@
 // sink's detection zones (measured when the part is built), the beam cast that feeds `input.beams` and the zone count
 // that feeds ctx.zone / zoneAge / marked. The geometry tests themselves are cargoSensing.ts's; this keeps what they
 // are cast from and reads the cargo through the registry's step caches. SimWorld owns one.
+import type { BreakpointHit, FlowBreakpoints } from '../core/flow/flowFacts'
 import type { FrameBeamHit, ZoneMix, ZoneTally } from '../core/frame'
 import { cargoKindName } from '../core/frame'
 import type { PartPackage } from '../core/parts/partPackage'
@@ -193,8 +194,23 @@ export class SensorRegistry {
     return true
   }
 
+  private watchedZone?: FlowBreakpoints['zone']
+  private occupants = new Set<number>()
+  private arrivals = new Set<number>()
+  zoneHit?: Extract<BreakpointHit, { kind: 'zone' }>
+
+  watchZone(zone: FlowBreakpoints['zone']): void {
+    const old = this.watchedZone
+    if (old?.part === zone?.part && old?.link === zone?.link && old?.cargo === zone?.cargo) return
+    this.watchedZone = zone
+    this.occupants.clear()
+  }
+
   // Count the cargo a zone holds (→ ctx.zone()), leaving their summed age in lastZoneAge.
-  countZone(z: ZoneBox): number {
+  countZone(z: ZoneBox, part?: string): number {
+    const zone = this.watchedZone
+    const watching = zone && zone.part === part && zone.link === z.name
+    if (watching) this.arrivals.clear()
     let n = 0
     let age = 0
     let marks: Record<string, number> | null = null
@@ -220,6 +236,10 @@ export class SensorRegistry {
       if (!box || holds.personHeld(box)) continue
       const o = i * 7
       if (bodyInZone(z, snap[o] as number, snap[o + 1] as number, snap[o + 2] as number, snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number, box.hx, box.hy, box.hz)) {
+        if (watching && (zone.cargo === undefined || box.id === zone.cargo)) {
+          this.arrivals.add(box.id)
+          if (!this.occupants.has(box.id)) this.zoneHit ??= { kind: 'zone', part: zone.part, link: z.name, cargo: box.id, t: now, at: [z.cx, z.cy, z.cz] }
+        }
         n++
         const a = now - box.spawnTime
         age += a
@@ -238,6 +258,7 @@ export class SensorRegistry {
         }
       }
     }
+    if (watching) [this.occupants, this.arrivals] = [this.arrivals, this.occupants]
     this.lastZoneAge = age
     this.lastZoneMarks = marks
     this.lastZoneMix = mix

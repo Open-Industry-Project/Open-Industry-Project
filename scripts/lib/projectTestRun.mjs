@@ -141,6 +141,8 @@ export async function openProjectTests({ target, only, traceTags, cargoTimes, co
           duration: spec.duration,
           checks: result.checks.map((c) => ({ ok: c.ok, detail: c.detail, ...(c.warning ? { warning: c.warning } : {}), ...(c.failedAt !== undefined ? { failedAt: c.failedAt } : {}), ...(leadOf(c) ? { leadUp: leadOf(c) } : {}) })),
           facts: result.facts,
+          // the project's event ignore rules: the summary counts their facts apart and the listing marks them
+          ...(project.scene.ignoredEvents?.length ? { ignoredEvents: project.scene.ignoredEvents } : {}),
           ...(result.factsOverflow > 0 ? { factsOverflow: result.factsOverflow } : {}),
           ...(trace ? { trace: trace.result() } : {}),
           ...(snaps ? { cargo: snaps.snapshots } : {}),

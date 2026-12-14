@@ -51,7 +51,7 @@ export async function runProjectTestsHere(
         name: testName(spec, i),
         ok: result.ok,
         result,
-        facts: testFactsView(result.checks, facts, factsOverflow, spec.duration),
+        facts: testFactsView(result.checks, facts, factsOverflow, spec.duration, project.scene.ignoredEvents),
         ...(trace ? { trace: trace.result() } : {}),
         ...(snaps ? { cargo: snaps.snapshots, cargoMissed: snaps.missed() } : {}),
       }

@@ -4,7 +4,7 @@
 //
 // Loaded with the runner (projectTestsLoop.ts, which the app loads when someone runs the tests), so the tracker module stays off the boot path.
 import { formatFlowFact, summarizeFlowFacts } from '../../core/flow/flowFacts'
-import type { FlowFact } from '../../core/flow/flowFacts'
+import type { EventMatch, FlowFact } from '../../core/flow/flowFacts'
 import type { CheckResult } from '../../core/project/projectTest'
 
 /** How many of the facts before a failure to list: the latest ones, the nearest to it (as the CLI does). */
@@ -27,8 +27,9 @@ export interface TestFactsView {
   }
 }
 
-export function testFactsView(checks: readonly Pick<CheckResult, 'ok' | 'failedAt'>[], facts: readonly FlowFact[], overflow: number, duration: number): TestFactsView {
-  const view: TestFactsView = { summary: summarizeFlowFacts(facts, overflow), total: facts.length }
+/** `ignored` is the project's event ignore rules: their facts are counted apart and marked, never dropped. */
+export function testFactsView(checks: readonly Pick<CheckResult, 'ok' | 'failedAt'>[], facts: readonly FlowFact[], overflow: number, duration: number, ignored?: readonly EventMatch[]): TestFactsView {
+  const view: TestFactsView = { summary: summarizeFlowFacts(facts, overflow, ignored), total: facts.length }
   // the earliest failure in time, not in list order: what the cargo had done by the moment things first went wrong
   let first = -1
   for (let i = 0; i < checks.length; i++) {
@@ -40,6 +41,6 @@ export function testFactsView(checks: readonly Pick<CheckResult, 'ok' | 'failedA
   const until = checks[first]!.failedAt ?? duration
   const before = facts.filter((f) => f.t <= until + 1e-9).sort((a, b) => a.t - b.t || a.id - b.id)
   const shown = before.slice(-TEST_FACTS_SHOWN)
-  view.beforeFailure = { check: first, until, lines: shown.map(formatFlowFact), earlier: before.length - shown.length }
+  view.beforeFailure = { check: first, until, lines: shown.map((f) => formatFlowFact(f, ignored)), earlier: before.length - shown.length }
   return view
 }

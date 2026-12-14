@@ -85,6 +85,7 @@ try {
   const { folderFilesToProject } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
   const { runProjectTest } = await vite.ssrLoadModule('/src/editor/project/projectTestRunner.ts')
   const { FLOW_FACT_KINDS, summarizeFlowFacts } = await vite.ssrLoadModule('/src/core/flow/flowFacts.ts')
+  const { ignoredEvent } = await vite.ssrLoadModule('/src/core/flow/eventRules.ts')
   const { validatePart, formatPartDiagnostics } = await vite.ssrLoadModule('/src/sim/validatePart.ts')
   const { validateTestSpec } = await vite.ssrLoadModule('/src/core/project/projectTest.ts')
   const initJolt = (await vite.ssrLoadModule('jolt-physics')).default
@@ -133,17 +134,20 @@ try {
     process.exit(EXIT_UNRUNNABLE)
   }
   const facts = [...result.facts].sort((a, b) => a.t - b.t || a.id - b.id)
+  // the project's event ignore rules: their facts are counted apart and marked, as the Events dock hides but keeps them
+  const ignored = project.scene.ignoredEvents
+  const ignoredIds = facts.filter((f) => ignoredEvent(ignored, f)).map((f) => f.id)
   if (json) {
-    console.log(JSON.stringify({ project: project.name, ...(testName ? { test: testName } : {}), seconds, inputs: allInputs, summary: summarizeFlowFacts(facts, result.factsOverflow), facts, ...(result.factsOverflow > 0 ? { overflow: result.factsOverflow } : {}) }, null, 2))
+    console.log(JSON.stringify({ project: project.name, ...(testName ? { test: testName } : {}), seconds, inputs: allInputs, summary: summarizeFlowFacts(facts, result.factsOverflow, ignored), facts, ...(ignoredIds.length ? { ignoredIds } : {}), ...(result.factsOverflow > 0 ? { overflow: result.factsOverflow } : {}) }, null, 2))
   } else {
     const shown = (v) => (v !== null && typeof v === 'object' && 'text' in v ? JSON.stringify(v.text) : String(v))
     console.log(`${project.name}: ${seconds} s${testName ? `, the timeline of test ${testName}` : ''}${allInputs.length ? `, inputs ${allInputs.map((i) => `${i.tag}=${shown(i.value)}@${i.at}`).join(' ')}` : ''}`)
-    console.log(`flow facts: ${summarizeFlowFacts(facts, result.factsOverflow)}`)
+    console.log(`flow facts: ${summarizeFlowFacts(facts, result.factsOverflow, ignored)}`)
     for (const kind of FLOW_FACT_KINDS) {
       const of = facts.filter((f) => f.kind === kind)
       if (of.length === 0) continue
       console.log(`\n${kind} (${of.length}):`)
-      for (const f of of) console.log(`  t=${f.t.toFixed(3)}s  ${f.message}  [${f.at.join(', ')}]`)
+      for (const f of of) console.log(`  t=${f.t.toFixed(3)}s  ${f.message}  [${f.at.join(', ')}]${ignoredEvent(ignored, f) ? '  (ignored)' : ''}`)
     }
   }
 } finally {
