@@ -66,6 +66,8 @@ describe('a deck starting wakes its own cargo, not the whole scene', () => {
     for (let i = 0; i < 3; i++) parts.push(createSdkPart(box, `pile${i}`, [2, 0.2 + 0.4 * i, 6], 0))
     world = new SimWorld(Jolt, { version: SCENE_VERSION, parts, packages: [belt, box, stop] }, { hz: 60 })
 
+    // Enough distant stock to use the cargo grid on restart.
+    for (let i = 0; i < 64; i++) world.spawnBoxAt(10 + i, 0.11, 0, 0.1, 0.1, 0.1)
     world.setBehaviorInputTags({ sp: 0 })
     for (let i = 0; i < 60 * 3; i++) world.step()
     const [rider] = bodiesOf(world, 'ride')

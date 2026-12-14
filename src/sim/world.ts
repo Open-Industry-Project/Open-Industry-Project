@@ -874,8 +874,10 @@ export class SimWorld implements SimCore<BoxFrame> {
       reach[o + 4] = hi.GetY() + m
       reach[o + 5] = hi.GetZ() + m
     }
-    for (const box of this.boxes) {
-      const body = box.body
+    const nearby = this.cargo.deckRows(reach)
+    const count = nearby?.length ?? this.boxes.length
+    for (let i = 0; i < count; i++) {
+      const body = this.boxes[nearby ? nearby[i]! : i]!.body
       const b = body.GetWorldSpaceBounds()
       const lo = b.mMin
       const x0 = lo.GetX()
