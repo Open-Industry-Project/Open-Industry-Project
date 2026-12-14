@@ -96,12 +96,14 @@ describe('Push Button custom-part rig - parity with the built-in', () => {
       const { def, error } = instantiatePartScript(PUSH_BUTTON_SDK_BEHAVIOR)
       expect(error).toBe('')
       let use = false
+      let again = true
       const out: { pose: Pose; tag: boolean | undefined } = { pose: {}, tag: undefined }
       const ctx = {
         dt: 1 / 60,
         params: { emergencyStop: true, momentary: true, normallyClosed: false, tag: 'EStop', lampSource: 'off', lampTag: '' },
         lamps: {} as Record<string, boolean>,
         used: () => use,
+        again: () => { again = true },
         readTag: () => false,
         tagDriven: () => false,
         writeTag: (_t: string, v: boolean) => { out.tag = v },
@@ -109,7 +111,10 @@ describe('Push Button custom-part rig - parity with the built-in', () => {
       }
       const tick = (used = false) => {
         use = used
-        def!.step!(ctx as never)
+        if (used || again) {
+          again = false
+          def!.react!(ctx as never)
+        }
         use = false
         return { ...out }
       }
@@ -177,13 +182,14 @@ describe('Push Button custom-part rig - parity with the built-in', () => {
         params: { emergencyStop: true, startStruck: true, momentary: true, normallyClosed: false, tag: 'EStop', lampSource: 'off', lampTag: '' },
         lamps: {} as Record<string, boolean>,
         used: () => false,
+        again: () => {},
         readTag: () => false,
         tagDriven: () => false,
         writeTag: (_t: string, v: boolean) => { tag = v },
         setSubPose: () => {},
       }
       def!.init!(ctx as never)
-      def!.step!(ctx as never)
+      def!.react!(ctx as never)
       expect(tag).toBe(false) // struck: the normally-closed contact is open, so the line cannot start
     })
 
