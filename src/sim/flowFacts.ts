@@ -8,7 +8,7 @@ import type { FlowBeamReading, FlowBeamTarget, FlowContact, FlowFact, FlowOverla
 import type { PartInstance } from '../core/types'
 import type { BehaviorBus } from './behaviorBus'
 import type { BodyHolds } from './bodyHolds'
-import type { CargoRegistry } from './cargoRegistry'
+import { GRID_MIN_ROWS, type CargoRegistry } from './cargoRegistry'
 import type { SensorRegistry } from './sensorRegistry'
 import type { LiveBox, StepClock } from './worldTypes'
 
@@ -23,14 +23,13 @@ export class SimFlowFacts {
   // its tags are a new object, which is when one of them changed (world.ts replaces both and writes neither in place).
   private readonly beamHits = new Map<string, Readonly<Record<string, FlowBeamReading>>>()
   private readonly partTags = new Map<string, Readonly<Record<string, number | boolean | string>>>()
-  /** what each behavior had on the last step, by its place in the bus's list */
-  private seenParts: unknown[] = []
-  private seenBeams: unknown[] = []
-  private seenTags: unknown[] = []
+  private seenReaders?: ReturnType<BehaviorBus['beamReaders']>
+  private beamRevision = -1
+  private tagRevision = -1
   /** the parts whose entry changed on this step (FlowStepInput.beamParts) */
   private readonly changed: string[] = []
   /** the snapshot the current step reads, for beamTarget (valid only inside step) */
-  private rows: ArrayLike<number> = NO_ROWS
+  private rows: Float32Array = NO_ROWS
   private readonly isHeld: (id: number) => boolean
   private readonly beamTarget: (part: string, link: string, distance: number) => FlowBeamTarget | undefined
   private readonly touching: ((cargo: number, conveyor: string) => readonly FlowContact[]) | undefined
@@ -56,7 +55,7 @@ export class SimFlowFacts {
     this.isHeld = (id) => holders.has(id)
     this.beamTarget = (part, link, distance) => this.targetOf(part, link, distance)
     this.touching = contacts && ((cargo, conveyor) => {
-      const box = this.boxes.find((b) => b.id === cargo)
+      const box = this.cargo.slots.get(cargo)
       return box ? contacts(box, conveyor) : []
     })
   }
@@ -69,47 +68,33 @@ export class SimFlowFacts {
     this.rows = rows
     const beamHits = this.beamHits
     const partTags = this.partTags
-    const behaviors = this.bus.behaviors
-    const n2 = behaviors.length
-    const seenParts = this.seenParts
-    let seenBeams = this.seenBeams
-    let seenTags = this.seenTags
-    // the list of behaviors is another one (a live edit added or removed a part): every entry is written again
-    let same = seenParts.length === n2
-    for (let i = 0; same && i < n2; i++) if (seenParts[i] !== behaviors[i]) same = false
-    if (!same) {
-      beamHits.clear()
-      partTags.clear()
-      seenParts.length = 0
-      for (let i = 0; i < n2; i++) seenParts.push(behaviors[i])
-      seenBeams = this.seenBeams = new Array<unknown>(n2).fill(undefined)
-      seenTags = this.seenTags = new Array<unknown>(n2).fill(undefined)
-    }
     const changed = this.changed
     changed.length = 0
-    for (let i = 0; i < n2; i++) {
-      const b = behaviors[i]!
-      const hits = b.partId ? b.beamHits : undefined
-      const tags = b.tags
-      if (hits === seenBeams[i] && tags === seenTags[i]) continue
-      seenBeams[i] = hits
-      seenTags[i] = tags
-      if (!b.partId) continue
-      if (!hits) {
-        beamHits.delete(b.partId)
-        partTags.delete(b.partId)
-        continue
+    const bus = this.bus
+    if (this.beamRevision !== bus.beamRevision || this.tagRevision !== bus.tagRevision) {
+      const readers = bus.beamReaders()
+      if (readers !== this.seenReaders) {
+        beamHits.clear()
+        partTags.clear()
+        this.seenReaders = readers
       }
-      beamHits.set(b.partId, hits)
-      if (tags) partTags.set(b.partId, tags)
-      else partTags.delete(b.partId)
-      changed.push(b.partId)
+      for (const b of readers) {
+        const part = b.partId!
+        if (beamHits.get(part) === b.beamHits && partTags.get(part) === b.tags) continue
+        beamHits.set(part, b.beamHits!)
+        if (b.tags) partTags.set(part, b.tags)
+        else partTags.delete(part)
+        changed.push(part)
+      }
+      this.beamRevision = bus.beamRevision
+      this.tagRevision = bus.tagRevision
     }
     this.tracker.step({
       t: this.clock.step / this.hz,
       count: n,
       bodies: boxes,
-      rowRevision: this.cargo.listRev,
+      changes: this.cargo.changes,
+      slots: this.cargo.slots.byRow,
       poses: rows,
       isHeld: this.isHeld,
       speeds: this.bus.conveyorSpeeds,
@@ -151,7 +136,15 @@ export class SimFlowFacts {
     const boxes = this.boxes
     let best: number | undefined
     let bestD = Infinity
-    for (let i = 0; i < boxes.length; i++) {
+    let nearby: readonly number[] | null = null
+    if (boxes.length >= GRID_MIN_ROWS) {
+      this.cargo.ensureRowGrid(rows)
+      const reach = this.cargo.maxRowRadius * 1.8 + BEAM_TARGET_MARGIN
+      nearby = this.cargo.rowsNear(rows, px - reach, pz - reach, px + reach, pz + reach)
+    }
+    const count = nearby?.length ?? boxes.length
+    for (let j = 0; j < count; j++) {
+      const i = nearby ? nearby[j]! : j
       const o = i * 7
       const dx = px - rows[o]!
       const dy = py - rows[o + 1]!

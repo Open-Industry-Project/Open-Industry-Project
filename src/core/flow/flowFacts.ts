@@ -10,6 +10,7 @@
 // sensor beams' raw hits, the parts' tag writes and the live conveyor speeds. The sim runs it after every step
 // (sim/flowFacts.ts); the headless runner and check-flow read what it collected (docs/project-tests.md "Flow facts").
 import { partDisplayNames } from '../parts/partDisplayName'
+import type { CargoChanges } from '../cargoChanges'
 import { bedOf } from '../conveyor/conveyorBeds'
 import { conveyorSpeedParams } from '../conveyor/conveyorDirection'
 import { conveyingSurfaceAt } from '../conveyor/conveyorSurface'
@@ -108,8 +109,10 @@ export interface FlowStepInput {
   t: number
   count: number
   bodies: ArrayLike<FlowBody>
-  /** When supplied, changes whenever row identity, order or part ownership changes. */
-  rowRevision?: number
+  /** Pose changes since the preceding snapshot. A new layout or owner requires a full pass. */
+  changes?: CargoChanges
+  /** Stable runtime slot per dense row. An id check guards reuse after removal. */
+  slots?: Uint32Array
   /** 7 per row, aligned with `bodies`: x y z qx qy qz qw */
   poses: ArrayLike<number>
   /** a body a holder (gripper, pin, the pilot) has: not falling, not tipping, not stalling on its own account */
@@ -307,9 +310,11 @@ function conveyorReach(part: PartInstance): number | null {
 export class FlowFactTracker {
   private readonly bodies = new Map<number, BodyState>()
   /** last step's state per row, so a step finds each body's without a lookup while the rows have not shifted */
-  private readonly rowStates: (BodyState | undefined)[] = []
-  private rowRevision: number | undefined
-  private sleeping = new Float64Array(0)
+  private rowStates: (BodyState | undefined)[] = []
+  private previousCount = -1
+  private poseRevision = -1
+  private watchingRows = new Uint32Array(0)
+  private watchingCount = 0
   private active = new Uint32Array(0)
   private readonly beams = new Map<string, Map<string, BeamState>>()
   private readonly stalls = new Map<string, StallEpisode>()
@@ -321,8 +326,8 @@ export class FlowFactTracker {
   private readonly pendingOrigins = new Map<number, string>()
   /** the previous step's tag writes per sensor part (a fresh object per step, so holding it is free) */
   private readonly prevTags = new Map<string, Readonly<Record<string, number | boolean | string>>>()
-  /** the parts with a beam that went clear a moment ago: looked at on every step until the gap is a real one */
-  private readonly watching = new Set<string>()
+  /** Earliest clear time per part. Unchanged readings only need a visit when a gap expires. */
+  private readonly watching = new Map<string, number>()
   private conveyors: { part: PartInstance; reach2: number }[] = []
   private names = new Map<string, string>()
   /** each part's position, where a flicker is placed when the sim cannot say where its beam was blocked */
@@ -501,25 +506,28 @@ export class FlowFactTracker {
     return `${who} passed through ${solid}, ${Math.round((f.depth ?? 0) * 1000)} mm deep${times}${f.seated ? ' (one is seated on the other)' : ''}`
   }
 
-  /** Keep the common stationary check in a tight loop over packed poses. A changed
-   *  list needs a full pass so every surviving body gets its seen stamp. */
-  private activeRows({ poses, count, rowRevision }: FlowStepInput): number {
-    const full = rowRevision !== this.rowRevision || count !== this.rowStates.length
-    this.rowRevision = rowRevision
-    if (rowRevision === undefined) return count
+  /** Merge movement with the rows still waiting on a timer or support check. Row order
+   *  matters because only a limited number of supports are looked up each step. */
+  private activeRows({ changes, count }: FlowStepInput): number {
+    const watched = this.watchingCount
+    this.watchingCount = 0
+    const previous = this.poseRevision
+    this.poseRevision = changes?.revision ?? -1
+    if (!changes) return count
     if (this.active.length < count) {
       this.active = new Uint32Array(Math.max(count, this.active.length * 2))
-      this.sleeping = new Float64Array(this.active.length * 4)
+      this.watchingRows = new Uint32Array(this.active.length)
     }
-    const prev = this.sleeping
+    if (changes.full || previous + 1 !== changes.revision || count !== this.previousCount || watched === count) return count
     let n = 0
-    for (let i = 0; i < count; i++) {
-      const p = i * 7
-      const q = i * 4
-      if (!full && poses[p] === prev[q] && poses[p + 1] === prev[q + 1] && poses[p + 2] === prev[q + 2] && poses[p + 6] === prev[q + 3]) continue
-      // Only the sleep check in step can make this row eligible to skip again.
-      prev[q] = NaN
-      this.active[n++] = i
+    let a = 0
+    let b = 0
+    while (a < watched || b < changes.length) {
+      const pending = a < watched ? this.watchingRows[a]! : count
+      const moved = b < changes.length ? changes.rows[b]! : count
+      this.active[n++] = Math.min(pending, moved)
+      if (pending <= moved) a++
+      if (moved <= pending) b++
     }
     return n
   }
@@ -532,38 +540,34 @@ export class FlowFactTracker {
     const { count, bodies, poses } = input
     const isHeld = input.isHeld
     const speeds = input.speeds
+    const slots = input.slots
+    if (slots && slots.length > this.rowStates.length) this.rowStates = new Array<BodyState | undefined>(slots.length).fill(undefined)
     const rows = this.rowStates
     const n = this.activeRows(input)
-    const active = input.rowRevision === undefined ? null : this.active
+    this.previousCount = count
     let lookups = 0
     for (let j = 0; j < n; j++) {
-      const i = active ? active[j]! : j
+      const i = n === count ? j : this.active[j]!
       const b = bodies[i]!
       const o = i * 7
       const x = poses[o]!
       const y = poses[o + 1]!
       const z = poses[o + 2]!
       const qw = poses[o + 6]!
-      // the row's state from last step (rows only shift when cargo comes or goes), else by id
-      let st = i < rows.length ? rows[i] : undefined
+      const slot = slots ? slots[i]! : i
+      let st = rows[slot]
       if (st === undefined || st.id !== b.id) {
         st = this.bodies.get(b.id)
-        if (i < rows.length) rows[i] = st
+        if (slot < rows.length) rows[slot] = st
         else rows.push(st)
       }
       if (st && st.partId !== b.partId) st.partId = b.partId
       // a sleeping body (exactly where it was), with nothing pending on it and nothing under it to stall on: no news
       if (st !== undefined && x === st.px && y === st.prevY && z === st.pz && qw === st.pqw && st.pending === null && st.support === null && st.stalling === null) {
         st.seen = stamp
-        if (active) {
-          const q = i * 4
-          this.sleeping[q] = x
-          this.sleeping[q + 1] = y
-          this.sleeping[q + 2] = z
-          this.sleeping[q + 3] = qw
-        }
         continue
       }
+      if (input.changes) this.watchingRows[this.watchingCount++] = i
       const qx = poses[o + 3]!
       const qy = poses[o + 4]!
       const qz = poses[o + 5]!
@@ -583,7 +587,7 @@ export class FlowFactTracker {
         const armed = !held && bottom > ELEVATED && !heavy
         st = { id: b.id, kind: b.kind, partId: b.partId, px: x, pz: z, pqw: qw, seen: stamp, prevY: y, armed, supportedFor: 0, sx: x, sz: z, sBottom: bottom, trail: new Float32Array(SUPPORT_SLOTS * 3).fill(Number.NaN), trailAt: 0, trailT: -Infinity, tipped: r11 < COS_TIP, ax: x, ay: y, az: z, at: t, support: undefined, runFrom: undefined, stalling: null, origin, pending: null }
         this.bodies.set(b.id, st)
-        rows[i] = st
+        rows[slot] = st
         continue
       }
       st.seen = stamp
@@ -688,7 +692,7 @@ export class FlowFactTracker {
       if (!st.stalling && t - from >= STALL_TIME) this.joinStall(b, st, from, x, y, z, speed, input.touching)
     }
 
-    if (rows.length > count) rows.length = count
+    if (!slots && rows.length > count) rows.length = count
     // bodies that left without a word (a sink took them, a live edit removed them): their state goes with them
     if (this.bodies.size > count) {
       for (const [id, st] of this.bodies) if (st.seen !== stamp) this.forget(id, st, t)
@@ -734,20 +738,17 @@ export class FlowFactTracker {
       const links = hits.get(part)
       if (links) this.stepPartBeams(part, links, input, t)
     }
-    if (this.watching.size > 0) {
-      const done = new Set(changed)
-      for (const part of [...this.watching]) {
-        if (done.has(part)) continue
-        const links = hits.get(part)
-        if (links) this.stepPartBeams(part, links, input, t)
-        else this.watching.delete(part)
-      }
+    for (const [part, since] of this.watching) {
+      if (t - since < FLICKER_GAP) continue
+      const links = hits.get(part)
+      if (links) this.stepPartBeams(part, links, input, t)
+      else this.watching.delete(part)
     }
   }
 
   private stepPartBeams(part: string, links: Readonly<Record<string, FlowBeamReading>>, input: FlowStepInput, t: number): void {
     const tags = input.partTags
-    let watch = false
+    let earliest = Infinity
     {
       let perPart = this.beams.get(part)
       if (!perPart) this.beams.set(part, (perPart = new Map()))
@@ -784,11 +785,11 @@ export class FlowFactTracker {
           else s.baseline = undefined // a real gap: stop watching its tags
         }
         if (r.hit) s.lastDistance = r.distance
-        if (s.baseline !== undefined) watch = true
+        if (s.baseline !== undefined) earliest = Math.min(earliest, s.clearAt)
       }
       if (now) this.prevTags.set(part, now)
     }
-    if (watch) this.watching.add(part)
+    if (earliest < Infinity) this.watching.set(part, earliest)
     else this.watching.delete(part)
   }
 

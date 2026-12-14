@@ -111,6 +111,20 @@ beforeEach(() => registerPackage(rollerPkg()))
 afterEach(() => clearPackages())
 
 describe('stationary cargo rows', () => {
+  it('checks sleeping bodies again after missing a snapshot', () => {
+    const tracker = new FlowFactTracker([])
+    const bodies = [{ id: 1, partId: null, hx: H, hy: H, hz: H, kind: CARGO_KIND_BOX }]
+    const poses = new Float32Array([0, 1, 0, 0, 0, 0, 1])
+    const rows = new Uint32Array(0)
+    const step = (revision: number) => tracker.step({
+      t: revision * DT, count: 1, bodies, poses, changes: { revision, full: revision === 1, length: 0, rows },
+    })
+    for (let i = 1; i <= 60; i++) step(i)
+    poses.set(tilt(85), 3)
+    step(62)
+    expect(kinds(tracker)).toEqual(['tipped'])
+  })
+
   it('matches a full scan across sleep, adoption, replacement, removal and a pending drop', () => {
     const run = (packed: boolean) => {
       const tracker = new FlowFactTracker([roller()])
@@ -118,23 +132,26 @@ describe('stationary cargo rows', () => {
       const bodies = [box(1), box(2), box(3)]
       const poses = new Float32Array([0, 3, 6].flatMap((x) => [x, DECK + H, 0, 0, 0, 0, 1]))
       let t = 0
-      const step = (revision: number, ticks: number) => {
+      let revision = 0
+      const step = (ticks: number, moved?: number) => {
         for (let i = 0; i < ticks; i++) {
-          tracker.step({ t, count: bodies.length, bodies, poses, speeds: new Map([['r', 1]]), ...(packed ? { rowRevision: revision } : {}) })
+          const rows = new Uint32Array(i === 0 && moved !== undefined ? [moved] : [])
+          const changes = { revision: ++revision, rows, length: rows.length, full: i === 0 && moved === undefined }
+          tracker.step({ t, count: bodies.length, bodies, poses, speeds: new Map([['r', 1]]), ...(packed ? { changes } : {}) })
           t += DT
         }
       }
-      step(1, Math.ceil((STALL_TIME + 1) / DT))
+      step(Math.ceil((STALL_TIME + 1) / DT))
       bodies[1] = box(2, 'adopted')
       bodies[2] = box(4)
-      step(2, 30)
+      step(30)
       poses.set(tilt(85), 17)
-      step(2, 1)
+      step(1, 2)
       bodies.shift()
       poses.copyWithin(0, 7)
-      step(3, 30)
+      step(30)
       poses[1] = H
-      step(3, 30)
+      step(30, 0)
       tracker.finish()
       return tracker.facts()
     }
@@ -346,6 +363,32 @@ describe('flicker', () => {
   const box = (id: number): Body => ({ id, pos: [1, DECK + H, 0] })
   const blocked = (id: number, n: number): Step[] => repeat(n, () => ({ bodies: [box(id)], beam: { hit: true, distance: 0.3 }, target: id, tags: { Eye: true } }))
   const clear = (n: number, bodies: Body[] = [box(1)]): Step[] => repeat(n, () => ({ bodies, beam: { hit: false, distance: 1 }, tags: { Eye: false } }))
+
+  it('expires independent clear gaps on a sensor without polling unchanged readings', () => {
+    const tracker = new FlowFactTracker([eye()])
+    let reads = 0
+    const step = (t: number, a: boolean, b: boolean, changed = true) => {
+      const links = {
+        get a() { reads++; return { hit: a, distance: 1 } },
+        b: { hit: b, distance: 1 },
+      }
+      tracker.step({
+        t, count: 0, bodies: [], poses: new Float32Array(),
+        beamHits: new Map([['eye', links]]), beamParts: changed ? ['eye'] : [],
+        partTags: new Map([['eye', { A: a, B: b }]]),
+      })
+    }
+    step(0, true, true)
+    step(0.01, false, true)
+    step(0.06, false, false)
+    const before = reads
+    step(0.08, false, false, false)
+    expect(reads).toBe(before)
+    step(0.12, false, false, false)
+    expect(reads).toBeGreaterThan(before)
+    step(0.14, true, true)
+    expect(tracker.facts().map(f => f.link)).toEqual(['b'])
+  })
 
   it('scopes a flicker ignore rule to the beam, sensor or entire kind', () => {
     for (const [part, link, suppressed] of [
