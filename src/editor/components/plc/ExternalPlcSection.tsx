@@ -11,6 +11,7 @@
 // tags their addresses (Assign I/O, the I/O list) is the project's business, not this machine's, so it is a
 // command on the organizer's Top-level code row rather than a button here.
 
+import { usePlcStatus } from './usePlcStatus'
 import { canWatch } from '../../../core/scene/scenePlcs'
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
@@ -215,7 +216,7 @@ export function wholeIn(text: string, min: number, max: number): number | null {
 export function ExternalPlcSection({ store, state, controller, server, onConnections }: ExternalPlcSectionProps): ReactElement {
   const settings = state.externalPlc
   const available = controller.externalPlcAvailable
-  const status = useLinkStatus(controller, state.running, () => controller.externalPlcStatus)
+  const status = usePlcStatus(controller, () => controller.externalPlcStatus, state.running ? 500 : null)
   // the default controller carries the tags that name no controller (core/io/controllerTag.ts)
   const parts = useMemo(() => partsForController(state.scene.parts, null), [state.scene.parts])
   const locked = state.running || state.readOnly
@@ -300,26 +301,6 @@ function DefaultName({ store, name, locked, onConnections }: { store: EditorStor
       {refused !== null && <span className="ctl-problem">{t(M.renameRefused, { name: refused })}</span>}
     </div>
   )
-}
-
-/**
- * A link's state, read again whenever the links report a change (a connect, a failure) and every half second while
- * running, since request counts move every poll.
- */
-export function useLinkStatus(controller: EditorController, running: boolean, read: () => Readonly<ExternalPlcStatus>): ExternalPlcStatus {
-  const [status, setStatus] = useState<ExternalPlcStatus>(() => ({ ...read() }))
-  useEffect(() => {
-    const take = (): void => setStatus({ ...read() })
-    take()
-    const off = controller.onExternalPlcStatus(take)
-    const timer = running ? window.setInterval(take, 500) : undefined
-    return () => {
-      off()
-      if (timer !== undefined) window.clearInterval(timer)
-    }
-    // `read` is a fresh closure each render; the controller and the run decide what it reads
-  }, [controller, running])
-  return status
 }
 
 export interface PlcLinkFieldsProps {

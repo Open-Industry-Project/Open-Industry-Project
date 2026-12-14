@@ -7,6 +7,7 @@
 // travel with the project. Where each PLC is belongs to this computer (store/storePlcs.ts). A controller the tags name
 // that the project does not list is said here, with a button that adds it.
 
+import { usePlcStatus } from './usePlcStatus'
 import { useMemo, useState } from 'react'
 import { commitControllerRename } from '../../program/assignController'
 import type { ReactElement } from 'react'
@@ -17,9 +18,9 @@ import type { PlcSetupController } from '../../store/storePlcs'
 import { MAX_NAMED_PLCS, servePortClash } from '../../store/storePrefs'
 import { statusLine } from '../../links/externalPlcStatus'
 import { plcOfProgram } from '../../../plc'
-import { CommitField, ConnectionsButton, PlcLinkFields, useLinkStatus, WHY_NOT } from './ExternalPlcSection'
+import { CommitField, ConnectionsButton, PlcLinkFields, WHY_NOT } from './ExternalPlcSection'
 import { linkSource } from '../../program/plcConnections'
-import { UaServerFields, UaServerHead, useServerStatus } from './OpcUaServerSection'
+import { UaServerFields, UaServerHead } from './OpcUaServerSection'
 import { defineMessages, t } from '../../../core/i18n'
 
 const M = defineMessages('namedPlcs', {
@@ -178,8 +179,8 @@ function NamedPlc({ store, state, controller, link, locked, available, open, onT
   const linked = !simulated && link.enabled && available
   const table = state.controller
   const instances = table ? table.programs.filter((p) => plcOfProgram(table, p)?.toLowerCase() === link.name.toLowerCase()).map((p) => p.name) : []
-  const status = useLinkStatus(controller, state.running, () => controller.namedPlcStatus(link.name))
-  const uaStatus = useServerStatus(controller, () => controller.namedUaServerStatus(link.name))
+  const status = usePlcStatus(controller, () => controller.namedPlcStatus(link.name), state.running ? 500 : null)
+  const uaStatus = usePlcStatus(controller, () => controller.namedUaServerStatus(link.name), 1000)
   const parts = useMemo(() => partsForController(state.scene.parts, link.name), [state.scene.parts, link.name])
   const [renaming, setRenaming] = useState(false)
   // a name the rename refused, said until the next try, as the default controller's rename does

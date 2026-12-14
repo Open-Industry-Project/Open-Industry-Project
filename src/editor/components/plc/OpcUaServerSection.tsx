@@ -4,7 +4,7 @@
 // rather than for one run. Each other controller the simulator runs has a server of its own, set with the same fields
 // in its row (NamedPlcsSection.tsx), as each PLC on a line has its own, so each sits under the controller it serves.
 
-import { useEffect, useState } from 'react'
+import { usePlcStatus } from './usePlcStatus'
 import type { ReactElement } from 'react'
 import type { EditorController } from '../../controller'
 import { serverStatusHint, serverStatusLine } from '../../links/opcUaServer'
@@ -38,25 +38,8 @@ export const WHY_NOT = M.whyNot
  *  OS browser instead of under oip://app/. */
 const OPCUA_GUIDE = 'https://www.openindustryproject.org/guides/opcua/'
 
-/** A server's state, read again whenever the links report a change and every second, for the values going live. */
-export function useServerStatus<S extends object = OpcUaServerStatus>(controller: EditorController, read: () => Readonly<S>): S {
-  const [status, setStatus] = useState<S>(() => ({ ...read() }))
-  useEffect(() => {
-    const take = (): void => setStatus({ ...read() })
-    take()
-    const off = controller.onExternalPlcStatus(take)
-    const timer = window.setInterval(take, 1000)
-    return () => {
-      off()
-      window.clearInterval(timer)
-    }
-    // `read` names one server, which the caller keeps for as long as this is shown
-  }, [controller])
-  return status
-}
-
 export function OpcUaServerSection({ store, state, controller }: { store: EditorStore; state: EditorState; controller: EditorController }): ReactElement {
-  const status = useServerStatus(controller, () => controller.opcUaServerStatus)
+  const status = usePlcStatus(controller, () => controller.opcUaServerStatus, 1000)
   return (
     <div className="ctl-ua" data-testid="opcua-server" role="group" aria-label={t(M.section)}>
       <UaServerHead />

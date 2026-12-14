@@ -4,6 +4,7 @@
 // stays connected for as long as it is on rather than for one run. The password is the one field that is not kept:
 // it lives until the app closes.
 
+import { usePlcStatus } from './usePlcStatus'
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { isMqttTopicPrefix, parseMqttUrl } from '../../../core/io/mqtt'
@@ -12,7 +13,6 @@ import type { EditorController } from '../../controller'
 import { publisherStatusHint, publisherStatusLine } from '../../links/mqttPublisherStatus'
 import type { EditorState, EditorStore } from '../../store/store'
 import { CommitField, SectionHead } from './ExternalPlcSection'
-import { useServerStatus } from './OpcUaServerSection'
 
 const M = defineMessages('mqttPublisher', {
   section: 'MQTT publisher',
@@ -46,7 +46,7 @@ function PasswordField({ value, commit, disabled, testId }: { value: string; com
 }
 
 export function MqttSection({ store, state, controller }: { store: EditorStore; state: EditorState; controller: EditorController }): ReactElement {
-  const status = useServerStatus(controller, () => controller.mqttStatus)
+  const status = usePlcStatus(controller, () => controller.mqttStatus, 1000)
   const settings = state.externalPlc
   const locked = state.readOnly
   const on = settings.mqtt

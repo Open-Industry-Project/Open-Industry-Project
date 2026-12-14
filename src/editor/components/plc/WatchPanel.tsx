@@ -292,6 +292,8 @@ export function WatchPanel({ store, state, controller }: WatchPanelProps): React
   ctrlRef.current = controller
   useEffect(() => {
     if (!live) return
+    const seenValues = lastSeen.current
+    const changes = changedAt.current
     const read = (): void => {
       const img = ctrlRef.current?.plcWatch ?? null
       if (img) {
@@ -300,9 +302,9 @@ export function WatchPanel({ store, state, controller }: WatchPanelProps): React
           const r = resolveWatch(n, img)
           const seen = r.key !== null ? [{ key: r.key, value: r.value! }] : r.members
           for (const { key, value } of seen) {
-            const before = lastSeen.current.get(key)
-            if (before !== undefined && before !== value) changedAt.current.set(key, now)
-            lastSeen.current.set(key, value)
+            const before = seenValues.get(key)
+            if (before !== undefined && before !== value) changes.set(key, now)
+            seenValues.set(key, value)
           }
         }
       }
@@ -315,8 +317,8 @@ export function WatchPanel({ store, state, controller }: WatchPanelProps): React
       stop()
       setImage(null)
       setTimes([])
-      lastSeen.current.clear()
-      changedAt.current.clear()
+      seenValues.clear()
+      changes.clear()
     }
   }, [live])
 
