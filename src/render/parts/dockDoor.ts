@@ -9,7 +9,7 @@ import {
 import type { BufferGeometry, Material, Object3D, Texture } from 'three'
 import { DEG } from '../../core/parts/partGeometry'
 import { clonePartModel, gateBuildingLoad, loadPartModel, loadTextureBitmap } from '../gltf'
-import { buildingTexture } from './building'
+import { buildingTexture } from './buildingTextures'
 
 // Dock-door assembly, rendered as a building wall feature.
 // A "bay" replaces one ground-floor wall section with the loading-dock surround,

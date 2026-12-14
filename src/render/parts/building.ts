@@ -14,8 +14,6 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   Quaternion,
-  RepeatWrapping,
-  SRGBColorSpace,
   Vector2,
   Vector3,
 } from 'three'
@@ -34,7 +32,8 @@ import {
   buildingEaveHeight,
 } from '../../core/types'
 import type { PartVisual } from './registry'
-import { loadPartModel, gateBuildingLoad, loadTextureBitmap } from '../gltf'
+import { loadPartModel } from '../gltf'
+import { buildingTexture, floorMacroTexture } from './buildingTextures'
 import { foldStaticGroup } from '../staticFold'
 import { retireGeometry, retireInstancedMeshOnly } from '../gpuRetire'
 import { setSelectedMaterials, unitBox, applyPartRotation } from './common'
@@ -87,34 +86,6 @@ const TEXTURE_SETS: Record<string, string> = {
   Roof_01: 'Roof_01',
   Mat_Fan: 'Fan_A',
   Mat_Light: 'Light_A',
-}
-
-const textureCache = new Map<string, Texture>()
-
-export function buildingTexture(set: string, channel: 'BaseColor' | 'Emissive' = 'BaseColor'): Texture {
-  const key = channel === 'BaseColor' ? set : `${set}_${channel}`
-  let tex = textureCache.get(key)
-  if (!tex) {
-    // register the fetch with the building-first gate so other parts wait for
-    // textures too (settle fires whether the decode succeeds or fails, so a
-    // missing/failed texture can't strand the gate)
-    let settle!: () => void
-    const done = new Promise<void>((resolve) => {
-      settle = resolve
-    })
-    tex = loadTextureBitmap(
-      `/models/building/textures/BuildingPart_${set}_${channel}.webp`,
-      () => settle(),
-      channel === 'Emissive' ? 'emissive' : 'albedo',
-    )
-    tex.colorSpace = SRGBColorSpace // flipY off is handled by loadTextureBitmap
-    tex.wrapS = RepeatWrapping
-    tex.wrapT = RepeatWrapping
-    tex.anisotropy = 4
-    textureCache.set(key, tex)
-    void gateBuildingLoad(done)
-  }
-  return tex
 }
 
 function applyDesktopMaterial(mat: Material): void {
@@ -255,23 +226,6 @@ type FloorNodeFactory = (map: Texture, macro: Texture, tint: number, m: FloorMac
 let floorNodeFactory: FloorNodeFactory | null = null
 export function setFloorNodeFactory(factory: FloorNodeFactory | null): void {
   floorNodeFactory = factory
-}
-
-function floorMacroTexture(): Texture {
-  let tex = textureCache.get('FloorMacro')
-  if (!tex) {
-    let settle!: () => void
-    const done = new Promise<void>((resolve) => {
-      settle = resolve
-    })
-    // data, not colour: left linear, and the loader's #808080 fallback samples as the neutral 0.5
-    tex = loadTextureBitmap('/models/building/textures/BuildingPart_FloorMacro_BaseColor.webp', () => settle())
-    tex.wrapS = RepeatWrapping
-    tex.wrapT = RepeatWrapping
-    textureCache.set('FloorMacro', tex)
-    void gateBuildingLoad(done)
-  }
-  return tex
 }
 
 /**
