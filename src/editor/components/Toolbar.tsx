@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { RecordingControls, RecordingTimeline } from './RecordingTimeline'
 import { PresenceStack } from './PresenceStack'
 import { DEMO_SCENE_NAME } from '../demo/demoScenes'
 import type { MouseEvent, ReactElement, ReactNode } from 'react'
@@ -31,6 +32,7 @@ import {
   HelpIcon,
   OverflowIcon,
   PauseIcon,
+  PhysicsStepIcon,
   PencilIcon,
   PilotIcon,
   PlayIcon,
@@ -454,6 +456,9 @@ export function Toolbar({ store, state, controller }: ToolbarProps) {
         >
           {state.timeScale}×{speedShort && <span className="speed-actual">~{state.speedActual}×</span>}
         </button>
+        <button disabled={!controller || !state.running || !state.paused} className="physics-step" title={withCommandKey(commandLabel('sim.step'), 'sim.step')}
+          aria-label={commandLabel('sim.step')} onClick={() => runCommand('sim.step')}><PhysicsStepIcon /></button>
+        {controller && !state.liveFollowing && <RecordingControls controller={controller} />}
         {/* Phone twin of that button's shortfall readout. On a phone the speed button is dropped
             from the bar (CSS) and a `title` is unreachable by touch, so the device MOST likely to
             fall short of real time was the one saying nothing about it. Tapping opens the reason as
@@ -814,6 +819,7 @@ export function Toolbar({ store, state, controller }: ToolbarProps) {
           )}
         </div>
       </div>
+      {controller && !state.liveFollowing && <RecordingTimeline controller={controller} />}
     </div>
   )
 }

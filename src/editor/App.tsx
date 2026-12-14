@@ -149,6 +149,7 @@ const PublishPartDialog = lazy(() => import('./components/PublishPartDialog').th
 const TestResultsOverlay = lazy(() => import('./components/TestResultsOverlay').then((m) => ({ default: m.TestResultsOverlay })))
 // desktop only, and loaded at an agent's first call, so it stays off the first frame
 // LAZY: the watch dock is a background tab until a program is being debugged, and it brings the declaration reader
+const EventsPanel = lazy(() => import('./components/EventsPanel'))
 const WatchPanel = lazy(() => import('./components/plc/WatchPanel').then((m) => ({ default: m.WatchPanel })))
 const AgentActivity = lazy(() => import('./components/AgentActivity').then((m) => ({ default: m.AgentActivity })))
 
@@ -1232,6 +1233,8 @@ export function App({ store, sim }: AppProps) {
         return <ProblemsPanel store={store} state={state} controller={controller} />
       case 'lesson':
         return lesson ? <lesson.LessonPanel store={store} state={state} /> : null
+      case 'events':
+        return controller ? <Suspense fallback={null}><EventsPanel controller={controller} /></Suspense> : null
       case 'watch':
         return (
           <Suspense fallback={null}>
@@ -1277,6 +1280,7 @@ export function App({ store, sim }: AppProps) {
         canFloat={canFloat}
         onPopout={popoutDock}
         canPopout={canPopout}
+        eventLog={controller?.sim.flowFacts}
         renderPanel={renderDockPanel}
       />
     )
@@ -1452,6 +1456,7 @@ export function App({ store, sim }: AppProps) {
             canFloat={canFloat}
             onPopout={popoutDock}
             canPopout={canPopout}
+            eventLog={controller?.sim.flowFacts}
             renderPanel={renderDockPanel}
           />
         </>

@@ -375,6 +375,11 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   overlay's rows (parts / plc / physics / upkeep), run headless and locked down like the worker, plus a fingerprint
   of what the line did. Before and after an engine change the timings compare and the fingerprint must match. Runs
   append to `.bench-sim/results.jsonl`.
+- **`npm run replay-recording -- <run.oiprec> [--at t1,t2] [--include plc,cargo,parts] [--variables a,b]`** - replays
+  a recording saved with **Include replay data**, locked down like the worker, and checks it against the
+  run's recorded checkpoints (`verified`; exit 1 when it does not match). `--at` gives the exact state at those times
+  instead, as the agent tool `get_state_at_time` does. It warns when the file came from another build
+  ([project-tests.md](project-tests.md) "A replayable recording").
 
 ## PLC engine
 

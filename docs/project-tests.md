@@ -593,6 +593,170 @@ Where they show up:
 - **The in-app Tests overlay** shows the same per-test summary line as `test-project`, and for a failing test the
   facts up to its earliest failing check (`src/editor/project/testFacts.ts`).
 
+The **Events** tab (the **Simulation Events** command) shows physical events from the live run, newest first.
+Its badge counts events even while another tab is open. A red dot means a breakpoint is enabled. Click a row to select the
+part and frame the recorded location from the direction you are looking, between 1.5 and 6 m away. Search by part name, id or `#` followed by a cargo id. Choose **Export JSON** to download the
+filtered rows, overflow count, session breakpoints and most recent hit. The tracker keeps up to 2,000 records.
+
+**Record** beside the simulation controls opens recording settings, storage use and export. It reads
+**REC** during capture and **Recording off** when disabled. Recording
+starts automatically with Play unless disabled. Open **Replay** to show the timeline under the toolbar.
+Manual pause leaves the timeline as it is. A breakpoint opens it and Resume closes it.
+The view stays at the live pause until you choose a sample. Selecting an event row only focuses the camera and selects the part. Use the row's
+rewind button, a coloured timeline marker or the slider to pause and seek. The amber replay strip
+shows how far back you are and stays visible across dock changes. The camera stays movable. Step between samples or play back at
+0.1× to 2×. **Return to live** restores the paused present. Resume continues from there. Only the viewport
+and **Recorded Watch values** show history. The controller, external links and ordinary Watch remain live.
+Stop keeps the recording until the next run, project change or part definition session. Replay uses the
+current scene, so review before editing the layout.
+
+The recorder targets 20 samples per second, skipping samples when busy. A dedicated worker encodes the
+Live Share frame format with snapshots every five simulation seconds. Whole segments expire after ten
+simulation minutes or when the estimated packet storage exceeds 64 MiB (16 MiB with a coarse primary
+pointer). This budget excludes worker and playback scratch space. Poses interpolate between samples.
+Values hold until their next sample. Gaps hold the last frame. The first 64 Watch names are selected
+when recording starts. Values come from the editor's latest PLC update and can miss short pulses.
+Use a breakpoint for a specific transition. Events continue to be logged with recording off.
+
+Beside the sampled frames, the recording keeps every change of a tag between the parts and the controllers,
+exact to the step (`src/core/live/tagChanges.ts`). That covers what the parts are handed (the program's outputs and
+the links' values) and what each part writes (sensors, feedback). The sim worker logs a change on the step it happens
+(`BehaviorBus`, only the app's worker turns this on) and ships the batch with each frame, so a pulse one step long is
+kept. The demo cell changes about nine such tags a simulated second, so the history is small. It is capped at 500,000
+changes. When older frames expire, or past the cap, the oldest changes are folded into the values they left, and the
+history says from which time it is exact. With recording off only the latest value of each tag is kept, so the history
+is exact again from the moment recording resumes. The program's own variables are not in it: the Watch sample covers
+those, and `trace_tags` follows them scan by scan. The person's **Recorded Watch values** table still shows samples.
+
+**Save recording** downloads the retained range. Choose **Save clip** to set the start and end in seconds.
+The local `.oiprec` file contains a JSON header followed by binary frames, including sampled signals and
+the available events in range. The header's `tags` holds the exact tag history for the clip: `exactFrom`, `start` (each
+tag's value at the clip's start) and `changes`, as `[time, tag, value, part?]` rows with `part` present when a part
+wrote the tag. It contains no scene assets or resumable physics state. From the repository
+root, run `node scripts/read-recording.mjs run.oiprec` to print a summary and one JSON line per sample, with each
+tag change as a line of its own (`"change": true`) before the first sample after it.
+Add a cargo id as the last argument for just that trajectory and Watch values.
+
+### Saving a recorded run as a project test
+
+Give the agent tool `save_run_as_test` a name and explicit checks, for example
+
+```json
+{
+  "name": "Dock stop opens the contact",
+  "duration": 6,
+  "checks": [{ "at": 2.5, "tag": "EStopDock", "equals": false }]
+}
+```
+
+Use `get_run_inputs` to choose times for the recording at hand. The agent tool divides completed
+step counts by the recorded rate. It requires that rate when creating a test. Duration defaults to
+the recorded prefix. A longer duration runs on without new interventions. If capture cut off early,
+extending past the cutoff requires `allowPartial`. The test uses the project's current program,
+library and layout. It carries no scene copy or recorded program. Its checks must pass before it
+is kept. Check `saved` in the result. A failed check or a project change during the test prevents saving.
+
+Buttons and switches become `uses`. The optional `actions` array stores other interventions, each with
+`at` in seconds and a `type`. Actions at the same time keep their order. PLC actions follow the scans due
+for completed steps and precede the next physics step.
+
+| Type | Additional fields |
+|---|---|
+| `writePlcVars` | `values` maps variable names to one-time values |
+| `forceTag` | `name` and `value` for a single manual write |
+| `setForces` | `forces` replaces the full held table. An empty object releases all forces |
+| `freezeBody`, `holdBody` | Authored cargo `partId` and a boolean `frozen` or `held` |
+| `moveBody` | Authored cargo `partId`, `position` and `rotation` (unit quaternion or null) |
+| `setHoldTarget` | Authored cargo `partId`, `position` and `rotationY` |
+| `setPilotBody` | `position` as an XYZ triple in metres, or null to leave |
+
+PLC action values are booleans, finite numbers or strings. The runner refuses a missing target.
+Runtime body IDs, external process images, dispenser commands and mid-run scene or program changes
+are reported as unsupported. Inspect the first 50 omissions and the total before choosing
+`allowPartial: true` to test just the supported interventions.
+
+**Deterministic replay check.** Run `node e2e/verify-reproduce.mjs` to capture a minute of the
+palletizing demo in Chromium and reproduce it in locked-down Node with the same single-thread Jolt build.
+The live PLC has its own worker. Node scans inline. Add `--bench` for alternating headless measurements
+with and without input capture. These timings exclude compilation, rendering and browser messaging.
+
+Input capture starts with Play when recording is enabled. Stop keeps the in-memory log until
+the next run, project load, part definition session or editor close. Read it through
+`SimClient.readRun()` or use the [agent tools](agent-tools.md). It holds the starting scene and
+ordered commands at the number of completed physics steps. It can include program source and external
+writes. The worker keeps repeated writes. Pause, stepping and speed only affect scheduling.
+A force or write follows the scans due for the completed step, including scans already requested on
+the PLC thread. Classify new worker messages in `src/sim/runInputs.ts`.
+
+Once per simulated second the worker hashes the typed controller memory before the next scan can
+start, then the cargo poses, linear and angular velocities and observable part outputs after physics.
+Replay reports the first mismatching checkpoint and checks the final world separately. An earlier
+difference can escape detection between checks or inside a script or solver. Use the same app and part
+versions. These checks do not establish compatibility across builds or physics backends.
+
+The log reserves an estimated 64 MiB for inputs and checks in addition to the starting scene. Reaching
+that limit, switching off recording or attaching an external controller module ends capture and keeps
+the prefix. Restart to capture from the beginning. The visual timeline and `.oiprec` export remain
+independent. The input log stays in memory and is left out of a saved recording unless **Include replay data** is
+ticked (or the agent passes `replay: true` to `export_recording`).
+
+**What was done by hand.** The worker notes each intervention at the step it took effect: a box frozen, held, moved,
+picked up or put down, a button or dispenser operated, a variable forced or written
+([core/flow/interventions.ts](../src/core/flow/interventions.ts)). Scene edits, tag ownership, a link's writes and the
+person walking are not noted. The replay strip marks them with a diamond, apart from the events' dots, and repeats of
+one action on one target within a second are one mark (a drag is many moves). An event on the same box or part after
+one says so under its details (**After: Froze Case 2 at 2.03 s**), and so do `get_simulation_events` and
+`inspect_event`. When input capture stops (the input log's limit, a compiled controller module, a fault, or recording
+turned off), the strip says **Exact replay until** that time, with the reason on hover, and hatches the track after it.
+
+**A replayable recording.** With **Include replay data**, the file's header also holds `replay`: the app build it was
+saved on and the input log, which carries the starting scene with its part code and the PLC program source. Share such a
+file only where the program may go. The log runs from the start of the run to the first checkpoint at or after the
+clip's end, at most a simulated second past it, so the whole clip replays and the replay is still checked at its end.
+`npm run replay-recording -- run.oiprec` replays it locked down, without the editor, and prints `verified`, the
+checkpoints checked and the first mismatch; it exits 1 when the replay does not match. Add `--at 14.8,14.825` for the
+state at those times, as `get_state_at_time` gives it (`--include`, `--variables`, `--match`, `--cargo`, `--parts`,
+`--window`). A file saved on another build can replay differently: the answer says `sameBuild: false`, and a mismatch
+then names the build as the likely reason. `read-recording` lists the replay data's build, length and input count, never
+its contents.
+
+The reproduction gate exercises the agent bridge before and after Stop. It checks a timer edit
+against the original run and verifies that the next Play and a project change clear the log.
+Add `--threaded` to exercise multithreaded Jolt in Chromium. For a larger headless measurement,
+set `OIP_REPLAY_SCALE=1` and run `npm test -- replayScale --silent=false`.
+
+An event's actions open from the **⋯** button at the end of its row or
+by right-clicking it. Ignore its kind on one component, on a particular sensor beam when available,
+or everywhere. **Ignored** lists the project's rules and lets you remove them. **Show ignored events**
+reveals the matching rows and replay markers without enabling pauses. Ignore rules take precedence
+over general and repeat breakpoints. They do not affect PLC change or zone arrival breakpoints.
+Rules are undoable project edits shared with collaborators. The visibility toggle is local. Ignored
+events still count toward the 2,000-record limit and remain in recordings and agent queries. Everywhere else
+that lists events marks them instead of dropping them: `test-project`, `check-flow` and the Tests overlay
+count them apart in the summary (`2 stalled, 3 ignored`) and tag their lines `(ignored)`. `check-flow --json`
+lists their ids in `ignoredIds`, and `get_problems` gives each one `ignored: true`. Facts never decide a test,
+so a rule changes what is listed, never a verdict.
+The Events JSON download follows the current filters.
+
+Open **Breakpoints** to choose conditions.
+From an event's actions, choose **Pause when this happens again** to match that event on the same component
+and link, regardless of cargo ID. **Custom breakpoints** lists these rules and any PLC change or arrival rules
+set by an agent. Uncheck a rule to suspend it, or remove it with the cross.
+Changes apply immediately. **Clear all** disables every breakpoint. When custom or agent-set rules would go too,
+it asks for a second click first.
+
+The pause banner names the matching rule and shows the pause time. **Review event** seeks to the event
+start if that sample is available. **Resume**, Stop or stepping past the hit dismisses the banner and
+keeps the last hit in the run log. **Set by agent** identifies rules configured through the agent tools.
+
+Breakpoints pause at the first step that confirms a matching event. Its start time can be earlier, for example
+when a box has been still for the selected stall duration. Merged episodes break once. A zone watches arrivals
+by cargo id, including bodies present on the first observed step. A PLC breakpoint compares the exact watch key
+once per physics step. A change that reverses within a step is invisible. Monitoring a variable can slow large
+programs because the worker synchronizes the controller and reads its memory each step. Zone and variable hits
+appear as the latest breakpoint, separate from the physical event list. Pausing the simulation does not pause
+an external controller.
+
 The demo cell gives a stall per row at the row former's blade stop, which is the accumulation it is built for, and
 a flicker per row as a case settles against the stop. A box line that runs off the end of its belt gives a `dropped`
 per box. Collecting facts costs a small fraction of a step even with a thousand cargo bodies in the scene.

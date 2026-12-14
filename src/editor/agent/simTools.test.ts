@@ -2,6 +2,9 @@
 // controller: what each sends the sim, and how it reads the answer. The worker's side is sim/worker.ts.
 import { describe, expect, it } from 'vitest'
 import { callAgentTool, type AgentController, type AgentToolContext } from './tools'
+import { Recording, RecordingEncoder } from '../../core/live/recording'
+import { TagChangeHistory } from '../../core/live/tagChanges'
+import { SimClient } from '../../sim/client'
 import { EditorStore } from '../store/store'
 import { CARGO_KIND_BOX } from '../../core/frame'
 import type { BoxFrame } from '../../core/frame'
@@ -27,6 +30,9 @@ function standIn(store: EditorStore, simTime = 0, hz = 60) {
     plcFault: null,
     lastFrame: frame(),
     sim: {
+      flowFacts: new SimClient().flowFacts,
+      interventions: new SimClient().interventions,
+      setFlowBreakpoints: SimClient.prototype.setFlowBreakpoints,
       runHz: hz,
       inspectCargo: (): Promise<CargoDetail> =>
         Promise.resolve({ simTime: t, ids: new Uint32Array([4]), velocities: new Float32Array([0.6, 0, -0.0004]), touching: [[4, ['belt_1', 'floor']]] }),
@@ -61,6 +67,62 @@ async function refused(c: AgentToolContext, name: string, args: unknown = {}): P
   if (r.ok) throw new Error(`${name} was expected to refuse`)
   return r.error
 }
+
+it('queries recorded positions, part tags and Watch values without stepping the run', async () => {
+  const { ctx, asked } = running(8)
+  const history = new Recording()
+  const encoder = new RecordingEncoder()
+  for (const simTime of [1, 2]) {
+    const frame = { ...ctx.controller!.lastFrame!, simTime, tags: { gate: { open: simTime === 2 } } }
+    history.accept(encoder.encode(frame, { scan: simTime }, false, history.budget))
+  }
+  Object.assign(ctx.controller!, { recording: { history, info: () => ({ frames: history.count }) } })
+  expect(await ok(ctx, 'get_recording')).toMatchObject({ frames: 2 })
+  expect(await ok(ctx, 'inspect_at_time', { time: 1.5, part: 'gate' })).toMatchObject({ tags: { open: false }, watch: { scan: 1 } })
+  expect(await ok(ctx, 'get_trajectory', { cargo: 4, from: 2 })).toMatchObject({ points: [{ time: 2, value: [1, 0.5, 0] }] })
+  expect(await ok(ctx, 'get_signal_history', { name: 'open', part: 'gate' })).toMatchObject({ points: [{ value: false }, { value: true }] })
+  expect(await ok(ctx, 'get_signal_history', { name: 'scan' })).toMatchObject({ points: [{ value: 1 }, { value: 2 }] })
+  expect(await refused(ctx, 'inspect_at_time', { time: 8 })).toMatch(/outside/)
+  expect(ctx.controller!.lastFrame!.simTime).toBe(8)
+  expect(asked).toEqual([])
+})
+
+it('answers a tag at the parts boundary from its exact history, a one-step pulse included, and a Watch name from samples', async () => {
+  const { ctx } = running(8)
+  const history = new Recording()
+  const encoder = new RecordingEncoder()
+  for (const simTime of [1, 2]) history.accept(encoder.encode({ ...ctx.controller!.lastFrame!, simTime }, { scan: simTime }, false, history.budget))
+  const tags = new TagChangeHistory()
+  tags.accept([{ t: 0, tag: 'Eye', value: false, part: 'eye1' }, { t: 0, tag: 'Run', value: false }])
+  tags.accept([{ t: 1.401, tag: 'Eye', value: true, part: 'eye1' }, { t: 1.402, tag: 'Eye', value: false, part: 'eye1' }])
+  Object.assign(ctx.controller!, { recording: { history, tags } })
+  expect(await ok(ctx, 'get_signal_history', { name: 'Eye', from: 1 })).toEqual({
+    exact: true, from: 1, valueAtFrom: false,
+    changes: [{ time: 1.401, value: true, part: 'eye1' }, { time: 1.402, value: false, part: 'eye1' }],
+  })
+  expect(await ok(ctx, 'get_signal_history', { name: 'Run' })).toMatchObject({ exact: true, from: 0, valueAtFrom: false, changes: [] })
+  // not a boundary tag: the Watch sample, as before
+  expect(await ok(ctx, 'get_signal_history', { name: 'scan' })).toMatchObject({ points: [{ value: 1 }, { value: 2 }] })
+  expect(await ok(ctx, 'inspect_at_time', { time: 1.5, part: 'eye1' })).toMatchObject({ tags: { Eye: false }, tagsExact: true })
+})
+
+it("show_replay_at puts the person's view at a recorded moment and turns the camera onto the cargo asked for", async () => {
+  const { ctx } = running(8)
+  const history = new Recording()
+  const encoder = new RecordingEncoder()
+  for (const simTime of [1, 2]) history.accept(encoder.encode({ ...ctx.controller!.lastFrame!, simTime }, {}, false, history.budget))
+  const seeks: number[] = []
+  const poses: { tx: number; ty: number; tz: number; px: number; py: number; pz: number }[] = []
+  const view = { restingPose: () => ({ px: 10, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 }), setCameraPose: (p: (typeof poses)[number]) => poses.push(p) }
+  Object.assign(ctx.controller!, { recording: { history, seek: (t: number) => seeks.push(t) }, view })
+  expect(await ok(ctx, 'show_replay_at', { time: 1.5, cargo: 4 })).toMatchObject({ time: 1.5, cargo: 4 })
+  expect(seeks).toEqual([1.5])
+  // looking along +x from 10 m away: the same direction, brought in to the far limit of 6 m
+  expect(poses).toEqual([{ tx: 1, ty: 0.5, tz: 0, px: 7, py: 0.5, pz: 0 }])
+  expect(await refused(ctx, 'show_replay_at', { time: 9 })).toMatch(/outside recording/)
+  expect(await refused(ctx, 'show_replay_at', { time: 1, cargo: 99 })).toMatch(/cargo 99/)
+  expect(seeks).toEqual([1.5])
+})
 
 describe('agent tools: holding the live sim', () => {
   it('pause holds the run where it is and says the sim time; resume lets it go', async () => {
@@ -117,4 +179,49 @@ describe('agent tools: holding the live sim', () => {
     expect(held.paused).toBe(true)
     expect((held.cargo as Record<string, unknown>[])[0]).toMatchObject({ id: 4, vel: [0.6, 0, -0], touching: ['belt_1', 'floor'] })
   })
+})
+
+it('shares event filters and breakpoint settings with the live sim', async () => {
+  const { ctx } = running()
+  const log = ctx.controller!.sim!.flowFacts
+  const fact = { id: 1, kind: 'dropped' as const, t: 2, part: 'belt', cargo: 4, at: [1, 2, 3] as [number, number, number], message: 'dropped' }
+  log.accept([fact])
+  expect(await ok(ctx, 'inspect_event', { id: 1 })).toEqual(fact)
+  expect(await refused(ctx, 'ignore_event', { kind: 'flicker', link: 'beam' })).toMatch(/part/)
+  expect(await refused(ctx, 'ignore_event', { kind: 'stalled', part: 'missing' })).toMatch(/no part/)
+  const rule = { kind: 'dropped' }
+  expect(await ok(ctx, 'ignore_event', rule)).toMatchObject({ changed: true })
+  expect(await ok(ctx, 'ignore_event', rule)).toMatchObject({ changed: false })
+  expect(await ok(ctx, 'list_ignored_events')).toMatchObject({ rules: [rule] })
+  expect(await ok(ctx, 'get_simulation_events')).toMatchObject({ events: [fact], ignoredIds: [1] })
+  expect(await ok(ctx, 'remove_event_ignore', rule)).toMatchObject({ changed: true })
+  expect(await ok(ctx, 'list_ignored_events')).toEqual({ rules: [] })
+  expect((await ok(ctx, 'get_simulation_events', { cargo: 4 })).events).toEqual([fact])
+  expect((await ok(ctx, 'get_simulation_events', { beforeId: 1 })).events).toEqual([])
+  // a box picked up by hand before it dropped: the event says so, and one on another box does not
+  const done = ctx.controller!.sim!.interventions
+  done.accept([{ t: 1, type: 'grabBody', body: 4 }, { t: 1.2, type: 'releaseBody', body: 4 }, { t: 1.5, type: 'freezeBody', part: 'other', on: true }])
+  expect((await ok(ctx, 'inspect_event', { id: 1 })).after).toEqual({ t: 1.2, type: 'releaseBody', body: 4 })
+  expect(await ok(ctx, 'get_simulation_events')).toMatchObject({ events: [{ id: 1, after: { type: 'releaseBody' } }] })
+  done.accept([{ t: 2.5, type: 'freezeBody', body: 4, on: true }])
+  expect((await ok(ctx, 'inspect_event', { id: 1 })).after).toMatchObject({ type: 'releaseBody' })
+  expect(await refused(ctx, 'set_simulation_breakpoints', { kinds: ['unknown'] })).toMatch(/unknown/)
+  await ok(ctx, 'set_simulation_breakpoints', { kinds: ['dropped'] })
+  expect(log.breakpoints.kinds).toEqual(['dropped'])
+  expect(log.breakpoints.setByAgent).toEqual(['dropped'])
+  expect(await ok(ctx, 'run_until_event', { seconds: 1 })).toMatchObject({ paused: true, steps: 60 })
+  await ok(ctx, 'set_simulation_breakpoints', {
+    kinds: [], variable: 'Count', variableLabel: 'Cycle count changes',
+    zonePart: 'sink', zoneLink: 'mouth', zoneLabel: 'Product reaches the exit',
+  })
+  expect(log.activeCount).toBe(2)
+  expect(log.breakpoints.setByAgent).toEqual(['variable', 'zone'])
+  expect((await ok(ctx, 'get_simulation_events')).breakpoints).toMatchObject({
+    variableLabel: 'Cycle count changes', zoneLabel: 'Product reaches the exit',
+  })
+  log.configure({ ...log.breakpoints, variableDisabled: true, zoneDisabled: true })
+  expect(log.activeCount).toBe(0)
+  expect(await refused(ctx, 'run_until_event')).toMatch(/set_simulation_breakpoints/)
+  await ok(ctx, 'set_simulation_breakpoints', { kinds: [] })
+  expect(await refused(ctx, 'run_until_event')).toMatch(/set_simulation_breakpoints/)
 })

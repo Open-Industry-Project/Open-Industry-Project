@@ -145,7 +145,7 @@ export interface Command {
   run(ctx: CommandCtx): void
 }
 
-import { DOCK_PANEL_TITLES, type DockPanelId } from './dockLayout'
+import { DOCK_COMMAND_TITLES, type DockPanelId } from './dockLayout'
 import { SIM_SPEEDS, steppedSpeed, type SimSpeed } from './simSpeeds'
 export { SIM_SPEEDS, type SimSpeed }
 
@@ -291,7 +291,7 @@ const shelvablePart = (ctx: CommandCtx): PartPackage | undefined => {
   return copy && !sameAsBuiltIn(copy, ctx.state.bundledPackages.find((b) => b.id === copy.id)) ? copy : undefined
 }
 
-/** a command per dock panel that brings it forward, under the panel's tab label; in DOCK_PANEL_TITLES' order */
+/** a command per dock panel that brings it forward, in DOCK_COMMAND_TITLES' order */
 const PANEL_COMMANDS: readonly (readonly [id: string, panel: DockPanelId])[] = [
   ['view.scene', 'tree'],
   ['view.inspector', 'inspector'],
@@ -300,6 +300,7 @@ const PANEL_COMMANDS: readonly (readonly [id: string, panel: DockPanelId])[] = [
   ['view.history', 'history'],
   ['view.problems', 'problems'],
   ['view.watch', 'watch'],
+  ['view.events', 'events'],
   ['view.lesson', 'lesson'],
 ]
 
@@ -1146,7 +1147,7 @@ const COMMAND_DEFS: readonly Command[] = [
   ...PANEL_COMMANDS.map(
     ([id, panel]): Command => ({
       id,
-      label: DOCK_PANEL_TITLES[panel],
+      label: DOCK_COMMAND_TITLES[panel],
       group: 'View',
       run: ({ store }) => store.revealPanel(panel),
     }),

@@ -479,6 +479,16 @@ describe('agent tools: the program', () => {
     expect('flowFacts' in ((await ok(ctx(), 'get_problems')) as object)).toBe(false)
   })
 
+  it("get_problems marks the facts the project's ignore rules match, and keeps them", async () => {
+    const dropped = { id: 1, kind: 'dropped', t: 1, at: [0, 0, 0], part: 'belt', message: 'dropped' }
+    const stalled = { id: 2, kind: 'stalled', t: 2, at: [0, 0, 0], part: 'belt', message: 'stalled' }
+    const controller = { plcFault: null, sim: { flowFacts: { all: () => [dropped, stalled] } } } as unknown as AgentController
+    const c = ctx(controller)
+    await ok(c, 'ignore_event', { kind: 'stalled' })
+    const r = (await ok(c, 'get_problems')) as { flowFacts: { kind: string; ignored?: boolean }[] }
+    expect(r.flowFacts.map((f) => [f.kind, f.ignored ?? false])).toEqual([['dropped', false], ['stalled', true]])
+  })
+
   it("get_problems carries the folder banner's error and note, outside the counts", async () => {
     const c = ctx()
     expect(Object.keys((await ok(c, 'get_problems')) as object)).not.toContain('folderNote')
@@ -807,5 +817,43 @@ describe('agent tools: run_test', () => {
     expect(await refused(c, 'run_test', { spec: both })).toMatch(/or min and max together for a range/)
     runProjectTests.mockResolvedValue([{ name: 'test-1', ok: false, error: 'the run threw' }])
     expect(await refused(c, 'run_test', { spec: { duration: 1, checks: [{ tag: 'A', at: 0, equals: true }] } })).toBe('the run threw')
+  })
+})
+
+describe('save_run_as_test', () => {
+  const args = { name: 'Recorded start', checks: [{ at: 1, tag: 'Run', equals: true }] }
+  function recorded(unsupportedCount = 0) {
+    const sim = {
+      runEpoch: 1,
+      sendRun(port: MessagePort) {
+        port.postMessage({ actions: [], uses: [], unsupportedCount, unsupported: [], hz: 60, duration: 1, recordedUntil: 1 })
+        port.close()
+      },
+    }
+    return ctx({ sim } as unknown as AgentController)
+  }
+
+  it('requires checks and explicit permission to omit unsupported interventions', async () => {
+    const c = recorded(1)
+    expect(await refused(c, 'save_run_as_test', { ...args, checks: [] })).toMatch(/check/)
+    expect(await ok(c, 'save_run_as_test', args)).toMatchObject({ saved: false, unsupportedCount: 1 })
+    expect(runProjectTests).not.toHaveBeenCalled()
+    runProjectTests.mockResolvedValue([{ name: args.name, ok: true, result: { checks: [{ ok: true }] } }])
+    expect(await ok(c, 'save_run_as_test', { ...args, allowPartial: true })).toMatchObject({ saved: true })
+    expect(c.store.projectTests()).toEqual([{ ...args, duration: 1 }])
+    expect(await refused(c, 'save_run_as_test', args)).toMatch(/already exists/)
+    runProjectTests.mockResolvedValue([{ name: args.name, ok: false, result: { checks: [{ ok: false }] } }])
+    expect(await ok(c, 'save_run_as_test', { ...args, replace: true, allowPartial: true })).toMatchObject({ saved: false })
+    expect(c.store.projectTests()).toEqual([{ ...args, duration: 1 }])
+  })
+
+  it('refuses to save a verdict for an earlier revision', async () => {
+    const c = recorded()
+    runProjectTests.mockImplementation(async () => {
+      c.store.setStProgram('VAR Run : BOOL; END_VAR Run := FALSE;')
+      return [{ name: args.name, ok: true, result: { checks: [{ ok: true }] } }]
+    })
+    expect(await refused(c, 'save_run_as_test', args)).toMatch(/changed during verification/)
+    expect(c.store.projectTests()).toHaveLength(0)
   })
 })

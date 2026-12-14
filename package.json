@@ -34,6 +34,7 @@
     "build-test-project": "node scripts/build-test-project.mjs",
     "check-flow": "node scripts/check-flow.mjs",
     "bench-sim": "node scripts/bench-sim.mjs",
+    "replay-recording": "node scripts/replay-recording.mjs",
     "check-st": "node scripts/check-st.mjs",
     "catalog": "node scripts/catalog.mjs",
     "check-part": "node scripts/check-part.mjs",

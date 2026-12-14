@@ -55,6 +55,7 @@ import { assertTextRuns,
   findPart,
   knownPackages,
   needController,
+  optBool,
   optNum,
   optObj,
   optStr,
@@ -75,8 +76,11 @@ import { installShelfPart, listShelfParts, putPartOnShelf } from './shelfTools'
 import { checkProgram, getPou, listPous, setPou, traceTags } from './programTools'
 import { CARGO_LIST_MAX, captureView, deleteTest, duplicatePartsTool, getCargo, undoTool } from './viewTools'
 import { deleteTutorial, listTutorials, saveTutorial, showWalkthroughTool } from './tutorialTools'
-import { pauseTool, resumeTool, stepTool } from './simTools'
+import { recordedStimuli, recordingTools } from './recordingTools'
+import { eventTools, pauseTool, resumeTool, stepTool } from './simTools'
 import { getContext, syncFolder } from './contextTools'
+import { ignoredEvent } from '../../core/flow/eventRules'
+import { documentSceneOf } from '../store/storeDocument'
 import { assignControllerTool, listControllers, runInstanceOnTool, setControllerTool } from './controllerTools'
 
 export { AGENT_LABEL, AgentImageResult, AgentToolError, agentResultText }
@@ -771,7 +775,8 @@ const getProblems: AgentTool = {
     'Check the scene the way the Problems panel does: program compile errors, wiring (tags nothing drives or reads, ' +
     'two writers, type clashes), part build and runtime errors. Also notes on what could not be checked. `flowFacts` ' +
     '(not shown in the panel) lists what physically happened in the current or last run (a box spawned inside a deck, dropped, tipped, held still on a running ' +
-    'conveyor, an eye flickering): facts, not errors, so judge them against what the line is meant to do. ' +
+    'conveyor, an eye flickering): facts, not errors, so judge them against what the line is meant to do. A fact the ' +
+    'project\'s event ignore rules match carries `ignored: true`; the Events dock hides it. ' +
     '`folderError` (the project folder cannot be read or synced, so edits made there do not load) and `folderNote` ' +
     '(files in the folder that project.json does not list, so loading ignored them) are the folder banner\'s text.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -780,12 +785,13 @@ const getProblems: AgentTool = {
     const facts = ctx.controller?.sim?.flowFacts.all() ?? []
     // the folder banner: an agent writing files into the folder has no other way to learn a write did nothing
     const { folderError, folderNote } = ctx.store.getState()
+    const ignored = documentSceneOf(ctx.store.getState()).ignoredEvents
     return {
       ...(folderError ? { folderError } : {}),
       ...(folderNote ? { folderNote } : {}),
       ...(facts.length > 0
         ? {
-            flowFacts: facts.slice(-AGENT_FLOW_FACTS).map((f) => ({ kind: f.kind, t: f.t, message: f.message, ...(f.part ? { part: f.part } : {}) })),
+            flowFacts: facts.slice(-AGENT_FLOW_FACTS).map((f) => ({ kind: f.kind, t: f.t, message: f.message, ...(f.part ? { part: f.part } : {}), ...(ignoredEvent(ignored, f) ? { ignored: true } : {}) })),
             ...(facts.length > AGENT_FLOW_FACTS ? { flowFactsOmitted: facts.length - AGENT_FLOW_FACTS } : {}),
           }
         : {}),
@@ -1004,7 +1010,7 @@ const runTest: AgentTool = {
   inputSchema: {
     type: 'object',
     properties: {
-      spec: { type: 'object', description: 'a test spec: { name?, duration, inputs?, uses?, faults?, checks, scanMs? }' },
+      spec: { type: 'object', description: 'a test spec: { name?, duration, inputs?, uses?, actions?, faults?, checks, scanMs? }' },
       trace: { type: 'array', items: { type: 'string' }, description: 'tag names to record through the run' },
       cargo: { type: 'array', items: { type: 'number' }, description: `sim times (s) at which to list the cargo, at most ${CARGO_TIMES_MAX}` },
     },
@@ -1057,6 +1063,60 @@ function cargoView(r: ProjectTestRun): Record<string, unknown> {
   }
 }
 
+const saveRunAsTest: AgentTool = {
+  name: 'save_run_as_test',
+  description: 'Turn the current or last local run into a named regression test against the current project. Supply explicit project test checks. Only saves a passing test. Duration defaults to the recorded prefix. Inspect unsupported inputs before opting into allowPartial. Set replace to overwrite an existing test.',
+  inputSchema: {
+    type: 'object', additionalProperties: false, required: ['name', 'checks'],
+    properties: {
+      name: { type: 'string', minLength: 1 },
+      checks: { type: 'array', minItems: 1, items: { type: 'object' }, description: 'Same temporal tag or physical probe assertions as run_test' },
+      duration: { type: 'number', exclusiveMinimum: 0, description: 'Seconds. A shorter run excludes later inputs. A longer one continues without new interventions.' },
+      allowPartial: { type: 'boolean' },
+      replace: { type: 'boolean' },
+    },
+  },
+  async run(ctx, args) {
+    const { store } = ctx
+    assertEditable(store)
+    assertTextRuns(store)
+    const name = str(args, 'name').trim()
+    if (!name) throw new AgentToolError('A test needs a name')
+    const duration = optNum(args, 'duration')
+    const allowPartial = optBool(args, 'allowPartial')
+    const existing = store.projectTests().find(t => t.name === name)
+    if (!optBool(args, 'replace') && existing) throw new AgentToolError('A test with this name already exists. Set replace to replace it.')
+    if (!Array.isArray(args.checks) || !args.checks.length) throw new AgentToolError('Provide at least one explicit check')
+    const sim = needController(ctx).sim
+    const epoch = sim?.runEpoch
+    const { uses, actions, ...report } = await recordedStimuli(ctx, duration)
+    if (store.getState().simHz !== report.hz) throw new AgentToolError('The physics rate changed since recording. Restore it or record another run.')
+    const spec = checkedSpec({ spec: { name, duration: report.duration, uses, actions, checks: args.checks } })
+    const info = { name, ...report, uses: uses.length, actions: actions.length }
+    if (!allowPartial && (report.unsupportedCount || (report.cutoff && report.duration > report.recordedUntil))) {
+      return { ...info, saved: false, reason: 'Review omitted interventions or the recording cutoff. Set allowPartial to test without them.' }
+    }
+    const project = store.snapshotProject()
+    const before = store.getState()
+    const { runProjectTests } = await import('../project/projectTestsRun')
+    const [result] = await runProjectTests({ ...project, tests: [spec] })
+    if (!result) throw new AgentToolError('The test did not run')
+    const response = { ...info, ...verdict(result) }
+    if (!result.ok) return { ...response, saved: false }
+    assertEditable(store)
+    assertTextRuns(store)
+    const now = store.getState()
+    if (sim?.runEpoch !== epoch || before.scene !== now.scene || before.stProgram !== now.stProgram ||
+        before.stScanMs !== now.stScanMs || before.controller !== now.controller || before.simHz !== now.simHz ||
+        before.userPackages !== now.userPackages || before.stDialect !== now.stDialect ||
+        store.projectTests().find(t => t.name === name) !== existing) {
+      throw new AgentToolError('The run, project or target test changed during verification. Nothing was saved.')
+    }
+    if (!store.saveProjectTest(spec)) throw new AgentToolError('This editor cannot keep project tests')
+    return { ...response, saved: true }
+  },
+}
+
 const saveTest: AgentTool = {
   name: 'save_test',
   description:
@@ -1065,7 +1125,7 @@ const saveTest: AgentTool = {
     'run_test it first: this keeps it, it does not check it passes.',
   inputSchema: {
     type: 'object',
-    properties: { spec: { type: 'object', description: 'a test spec with a name: { name, duration, inputs?, uses?, faults?, checks }' } },
+    properties: { spec: { type: 'object', description: 'a test spec with a name: { name, duration, inputs?, uses?, actions?, faults?, checks }' } },
     required: ['spec'],
     additionalProperties: false,
   },
@@ -1159,6 +1219,8 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   pauseTool,
   resumeTool,
   stepTool,
+  ...eventTools,
+  ...recordingTools,
   getTags,
   setTag,
   forceTag,
@@ -1166,6 +1228,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   traceTags,
   getCargo,
   runTest,
+  saveRunAsTest,
   saveTest,
   listTests,
   deleteTest,
@@ -1202,6 +1265,18 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'get_io_list',
   'list_controllers',
   'get_problems',
+  'list_ignored_events',
+  'get_simulation_events',
+  'get_recording',
+  'get_run_inputs',
+  'reproduce_run',
+  'retest_run',
+  'get_state_at_time',
+  'inspect_at_time',
+  'get_trajectory',
+  'get_signal_history',
+  'capture_at_time',
+  'inspect_event',
   'capture_view',
   'get_tags',
   'trace_tags',

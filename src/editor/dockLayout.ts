@@ -13,7 +13,7 @@
 
 import { defineMessages, t } from '../core/i18n'
 
-export type DockPanelId = 'tree' | 'inspector' | 'catalog' | 'st' | 'history' | 'problems' | 'watch' | 'lesson'
+export type DockPanelId = 'tree' | 'inspector' | 'catalog' | 'st' | 'history' | 'problems' | 'watch' | 'events' | 'lesson'
 export type DockSlotId =
   | 'leftTop'
   | 'leftBottom'
@@ -49,7 +49,7 @@ const COLUMN_IDS: DockColumnId[] = ['left', 'left2', 'right', 'right2']
 export type DockLocation = DockSlotId | 'floating' | 'popout'
 
 /** every movable panel */
-export const ALL_PANELS: DockPanelId[] = ['tree', 'inspector', 'catalog', 'st', 'history', 'problems', 'watch', 'lesson']
+export const ALL_PANELS: DockPanelId[] = ['tree', 'inspector', 'catalog', 'st', 'history', 'problems', 'watch', 'events', 'lesson']
 
 /** panels that can be detached into a floating window (only the PLC editor) */
 export const FLOATABLE_PANELS: DockPanelId[] = ['st']
@@ -95,8 +95,11 @@ export const DOCK_PANEL_TITLES: Record<DockPanelId, string> = {
   history: 'History',
   problems: 'Problems',
   watch: 'Watch',
+  events: 'Events',
   lesson: 'Lesson',
 }
+
+export const DOCK_COMMAND_TITLES = { ...DOCK_PANEL_TITLES, events: 'Simulation Events' }
 
 // The ids are `dock.panel.<panel>`: the boot skeleton's inline script finds the cached translations by that prefix.
 const PANEL_TITLE = defineMessages('dock.panel', DOCK_PANEL_TITLES)
@@ -153,6 +156,7 @@ const DEFAULT_LOCATION: Record<DockPanelId, DockSlotId | 'floating'> = {
   history: 'leftTop',
   problems: 'bottom',
   watch: 'bottom',
+  events: 'bottom',
   // Under the Inspector. That column runs the window's full height beside the bottom dock, so a tall PLC editor
   // takes nothing from the lesson. Under the Scene tree it was left about 200px, with the step's button out of sight.
   lesson: 'rightBottom',
@@ -232,7 +236,7 @@ export function defaultDockLayout(): DockLayout {
     rightBottom: ['lesson'],
     rightTop2: [],
     rightBottom2: [],
-    bottom: ['catalog', 'st', 'problems', 'watch'],
+    bottom: ['catalog', 'st', 'problems', 'watch', 'events'],
     floating: [],
     popout: [],
     active: {
@@ -736,6 +740,7 @@ export const DEFAULT_BOTTOM_HEIGHT: Record<DockPanelId, number | { share: number
   st: { share: 0.45 },
   problems: 230,
   watch: 230,
+  events: 260,
   tree: 230,
   inspector: 230,
   history: 230,
@@ -851,7 +856,7 @@ export function buildDockGrid(layout: DockLayout, sizes: DockSizes): DockGridSty
   if (layout.maximized) {
     return {
       gridTemplateColumns: 'minmax(0, 1fr)',
-      gridTemplateRows: '48px minmax(0, 1fr)',
+      gridTemplateRows: 'minmax(48px, auto) minmax(0, 1fr)',
       gridTemplateAreas: '"toolbar" "viewport"',
     }
   }
@@ -895,7 +900,7 @@ export function buildDockGrid(layout: DockLayout, sizes: DockSizes): DockGridSty
   // columns and their gutters carried on down from the row above
   const viewportCol = mid.indexOf('viewport')
   const underLeft = (name: string): string => [...Array(viewportCol + 1).fill(name), ...mid.slice(viewportCol + 1)].join(' ')
-  const rows = [`${TOOLBAR_ROW}px`, 'minmax(0, 1fr)']
+  const rows = [`minmax(${TOOLBAR_ROW}px, auto)`, 'minmax(0, 1fr)']
   const areas = [span('toolbar'), mid.join(' ')]
   if (hasBottom) {
     if (layout.bottomCollapsed) {

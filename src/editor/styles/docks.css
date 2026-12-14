@@ -69,6 +69,27 @@
   letter-spacing: 0.04em;
 }
 
+.dock-event-count {
+  margin-inline-start: 5px;
+  padding: 1px 5px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+}
+
+.dock-event-armed {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-start: 6px;
+  border-radius: 50%;
+  background: light-dark(#c53335, #ff7779);
+  vertical-align: middle;
+}
+
 .dock-slot-tab:hover:not(:disabled) {
   background: var(--control-alt);
   color: var(--text);

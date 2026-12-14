@@ -3,6 +3,7 @@ import { defineMessages, t } from '../../core/i18n'
 import type { EditorController } from '../controller'
 import { dockPanelTitle, type DockPanelId } from '../dockLayout'
 import type { EditorState, EditorStore } from '../store/store'
+import { EventIndicators } from './DockSlot'
 import { ProblemRows, useProblemsReport } from './ProblemsPanel'
 import { MaximizeIcon, OverflowIcon, RestoreIcon } from './toolbarIcons'
 
@@ -19,6 +20,7 @@ const icons: Record<DockPanelId, string> = {
   st: 'M5 5h10v10H5zM8 2v3m4-3v3M8 15v3m4-3v3M2 8h3m-3 4h3m10-4h3m-3 4h3',
   problems: 'M10 3 2 17h16zM10 8v3m0 3v.1',
   watch: 'M1 10Q10 -3 19 10Q10 23 1 10ZM13 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  events: 'M1 10h4l3-7 4 14 3-7h4',
   history: 'M3 9a7 7 0 1 1 2 6M3 4v5h5m2-3v5l3 2',
   lesson: 'M10 5Q6 3 2 4v12q4-1 8 1 4-2 8-1V4q-4-1-8 1v12',
 }
@@ -66,6 +68,7 @@ export function CompactDock({ active, maximized, showPlc, showLesson, select, re
       }}>
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d={icons[id]} /></svg>
       <span>{dockPanelTitle(id)}</span>
+      {id === 'events' && props.controller && <EventIndicators log={props.controller.sim.flowFacts} />}
       {id === 'problems' && count > 0 && <b>{count}</b>}
     </button>
   )

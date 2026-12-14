@@ -989,3 +989,35 @@ describe('runProjectTest - the Spawner under a program', () => {
     expect(fed.checks.filter((c) => !c.ok).map((c) => c.detail)).toEqual([])
   })
 })
+
+describe('recorded actions', () => {
+  afterEach(() => unregisterPackage('test.echo'))
+
+  it('keeps same-step writes in order and releases a held value after the scheduled scan', () => {
+    const result = runProjectTest(Jolt, project(), {
+      duration: 1,
+      actions: [
+        { at: 0, type: 'writePlcVars', values: { Start: false } },
+        { at: 0, type: 'forceTag', name: 'Start', value: true },
+        { at: 0.2, type: 'setForces', forces: { Cmd: false } },
+        { at: 0.6, type: 'setForces', forces: {} },
+      ],
+      checks: [
+        { at: 0.15, tag: 'Echoed', equals: true },
+        { at: 0.4, tag: 'Echoed', equals: false },
+        { at: 0.8, tag: 'Echoed', equals: true },
+      ],
+    })
+    expect(result.checks.map(c => c.ok)).toEqual([true, true, true])
+  })
+
+  it('rejects a stale variable or cargo target before trusting a passing assertion', () => {
+    const spec = { duration: 1, checks: [{ at: 1, tag: 'Cmd', equals: false }] }
+    expect(() => runProjectTest(Jolt, project(), {
+      ...spec, actions: [{ at: 0, type: 'writePlcVars', values: { Missing: 1 } }],
+    })).toThrow(/Missing/)
+    expect(() => runProjectTest(Jolt, project(), {
+      ...spec, actions: [{ at: 0, type: 'freezeBody', partId: 'e', frozen: true }],
+    })).toThrow(/Missing cargo/)
+  })
+})

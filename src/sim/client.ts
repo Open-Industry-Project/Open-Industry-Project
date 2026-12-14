@@ -1,5 +1,8 @@
+import type { RunLog } from './runLog'
 import type { BoxFrame } from '../core/frame'
 import { FlowFactLog } from '../core/flow/flowFactLog'
+import type { TagChange } from '../core/live/tagChanges'
+import { InterventionLog } from '../core/flow/interventions'
 import { clearPartDiagnostics, notePartDiagnosticsDropped, reportPartDiagnostic } from '../core/parts/partDiagnostics'
 import { partSandboxActive } from '../core/parts/partSandbox'
 import { PART_CALL_BEACON_BYTES, readPartCallBeacon } from '../core/parts/partScript'
@@ -77,6 +80,25 @@ export class SimClient {
    *  stall) arrives again under its id when it ends, and replaces its first record. Kept after Stop, cleared on each
    *  start; the Problems dock subscribes to it (core/flow/flowFactLog.ts). */
   readonly flowFacts = new FlowFactLog()
+  onBreakpoint: () => void = () => {}
+  /** What was done to the current run by hand (core/flow/interventions.ts), kept and cleared as the flow facts are. */
+  readonly interventions = new InterventionLog()
+  /** when input capture stopped in this run, so its replay is exact only to `t`; null while capture goes on */
+  replayCut: { reason: NonNullable<RunLog['cutoff']>; t: number } | null = null
+  onReplayCut: () => void = () => {}
+  /** each frame's tag changes between the parts and the controllers, at their steps (core/live/tagChanges.ts) */
+  onTagChanges: (changes: readonly TagChange[]) => void = () => {}
+
+  setIgnoredEvents(rules: FlowFactLog['ignored']): void {
+    if (rules === this.flowFacts.ignored) return
+    this.flowFacts.setIgnored(rules)
+    if (this._running) this.post({ type: 'flowBreakpoints', config: this.flowFacts.activeBreakpoints })
+  }
+
+  setFlowBreakpoints(config: FlowFactLog['breakpoints']): void {
+    this.flowFacts.configure(config)
+    if (this._running) this.post({ type: 'flowBreakpoints', config: this.flowFacts.activeBreakpoints })
+  }
   /** the last `partIds` / `dressings` the worker sent: it omits them while unchanged (frameWire.ts), and every
    *  frame handed on re-attaches these, so consumers still see a complete BoxFrame */
   private readonly frameWire = new FrameWireDecoder()
@@ -111,7 +133,7 @@ export class SimClient {
   private framed = false
   private watchdog: ReturnType<typeof setInterval> | null = null
   /** callers waiting on a 'stepped' or 'cargoDetail' answer, by seq; each gets null when the run ends first */
-  private readonly waiters = new Map<number, (msg: StepDone | CargoDetail | null) => void>()
+  private readonly waiters = new Map<number, (msg: StepDone | CargoDetail | RunLog | null) => void>()
   private nextSeq = 1
   /** the key set of the program whose table arrived last (core/watchKeys.ts), by the worker's number for it */
   private watchKeySet: { of: number; set: object; layout: WatchLayout | null } | null = null
@@ -156,7 +178,14 @@ export class SimClient {
         this.lastAliveAt = performance.now()
         this.framed = true
         this.stepStats = msg.stepStats
-        if (msg.flowFacts) this.flowFacts.accept(msg.flowFacts)
+        if (msg.flowFacts || msg.breakpoint || msg.flowOverflow) this.flowFacts.accept(msg.flowFacts ?? [], msg.flowOverflow, msg.breakpoint, this._running ? msg.simTime : undefined)
+        if (this.flowFacts.pause && msg.simTime > this.flowFacts.pause.time) this.flowFacts.clearPause()
+        if (msg.tagChanges) this.onTagChanges(msg.tagChanges)
+        if (msg.replayCut) {
+          this.replayCut = msg.replayCut
+          this.onReplayCut()
+        }
+        if (msg.interventions) this.interventions.accept(msg.interventions)
         // (the variable table rides only some frames - plcHost.ts WATCH_HZ: between them the last one stands)
         if (msg.plc) {
           // the table itself, or a copy of the program's memory to read it from (core/watchTable.ts); neither on a
@@ -196,12 +225,13 @@ export class SimClient {
         }
         this.frameTap?.(frame)
         this.onFrame(frame)
+        if (msg.breakpoint) this.onBreakpoint()
       } else if (msg.type === 'alive') {
         this.lastAliveAt = performance.now()
-      } else if (msg.type === 'stepped' || msg.type === 'cargoDetail') {
+      } else if (msg.type === 'stepped' || msg.type === 'cargoDetail' || msg.type === 'runLog') {
         const done = this.waiters.get(msg.seq)
         this.waiters.delete(msg.seq)
-        done?.(msg)
+        done?.(msg.type === 'runLog' ? msg.log : msg)
       } else if (msg.type === 'error') {
         this.onError(msg.message)
       } else if (msg.type === 'plcFault') {
@@ -254,16 +284,19 @@ export class SimClient {
    * frame 1 reading its authored state instead of the program's (protocol.ts, 'beginStepping'). A caller
    * that passes it MUST call beginStepping, or the world never steps; put it in a `finally`.
    */
-  start(scene: SceneJSON, hz: SimRate = DEFAULT_SIM_HZ, opts?: { deferStepping?: boolean }): void {
+  start(scene: SceneJSON, hz: SimRate = DEFAULT_SIM_HZ, opts?: { deferStepping?: boolean; recordInputs?: boolean }): void {
     if (this._running) return
+    this.replayEpoch++
     this._running = true
     this.runHz = hz
     this.plcState = null // fresh world: no program until the controller's attach lands
     this.flowFacts.clear()
+    this.interventions.clear()
+    this.replayCut = null
     this.clock.reset()
     this.ensureWorker()
     this.lastSent = scene
-    this.post({ type: 'start', scene, hz, deferStepping: opts?.deferStepping, sandboxed: partSandboxActive() })
+    this.post({ type: 'start', recordInputs: opts?.recordInputs, breakpoints: this.flowFacts.activeBreakpoints, scene, hz, deferStepping: opts?.deferStepping, sandboxed: partSandboxActive() })
     const ask = this.dispenseOnStart
     this.dispenseOnStart = null
     if (ask && performance.now() - ask.at < DISPENSE_ON_START_MS) this.post({ type: 'dispense', partId: ask.partId, link: ask.link })
@@ -311,6 +344,7 @@ export class SimClient {
   private endHungWorker(): void {
     this.disarmWatchdog()
     this._running = false
+    this.flowFacts.clearPause()
     this.runHz = null
     this.plcState = null
     this.clock.reset()
@@ -401,6 +435,7 @@ export class SimClient {
   setPaused(paused: boolean): void {
     this.clock.reset() // real time passes while paused and the sim doesn't: not a stall
     if (!this._running) return
+    if (!paused) this.flowFacts.clearPause()
     this.post({ type: 'setPaused', paused })
   }
 
@@ -421,12 +456,39 @@ export class SimClient {
     return this.ask((seq) => ({ type: 'inspectCargo', seq })) as Promise<CargoDetail | null>
   }
 
-  private ask(msg: (seq: number) => MainToWorker): Promise<StepDone | CargoDetail | null> {
-    if (!this._running) return Promise.resolve(null)
+  endCapture(): void {
+    if (this._running) this.post({ type: 'endCapture' })
+  }
+
+  private replayEpoch = 0
+  get runEpoch(): number { return this.replayEpoch }
+
+  forgetRun(): void {
+    this.replayEpoch++
+    if (this.worker) this.post({ type: 'forgetRun' })
+  }
+
+  /** Send directly to the replay worker, or send a bounded input page to the caller. */
+  sendRun(port: MessagePort, offset?: number, stimuli?: { duration?: number }): void {
+    if (!this.worker) {
+      port.postMessage(null)
+      port.close()
+      return
+    }
+    this.worker.postMessage({ type: 'sendRun', port, offset, stimuli } satisfies MainToWorker, [port])
+  }
+
+  readRun(): Promise<RunLog | null> {
+    return this.ask(seq => ({ type: 'readRun', seq })) as Promise<RunLog | null>
+  }
+
+  private ask(msg: (seq: number) => MainToWorker): Promise<StepDone | CargoDetail | RunLog | null> {
     const seq = this.nextSeq++
+    const request = msg(seq)
+    if (request.type === 'readRun' ? !this.worker : !this._running) return Promise.resolve(null)
     return new Promise((resolve) => {
       this.waiters.set(seq, resolve)
-      this.post(msg(seq))
+      this.post(request)
     })
   }
 
@@ -540,6 +602,7 @@ export class SimClient {
   stop(): void {
     if (!this._running) return
     this._running = false
+    this.flowFacts.clearPause()
     this.runHz = null
     this.plcState = null // the worker drops its program with the world ('stop' handler); `forces` stay for the next run
     this.clock.reset()

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import type { FlowFactLog } from '../../core/flow/flowFactLog'
 import { DockSlot } from './DockSlot'
 import { ResizeGutter } from './ResizeGutter'
 import { columnOf, isColumnCollapsed, type DockLayout, type DockPanelId, type DockSide, type DockSlotId } from '../dockLayout'
@@ -27,6 +28,7 @@ interface DockColumnProps {
   canFloat?: (panel: DockPanelId) => boolean
   onPopout?: (panel: DockPanelId) => void
   canPopout?: (panel: DockPanelId) => boolean
+  eventLog?: FlowFactLog
   renderPanel: (panel: DockPanelId) => ReactNode
 }
 
@@ -54,6 +56,7 @@ export function DockColumn({
   canFloat,
   onPopout,
   canPopout,
+  eventLog,
   renderPanel,
 }: DockColumnProps) {
   const top = layout[topId]
@@ -80,6 +83,7 @@ export function DockColumn({
       canFloat={canFloat}
       onPopout={onPopout}
       canPopout={canPopout}
+      eventLog={eventLog}
       renderPanel={renderPanel}
     />
   )

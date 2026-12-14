@@ -21,6 +21,7 @@ export function run(ec: EditorController): void {
   ec.frozenCargo.clear()
   // a run of this client's own replaces a shared run it was drawing (controller/liveView.ts), from a view back at rest
   liveChannel.in?.end()
+  ec.recording.start()
   ec.lastFrame = null
   ec.store.setRunning(true)
   // comms-controlled conveyors start stopped (the PLC owns them); manual belts are untouched.
@@ -32,7 +33,10 @@ export function run(ec: EditorController): void {
   // : manual` would read its authored state for that frame. On the demo, the pallet magazine undriven for
   // one tick would read "not held", then arm and drop a pallet into the load standing on the build deck.
   // Released in the `finally` below.
-  ec.sim.start(ec.commsScene(ec.store.getState().scene), ec.store.getState().simHz, { deferStepping: true })
+  ec.sim.start(ec.commsScene(ec.store.getState().scene), ec.store.getState().simHz, {
+    deferStepping: true,
+    recordInputs: ec.recording.enabled,
+  })
   ec.runSerial++
   // true when an attach still on its way owns the release (startExternalPlc)
   let held = false
@@ -65,6 +69,8 @@ export function togglePause(ec: EditorController): void {
 export function setPaused(ec: EditorController, paused: boolean): void {
   const s = ec.store.getState()
   if (!s.running || s.paused === paused) return
+  if (paused) ec.recording.flush()
+  else ec.recording.timeline(false)
   ec.store.setPaused(paused)
   ec.sim.setPaused(paused)
 }
@@ -73,6 +79,7 @@ export function setPaused(ec: EditorController, paused: boolean): void {
 export function step(ec: EditorController): void {
   const s = ec.store.getState()
   if (!s.running || !s.paused) return
+  ec.recording.leave()
   ec.sim.step()
 }
 
@@ -81,10 +88,13 @@ export function step(ec: EditorController): void {
 export function stepBy(ec: EditorController, opts: { steps?: number; until?: number }): Promise<StepDone | null> {
   const s = ec.store.getState()
   if (!s.running || !s.paused) return Promise.resolve(null)
+  ec.recording.leave()
   return ec.sim.stepBy(opts)
 }
 
 export function stop(ec: EditorController): void {
+  ec.recording.leave()
+  ec.recording.finish()
   ec.sim.stop()
   // The live poses go with the bodies. Clear them before setRunning(false): that store change re-pushes the
   // gizmo synchronously, and pushGizmo / dragStartScene prefer a cached live pose over the authored one. Left

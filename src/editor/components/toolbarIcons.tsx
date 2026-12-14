@@ -22,6 +22,15 @@ export function PlayIcon() {
   )
 }
 
+export function PhysicsStepIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M1.75 8a6.25 5 0 0 1 12.5 0M11 5l3.25 3.5L15 4" />
+      <circle cx="8" cy="11.5" r="2.2" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
 export function PauseIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">

@@ -190,10 +190,10 @@ describe('desktop menu', () => {
     expect(listed('File').filter((id) => /Plc|plc\.|IoList/.test(id))).toEqual([])
   })
 
-  it('offers every dock panel from the Window menu, under its tab label', () => {
+  it('offers every dock panel from the Window menu, with the full Simulation Events title', () => {
     const win = desktopMenuModel().find((s) => s.label === 'Window')
     const labels = (win?.items ?? []).filter((i) => i.type === 'command').map((i) => i.label)
-    expect(labels).toEqual([...Object.values(DOCK_PANEL_TITLES), 'Reset Panel Layout'])
+    expect(labels).toEqual([...Object.values({ ...DOCK_PANEL_TITLES, events: 'Simulation Events' }), 'Reset Panel Layout'])
   })
 
   // A toggle with no mark reads the same on and off, and a listed speed does not say which one is in use.

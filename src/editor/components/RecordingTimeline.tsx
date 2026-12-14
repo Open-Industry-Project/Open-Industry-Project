@@ -1,0 +1,262 @@
+import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react'
+import { watchKeysOf } from '../../core/watchTable'
+import { defineMessages, t } from '../../core/i18n'
+import type { EditorController } from '../controller'
+import { ReplayRefused } from '../controller/recording'
+import { interventionLabel, replayCutLabel } from '../interventionLabel'
+import { PauseIcon, PlayIcon } from './toolbarIcons'
+import './recording.css'
+
+const M = defineMessages('timeline', {
+  settings: 'Recording settings', enable: 'Automatically record simulations', record: 'Record', rec: 'REC', off: 'Recording off',
+  timeline: 'Recording time', previous: 'Previous sample', next: 'Next sample', play: 'Play recording',
+  pause: 'Pause recording playback', speed: 'Playback speed', live: 'Return to live', liveLabel: 'Live', returnHint: 'Return to the live frame. The simulation stays paused.', offset: '−{time} s', exit: 'Exit replay',
+  reviewing: 'Replay', gap: 'Recording gap', failure: 'Recording stopped. The recorder failed or a snapshot exceeded the memory budget.',
+  history: 'Recorded Watch values', memory: '{used} of {limit} MiB', storage: 'Storage', duration: 'History',
+  limit: 'Up to 10 minutes. Older samples expire as storage fills. Starting a new run clears the recording.',
+  signals: 'Watch selection', chosen: '{count} of 64', rate: 'Sample rate', hz: '{rate} Hz',
+  clip: 'Save recording', from: 'From (s)', to: 'To (s)', save: 'Save clip', cancel: 'Cancel', empty: 'No samples in this interval.',
+  format: 'Downloads run.oiprec with recorded motion, signals and events for the command-line reader.',
+  replay: 'Include replay data',
+  replayHint: 'Adds the project, its part code and its PLC program to the file, so the run can be replayed exactly. Share it only where the program may go.',
+  replayNone: 'No input log was captured for this run, so it cannot be saved for replay.',
+  sampled: 'The first 64 Watch entries are selected when recording starts. Sampling can miss short pulses.',
+  hint: 'Scrubbing pauses the simulation', close: 'Close timeline', marker: '{time} s · {message}',
+  behind: 'Replay · {time} s behind live', stopped: 'Replay · {time} s before end',
+  unavailable: 'Run a simulation to review recorded motion.', small: '{used} KiB of {limit} MiB',
+  name: 'Signal', value: 'Value', seconds: '{time} s',
+})
+
+type Props = { controller: EditorController }
+
+export function ReplayIcon() {
+  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2 2v4h4M2 6a6 6 0 1 1 .5 5M8 5v3l2 1.5" />
+  </svg>
+}
+
+function SampleIcon({ back = false }: { back?: boolean }) {
+  return <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <path transform={back ? 'rotate(180 8 8)' : undefined} d="M3 3v10l7-5zM11 3h2v10h-2z" />
+  </svg>
+}
+
+function RecordingDetails({ controller }: Props) {
+  const r = controller.recording
+  useSyncExternalStore(r.subscribe, r.snapshot)
+  const h = r.history
+  const [clip, setClip] = useState<{ from: number; to: number } | null>(null)
+  const [empty, setEmpty] = useState(false)
+  const [replay, setReplay] = useState(false)
+  const [refused, setRefused] = useState(false)
+  const duration = h.end - h.start
+  const save = async (from?: number, to?: number): Promise<'saved' | 'empty' | 'refused'> => {
+    setRefused(false)
+    try {
+      return (await r.save(from, to, replay)) > 0 ? 'saved' : 'empty'
+    } catch (err) {
+      if (!(err instanceof ReplayRefused)) throw err
+      setRefused(true)
+      return 'refused'
+    }
+  }
+  const saveClip = async (range: { from: number; to: number }) => {
+    const result = await save(range.from, range.to)
+    setEmpty(result === 'empty')
+    if (result === 'saved') setClip(null)
+  }
+  return <>
+    <strong>{t(M.settings)}</strong>
+    <label><input type="checkbox" checked={r.enabled} onChange={e => r.enable(e.target.checked)} /> {t(M.enable)}</label>
+    {r.failed && <div className="rec-error" role="alert">{t(M.failure)}</div>}
+    <dl>
+      <dt>{t(M.duration)}</dt><dd>{t(M.seconds, { time: duration.toFixed(3) })}</dd>
+      <dt>{t(M.storage)}</dt><dd>{t(h.bytes && h.bytes < 104858 ? M.small : M.memory, { used: h.bytes && h.bytes < 104858 ? Math.ceil(h.bytes / 1024) : (h.bytes / 1048576).toFixed(1), limit: h.budget / 1048576 })}</dd>
+      <dt>{t(M.signals)}</dt><dd>{t(M.chosen, { count: r.info().watch.length })}</dd>
+      <dt>{t(M.rate)}</dt><dd>{t(M.hz, { rate: (duration ? (h.count - 1) / duration : 0).toFixed(1) })}</dd>
+    </dl>
+    <progress value={h.bytes} max={h.budget} aria-label={t(M.storage)} />
+    <p>{t(M.limit)}</p>
+    <p>{t(M.sampled)}</p>
+    {!!h.count && <>
+      <p>{t(M.format)}</p>
+      <label title={t(M.replayHint)}><input type="checkbox" checked={replay} onChange={e => { setReplay(e.target.checked); setRefused(false) }} /> {t(M.replay)}</label>
+      {replay && <p>{t(M.replayHint)}</p>}
+      {refused && <span role="alert">{t(M.replayNone)}</span>}
+      {!clip ? <div className="rec-actions">
+        <button onClick={() => void save()}>{t(M.clip)}</button>
+        <button onClick={() => { setEmpty(false); setClip({ from: h.start, to: h.end }) }}>{t(M.save)}</button>
+      </div> : <form onSubmit={e => {
+        e.preventDefault()
+        void saveClip(clip)
+      }}>
+        {(['from', 'to'] as const).map(k => <label key={k}>{t(M[k])}
+          <input type="number" required min={h.start} max={h.end} step="any" defaultValue={clip[k]}
+            onChange={e => setClip({ ...clip, [k]: e.target.valueAsNumber })} />
+        </label>)}
+        <div className="rec-actions">
+          <button type="submit">{t(M.save)}</button>
+          <button type="button" onClick={() => setClip(null)}>{t(M.cancel)}</button>
+        </div>
+        {empty && <span role="alert">{t(M.empty)}</span>}
+      </form>}
+    </>}
+  </>
+}
+
+export function RecordingControls({ controller }: Props) {
+  const r = controller.recording
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  useSyncExternalStore(r.subscribe, () => [r.enabled, r.expanded, r.failed, !!r.history.count, !!r.preview].join())
+  const { running, paused } = controller.store.getState()
+  const available = !!r.history.count
+  const active = running && !paused && r.enabled && !r.failed
+  const label = t(!r.enabled ? M.off : active ? M.rec : M.record)
+  return <div className="rec-controls">
+    <button className="rec-settings" popoverTarget={id} aria-label={t(M.settings)} aria-description={r.failed ? t(M.failure) : label} title={t(r.failed ? M.failure : M.settings)}
+      data-active={active} data-enabled={r.enabled} data-error={r.failed}>
+      <i /><span>{label}</span>
+      {r.failed && <b role="alert">!</b>}
+    </button>
+    <div popover="auto" role="dialog" aria-label={t(M.settings)} id={id} className="rec-details"
+      onToggle={e => setOpen(e.currentTarget.matches(':popover-open'))}>
+      {open && <RecordingDetails controller={controller} />}
+    </div>
+    {(available || r.enabled) && <button className="rec-toggle" disabled={!available} aria-label={t(M.reviewing)}
+      title={t(!available ? M.unavailable : r.expanded ? M.close : M.reviewing)}
+      aria-expanded={r.expanded} onClick={() => r.timeline(!r.expanded)}>
+      <ReplayIcon /><span>{t(M.reviewing)}</span>
+    </button>}
+  </div>
+}
+
+export function RecordingTimeline({ controller }: Props) {
+  const r = controller.recording
+  const visible = useSyncExternalStore(r.subscribe, () => r.expanded && !!r.history.count)
+  return visible ? <Track controller={controller} /> : null
+}
+
+function Track({ controller }: Props) {
+  const r = controller.recording
+  useSyncExternalStore(r.subscribe, r.snapshot)
+  const log = controller.sim.flowFacts
+  useSyncExternalStore(useCallback(fn => log.subscribe(fn), [log]), () => log.rev())
+  const done = controller.sim.interventions
+  useSyncExternalStore(useCallback(fn => done.subscribe(fn), [done]), () => done.rev())
+  const h = r.history
+  const [speed, setSpeed] = useState(1)
+  const signals = useId()
+  const running = controller.store.getState().running
+  const time = r.preview ? r.time : h.end
+  const { playing } = r
+  const delay = Math.max(0, (running ? controller.lastFrame?.simTime ?? h.end : h.end) - time)
+  const position = t(running ? M.behind : M.stopped, { time: delay.toFixed(3) })
+  useEffect(() => {
+    if (!playing) return
+    let request = 0
+    let last = performance.now()
+    const tick = (now: number) => {
+      if (!r.playing) return
+      const next = Math.min(h.end, r.time + Math.max(0, now - last) * speed / 1000)
+      last = now
+      r.seek(next, next < h.end)
+      if (r.playing) request = requestAnimationFrame(tick)
+    }
+    request = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(request)
+  }, [r, h, speed, playing])
+
+  const facts = log.shown()
+  const start = h.start, end = h.end
+  const markers = useMemo(() => {
+    if (end <= start) return null
+    const slots = new Map<number, (typeof facts)[number]>()
+    for (const f of facts) {
+      if (f.t >= start && f.t <= end) slots.set(Math.round((f.t - start) / (end - start) * 500), f)
+    }
+    return Array.from(slots, ([slot, f]) => {
+      const label = t(M.marker, { time: f.t.toFixed(3), message: f.message })
+      return <button key={slot} className="rec-marker" data-kind={f.kind} style={{ left: slot / 5 + '%' }}
+        title={label} aria-label={label} onClick={() => r.seek(f.t)} />
+    })
+  }, [facts, start, end, r])
+  const parts = controller.store.getState().scene.parts
+  const notes = done.all()
+  const handMarks = useMemo(() => {
+    if (end <= start || !notes.length) return null
+    const names = new Map(parts.map(p => [p.id, p.name || p.id]))
+    const nameOf = (id: string) => names.get(id) ?? id
+    // what was done at nearly the same moment shares a mark, which names all of it
+    const slots = new Map<number, (typeof notes)[number][]>()
+    for (const n of notes) {
+      if (n.t < start || n.t > end) continue
+      const slot = Math.round((n.t - start) / (end - start) * 500)
+      const at = slots.get(slot)
+      if (at) at.push(n)
+      else slots.set(slot, [n])
+    }
+    return Array.from(slots, ([slot, here]) => {
+      const n = here[0]!
+      const label = t(M.marker, { time: n.t.toFixed(3), message: here.map(x => interventionLabel(x, nameOf)).join('; ') })
+      return <button key={'hand' + slot} className="rec-marker rec-intervention" style={{ left: slot / 5 + '%' }}
+        title={label} aria-label={label} onClick={() => r.seek(n.t)} />
+    })
+  }, [notes, parts, start, end, r])
+  const cut = controller.sim.replayCut
+  const cutLabel = cut ? replayCutLabel(cut) : null
+  const watch = r.preview?.watch
+  const keys = watch ? watchKeysOf(watch) : []
+  return <div className="rec-strip" data-review={!!r.preview}>
+    <div className="rec-transport">
+      <button title={t(M.previous)} aria-label={t(M.previous)} disabled={time <= start} onClick={() => r.seek(h.adjacent(time, -1))}><SampleIcon back /></button>
+      <button aria-label={t(playing ? M.pause : M.play)} title={t(playing ? M.pause : M.play)}
+        onClick={() => r.seek(!playing && time >= end ? start : time, !playing)}>{playing ? <PauseIcon /> : <PlayIcon />}</button>
+      <button title={t(M.next)} aria-label={t(M.next)} disabled={time >= end} onClick={() => r.seek(h.adjacent(time, 1))}><SampleIcon /></button>
+      <select value={speed} aria-label={t(M.speed)} onChange={e => setSpeed(Number(e.target.value))}>
+        {[0.1, 0.25, 0.5, 1, 2].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
+      </select>
+    </div>
+    <div className="rec-track">
+      <input type="range" aria-label={t(M.timeline)} min={start} max={end} step="any"
+        value={time} onChange={e => r.seek(e.target.valueAsNumber)} />
+      <div>
+        {cut && cutLabel && cut.t < end && <span className="rec-cut" title={cutLabel.reason}
+          style={{ left: Math.max(0, (cut.t - start) / (end - start || 1)) * 100 + '%' }} />}
+        {markers}{handMarks}
+      </div>
+    </div>
+    <time>{time.toFixed(3)} / {end.toFixed(3)} {'s' /* i18n-ok: unit */}</time>
+    <div className="rec-status">
+    {cutLabel && <span className="rec-cut-label" title={cutLabel.reason}>{cutLabel.label}</span>}
+    {r.preview ? <>
+      <strong title={position} aria-label={position}>
+        <ReplayIcon />{t(M.reviewing)}
+        <span>{delay < 0.005 ? t(M.seconds, { time: '0.00' }) : t(M.offset, { time: delay.toFixed(2) })}</span>
+      </strong>
+      {r.preview.gap && <span>{t(M.gap)}</span>}
+      {watch && keys.length > 0 && <>
+        <button popoverTarget={signals} aria-label={t(M.history)} title={t(M.history)}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="M1 12h4V4h6v8h4" />
+          </svg>
+        </button>
+        <div id={signals} popover="auto" className="rec-details">
+          <strong>{t(M.history)}</strong>
+          <table><thead><tr><th>{t(M.name)}</th><th>{t(M.value)}</th></tr></thead>
+            <tbody>{keys.map(name => <tr key={name}><td>{name}</td><td>{String(watch[name])}</td></tr>)}</tbody>
+          </table>
+          <p>{t(M.sampled)}</p>
+        </div>
+      </>}
+      <button className={running ? 'rec-live' : undefined} title={t(running ? M.returnHint : M.exit)}
+        aria-label={t(running ? M.live : M.exit)} onClick={() => r.leave()}>
+        {t(running ? M.liveLabel : M.exit)}
+      </button>
+    </> : <>
+      {running && !controller.store.getState().paused && <span>{t(M.hint)}</span>}
+      <button aria-label={t(M.close)} title={t(M.close)} onClick={() => r.timeline(false)}>×</button>
+    </>}
+    </div>
+  </div>
+}

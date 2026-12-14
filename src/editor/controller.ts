@@ -54,6 +54,7 @@ import * as pointerOps from './controller/pointer'
 import * as keyboardOps from './controller/keyboard'
 import { watchAppOnScreen } from './dialogHost'
 import * as catalogOps from './controller/catalogPlace'
+import { RunRecording } from './controller/recording'
 import { LiveView } from './controller/liveView'
 import { selectionSet } from './store/selectionSet'
 
@@ -203,6 +204,10 @@ export class EditorController {
   opcUaServerHost: OpcUaServerHost | null = desktopOpcUaServerHost()
   // the static idle actuation preview's memo and the devices a stopped-scene Use is operating (controller/useSessions.ts)
   private readonly uses = new useOps.UseSessions()
+  readonly recording = new RunRecording(this, () => {
+    this.uses.idlePoseKeys.clear()
+    this.refreshIdlePoses(this.editTargetViewScene(this.store.getState()))
+  })
   private readonly live = new LiveView(this) // following another connection's shared run (controller/liveView.ts)
   private readonly unwatchAppOnScreen: () => void // stops onAppOnScreen
 
@@ -228,6 +233,14 @@ export class EditorController {
     this.unwatchAppOnScreen = watchAppOnScreen(this.onAppOnScreen)
     window.addEventListener('blur', this.onWindowBlur)
 
+    sim.onBreakpoint = () => {
+      if (!this.store.getState().running) return
+      this.setPaused(true)
+      if (this.recording.enabled || this.recording.history.count) this.recording.timeline(true)
+      this.store.revealPanel('events')
+    }
+    sim.onTagChanges = (changes) => this.recording.acceptTags(changes)
+    sim.onReplayCut = () => this.recording.replayCut()
     sim.onFrame = (frame) => {
       this.lastFrame = frame
       // an external PLC exchanges its I/O once per frame, like a fieldbus (editor/links/externalPlc.ts), and so does
@@ -235,8 +248,9 @@ export class EditorController {
       linkOps.exchangeFrame(this.links, this.sim, frame.tags)
       // the simulated PLC's OPC UA servers read the program's variables as the watch table does
       this.updateUaServers(this.plcWatch, this.program.plcAttached)
-      this.view.applyBoxFrame(frame)
+      if (!this.recording.preview) this.view.applyBoxFrame(frame)
       this.live.share(frame)
+      this.recording.observe(frame, this.store.getState().paused)
       this.boxCount = frame.count
       this.trackSelectedBox(frame)
       pilotOps.pilotFrameTick(this.pilot, this, frame)
@@ -290,6 +304,7 @@ export class EditorController {
     this.prevMode = s.mode
     this.prevRunning = s.running
     this.prevScene = s.scene
+    this.sim.setIgnoredEvents(s.scene.ignoredEvents)
     this.prevTool = s.tool
     this.prevTrackball = s.trackball
     this.prevSpace = s.space
@@ -948,6 +963,10 @@ export class EditorController {
     this.view.onCameraSettled = null
     this.store.setLiveCargoHost(null)
     this.sim.onFrame = () => {}
+    this.sim.onBreakpoint = () => {}
+    this.sim.onTagChanges = () => {}
+    this.sim.onReplayCut = () => {}
+    this.recording.reset()
     this.live.dispose()
     linkOps.stopUaServers(this.links)
   }
@@ -1211,6 +1230,12 @@ export class EditorController {
     // stays unconditional - it's incremental (flips only the entries that changed and
     // re-evaluates their matrix-freeze), and must run after syncScene so a freshly-added,
     // freshly-selected part's entry exists before its selection visual is applied.
+    if (s.scene.ignoredEvents !== this.prevScene.ignoredEvents) {
+      this.sim.setIgnoredEvents(s.scene.ignoredEvents)
+      // A filter-only edit must not reset replay or rebuild the running PLC bindings.
+      const keys = Object.keys({ ...this.prevScene, ...s.scene }) as (keyof SceneJSON)[]
+      if (keys.every(key => key === 'ignoredEvents' || s.scene[key] === this.prevScene[key])) this.prevScene = s.scene
+    }
     const sceneChanged = s.scene !== this.prevScene
     // Camera hand-off, ahead of syncScene: both branches change which scene the viewport belongs to,
     // which is a camera concern rather than a scene edit.
@@ -1265,6 +1290,8 @@ export class EditorController {
     const sceneLoaded = this.store.sceneLoads !== this.prevSceneLoads
     this.prevSceneLoads = this.store.sceneLoads
     // forces outlive Stop but not the scene: another project's program can reuse a variable name
+    if (sceneLoaded || focusChanged) this.recording.reset()
+    else if (this.recording.preview && (sceneChanged || s.liveFollowing || s.presenting)) this.recording.leave()
     if (sceneLoaded) this.releasePlcForces()
     // a definition session (Catalog ✎) swaps the document's scene for its own: the document's parts are held, not
     // disposed, while it is open, and come back on Back without a rebuild (~0.5 s on the demo scene, plus the shader

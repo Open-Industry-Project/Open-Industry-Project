@@ -572,6 +572,14 @@ const GATES = [
     why: "a force is a run's state that changes what the line does without changing anything anyone saved, so a force that silently fails to hold, or outlives Stop, makes a commissioning session lie: this checks, in the real page and worker, that a forced variable holds against the program that writes it, that a write to it changes the held value, that the toolbar counts forces and releases them, that Stop releases them, that the rungs mark a forced contact (a badge drawn whole even beside the rail) and clear the mark on release, that the rungs' and the code's right-click menus force and release the operand under the pointer, that a device's tags, the Inspector's tag fields, the Scene tree and the Devices list force or mark the variable a part names, and that none of it is an edit of the project. plc.test.ts proves the hold; only a browser proves the path from the dock to the worker and back",
   },
   {
+    script: 'verify-reproduce.mjs',
+    why: 'A minute of the palletizing demo with operator inputs, forces, speed changes and pauses must reproduce from the worker log in headless Node, including the separate PLC worker’s memory at every checkpoint.',
+  },
+  {
+    script: 'verify-state-at-time.mjs',
+    why: 'get_state_at_time answers from a replay in its own worker, while the live run scanned on a PLC worker of its own: every listed program value and a frozen box must be what the paused editor showed at that step, or an agent debugs a state that never happened.',
+  },
+  {
     script: 'verify-plc-thread.mjs',
     why: "the program scans on a worker of its own, beside the physics (src/sim/plcThread.ts), and the two workers talk through shared memory and two flags, which no unit test has: plcThread.test.ts holds the hand-over to what one worker does with both ends on one thread. This runs a program both ways in the real page and checks that it scans over there, that a part and the program reach each other across it, that a step is scanned for once (a frame's copy of the watch table once made the next step scan twice), that a force and a fault cross with the fault's message and place, and that Stop and a second run leave nothing behind",
   },

@@ -187,7 +187,7 @@ let sceneText, sceneParts, projectName, inputs = [], testDuration = null
       const { specs, ambiguous } = pickFolderTests(loaded, folder, opt.test, validateTestSpec)
       if (specs.length !== 1) usage(`--test "${opt.test}": ${specs.length === 0 ? 'no such test' : `matches ${specs.length} tests`}${ambiguous?.length ? ` (${ambiguous.join(', ')})` : ''}`)
       // the test's timeline: its tag inputs, and the parts an operator uses (`uses`), in time order
-      inputs = [...(specs[0].spec.inputs ?? []), ...(specs[0].spec.uses ?? []).map((u) => ({ at: u.at, use: u.part, ...(u.link ? { link: u.link } : {}) }))].sort((a, b) => a.at - b.at)
+      inputs = [...(specs[0].spec.inputs ?? []), ...(specs[0].spec.actions ?? []), ...(specs[0].spec.uses ?? []).map((u) => ({ at: u.at, use: u.part, ...(u.link ? { link: u.link } : {}) }))].sort((a, b) => a.at - b.at)
       testDuration = specs[0].spec.duration
     }
     const m = projectToScene(project)
@@ -486,6 +486,23 @@ try {
       }
       for (; next < inputs.length && inputs[next].at <= now + 1e-9; next++) {
         const input = inputs[next]
+        if (input.type) {
+          await page.evaluate(a => {
+            const sim = window.__oip.controller.sim
+            switch (a.type) {
+              case 'setForces': return sim.setForces(a.forces)
+              case 'forceTag': return sim.forceTag(a.name, a.value)
+              case 'writePlcVars': return sim.writePlcVars(a.values)
+              case 'moveBody': return sim.moveBody(a.partId, a.position, a.rotation)
+              case 'holdBody': return sim.holdBody(a.partId, a.held)
+              case 'freezeBody': return sim.freezeBody(a.partId, a.frozen)
+              case 'setPilotBody': return sim.setPilotBody(a.position)
+              case 'setHoldTarget': return sim.setHoldTarget(a.partId, a.position, a.rotationY)
+              default: throw Error('Unsupported project test action ' + a.type)
+            }
+          }, input)
+          continue
+        }
         if (input.use !== undefined) {
           await page.evaluate(([id, link]) => window.__oip.controller.sim.usePart(id, link), [input.use, input.link])
           continue

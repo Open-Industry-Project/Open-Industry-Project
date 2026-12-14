@@ -15,6 +15,9 @@ import { registerPackage } from '../../core/parts/partRegistry'
 import { SCENE_VERSION, toSimRate } from '../../core/types'
 import type { SceneJSON, SimRate } from '../../core/types'
 import type { ProjectJSON } from '../../core/project/project'
+import { isCargoPart } from '../../core/frame'
+import { applyInput } from '../../sim/runInputs'
+import { plcActions } from './projectTestActions'
 import type { BoxFrame } from '../../core/frame'
 import type { FlowFact } from '../../core/flow/flowFacts'
 import { cargoInZone, ProbeSampler } from '../../core/project/projectProbe'
@@ -228,6 +231,17 @@ export function runProjectTest(
   // The scene's own step rate. It is the rate the editor's Play runs at, and a test
   // stepping at another one validates a different machine: sensors sampled coarser or finer, PLC
   // outputs landing a different number of milliseconds after the input that caused them.
+  const actions = [...(spec.actions ?? [])].sort((a, b) => a.at - b.at)
+  if (actions.length) {
+    const targets = new Map(scene.parts.map(p => [p.id, p]))
+    for (const action of actions) {
+      if (Math.ceil((action.at - EPS) * hz) >= Math.round(spec.duration * hz)) throw new Error('Recorded action falls after the last simulated step')
+      if ('partId' in action) {
+        const part = targets.get(action.partId)
+        if (!part || !isCargoPart(part)) throw new Error('Missing cargo for recorded action on ' + action.partId)
+      }
+    }
+  }
   const world = new SimWorld(Jolt, scene, { hz, ...(opts?.flowFacts === false ? { flowFacts: false } : {}), ...(opts?.wakeAllParts ? { wakeAllParts: true } : {}) })
   // what onFrame may ask beyond the frame, each read only when asked (the cargo snapshots' contacts)
   const frameExtras: FrameExtras = { contacts: () => world.cargoContacts() }
@@ -366,6 +380,9 @@ export function runProjectTest(
   let simMs = 0
 
   try {
+    let nextAction = 0
+    const commands = actions.length ? plcActions(actions, [...(plc ? [plc] : []), ...others.map(o => o.link)]) : null
+    const reference = actions.length && lsPlc ? plcActions(actions, [lsPlc]) : null
     for (let i = 0; i < steps; i++) {
       opts?.onStep?.()
       const time = i / hz
@@ -408,6 +425,16 @@ export function runProjectTest(
           if (scanned) ls.compare(time, plc.watch as Record<string, SampleValue>, lsPlc.watch as Record<string, SampleValue>)
         }
         simMs += performance.now() - t0
+      }
+
+      // A live write follows the scans due for completed steps, including at a paused boundary.
+      while (nextAction < actions.length && actions[nextAction]!.at <= time + EPS) {
+        const action = actions[nextAction++]!
+        const command = commands?.get(action)
+        if (command) {
+          command()
+          reference?.get(action)?.()
+        } else applyInput(world, scene, null, action)
       }
 
       // a jam in effect catches the first loose body in its zone (as the last frame placed it) and holds it there;

@@ -211,6 +211,12 @@
         opacity: 0.4;
       }
       /* = .run-transport.segmented: Play, Pause and Stop joined, neighbours overlapping by 1px */
+      #boot-skeleton .bs-rec { width: 70px; }
+      #boot-skeleton .bs-replay { width: 72px; }
+      @media (max-width: 1150px) {
+        #boot-skeleton .bs-rec { width: 25px; }
+        #boot-skeleton .bs-replay { width: 32px; }
+      }
       #boot-skeleton .bs-transport {
         display: flex;
       }
@@ -423,6 +429,9 @@
             <span class="bs-ghost" style="width: 40px"></span>
           </span>
           <span class="bs-ghost bs-speed" style="width: 40px; margin-left: 4px"></span>
+          <span class="bs-ghost bs-step" style="width: 32px"></span>
+          <span class="bs-ghost bs-rec"></span>
+          <span class="bs-ghost bs-replay"></span>
         </div>
         <div class="bs-tb-right">
           <span class="bs-ghost bs-more"></span>
@@ -449,7 +458,7 @@
       <div class="bs-tabbar"></div>
       <div class="bs-gutd"></div>
       <div class="bs-dock">
-        <div class="bs-tabs"><span class="bs-tab bs-on">Parts</span><span class="bs-tab">PLC</span><span class="bs-tab">Problems</span><span class="bs-tab">Watch</span></div>
+        <div class="bs-tabs"><span class="bs-tab bs-on">Parts</span><span class="bs-tab">PLC</span><span class="bs-tab">Problems</span><span class="bs-tab">Watch</span><span class="bs-tab">Events</span></div>
       </div>
     </div>
     <!-- The tabs above in the editor's language, from the translations a past visit cached

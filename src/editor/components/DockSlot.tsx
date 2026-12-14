@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useSyncExternalStore, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { FlowFactLog } from '../../core/flow/flowFactLog'
 import type { DragEvent, ReactNode } from 'react'
 import {
+  DOCK_COMMAND_TITLES,
   dockPanelTitle,
   SLOT_LABELS,
   SLOT_ORDER,
@@ -11,6 +13,9 @@ import { ChevronIcon, MaximizeIcon } from './toolbarIcons'
 import { defineMessages, t } from '../../core/i18n'
 
 const M = defineMessages('dock', {
+  events: DOCK_COMMAND_TITLES.events,
+  count: { one: '{count} event', other: '{count} events' },
+  armed: 'Breakpoints enabled',
   show: 'Show {panel}',
   hide: 'Hide {panel}',
   maximizeTitle: 'Maximize {panel}',
@@ -48,7 +53,18 @@ interface DockSlotProps {
   /** detach a panel into an OS window of its own (offered only for panels that can pop out) */
   onPopout?: (panel: DockPanelId) => void
   canPopout?: (panel: DockPanelId) => boolean
+  eventLog?: FlowFactLog
   renderPanel: (panel: DockPanelId) => ReactNode
+}
+
+export function EventIndicators({ log }: { log: FlowFactLog }) {
+  useSyncExternalStore(useCallback(fn => log.subscribe(fn), [log]), () => log.rev())
+  const armed = log.activeCount > 0
+  const count = log.shown().length + (log.ignored?.length && !log.showIgnored ? 0 : log.overflow)
+  return <>
+    {count > 0 && <span className="dock-event-count" role="img" aria-label={t(M.count, { count })}>{count}</span>}
+    {armed && <span className="dock-event-armed" role="img" aria-label={t(M.armed)} title={t(M.armed)} />}
+  </>
 }
 
 // Drag-to-dock is a fine-pointer (desktop) affordance; touch keeps the ▾ menu, which
@@ -82,6 +98,7 @@ export function DockSlot({
   canFloat,
   onPopout,
   canPopout,
+  eventLog,
   renderPanel,
 }: DockSlotProps) {
   // the panel whose move menu is open (null = closed)
@@ -264,7 +281,7 @@ export function DockSlot({
                 ? collapsed
                   ? t(M.show, { panel: dockPanelTitle(panel) })
                   : t(M.hide, { panel: dockPanelTitle(panel) })
-                : undefined
+                : panel === 'events' ? t(M.events) : undefined
             }
             onClick={() => clickTab(panel)}
             onContextMenu={(e) => {
@@ -274,6 +291,7 @@ export function DockSlot({
             }}
           >
             {dockPanelTitle(panel)}
+            {panel === 'events' && eventLog && <EventIndicators log={eventLog} />}
           </button>
         ))}
         <span className="dock-slot-tab-spacer" />
