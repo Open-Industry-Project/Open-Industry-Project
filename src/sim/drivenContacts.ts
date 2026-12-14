@@ -21,6 +21,7 @@ import type { FlowThrough } from '../core/flow/flowFacts'
 import type { PartInstance } from '../core/types'
 import type { BodyHolds } from './bodyHolds'
 import { owners } from './cargoContacts'
+import { boxById } from './worldTypes'
 import type { ContactSources, Owner } from './cargoContacts'
 import type { JoltModule, LiveBox, RigInstance } from './worldTypes'
 
@@ -104,13 +105,11 @@ export class DrivenContacts {
       }
     }
     if (this.holds.holders.size > 0) {
-      let byId: Map<number, LiveBox> | null = null
       for (const [id, h] of this.holds.holders) {
         if (h.kind !== 'grip' || !h.rig) continue
         const part = (h.rig as RigInstance).rec?.partId
         if (!part) continue
-        byId ??= new Map(this.boxes.map((b) => [b.id, b]))
-        const live = byId.get(id)
+        const live = boxById(this.boxes, id)
         const box = live && this.movedSince(live.body)
         if (box && this.meetsAny(box, part, part, undefined)) (close ??= []).push({ body: live.body, box, part, cargo: id, skip: part })
       }

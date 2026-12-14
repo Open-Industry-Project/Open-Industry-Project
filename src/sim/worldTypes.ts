@@ -123,6 +123,19 @@ export type BodyHolder =
   | { kind: 'pilot'; partId: string }
   | { kind: 'pin' }
 
+/** CargoRegistry appends increasing ids and splices removals, so gaps do not disturb the order. */
+export function boxById(boxes: readonly LiveBox[], id: number): LiveBox | undefined {
+  let lo = 0
+  let hi = boxes.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    const box = boxes[mid]!
+    if (box.id === id) return box
+    if (box.id < id) lo = mid + 1
+    else hi = mid
+  }
+  return undefined
+}
 
 /** the marks on a piece: its own, with its unit's on top; null when it has none */
 export function marksOf(box: LiveBox): Record<string, CargoMarkValue> | null {

@@ -2,6 +2,7 @@
 // what the pilot carries. Every hold goes through claim() / letGo() here. SimWorld owns one; the cargo registry asks
 // it to let go of a piece before a unit is taken apart and to forget a body leaving the world.
 import type Jolt from 'jolt-physics'
+import { boxById } from './worldTypes'
 import type { BodyHolder, JoltModule, KinematicScratch, LiveBox, PartGroup, PlaceBody } from './worldTypes'
 
 // Pilot carry: a held box stays dynamic (gravity off) and is velocity-driven
@@ -144,7 +145,7 @@ export class BodyHolds {
   drop(boxId: number): void {
     const h = this.holders.get(boxId)
     if (!h) return
-    const box = this.boxes.find((b) => b.id === boxId)
+    const box = boxById(this.boxes, boxId)
     // a unit load is let go whole, the way it was claimed
     if (box?.unit) {
       for (const p of box.unit.members) if (this.holders.get(p.id) === h) this.holders.delete(p.id)
@@ -178,7 +179,7 @@ export class BodyHolds {
   /** set a grabbed body's full kinematic pose (gripper transform) each step; only a body a grip holds */
   setGrabbedPose(bodyId: number, position: [number, number, number], quat: [number, number, number, number]): void {
     if (this.holders.get(bodyId)?.kind !== 'grip') return
-    const box = this.boxes.find((b) => b.id === bodyId)
+    const box = boxById(this.boxes, bodyId)
     if (!box) return
     this.kin.pos.Set(position[0], position[1], position[2])
     this.kin.quat.Set(quat[0], quat[1], quat[2], quat[3])
@@ -217,7 +218,7 @@ export class BodyHolds {
       const group = this.partGroups.get(partId)
       if (!group) continue
       for (const boxId of group.boxIds) {
-        const box = this.boxes.find((b) => b.id === boxId)
+        const box = boxById(this.boxes, boxId)
         if (!box) continue
         const id = box.body.GetID()
         const p = box.body.GetPosition()
