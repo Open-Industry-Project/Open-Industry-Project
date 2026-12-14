@@ -105,6 +105,15 @@ describe('C-multigrab - a gripper holds every cargo body in its volume', () => {
     unregisterPackage(PKG)
   })
 
+  it('picks up cargo arriving after the closed hand stops moving', () => {
+    const w = (world = setup())
+    run(w, 180)
+    const top = HAND_Y + 1.5
+    w.spawnBoxAt(0, top, 0, 0.14, 0.1, 0.14)
+    run(w, 60)
+    expect(boxYs(w)[0]).toBeCloseTo(top, 3)
+  })
+
   for (const volume of ['offset zone', 'surface reach']) {
     it(`finds a box across a grid boundary by ${volume}`, () => {
       const zone = volume === 'offset zone'

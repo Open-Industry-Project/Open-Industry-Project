@@ -290,7 +290,7 @@ export interface BehaviorRecord {
   /** every beam read clear at its full range on the last cast, so a step with nothing near them casts none
    *  (SensorRegistry.nothingNear) */
   beamsClear?: boolean
-  /** the floor box the part's beams lie in, with the emitters it was measured from (SensorRegistry.nothingNear) */
+  /** the box the part's beams lie in, with the emitters it was measured from (SensorRegistry.nothingNear) */
   beamBounds?: BeamBounds
   /** the cargo body each beam hit this step, for the beams that hit one (ctx.markHit marks it); absent when none did */
   beamBoxes?: Record<string, LiveBox>
@@ -397,6 +397,8 @@ export interface RigInstance {
    *  MoveKinematic loop + park path hit every link every step. The wrapper points at the body's own
    *  member (WebIDL-binder reference return), so it lives exactly as long as `body`; never destroy it. */
   bodies: RigBody[]
+  /** Rest offsets by link index. Geometry and parameters live as long as the rig. */
+  gripOffsets?: Map<number, Vec3[]>
   /** gripper link name → the cargo it holds, each with its pose offset in the gripper frame. A list because a
    *  C-multigrab gripper holds every cargo body in its volume at once: a palletizer layer head lifting a formed
    *  layer, a fork carrying a pallet plus the stack on it. A tool no bigger than one load finds one body

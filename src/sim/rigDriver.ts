@@ -79,9 +79,10 @@ export class RigDriver {
       // state instead of full FK every step. Exception: a commanded-true gripper that isn't holding yet must
       // stay live, because handleGrips polls for grabbable cargo under it every step.
       const ap = rig.applied
-      let clean =
+      const sameInputs =
         !!ap && ap.rx === rootPos[0] && ap.ry === rootPos[1] && ap.rz === rootPos[2] && ap.yaw === rootYaw &&
         flatRecEq(rec.joints, ap.joints) && flatRecEq(rec.grips, ap.grips) && subPosesEq(rec.subPoses, ap.subPoses)
+      let clean = sameInputs
       if (clean && rec.grips) {
         for (const g of Object.keys(rec.grips)) {
           if (rec.grips[g] === true && !rig.grips.has(g) && !rig.emptied.has(g)) {
@@ -105,14 +106,17 @@ export class RigDriver {
       rig.settleSteps = clean ? 1 : 0
       // what the part reads back is written below (its measured joints, what its grippers hold)
       rec.feedbackRev = (rec.feedbackRev ?? 0) + 1
-      if (!clean) rig.applied = snapshotRigInputs(rec, rootPos, rootYaw)
+      if (!sameInputs) rig.applied = snapshotRigInputs(rec, rootPos, rootYaw)
       reportUnknownRigNames(rig)
       // FK straight into a flat per-rig buffer (7 floats/link). A Map form allocates ~500 short-lived
       // objects per rig per step, which on the demo's 60-link robot measured costlier than the maths.
-      const need = rig.geo.links.length * POSE_STRIDE
-      if (!rig.poseBuf || rig.poseBuf.length !== need) rig.poseBuf = rigPoseBuffer(rig.geo)
-      const poses = rig.poseBuf
-      rigWorldPosesInto(poses, rig.geo, rig.rec.joints ?? {}, rig.rec.subPoses, rig.scale, rig.params, rig.inclineRad)
+      const poses = (rig.poseBuf ??= rigPoseBuffer(rig.geo))
+      // Settling bodies and empty grippers still need a step at the same world pose.
+      if (!sameInputs || rec.mobile) {
+        rigWorldPosesInto(poses, rig.geo, rec.joints ?? {}, rec.subPoses, rig.scale, rig.params, rig.inclineRad)
+        const partQuat = !rec.mobile && rig.rootQuat ? rig.rootQuat : qFromAxisAngle([0, 1, 0], rootYaw)
+        composePartWorldInPlace(poses, rootPos, partQuat)
+      }
       // joint feedback: record the host-applied (clamped-to-limits) joint pose so the behavior reads it
       // next tick via ctx.measured.joints (the closed-loop read half). Mirrors the clamp FK applies, and a joint that
       // turns without end reads wrapped, as its servo does; only joints the script commanded this tick update, the
@@ -126,12 +130,6 @@ export class RigDriver {
           }
         }
       }
-      // a part that drives itself is posed by its heading; a placed part keeps the tilt it was placed with
-      const partQuat = !rec.mobile && rig.rootQuat ? rig.rootQuat : qFromAxisAngle([0, 1, 0], rootYaw)
-      // world pose of every link (incl. transform-only 'frame' links like a gripper anchor, which have no
-      // body): handleGrips locates the cargo by the gripper link's world pose, so it must be in the buffer.
-      // Limited to bodied links, a frame gripper would be left out and its grab would never fire.
-      composePartWorldInPlace(poses, rootPos, partQuat)
       const linkIdx = rigLinkIndex(rig.geo)
       for (const { name, id, offset, instance, rest } of rig.bodies) {
         const li = linkIdx.get(name)
@@ -195,7 +193,14 @@ export class RigDriver {
   private copyGripPose(rig: RigInstance, li: number, link: { pos: Vec3; quat: Quat }, index: number): { pos: Vec3; quat: Quat } | undefined {
     const l = rig.geo.links[li]!
     if (!l.array?.posable) return undefined
-    const rest = arrayInstanceDeltas(l.array, rig.params, undefined, l.showParam)[index]
+    // All copies share the same rest layout, including grippers with no collision body.
+    const offsets = rig.gripOffsets ??= new Map<number, Vec3[]>()
+    let row = offsets.get(li)
+    if (!row) {
+      row = arrayInstanceDeltas(l.array, rig.params, undefined, l.showParam)
+      offsets.set(li, row)
+    }
+    const rest = row[index]
     if (!rest) return undefined
     posedInstanceInto(INST, rig.geo, li, rig.rec.joints ?? {}, rig.rec.subPoses, rig.params, rig.inclineRad, rig.rec.subPoses?.[l.name]?.instances?.[index], rest)
     const d = qApply(link.quat, [INST[0]! * rig.scale, INST[1]! * rig.scale, INST[2]! * rig.scale])
