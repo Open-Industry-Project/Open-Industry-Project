@@ -14,8 +14,27 @@
   white-space: nowrap;
   font-size: 12px;
 }
+.rec-controls.segmented { gap: 0; }
+.rec-controls > .rec-settings:has(+ :popover-open):not([data-error="true"]) { background: var(--selected); }
+@media (min-width: 881px) {
+  .rec-controls {
+    position: relative;
+    margin-inline-start: 12px;
+  }
+  .rec-controls::before {
+    content: '';
+    position: absolute;
+    inset-inline-start: -10px;
+    width: 1px;
+    height: 20px;
+    background: var(--line);
+  }
+}
+.rec-controls.segmented > .rec-settings { border-start-end-radius: 4px; border-end-end-radius: 4px; }
 @media (min-width: 1151px) {
-  .rec-settings[data-enabled="true"] { min-width: 70px; }
+  .rec-controls { min-width: 108px; }
+  .rec-controls > button:first-child { flex: 1; }
+  .rec-settings:first-child span { min-width: 60px; }
 }
 .rec-settings[data-enabled="false"] i::after {
   content: '';

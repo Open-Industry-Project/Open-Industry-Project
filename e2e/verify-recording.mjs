@@ -17,13 +17,15 @@ try {
   const settings = page.getByRole('button', { name: 'Recording settings' })
   const label = () => settings.locator('span').textContent()
   assert.equal(await label(), 'Record')
+  assert.equal(await page.locator('.rec-controls > button').count(), 1)
   await settings.click()
   const auto = page.getByRole('checkbox', { name: 'Automatically record simulations' })
   assert.ok(await auto.isChecked())
   await auto.uncheck()
   assert.equal(await label(), 'Recording off')
   assert.equal(await page.locator('.rec-toggle, .rec-strip').count(), 0)
-  await page.keyboard.press('Escape')
+  await settings.click()
+  await page.locator('.rec-details:popover-open').waitFor({ state: 'detached' })
   await page.evaluate(() => {
     const c = window.__oip.controller
     c.run()
@@ -44,6 +46,14 @@ try {
       return { fps: frames / elapsed, rate: (c.lastFrame.simTime - sim) / elapsed, bodies: c.lastFrame.count, ...c.recording.info() }
     }, enabled)
     assert.equal(await label(), enabled ? 'REC' : 'Recording off')
+    if (enabled) {
+      await settings.click()
+      await page.getByRole('dialog', { name: 'Recording settings' }).getByRole('button', { name: 'Replay' }).click()
+      assert.ok(await page.locator('.rec-strip').isVisible())
+      assert.equal(await page.locator('.rec-details:popover-open').count(), 0)
+      assert.equal(await page.evaluate(() => window.__oip.store.getState().paused), false)
+      await page.getByRole('button', { name: 'Close timeline' }).click()
+    }
     console.log(result)
   }
   const seek = await page.evaluate(() => {
@@ -134,7 +144,7 @@ try {
   const top = await page.locator('.viewport').evaluate(el => el.getBoundingClientRect().top)
   await page.locator('.run-button.pause').click()
   assert.equal(await page.locator('.rec-strip').count(), 0)
-  assert.equal(await label(), 'Record')
+  assert.deepEqual(await page.locator('.rec-controls > button span').allTextContents(), ['Replay'])
   assert.equal(await page.locator('.viewport').evaluate(el => el.getBoundingClientRect().top), top)
   await click('Replay')
   for (const width of [960, 768, 561]) {

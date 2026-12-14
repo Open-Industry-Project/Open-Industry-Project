@@ -598,9 +598,10 @@ Its badge counts events even while another tab is open. A red dot means a breakp
 part and frame the recorded location from the direction you are looking, between 1.5 and 6 m away. Search by part name, id or `#` followed by a cargo id. Choose **Export JSON** to download the
 filtered rows, overflow count, session breakpoints and most recent hit. The tracker keeps up to 2,000 records.
 
-**Record** beside the simulation controls opens recording settings, storage use and export. It reads
-**REC** during capture and **Recording off** when disabled. Recording
-starts automatically with Play unless disabled. Open **Replay** to show the timeline under the toolbar.
+**Record** beside the simulation controls opens settings, storage use and export. Recording starts
+automatically with Play unless disabled. The control reads **REC** during capture and **Recording off**
+when disabled. During a run, choose **Replay** from the dropdown to show the timeline under the toolbar.
+When paused or stopped with recorded samples, click **Replay** directly or use its arrow for settings and export.
 Manual pause leaves the timeline as it is. A breakpoint opens it and Resume closes it.
 The view stays at the live pause until you choose a sample. Selecting an event row only focuses the camera and selects the part. Use the row's
 rewind button, a coloured timeline marker or the slider to pause and seek. The amber replay strip

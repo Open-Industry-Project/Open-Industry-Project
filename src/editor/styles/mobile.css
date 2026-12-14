@@ -75,6 +75,17 @@
   max-width: 170px;
 }
 
+/* Keep part of the project name visible beside the Replay dropdown. */
+@media (max-width: 360px) {
+  .app.phone .toolbar {
+    padding-left: max(6px, env(safe-area-inset-left));
+    padding-right: max(6px, env(safe-area-inset-right));
+    gap: 3px;
+  }
+  .app.phone .toolbar-right { gap: 2px; }
+  .app.phone .project-button { padding-inline: 3px; gap: 3px; }
+}
+
 .app.phone .project-tag {
   display: none;
 }

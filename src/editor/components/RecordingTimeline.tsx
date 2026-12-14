@@ -23,7 +23,7 @@ const M = defineMessages('timeline', {
   sampled: 'The first 64 Watch entries are selected when recording starts. Sampling can miss short pulses.',
   hint: 'Scrubbing pauses the simulation', close: 'Close timeline', marker: '{time} s · {message}',
   behind: 'Replay · {time} s behind live', stopped: 'Replay · {time} s before end',
-  unavailable: 'Run a simulation to review recorded motion.', small: '{used} KiB of {limit} MiB',
+  small: '{used} KiB of {limit} MiB',
   name: 'Signal', value: 'Value', seconds: '{time} s',
 })
 
@@ -105,23 +105,30 @@ export function RecordingControls({ controller }: Props) {
   useSyncExternalStore(r.subscribe, () => [r.enabled, r.expanded, r.failed, !!r.history.count, !!r.preview].join())
   const { running, paused } = controller.store.getState()
   const available = !!r.history.count
-  const active = running && !paused && r.enabled && !r.failed
+  const live = running && !paused
+  const active = live && r.enabled && !r.failed
+  const replay = available && !live
   const label = t(!r.enabled ? M.off : active ? M.rec : M.record)
-  return <div className="rec-controls">
-    <button className="rec-settings" popoverTarget={id} aria-label={t(M.settings)} aria-description={r.failed ? t(M.failure) : label} title={t(r.failed ? M.failure : M.settings)}
-      data-active={active} data-enabled={r.enabled} data-error={r.failed}>
-      <i /><span>{label}</span>
-      {r.failed && <b role="alert">!</b>}
-    </button>
-    <div popover="auto" role="dialog" aria-label={t(M.settings)} id={id} className="rec-details"
-      onToggle={e => setOpen(e.currentTarget.matches(':popover-open'))}>
-      {open && <RecordingDetails controller={controller} />}
-    </div>
-    {(available || r.enabled) && <button className="rec-toggle" disabled={!available} aria-label={t(M.reviewing)}
-      title={t(!available ? M.unavailable : r.expanded ? M.close : M.reviewing)}
+  const timelineTitle = t(r.expanded ? M.close : M.reviewing)
+  return <div className="rec-controls segmented">
+    {replay && <button className="rec-toggle" aria-label={t(M.reviewing)} title={timelineTitle}
       aria-expanded={r.expanded} onClick={() => r.timeline(!r.expanded)}>
       <ReplayIcon /><span>{t(M.reviewing)}</span>
     </button>}
+    <button className="rec-settings" popoverTarget={id} aria-label={t(M.settings)} aria-description={r.failed ? t(M.failure) : label} title={t(r.failed ? M.failure : M.settings)}
+      data-active={active} data-enabled={r.enabled} data-error={r.failed}>
+      {!replay && <><i /><span>{label}</span></>}
+      {r.failed && <b role="alert">!</b>}
+      <svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
+    </button>
+    <div popover="auto" role="dialog" aria-label={t(M.settings)} id={id} className="rec-details"
+      onToggle={e => setOpen(e.currentTarget.matches(':popover-open'))}>
+      {open && live && available && <button className="rec-actions" popoverTarget={id} popoverTargetAction="hide"
+        onClick={() => r.timeline(!r.expanded)}>
+        <ReplayIcon />{timelineTitle}
+      </button>}
+      {open && <RecordingDetails controller={controller} />}
+    </div>
   </div>
 }
 
