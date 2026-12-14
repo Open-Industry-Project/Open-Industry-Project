@@ -149,7 +149,7 @@ describe('cargo contacts', () => {
     expect(inside).toHaveLength(1)
     expect(inside[0]).toMatchObject({ part: 'src', against: ['deck'] })
     expect(inside[0]!.depth).toBeCloseTo(0.1, 2)
-    expect(inside[0]!.message).toMatch(/started inside 'deck' \(100 mm\) when 'src' spawned it/)
+    expect(inside[0]!.message).toBe("box 1 started inside 'Deck' (deck) (100 mm) when 'Drop' (src) spawned it")
     expect(run(0.402)).toEqual([])
   })
 
