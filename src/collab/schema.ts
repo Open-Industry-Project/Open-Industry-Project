@@ -14,6 +14,7 @@ import type { PartPackage } from '../core/parts/partPackage'
 import { validateController } from '../core/controller'
 import { validateScenePlcs } from '../core/scene/scenePlcs'
 import { readSavedUnits } from '../core/scene/sceneUnits'
+import { readIgnoredEvents } from '../core/flow/eventRules'
 import { readDisplayList } from '../core/scene/sceneDisplay'
 import type { Controller } from '../core/controller'
 import { storedDialect } from '../core/dialect'
@@ -316,6 +317,32 @@ export function writePlcs(ydoc: Y.Doc, plcs: SceneJSON['plcs']): void {
 /** `meta` key holding the room's scene's display list (SceneJSON.display, core/scene/sceneDisplay.ts) as JSON. Part of
  *  the scene like the controllers: an edit, undoable, read by docToScene, and a change to it rebuilds the scene. */
 export const DISPLAY_META = 'display'
+export const IGNORED_EVENTS_META = 'ignoredEvents'
+
+const lastIgnored = new WeakMap<Y.Doc, { text: string; rules: SceneJSON['ignoredEvents'] }>()
+
+function ignoredEventsOf(ydoc: Y.Doc): SceneJSON['ignoredEvents'] {
+  const text = metaMap(ydoc).get(IGNORED_EVENTS_META)
+  if (typeof text !== 'string') return
+  const cached = lastIgnored.get(ydoc)
+  if (cached?.text === text) return cached.rules
+  let rules: SceneJSON['ignoredEvents']
+  try {
+    rules = readIgnoredEvents(JSON.parse(text))
+  } catch {
+    rules = undefined
+  }
+  lastIgnored.set(ydoc, { text, rules })
+  return rules
+}
+
+export function writeIgnoredEvents(ydoc: Y.Doc, rules: SceneJSON['ignoredEvents']): void {
+  const map = metaMap(ydoc)
+  const text = rules?.length ? JSON.stringify(rules) : undefined
+  if (map.get(IGNORED_EVENTS_META) === text) return
+  if (text === undefined) map.delete(IGNORED_EVENTS_META)
+  else map.set(IGNORED_EVENTS_META, text)
+}
 
 // the last list read from each room, by its text, as lastPlcs: the same array while a peer drags, so Present and the
 // toolbar don't re-render on every remote transaction
@@ -810,6 +837,8 @@ export function docToScene(ydoc: Y.Doc): SceneJSON {
   Object.assign(scene, readUnits(ydoc))
   const plcs = readPlcs(ydoc)
   if (plcs !== undefined) scene.plcs = plcs
+  const ignoredEvents = ignoredEventsOf(ydoc)
+  if (ignoredEvents) scene.ignoredEvents = ignoredEvents
   const display = readDisplay(ydoc)
   if (display !== undefined) scene.display = display
   return scene
@@ -837,5 +866,6 @@ export function sceneToDoc(scene: SceneJSON, ydoc: Y.Doc, origin: unknown = LOCA
     writeUnits(ydoc, scene)
     writePlcs(ydoc, scene.plcs)
     writeDisplay(ydoc, scene.display)
+    writeIgnoredEvents(ydoc, scene.ignoredEvents)
   }, origin)
 }

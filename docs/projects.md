@@ -18,7 +18,7 @@ ProjectJSON {
   version                    // 7 (1-6 accepted + migrated on load, splitting a multi-scene one; only 7 is written; 6 = asset files, 7 = program files)
   name
   scene: SceneJSON           // the layout; its parts name their packages by id, and it carries no copies;
-                             //   also its Units and its controllers (plcs, src/plc/DEVICE-IO.md)
+                             //   also its Units, ignoredEvents rules and controllers (plcs, src/plc/DEVICE-IO.md)
   stProgram?, stScanMs?,     // the PLC program and its cycle time
   controller?, stDialect?    //   its task table; stDialect is a compatibility marker (below)
   simHz?                     // the physics step rate (below)

@@ -1004,6 +1004,15 @@ describe("the scene's controllers in a room (PLCS_META)", () => {
   })
 })
 
+it('shares ignored event rules and their removal', () => {
+  const doc = new Y.Doc()
+  const scene: SceneJSON = { version: SCENE_VERSION, parts: [], ignoredEvents: [{ kind: 'stalled', part: 'lane' }] }
+  sceneToDoc(scene, doc)
+  expect(docToScene(doc).ignoredEvents).toEqual(scene.ignoredEvents)
+  doc.transact(() => applySceneDiff(doc, scene, { ...scene, ignoredEvents: [] }), LOCAL_ORIGIN)
+  expect(docToScene(doc).ignoredEvents).toBeUndefined()
+})
+
 describe("the scene's display list in a room (DISPLAY_META)", () => {
   it('seeds, reads back, follows a local edit, and refuses what is not a list of names', () => {
     const ydoc = new Y.Doc()

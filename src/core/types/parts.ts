@@ -108,6 +108,8 @@ export interface SceneJSON {
    * picked there with Show on displays. Absent or empty: a display shows the scene alone.
    */
   display?: string[]
+  /** Suppress matching event notifications and breakpoints while retaining the run log. */
+  ignoredEvents?: import('../flow/eventRules').EventMatch[]
 }
 
 export type SceneUnits = 'imperial' | 'metric'

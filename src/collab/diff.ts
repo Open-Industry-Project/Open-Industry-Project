@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import type { PartInstance, SceneJSON } from '../core/types'
-import { makePartMap, orderArray, paramEntries, partScalars, partsMap, writeDisplay, writePlcs, writeUnits } from './schema'
+import { makePartMap, orderArray, paramEntries, partScalars, partsMap, writeDisplay, writeIgnoredEvents, writePlcs, writeUnits } from './schema'
 
 /**
  * Translate a local scene change (prev -> next) into minimal Yjs ops. Called by the bridge
@@ -17,6 +17,7 @@ export function applySceneDiff(ydoc: Y.Doc, prev: SceneJSON, next: SceneJSON): v
   // PLCS_META, DISPLAY_META)
   if (prev.units !== next.units || prev.lengthUnit !== next.lengthUnit) writeUnits(ydoc, next)
   if (prev.plcs !== next.plcs) writePlcs(ydoc, next.plcs)
+  if (prev.ignoredEvents !== next.ignoredEvents) writeIgnoredEvents(ydoc, next.ignoredEvents)
   if (prev.display !== next.display) writeDisplay(ydoc, next.display)
   const prevById = new Map(prev.parts.map((p) => [p.id, p]))
   const nextById = new Map(next.parts.map((p) => [p.id, p]))

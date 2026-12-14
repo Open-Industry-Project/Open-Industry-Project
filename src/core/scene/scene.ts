@@ -3,6 +3,7 @@ import { canonicalAddress, looksLikeAddress } from '../io/iecAddress'
 import { controllerTag, splitControllerTag } from '../io/controllerTag'
 import { sceneSettings, validateScenePlcs } from './scenePlcs'
 import { readSavedUnits } from './sceneUnits'
+import { readIgnoredEvents } from '../flow/eventRules'
 import { readDisplayList } from './sceneDisplay'
 import { packageParamSpecs } from '../packageParams'
 import { getPackage, isAuthoritativePackage } from '../parts/partRegistry'
@@ -662,6 +663,7 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
   const plcs = validateScenePlcs(root.plcs, repairs)
   // the values its displays show (SceneJSON.display): names only, each once
   const display = readDisplayList(root.display, repairs)
+  const ignoredEvents = readIgnoredEvents(root.ignoredEvents, repairs)
   // drop dangling/cyclic parent refs so a stale or hand-edited scene loads as a valid tree
   const sanitized = sanitizeParents(parts)
   sanitized.forEach((p, i) => {
@@ -676,7 +678,7 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
       version: SCENE_VERSION,
       parts: sanitized,
       ...(packages.length > 0 ? { packages } : {}),
-      ...sceneSettings({ units, lengthUnit, plcs, display }),
+      ...sceneSettings({ units, lengthUnit, plcs, display, ignoredEvents }),
     },
     ...(stProgram !== undefined ? { stProgram } : {}),
     ...(stScanMs !== undefined ? { stScanMs } : {}),

@@ -62,6 +62,17 @@ function sampleScene(): SceneJSON {
 }
 
 /** a project: a scene with a program + its own snapshot, plus an authored library package */
+it('keeps scoped event rules through a project folder and a single project file', () => {
+  const project = sampleProject()
+  project.scene.ignoredEvents = [{ kind: 'stalled' }, { kind: 'flicker', part: 'sensor', link: 'beam' }]
+  const files = projectToFolderFiles(project)
+  const saved = expectValid(folderFilesToProject(files, { bakePart: testBaker }))
+  expect(saved.scene.ignoredEvents).toEqual(project.scene.ignoredEvents)
+  const raw = JSON.parse(serializeProject(saved))
+  raw.scene.ignoredEvents.push({ kind: 'flicker', link: 'beam' }, { kind: 'bad' }, { kind: 'stalled' })
+  expect(expectValid(validateProject(raw)).scene.ignoredEvents).toEqual(project.scene.ignoredEvents)
+})
+
 function sampleProject(): ProjectJSON {
   return {
     version: PROJECT_VERSION,

@@ -84,12 +84,13 @@ export function validateScenePlcs(raw: unknown, repairs: string[]): ScenePlc[] |
  * its controllers and the values its displays show. Spread into a scene being rebuilt, so a new field cannot be dropped
  * by one copy that forgot it.
  */
-type SceneSettings = Pick<SceneJSON, 'units' | 'lengthUnit' | 'plcs' | 'display'>
+type SceneSettings = Pick<SceneJSON, 'units' | 'lengthUnit' | 'plcs' | 'display' | 'ignoredEvents'>
 export function sceneSettings(scene: SceneSettings): SceneSettings {
   return {
     ...(scene.units !== undefined ? { units: scene.units } : {}),
     ...(scene.lengthUnit !== undefined ? { lengthUnit: scene.lengthUnit } : {}),
     ...(scene.plcs !== undefined ? { plcs: scene.plcs } : {}),
+    ...(scene.ignoredEvents?.length ? { ignoredEvents: scene.ignoredEvents } : {}),
     ...(scene.display !== undefined && scene.display.length > 0 ? { display: scene.display } : {}),
   }
 }
