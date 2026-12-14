@@ -1,6 +1,6 @@
 import { defineMessages, t } from '../core/i18n'
 import type { KeyActionId } from '../core/keymap'
-import type { Command, CommandCtx } from './commands'
+import type { Command, CommandCtx, CommandUi } from './commands'
 import type { RunRecording } from './controller/recording'
 
 const M = defineMessages('replayCommand', {
@@ -19,7 +19,7 @@ type ReplayAction = {
   keys?: KeyActionId
   requires?: 'timeline' | 'samples'
   blocked?: (r: RunRecording) => string | null
-  run: (r: RunRecording) => void
+  run: (r: RunRecording, ui: CommandUi) => void
 }
 
 function command(action: ReplayAction): Command {
@@ -35,7 +35,7 @@ function command(action: ReplayAction): Command {
     findBy: [action.id === 'replay.toggle' ? 'replay' : 'replay controls', 'recording', 'history', 'playback'],
     enabled: ctx => reason(ctx) === null,
     disabledReason: reason,
-    run: ({ controller }) => { if (controller) action.run(controller.recording) },
+    run: ({ controller, ui }) => { if (controller) action.run(controller.recording, ui) },
   }
 }
 
@@ -54,4 +54,7 @@ export const replayCommands: readonly Command[] = ([
   { id: 'replay.faster', label: 'Replay: Faster', keys: 'sim.faster', requires: 'timeline',
     blocked: r => r.nextSpeed(1) === undefined ? t(M.fastest) : null, run: r => r.stepSpeed(1) },
   { id: 'replay.exit', label: 'Replay: Exit', keys: 'ui.cancel', requires: 'timeline', run: r => r.timeline(false) },
+  { id: 'recording.save', label: 'Save Recording', requires: 'samples', run: r => { void r.save() } },
+  { id: 'recording.clip', label: 'Save Recording Clip', requires: 'samples', run: (_, ui) => ui.showRecordingClip() },
+  { id: 'recording.toggle', label: 'Toggle Automatic Recording', run: r => r.enable(!r.enabled) },
 ] satisfies ReplayAction[]).map(command)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { runCommand } from '../commands'
 import { watchKeysOf } from '../../core/watchTable'
 import { defineMessages, t } from '../../core/i18n'
@@ -45,11 +45,11 @@ export function ReplayIcon() {
   </svg>
 }
 
-function RecordingDetails({ controller }: Props) {
+function RecordingDetails({ controller, startClip }: Props & { startClip: boolean }) {
   const r = controller.recording
   useSyncExternalStore(r.subscribe, r.snapshot)
   const h = r.history
-  const [clip, setClip] = useState<{ from: number; to: number } | null>(null)
+  const [clip, setClip] = useState(() => startClip ? { from: h.start, to: h.end } : null)
   const [empty, setEmpty] = useState(false)
   const [replay, setReplay] = useState(false)
   const [refused, setRefused] = useState(false)
@@ -72,7 +72,7 @@ function RecordingDetails({ controller }: Props) {
   return <>
     <strong>{t(M.settings)}</strong>
     <p>{t(M.overview)}</p>
-    <label><input type="checkbox" checked={r.enabled} onChange={e => r.enable(e.target.checked)} /> {t(M.enable)}</label>
+    <label><input type="checkbox" checked={r.enabled} onChange={() => runCommand('recording.toggle')} /> {t(M.enable)}</label>
     {r.failed && <div className="rec-error" role="alert">{t(M.failure)}</div>}
     <section className="rec-guide">
       <strong>{t(M.guide)}</strong>
@@ -105,7 +105,7 @@ function RecordingDetails({ controller }: Props) {
         void saveClip(clip)
       }}>
         {(['from', 'to'] as const).map(k => <label key={k}>{t(M[k])}
-          <input type="number" required min={h.start} max={h.end} step="any" defaultValue={clip[k]}
+          <input type="number" autoFocus={startClip && k === 'from'} required min={h.start} max={h.end} step="any" defaultValue={clip[k]}
             onChange={e => setClip({ ...clip, [k]: e.target.valueAsNumber })} />
         </label>)}
         <div className="rec-actions">
@@ -118,10 +118,16 @@ function RecordingDetails({ controller }: Props) {
   </>
 }
 
-export function RecordingControls({ controller }: Props) {
+export function RecordingControls({ controller, clipPicker }: Props & { clipPicker: React.Ref<() => void> }) {
   const r = controller.recording
   const id = useId()
   const [open, setOpen] = useState(false)
+  const details = useRef<HTMLDivElement>(null)
+  const [startClip, setStartClip] = useState(false)
+  useImperativeHandle(clipPicker, () => () => {
+    setStartClip(true)
+    details.current?.showPopover()
+  }, [])
   useSyncExternalStore(subscribeKeymap, keymapRev)
   useSyncExternalStore(r.subscribe, () => [r.enabled, r.expanded, r.failed, !!r.history.count, !!r.preview].join())
   const { running, paused } = controller.store.getState()
@@ -142,13 +148,17 @@ export function RecordingControls({ controller }: Props) {
       {r.failed && <b role="alert">!</b>}
       <svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
     </button>
-    <div popover="auto" role="dialog" aria-label={t(M.settings)} id={id} className="rec-details"
-      onToggle={e => setOpen(e.currentTarget.matches(':popover-open'))}>
+    <div ref={details} popover="auto" role="dialog" aria-label={t(M.settings)} id={id} className="rec-details"
+      onToggle={e => {
+        const visible = e.currentTarget.matches(':popover-open')
+        setOpen(visible)
+        if (!visible) setStartClip(false)
+      }}>
       {open && live && available && <button className="rec-actions" popoverTarget={id} popoverTargetAction="hide"
         title={withKey(timelineTitle, 'replay.toggle')} onClick={() => runCommand('replay.toggle')}>
         <ReplayIcon />{timelineTitle}
       </button>}
-      {open && <RecordingDetails controller={controller} />}
+      {open && <RecordingDetails key={String(startClip)} controller={controller} startClip={startClip} />}
     </div>
   </div>
 }

@@ -32,6 +32,9 @@ try {
   assert.ok(await toggle.isDisabled())
   assert.match(await toggle.getAttribute('title'), /automatic recording/)
   await page.keyboard.press('Escape')
+  await command('Toggle Automatic Recording')
+  assert.equal(await label(), 'Recording off')
+  await command('Toggle Automatic Recording')
   assert.equal(await label(), 'Record')
   assert.equal(await settings.getAttribute('title'), 'Automatically record simulations for playback and inspection.')
   assert.equal(await page.locator('.rec-controls > button').count(), 1)
@@ -121,7 +124,8 @@ try {
     await page.locator('.palette-input').fill(alias)
     const labels = await page.locator('.palette-label').allTextContents()
     for (const name of ['Toggle Replay', 'Replay: Play / Pause', 'Replay: Next Sample', 'Replay: Previous Sample',
-      'Replay: Slower', 'Replay: Faster', 'Replay: Jump to Start', 'Replay: Jump to End', 'Replay: Exit']) {
+      'Replay: Slower', 'Replay: Faster', 'Replay: Jump to Start', 'Replay: Jump to End', 'Replay: Exit',
+      'Save Recording', 'Save Recording Clip', 'Toggle Automatic Recording']) {
       assert.ok(labels.includes(name), alias + ' should find ' + name)
     }
   }
@@ -200,6 +204,15 @@ try {
   await click('Replay')
   await click('Previous sample')
   await click('Exit replay')
+  const saved = page.waitForEvent('download')
+  await command('Save Recording')
+  assert.equal((await saved).suggestedFilename(), 'run.oiprec')
+  await command('Save Recording Clip')
+  const clipForm = page.locator('.rec-details:popover-open form')
+  await clipForm.waitFor()
+  assert.equal(await clipForm.locator('input').count(), 2)
+  await page.keyboard.press('Escape')
+  await clipForm.waitFor({ state: 'detached' })
   await click('Recording settings')
   await page.setViewportSize({ width: 390, height: 600 })
   const details = page.getByRole('dialog', { name: 'Recording settings' })

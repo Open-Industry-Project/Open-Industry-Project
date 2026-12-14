@@ -58,6 +58,7 @@ import type { SdkPart } from '../core/types'
 
 /** The UI-only affordances a command needs and the store can't provide (pickers, overlays, layout). */
 export interface CommandUi {
+  showRecordingClip(): void
   /** open the hidden PLC-program picker (.st / PLCopen XML): one input for the PLC panel, the menu and the palette */
   openPlcImportPicker(): void
   /** open Export Project's choices (components/ExportProjectDialog.tsx), for a project with something to leave out */

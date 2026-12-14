@@ -180,12 +180,13 @@ function speedTitleWithKeys(): string {
 const GITHUB_URL = 'https://github.com/Open-Industry-Project/Open-Industry-Project'
 
 interface ToolbarProps {
+  clipPicker: React.Ref<() => void>
   store: EditorStore
   state: EditorState
   controller: EditorController | null
 }
 
-export function Toolbar({ store, state, controller }: ToolbarProps) {
+export function Toolbar({ store, state, controller, clipPicker }: ToolbarProps) {
   const [shareLabel, setShareLabel] = useState<MessageId | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const [peopleOpen, setPeopleOpen] = useState(false)
@@ -456,7 +457,7 @@ export function Toolbar({ store, state, controller }: ToolbarProps) {
         >
           {state.timeScale}×{speedShort && <span className="speed-actual">~{state.speedActual}×</span>}
         </button>
-        {controller && !state.liveFollowing && <RecordingControls controller={controller} />}
+        {controller && !state.liveFollowing && <RecordingControls controller={controller} clipPicker={clipPicker} />}
         {/* Phone twin of that button's shortfall readout. On a phone the speed button is dropped
             from the bar (CSS) and a `title` is unreachable by touch, so the device MOST likely to
             fall short of real time was the one saying nothing about it. Tapping opens the reason as

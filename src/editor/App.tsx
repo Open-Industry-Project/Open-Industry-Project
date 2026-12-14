@@ -612,8 +612,10 @@ export function App({ store, sim }: AppProps) {
   // live context the registry runs against and, in the desktop shell, keeps the native menu in sync with it.
   // Export Project's choices (ExportProjectDialog), open on the project as it was when asked
   const [exportChoices, setExportChoices] = useState<ProjectJSON | null>(null)
+  const clipPicker = useRef<(() => void) | null>(null)
   const commandUi = useMemo<CommandUi>(
     () => ({
+      showRecordingClip: () => clipPicker.current?.(),
       openProjectExport: () => setExportChoices(store.snapshotProject()),
       openPlcImportPicker: () => plcImportRef.current?.click(),
       openProjectFilePicker: () => projectImportRef.current?.click(),
@@ -1328,7 +1330,7 @@ export function App({ store, sim }: AppProps) {
       className={`app${narrow ? ' mobile' : ''}${isPhone ? ' phone' : ''}${DESKTOP_SHELL ? ' desktop-shell' : ''}${DESKTOP_MAC ? ' desktop-mac' : ''}${presenting ? ' presenting' : ''}`}
       style={appStyle}
     >
-      {!presenting && <Toolbar store={store} state={state} controller={controller} />}
+      {!presenting && <Toolbar store={store} state={state} controller={controller} clipPicker={clipPicker} />}
       {renderDockColumn({
         side: 'left',
         topId: 'leftTop',
