@@ -102,10 +102,13 @@ try {
   // ── 2. Pause names its own state ────────────────────────────────────────────────────────────────
   console.log('Play / Pause: the paused state')
   const pauseIdle = await btn(page, '.run-button.pause')
+  const step = page.locator('.run-transport > .stop + .physics-step')
+  expect(await step.isDisabled(), 'Step follows Stop and is disabled while stopped')
   expect(pauseIdle.pressed === 'false', `pause reports aria-pressed while stopped (got ${pauseIdle.pressed})`)
   await page.click('.run-button.play')
   await page.waitForTimeout(1200)
   const pauseRunning = await btn(page, '.run-button.pause')
+  expect(await step.isDisabled(), 'Step is disabled while running')
   expect(/pause/i.test(pauseRunning.title) && !/resume/i.test(pauseRunning.title), `running: pause offers "${pauseRunning.title}"`)
   expect(pauseRunning.pressed === 'false', 'running: aria-pressed is false')
   await page.click('.run-button.pause')
@@ -116,6 +119,13 @@ try {
   expect(/resume/i.test(pausePaused.title), `paused: pause offers "${pausePaused.title}"`)
   expect(/resume/i.test(pausePaused.aria ?? ''), `paused: the accessible name says resume ("${pausePaused.aria}")`)
   expect(pausePaused.pressed === 'true', 'paused: aria-pressed is true')
+  const time = await page.evaluate(() => window.__oip.view.lastFrameSimTime)
+  await step.click()
+  await page.waitForFunction(t => window.__oip.view.lastFrameSimTime > t, time)
+  expect(await page.evaluate(t => {
+    const { store, view, sim } = window.__oip
+    return store.getState().paused && Math.abs(view.lastFrameSimTime - t - 1 / sim.runHz) < 1e-6
+  }, time), 'Step advances one physics tick and stays paused')
   expect(!playPaused.disabled && /resume/i.test(playPaused.title) && /resume/i.test(playPaused.aria), 'paused: Play offers Resume')
   const epoch = await page.evaluate(() => window.__oip.sim.runEpoch)
   await page.click('.run-button.play')

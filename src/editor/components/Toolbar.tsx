@@ -32,7 +32,7 @@ import {
   HelpIcon,
   OverflowIcon,
   PauseIcon,
-  PhysicsStepIcon,
+  StepIcon,
   PencilIcon,
   PilotIcon,
   PlayIcon,
@@ -437,6 +437,15 @@ export function Toolbar({ store, state, controller }: ToolbarProps) {
           >
             <StopIcon />
           </button>
+          <button
+            className="run-button physics-step"
+            title={withCommandKey(commandLabel('sim.step'), 'sim.step')}
+            aria-label={commandLabel('sim.step')}
+            disabled={!controller || !state.running || !state.paused}
+            onClick={() => runCommand('sim.step')}
+          >
+            <StepIcon />
+          </button>
         </div>
         <button
           className={`run-button speed${state.timeScale !== 1 ? ' boosted' : ''}${speedShort ? ' short' : ''}${plcClock ? ' plc-clock' : ''}`}
@@ -447,8 +456,6 @@ export function Toolbar({ store, state, controller }: ToolbarProps) {
         >
           {state.timeScale}×{speedShort && <span className="speed-actual">~{state.speedActual}×</span>}
         </button>
-        <button disabled={!controller || !state.running || !state.paused} className="physics-step" title={withCommandKey(commandLabel('sim.step'), 'sim.step')}
-          aria-label={commandLabel('sim.step')} onClick={() => runCommand('sim.step')}><PhysicsStepIcon /></button>
         {controller && !state.liveFollowing && <RecordingControls controller={controller} />}
         {/* Phone twin of that button's shortfall readout. On a phone the speed button is dropped
             from the bar (CSS) and a `title` is unreachable by touch, so the device MOST likely to

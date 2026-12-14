@@ -22,7 +22,7 @@
   color: #fff;
 }
 
-/* Play, Pause and Stop as one .segmented group. Their fills touch, so a border in the toolbar's own colour
+/* Play, Pause, Stop and Step as one .segmented group. Their fills touch, so a border in the toolbar's own colour
    draws the seam between two colours (and is invisible on the outer edge). */
 .run-transport > .run-button {
   border: 1px solid var(--panel);
@@ -72,10 +72,12 @@
   background: #d64535;
 }
 
-/* A setting, not a fourth transport button: outlined rather than filled, and set a little apart from
-   Stop. As a grey fill it read as a disabled Pause/Stop, so while stopped the one control in the cluster
-   that could act looked like the ones that could not. It fills only when its state is worth shouting
-   (a non-default speed, a shortfall) - those rules below put the fill and the white text back. */
+.run-button.physics-step {
+  background: var(--control-alt);
+  color: var(--text);
+}
+
+/* Speed stays outlined at 1× so it reads as a setting beside the transport. */
 .run-button.speed {
   margin-left: 4px;
   background: transparent;
@@ -131,7 +133,7 @@
    idle Stop pink and a running Play mint, so saturated colour no longer meant "press this". Neutral fill,
    dim glyph, full opacity. The :is() takes its heaviest argument's weight, so this outranks every variant
    above, .speed.boosted.short included. */
-.run-button:is(.play, .pause, .stop, .speed, .speed.boosted.short):disabled {
+.run-button:is(.play, .pause, .stop, .physics-step, .speed, .speed.boosted.short):disabled {
   background: var(--control-alt);
   color: light-dark(#a3a8ae, #5c6168);
   opacity: 1;

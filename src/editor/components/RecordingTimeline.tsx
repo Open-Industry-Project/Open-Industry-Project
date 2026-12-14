@@ -4,7 +4,7 @@ import { defineMessages, t } from '../../core/i18n'
 import type { EditorController } from '../controller'
 import { ReplayRefused } from '../controller/recording'
 import { interventionLabel, replayCutLabel } from '../interventionLabel'
-import { PauseIcon, PlayIcon } from './toolbarIcons'
+import { PauseIcon, PlayIcon, StepIcon } from './toolbarIcons'
 import './recording.css'
 
 const M = defineMessages('timeline', {
@@ -32,12 +32,6 @@ type Props = { controller: EditorController }
 export function ReplayIcon() {
   return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M2 2v4h4M2 6a6 6 0 1 1 .5 5M8 5v3l2 1.5" />
-  </svg>
-}
-
-function SampleIcon({ back = false }: { back?: boolean }) {
-  return <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-    <path transform={back ? 'rotate(180 8 8)' : undefined} d="M3 3v10l7-5zM11 3h2v10h-2z" />
   </svg>
 }
 
@@ -209,10 +203,10 @@ function Track({ controller }: Props) {
   const keys = watch ? watchKeysOf(watch) : []
   return <div className="rec-strip" data-review={!!r.preview}>
     <div className="rec-transport">
-      <button title={t(M.previous)} aria-label={t(M.previous)} disabled={time <= start} onClick={() => r.seek(h.adjacent(time, -1))}><SampleIcon back /></button>
+      <button title={t(M.previous)} aria-label={t(M.previous)} disabled={time <= start} onClick={() => r.seek(h.adjacent(time, -1))}><StepIcon back /></button>
       <button aria-label={t(playing ? M.pause : M.play)} title={t(playing ? M.pause : M.play)}
         onClick={() => r.seek(!playing && time >= end ? start : time, !playing)}>{playing ? <PauseIcon /> : <PlayIcon />}</button>
-      <button title={t(M.next)} aria-label={t(M.next)} disabled={time >= end} onClick={() => r.seek(h.adjacent(time, 1))}><SampleIcon /></button>
+      <button title={t(M.next)} aria-label={t(M.next)} disabled={time >= end} onClick={() => r.seek(h.adjacent(time, 1))}><StepIcon /></button>
       <select value={speed} aria-label={t(M.speed)} onChange={e => setSpeed(Number(e.target.value))}>
         {[0.1, 0.25, 0.5, 1, 2].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
       </select>

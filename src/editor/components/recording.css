@@ -4,7 +4,7 @@
   align-items: center;
   gap: 5px;
 }
-.rec-controls > button, .toolbar .physics-step, .rec-strip button:not(.rec-marker), .rec-strip select {
+.rec-controls > button, .rec-strip button:not(.rec-marker), .rec-strip select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -159,7 +159,7 @@
   .rec-track { order: 1; flex-basis: 100%; }
   .rec-status { order: 2; }
   .rec-controls, .app.phone .toolbar-run, .rec-transport { gap: 2px; }
-  .rec-controls > button, .toolbar .physics-step, .rec-strip button:not(.rec-marker) { padding-inline: 4px; }
+  .rec-controls > button, .rec-strip button:not(.rec-marker) { padding-inline: 4px; }
   .app.phone .toolbar .run-button { min-width: 30px; padding-inline: 5px; }
 }
 /* something done by hand: a diamond, apart from the events' dots */

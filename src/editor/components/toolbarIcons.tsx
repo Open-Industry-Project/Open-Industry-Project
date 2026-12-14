@@ -22,13 +22,10 @@ export function PlayIcon() {
   )
 }
 
-export function PhysicsStepIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M1.75 8a6.25 5 0 0 1 12.5 0M11 5l3.25 3.5L15 4" />
-      <circle cx="8" cy="11.5" r="2.2" fill="currentColor" stroke="none" />
-    </svg>
-  )
+export function StepIcon({ back = false }: { back?: boolean }) {
+  return <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <path transform={back ? 'rotate(180 8 8)' : undefined} d="M3 3v10l7-5zM11 3h2v10h-2z" />
+  </svg>
 }
 
 export function PauseIcon() {
