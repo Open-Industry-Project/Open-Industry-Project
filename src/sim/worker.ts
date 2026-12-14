@@ -665,13 +665,7 @@ function postFrame(w: SimWorld, held: boolean, fullWatch = false, breakpoint?: B
       stepStats: { totalMs: stepMsTotal, steps: stepsDone, maxMs: stepMsMax, frameTotalMs: frameMsTotal, frames: framesDone, plcTotalMs: plcMsTotal, ...(plc ? { plcSplit: { ...plc.perf } } : {}), ...(plc instanceof PlcThread ? { plcThread: true as const } : {}), ...(plc && plcKept ? { plcKept: true as const } : {}), worstStep: { ...w.worstStep }, overBudgetSteps: w.overBudgetSteps, ...(w.physicsErrors.steps > 0 ? { physicsErrors: { ...w.physicsErrors } } : {}), ...(w.perfParts ? { worstScriptCall: { ...w.worstScriptCall } } : {}), phases: { ...w.phaseMs, ...w.scriptPerf() }, scriptMsByPart: Object.fromEntries(w.scriptMsByPart), rigMsByPart: Object.fromEntries(w.rigMsByPart), ...w.bodyStats() },
     },
     [
-      f.ids.buffer as ArrayBuffer,
-      f.positions.buffer as ArrayBuffer,
-      f.quats.buffer as ArrayBuffer,
-      f.halfExtents.buffer as ArrayBuffer,
-      f.colors.buffer as ArrayBuffer,
-      f.kinds.buffer as ArrayBuffer,
-      f.caps!.buffer as ArrayBuffer,
+      f.ids.buffer as ArrayBuffer, // all seven cargo columns share this allocation (frameBuild.ts)
       ...plcTransfer,
     ],
   )

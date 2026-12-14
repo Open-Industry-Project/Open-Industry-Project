@@ -175,6 +175,30 @@ function splitAll(w: SimWorld): void {
 }
 
 describe('unit loads (ctx.join, and the host taking one apart)', () => {
+  it('keeps separated runs of the same load aligned across a worker frame transfer and split', () => {
+    const parts = load()
+    parts.splice(4, 0, { ...parts[1]!, id: 'loose', position: [5, 1, 5] })
+    const w = world(parts, false)
+    steps(w, 60, { op: 0, deck: 0 })
+    const before = poses(w)
+    steps(w, 2, { op: 1, deck: 0 })
+    expect(units(w)).toBe(1)
+    const f = w.frame()
+    const copy = structuredClone(f, { transfer: [f.ids.buffer as ArrayBuffer] })
+    const next = w.frame()
+    for (const key of ['ids', 'positions', 'quats', 'halfExtents', 'colors', 'kinds', 'caps'] as const) {
+      expect(f[key]!.byteLength).toBe(0)
+      expect(copy[key]).toEqual(next[key])
+    }
+    splitAll(w)
+    const after = poses(w)
+    for (const [id, p] of before) {
+      const q = after.get(id)!
+      expect(Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2])).toBeLessThan(0.005)
+    }
+    w.dispose()
+  })
+
   it('joins a load into one body without moving a piece, and the pieces are still drawn and counted where they stand', () => {
     const w = world()
     steps(w, 60, { op: 0, deck: 0 }) // settle

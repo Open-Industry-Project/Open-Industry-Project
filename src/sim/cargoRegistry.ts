@@ -18,6 +18,7 @@ import { registryRevision } from '../core/parts/partRegistry'
 import { anyAssembly, assemblyMarkNames, cargoLayer, seatedCollides } from './assemblyBodies'
 import type { BodyHolds } from './bodyHolds'
 import { composeUnitRows, refreshWrapBodies, wrapBodies } from './cargoLoads'
+import { FrameTemplate } from './frameBuild'
 import { LAYER_MOVING } from './layers'
 import { bodyKey } from './worldTypes'
 import type { JoltModule, LiveBox, PartGroup, StepClock, UnitLoad } from './worldTypes'
@@ -31,6 +32,7 @@ const cellBucket = (ix: number, iz: number, mask: number): number => (Math.imul(
 const ascending = (a: number, b: number): number => a - b
 
 export class CargoRegistry {
+  readonly frameTemplate = new FrameTemplate()
   /** every live cargo body, in creation order (the frame's row order); read anywhere, written only here */
   readonly boxes: LiveBox[]
   /** bumped on every boxes add/remove so a cached beam snapshot can't outlive the list it indexes */
@@ -155,7 +157,7 @@ export class CargoRegistry {
     if (!body) return -1
     const id = this.nextBoxId++
     this.boxesRev++
-    this.boxes.push({ id, body, key: bodyKey(body), hx, hy, hz, kind, partId, color, spawnTime: this.clock.step / this.hz, mass, friction, unit: null, local: null, marks: null, attrTypes: null, ownerId: null, load: null, product: own?.product ?? cargoKindProduct(kind), ...(own ? { shapeKey: own.key } : {}), caps, pieces: own?.pieces ?? cargoKindPieces(kind, hx, hy, hz) })
+    this.boxes.push({ id, body, key: bodyKey(body), hx, hy, hz, kind, partId, color: [color[0], color[1], color[2]], spawnTime: this.clock.step / this.hz, mass, friction, unit: null, local: null, marks: null, attrTypes: null, ownerId: null, load: null, product: own?.product ?? cargoKindProduct(kind), ...(own ? { shapeKey: own.key } : {}), caps, pieces: own?.pieces ?? cargoKindPieces(kind, hx, hy, hz) })
     this.relayer(this.boxes[this.boxes.length - 1]!)
     return id
   }

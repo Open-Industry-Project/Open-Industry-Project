@@ -1529,7 +1529,7 @@ export class SimWorld implements SimCore<BoxFrame> {
 
   frame(): BoxFrame {
     // one WASM call for all pos+quats, kept as the next step's snapshot (frameSnapshot)
-    return buildFrame(this.boxes, this.cargo.frameSnapshot(), this.bus.behaviors, this.units, this.dressings, this.conveyorSpeeds, this.clock.step / this.hz, this.cargo.shapeRefs)
+    return buildFrame(this.cargo.frameTemplate, this.cargo.listRev, this.boxes, this.cargo.frameSnapshot(), this.bus.behaviors, this.units, this.dressings, this.conveyorSpeeds, this.clock.step / this.hz, this.cargo.shapeRefs)
   }
 
   /** each cargo row's marks (ctx.mark, markHit, product attributes), index-aligned with frame(); null for a row with

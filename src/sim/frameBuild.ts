@@ -6,8 +6,17 @@ import type { SubPose } from '../core/rig/rigPose'
 import { marksOf } from './worldTypes'
 import type { BehaviorRecord, LiveBox, UnitLoad } from './worldTypes'
 
+/** Only columns fixed at spawn live in the template. Ownership, marks and loads can change in place. */
+export class FrameTemplate {
+  rev = -1
+  buffer = new ArrayBuffer(0)
+  shapes?: (string | null)[]
+}
+
 /** the frame for this step; `snap` is the batched pose rows */
 export function buildFrame(
+  template: FrameTemplate,
+  rev: number,
   boxes: readonly LiveBox[],
   snap: Float32Array,
   behaviors: readonly BehaviorRecord[],
@@ -18,22 +27,49 @@ export function buildFrame(
   shapeRefs: ReadonlyMap<string, CargoShapeRef> = new Map(),
 ): BoxFrame {
   const count = boxes.length
-  const ids = new Uint32Array(count)
-  const positions = new Float32Array(count * 3)
-  const quats = new Float32Array(count * 4)
-  const halfExtents = new Float32Array(count * 3)
-  const colors = new Float32Array(count * 3)
-  const kinds = new Uint8Array(count)
-  const caps = new Uint8Array(count)
-  const partIds: (string | null)[] = new Array(count).fill(null) // filled, not holey (see core/geometry/geometryShapes transformDescription)
-  for (const [i, box] of boxes.entries()) {
-    ids[i] = box.id
-    kinds[i] = box.kind
-    caps[i] = box.caps
-    partIds[i] = box.partId ?? box.ownerId
-    colors[i * 3] = box.color[0]
-    colors[i * 3 + 1] = box.color[1]
-    colors[i * 3 + 2] = box.color[2]
+  // The worker transfers these columns together. Keep the byte columns last for float alignment.
+  const bytes = count * Float32Array.BYTES_PER_ELEMENT
+  const rebuild = template.rev !== rev
+  const buffer = rebuild ? new ArrayBuffer(14 * bytes + 2 * count) : template.buffer.slice(0)
+  const ids = new Uint32Array(buffer, 0, count)
+  const positions = new Float32Array(buffer, bytes, count * 3)
+  const quats = new Float32Array(buffer, 4 * bytes, count * 4)
+  const halfExtents = new Float32Array(buffer, 8 * bytes, count * 3)
+  const colors = new Float32Array(buffer, 11 * bytes, count * 3)
+  const kinds = new Uint8Array(buffer, 14 * bytes, count)
+  const caps = new Uint8Array(buffer, 14 * bytes + count, count)
+  const partIds: (string | null)[] = []
+  if (rebuild) {
+    let shapes: (string | null)[] | undefined
+    for (let i = 0; i < count; i++) {
+      const box = boxes[i]!
+      if (box.shapeKey !== undefined) (shapes ??= new Array<string | null>(count).fill(null))[i] = box.shapeKey
+      ids[i] = box.id
+      kinds[i] = box.kind
+      caps[i] = box.caps
+      colors[i * 3] = box.color[0]
+      colors[i * 3 + 1] = box.color[1]
+      colors[i * 3 + 2] = box.color[2]
+      halfExtents[i * 3] = box.hx
+      halfExtents[i * 3 + 1] = box.hy
+      halfExtents[i * 3 + 2] = box.hz
+    }
+    // Each frame must own its buffer. The worker transfers it and headless callers may retain it.
+    template.buffer = buffer.slice(0)
+    template.shapes = shapes
+    template.rev = rev
+  }
+  const shapes = template.shapes?.slice()
+  let loads: (string | null)[] | undefined
+  let marks: Record<string, Record<string, CargoMarkValue>> | undefined
+  for (let i = 0; i < count; i++) {
+    const box = boxes[i]!
+    if (box.load !== null) (loads ??= new Array<string | null>(count).fill(null))[i] = box.load
+    if (box.partId) {
+      const m = marksOf(box)
+      if (m && Object.keys(m).length) (marks ??= {})[box.partId] = m
+    }
+    partIds.push(box.partId ?? box.ownerId)
     const o = i * 7
     positions[i * 3] = snap[o] as number
     positions[i * 3 + 1] = snap[o + 1] as number
@@ -42,9 +78,6 @@ export function buildFrame(
     quats[i * 4 + 1] = snap[o + 4] as number
     quats[i * 4 + 2] = snap[o + 5] as number
     quats[i * 4 + 3] = snap[o + 6] as number
-    halfExtents[i * 3] = box.hx
-    halfExtents[i * 3 + 1] = box.hy
-    halfExtents[i * 3 + 2] = box.hz
   }
   // rig joint + setSubPose commands this step, keyed by part id, for the view to animate rig visuals;
   // plus any PLC tags behaviors wrote (the part→PLC half of the bus), keyed by part id for the controller.
@@ -63,29 +96,8 @@ export function buildFrame(
   // C-sensing: each behavior's beam results this step (castBeam, the ctx.sense input), keyed by part id,
   // so the view draws beam lines from the sim's own answer instead of re-casting on the main thread.
   let beamHits: Record<string, Record<string, FrameBeamHit>> | undefined
-  // each body's own shape (core/cargoBody.ts), when any body has one, and what every shape of the run is
-  let shapes: (string | null)[] | undefined
-  for (const [i, box] of boxes.entries()) {
-    if (box.shapeKey === undefined) continue
-    shapes ??= new Array<string | null>(count).fill(null)
-    shapes[i] = box.shapeKey
-  }
   const refs = shapes && shapeRefs.size > 0 ? Object.fromEntries(shapeRefs) : undefined
-  // the unit load each anchor body stands for
-  let loads: (string | null)[] | undefined
-  for (const [i, box] of boxes.entries()) {
-    if (box.load === null) continue
-    loads ??= new Array<string | null>(count).fill(null)
-    loads[i] = box.load
-  }
-  // live product state on each authored product (the Inspector's readout of its attributes)
-  let marks: Record<string, Record<string, CargoMarkValue>> | undefined
-  for (const box of boxes) {
-    if (!box.partId) continue
-    const m = marksOf(box)
-    if (m && Object.keys(m).length) (marks ??= {})[box.partId] = m
-  }
-  // ...and each authored unit load, whose own attributes are its unit's marks
+  // An authored unit load's own attributes are its unit's marks.
   for (const u of units) if (u.partId && Object.keys(u.marks).length) (marks ??= {})[u.partId] = { ...u.marks }
   // dressings on loads, each riding its anchor (removeBox drops a dressing with its anchor)
   let dressings: FrameDressing[] | undefined
