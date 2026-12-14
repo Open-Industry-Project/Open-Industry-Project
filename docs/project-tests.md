@@ -604,7 +604,7 @@ when disabled. During a run, choose **Replay** from the dropdown to show the tim
 When paused or stopped with recorded samples, click **Replay** directly or use its arrow for settings and export.
 Manual pause leaves the timeline as it is. A breakpoint opens it and Resume closes it.
 The view stays at the live pause until you choose a sample. Selecting an event row only focuses the camera and selects the part. Use the row's
-rewind button, a coloured timeline marker or the slider to pause and seek. The amber replay strip
+rewind button, a coloured timeline marker or the slider to pause and seek. The amber Replay label
 shows how far back you are and stays visible across dock changes. The camera stays movable. Step between samples or play back at
 0.1× to 2×. **Return to live** restores the paused present. Resume continues from there. Only the viewport
 and **Recorded Watch values** show history. The controller, external links and ordinary Watch remain live.

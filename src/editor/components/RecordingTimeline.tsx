@@ -167,6 +167,7 @@ function Track({ controller }: Props) {
   const signals = useId()
   const running = controller.store.getState().running
   const time = r.preview ? r.time : h.end
+  const progress = h.end > h.start ? (time - h.start) / (h.end - h.start) : 0
   const { playing } = r
   const delay = Math.max(0, (running ? controller.lastFrame?.simTime ?? h.end : h.end) - time)
   const position = t(running ? M.behind : M.stopped, { time: delay.toFixed(3) })
@@ -237,6 +238,7 @@ function Track({ controller }: Props) {
     </div>
     <div className="rec-track">
       <input type="range" aria-label={t(M.timeline)} min={start} max={end} step="any"
+        style={{ backgroundImage: `linear-gradient(to right, var(--accent) ${progress * 100}%, var(--text-dim) 0)` }}
         value={time} onChange={e => r.seek(e.target.valueAsNumber)} />
       <div>
         {cut && cutLabel && cut.t < end && <span className="rec-cut" title={cutLabel.reason}

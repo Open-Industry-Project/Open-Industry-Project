@@ -103,10 +103,6 @@
   font-variant-numeric: tabular-nums;
   -webkit-app-region: no-drag;
 }
-.rec-strip[data-review="true"] {
-  background: color-mix(in srgb, var(--warn) 9%, var(--panel));
-  box-shadow: inset 0 -2px var(--warn);
-}
 .rec-status { flex: 0 0 248px; justify-content: flex-end; flex-wrap: wrap; }
 .rec-status strong {
   display: inline-flex;
@@ -134,17 +130,39 @@
   background: light-dark(#168152, #54d69b);
 }
 .rec-strip .rec-status .rec-live:hover { background: var(--selected); }
-.rec-track { flex: 1; min-width: 80px; }
+.rec-track { flex: 1; min-width: 80px; --thumb: 12px; }
 .rec-track input[type="range"] {
+  appearance: none;
   display: block;
   width: 100%;
+  height: 17px;
   margin: 0;
   padding: 0;
+  border: 0;
   cursor: pointer;
-  accent-color: var(--accent);
+  /* Align the fill and event markers with the thumb's center at both ends. */
+  background: transparent center / calc(100% - var(--thumb)) 3px no-repeat;
 }
-.rec-strip[data-review="true"] input[type="range"] { accent-color: var(--warn); }
-.rec-track > div { position: relative; margin-inline: 7px; height: 11px; }
+.rec-track input::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  background: var(--accent);
+}
+.rec-track input::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.rec-track input:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+@media (forced-colors: active) {
+  .rec-track input[type="range"] { appearance: auto; }
+  .rec-track input::-webkit-slider-thumb { appearance: auto; }
+}
+.rec-track > div { position: relative; margin-inline: calc(var(--thumb) / 2); height: 11px; }
 .rec-track .rec-marker {
   position: absolute;
   transform: translateX(-50%);
@@ -158,8 +176,8 @@
   content: '';
   display: block;
   margin: auto;
-  width: 8px;
-  height: 8px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--event-colour, var(--accent));
 }
@@ -185,13 +203,13 @@
   .app.phone .toolbar .run-button { min-width: 30px; padding-inline: 5px; }
 }
 /* something done by hand: a diamond, apart from the events' dots */
-.rec-marker.rec-intervention::before { width: 7px; height: 7px; border-radius: 1px; transform: rotate(45deg); background: var(--text); }
+.rec-marker.rec-intervention::before { border-radius: 1px; transform: rotate(45deg); background: var(--text); }
 /* past where input capture stopped: a replay of the run is not exact there */
 .rec-track .rec-cut {
   position: absolute;
   inset-block: 0;
   right: 0;
-  background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--warn) 45%, transparent) 3px 5px);
+  background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--text-dim) 45%, transparent) 3px 5px);
   pointer-events: none;
 }
-.rec-status .rec-cut-label { color: var(--warn); }
+.rec-status .rec-cut-label { color: var(--text); }

@@ -1,5 +1,5 @@
 /* The event list and replay track use the same colours. */
-:is(.event-row strong, .rec-marker):is([data-kind="stalled"], [data-kind="flicker"]) { --event-colour: var(--warn); }
+:is(.event-row strong, .rec-marker):is([data-kind="stalled"], [data-kind="flicker"]) { --event-colour: light-dark(#13777d, #65c6c9); }
 :is(.event-row strong, .rec-marker):is([data-kind="lost"], [data-kind="dropped"], [data-kind="tipped"]) { --event-colour: light-dark(#9151b6, #c394ef); }
 :is(.event-row strong, .rec-marker):is([data-kind="inside"], [data-kind="through"]) { --event-colour: light-dark(#b44c00, #ff9956); }
 :is(.event-row strong, .rec-marker)[data-kind="failed"] { --event-colour: var(--danger); }

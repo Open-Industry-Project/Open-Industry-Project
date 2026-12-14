@@ -84,6 +84,10 @@ try {
   })
   await click('Pause recording playback')
   const cursor = () => page.evaluate(() => window.__oip.controller.recording.time)
+  const slider = page.getByRole('slider', { name: 'Recording time' })
+  const midpoint = await slider.evaluate(el => (Number(el.min) + Number(el.max)) / 2)
+  await slider.click()
+  await page.waitForFunction(t => Math.abs(window.__oip.controller.recording.time - t) < 0.05, midpoint)
   await page.evaluate(() => window.__oip.store.revealPanel('problems'))
   assert.ok(await page.locator('.rec-strip[data-review=true]').isVisible())
   for (const width of [1400, 1366, 1280, 1152, 1024, 960, 390]) {
