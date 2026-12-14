@@ -17,9 +17,9 @@ export class RecordingEncoder {
   private start = -Infinity
   private size = 0
 
-  encode(frame: BoxFrame, watch: RecordedWatch | null, gap: boolean, budget: number): RecordingPacket {
+  encode(frame: BoxFrame, watch: RecordedWatch | null, gap: boolean, budget: number, poseRows?: Uint32Array): RecordingPacket {
     const time = frame.simTime
-    let bytes = this.encoder.encode(frame, watch)
+    let bytes = this.encoder.encode(frame, watch, poseRows)
     const key = time - this.start >= SEGMENT_SECONDS || this.size + bytes.length + OVERHEAD > budget
     if (key) {
       this.start = time

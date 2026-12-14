@@ -92,8 +92,9 @@ export class LiveFrameEncoder {
     return this.seq
   }
 
-  /** A delta from the previous frame to this one, and from the previous PLC variables to `watch` (null: none). */
-  encode(f: BoxFrame, watch: Readonly<Record<string, LiveWatchValue>> | null = null): Uint8Array {
+  /** A delta from the previous frame and PLC variables. Supply poseRows only for an unchanged
+   *  cargo layout and metadata, in row order, including all movement since the last encode. */
+  encode(f: BoxFrame, watch: Readonly<Record<string, LiveWatchValue>> | null = null, poseRows?: Uint32Array): Uint8Array {
     this.seq++
     this.simTime = f.simTime
     const w = new Writer()
@@ -106,7 +107,9 @@ export class LiveFrameEncoder {
     const moved: EncodedBody[] = []
     const pos = new Int32Array(3)
     const rot = new Int16Array(4)
-    for (let i = 0; i < f.count; i++) {
+    const count = poseRows?.length ?? f.count
+    for (let j = 0; j < count; j++) {
+      const i = poseRows ? poseRows[j]! : j
       const id = f.ids[i]!
       quantise(f, i, pos, rot)
       let b = this.bodies.get(id)
@@ -131,7 +134,8 @@ export class LiveFrameEncoder {
     }
     // Marking the mirror during the pose pass avoids building a set of all ids every frame.
     const gone: number[] = []
-    for (const b of this.bodies.values()) if (b.seen !== this.seq) gone.push(b.id)
+    // Pose-only updates retain every body. A full frame marks every survivor again.
+    if (!poseRows) for (const b of this.bodies.values()) if (b.seen !== this.seq) gone.push(b.id)
     w.varint(gone.length)
     for (const id of gone) {
       this.bodies.delete(id)

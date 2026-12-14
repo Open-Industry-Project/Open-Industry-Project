@@ -1,4 +1,6 @@
 import type { BoxFrame } from '../../core/frame'
+import { PendingRows, PoseCursor } from '../../core/cargoChanges'
+import { packPoses } from './recordingPoses'
 import { Recording, type RecordedSample, type RecordingPacket } from '../../core/live/recording'
 import { TagChangeHistory, type TagChange } from '../../core/live/tagChanges'
 import type { LiveWatchValue } from '../../core/live/liveFrameWire'
@@ -88,6 +90,8 @@ export class RunRecording {
   private busy = false
   private final?: { frame: BoxFrame; watch: Record<string, LiveWatchValue> | null }
   private previous?: BoxFrame
+  private readonly poses = new PoseCursor()
+  private readonly pending = new PendingRows()
   private stopped = false
   private names: string[] = []
   private listeners = new Set<() => void>()
@@ -202,6 +206,8 @@ export class RunRecording {
   // At most one pending message. Keep the final paused frame even when the encoder is busy.
   observe(frame: BoxFrame, force = false, watch?: Record<string, LiveWatchValue> | null): void {
     if (!this.enabled || this.failed) return
+    // Sampling and worker backpressure can skip several frames between recordings.
+    this.pending.add(this.poses.read(frame))
     const now = performance.now()
     const elapsed = frame.simTime - this.lastTime
     if (this.previous && elapsed <= 0) return
@@ -214,6 +220,10 @@ export class RunRecording {
       const gap = this.gap || (!!this.previous && elapsed > 0.25 && (now - this.lastWall > 250 || elapsed > 0.6))
       const worker = this.worker ??= this.createWorker()
       const patch: Partial<BoxFrame> = { ...frame }
+      const rows = this.pending.take(frame.count)
+      const shared = typeof SharedArrayBuffer !== 'undefined' && frame.positions.buffer instanceof SharedArrayBuffer
+      const poseRows = this.previous ? rows : undefined
+      const poses = poseRows && !shared ? packPoses(frame, poseRows, patch) : undefined
       // FrameWireDecoder keeps immutable records by identity. Send removals explicitly.
       if (this.previous) {
         for (const key of [...FRAME_RECORDS, 'partIds', 'shapes', 'shapeRefs', 'loads', 'dressings'] as const) {
@@ -221,7 +231,7 @@ export class RunRecording {
           else if (frame[key] === undefined) patch[key] = undefined
         }
       }
-      worker.postMessage({ patch, gap, watch: watch === undefined ? this.signals() : watch, budget: this.history.budget } satisfies RecordAsk)
+      worker.postMessage({ patch, poses, poseRows, gap, watch: watch === undefined ? this.signals() : watch, budget: this.history.budget } satisfies RecordAsk)
       this.busy = true
       this.previous = frame
       this.gap = false
