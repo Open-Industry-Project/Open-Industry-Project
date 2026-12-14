@@ -14,7 +14,6 @@ import { isBuiltinFunc } from './builtins'
 import { identKey, literal64 } from './program'
 import { is64, isCalendar, isInt, isReal, MAX_LOOP_ITERATIONS, wrap64 } from './runtime'
 import type { GenBody, GenInternals, GenScope } from './scanCodegen'
-import { HELPERS } from './scanCodegen'
 import { clearRanges, type TypeLayout } from './typed/layout'
 import { memoryOf } from './typed/arena'
 import type { Expr, ScalarType, SourcePos, Stmt, TagValue, Value } from './types'
@@ -1448,12 +1447,11 @@ export class Emitter {
 }
 
 /** The module of `body` (and of `value`, an expression whose value it hands back) over the program's memory. */
-function instantiate(body: Stmt[], value: Expr | undefined, scope: GenScope, internals: GenInternals, extra: Record<string, unknown>): { run: WasmBody; host: Host; memory: WebAssembly.Memory; link: Link; bytes: number } {
-  const H = { ...HELPERS, ...extra }
+function instantiate(body: Stmt[], value: Expr | undefined, scope: GenScope, internals: GenInternals, H: Record<string, unknown>): { run: WasmBody; host: Host; memory: WebAssembly.Memory; link: Link; bytes: number } {
   const memory = memoryOf((H as unknown as { U8: Uint8Array }).U8.buffer as ArrayBuffer)
   if (!memory) throw new Error('the program is not in a WebAssembly memory')
   const link = linkOf(memory)
-  const em = new Emitter(scope, link, extra.holding === true)
+  const em = new Emitter(scope, link, H.holding === true)
   em.internals = internals
   const bytes = em.module(body, value)
   const host: Host = { H, W: em.W, x: internals, text: '', args: [], texts: [] }
@@ -1464,9 +1462,9 @@ function instantiate(body: Stmt[], value: Expr | undefined, scope: GenScope, int
 }
 
 /** One body as WebAssembly over the program's memory. */
-export function generateWasmBody(body: Stmt[], scope: GenScope, internals: GenInternals, extra: Record<string, unknown>): GenBody {
+export function generateWasmBody(body: Stmt[], scope: GenScope, internals: GenInternals, helpers: Record<string, unknown>): GenBody {
   const t0 = performance.now()
-  const { run, memory, link, bytes } = instantiate(body, undefined, scope, internals, extra)
+  const { run, memory, link, bytes } = instantiate(body, undefined, scope, internals, helpers)
   wasmStats.bodies++
   wasmStats.bytes += bytes
   wasmStats.emitMs += performance.now() - t0
@@ -1493,8 +1491,8 @@ export function generateWasmBody(body: Stmt[], scope: GenScope, internals: GenIn
 }
 
 /** One expression as a function of its instance (and a method's frame), answering its value. */
-export function generateWasmValue(e: Expr, scope: GenScope, internals: GenInternals, extra: Record<string, unknown>): (b: number, m?: number) => unknown {
-  const { run, host } = instantiate([], e, scope, internals, extra)
+export function generateWasmValue(e: Expr, scope: GenScope, internals: GenInternals, helpers: Record<string, unknown>): (b: number, m?: number) => unknown {
+  const { run, host } = instantiate([], e, scope, internals, helpers)
   return (b: number, m?: number): unknown => {
     run(b, 0, m ?? 0)
     return host.text

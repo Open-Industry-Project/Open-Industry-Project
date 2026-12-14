@@ -87,7 +87,7 @@ export interface GenInternals {
 const subscript = (i: number, lo: number, hi: number, pos: SourcePos): StFault => new StFault(FAULT.SUBSCRIPT, `array index ${i} out of bounds [${lo}..${hi}]`, pos)
 
 /** The helpers a body imports. */
-export const HELPERS: Record<string, unknown> = {
+const HELPERS: Record<string, unknown> = {
   num, bool, StFault, FAULT,
   /** a subscript outside its dimension */
   ixFault(i: number, lo: number, hi: number, pos: SourcePos): never {
@@ -127,7 +127,7 @@ export const HELPERS: Record<string, unknown> = {
  *  is an emitter bug, or a host that would not make the module, and the program does not compile. */
 export function generateBody(body: Stmt[], scope: GenScope, internals: GenInternals, extra: Record<string, unknown> = {}): GenBody {
   try {
-    return generateWasmBody(body, scope, internals, extra)
+    return generateWasmBody(body, scope, internals, { ...HELPERS, ...extra })
   } catch (e) {
     if (e instanceof TypedUnsupported) throw e
     throw new Error(`a program body could not be built: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
@@ -138,5 +138,5 @@ export function generateBody(body: Stmt[], scope: GenScope, internals: GenIntern
  *  its variables' starting values): what an initial value that is not a literal is evaluated by, so it follows the
  *  very operator rules the scan does (typed/pou.ts). */
 export function generateValue(e: Expr, scope: GenScope, internals: GenInternals, extra: Record<string, unknown>): (b: number, m?: number) => unknown {
-  return generateWasmValue(e, scope, internals, extra)
+  return generateWasmValue(e, scope, internals, { ...HELPERS, ...extra })
 }
