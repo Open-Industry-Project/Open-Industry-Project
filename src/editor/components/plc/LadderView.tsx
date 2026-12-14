@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ChangeEvent, ClipboardEvent as ReactClipboardEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode } from 'react'
 import { keymapRev, resolveKeyAction, subscribeKeymap } from '../../../core/keymap'
 import { primaryKey, withKey } from '../../keyHint'
@@ -44,7 +44,7 @@ import { withWatchValue } from '../../../core/watchKeys'
 import { tNodes } from '../../i18nNodes'
 import { FRONT } from './ladderSel'
 import type { Sel } from './ladderSel'
-import { isEl, useLadderZoom, useRungsInView, useWrapLinks, ZOOM_STEP } from './useLadderSheet'
+import { isEl, useLadderZoom, useRungsInView, useScrollToSelection, useWrapLinks, ZOOM_STEP } from './useLadderSheet'
 import { useLadderWatch } from './useLadderWatch'
 import { useLadderFind } from './useLadderFind'
 import { useLadderDrags } from './useLadderDrags'
@@ -329,15 +329,7 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
   // which field of the selected element the keys rest on (a box has several)
   const [focus, setFocus] = useState<{ key: string; field: number } | null>(null)
 
-  // the selection stays on screen: the arrows walk a whole routine, and a selection that left the view is one the next
-  // key acts on unseen. `nearest` moves nothing when it is already visible, so a click never jumps.
-  const selTrail = sel ? `${sel.routine}/${sel.rung}/${sel.trail.join('.')}` : ''
-  useEffect(() => {
-    if (!sel) return
-    const root = rootRef.current
-    const el = sel.trail.length > 0 ? root?.querySelector(`[data-trail="${selTrail}"]`) : root?.querySelector(`[data-routine-index="${sel.routine}"] [data-rung-index="${sel.rung}"]`)
-    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [selTrail])
+  useScrollToSelection(rootRef, sel)
 
   // the organizer asked for a routine: scroll it into view and select its first rung
   useEffect(() => {
@@ -352,20 +344,22 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
       if (rung === 0) (rootRef.current?.ownerDocument.defaultView ?? window).requestAnimationFrame(() => rootRef.current?.querySelector(`[data-routine-index="${i}"]`)?.scrollIntoView({ block: 'start' }))
     }
     onRevealedRoutine?.()
-  }, [revealRoutine, routines])
+  }, [revealRoutine, revealRung, routines, onRevealedRoutine])
 
   // a problem's line was clicked elsewhere (a fault in the status strip): the element it is about, selected. Keyed on
   // the ask: the routines change with every edit, and an old ask must not select again
-  useEffect(() => {
-    if (!revealProblem) return
+  const selectProblem = useEffectEvent((offset: number) => {
     routines.some((r, ri) =>
       r.rungProblems.some((list, i) => {
-        const k = list.findIndex((d) => d.pos.offset === revealProblem.offset)
+        const k = list.findIndex((d) => d.pos.offset === offset)
         if (k < 0) return false
         setSel({ routine: ri, rung: i, trail: r.rungProblemTrails?.[i]?.[k] ?? [] })
         return true
       }),
     )
+  })
+  useEffect(() => {
+    if (revealProblem) selectProblem(revealProblem.offset)
   }, [revealProblem])
 
   // the values under the operands while the program runs (useLadderWatch.ts)
@@ -881,7 +875,13 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
 
   const wire = (p: Power, key: string, grow = false, end = false): ReactElement => <span key={key} className={`ld-wire${grow ? ' grow' : ''}${end ? ' end' : ''}${p ? ' on' : ''}`} />
 
-  const tagOptions = useMemo(() => [...new Set([...getTags(), ...LADDER.declaredNames(source)])].filter((t) => IDENT.test(t)).sort((a, b) => a.localeCompare(b)), [source])
+  // Only an open operand needs suggestions. Moving a part also replaces the scene's parts array.
+  const naming = editing !== null
+  const tagOptions = useMemo(() => {
+    if (!naming) return []
+    const names = new Set([...getTags(), ...LADDER.declaredNames(source)])
+    return [...names].filter((t) => IDENT.test(t)).sort((a, b) => a.localeCompare(b))
+  }, [naming, getTags, source])
 
   // The field being typed says what it takes (a contact a BOOL, a TON's PT a TIME), so its suggestions (the ending
   // proposed after the caret and the drop-down) put names of that type first (`LADDER.typeAhead`); after a dot

@@ -4,7 +4,7 @@ import type { LadderRoutine } from '../../../plc/ladder/ladderRungs'
 import { findInLadder, replaceable, replaceFound, stepFound, type LdFound } from '../../../plc/ladder/ladderFind'
 import { LADDER } from './ladderLeaf'
 import { defineMessages, t } from '../../../core/i18n'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { FRONT } from './ladderSel'
 import type { Sel } from './ladderSel'
@@ -52,9 +52,10 @@ export function useLadderFind({ routines, active, source, onEdit, locked, setSel
   const findOpts = { query: findQuery, whole: findWhole }
   // "the section in hand": the one the selection is in, else the match's, else the first
   const findRoutine = active?.routine ?? findAt?.routine ?? FRONT
+  const open = finding !== null
   const found = useMemo(
-    () => (finding ? findInLadder(routines, { query: findQuery, whole: findWhole }, findScope === 'all' ? 'all' : findRoutine, LADDER.leaves) : []),
-    [finding !== null, routines, findQuery, findWhole, findScope, findRoutine],
+    () => (open ? findInLadder(routines, { query: findQuery, whole: findWhole }, findScope === 'all' ? 'all' : findRoutine, LADDER.leaves) : []),
+    [open, routines, findQuery, findWhole, findScope, findRoutine],
   )
   /** Is this the match in hand? It is lit where it stands (`.found`) - the field, the function's name or the comment
    *  that holds the text - because selecting its element says which one, and a block has several fields. */
@@ -108,10 +109,11 @@ export function useLadderFind({ routines, active, source, onEdit, locked, setSel
   }
   // after a Replace the rungs are read again: the search moves on from where the replaced match stood
   const moveOn = useRef(false)
+  const advance = useEffectEvent(() => findStep(1))
   useEffect(() => {
     if (!moveOn.current) return
     moveOn.current = false
-    findStep(1)
+    advance()
   }, [found])
   const replaceOne = (): void => {
     const here = foundIndex >= 0 ? found[foundIndex]! : null

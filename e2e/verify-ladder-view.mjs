@@ -50,9 +50,15 @@ try {
   page.on('pageerror', (e) => pageErrors.push(e.message))
   await page.goto(url)
   await page.waitForFunction(() => !!window.__oip?.store, null, { timeout: 60000, polling: 200 })
-  await page.evaluate((program) => {
+  await page.waitForFunction(() => window.__oip.store.getState().bundledPackages.some(p => p.id === 'oip.diffuse-sensor'))
+  await page.evaluate(program => {
     const st = window.__oip.store
-    st.loadScene({ version: st.getState().scene.version, parts: [] })
+    const sensor = st.getState().bundledPackages.find(p => p.id === 'oip.diffuse-sensor')
+    st.loadScene({
+      version: st.getState().scene.version,
+      parts: [{ id: 'eye', type: 'part', packageId: sensor.id, position: [0, 1, 0], rotationY: 0, params: { tag: 'FirstEye' } }],
+      packages: [sensor],
+    })
     st.setStProgram(program)
   }, PROGRAM)
   await showPlcEditor(page, { face: 'as-is' })
@@ -90,6 +96,17 @@ try {
   await page.locator('[data-testid="ladder-insert-nc"]').click()
   const field = page.locator('[data-testid="ladder-field"]')
   await field.waitFor({ timeout: 5000 })
+  // A wiring edit can arrive from a peer while the operand is open, without a program edit.
+  const option = name => page.locator(`#ld-tags option[value="${name}"]`)
+  await option('FirstEye').waitFor({ state: 'attached', timeout: 5000 })
+  await page.evaluate(() => {
+    const st = window.__oip.store
+    const { scene } = st.getState()
+    const parts = scene.parts.map(p => p.id === 'eye' ? { ...p, params: { ...p.params, tag: 'SecondEye' } } : p)
+    st.setState({ scene: { ...scene, parts } })
+  })
+  await option('SecondEye').waitFor({ state: 'attached', timeout: 5000 })
+  expect(await option('FirstEye').count() === 0, 'the open operand offers the renamed sensor tag and drops the old name')
   await field.fill('Stop')
   await field.press('Enter')
   const afterInsert = await page.evaluate(() => window.__oip.store.getState().stProgram)
@@ -140,7 +157,14 @@ try {
 
   console.log('--- live: what has power is lit ---')
   await page.evaluate(() => window.__oip.controller.run())
-  await page.waitForFunction(() => document.querySelector('[data-testid="ld-element"][data-on="true"]') !== null, null, { timeout: 30000, polling: 250 }).catch(() => {})
+  // Initial values can light contacts before the first scan has evaluated the comparisons.
+  // a running timer shows that it runs: the power reaching IN, and ET counting though the rung never names ET (a TON
+  // box drawing only IN, PT and Q would show nothing moving for the whole of PT)
+  const tonPin = (name) => page.locator('[data-testid="ladder-rung"]').nth(1).locator(`[data-kind="box"]:not([data-starts]) [data-pin="${name}"] .ld-live`)
+  await page.waitForFunction(() => Number(document.querySelector('[data-pin="ET"] .ld-live')?.textContent) > 0, null, { timeout: 30000 })
+  const et = await tonPin('ET').textContent()
+  const tonIn = await tonPin('IN').textContent({ timeout: 2000 }).catch(() => null)
+  expect(Number(et) > 0 && tonIn === '1', `the running TON shows IN on and ET counting (IN ${tonIn}, ET ${et})`)
   // Start and Motor are FALSE, Stop is FALSE (so its normally-closed contact passes), Always is TRUE: only those two
   // contacts are drawn closed, and the seal-in's coil stays off
   const states = await page.locator('[data-testid="ladder-rung"] [data-testid="ld-element"]:not([data-kind="box"])').evaluateAll((els) => els.map((e) => e.dataset.on))
@@ -155,13 +179,6 @@ try {
   expect(lit === 2, `both comparisons are lit by what they returned (${lit} of 2)`)
   const hit = await page.locator('[data-testid="ladder-rung"]').nth(2).locator('[data-kind="coil"]').getAttribute('data-on')
   expect(hit === 'true', `the coil the EQ drives is on (${hit})`)
-  // a running timer shows that it runs: the power reaching IN, and ET counting though the rung never names ET (a TON
-  // box drawing only IN, PT and Q would show nothing moving for the whole of PT)
-  const tonPin = (name) => page.locator('[data-testid="ladder-rung"]').nth(1).locator(`[data-kind="box"]:not([data-starts]) [data-pin="${name}"] .ld-live`)
-  let et = null
-  for (let t = Date.now(); Date.now() - t < 15000 && !(Number(et) > 0); await page.waitForTimeout(200)) et = await tonPin('ET').textContent({ timeout: 2000 }).catch(() => null)
-  const tonIn = await tonPin('IN').textContent({ timeout: 2000 }).catch(() => null)
-  expect(Number(et) > 0 && tonIn === '1', `the running TON shows IN on and ET counting (IN ${tonIn}, ET ${et})`)
   await page.screenshot({ path: 'e2e/out/ladder-view-live.png' })
   await page.evaluate(() => window.__oip.controller.stop())
 

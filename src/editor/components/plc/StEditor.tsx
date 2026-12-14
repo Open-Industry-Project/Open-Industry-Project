@@ -750,6 +750,8 @@ export function StEditor({ store, state, controller, docked = false, compact = f
   const faultAt = faults.faults?.fault?.offset
   const showFault = faultAt !== undefined && faults.faults?.source === (view === 'ladder' ? ladderSource : currentSource())
 
+  const ladderTags = useCallback(() => commsTags(state.scene.parts), [state.scene.parts])
+
   // What the organizer and the ladder reach the panel through (plcPanelParts.tsx): its doors, and nothing else. Built
   // per render, so whatever they call is this render's.
   const ctx: PlcPanelCtx = {
@@ -799,7 +801,7 @@ export function StEditor({ store, state, controller, docked = false, compact = f
     // (NOT `?? 'not running'`: a write that WORKED answers null)
     writeLive: (key, text) => (ctrlRef.current ? ctrlRef.current.writePlcValue(key, text) : t(M.notRunning)),
     addToWatch: (name) => addToWatch(name),
-    tags: () => commsTags(stateRef.current.scene.parts),
+    tags: ladderTags,
     undo: () => editorRef.current?.undo(),
     redo: () => editorRef.current?.redo(),
   }

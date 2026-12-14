@@ -4,6 +4,7 @@
 import type { LadderRoutine } from '../../../plc/ladder/ladderRungs'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
+import type { Sel } from './ladderSel'
 
 /** How far the sheet scales, and by how much a wheel notch or a key moves it. */
 const ZOOM_MIN = 0.4
@@ -39,7 +40,7 @@ export function useLadderZoom(rootRef: RefObject<HTMLDivElement | null>, scrollR
       scroller.scrollLeft = (scroller.scrollLeft * next) / was
     }
     return next
-  }, [])
+  }, [scrollRef, zoomRef])
   const rememberZoom = useCallback((next: number): void => {
     setZoom(next)
     try {
@@ -73,7 +74,7 @@ export function useLadderZoom(rootRef: RefObject<HTMLDivElement | null>, scrollR
       window.clearTimeout(settle)
       el.removeEventListener('wheel', onWheel)
     }
-  }, [empty, paintZoom, rememberZoom])
+  }, [empty, paintZoom, rememberZoom, rootRef])
   return { zoom, zoomNow, stepZoom }
 }
 
@@ -111,7 +112,7 @@ export function useRungsInView(scrollRef: RefObject<HTMLDivElement | null>, rout
       inView.current = null
     }
     // (the rungs drawn: an edit that adds or removes one is another set of nodes)
-  }, [routines])
+  }, [routines, scrollRef])
   return inView
 }
 
@@ -167,7 +168,7 @@ export function useWrapLinks(scrollRef: RefObject<HTMLDivElement | null>, zoomRe
       layer.innerHTML = html
       layer.dataset.links = html
     }
-  }, [])
+  }, [scrollRef])
   useLayoutEffect(() => linkWraps())
   useEffect(() => {
     const scroller = scrollRef.current
@@ -188,5 +189,15 @@ export function useWrapLinks(scrollRef: RefObject<HTMLDivElement | null>, zoomRe
       resized.disconnect()
       scroller.removeEventListener('scroll', soon)
     }
-  }, [linkWraps, empty])
+  }, [linkWraps, empty, scrollRef, zoomRef])
+}
+
+/** Arrow navigation must keep the selected rung or element in view, even in a popped-out sheet. */
+export function useScrollToSelection(rootRef: RefObject<HTMLDivElement | null>, sel: Sel | null): void {
+  const selector = !sel ? null : sel.trail.length
+    ? `[data-trail="${sel.routine}/${sel.rung}/${sel.trail.join('.')}"]`
+    : `[data-routine-index="${sel.routine}"] [data-rung-index="${sel.rung}"]`
+  useEffect(() => {
+    if (selector) rootRef.current?.querySelector(selector)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [rootRef, selector])
 }
