@@ -23,6 +23,7 @@ interface PackedWrapBodies {
   length: number
   poses: Float32Array
   bodyAt: (row: number) => WrapBody
+  candidates?: readonly number[] | null
 }
 
 /** the film box in the anchor's local frame */
@@ -34,8 +35,23 @@ export interface FilmBox {
 /** a body belongs to the load when its centre is over the anchor's footprint, give or take this much (m). Small,
  *  so the case beside it on a lane or in the next rack bay (whose centre is half a case past the edge) never joins */
 const FOOTPRINT_SLACK = 0.05
-/** ...and when it rests on the anchor or on something already in the load: its underside within this of that top */
+/** A body's underside must rest within this distance of the top of the stack. */
 const REST_GAP = 0.03
+
+/** Bound the footprint in world x/z at every cargo height. Solve the two local footprint
+ *  inequalities for world x and z. A pallet on its side needs the full scan. */
+export function wrapReach(a: WrapBody, dy: number): number | null {
+  const inv = qConjugate(a.quat)
+  const [xx, , zx] = qApply(inv, [1, 0, 0])
+  const [xy, , zy] = qApply(inv, [0, 1, 0])
+  const [xz, , zz] = qApply(inv, [0, 0, 1])
+  const det = Math.abs(xx * zz - xz * zx)
+  if (det < 0.1) return null
+  const x = a.half[0] + FOOTPRINT_SLACK + Math.abs(xy) * dy
+  const z = a.half[2] + FOOTPRINT_SLACK + Math.abs(zy) * dy
+  return Math.max(Math.abs(zz) * x + Math.abs(xz) * z, Math.abs(zx) * x + Math.abs(xx) * z) / det + 1e-6
+}
+
 /** how far the film stands off the load it wraps, so it never z-fights the cases */
 const FILM_STANDOFF = 0.006
 /** a load that comes this close to the pallet's edge on every side is wrapped together with the pallet (m) */
@@ -83,7 +99,10 @@ export function wrapLoad(anchor: number, bodies: readonly WrapBody[] | PackedWra
   const reachX = a.half[0] + FOOTPRINT_SLACK
   const reachZ = a.half[2] + FOOTPRINT_SLACK
   const cands: { i: number; min: Vec3; max: Vec3 }[] = []
-  for (let i = 0; i < bodies.length; i++) {
+  const rows = packed?.candidates
+  const count = rows?.length ?? bodies.length
+  for (let j = 0; j < count; j++) {
+    const i = rows ? rows[j]! : j
     if (i === anchor) continue
     // qApply(inv, b.pos - a.pos) term for term, in locals: this runs for every cargo body on each ctx.dress, and
     // almost all of them fail the footprint test

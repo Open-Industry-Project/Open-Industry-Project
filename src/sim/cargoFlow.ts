@@ -21,8 +21,8 @@ import { palletFootprint } from '../core/pallet'
 import { toteSizeOf } from '../core/tote'
 import type { BodyHolds } from './bodyHolds'
 import { anyAssemblySlots } from './assemblyBodies'
-import { filmWeb, loadInZone, markPiece, packageMaterialColor } from './cargoLoads'
-import type { CargoRegistry } from './cargoRegistry'
+import { filmWeb, LoadFitCache, loadInZone, markPiece, packageMaterialColor } from './cargoLoads'
+import { GRID_MIN_ROWS, type CargoRegistry } from './cargoRegistry'
 import type { ZoneBox } from './cargoSensing'
 import type { CargoOp } from './embeddedBehavior'
 import type { SensorRegistry } from './sensorRegistry'
@@ -54,6 +54,7 @@ export class CargoFlow {
    *  passing the load.
    *  Weak, so a record a rebuild replaced is not kept for the rest of the run. */
   private readonly webRollPrev = new WeakMap<BehaviorRecord, [number, number]>()
+  private readonly loadFits = new WeakMap<ZoneBox, LoadFitCache>()
   /** line completions (items removed by a despawner) and their summed cycle time, for measurements() */
   private completedCount = 0
   private totalCycleSeconds = 0
@@ -555,7 +556,7 @@ export class CargoFlow {
       } else if (op.op === 'dress') {
         this.dressLoad(b, z, op)
       } else if (op.op === 'join') {
-        const load = loadInZone(this.sensors.rowsInZone(z), this.cargo.stepSnapshot(), this.boxes)
+        const load = this.zoneLoad(z)
         if (load && load.rows.length > 1) {
           const unit = this.cargo.joinRows(load.rows)
           // A load put together on a pallet in the line (an empty pallet, then cases placed on it) is a unit load
@@ -569,6 +570,18 @@ export class CargoFlow {
     }
   }
 
+  private zoneLoad(z: ZoneBox) {
+    const rows = this.sensors.rowsInZone(z)
+    const snap = this.cargo.stepSnapshot()
+    if (this.boxes.length < GRID_MIN_ROWS) return loadInZone(rows, snap, this.boxes)
+    let cache = this.loadFits.get(z)
+    if (!cache) {
+      cache = new LoadFitCache()
+      this.loadFits.set(z, cache)
+    }
+    return loadInZone(rows, snap, this.boxes, this.cargo, cache)
+  }
+
   // ctx.dress: fit the dressing to the load in the zone and grow it up to the requested height. It never shrinks,
   // so a film carriage coming back down on a second pass leaves it as it is.
   private dressLoad(
@@ -576,7 +589,7 @@ export class CargoFlow {
     z: ZoneBox,
     op: Extract<CargoOp, { op: 'dress' }>,
   ): void {
-    const load = loadInZone(this.sensors.rowsInZone(z), this.cargo.stepSnapshot(), this.boxes)
+    const load = this.zoneLoad(z)
     if (!load || !load.box) return
     const a = load.rows[0]!
     const anchor = this.boxes[a]!

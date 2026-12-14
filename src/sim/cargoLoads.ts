@@ -1,7 +1,8 @@
 // Product state and unit loads, the stateless half: a piece's marks, the load standing in a zone, a film web's
 // path, and composing a unit's pieces into the pose rows. CargoRegistry (cargoRegistry.ts) holds the units, dressings and rows themselves.
-import { fitLoad, webCorner, wrapAnchor, wrapLoad } from '../core/cargoWrap'
-import type { WrapBody } from '../core/cargoWrap'
+import { fitLoad, webCorner, wrapAnchor, wrapLoad, wrapReach } from '../core/cargoWrap'
+import type { CargoRegistry } from './cargoRegistry'
+import type { FilmBox, WrapBody } from '../core/cargoWrap'
 import { CARGO_CAP_LOAD_BASE } from '../core/frame'
 import type { FrameDressing } from '../core/frame'
 import type { CargoMarkValue } from '../core/parts/partPackage'
@@ -87,19 +88,78 @@ export function unitAttrTypes(unit: UnitLoad): Record<string, 'boolean' | 'numbe
   return out
 }
 
+interface ZoneLoad {
+  anchor: WrapBody
+  rows: number[]
+  box: FilmBox | null
+}
+
+/** A wrapper fits the same stationary stack on successive turns. The grid reuses its row
+ *  arrays, so keep a copy and compare the current poses even when the cells stay the same. */
+export class LoadFitCache {
+  private rev = -1
+  private row = -1
+  private readonly rows: number[] = []
+  private poses = new Float32Array(0)
+  private fit: ZoneLoad | null = null
+
+  read(rev: number, row: number, rows: readonly number[], snap: Float32Array) {
+    if (rev !== this.rev || row !== this.row || rows.length !== this.rows.length) return null
+    for (let j = 0; j < rows.length; j++) {
+      const i = rows[j]!
+      if (i !== this.rows[j]) return null
+      for (let k = 0; k < 7; k++) if (snap[i * 7 + k] !== this.poses[j * 7 + k]) return null
+    }
+    return this.fit
+  }
+
+  save(rev: number, row: number, rows: readonly number[], snap: Float32Array, fit: ZoneLoad): void {
+    this.rev = rev
+    this.row = row
+    this.rows.length = 0
+    if (this.poses.length < rows.length * 7) this.poses = new Float32Array(rows.length * 7)
+    for (let j = 0; j < rows.length; j++) {
+      const i = rows[j]!
+      this.rows.push(i)
+      for (let k = 0; k < 7; k++) this.poses[j * 7 + k] = snap[i * 7 + k]!
+    }
+    this.fit = fit
+  }
+}
+
 /** The load in a zone, found the same way by every product-state op: its anchor (the lowest pallet the zone
  *  holds, else the lowest body) and everything resting on it (core/cargoWrap wrapLoad), anchor first, with the box
  *  a dressing is fitted to. A body with nothing on it is a load of one and is dressed over its own box (a load that
  *  arrives as one body); a bare pallet is not a load, and its box is null. Null when the zone holds no cargo. */
-export function loadInZone(rows: readonly number[], snap: Float32Array, boxes: readonly LiveBox[]) {
+export function loadInZone(
+  rows: readonly number[],
+  snap: Float32Array,
+  boxes: readonly LiveBox[],
+  grid?: Pick<CargoRegistry, 'rowsNear' | 'listRev'>,
+  cache?: LoadFitCache,
+): ZoneLoad | null {
   const cands = rows.map((i) => ({ index: i, y: snap[i * 7 + 1]!, pallet: (boxes[i]!.caps & CARGO_CAP_LOAD_BASE) !== 0 }))
   const a = wrapAnchor(cands)
   if (a < 0) return null
   const pallet = (boxes[a]!.caps & CARGO_CAP_LOAD_BASE) !== 0
   const anchor = wrapBodyAt(boxes, snap, a)
   // The zone picks the anchor. Its stack can extend beyond the zone, especially on a tilted pallet.
-  const w = wrapLoad(a, { length: boxes.length, poses: snap, bodyAt: (i) => i === a ? anchor : wrapBodyAt(boxes, snap, i) }, pallet)
-  return { anchor, rows: [a, ...(w?.members ?? [])], box: w ? w.box : pallet ? null : fitLoad(0, [], [anchor], false) }
+  let candidates = null
+  if (grid) {
+    const [x, y, z] = anchor.pos
+    let dy = 0
+    for (let i = 0; i < boxes.length; i++) dy = Math.max(dy, Math.abs(snap[i * 7 + 1]! - y))
+    const r = wrapReach(anchor, dy)
+    if (r !== null) candidates = grid.rowsNear(snap, x - r, z - r, x + r, z + r)
+  }
+  if (grid && candidates && cache) {
+    const saved = cache.read(grid.listRev, a, candidates, snap)
+    if (saved) return saved
+  }
+  const w = wrapLoad(a, { length: boxes.length, poses: snap, candidates, bodyAt: (i) => i === a ? anchor : wrapBodyAt(boxes, snap, i) }, pallet)
+  const fit = { anchor, rows: [a, ...(w?.members ?? [])], box: w ? w.box : pallet ? null : fitLoad(0, [], [anchor], false) }
+  if (grid && candidates && cache) cache.save(grid.listRev, a, candidates, snap, fit)
+  return fit
 }
 
 /** one of a package's materials as a LINEAR rgb (what a dressing is drawn in); a light grey when it has no such material */
