@@ -19,6 +19,8 @@ export class ReplayRefused extends Error {
   }
 }
 
+export const PLAYBACK_SPEEDS = [0.1, 0.25, 0.5, 1, 2]
+
 export class RunRecording {
   readonly history = new Recording((typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 16 : 64) * 1024 * 1024)
   /** every tag change between the parts and the controllers, exact to the step, beside the sampled frames */
@@ -26,10 +28,52 @@ export class RunRecording {
   enabled = true
   expanded = false
   playing = false
+  private rate = 1
+
+  get timelineVisible(): boolean {
+    return this.expanded && this.history.count > 0
+  }
+
+  get speed(): number {
+    return this.rate
+  }
+
+  setSpeed(rate: number): void {
+    if (rate === this.rate || !PLAYBACK_SPEEDS.includes(rate)) return
+    this.rate = rate
+    this.notify()
+  }
+
+  nextSpeed(direction: -1 | 1): number | undefined {
+    return PLAYBACK_SPEEDS[PLAYBACK_SPEEDS.indexOf(this.rate) + direction]
+  }
+
+  stepSpeed(direction: -1 | 1): void {
+    const next = this.nextSpeed(direction)
+    if (next !== undefined) this.setSpeed(next)
+  }
+
+  get cursor(): number {
+    return this.preview ? this.time : this.history.end
+  }
+
+  stepSample(direction: -1 | 1): void {
+    const time = this.cursor
+    if (direction < 0 ? time <= this.history.start : time >= this.history.end) return
+    this.seek(this.history.adjacent(time, direction))
+  }
+
+  togglePlayback(): void {
+    const time = this.cursor
+    this.seek(!this.playing && time >= this.history.end ? this.history.start : time, !this.playing)
+  }
 
   timeline(open: boolean): void {
     this.expanded = open
-    if (!open) this.leave()
+    if (!open) {
+      this.rate = 1
+      this.leave()
+    }
     this.notify()
   }
   failed = false
@@ -65,6 +109,7 @@ export class RunRecording {
 
   reset(): void {
     this.host.sim.forgetRun()
+    this.rate = 1
     this.expanded = false
     this.leave()
     this.stopEncoder()

@@ -16,6 +16,22 @@ try {
   await page.waitForFunction(() => window.__oip?.controller && !window.__oip.assetsBusy(), null, { timeout: 120000 })
   const settings = page.getByRole('button', { name: 'Recording settings' })
   const label = () => settings.locator('span').textContent()
+  const search = async query => {
+    await page.keyboard.press('Control+Shift+P')
+    await page.locator('.palette-input').fill(query)
+  }
+  const command = async query => {
+    await search(query)
+    await page.keyboard.press('Enter')
+    await page.locator('.palette').waitFor({ state: 'detached', timeout: 5000 })
+  }
+  await search('replay')
+  const toggle = page.locator('.palette-item').first()
+  assert.equal(await toggle.locator('.palette-label').innerText(), 'Toggle Replay')
+  assert.equal(await toggle.locator('.palette-chord').innerText(), 'R')
+  assert.ok(await toggle.isDisabled())
+  assert.match(await toggle.getAttribute('title'), /automatic recording/)
+  await page.keyboard.press('Escape')
   assert.equal(await label(), 'Record')
   assert.equal(await settings.getAttribute('title'), 'Automatically record simulations for playback and inspection.')
   assert.equal(await page.locator('.rec-controls > button').count(), 1)
@@ -52,6 +68,11 @@ try {
     }, enabled)
     assert.equal(await label(), enabled ? 'REC' : 'Recording off')
     if (enabled) {
+      await page.keyboard.press('r')
+      await page.locator('.rec-strip').waitFor()
+      assert.equal(await page.evaluate(() => window.__oip.store.getState().paused), false)
+      await page.keyboard.press('r')
+      await page.locator('.rec-strip').waitFor({ state: 'detached' })
       await settings.click()
       await page.getByRole('dialog', { name: 'Recording settings' }).getByRole('button', { name: 'Replay' }).click()
       assert.ok(await page.locator('.rec-strip').isVisible())
@@ -76,6 +97,63 @@ try {
   const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 })
   const live = await page.evaluate(() => window.__oip.controller.lastFrame.simTime)
   assert.equal(await page.locator('.toolbar .rec-strip').count(), 0)
+  await command('replay')
+  const transportState = () => page.evaluate(() => {
+    const { paused, timeScale, flowArrows } = window.__oip.store.getState()
+    return { paused, timeScale, flowArrows }
+  })
+  const original = await transportState()
+  const cursor = () => page.evaluate(() => window.__oip.controller.recording.time)
+  const atBoundary = side => page.evaluate(side => {
+    const r = window.__oip.controller.recording
+    return !!r.preview && r.time === r.history[side]
+  }, side)
+  await page.keyboard.press('Home')
+  assert.ok(await atBoundary('start'))
+  await page.keyboard.press('End')
+  assert.ok(await atBoundary('end'))
+  await command('Replay: Jump to Start')
+  assert.ok(await atBoundary('start'))
+  await command('Replay: Jump to End')
+  assert.ok(await atBoundary('end'))
+  await search('history')
+  for (const alias of ['history', 'recording', 'playback', 'replay']) {
+    await page.locator('.palette-input').fill(alias)
+    const labels = await page.locator('.palette-label').allTextContents()
+    for (const name of ['Toggle Replay', 'Replay: Play / Pause', 'Replay: Next Sample', 'Replay: Previous Sample',
+      'Replay: Slower', 'Replay: Faster', 'Replay: Jump to Start', 'Replay: Jump to End', 'Replay: Exit']) {
+      assert.ok(labels.includes(name), alias + ' should find ' + name)
+    }
+  }
+  await page.keyboard.press('Escape')
+  await command('Replay: Exit')
+  await page.locator('.rec-strip').waitFor({ state: 'detached' })
+  await page.keyboard.press('r')
+  const speed = page.getByRole('combobox', { name: 'Playback speed' })
+  assert.match(await speed.getAttribute('title'), /\[ \/ \]/)
+  await page.keyboard.press('[')
+  assert.equal(await speed.inputValue(), '0.5')
+  await page.keyboard.press(']')
+  assert.equal(await speed.inputValue(), '1')
+  await page.keyboard.down(',')
+  const previous = await cursor()
+  await page.keyboard.down(',')
+  await page.keyboard.up(',')
+  assert.ok(await cursor() < previous)
+  await page.keyboard.press('.')
+  assert.equal(await cursor(), previous)
+  await page.keyboard.press('.')
+  await page.keyboard.press('Space')
+  await page.waitForFunction(() => window.__oip.controller.recording.playing)
+  await page.keyboard.press('Space')
+  assert.equal(await page.evaluate(() => window.__oip.controller.recording.playing), false)
+  assert.deepEqual(await transportState(), original)
+  await page.keyboard.press('Escape')
+  await page.locator('.rec-strip').waitFor({ state: 'detached' })
+  assert.deepEqual(await transportState(), original)
+  await page.keyboard.press('.')
+  assert.equal((await transportState()).flowArrows, !original.flowArrows)
+  await page.keyboard.press('.')
   await click('Replay')
   await click('Play recording')
   await page.waitForFunction(() => {
@@ -83,7 +161,6 @@ try {
     return r.preview && r.time > r.history.start + 0.1
   })
   await click('Pause recording playback')
-  const cursor = () => page.evaluate(() => window.__oip.controller.recording.time)
   const slider = page.getByRole('slider', { name: 'Recording time' })
   const midpoint = await slider.evaluate(el => (Number(el.min) + Number(el.max)) / 2)
   await slider.click()

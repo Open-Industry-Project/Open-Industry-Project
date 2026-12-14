@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react'
+import { runCommand } from '../commands'
 import { watchKeysOf } from '../../core/watchTable'
 import { defineMessages, t } from '../../core/i18n'
 import type { EditorController } from '../controller'
-import { ReplayRefused } from '../controller/recording'
+import { PLAYBACK_SPEEDS, ReplayRefused } from '../controller/recording'
+import { keymapRev, subscribeKeymap } from '../../core/keymap'
+import { keyHint, withKey } from '../keyHint'
 import { interventionLabel, replayCutLabel } from '../interventionLabel'
 import { PauseIcon, PlayIcon, StepIcon } from './toolbarIcons'
 import './recording.css'
@@ -13,7 +16,7 @@ const M = defineMessages('timeline', {
   overview: 'Recording captures motion, events and selected Watch values so you can review what happened.',
   guide: 'How it works',
   start: 'With automatic recording on, press Play to start recording.',
-  review: 'Pause or stop the simulation, then select Replay.',
+  review: 'Select Replay to open the timeline. During a run, find Replay in Recording settings.',
   inspect: 'Drag the timeline to inspect an earlier moment.',
   clear: 'Starting a new simulation clears the previous recording.',
   timeline: 'Recording time', previous: 'Previous sample', next: 'Next sample', play: 'Play recording',
@@ -119,6 +122,7 @@ export function RecordingControls({ controller }: Props) {
   const r = controller.recording
   const id = useId()
   const [open, setOpen] = useState(false)
+  useSyncExternalStore(subscribeKeymap, keymapRev)
   useSyncExternalStore(r.subscribe, () => [r.enabled, r.expanded, r.failed, !!r.history.count, !!r.preview].join())
   const { running, paused } = controller.store.getState()
   const available = !!r.history.count
@@ -128,8 +132,8 @@ export function RecordingControls({ controller }: Props) {
   const label = t(!r.enabled ? M.off : active ? M.rec : M.record)
   const timelineTitle = t(r.expanded ? M.close : M.reviewing)
   return <div className="rec-controls segmented">
-    {replay && <button className="rec-toggle" aria-label={t(M.reviewing)} title={timelineTitle}
-      aria-expanded={r.expanded} onClick={() => r.timeline(!r.expanded)}>
+    {replay && <button className="rec-toggle" aria-label={t(M.reviewing)} title={withKey(timelineTitle, 'replay.toggle')}
+      aria-expanded={r.expanded} onClick={() => runCommand('replay.toggle')}>
       <ReplayIcon /><span>{t(M.reviewing)}</span>
     </button>}
     <button className="rec-settings" popoverTarget={id} aria-label={t(M.settings)} aria-description={r.failed ? t(M.failure) : label} title={t(r.failed ? M.failure : M.tooltip)}
@@ -141,7 +145,7 @@ export function RecordingControls({ controller }: Props) {
     <div popover="auto" role="dialog" aria-label={t(M.settings)} id={id} className="rec-details"
       onToggle={e => setOpen(e.currentTarget.matches(':popover-open'))}>
       {open && live && available && <button className="rec-actions" popoverTarget={id} popoverTargetAction="hide"
-        onClick={() => r.timeline(!r.expanded)}>
+        title={withKey(timelineTitle, 'replay.toggle')} onClick={() => runCommand('replay.toggle')}>
         <ReplayIcon />{timelineTitle}
       </button>}
       {open && <RecordingDetails controller={controller} />}
@@ -151,7 +155,7 @@ export function RecordingControls({ controller }: Props) {
 
 export function RecordingTimeline({ controller }: Props) {
   const r = controller.recording
-  const visible = useSyncExternalStore(r.subscribe, () => r.expanded && !!r.history.count)
+  const visible = useSyncExternalStore(r.subscribe, () => r.timelineVisible)
   return visible ? <Track controller={controller} /> : null
 }
 
@@ -163,10 +167,12 @@ function Track({ controller }: Props) {
   const done = controller.sim.interventions
   useSyncExternalStore(useCallback(fn => done.subscribe(fn), [done]), () => done.rev())
   const h = r.history
-  const [speed, setSpeed] = useState(1)
+  useSyncExternalStore(subscribeKeymap, keymapRev)
+  const speed = r.speed
+  const speedKeys = [keyHint('sim.slower'), keyHint('sim.faster')].filter(Boolean).join(' / ')
   const signals = useId()
   const running = controller.store.getState().running
-  const time = r.preview ? r.time : h.end
+  const time = r.cursor
   const progress = h.end > h.start ? (time - h.start) / (h.end - h.start) : 0
   const { playing } = r
   const delay = Math.max(0, (running ? controller.lastFrame?.simTime ?? h.end : h.end) - time)
@@ -228,12 +234,12 @@ function Track({ controller }: Props) {
   const keys = watch ? watchKeysOf(watch) : []
   return <div className="rec-strip" data-review={!!r.preview}>
     <div className="rec-transport">
-      <button title={t(M.previous)} aria-label={t(M.previous)} disabled={time <= start} onClick={() => r.seek(h.adjacent(time, -1))}><StepIcon back /></button>
-      <button data-tutorial="replay-play" aria-label={t(playing ? M.pause : M.play)} title={t(playing ? M.pause : M.play)}
-        onClick={() => r.seek(!playing && time >= end ? start : time, !playing)}>{playing ? <PauseIcon /> : <PlayIcon />}</button>
-      <button title={t(M.next)} aria-label={t(M.next)} disabled={time >= end} onClick={() => r.seek(h.adjacent(time, 1))}><StepIcon /></button>
-      <select value={speed} aria-label={t(M.speed)} onChange={e => setSpeed(Number(e.target.value))}>
-        {[0.1, 0.25, 0.5, 1, 2].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
+      <button title={withKey(t(M.previous), 'replay.previous')} aria-label={t(M.previous)} disabled={time <= start} onClick={() => runCommand('replay.previous')}><StepIcon back /></button>
+      <button data-tutorial="replay-play" aria-label={t(playing ? M.pause : M.play)} title={withKey(t(playing ? M.pause : M.play), 'sim.playPause')}
+        onClick={() => runCommand('replay.playPause')}>{playing ? <PauseIcon /> : <PlayIcon />}</button>
+      <button title={withKey(t(M.next), 'replay.next')} aria-label={t(M.next)} disabled={time >= end} onClick={() => runCommand('replay.next')}><StepIcon /></button>
+      <select value={speed} title={speedKeys ? `${t(M.speed)} (${speedKeys})` : t(M.speed)} aria-label={t(M.speed)} onChange={e => r.setSpeed(Number(e.target.value))}>
+        {PLAYBACK_SPEEDS.map(rate => <option key={rate} value={rate}>{rate}×</option>)}
       </select>
     </div>
     <div className="rec-track">
@@ -269,13 +275,13 @@ function Track({ controller }: Props) {
           <p>{t(M.sampled)}</p>
         </div>
       </>}
-      <button data-tutorial="replay-live" className={running ? 'rec-live' : undefined} title={t(running ? M.returnHint : M.exit)}
+      <button data-tutorial="replay-live" className={running ? 'rec-live' : undefined} title={withKey(t(running ? M.returnHint : M.exit), 'ui.cancel')}
         aria-label={t(running ? M.live : M.exit)} onClick={() => r.leave()}>
         {t(running ? M.liveLabel : M.exit)}
       </button>
     </> : <>
       {running && !controller.store.getState().paused && <span>{t(M.hint)}</span>}
-      <button aria-label={t(M.close)} title={t(M.close)} onClick={() => r.timeline(false)}>×</button>
+      <button aria-label={t(M.close)} title={withKey(t(M.close), 'ui.cancel')} onClick={() => runCommand('replay.exit')}>×</button>
     </>}
     </div>
   </div>

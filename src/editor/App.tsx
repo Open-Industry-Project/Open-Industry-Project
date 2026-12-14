@@ -683,18 +683,32 @@ export function App({ store, sim }: AppProps) {
   // button. Enter still presses a focused button. The browser clicks a button on Space's keyup, so that is
   // suppressed too. Listens in every window, so the keys also work from a popped-out ladder.
   const transportSpace = useRef(false)
-  const transportAction = (e: KeyboardEvent): 'sim.playPause' | 'sim.stop' | 'sim.step' | 'sim.faster' | 'sim.slower' | null => {
-    const action = resolveKeyAction(e, 'editor')
-    if (action !== 'sim.playPause' && action !== 'sim.stop' && action !== 'sim.step' && action !== 'sim.faster' && action !== 'sim.slower') return null
+  const transportAction = (e: KeyboardEvent) => {
+    const reviewing = controller?.recording.timelineVisible && !state.liveFollowing && !state.presenting
+    const action = (reviewing ? resolveKeyAction(e, 'replay') : null) ?? resolveKeyAction(e, 'editor')
+    if (!action?.startsWith('replay.') && action !== 'sim.playPause' && action !== 'sim.stop' &&
+        action !== 'sim.step' && action !== 'sim.faster' && action !== 'sim.slower') return null
     if (keyBelongsToTarget(e, { spaceOnButton: false }) || inDialogOrMenu(e.target)) return null
     // free fly, not walk mode: in walk mode Space is free, so it pauses the run and the user can look at the line
     if (controller?.view.isNavigating() && state.mode !== 'pilot') return null
+    if (reviewing) {
+      if (action === 'sim.playPause') return 'replay.playPause'
+      if (action === 'sim.slower') return 'replay.slower'
+      if (action === 'sim.faster') return 'replay.faster'
+    }
     return action
   }
   useKeydownEverywhere((e) => {
     const action = transportAction(e)
     if (!action) return
     e.preventDefault() // no page scroll, no button press
+    if (action.startsWith('replay.')) {
+      // Period also toggles flow arrows in the viewport.
+      e.stopPropagation()
+      if (action === 'replay.playPause') transportSpace.current = true
+      if (!e.repeat || (action !== 'replay.toggle' && action !== 'replay.playPause')) runCommand(action)
+      return
+    }
     if (action === 'sim.step' || action === 'sim.faster' || action === 'sim.slower') {
       // these repeat on purpose: each auto-repeat is one more step, or one more speed until the last
       if (commandEnabled(action)) runCommand(action)

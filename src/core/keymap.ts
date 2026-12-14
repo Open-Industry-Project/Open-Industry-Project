@@ -25,7 +25,7 @@ import { defineMessage, t, type MessageId } from './i18n'
 /** the modal context a binding belongs to. Chords only conflict within a mode (W is both the
  *  Move tool and fly-forward, which is fine: the modes are never live at the same time). `axis` is
  *  live inside a gesture in flight (a drag, a reposition, a placement with Alt held), ahead of `editor`. */
-export type KeyMode = 'editor' | 'fly' | 'pilot' | 'ladder' | 'axis'
+export type KeyMode = 'editor' | 'fly' | 'pilot' | 'ladder' | 'axis' | 'replay'
 
 /**
  * How a chord's key token is compared against the event:
@@ -122,7 +122,7 @@ export const KEY_BINDINGS = [
   { id: 'edit.group', mode: 'editor', group: 'Edit', label: 'Select as one', keys: ['ctrl+KeyG'], match: 'logical', hint: 'a viewport click on any part inside selects the whole' },
   { id: 'edit.ungroup', mode: 'editor', group: 'Edit', label: 'Select parts individually', keys: ['ctrl+shift+KeyG'], match: 'logical' },
   { id: 'edit.reparent', mode: 'editor', group: 'Edit', label: 'Reparent to new node', keys: ['ctrl+KeyJ'], match: 'logical', hint: 'wraps the selection in a fresh Group' },
-  { id: 'ui.cancel', mode: 'editor', group: 'Edit', label: 'Cancel / deselect', keys: ['Escape'], fixed: true, hint: 'also backs out of Present, placing, a drag, or the ruler' },
+  { id: 'ui.cancel', mode: 'editor', group: 'Edit', label: 'Cancel / deselect', keys: ['Escape'], fixed: true, hint: 'also exits replay, Present, placing, a drag, or the ruler' },
 
   // --- placement & snapping ------------------------------------------------
   { id: 'snap.grid', mode: 'editor', group: 'Snapping', label: 'Grid snap', keys: ['KeyY'] },
@@ -168,15 +168,20 @@ export const KEY_BINDINGS = [
   // the PLC restarted) and the biggest key on the board must not do the one thing you can't undo. Stop is
   // Shift+ the play key, as Shift+F5 is F5's. Physical: Space has no legend to move. The listener is inactive
   // in text, dialogs, menus and free fly, whose boost is Space too (see App.tsx).
-  { id: 'sim.playPause', mode: 'editor', group: 'Simulation', label: 'Play / pause', keys: ['Space'], hint: 'starts a stopped simulation; F5 / F6 in the desktop app' },
+  { id: 'sim.playPause', mode: 'editor', group: 'Simulation', label: 'Play / pause', keys: ['Space'], hint: 'controls playback while the timeline is open, otherwise starts or pauses the simulation (F5 / F6 on desktop)' },
+  { id: 'replay.toggle', mode: 'editor', group: 'Simulation', label: 'Toggle replay', keys: ['KeyR'], hint: 'open or close the recording timeline' },
+  { id: 'replay.start', mode: 'replay', group: 'Simulation', label: 'Jump to start of replay', keys: ['Home'] },
+  { id: 'replay.end', mode: 'replay', group: 'Simulation', label: 'Jump to end of replay', keys: ['End'] },
+  { id: 'replay.previous', mode: 'replay', group: 'Simulation', label: 'Previous recorded sample', keys: ['Comma'], hint: 'hold to step backward while the timeline is open' },
+  { id: 'replay.next', mode: 'replay', group: 'Simulation', label: 'Next recorded sample', keys: ['Period'], hint: 'hold to step forward while the timeline is open' },
   { id: 'sim.stop', mode: 'editor', group: 'Simulation', label: 'Stop', keys: ['shift+Space'], hint: 'Shift+F5 in the desktop app' },
   // Shift+Period types '>', which reads as "next". Auto-repeat steps again, so holding it plays the run slowly.
   { id: 'sim.step', mode: 'editor', group: 'Simulation', label: 'Step one physics step', keys: ['shift+Period'], hint: 'while paused; F7 in the desktop app' },
   // A pair that steps the speed ladder (editor/simSpeeds.ts), so the keys stay two however many rungs it has.
   // They stop at the ends: a held key that wrapped from the top rung to the bottom would surprise. Physical, like
   // Space, so the keys sit in the same place on layouts that print other characters there.
-  { id: 'sim.faster', mode: 'editor', group: 'Simulation', label: 'Faster', keys: ['BracketRight'], hint: 'one speed up, to 8×' },
-  { id: 'sim.slower', mode: 'editor', group: 'Simulation', label: 'Slower', keys: ['BracketLeft'], hint: 'one speed down, to 0.5×' },
+  { id: 'sim.faster', mode: 'editor', group: 'Simulation', label: 'Faster', keys: ['BracketRight'], hint: 'up to 2× in replay or 8× in simulation' },
+  { id: 'sim.slower', mode: 'editor', group: 'Simulation', label: 'Slower', keys: ['BracketLeft'], hint: 'down to 0.1× in replay or 0.5× in simulation' },
 
   // --- help ----------------------------------------------------------------
   { id: 'ui.shortcuts', mode: 'editor', group: 'Help', label: 'Keyboard shortcuts', keys: ['shift+Slash'] },

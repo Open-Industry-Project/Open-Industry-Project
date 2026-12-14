@@ -46,6 +46,7 @@ const stFileTransfer = (): Promise<typeof import('./program/stFileTransfer')> =>
 import { askName } from './nameDialog'
 import { acceleratorHint, primaryKey } from './keyHint'
 import { DESKTOP_SHELL } from './desktop/desktopMenuBridge'
+import { replayCommands } from './replayCommands'
 import { requestAgentDoorReveal } from './agent/desktopAgent'
 import { DESKTOP_DOWNLOAD_URL, openInDesktopApp } from './desktop/desktopLink'
 import { canOpenExternal, openExternal, partFolderOf } from './parts/externalEditor'
@@ -902,6 +903,7 @@ const COMMAND_DEFS: readonly Command[] = [
     enabled: (ctx) => !!ctx.controller && ctx.state.running,
     run: ({ controller }) => controller?.stop(),
   },
+  ...replayCommands,
   {
     // Loads the program as it is now into the running sim without resetting the world. It restarts the program
     // (its variables, timers and steps start over; there is no online change), so it runs only when asked, not on

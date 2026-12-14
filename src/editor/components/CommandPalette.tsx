@@ -11,7 +11,7 @@
 // (the Scene tree's filter box, the catalog's tabs). The rows and what choosing one does are in
 // editor/paletteSources.ts, the ranking in editor/paletteItems.ts; this component only renders and dispatches.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { dialogHost } from '../dialogHost'
 import { groupLabel } from '../commands'
@@ -55,10 +55,10 @@ function sameInputs(a: readonly unknown[], b: readonly unknown[]): boolean {
  * on every value update while a run plays. The list is the same array while no source changed, so the ranking
  * memo holds.
  */
-function paletteRows(cache: RowCache, ctx: PaletteContext): PaletteItem[] {
+function paletteRows(cache: RowCache, ctx: PaletteContext, replayState: string): PaletteItem[] {
   let changed = cache.all.length === 0
   for (const source of PALETTE_SOURCES) {
-    const inputs = source.inputs(ctx.state)
+    const inputs = source.kind === 'command' ? [...source.inputs(ctx.state), replayState] : source.inputs(ctx.state)
     const last = cache.bySource.get(source)
     if (last && sameInputs(last.inputs, inputs)) continue
     cache.bySource.set(source, { inputs, rows: source.rows(ctx) })
@@ -75,6 +75,8 @@ interface CommandPaletteProps {
   onClose(): void
 }
 
+const noSubscribe = () => () => {}
+
 export function CommandPalette({ store, state, controller, onClose }: CommandPaletteProps) {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -84,7 +86,11 @@ export function CommandPalette({ store, state, controller, onClose }: CommandPal
   // per open palette, so a command's enablement is read fresh each time it opens
   const [cache] = useState<RowCache>(() => ({ bySource: new Map(), all: [] }))
 
-  const items = paletteRows(cache, { store, state, controller })
+  // Playback continues under the palette. Only crossing a boundary changes which jumps are available.
+  const r = controller?.recording
+  const replayState = useSyncExternalStore(r?.subscribe ?? noSubscribe, () =>
+    r ? [!!r.history.count, r.timelineVisible, r.cursor <= r.history.start, r.cursor >= r.history.end, r.speed].join() : '')
+  const items = paletteRows(cache, { store, state, controller }, replayState)
   const hits = useMemo(() => rankPaletteItems(items, query, 8, recentPaletteKeys()), [items, query])
 
   useEffect(() => setActive(0), [query])
@@ -137,7 +143,7 @@ export function CommandPalette({ store, state, controller, onClose }: CommandPal
         {query === '' && <div className="palette-hint">{t(M.scopes)}</div>}
         <div className="palette-list" ref={listRef} role="listbox">
           {hits.map((item, i) => {
-            const detail = matchedWord(item, query) ?? item.detail
+            const detail = item.kind === 'command' && item.detail ? item.detail : matchedWord(item, query) ?? item.detail
             return (
               <button
                 key={item.key}

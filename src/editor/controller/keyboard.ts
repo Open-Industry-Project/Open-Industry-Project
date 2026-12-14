@@ -3,7 +3,7 @@
 // each area through the controller's entry points.
 
 import { axisKeyOf, resolveKeyAction } from '../../core/keymap'
-import { isElement, keyBelongsToTarget } from '../dialogHost'
+import { inDialogOrMenu, isElement, keyBelongsToTarget } from '../dialogHost'
 import * as dragOps from './drag'
 import * as placementOps from './placement'
 import type { EditorController } from '../controller'
@@ -95,6 +95,10 @@ export function onKeyDown(ec: EditorController, e: KeyboardEvent): void {
     // stays selected), and only then the selection
     else if (s.sideGuardMode && s.selectedGuardOpening) ec.store.setSelectedGuardOpening(null)
     else if (s.sideGuardMode) ec.store.setSideGuardMode(false)
+    else if (ec.recording.timelineVisible) {
+      if (inDialogOrMenu(e.target) || document.querySelector(':popover-open')) return
+      ec.recording.timeline(false)
+    }
     else ec.store.clearSelection()
     e.preventDefault()
     return
