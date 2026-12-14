@@ -41,6 +41,7 @@ the collab server's tests. CI runs the same checks on every push and pull reques
 
 ```sh
 npm run lint                     # eslint, which also enforces the layer boundaries below
+npm run health                   # lint plus checks for new import cycles and hook dependency warnings
 npm run typecheck                # tsc -b
 npm test                         # vitest unit tests
 node scripts/library-corpus.mjs  # listed library parts still run (downloads them, so needs the network)
@@ -53,6 +54,11 @@ npm run bake-walls -- --check    # the baked wall lighting is current
 npm run test-project -- examples/projects/start-stop-motor  # the worked example project
 npm run build                    # production build, also checks the asset and JS size budgets
 ```
+
+The health check compares static relative imports in production TypeScript and React hook dependency warnings
+with [the baseline](scripts/health-baseline.json). A new cycle group or hook warning fails CI. After resolving
+findings, run `npm run health -- --update` to remove them from the baseline. This command refuses to accept new findings.
+File length warnings remain advisory.
 
 If your change touches rendering, physics or the editor UI, also run the end-to-end gates with
 `npm run build && npm run gates`. They need a real GPU and a quiet machine, and take a while (on

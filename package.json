@@ -88,6 +88,7 @@
     "bench:behavior": "vitest bench --run --reporter=verbose src/sim/behavior.bench.ts",
     "e2e:server": "node scripts/e2e-server.mjs",
     "lint": "eslint src",
+    "health": "node scripts/health.mjs",
     "check:e2e": "node scripts/check-e2e-hook.mjs",
     "check-submission": "node scripts/check-submission.mjs",
     "library-key": "node scripts/library-key.mjs",

@@ -35,8 +35,8 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Typecheck
         run: npm run typecheck
-      - name: Lint
-        run: npm run lint
+      - name: Lint and code health
+        run: npm run health
       - name: Unit tests
         run: npm test
       - name: MQTT publisher against a real broker

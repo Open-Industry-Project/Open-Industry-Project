@@ -21,7 +21,7 @@ const quick = process.argv.includes('--quick')
 
 /** [label, command, working directory relative to the repo] */
 const steps = [
-  ['lint', 'npm run lint'],
+  ['lint and code health', 'npm run health'],
   ['typecheck', 'npm run typecheck'],
   ['unit tests', 'npm test'],
   // downloads the listed library's parts from parts.openindustryproject.org, so it needs the network

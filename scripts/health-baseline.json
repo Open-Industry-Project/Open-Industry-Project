@@ -1,0 +1,29 @@
+{
+  "cycles": [
+    "src/plc/checkCalls.ts, src/plc/checkExpr.ts"
+  ],
+  "hooks": [
+    "src/editor/components/AgentActivity.tsx React Hook useMemo has unnecessary dependencies: 'activity' and 'state'",
+    "src/editor/components/AgentActivity.tsx React Hook useMemo has unnecessary dependencies: 'state.bundledPackages', 'state.controller', 'state.scene', 'state.stProgram', 'state.stScanMs', 'state.testCount', and 'state.userPackages'",
+    "src/editor/components/BehaviorEditor.tsx React Hook useEffect has missing dependencies: 'controller', 'pkg?.behavior', and 'readOnly'",
+    "src/editor/components/Inspector.tsx React Hook useEffect has missing dependencies: 'paramFocus', 'state.scene.parts', and 'store'",
+    "src/editor/components/PopoutWindow.tsx React Hook useEffect has a missing dependency: 'title'",
+    "src/editor/components/ProblemsPanel.tsx React Hook useMemo has an unnecessary dependency: 'diagnosticsRev'",
+    "src/editor/components/SceneTree.tsx React Hook useEffect contains a call to 'setViewport'",
+    "src/editor/components/SceneTree.tsx React Hook useMemo has an unnecessary dependency: 'state.packageRev'",
+    "src/editor/components/SceneTree.tsx React Hook useMemo has an unnecessary dependency: 'state.packageRev'",
+    "src/editor/components/SceneTree.tsx React Hook useMemo has an unnecessary dependency: 'state.packageRev'",
+    "src/editor/components/inspector/fields.tsx React Hook useEffect has a missing dependency: 'fmt'",
+    "src/editor/components/inspector/fields.tsx React Hook useEffect has a missing dependency: 'stopHold'",
+    "src/editor/components/inspector/rigNode.tsx React Hook useEffect has a missing dependency: 'pickModelFile'",
+    "src/editor/components/inspector/tagField.tsx React Hook useEffect has a missing dependency: 'startOn'",
+    "src/editor/components/plc/LadderView.tsx React Hook useMemo has a missing dependency: 'editing'",
+    "src/editor/components/plc/OrganizerTree.tsx React Hook useMemo has an unnecessary dependency: 'rev'",
+    "src/editor/components/plc/PlcConnectionsWindow.tsx React Hook useEffect has a missing dependency: 'source'",
+    "src/editor/components/plc/PlcLinkStatus.tsx React Hook useEffect has a missing dependency: 'readAll'",
+    "src/editor/components/plc/StEditor.tsx React Hook useEffect has a missing dependency: 'refreshBlocks'",
+    "src/editor/components/plc/StEditor.tsx React Hook useEffect has a missing dependency: 'refreshBlocks'",
+    "src/editor/components/plc/StEditor.tsx The ref value 'editorRef.current' will likely have changed by the time this effect cleanup function runs",
+    "src/editor/components/plc/plcDevices.ts React Hook useMemo has a missing dependency: 'ctx'"
+  ]
+}
