@@ -61,8 +61,19 @@ async function main() {
 
     const before = await overlayText()
     check('sim lines ABSENT while stopped', !/sim\s+\d+%|parts\s/.test(before), JSON.stringify(before))
-    const rateText = () => page.evaluate(() => document.querySelector('[data-testid="scene-rate-cost"]')?.textContent ?? '')
-    check('rate field invites a run while stopped', /Run the scene/.test(await rateText()), JSON.stringify(await rateText()))
+    const rateText = () => page.evaluate(() => document.querySelector('[data-testid="scene-rate-cost"]')?.title ?? '')
+    check('no CPU estimate before a measurement', await page.getByTestId('scene-rate-cost').count() === 0)
+    const inspector = page.getByTestId('scene-properties')
+    check('step duration matches the rate', (await page.getByTestId('scene-step-duration').textContent()).includes('16.67 ms'))
+    const help = inspector.getByRole('button', { name: 'About simulation settings' })
+    await help.click()
+    check('physics explanation opens on demand', await inspector.locator('.inspector-explanation').isVisible())
+    await help.click()
+    const fold = inspector.getByRole('button', { name: 'Simulation', exact: true })
+    await fold.click()
+    check('folding Simulation leaves Units open', !await inspector.locator('.spin-input').isVisible() && await page.getByTestId('scene-units').isVisible())
+    await fold.click()
+    if (process.argv.includes('--shots')) await inspector.screenshot({ path: 'e2e/_dbg-scene-inspector.png' })
 
     // run with a tiny ST program attached so the interleaved scan path executes
     await page.evaluate((src) => {
@@ -103,9 +114,9 @@ async function main() {
     const rowSum = rows.reduce((a, r) => a + (Number(/(\d+\.\d\d) ms/.exec(r)?.[1]) || 0), 0)
     const simMs = Number(/sim\s+\d+%\s+([\d.]+) \//.exec(shown)?.[1])
     check('sim split rows add up to the sim line ms', Math.abs(rowSum - simMs) <= 0.05, `rows=${rowSum.toFixed(2)} sim=${simMs}`)
-    await page.waitForFunction(() => /CPU core/.test(document.querySelector('[data-testid="scene-rate-cost"]')?.textContent ?? ''), { timeout: 10000 }).catch(() => {})
+    await page.waitForFunction(() => /each step takes/.test(document.querySelector('[data-testid="scene-rate-cost"]')?.title ?? ''), { timeout: 10000 }).catch(() => {})
     const cost = await rateText()
-    check('rate field states the cost of the run', /At \d+ Hz and normal speed this scene uses .* of one CPU core/.test(cost), JSON.stringify(cost))
+    check('rate field states the cost of the run', /At \d+ Hz, each step takes .* of the time available at normal speed/.test(cost), JSON.stringify(cost))
 
     const stats = await page.evaluate(() => ({ ...window.__oip.sim.stepStats }))
     check('stepStats carries plcTotalMs (number)', typeof stats.plcTotalMs === 'number', `stepStats=${JSON.stringify(stats)}`)

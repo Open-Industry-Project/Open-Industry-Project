@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { ReactElement } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { sceneDisplayUnits, sceneUnits, setSceneLengthUnit, setSceneUnits } from '../../../core/scene/sceneUnits'
 import { lengthUnitOf } from '../../../core/units'
 import { MAX_SIM_HZ, MIN_SIM_HZ } from '../../../core/types'
@@ -9,17 +9,25 @@ import type { EditorController } from '../../controller'
 import { LIMIT_LOAD, loadAtRate, sustainableHz, useStepMeter } from '../../simLoad'
 import { NumberField } from './fields'
 import { partDisplayName } from '../../../core/parts/partDisplayName'
-import { InspectorHeader } from './header'
+import { InfoToggle, InspectorHeader } from './header'
+import { FoldIcon } from '../toolbarIcons'
 import { getCommand, runCommand } from '../../commands'
 import { defineMessages, t } from '../../../core/i18n'
 import { ownSharedProject } from '../../project/sharedProject'
 
 const M = defineMessages('inspector.scene', {
-  runToSee: 'Run the scene to see what this rate costs on this machine.',
+  scene: 'Scene properties',
+  simulation: 'Simulation',
+  unitGroup: 'Units',
+  aboutSimulation: 'About simulation settings',
+  aboutUnits: 'About units',
+  duration: 'Step duration',
+  ms: '{duration} ms',
+  budgetUsed: 'Step budget used',
   shareUnder: 'under 1%',
   shareAbout: 'about {pct}%',
-  cost: 'At {hz} Hz and normal speed this scene uses {share} of one CPU core.',
-  nearLimit: 'That is close to what this machine can keep up with: a lower rate, or less cargo, keeps the sim in real time.',
+  cost: 'At {hz} Hz, each step takes {time} ms on average. That uses {share} of the time available at normal speed.',
+  nearLimit: 'The simulation may fall behind. Lower the physics rate or reduce the amount of cargo to keep up with real time.',
   couldMax: 'This machine could run this scene at the maximum rate, {hz} Hz.',
   couldUpTo: 'This machine could run this scene at up to about {hz} Hz.',
   atLimit: 'This is about as high as this machine can run this scene.',
@@ -32,12 +40,10 @@ const M = defineMessages('inspector.scene', {
   backToScene: 'Back to the full scene',
   closeEditor: 'Close Part Editor',
   demo: 'Demo',
-  sceneTip: "This scene's own properties",
-  selectPartHint: 'Select a part to edit its properties.',
+  selectPartHint: 'Select a part to inspect its properties.',
   physicsRate: 'Physics rate',
   physicsRateTip: "How many times a second this scene's world steps, {min} to {max}. Higher costs more CPU.",
-  msPerStep:
-    '{ms} ms per step. The world moves and sensors update once per step, so this is also the soonest a PLC output can follow an input.',
+  stepHelp: 'The world moves and sensors update once per step. The step duration sets the shortest delay between a sensor input and a PLC response.',
   unitsTip:
     "How this scene shows speeds, and what its conveyors' speed tags carry. Speed tags are REALs either way. Changing it converts every conveyor, as one undoable edit.",
   units: 'Speed',
@@ -88,36 +94,41 @@ interface UnitsSwitch {
   length?: SceneLengthUnit
 }
 
-/**
- * What the rate costs on this machine, beside the field that sets it, so the rate is chosen knowing its cost
- * rather than found out from the speed button turning amber. Measured from the run in progress (simLoad.ts),
- * because the cost depends on the scene and the cargo on it as much as on the rate; stopped, it says how to find out.
- */
-function RateCost({ controller, running, runHz }: { controller: EditorController | null; running: boolean; runHz: number | null }): ReactElement {
+function SceneSection({ title, about, help, children }: {
+  title: string; about: string; help: ReactNode; children: ReactNode
+}) {
+  const [open, setOpen] = useState(true)
+  const [info, setInfo] = useState(false)
+  return <section className="scene-section">
+    <div className="scene-section-head">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <FoldIcon closed={!open} />{title}
+      </button>
+      <InfoToggle label={about} open={open && info} toggle={() => { setInfo(!open || !info); setOpen(true) }} />
+    </div>
+    <div hidden={!open}>
+      {info && <div className="inspector-explanation">{help}</div>}
+      {children}
+    </div>
+  </section>
+}
+
+function RateCost({ controller, running, runHz }: { controller: EditorController | null; running: boolean; runHz: number | null }): ReactElement | null {
   const { msPerStep } = useStepMeter(controller, running)
-  if (!running || runHz === null || msPerStep === null) {
-    return (
-      <p className="inspector-hint" data-testid="scene-rate-cost">
-        {t(M.runToSee)}
-      </p>
-    )
-  }
+  if (!running || runHz === null || msPerStep === null) return null
   const load = loadAtRate(msPerStep, runHz)
   const ceiling = sustainableHz(msPerStep)
   const share = load < 0.01 ? t(M.shareUnder) : t(M.shareAbout, { pct: Math.round(load * 100) })
-  return (
-    <p className="inspector-hint" role="status" data-testid="scene-rate-cost">
-      {/* at 1x by construction (per-step cost x rate): the rate is the scene's, the speed button is not */}
-      {t(M.cost, { hz: runHz, share })}{' '}
-      {load >= LIMIT_LOAD
-        ? t(M.nearLimit)
-        : ceiling >= MAX_SIM_HZ
-          ? t(M.couldMax, { hz: MAX_SIM_HZ })
-          : ceiling > runHz
-            ? t(M.couldUpTo, { hz: ceiling })
-            : t(M.atLimit)}
-    </p>
-  )
+  const advice = ceiling >= MAX_SIM_HZ ? t(M.couldMax, { hz: MAX_SIM_HZ })
+    : ceiling > runHz ? t(M.couldUpTo, { hz: ceiling }) : t(M.atLimit)
+  const cost = t(M.cost, { hz: runHz, share, time: msPerStep.toFixed(2) })
+  return <>
+    <div className="field scene-reading" data-testid="scene-rate-cost" title={cost + ' ' + advice}>
+      <span className="field-label">{t(M.budgetUsed)}</span>
+      <span>{share}</span>
+    </div>
+    {load >= LIMIT_LOAD && <p className="inspector-hint scene-warning" role="status">{t(M.nearLimit)}</p>}
+  </>
 }
 
 /**
@@ -158,69 +169,82 @@ export function SceneProperties({ store, state, controller }: { store: EditorSto
   const [last, setLast] = useState<UnitsSwitch | null>(null)
   const note = last?.units === units ? last : null
   return (
-    <div className="inspector" data-testid="scene-properties">
-      <InspectorHeader title={name} tooltip={t(M.sceneTip)} />
-      <p className="inspector-hint">{t(M.selectPartHint)}</p>
-      <NumberField
-        label={t(M.physicsRate)}
-        unit="Hz"
-        value={state.simHz}
-        decimals={0}
-        min={MIN_SIM_HZ}
-        max={MAX_SIM_HZ}
-        step={1}
-        disabled={state.readOnly || state.demoSession}
-        tooltip={t(M.physicsRateTip, { min: MIN_SIM_HZ, max: MAX_SIM_HZ })}
-        onCommit={(hz) => store.setSimHz(hz)}
-      />
-      <p className="inspector-hint">
-        {t(M.msPerStep, { ms: (1000 / state.simHz).toFixed(1) })}
-      </p>
-      <RateCost controller={controller} running={state.running} runHz={runHz} />
-      <label className="field">
-        <span
-          className="field-label"
-          title={t(M.unitsTip)}
-        >
-          {t(M.units)}
-        </span>
-        <span className="field-control">
-          <select
-            data-testid="scene-units"
-            value={units}
-            disabled={state.readOnly || state.demoSession}
-            onChange={(e) => {
-              const next = e.target.value as SceneUnits
-              const change = setSceneUnits(store.getState().scene, next)
-              store.commit('Set scene units', change.scene)
-              setLast({ units: next, switched: change.switched, tags: change.tags, length: change.length })
-            }}
+    <div className="inspector scene-properties" data-testid="scene-properties">
+      <InspectorHeader title={name} subtitle={t(M.scene)} tooltip={name} />
+      <SceneSection title={t(M.simulation)} about={t(M.aboutSimulation)} help={<>
+        <p>{t(M.physicsRateTip, { min: MIN_SIM_HZ, max: MAX_SIM_HZ })}</p>
+        <p>{t(M.stepHelp)}</p>
+      </>}>
+        <NumberField
+          label={t(M.physicsRate)}
+          unit="Hz"
+          value={state.simHz}
+          decimals={0}
+          min={MIN_SIM_HZ}
+          max={MAX_SIM_HZ}
+          step={1}
+          disabled={state.readOnly || state.demoSession}
+          tooltip={t(M.physicsRateTip, { min: MIN_SIM_HZ, max: MAX_SIM_HZ })}
+          onCommit={(hz) => store.setSimHz(hz)}
+        />
+        <div className="field scene-reading" data-testid="scene-step-duration">
+          <span className="field-label">{t(M.duration)}</span>
+          <span>{t(M.ms, { duration: (1000 / state.simHz).toFixed(2) })}</span>
+        </div>
+        <RateCost controller={controller} running={state.running} runHz={runHz} />
+      </SceneSection>
+      {runHz !== null && runHz !== state.simHz && (
+        <p className="inspector-hint" role="status">{t(M.runStepping, { hz: runHz, next: state.simHz })}</p>
+      )}
+      <SceneSection title={t(M.unitGroup)} about={t(M.aboutUnits)} help={<>
+        <p>{t(M.unitsTip)}</p>
+        <p>{t(M.lengthTip)}</p>
+      </>}>
+        <label className="field">
+          <span
+            className="field-label"
+            title={t(M.unitsTip)}
           >
-            <option value="imperial">{t(M.imperial)}</option>
-            <option value="metric">{t(M.metric)}</option>
-          </select>
-        </span>
-      </label>
-      <label className="field">
-        <span className="field-label" title={t(M.lengthTip)}>
-          {t(M.length)}
-        </span>
-        <span className="field-control">
-          <select
-            data-testid="scene-length"
-            value={lengthUnitOf(sceneDisplayUnits(state.scene))}
-            disabled={state.readOnly || state.demoSession}
-            onChange={(e) => {
-              const next = e.target.value as SceneLengthUnit
-              store.commit('Set scene length unit', setSceneLengthUnit(store.getState().scene, next))
-            }}
-          >
-            <option value="m">{t(M.meters)}</option>
-            <option value="mm">{t(M.millimeters)}</option>
-            <option value="in">{t(M.inches)}</option>
-          </select>
-        </span>
-      </label>
+            {t(M.units)}
+          </span>
+          <span className="field-control">
+            <select
+              data-testid="scene-units"
+              value={units}
+              disabled={state.readOnly || state.demoSession}
+              onChange={(e) => {
+                const next = e.target.value as SceneUnits
+                const change = setSceneUnits(store.getState().scene, next)
+                store.commit('Set scene units', change.scene)
+                setLast({ units: next, switched: change.switched, tags: change.tags, length: change.length })
+              }}
+            >
+              <option value="imperial">{t(M.imperial)}</option>
+              <option value="metric">{t(M.metric)}</option>
+            </select>
+          </span>
+        </label>
+        <label className="field">
+          <span className="field-label" title={t(M.lengthTip)}>
+            {t(M.length)}
+          </span>
+          <span className="field-control">
+            <select
+              data-testid="scene-length"
+              value={lengthUnitOf(sceneDisplayUnits(state.scene))}
+              disabled={state.readOnly || state.demoSession}
+              onChange={(e) => {
+                const next = e.target.value as SceneLengthUnit
+                store.commit('Set scene length unit', setSceneLengthUnit(store.getState().scene, next))
+              }}
+            >
+              <option value="m">{t(M.meters)}</option>
+              <option value="mm">{t(M.millimeters)}</option>
+              <option value="in">{t(M.inches)}</option>
+            </select>
+          </span>
+        </label>
+      </SceneSection>
       {note && (note.switched > 0 || note.length) && (
         <p className="inspector-hint" role="status" data-testid="scene-units-note">
           {note.switched > 0 && t(M.conveyorsNowRun, { count: note.switched, unit: t(note.units === 'imperial' ? M.fpm : M.mps) })}
@@ -238,11 +262,7 @@ export function SceneProperties({ store, state, controller }: { store: EditorSto
           )}
         </p>
       )}
-      {runHz !== null && runHz !== state.simHz && (
-        <p className="inspector-hint" role="status">
-          {t(M.runStepping, { hz: runHz, next: state.simHz })}
-        </p>
-      )}
+      <p className="scene-select-hint">{t(M.selectPartHint)}</p>
       {state.demoSession && (
         <p className="inspector-hint" role="status">
           {t(M.demoLocked)}

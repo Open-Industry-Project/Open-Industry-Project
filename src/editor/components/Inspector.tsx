@@ -460,6 +460,8 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
         <InspectorHeader title={t(M.partsSelected, { count: selected.length })} />
       ) : (
         <InspectorHeader
+          key={part.id}
+          description={multi ? undefined : pkg?.description}
           title={multi ? `${kindLabel} (${targets.length})` : kindLabel}
           tooltip={multi ? (pkg ? pkg.id : type) : `${part.id} · ${pkg ? pkg.id : type}`}
           icon={def.glyph ? { glyph: def.glyph } : { src: thumb }}
@@ -491,12 +493,6 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
             </p>
           )
         })()}
-      {/* what the part is and whose work is in it, as its author wrote them (PartPackage.description, attribution) */}
-      {!multi && pkg?.description && (
-        <p className="inspector-credit" data-testid="inspector-description">
-          {pkg.description}
-        </p>
-      )}
       {pkg?.attribution && (
         <p className="inspector-credit" data-testid="inspector-attribution">
           {pkg.attribution}
