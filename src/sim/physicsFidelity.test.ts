@@ -107,6 +107,7 @@ interface Opts {
 }
 
 interface Harness {
+  system: Jolt.PhysicsSystem
   /** unregistered static box: obstructions, walls, lips, end stops. Pass the span in y, not a centre. */
   blocker: (xSpan: [number, number], ySpan: [number, number], zSpan: [number, number], friction?: number) => void
   /** dynamic cargo, mirroring world.ts createDynamicBox. Position is on the deck plane. */
@@ -253,6 +254,7 @@ function harness(o: Opts = {}): Harness {
   ]
 
   return {
+    system,
     blocker: (xSpan, ySpan, zSpan, friction = GROUND_FRICTION) => {
       const he: [number, number, number] = [
         (xSpan[1] - xSpan[0]) / 2,
@@ -302,6 +304,50 @@ function harness(o: Opts = {}): Harness {
     destroy: () => J.destroy(jolt),
   }
 }
+
+it('tracks disjoint rows of one body through a wake, move and sleep between snapshots', () => {
+  const h = harness()
+  const a = h.cargo([0.1, 0.1, 0.1], [0, 1, 0])
+  const b = h.cargo([0.1, 0.1, 0.1], [2, 1, 0])
+  const bi = h.system.GetBodyInterface()
+  const tracked = new J.BodySnapshot(34)
+  const reference = new J.BodySnapshot(34)
+  const heap = (J as unknown as { HEAPU32: Uint32Array }).HEAPU32.buffer
+  const pos = new J.RVec3(3, 2, 1)
+  try {
+    for (const snapshot of [tracked, reference]) {
+      const ids = new Uint32Array(heap, snapshot.GetIdsPtr(), 34)
+      ids.fill(b.GetID().GetIndexAndSequenceNumber())
+      ids[0] = ids[31] = ids[33] = a.GetID().GetIndexAndSequenceNumber()
+    }
+    bi.DeactivateBody(a.GetID())
+    expect(tracked.StartTracking(h.system, 34)).toBe(true)
+    expect(reference.StartTracking(h.system, 34)).toBe(false)
+    expect(tracked.FillChanged(h.system)).toBe(0)
+    bi.SetPosition(a.GetID(), pos, J.EActivation_Activate)
+    bi.DeactivateBody(a.GetID())
+    expect(tracked.FillChanged(h.system)).toBe(3)
+    expect([...new Uint32Array(heap, tracked.GetChangedPtr(), 3)]).toEqual([0, 31, 33])
+    expect(tracked.FillChanged(h.system)).toBe(0)
+    const poses = (snapshot: Jolt.BodySnapshot) => new Uint32Array(heap, snapshot.GetOutPtr(), 34 * 7)
+    reference.Fill(h.system, 34)
+    expect(poses(tracked)).toEqual(poses(reference))
+    h.activate(a)
+    h.step(0.2)
+    tracked.FillChanged(h.system)
+    reference.Fill(h.system, 34)
+    expect(poses(tracked)).toEqual(poses(reference))
+    tracked.StopTracking(h.system)
+    expect(reference.StartTracking(h.system, 34)).toBe(true)
+  } finally {
+    tracked.StopTracking(h.system)
+    reference.StopTracking(h.system)
+    J.destroy(tracked)
+    J.destroy(reference)
+    J.destroy(pos)
+    h.destroy()
+  }
+})
 
 const yawDeg = (b: Jolt.Body): number => {
   const q = b.GetRotation()

@@ -3,12 +3,12 @@
 [![Bundle Size](https://img.shields.io/bundlephobia/min/jolt-physics?label=bundle%20size)](https://bundlephobia.com/result?p=jolt-physics)
 [![Build Status](https://github.com/jrouwe/JoltPhysics.js/actions/workflows/build-and-deploy.yml/badge.svg)](https://github.com/jrouwe/JoltPhysics.js/actions/)
 
-> **Open Industry Project fork, not the npm package.** This is `jolt-physics` **1.1.1-oip.18**, built from
-> upstream commit `c43eabb` (Jolt 5.7.0, three commits after the `1.1.1` tag) plus the thirteen patches in the Open Industry Project repository's `vendor/jolt-physics-src/`.
-> It adds a native `ConveyorContactListener`, `ConveyorSeams` (seam edges between conveyor bodies removed as inside one body) and a `BodySnapshot` batched body reader, all exposed to JavaScript,
+> **Open Industry Project fork, not the npm package.** This is `jolt-physics` **1.1.1-oip.19**, built from
+> upstream commit `c43eabb` (Jolt 5.7.0, three commits after the `1.1.1` tag) plus the fourteen patches in the Open Industry Project repository's `vendor/jolt-physics-src/`.
+> It adds a native `ConveyorContactListener`, `ConveyorSeams` (seam edges between conveyor bodies removed as inside one body) and a `BodySnapshot` batched body reader with changed-row tracking in the distribution WASM builds, all exposed to JavaScript,
 > a `JoltInterface.Step` that returns the step's `EPhysicsUpdateError` flags and a temp allocator that falls back to malloc instead of aborting,
 > SIMD in the single-threaded (ST) builds, and three patches to Jolt itself (friction at the center of pressure, contact along parallel edges, and a linear cast on a fall).
-> Open Industry Project installs it from `vendor/jolt-physics-1.1.1-oip.18.tgz`, a `file:` dependency in the root
+> Open Industry Project installs it from `vendor/jolt-physics-1.1.1-oip.19.tgz`, a `file:` dependency in the root
 > `package.json`. `npm install jolt-physics` gives upstream's build, which has none of these additions. To rebuild,
 > follow `vendor/README.md` in this repository. Everything below is upstream's README. The badges, links and
 > `repository` field point at upstream. See also `THIRD_PARTY_NOTICES.md` at the repository root.

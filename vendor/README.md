@@ -2,14 +2,14 @@
 
 ## jolt-physics (a fork of JoltPhysics.js)
 
-`vendor/jolt-physics-1.1.1-oip.18.tgz` is the physics engine the app runs: a build of
+`vendor/jolt-physics-1.1.1-oip.19.tgz` is the physics engine the app runs: a build of
 [JoltPhysics.js](https://github.com/jrouwe/JoltPhysics.js) (MIT) with additions this project needs, installed through a
 `file:` dependency in the root `package.json`. `npm install jolt-physics` from the registry gives upstream's build,
 which the app can run but only on its slower JavaScript fallbacks. `vendor/jolt-physics/` holds the unpacked package
 files the tarball is made from.
 
 **Source:** upstream commit `c43eabb4c90f4db4cb292f88a0d768efe896c3ca` ("Update to Jolt v5.7.0", three commits after
-the `1.1.1` tag; upstream has not tagged a release with Jolt 5.7.0) plus the thirteen patches in
+the `1.1.1` tag; upstream has not tagged a release with Jolt 5.7.0) plus the fourteen patches in
 `vendor/jolt-physics-src/`. `node scripts/jolt-src.mjs <dir>` fetches upstream at that commit and applies them as
 commits on a branch `oip/1.1.1-jolt-5.7.0`. What the build adds:
 
@@ -19,7 +19,7 @@ commits on a branch `oip/1.1.1-jolt-5.7.0`. What the build adds:
   (the app feature-detects it and falls back to a JavaScript listener without it);
 - `ConveyorSeams`, which has the engine remove the edge between two conveyor bodies that meet at a seam, as it does
   between two faces of one body (the app feature-detects it, and leaves every seam to the listener's gate without it);
-- `BodySnapshot`, a batched reader for body positions and rotations;
+- `BodySnapshot`, a batched pose reader that tracks active bodies and records their last movement before sleep;
 - a `JoltInterface.Step` that returns the step's `EPhysicsUpdateError` flags, the only sign that a full contact table
   dropped contacts (`src/sim/physicsErrors.ts`), and a temp allocator that takes from malloc what a step needs beyond
   its buffer, where upstream's aborts the process;
@@ -54,6 +54,7 @@ The patches are source only; the compiled files exist only in this tarball.
 | `0011-Drop-the-coupled-planar-friction-patch-...` | removes the coupled planar friction patch from 0001 (the pressure model's joint limit does its job, and on its own it turned a box riding separate belts), rewrites the pressure model's patch without it, renumbers the Jolt patches, has `JoltInterface.Step` return its `EPhysicsUpdateError` flags, and gives the temp allocator a malloc fallback and a size setting (`JoltSettings.mTempAllocatorSize`) |
 | `0012-ConveyorContactListener-measure-the-ghost-gates-lift...` | the ghost gates measure a contact's lift from the running surface its facet declares, and from world +Y where it declares none, so a box landing on a deck tilted past about 11.5 degrees is caught by its speculative contacts instead of sinking into the deck |
 | `0013-Cast-a-LinearCast-body-that-falls-further-...` | the third Jolt patch (a linear cast on a fall) and `PhysicsSettings::mLinearCastOnFall` |
+| `0014-Track-changed-body-poses-...` | `BodySnapshot.StartTracking` builds the body-to-row index. `FillChanged` refreshes active and newly sleeping rows and returns the changed indices in row order. `StopTracking` detaches the listener before destruction. |
 
 ### Changing the engine
 

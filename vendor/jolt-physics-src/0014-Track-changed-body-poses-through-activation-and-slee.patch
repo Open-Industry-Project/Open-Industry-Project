@@ -1,0 +1,166 @@
+From 7caf95694f9a1c97d908406f026afa6bc3410e38 Mon Sep 17 00:00:00 2001
+From: oip-web <oip-web@localhost>
+Date: Mon, 14 Dec 2026 17:57:09 -0500
+Subject: [PATCH] Track changed body poses through activation and sleep
+
+---
+ JoltJS.h   | 115 +++++++++++++++++++++++++++++++++++++++++++++++------
+ JoltJS.idl |   4 ++
+ 2 files changed, 107 insertions(+), 12 deletions(-)
+
+diff --git a/JoltJS.h b/JoltJS.h
+index 3d7f207..ff977c6 100644
+--- a/JoltJS.h
++++ b/JoltJS.h
+@@ -1486,7 +1486,7 @@ private:
+ /// calls Fill(system, count), and reads the output buffer via a Float32Array view. Read-only and
+ /// called outside PhysicsSystem::Update from the physics thread — same access pattern as the
+ /// getter walk it replaces (GetBodyInterfaceNoLock).
+-class BodySnapshot
++class BodySnapshot : public BodyActivationListener
+ {
+ public:
+ 							BodySnapshot(unsigned int inCapacity)
+@@ -1517,22 +1517,113 @@ public:
+ 		BodyInterface &bi = inSystem->GetBodyInterfaceNoLock();
+ 		unsigned int n = inCount < (unsigned int)mIds.size() ? inCount : (unsigned int)mIds.size();
+ 		for (unsigned int i = 0; i < n; i++)
++			Read(bi, i, &mOut[(size_t)i * 7]);
++	}
++
++	/// Register the current id layout between updates. A joined load can occur in
++	/// several disjoint runs, so one body index can name multiple output rows.
++	bool StartTracking(PhysicsSystem *inSystem, unsigned int inCount)
++	{
++		if (inCount > mIds.size() || (inSystem->GetBodyActivationListener() && inSystem->GetBodyActivationListener() != this))
++			return false;
++
++		mFirst.resize(inSystem->GetMaxBodies());
++		std::fill(mFirst.begin(), mFirst.end(), 0);
++		mNext.resize(inCount);
++		for (uint32 i = 0; i < inCount; ++i)
+ 		{
+-			RVec3 p;
+-			Quat q;
+-			bi.GetPositionAndRotation(BodyID(mIds[i]), p, q);
+-			float *o = &mOut[(size_t)i * 7];
+-			o[0] = (float)p.GetX();
+-			o[1] = (float)p.GetY();
+-			o[2] = (float)p.GetZ();
+-			o[3] = q.GetX();
+-			o[4] = q.GetY();
+-			o[5] = q.GetZ();
+-			o[6] = q.GetW();
++			uint32 index = BodyID(mIds[i]).GetIndex();
++			if (index >= mFirst.size())
++				return false;
++			mNext[i] = mFirst[index];
++			mFirst[index] = i + 1;
+ 		}
++		mChanged.resize(mIds.size());
++		if (!mPending)
++			mPending.reset(new std::atomic<uint32>[(mIds.size() + 31) / 32]);
++		for (uint32 w = 0; w < (inCount + 31) / 32; ++w)
++			mPending[w].store(0, std::memory_order_relaxed);
++		Fill(inSystem, inCount);
++		inSystem->SetBodyActivationListener(this);
++		return true;
++	}
++
++	void StopTracking(PhysicsSystem *inSystem)
++	{
++		if (inSystem->GetBodyActivationListener() == this)
++			inSystem->SetBodyActivationListener(nullptr);
++	}
++
++	unsigned int GetChangedPtr() const
++	{
++		return (unsigned int)(uintptr_t)mChanged.data();
++	}
++
++	/// Active bodies can move without activation events. Deactivation includes
++	/// the last movement before sleep, even for a wake and sleep between reads.
++	unsigned int FillChanged(PhysicsSystem *inSystem)
++	{
++		const BodyID *active = inSystem->GetActiveBodiesUnsafe(EBodyType::RigidBody);
++		uint32 count = inSystem->GetNumActiveBodies(EBodyType::RigidBody);
++		for (uint32 i = 0; i < count; ++i)
++			Mark(active[i]);
++
++		BodyInterface &bi = inSystem->GetBodyInterfaceNoLock();
++		uint32 changed = 0;
++		for (uint32 w = 0; w < (mNext.size() + 31) / 32; ++w)
++		{
++			uint32 bits = mPending[w].load(std::memory_order_relaxed);
++			if (!bits)
++				continue;
++			mPending[w].store(0, std::memory_order_relaxed);
++			for (; bits; bits &= bits - 1)
++			{
++				uint32 i = w * 32 + CountTrailingZeros(bits);
++				float *o = &mOut[(size_t)i * 7];
++				float pose[7];
++				Read(bi, i, pose);
++				if (memcmp(o, pose, sizeof(pose)) != 0)
++				{
++					memcpy(o, pose, sizeof(pose));
++					mChanged[changed++] = i;
++				}
++			}
++		}
++		return changed;
+ 	}
+ 
+ private:
++	void OnBodyActivated(const BodyID &, uint64) override {}
++	void OnBodyDeactivated(const BodyID &inID, uint64) override { Mark(inID); }
++
++	void Mark(BodyID inID)
++	{
++		uint32 index = inID.GetIndex();
++		if (index >= mFirst.size())
++			return;
++		for (uint32 p = mFirst[index]; p; p = mNext[p - 1])
++		{
++			uint32 i = p - 1;
++			mPending[i >> 5].fetch_or(uint32(1) << (i & 31), std::memory_order_relaxed);
++		}
++	}
++
++	void Read(BodyInterface &bi, uint32 i, float *o)
++	{
++		RVec3 p;
++		Quat q;
++		bi.GetPositionAndRotation(BodyID(mIds[i]), p, q);
++		o[0] = (float)p.GetX();
++		o[1] = (float)p.GetY();
++		o[2] = (float)p.GetZ();
++		o[3] = q.GetX();
++		o[4] = q.GetY();
++		o[5] = q.GetZ();
++		o[6] = q.GetW();
++	}
++
++	Array<uint32> mFirst, mNext, mChanged;
++	std::unique_ptr<std::atomic<uint32>[]> mPending;
+ 	Array<uint32>			mIds;
+ 	Array<float>			mOut;
+ };
+diff --git a/JoltJS.idl b/JoltJS.idl
+index 9138b09..e55e6b6 100644
+--- a/JoltJS.idl
++++ b/JoltJS.idl
+@@ -2241,6 +2241,10 @@ interface BodySnapshot {
+ 	unsigned long GetIdsPtr();
+ 	unsigned long GetOutPtr();
+ 	void Fill(PhysicsSystem inSystem, unsigned long inCount);
++	boolean StartTracking(PhysicsSystem inSystem, unsigned long inCount);
++	void StopTracking(PhysicsSystem inSystem);
++	unsigned long GetChangedPtr();
++	unsigned long FillChanged(PhysicsSystem inSystem);
+ };
+ 
+ interface SoftBodyManifold {
+-- 
+2.53.0.windows.2
+
