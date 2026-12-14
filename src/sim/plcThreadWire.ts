@@ -34,7 +34,8 @@ export const Ctl = {
   WantStats: 12,
   /** 1 when the answer should leave a copy of the program's memory in the shared watch buffer */
   WantWatch: 13,
-  Words: 14,
+  StateHash: 14,
+  Words: 15,
 } as const
 export const Ask = {
   None: 0,
@@ -42,6 +43,7 @@ export const Ask = {
   Scan: 1,
   /** the commands alone */
   Commands: 2,
+  Hash: 3,
   Stop: -1,
 } as const
 export const Answer = { Ok: 0, Fault: 1 } as const

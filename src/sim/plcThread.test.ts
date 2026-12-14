@@ -226,6 +226,31 @@ describe('the controller on a worker of its own', () => {
     expect(r.update()).toEqual({ a: -0, b: false, c: 1, d: 4 })
   })
 
+  it('applies commands after the same scans with and without an outstanding ask', () => {
+    const inline = new PlcGroup(RUNS)
+    const { thread } = threaded()
+    const a = new StubWorld()
+    const b = new StubWorld()
+    for (let step = 0; step < 15; step++) {
+      inline.beforeStep(a, 0.01)
+      thread.beforeStep(b, 0.01)
+      expect(thread.stateHash()).toBe(inline.stateHash())
+      a.writes = b.writes = writesAt(step)
+      if (step % 2 === 0) thread.afterParts(b, 0.01)
+      a.stepCount++
+      b.stepCount++
+      for (const [plc, world] of [[inline, a], [thread, b]] as const) {
+        plc.beforeStep(world, 0.01)
+        plc.setForces(step % 3 === 0 ? { Count: 41 } : {})
+        plc.beforeStep(world, 0.01)
+        plc.write({ Count: step + 10 })
+      }
+      expect(thread.stateHash()).toBe(inline.stateHash())
+      expect(inline.perf.scans).toBe(step + 1)
+      expect(thread.perf.scans).toBe(step + 1)
+    }
+  })
+
   it('carries a force, a write and a scan-time change to the programs, in the order they were given', () => {
     const world = new StubWorld()
     const { thread, group } = threaded()

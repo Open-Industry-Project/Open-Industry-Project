@@ -261,6 +261,13 @@ export class PlcThread {
     return true
   }
 
+  stateHash(): number {
+    this.#answer()
+    this.#ask(Ask.Hash)
+    this.#answer()
+    return this.#ctl[Ctl.StateHash]!
+  }
+
   /** Where the watch table's values are (PlcGroup.watchPlan). A frame takes the bytes through {@link watchBytes}. */
   watchPlan(): WatchPlan {
     return this.#plan

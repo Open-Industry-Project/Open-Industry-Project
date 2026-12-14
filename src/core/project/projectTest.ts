@@ -5,6 +5,7 @@
 // The runner that produces those samples by stepping SimWorld + the ST engine lives in the editor
 // layer, the only one that can import both sim and plc (editor/project/projectTestRunner.ts).
 
+import { testActions, type TestAction } from './testActions'
 import { isWideDigits } from '../watchTable'
 import { timeLiteralMs } from '../iecDuration'
 
@@ -341,6 +342,7 @@ export interface TestSpec {
   /** PLC scan period in ms (defaults to the project's scan time, as Play scans) */
   scanMs?: number
   inputs?: TestInput[]
+  actions?: TestAction[]
   /** parts an operator uses during the run (an E-stop struck, a door opened), each once at `at` */
   uses?: TestUse[]
   /** devices that fail during the run (sensor stuck, actuator dead), each from `at` until `until` */
@@ -373,7 +375,7 @@ const SOURCE_KEYS = ['tag', 'probe'] as const
 const PROBE_KINDS = ['count', 'pose', 'joint', 'lamp', 'passed', 'square'] as const
 const FAULT_KINDS: readonly FaultKind[] = ['sensorStuck', 'actuatorDead', 'commsLoss', 'jam']
 const POSE_AXES: readonly PoseAxis[] = ['x', 'y', 'z', 'yaw']
-const SPEC_KEYS = ['name', 'duration', 'scanMs', 'scene', 'inputs', 'uses', 'faults', 'checks'] as const
+const SPEC_KEYS = ['name', 'duration', 'scanMs', 'scene', 'inputs', 'uses', 'actions', 'faults', 'checks'] as const
 const INPUT_KEYS = ['at', 'tag', 'value'] as const
 const USE_KEYS = ['at', 'part', 'link'] as const
 const FAULT_KEYS = ['at', 'until', 'kind', 'part', 'param', 'zone', 'value', 'inputs', 'outputs', 'statusTag'] as const
@@ -752,6 +754,7 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
   if (d.scene !== undefined && typeof d.scene !== 'string') errors.push('scene must be a scene id string')
   if (d.scanMs !== undefined && (typeof d.scanMs !== 'number' || !(d.scanMs > 0))) errors.push('scanMs must be a positive number')
 
+  const actions = testActions(d.actions, duration, errors)
   const inputs: TestInput[] = []
   if (d.inputs !== undefined) {
     if (!Array.isArray(d.inputs)) errors.push('inputs must be an array')
@@ -915,6 +918,7 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
       ...(typeof d.scanMs === 'number' ? { scanMs: d.scanMs } : {}),
       ...(inputs.length > 0 ? { inputs } : {}),
       ...(uses.length > 0 ? { uses } : {}),
+      ...(actions.length > 0 ? { actions } : {}),
       ...(faults.length > 0 ? { faults } : {}),
       checks,
     },

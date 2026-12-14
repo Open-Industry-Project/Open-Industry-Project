@@ -3,7 +3,8 @@ import { CARGO_KIND_BOX, cargoFriction, cargoRefKey, cargoView, kindSpawnRef, pa
 import { unitPieces } from '../core/frame'
 import type { BoxFrame, FrameBeamHit, FrameDressing, ZoneMix } from '../core/frame'
 import type { CargoPiece } from '../core/cargoBody'
-import type { FlowFact } from '../core/flow/flowFacts'
+import type { BreakpointHit, FlowBreakpoints, FlowFact } from '../core/flow/flowFacts'
+import type { TagChange } from '../core/live/tagChanges'
 import type { Measurements, SimCore } from '../core/simCore'
 import { hexToRgb } from '../core/math'
 import { bedOf, faceHandleOfPkg, pathHandleOfPkg, rigInclineRad, sdkSpurCorners } from '../core/parts/partGeometry'
@@ -68,6 +69,7 @@ import { driveDeckEntries, ownDriveSpeed } from './deckDrive'
 import { deckCurves, type DeckPose } from './deckCurve'
 import { DrivenContacts } from './drivenContacts'
 import { SimFlowFacts } from './flowFacts'
+import { hashWorld } from './stateHash'
 import { buildFrame } from './frameBuild'
 import { LAYER_ASSEMBLY, LAYER_HELD_PIECE, LAYER_MOVING, LAYER_NON_MOVING, NUM_BROAD_PHASE_LAYERS, NUM_OBJECT_LAYERS } from './layers'
 import { BodyTableFull, PartBodies } from './partBodies'
@@ -549,6 +551,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     for (const m of this.dressings.values()) for (const d of m.values()) if (d.web) delete d.web
     const dt = this.dt
     const simTime = this.clock.step / this.hz
+    bus.beginTick(simTime)
     // the PLC→part half of the device-IO bus: the latest ST tag values, the same flat (global) map for every
     // behavior; a behavior reads the tag names it knows from its params.
     const tags = bus.tags
@@ -646,7 +649,7 @@ export class SimWorld implements SimCore<BoxFrame> {
         zones = {}
         zoneAges = {}
         for (const z of zoneList) {
-          zones[z.name] = sensors.countZone(z)
+          zones[z.name] = sensors.countZone(z, b.partId)
           zoneAges[z.name] = sensors.lastZoneAge
           if (sensors.lastZoneMarks) (zoneMarks ??= {})[z.name] = sensors.lastZoneMarks
           if (sensors.lastZoneMix) (zoneMix ??= {})[z.name] = sensors.lastZoneMix
@@ -897,6 +900,17 @@ export class SimWorld implements SimCore<BoxFrame> {
    *  program's, so a run with both keeps both (sim/behaviorBus.ts). */
   setBehaviorLinkTags(tags: Record<string, number | boolean | string>): void {
     this.bus.setLinkTags(tags)
+  }
+
+  /** Log every tag change between the parts and the controllers, at its step (core/live/tagChanges.ts), until turned
+   *  off. Only a caller that drains the log turns it on: the app's sim worker, which ships it with each frame. */
+  recordTagChanges(on: boolean): void {
+    this.bus.recordTagChanges(on)
+  }
+
+  /** the tag changes logged since the last call, oldest first */
+  drainTagChanges(): TagChange[] {
+    return this.bus.drainTagChanges()
   }
 
   /** part→PLC: the tags behaviors wrote on the last step, flattened across parts - the in-worker
@@ -1509,6 +1523,10 @@ export class SimWorld implements SimCore<BoxFrame> {
     return buildRigBodies(sink, geo, pos, rotationY, scale, params, paramSpecs, inclineRad, openings, extents, guardRun, rootQuat)
   }
 
+  stateHash(): number {
+    return hashWorld(this.stepCount, this.cargo.stepSnapshot(), this.boxes, this.bus.behaviors, this.conveyorSpeeds)
+  }
+
   frame(): BoxFrame {
     // one WASM call for all pos+quats, kept as the next step's snapshot (frameSnapshot)
     return buildFrame(this.boxes, this.cargo.frameSnapshot(), this.bus.behaviors, this.units, this.dressings, this.conveyorSpeeds, this.clock.step / this.hz, this.cargo.shapeRefs)
@@ -1653,6 +1671,17 @@ export class SimWorld implements SimCore<BoxFrame> {
    *  that is still unfolding (a stall) comes again under its id when it ends. */
   drainFlowFacts(): FlowFact[] {
     return this.flowFacts?.tracker.drain() ?? []
+  }
+
+  setFlowBreakpoints(config: FlowBreakpoints): void {
+    this.sensors.watchZone(config.zone)
+    if (this.flowFacts) this.flowFacts.tracker.breakpoints = config
+  }
+
+  takeFlowBreakpoint(): BreakpointHit | undefined {
+    const zone = this.sensors.zoneHit
+    this.sensors.zoneHit = undefined
+    return this.flowFacts?.tracker.takeBreakpoint() ?? zone
   }
 
   /** Every flow fact of this run so far, and how many were not kept past the cap. `finish` closes what is still going

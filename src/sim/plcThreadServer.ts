@@ -101,6 +101,7 @@ export class PlcThreadServer {
           ctl[Ctl.OutRev] = ctl[Ctl.OutRev]! + 1
         }
       }
+      if (ask === Ask.Hash) ctl[Ctl.StateHash] = this.group.stateHash()
       ctl[Ctl.Status] = Answer.Ok
       if (ctl[Ctl.WantWatch] === 1 && this.watch) {
         this.watch.refresh?.()

@@ -1,7 +1,10 @@
 import type { PartInstance, SceneJSON, SimRate } from '../core/types'
 import type { PartPackage } from '../core/parts/partPackage'
 import type { CargoShapeRef, FrameBeamHit, FrameDressing } from '../core/frame'
-import type { FlowFact } from '../core/flow/flowFacts'
+import type { BreakpointHit, FlowBreakpoints, FlowFact } from '../core/flow/flowFacts'
+import type { TagChange } from '../core/live/tagChanges'
+import type { Intervention } from '../core/flow/interventions'
+import type { RunLog } from './runLog'
 import type { SubPose } from '../core/rig/rigPose'
 import type { PartDiagnosticsEvent } from '../core/parts/partDiagnostics'
 import type { FrameRecordField, RecordPatch } from './frameWire'
@@ -11,6 +14,10 @@ import type { PlcRun } from './plcGroup'
 import type { TagValue } from '../plc/types'
 
 export type MainToWorker =
+  | { type: 'readRun'; seq: number }
+  | { type: 'forgetRun' }
+  | { type: 'sendRun'; port: MessagePort; offset?: number; stimuli?: { duration?: number } }
+  | { type: 'endCapture' }
   | { type: 'warmup' }
   // the page's hang beacon (core/parts/partScript.ts setPartCallBeacon): part code marks itself in it, so a page that
   // stops getting frames can name the part the worker is stuck in. `progress` counts the step loop's ticks, which the
@@ -22,7 +29,7 @@ export type MainToWorker =
   // deferStepping: build the world but don't start the loop; the caller sends 'beginStepping' once it has
   // finished furnishing it (see that message).
   // sandboxed: the page confines part code (core/parts/partSandbox.ts), so a worker that cannot refuses the run
-  | { type: 'start'; scene: SceneJSON; hz: SimRate; deferStepping?: boolean; sandboxed?: boolean }
+  | { type: 'start'; recordInputs?: boolean; breakpoints?: FlowBreakpoints; scene: SceneJSON; hz: SimRate; deferStepping?: boolean; sandboxed?: boolean }
   // Release a world started with `deferStepping`. The frame-1 problem it exists for: 'setDrivenTags' and
   // 'runProgram' are posted after 'start', so a world that began stepping on arrival would run its first
   // behavior tick with an empty driven set, and every comms part reading `tagDriven(tag) ? readTag(tag) :
@@ -51,6 +58,7 @@ export type MainToWorker =
   | { type: 'grabBody'; bodyId: number }
   | { type: 'setGrabbedPose'; bodyId: number; position: [number, number, number]; quat: [number, number, number, number] }
   | { type: 'releaseBody'; bodyId: number }
+  | { type: 'flowBreakpoints'; config: FlowBreakpoints }
   | { type: 'setPaused'; paused: boolean }
   // while paused: advance fixed physics steps, with the PLC scans that fall due in them. `steps` (default 1), or
   // `until`: step until the sim time reaches it. A long request runs over several loop ticks, posting a frame
@@ -161,6 +169,7 @@ export type StepStats = {
 }
 
 export type WorkerToMain =
+  | { type: 'runLog'; seq: number; log: import('./runLog').RunLog | null }
   | {
       type: 'ready'
       /** which Jolt build initialized: 'wasm' (single-thread) or 'wasm-multithread' (isolation and enough cores, joltThreads.ts) */
@@ -221,6 +230,15 @@ export type WorkerToMain =
       // batched here, so none is lost to the frame cadence. A fact that unfolds (a stall) is sent when it starts and
       // again, same `id`, when it ends: keep the latest record per id (SimClient.flowFacts). Absent = none new.
       flowFacts?: FlowFact[]
+      breakpoint?: BreakpointHit
+      flowOverflow?: number
+      // Every tag change between the parts and the controllers since the last posted frame, at its step
+      // (core/live/tagChanges.ts), for the recording's exact history. Absent = none.
+      tagChanges?: TagChange[]
+      // What was done to the run by hand since the last posted frame, at its step (core/flow/interventions.ts)
+      interventions?: Intervention[]
+      // Input capture stopped at `t` (s), so a replay of this run is exact only up to there. Sent once.
+      replayCut?: { reason: NonNullable<RunLog['cutoff']>; t: number }
       stepStats: StepStats
     }
   // a paused loop's sign of life, about once a second, sent only where memory cannot be shared (no 'beacon' progress
@@ -228,7 +246,7 @@ export type WorkerToMain =
   | { type: 'alive' }
   // the end of a 'step' that carried a `seq`: the sim time reached and the steps taken. `interrupted`: a resume (or a
   // world that was running) ended it before it was done. Posted after the frame that shows the last step.
-  | { type: 'stepped'; seq: number; simTime: number; steps: number; interrupted?: true }
+  | { type: 'stepped'; seq: number; simTime: number; steps: number; breakpoint?: BreakpointHit; interrupted?: true }
   // the answer to 'inspectCargo', index-aligned with the frame the world would post now: `ids` names each row,
   // `velocities` is m/s (x, y, z per row; a unit load's pieces share the load's body), and `touching` lists what
   // each body touches, by id (sim/cargoContacts.ts)

@@ -12,6 +12,7 @@ import { CONTROLLER_SEP, tagsForController } from '../core/io/controllerTag'
 import type { TagValue, WiredBindings } from '../plc'
 import { moduleProgram, type PlcModule } from '../plc/moduleProgram'
 import type { WatchPlan } from '../plc/types'
+import { hashBytes } from './stateHash'
 import { PlcHost } from './plcHost'
 import type { PlcFrameState, PlcFrameWire, PlcWorldPort, ScanTime } from './plcHost'
 
@@ -56,6 +57,26 @@ export type PlcRerun = Pick<PlcRun, 'periodSec' | 'wired'>
 
 export class PlcGroup {
   readonly #members: Member[]
+  #scannedFor = -1
+
+  /** Live commands can arrive after the threaded controller has already scanned for this step.
+   * Finish those same scans here before applying a command. */
+  beforeStep(world: PlcWorldPort, stepSec: number): void {
+    if (this.#scannedFor === world.stepCount) return
+    this.interleave(world, stepSec)
+    this.#scannedFor = world.stepCount
+  }
+
+  stateHash(): number {
+    let hash = 0x811c9dc5
+    for (const { host } of this.#members) {
+      const plan = host.watchPlan()
+      if (!plan) throw new Error('Replay needs a typed PLC memory image')
+      plan.refresh?.()
+      hash = hashBytes(new Uint8Array(plan.memory), hash)
+    }
+    return hash
+  }
   // the world of the step being interleaved, and its tag writes, read once for every host
   #world: PlcWorldPort | null = null
   #writes: Record<string, number | boolean | string> | null = null
@@ -83,6 +104,7 @@ export class PlcGroup {
       faultsNamed(m.controller, () => m.host.restart(runs[i]!.periodSec, runs[i]!.wired))
       m.out = {}
     })
+    this.#scannedFor = -1
     this.#world = null
     this.#writes = null
     this.#dirty = false
