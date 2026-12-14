@@ -42,9 +42,9 @@ definePart({
 })
 `
 
-function worldWith(params: Record<string, unknown> = {}, opts: { wakeAllParts?: boolean } = {}): SimWorld {
+function worldWith(params: Record<string, unknown> = {}, opts: { wakeAllParts?: boolean } = {}, script = source): SimWorld {
   clearPackages()
-  const pkg: PartPackage = buildPackage(manifest, source)
+  const pkg: PartPackage = buildPackage(manifest, script)
   const part = { id: 'p', type: 'part', packageId: pkg.id, position: [0, 1, 0], rotationY: 0, params }
   return new SimWorld(Jolt, { version: SCENE_VERSION, parts: [part], packages: [pkg] } as unknown as SceneJSON, opts)
 }
@@ -54,6 +54,93 @@ const steps = (w: SimWorld, n: number): void => {
 }
 
 describe('a reactive part', () => {
+  it('tracks the selected tag, including absence and changes of selection', () => {
+    const w = worldWith({}, {}, `
+      let calls = 0
+      definePart({ params: {}, react(ctx) {
+        ctx.writeNumber('Calls', ++calls)
+        ctx.writeNumber('Value', ctx.readNumber(ctx.readText('Select') || 'A'))
+        ctx.writeTag('Driven', ctx.tagDriven('A'))
+      } })
+    `)
+    const read = (tags: Record<string, number | string>) => {
+      w.setBehaviorInputTags(tags)
+      w.step()
+      return w.behaviorTagWrites()
+    }
+    try {
+      expect(read({}).Calls).toBe(1)
+      expect(read({ B: 4 }).Calls).toBe(1)
+      expect(read({ A: 2, B: 4 })).toMatchObject({ Calls: 2, Value: 2 })
+      expect(read({ Select: 'B', A: 2, B: 4 })).toMatchObject({ Calls: 3, Value: 4 })
+      expect(read({ Select: 'B', B: 4 }).Calls).toBe(3)
+      expect(read({ Select: 'B' })).toMatchObject({ Calls: 4, Value: 0 })
+      w.setBehaviorDrivenTags(['A'])
+      expect(read({ Select: 'B' })).toMatchObject({ Calls: 5, Driven: true })
+    } finally {
+      w.dispose()
+    }
+  })
+
+  it('compares a newly selected edge to the previous step even across skipped calls', () => {
+    const w = worldWith({}, {}, `
+      let calls = 0
+      definePart({ params: {}, react(ctx) {
+        ctx.writeNumber('Calls', ++calls)
+        ctx.writeTag('Rise', ctx.readTag('Enable') && ctx.rising('Bit'))
+        ctx.writeTag('Fall', ctx.readTag('Enable') && ctx.falling('Bit'))
+      } })
+    `)
+    const read = (Enable: boolean, Bit: boolean, Other = false) => {
+      w.setBehaviorInputTags({ Enable, Bit, Other })
+      w.step()
+      return w.behaviorTagWrites()
+    }
+    try {
+      read(false, false)
+      expect(read(false, true).Calls).toBe(1)
+      expect(read(true, true)).toMatchObject({ Calls: 2, Rise: false, Fall: false })
+      expect(read(true, false).Fall).toBe(true)
+      expect(read(true, false, true).Fall).toBe(false)
+      expect(read(true, true).Rise).toBe(true)
+      expect(read(true, true, true).Rise).toBe(false)
+    } finally {
+      w.dispose()
+    }
+  })
+
+  it('reads the last step on waking after an unwatched edge and changes subscriptions', () => {
+    const w = worldWith({}, {}, `
+      let calls = 0
+      definePart({ params: {}, react(ctx) {
+        ctx.writeNumber('Calls', ++calls)
+        ctx.writeTag('Rise', ctx.readTag('Enable') && ctx.rising('Bit'))
+      } })
+    `)
+    // The audit visits even parked parts. Exercise the normal loop with no visits instead.
+    const audit = waitCheck.on
+    waitCheck.on = false
+    try {
+      w.setBehaviorInputTags({ Enable: false, Bit: false })
+      steps(w, 10)
+      w.setBehaviorInputTags({ Enable: false, Bit: true })
+      steps(w, 5)
+      expect(calls(w)).toBe(1)
+      w.setBehaviorInputTags({ Enable: true, Bit: true })
+      w.step()
+      expect(w.behaviorTagWrites()).toMatchObject({ Calls: 2, Rise: false })
+      steps(w, 5)
+      w.setBehaviorInputTags({ Enable: true, Bit: false })
+      steps(w, 5)
+      w.setBehaviorInputTags({ Enable: true, Bit: true })
+      w.step()
+      expect(w.behaviorTagWrites()).toMatchObject({ Calls: 4, Rise: true })
+    } finally {
+      waitCheck.on = audit
+      w.dispose()
+    }
+  })
+
   it('is called on its first step and then only when an input changes', () => {
     const w = worldWith()
     steps(w, 20)

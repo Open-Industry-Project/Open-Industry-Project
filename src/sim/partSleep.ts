@@ -11,7 +11,7 @@
 // call the part did not need: react may be called on any step and must not take a call to mean something changed.
 import type { FrameBeamHit } from '../core/frame'
 import type { BeamEmitter } from './cargoSensing'
-import type { BehaviorInput, BehaviorOutput } from './embeddedBehavior'
+import type { BehaviorInput, BehaviorOutput, PartTags } from './embeddedBehavior'
 import type { BehaviorRecord } from './worldTypes'
 
 export interface SleepState {
@@ -20,7 +20,7 @@ export interface SleepState {
   /** it read a conveyor's speed on its last call; one that did not is not called for a speed changing */
   usesSpeeds: boolean
   // what it was handed on its last call
-  tags: unknown
+  tags: PartTags | undefined
   driven: unknown
   speeds: unknown
   position: unknown
@@ -33,8 +33,8 @@ export interface SleepState {
   gripWidths: Record<string, number> | undefined
 }
 
-export function newSleepState(): SleepState {
-  return { idle: false, usesSpeeds: true, tags: undefined, driven: undefined, speeds: undefined, position: undefined, forward: undefined, beams: undefined, zones: undefined, zoneAges: undefined, joints: undefined, grips: undefined, gripWidths: undefined }
+export function newSleepState(tags: PartTags | undefined): SleepState {
+  return { idle: false, usesSpeeds: true, tags, driven: undefined, speeds: undefined, position: undefined, forward: undefined, beams: undefined, zones: undefined, zoneAges: undefined, joints: undefined, grips: undefined, gripWidths: undefined }
 }
 
 function isEmpty(o: object): boolean {
@@ -76,14 +76,13 @@ function inputsSame(s: SleepState, inp: BehaviorInput): boolean {
   if (inp.used === true || inp.weights !== undefined) return false
   if (inp.zoneMarks !== undefined || inp.zoneMix !== undefined) return false
   // the tag tables are replaced when a value changes and never written in place (SimWorld.setBehaviorInputTags)
-  if (inp.tags !== s.tags || inp.driven !== s.driven) return false
+  if (!inp.tags || !s.tags?.same(inp.tags) || inp.driven !== s.driven) return false
   if (s.usesSpeeds && inp.conveyorSpeeds !== s.speeds) return false
   if (inp.position !== s.position || inp.forward !== s.forward) return false
   return sameBeams(inp.beams, s.beams) && sameValues(inp.zones, s.zones) && sameValues(inp.zoneAges, s.zoneAges) && sameValues(inp.joints, s.joints) && sameValues(inp.grips, s.grips) && sameValues(inp.gripWidths, s.gripWidths)
 }
 
 function rememberInputs(s: SleepState, inp: BehaviorInput): void {
-  s.tags = inp.tags
   s.driven = inp.driven
   s.speeds = inp.conveyorSpeeds
   s.position = inp.position
@@ -114,7 +113,7 @@ export const waitCheck = { on: false }
  */
 export function stillWaiting(
   b: BehaviorRecord,
-  tags: unknown,
+  tags: NonNullable<BehaviorInput['tags']>,
   driven: unknown,
   speeds: unknown,
   senseRev: number,
@@ -123,7 +122,7 @@ export function stillWaiting(
 ): boolean {
   const s = b.sleep
   if (s === undefined || !s.idle) return false
-  if (tags !== s.tags || driven !== s.driven || (s.usesSpeeds && speeds !== s.speeds)) return false
+  if (!s.tags?.same(tags) || driven !== s.driven || (s.usesSpeeds && speeds !== s.speeds)) return false
   if (b.pos !== s.position || b.fwd !== s.forward) return false
   if ((b.feedbackRev ?? 0) !== b.calmRev) return false
   let sense = b.sense

@@ -1840,7 +1840,7 @@ A part has one or the other.
 The host calls `react`:
 
 - on the part's first tick;
-- on a tick where something it hands the part differs from the last call: a tag, whether a tag is driven
+- on a tick where something it hands the part differs from the last call: a tag the part read, whether a tag is driven
   (`tagDriven`), a beam or zone reading, a click (`used()`), a measured joint, a gripper's measured hold, the
   part's own pose, or a conveyor's speed if the part read one;
 - on the tick after a call that asked for one with `ctx.again()`.
@@ -1848,6 +1848,11 @@ The host calls `react`:
 On every other tick it is not called, and what it last commanded stands: the tags it wrote, surface speeds, joints,
 lamps and displays. A request made once (a spawn, a despawn, a mark, a dispense) is made on the tick of the call
 and not repeated.
+
+The host tracks tag reads on each call. For example, if a selector chooses between two speed tags,
+the part wakes when the selector or the selected speed changes. A change to the other speed can
+leave it waiting. When a branch starts reading an edge, it compares against the preceding tick,
+even if the part waited through that tick.
 
 ```js
 definePart({

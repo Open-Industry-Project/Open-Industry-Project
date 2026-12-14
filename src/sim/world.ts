@@ -531,6 +531,9 @@ export class SimWorld implements SimCore<BoxFrame> {
   /** A part that waits through this step: its travel is counted (travelCount.ts). Stopped, the count and the tags
    *  stand. */
   private countWaiting(b: BehaviorRecord, dt: number): void {
+    // A later branch can read an edge on a tag this part did not read last time.
+    const inputs = b.sleep?.tags
+    if (inputs && inputs.cur !== this.bus.tags) inputs.cur = this.bus.tags
     const tr = b.travel
     if (tr !== undefined && tr.on && tr.speed !== 0) {
       const pulse = advanceTravel(tr, dt)
@@ -682,7 +685,7 @@ export class SimWorld implements SimCore<BoxFrame> {
       inp.usedLinks = used && b.partId ? bus.usedLinks(b.partId) : undefined
       inp.conveyorSpeeds = conveyorSpeeds
       // A reactive part with nothing new to answer is not called, and its outputs stand (partSleep.ts)
-      const sl = (b.sleep ??= newSleepState())
+      const sl = (b.sleep ??= newSleepState(behavior.partTags(b.handle)))
       if (waits(sl, inp, this.wakeAllParts || (b.partId !== undefined && bus.wasPoked(b.partId)))) {
         // (its inputs are what it was last handed, so the read-back is as it was then)
         b.calmRev = b.feedbackRev ?? 0

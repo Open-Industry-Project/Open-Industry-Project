@@ -77,7 +77,7 @@ interface Instance {
    *  ctx.rising/falling), driven = the controller's output-ownership set. Safe to share because hosts
    *  replace a table object when its values change (never mutate one in place) and the ctx closures only
    *  read elements, so a script can never reach the objects. stepDirect pointer-swaps these each tick. */
-  tags: { cur: Record<string, TagVal>; prev: Record<string, TagVal>; driven: Record<string, TagVal> }
+  tags: PartTags
   /** host-applied (clamped) joint state from the previous tick, read by ctx.measured.joints (closed-loop feedback) */
   measuredJoints: Record<string, number>
   /** host gripper held-state from the previous tick (true = actually carrying cargo), read by ctx.measured.grips */
@@ -103,6 +103,60 @@ interface Instance {
 
 /** A PLC tag value crossing the behavior boundary: BOOL or a number (INT/REAL). */
 type TagVal = number | boolean | string
+
+/** The host retains only resolved string keys. Conditional reads are discovered
+ *  again on each call. A long or invalid list falls back to watching all tags. */
+export class PartTags {
+  cur: Record<string, TagVal> = {}
+  prev: Record<string, TagVal> = {}
+  driven: Record<string, TagVal> = {}
+  private readonly keys: string[] = []
+  private count = 0
+  private all = false
+
+  begin(): void {
+    this.count = 0
+    this.all = false
+  }
+
+  track(key: string): void {
+    if (this.all) return
+    if (typeof key !== 'string' || this.count >= 64) {
+      this.all = true
+      return
+    }
+    if (this.count === this.keys.length) this.keys.push(key)
+    else this.keys[this.count] = key
+    this.count++
+  }
+
+  /** An edge that fired can clear on the next input update even if its own bit stays put. */
+  edge(fired: boolean): boolean {
+    if (fired) this.all = true
+    return fired
+  }
+
+  /** Stable until the next call. A part watching every input stays on the step list. */
+  watchedKeys(): readonly string[] | undefined {
+    if (this.all) return undefined
+    this.keys.length = this.count
+    return this.keys
+  }
+
+  same(next: Record<string, TagVal>): boolean {
+    if (next === this.cur) return true
+    if (this.all) return false
+    for (let i = 0; i < this.count; i++) {
+      const key = this.keys[i]!
+      if (this.cur[key] !== next[key]) return false
+    }
+    return true
+  }
+}
+
+export function partTags(handle: number): PartTags | undefined {
+  return instances.get(handle)?.tags
+}
 
 /** A sensor beam's nearest-cargo result for this tick (C-sensing), handed in by the host. */
 type BeamHit = { hit: boolean; distance: number; color: [number, number, number]; marks?: Readonly<Record<string, CargoMark>> }
@@ -530,7 +584,12 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     // host tag tables by reference (cur = this tick, prev = last tick, driven = output ownership) - the
     // ctx closures below read through this box, so stepDirect retargets the references each tick (same
     // ref-swap pattern as inConveyorSpeeds) instead of copying tables per part per tick
-    const tagsBox: { cur: Record<string, TagVal>; prev: Record<string, TagVal>; driven: Record<string, TagVal> } = { cur: {}, prev: {}, driven: {} }
+    const tagsBox = new PartTags()
+    const readKey = def.react ? (name: string) => {
+      const key = tagKey(name)
+      tagsBox.track(key)
+      return key
+    } : tagKey
     // a text tag is not a bit: it reads as false here and through ctx.readText as itself
     const readBoolTag = (v: TagVal | undefined): boolean => (typeof v === 'number' ? v !== 0 : v === true)
     const sensed: Instance['sensed'] = { beams: NO_BEAMS, zones: NO_COUNTS, zoneAges: NO_COUNTS, zoneMarks: NO_MARKS, zoneMix: NO_MIX, weights: NO_COUNTS }
@@ -751,7 +810,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
               robot.step(ctx, {
                 heldReach: (g: string) => heldWidths.v?.[g],
                 hold: typeof opts === 'object' && opts !== null && (opts as { hold?: unknown }).hold === true,
-                hasValue: (tag: string) => tagsBox.cur[tagKey(tag)] !== undefined,
+                hasValue: (tag: string) => tagsBox.cur[readKey(tag)] !== undefined,
                 ...(slot ? { slot } : {}),
                 ...(line ? { line } : {}),
                 failed: (message: string) => {
@@ -832,10 +891,10 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       },
       readTag: (name: string) => {
         bitOnReal(name, 'readTag', 'readNumber')
-        return readBoolTag(tagsBox.cur[tagKey(name)])
+        return readBoolTag(tagsBox.cur[readKey(name)])
       },
       readText: (name: string) => {
-        const v = tagsBox.cur[tagKey(name)]
+        const v = tagsBox.cur[readKey(name)]
         return typeof v === 'string' ? v : ''
       },
       // text for a STRING variable; the program cuts it to the variable's own length
@@ -855,7 +914,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
         }
       },
       readNumber: (name: string) => {
-        const v = tagsBox.cur[tagKey(name)]
+        const v = tagsBox.cur[readKey(name)]
         return typeof v === 'number' ? v : v === true ? 1 : 0
       },
       writeNumber: (name: string, value: number) => {
@@ -881,13 +940,13 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       // No callbacks/refs - same value every part reads, so it stays deterministic + order-independent.
       rising: (name: string) => {
         bitOnReal(name, 'rising', 'readNumber')
-        const key = tagKey(name)
-        return readBoolTag(tagsBox.cur[key]) && !readBoolTag(tagsBox.prev[key])
+        const key = readKey(name)
+        return tagsBox.edge(readBoolTag(tagsBox.cur[key]) && !readBoolTag(tagsBox.prev[key]))
       },
       falling: (name: string) => {
         bitOnReal(name, 'falling', 'readNumber')
-        const key = tagKey(name)
-        return !readBoolTag(tagsBox.cur[key]) && readBoolTag(tagsBox.prev[key])
+        const key = readKey(name)
+        return tagsBox.edge(!readBoolTag(tagsBox.cur[key]) && readBoolTag(tagsBox.prev[key]))
       },
       used: (link?: string) => (link === undefined ? inUsed.used : inUsed.links.includes(link)),
       dispense: (link: string) => {
@@ -1133,6 +1192,7 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
     // ctx.rising/falling exactly one tick of edge per change: the same semantics as copying the table every
     // tick, at O(1) per part instead of O(tags).
     const tb = inst.tags
+    tb.begin()
     tb.prev = tb.cur
     tb.cur = input.tags ?? EMPTY_TAGS
     tb.driven = input.driven ?? EMPTY_TAGS
