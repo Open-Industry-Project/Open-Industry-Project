@@ -40,7 +40,6 @@ import { ResizeCorner, ResizeGutter, type ResizeTrack } from './components/Resiz
 import { SceneTree } from './components/SceneTree'
 import { PlcPanel } from './components/plc/PlcPanel'
 import type { SettingsTab } from './components/SettingsOverlay'
-import { ProjectsOverlay } from './components/ProjectsOverlay'
 import { FolderLinkBannerHost } from './components/FolderLinkBannerHost'
 import { beginFolderLink, restoreFolderLink, saveProjectToFolderHandle, unlinkProjectFolder } from './project/projectFolderLink'
 import { resolveFolderConflict, restoreFolderSync, syncFolderNow, syncedFolderPath } from './project/projectFolderSync'
@@ -144,6 +143,7 @@ const AssignControllerDialog = lazy(() => import('./components/plc/AssignControl
 // Settings and the test results are opened on demand too; lazy, they kept the eager-JS budget (scripts/lib/eager-js.mjs)
 // from a raise when the flow-facts and rig-gizmo work grew the first frame
 const SettingsOverlay = lazy(() => import('./components/SettingsOverlay').then((m) => ({ default: m.SettingsOverlay })))
+const ProjectsOverlay = lazy(() => import('./components/ProjectsOverlay').then((m) => ({ default: m.ProjectsOverlay })))
 const GetPartsWindow = lazy(() => import('./components/GetPartsWindow').then((m) => ({ default: m.GetPartsWindow })))
 const PublishPartDialog = lazy(() => import('./components/PublishPartDialog').then((m) => ({ default: m.PublishPartDialog })))
 const TestResultsOverlay = lazy(() => import('./components/TestResultsOverlay').then((m) => ({ default: m.TestResultsOverlay })))
@@ -1605,7 +1605,11 @@ export function App({ store, sim }: AppProps) {
         })()}
       {/* the projects list: every project this browser holds. Not a start screen - /app/ still opens onto the
           working copy, and this is what a returning user reaches for when there is a second one */}
-      {projectsOpen && <ProjectsOverlay store={store} state={state} onClose={() => setProjectsOpen(false)} />}
+      {projectsOpen && (
+        <Suspense fallback={null}>
+          <ProjectsOverlay store={store} state={state} onClose={() => setProjectsOpen(false)} />
+        </Suspense>
+      )}
       {/* the project's own pass/fail criteria, run in-tab (Simulation → Run Project Tests) */}
       {testProject && (
         <Suspense fallback={null}>
