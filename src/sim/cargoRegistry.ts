@@ -89,8 +89,7 @@ export class CargoRegistry {
   // tie-break comes out exactly as the full scan's (the golden trace does not move). Below GRID_MIN_ROWS, or for a
   // query spanning more than GRID_MAX_CELLS, the plain scan is cheaper and is what runs.
   // The rows are filed by a hash of their cell into flat arrays (a counting sort, so a bucket lists its rows in
-  // ascending order), and a query keeps only the rows whose own cell is the one asked. Made again every step, so it
-  // allocates nothing at a steady row count, and an area the cargo has left costs nothing.
+  // ascending order), and a query keeps only the rows whose own cell is the one asked.
   private gridMask = 0
   /** bucket b's rows are gridRows[gridStart[b] .. gridStart[b + 1]) */
   private gridStart = new Int32Array(0)
@@ -774,6 +773,7 @@ export class CargoRegistry {
   ensureRowGrid(snap: Float32Array): void {
     if (this.rowGridStep === this.clock.step && this.rowGridRev === this.boxesRev) return
     this.rowGridStep = this.clock.step
+    if (this.rowGridRev === this.boxesRev && this.sameCells(snap)) return
     this.rowGridRev = this.boxesRev
     const boxes = this.boxes
     const n = boxes.length
@@ -828,6 +828,18 @@ export class CargoRegistry {
     for (let b = buckets; b > 0; b--) start[b] = start[b - 1]!
     start[0] = 0
     this.rowGridMaxR = Math.sqrt(maxRSq)
+  }
+
+  /** Cell membership determines the entire index. Exact positions still come from this step's snapshot. */
+  private sameCells(snap: Float32Array): boolean {
+    const n = this.boxes.length
+    const xs = this.rowCellX
+    const zs = this.rowCellZ
+    for (let i = 0; i < n; i++) {
+      if (Math.floor(snap[i * 7]! / GRID_CELL) !== xs[i] || Math.floor(snap[i * 7 + 2]! / GRID_CELL) !== zs[i]
+        || this.rowBucket[i]! < 0) return false
+    }
+    return true
   }
 
   /** changes whenever a body is added to the list or removed from it */

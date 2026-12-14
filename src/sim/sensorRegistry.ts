@@ -157,13 +157,18 @@ export class SensorRegistry {
     if (this.nearStep !== this.clock.step || this.nearRev !== cargo.listRev) {
       this.nearStep = this.clock.step
       this.nearRev = cargo.listRev
-      let maxRSq = 0
-      for (let i = 0; i < rows; i++) {
-        const box = boxes[i]!
-        const rSq = box.hx * box.hx + box.hy * box.hy + box.hz * box.hz
-        if (rSq > maxRSq) maxRSq = rSq
+      if (rows >= GRID_MIN_ROWS) {
+        cargo.ensureRowGrid(snap)
+        this.nearMaxR = cargo.maxRowRadius + 1e-6
+      } else {
+        let maxRSq = 0
+        for (let i = 0; i < rows; i++) {
+          const box = boxes[i]!
+          const rSq = box.hx * box.hx + box.hy * box.hy + box.hz * box.hz
+          if (rSq > maxRSq) maxRSq = rSq
+        }
+        this.nearMaxR = Math.sqrt(maxRSq) + 1e-6
       }
-      this.nearMaxR = Math.sqrt(maxRSq) + 1e-6
       const body = this.pilot.body
       if (body) {
         const p = body.GetPosition()
