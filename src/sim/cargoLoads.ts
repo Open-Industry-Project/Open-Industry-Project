@@ -45,6 +45,8 @@ export function refreshWrapBodies(bodies: WrapBody[], was: LiveBox[], boxes: rea
     }
     const p = b.pos
     const q = b.quat
+    if (p[0] === snap[o] && p[1] === snap[o + 1] && p[2] === snap[o + 2]
+      && q[0] === snap[o + 3] && q[1] === snap[o + 4] && q[2] === snap[o + 5] && q[3] === snap[o + 6]) continue
     p[0] = snap[o] as number
     p[1] = snap[o + 1] as number
     p[2] = snap[o + 2] as number
@@ -147,23 +149,24 @@ export function filmWeb(
   return { from: roll, to: [anchor.pos[0] + w[0], anchor.pos[2] + w[2]], y0, y1: y0 + web.height }
 }
 
-/** a unit load's pieces all read the unit's pose in the snapshot rows; compose each with its fixed offset in the unit */
-export function composeUnitRows(boxes: readonly LiveBox[], out: Float32Array, n: number): void {
-  for (let i = 0; i < n; i++) {
-    const box = boxes[i] as LiveBox
-    if (!box.local) continue
+/** Expand one rigid body's pose into its consecutive cargo rows. */
+export function composeUnitRows(boxes: readonly LiveBox[], out: Float32Array, start: number, end: number, poses: Float32Array, at: number): void {
+  const ux = poses[at + 3]!, uy = poses[at + 4]!, uz = poses[at + 5]!, uw = poses[at + 6]!
+  for (let i = start; i < end; i++) {
+    const local = boxes[i]!.local!
     // qApply(unit, local.p) and qMul(unit, local.q), written out: this runs for every piece every step, and the
     // tuple-returning helpers would allocate three arrays a row
     const o = i * 7
-    const ux = out[o + 3]!, uy = out[o + 4]!, uz = out[o + 5]!, uw = out[o + 6]!
-    const [px, py, pz] = box.local.p
+    const p = local.p
+    const px = p[0], py = p[1], pz = p[2]
     const tx = 2 * (uy * pz - uz * py)
     const ty = 2 * (uz * px - ux * pz)
     const tz = 2 * (ux * py - uy * px)
-    out[o] = out[o]! + px + uw * tx + (uy * tz - uz * ty)
-    out[o + 1] = out[o + 1]! + py + uw * ty + (uz * tx - ux * tz)
-    out[o + 2] = out[o + 2]! + pz + uw * tz + (ux * ty - uy * tx)
-    const [bx, by, bz, bw] = box.local.q
+    out[o] = poses[at]! + px + uw * tx + (uy * tz - uz * ty)
+    out[o + 1] = poses[at + 1]! + py + uw * ty + (uz * tx - ux * tz)
+    out[o + 2] = poses[at + 2]! + pz + uw * tz + (ux * ty - uy * tx)
+    const q = local.q
+    const bx = q[0], by = q[1], bz = q[2], bw = q[3]
     out[o + 3] = ux * bw + uw * bx + uy * bz - uz * by
     out[o + 4] = uy * bw + uw * by + uz * bx - ux * bz
     out[o + 5] = uz * bw + uw * bz + ux * by - uy * bx

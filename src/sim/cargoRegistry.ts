@@ -49,6 +49,11 @@ export class CargoRegistry {
   private bodySnapshot: Jolt.BodySnapshot | null = null
   private snapIds: Uint32Array | null = null
   private snapOut: Float32Array | null = null
+  /** Consecutive pieces of a unit share one native pose. Joining or splitting changes boxesRev. */
+  private layoutRev = -1
+  private readonly runEnds: number[] = []
+  private unitPoses = new Float32Array(0)
+  private expanded = new Float32Array(0)
   /** (step, boxesRev) the cached step snapshot was taken at - see stepSnapshot() */
   private stepSnapStep = -1
   private stepSnapRev = -1
@@ -698,11 +703,43 @@ export class CargoRegistry {
   snapshotBoxes(): Float32Array {
     const n = this.boxes.length
     const s = this.ensureSnapshot(n)
-    for (let i = 0; i < n; i++) s.ids[i] = (this.boxes[i] as LiveBox).key
-    ;(this.bodySnapshot as Jolt.BodySnapshot).Fill(this.system, n)
-    const out = s.out
-    // a unit load's pieces all read the unit's pose above; compose each with its fixed offset in the unit
-    if (this.units.size) composeUnitRows(this.boxes, out, n)
+    const rebuild = this.layoutRev !== this.boxesRev
+    const ends = this.runEnds
+    if (rebuild) {
+      this.layoutRev = this.boxesRev
+      ends.length = 0
+      for (let i = 0; i < n;) {
+        const box = this.boxes[i++]!
+        s.ids[ends.length] = box.key
+        if (box.unit) while (i < n && this.boxes[i]!.unit === box.unit) i++
+        ends.push(i)
+      }
+      if (this.units.size && this.expanded.length < n * 7) {
+        this.expanded = new Float32Array(s.out.length)
+        this.unitPoses = new Float32Array(s.out.length)
+      }
+    }
+    ;(this.bodySnapshot as Jolt.BodySnapshot).Fill(this.system, ends.length)
+    if (!this.units.size) return s.out
+    const out = this.expanded
+    const prev = this.unitPoses
+    const poses = s.out
+    for (let r = 0, start = 0; r < ends.length; r++) {
+      const at = r * 7
+      const end = ends[r]!
+      if (!this.boxes[start]!.local) {
+        for (let k = 0; k < 7; k++) out[start * 7 + k] = poses[at + k]!
+      } else {
+        // Compare the actual pose, since a sleeping pallet can be repositioned between steps.
+        let changed = rebuild
+        for (let k = 0; !changed && k < 7; k++) changed = !Object.is(prev[at + k], poses[at + k])
+        if (changed) {
+          for (let k = 0; k < 7; k++) prev[at + k] = poses[at + k]!
+          composeUnitRows(this.boxes, out, start, end, poses, at)
+        }
+      }
+      start = end
+    }
     return out
   }
 
