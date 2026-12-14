@@ -105,6 +105,20 @@ describe('C-multigrab - a gripper holds every cargo body in its volume', () => {
     unregisterPackage(PKG)
   })
 
+  for (const volume of ['offset zone', 'surface reach']) {
+    it(`finds a box across a grid boundary by ${volume}`, () => {
+      const zone = volume === 'offset zone'
+      const w = (world = setup(zone ? { zoneOffset: [2.2, 0, 0] } : { zone: null, grabRadius: 0.5 }))
+      // The wide box starts 0.4 m from the hand, with its centre in the next cell.
+      w.spawnBoxAt(2.2, HAND_Y, 0, zone ? 0.14 : 1.8, 0.1, 0.14)
+      for (let i = 0; i < 70; i++) w.spawnBoxAt(10 + i, HAND_Y, 0, 0.14, 0.1, 0.14)
+      run(w, 40)
+      const ys = boxYs(w)
+      expect(ys[0]).toBeGreaterThan(HAND_Y + 0.5)
+      expect(Math.max(...ys.slice(1))).toBeLessThan(HAND_Y)
+    })
+  }
+
   it('lifts the whole layer when the volume spans it, and leaves the box outside the volume behind', () => {
     const w = (world = setup())
     spawnLayerPlusStray(w)

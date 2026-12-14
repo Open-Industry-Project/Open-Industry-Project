@@ -329,7 +329,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     this.cargo = new CargoRegistry(J, this.system, this.bodyInterface, this.axisY, this.clock, this.hz, boxes, this.holds, this.partGroups)
     this.sensors = new SensorRegistry(this.cargo, boxes, this.holds, this.pilot, this.clock, this.hz)
     this.loadCells = new LoadCells(J, this.system, this.bodyInterface, this.cargo, boxes, this.holds, this.dt)
-    this.rigDriver = new RigDriver(this.bodyInterface, this.kin, this.dt, boxes, this.cargo, this.holds, this.sensors, this.rigMsByPart)
+    this.rigDriver = new RigDriver(this.bodyInterface, this.kin, this.dt, this.cargo, this.holds, this.sensors, this.rigMsByPart)
     this.flow = new CargoFlow(this.cargo, boxes, this.holds, this.sensors, this.rigDriver.rigs, this.partGroups, this.cargo.dressings, this.clock, this.hz)
     this.rigDriver.gripTargets = (picked) => this.flow.gripTargets(picked)
     const contactSources = () => ({ system: this.system, boxes: this.boxes, groups: this.bodies.groups, ground: this.bodies.ground, rev: this.bodies.rev })

@@ -10,6 +10,7 @@ import { beamCopyOffsets, qApply, qConjugate, resolvedBeamRange, rigWorldPoses }
 import { partRootQuat } from '../core/rig/partRoot'
 import type { Quat, RigParams, Vec3 } from '../core/rig/rigPose'
 import type { SdkPart } from '../core/types'
+import { GRID_MIN_ROWS, type CargoRegistry } from './cargoRegistry'
 import { marksOf } from './worldTypes'
 import type { BodyHolder, LiveBox } from './worldTypes'
 
@@ -188,13 +189,18 @@ export function castBeamRows(
  *  a gripper link that declares no `grabZone`. Distance is measured to the box's oriented bounding box (0 if
  *  the point is inside), not its centre. A top-down vacuum cup contacts the box's top face, so a
  *  centre-distance test would miss it by ~half the box height, enough that the demo robot could not pick. */
-export function grabbableBoxesInReach(boxes: readonly LiveBox[], holders: ReadonlyMap<number, BodyHolder>, snap: Float32Array, pos: Vec3, radius: number): LiveBox[] {
+export function grabbableBoxesInReach(cargo: CargoRegistry, holders: ReadonlyMap<number, BodyHolder>, pos: Vec3, radius: number): LiveBox[] {
   const found: LiveBox[] = []
   const radiusSq = radius * radius
-  // a commanded-but-empty gripper polls this every step while seeking (the idle-rig skip keeps it live for
-  // exactly that), so read the batched snapshot rows (index-aligned with boxes[i]) instead of making ~9
-  // WASM getter crossings per box.
-  for (let i = 0; i < boxes.length; i++) {
+  const boxes = cargo.boxes
+  const snap = cargo.stepSnapshot()
+  // The grid indexes centres. A large box can touch the cup from a neighbouring cell.
+  if (boxes.length >= GRID_MIN_ROWS) cargo.ensureRowGrid(snap)
+  const reach = Math.abs(radius) + cargo.maxRowRadius + 1e-6
+  const near = cargo.rowsNear(snap, pos[0] - reach, pos[2] - reach, pos[0] + reach, pos[2] + reach)
+  const n = near ? near.length : boxes.length
+  for (let k = 0; k < n; k++) {
+    const i = near ? near[k]! : k
     const box = boxes[i]
     if (!box || holders.has(box.id)) continue
     const o = i * 7
@@ -220,11 +226,17 @@ export function grabbableBoxesInReach(boxes: readonly LiveBox[], holders: Readon
  * pose). Centre-inside is the right test for a plate volume (a surface test would also catch a box the plate has
  * merely brushed past); the volume is authored deep enough to contain the cargo it is meant to lift.
  */
-export function grabbableBoxesInZone(boxes: readonly LiveBox[], holders: ReadonlyMap<number, BodyHolder>, snap: Float32Array, pos: Vec3, quat: Quat, half: Vec3, centre: Vec3): LiveBox[] {
+export function grabbableBoxesInZone(cargo: CargoRegistry, holders: ReadonlyMap<number, BodyHolder>, pos: Vec3, quat: Quat, half: Vec3, centre: Vec3): LiveBox[] {
   const found: LiveBox[] = []
   const inv = qConjugate(quat)
-  // same batched-snapshot read as grabbableBoxesInReach: a commanded-but-empty gripper polls this every step
-  for (let i = 0; i < boxes.length; i++) {
+  const boxes = cargo.boxes
+  const snap = cargo.stepSnapshot()
+  // The farthest corner from the link bounds the offset volume at any orientation.
+  const reach = Math.hypot(Math.abs(centre[0]) + half[0], Math.abs(centre[1]) + half[1], Math.abs(centre[2]) + half[2]) + 1e-6
+  const near = cargo.rowsNear(snap, pos[0] - reach, pos[2] - reach, pos[0] + reach, pos[2] + reach)
+  const n = near ? near.length : boxes.length
+  for (let k = 0; k < n; k++) {
+    const i = near ? near[k]! : k
     const box = boxes[i]
     if (!box || holders.has(box.id)) continue
     const o = i * 7

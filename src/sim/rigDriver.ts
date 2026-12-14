@@ -28,7 +28,7 @@ export class RigDriver {
   readonly moved: RigInstance[] = []
 
   /**
-   * `dt` is the world's step (a kinematic move's dt); `boxes` + `cargo` are the live cargo a gripper searches;
+   * `dt` is the world's step. A gripper searches the live rows in `cargo`.
    * `holds` takes and releases what a gripper holds; `sensors` keeps the beams a moving link re-aims;
    * `rigMsByPart` is the world's per-part rig cost table, written when drive() is asked to time.
    */
@@ -36,7 +36,6 @@ export class RigDriver {
     private readonly bodyInterface: Jolt.BodyInterface,
     private readonly kin: KinematicScratch,
     private readonly dt: number,
-    private readonly boxes: readonly LiveBox[],
     private readonly cargo: CargoRegistry,
     private readonly holds: BodyHolds,
     private readonly sensors: SensorRegistry,
@@ -213,6 +212,7 @@ export class RigDriver {
       const on = cmds[name] === true
       if (!on) rig.emptied.delete(name)
       const held = rig.grips.get(name)
+      if (!on && !held) continue
       // materialised per commanded gripper (usually none, at most a handful), not per link, which is why
       // the FK buffer stays flat. A copy of a posable array grips as `link#i`, from where that copy stands.
       const copy = linkIdx.has(name) ? null : parseCopyGripName(name)
@@ -238,7 +238,7 @@ export class RigDriver {
         if (zone) {
           const half: Vec3 = [zone.half[0] * s, zone.half[1] * s, zone.half[2] * s]
           const centre: Vec3 = [zone.offset[0] * s, zone.offset[1] * s, zone.offset[2] * s]
-          picked = grabbableBoxesInZone(this.boxes, this.holds.holders, this.cargo.stepSnapshot(), gw.pos, gw.quat, half, centre)
+          picked = grabbableBoxesInZone(this.cargo, this.holds.holders, gw.pos, gw.quat, half, centre)
         } else {
           // No zone: fall back to the grabRadius sphere beyond the link's max half-extent (0.2 m when the rig
           // doesn't say; grabParams grows it with instance params). Still every body it touches, measured to the
@@ -246,7 +246,7 @@ export class RigDriver {
           // zones existed. A shipped gripper should declare one, because a sphere wide enough to span a 1.2 m
           // plate also takes whatever stands beside the tool.
           const he = shapeHalfExtents(link.shape, linkCollisionBox(link))
-          picked = grabbableBoxesInReach(this.boxes, this.holds.holders, this.cargo.stepSnapshot(), gw.pos, (Math.max(he[0], he[1], he[2]) + resolvedGrabReach(link, rig.params)) * s)
+          picked = grabbableBoxesInReach(this.cargo, this.holds.holders, gw.pos, (Math.max(he[0], he[1], he[2]) + resolvedGrabReach(link, rig.params)) * s)
         }
         // A gripper made for one part (grip.takes) takes the nearest body of that part its volume holds, and only
         // if it lies within the limits the gripper sets; it then holds it at its own place, not as it lay (unless
