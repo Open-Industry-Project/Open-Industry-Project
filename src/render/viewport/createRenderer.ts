@@ -1,4 +1,3 @@
-import { WebGLRenderer } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { registerBundleGroupCtor, wantsBundleCameraPatch, wantsRenderBundles } from '../bundleGroups'
 import { installGpuErrorWatch } from '../gpuErrorWatch'
@@ -232,9 +231,4 @@ export async function createWebGPURenderer(): Promise<WebGPURenderer> {
     throw err
   }
   return renderer
-}
-
-/** convenience: a plain WebGLRenderer with the editor's standard options */
-export function createWebGLRenderer(): WebGLRenderer {
-  return new WebGLRenderer({ antialias: true })
 }
