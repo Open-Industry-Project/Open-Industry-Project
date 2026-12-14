@@ -13,6 +13,7 @@ import {
 } from 'three'
 import type { BufferAttribute, Intersection, Material, Raycaster } from 'three'
 import type { BoxFrame } from '../../core/frame'
+import { PoseCursor } from '../../core/cargoChanges'
 import { CARGO_KIND_PALLET, CARGO_KIND_PART, CARGO_KIND_TOTE } from '../../core/frame'
 import type { CargoKindName, CargoShapeRef } from '../../core/frame'
 import { MAX_BOXES, PALLET_SIZE } from '../../core/types'
@@ -152,6 +153,12 @@ export class SimBoxes {
   private tiers: ReadonlyMap<string, number> = new Map()
   // the frame whose rows the batches hold (see apply)
   private appliedFrame: BoxFrame | null = null
+  private readonly poses = new PoseCursor()
+  // A custom cargo shape can occupy one slot in each of several material batches.
+  private rowStarts = new Uint32Array(this.capacity + 1)
+  private slotCount = 0
+  private readonly rowBatches: CargoBatch[] = []
+  private readonly rowSlots: number[] = []
 
   constructor() {
     // tags the group for the consolidated outline's pool-tier mask render: its InstancedMesh
@@ -394,6 +401,7 @@ export class SimBoxes {
   private ensureCapacity(n: number): void {
     if (n <= this.capacity) return
     this.capacity = Math.max(bucketCapacity(n), this.capacity * 2)
+    this.rowStarts = new Uint32Array(this.capacity + 1)
     for (const b of this.batches()) {
       b.mesh.removeFromParent()
       // instance buffers only - geometry/materials are shared and live on. Retired rather than
@@ -456,6 +464,14 @@ export class SimBoxes {
   /** Write one body into the next slot of its batch. */
   private writeRow(b: CargoBatch, frame: BoxFrame, pi: number, id: number, partId: string | null, hx: number, hy: number, hz: number, anyTiers: boolean): void {
     const slot = b.count++
+    const at = this.slotCount++
+    if (at === this.rowBatches.length) {
+      this.rowBatches.push(b)
+      this.rowSlots.push(slot)
+    } else {
+      this.rowBatches[at] = b
+      this.rowSlots[at] = slot
+    }
     this.writeMatrix(b, slot, frame, pi, hx, hy, hz)
     // Last raw (pre-transform) rgb written into each batch slot, so a body whose tint did not change
     // skips setColorAt and its sRGB→linear transform. That transform is 3 Math.pow per body and
@@ -493,8 +509,32 @@ export class SimBoxes {
     // touches no cargo hands back the same frame. Its rows are already here; repacking them would be O(cargo) per edit.
     // Selection tiers write their own rows (setSelectionTiers); clear() forgets the frame.
     if (frame === this.appliedFrame) return
+    const previous = this.appliedFrame
+    const moved = this.poses.read(frame)
     this.appliedFrame = frame
+    if (moved && previous && previous.count === frame.count && (!frame.shapes || this.shapesEpoch === visualStructureEpoch())) {
+      for (const b of this.batches()) {
+        b.firstChanged = Infinity
+        b.lastChanged = -1
+      }
+      const h = frame.halfExtents
+      for (const i of moved) {
+        const p = i * 3
+        for (let j = this.rowStarts[i]!; j < this.rowStarts[i + 1]!; j++) {
+          this.writeMatrix(this.rowBatches[j]!, this.rowSlots[j]!, frame, p, h[p]!, h[p + 1]!, h[p + 2]!)
+        }
+      }
+      for (const b of this.batches()) {
+        if (!b.count && b.mesh.userData.drawnOnce) b.mesh.visible = false
+        if (b.lastChanged < 0) continue
+        b.mesh.boundingSphere = null
+        uploadRows(b.mesh.instanceMatrix, (b.lastChanged + 1) * 16, b.firstChanged * 16)
+      }
+      this.dressing.apply(frame)
+      return
+    }
     this.ensureCapacity(frame.count)
+    this.slotCount = 0
     const n = frame.count
     for (const b of this.batches()) {
       b.count = 0
@@ -511,6 +551,7 @@ export class SimBoxes {
     // (every row's tier is 0 then, which is also what the miss path would produce).
     const anyTiers = this.tiers.size > 0
     for (let i = 0; i < n; i++) {
+      this.rowStarts[i] = this.slotCount
       const pi = i * 3
       const id = frame.ids[i]!
       const partId = frame.partIds[i] ?? null
@@ -527,6 +568,8 @@ export class SimBoxes {
         this.writeRow(b, frame, pi, id, partId, hx, hy, hz, anyTiers)
       }
     }
+    this.rowStarts[n] = this.slotCount
+    if (this.slotCount < this.rowBatches.length) this.rowBatches.length = this.rowSlots.length = this.slotCount
     for (const b of this.batches()) {
       if (b.lastChanged >= 0 || b.mesh.count !== b.count) b.mesh.boundingSphere = null
       b.mesh.count = b.count
@@ -720,6 +763,7 @@ export class SimBoxes {
 
   clear(): void {
     this.appliedFrame = null
+    this.rowBatches.length = this.rowSlots.length = 0
     for (const b of this.batches()) {
       b.mesh.count = 0
       b.mesh.visible = b.mesh.userData.drawnOnce !== true

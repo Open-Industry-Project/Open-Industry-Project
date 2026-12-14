@@ -1,6 +1,7 @@
 import { Matrix4, Quaternion, Texture, Vector3 } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import type { BoxFrame } from '../../core/frame'
+import { PoseStream } from '../../core/cargoChanges'
 import { SimBoxes } from './boxes'
 
 vi.mock('../gltf', () => ({ loadTextureBitmap: () => new Texture() }))
@@ -17,6 +18,48 @@ function frame(count: number): BoxFrame {
 }
 
 describe('cargo instance matrices', () => {
+  it('updates moved slots and merges movement across a skipped frame', () => {
+    const stream = new PoseStream()
+    const boxes = new SimBoxes()
+    const full = new SimBoxes()
+    const compare = (f: BoxFrame) => {
+      boxes.apply(f)
+      full.apply({ ...f })
+      expect(boxes.mesh.instanceMatrix.array).toEqual(full.mesh.instanceMatrix.array)
+      expect(boxes.mesh.instanceColor!.array).toEqual(full.mesh.instanceColor!.array)
+    }
+    const a = frame(8)
+    stream.publish(a)
+    compare(a)
+    const b = frame(8)
+    b.positions[12] = 2
+    b.quats.set([0, 1, 0, 0], 16)
+    stream.publish(b, Uint32Array.of(4))
+    boxes.mesh.instanceMatrix.clearUpdateRanges()
+    compare(b)
+    expect(boxes.mesh.instanceMatrix.updateRanges).toEqual([{ start: 64, count: 16 }])
+    stream.publish(frame(8), Uint32Array.of(4))
+    const c = frame(8)
+    stream.publish(c, new Uint32Array())
+    boxes.mesh.instanceMatrix.clearUpdateRanges()
+    compare(c)
+    expect(boxes.mesh.instanceMatrix.updateRanges).toEqual([{ start: 64, count: 16 }])
+    const d = frame(8)
+    d.ids.reverse()
+    d.colors[0] = 1
+    stream.publish(d)
+    compare(d)
+    boxes.clear()
+    const e = frame(8)
+    e.ids.reverse()
+    e.colors[0] = 1
+    stream.publish(e, new Uint32Array())
+    compare(e)
+    expect(boxes.mesh.count).toBe(8)
+    boxes.dispose()
+    full.dispose()
+  })
+
   it('keeps unchanged rows off the upload queue and merges pending ranges across frames', () => {
     const boxes = new SimBoxes()
     const f = frame(8)
