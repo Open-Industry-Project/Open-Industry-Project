@@ -25,6 +25,11 @@ function tally(into: Record<string, ZoneTally>, key: string, age: number, held: 
   if (held) t.held = (t.held ?? 0) + 1
 }
 
+function rowInZone(z: ZoneBox, snap: Float32Array, i: number, box: LiveBox): boolean {
+  const o = i * 7
+  return bodyInZone(z, snap[o]!, snap[o + 1]!, snap[o + 2]!, snap[o + 3]!, snap[o + 4]!, snap[o + 5]!, snap[o + 6]!, box.hx, box.hy, box.hz)
+}
+
 export class SensorRegistry {
   /** scratch tuples for castBeam's OBB tests - no per-box garbage on the hot loop (single-threaded worker,
    *  consumed synchronously by rayObb) */
@@ -211,6 +216,31 @@ export class SensorRegistry {
     this.occupants.clear()
   }
 
+  private nearZone(z: ZoneBox, snap: Float32Array): readonly number[] | null {
+    // only the rows standing in the floor cells under the zone's footprint (rowsNear), else all of them
+    // a tilted zone's footprint is bounded by its half diagonal
+    // a zone that counts by overlap holds a body whose centre is up to that body's bounding radius outside it
+    if (z.overlap && this.boxes.length >= GRID_MIN_ROWS) this.cargo.ensureRowGrid(snap)
+    const grow = z.overlap ? this.cargo.maxRowRadius : 0
+    const reach = z.inv ? Math.hypot(z.hx, z.hy, z.hz) : 0
+    const ex = (z.inv ? reach : Math.abs(z.hx * z.cos) + Math.abs(z.hz * z.sin) + 1e-6) + grow
+    const ez = (z.inv ? reach : Math.abs(z.hx * z.sin) + Math.abs(z.hz * z.cos) + 1e-6) + grow
+    return this.cargo.rowsNear(snap, z.cx - ex, z.cz - ez, z.cx + ex, z.cz + ez)
+  }
+
+  /** Product operations also see held cargo. Copy matches since removals can reuse the grid's scratch rows. */
+  rowsInZone(z: ZoneBox): number[] {
+    const snap = this.cargo.stepSnapshot()
+    const near = this.nearZone(z, snap)
+    const count = near ? near.length : this.boxes.length
+    const rows: number[] = []
+    for (let k = 0; k < count; k++) {
+      const i = near ? near[k]! : k
+      if (rowInZone(z, snap, i, this.boxes[i]!)) rows.push(i)
+    }
+    return rows
+  }
+
   // Count the cargo a zone holds (→ ctx.zone()), leaving their summed age in lastZoneAge.
   countZone(z: ZoneBox, part?: string): number {
     const zone = this.watchedZone
@@ -225,22 +255,13 @@ export class SensorRegistry {
     const holds = this.holds
     // zone polls run per behavior per tick - read the batched snapshot rows, not per-box WASM getters
     const snap = this.cargo.stepSnapshot()
-    // only the rows standing in the floor cells under the zone's footprint (rowsNear), else all of them
-    // a tilted zone's footprint is bounded by its half diagonal
-    // a zone that counts by overlap holds a body whose centre is up to that body's bounding radius outside it
-    if (z.overlap && boxes.length >= GRID_MIN_ROWS) this.cargo.ensureRowGrid(snap)
-    const grow = z.overlap ? this.cargo.maxRowRadius : 0
-    const reach = z.inv ? Math.hypot(z.hx, z.hy, z.hz) : 0
-    const ex = (z.inv ? reach : Math.abs(z.hx * z.cos) + Math.abs(z.hz * z.sin) + 1e-6) + grow
-    const ez = (z.inv ? reach : Math.abs(z.hx * z.sin) + Math.abs(z.hz * z.cos) + 1e-6) + grow
-    const near = this.cargo.rowsNear(snap, z.cx - ex, z.cz - ez, z.cx + ex, z.cz + ez)
+    const near = this.nearZone(z, snap)
     const rows = near ? near.length : boxes.length
     for (let k = 0; k < rows; k++) {
       const i = near ? near[k]! : k
       const box = boxes[i]
       if (!box || holds.personHeld(box)) continue
-      const o = i * 7
-      if (bodyInZone(z, snap[o] as number, snap[o + 1] as number, snap[o + 2] as number, snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number, box.hx, box.hy, box.hz)) {
+      if (rowInZone(z, snap, i, box)) {
         if (watching && (zone.cargo === undefined || box.id === zone.cargo)) {
           this.arrivals.add(box.id)
           if (!this.occupants.has(box.id)) this.zoneHit ??= { kind: 'zone', part: zone.part, link: z.name, cargo: box.id, t: now, at: [z.cx, z.cy, z.cz] }

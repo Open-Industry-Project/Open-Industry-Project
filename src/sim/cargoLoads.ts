@@ -9,21 +9,21 @@ import { reportPartDiagnostic } from '../core/parts/partDiagnostics'
 import { getPackage } from '../core/parts/partRegistry'
 import { POSE_STRIDE, qApply, qConjugate, rigLinkIndex } from '../core/rig/rigPose'
 import type { Quat, Vec3 } from '../core/rig/rigPose'
-import { bodyInZone } from './cargoSensing'
-import type { ZoneBox } from './cargoSensing'
 import type { BehaviorRecord, LiveBox, RigInstance, UnitLoad } from './worldTypes'
 
 /** every live cargo body as the load measure sees it (core/cargoWrap), row for row with boxes */
 export function wrapBodies(boxes: readonly LiveBox[], snap: Float32Array): WrapBody[] {
   const out: WrapBody[] = []
-  for (let i = 0; i < boxes.length; i++) {
-    const box = boxes[i]!
-    const o = i * 7
-    const pos: Vec3 = [snap[o] as number, snap[o + 1] as number, snap[o + 2] as number]
-    const quat: Quat = [snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number]
-    out.push({ pos, quat, half: [box.hx, box.hy, box.hz] })
-  }
+  for (let i = 0; i < boxes.length; i++) out.push(wrapBodyAt(boxes, snap, i))
   return out
+}
+
+function wrapBodyAt(boxes: readonly LiveBox[], snap: Float32Array, i: number): WrapBody {
+  const box = boxes[i]!
+  const o = i * 7
+  const pos: Vec3 = [snap[o] as number, snap[o + 1] as number, snap[o + 2] as number]
+  const quat: Quat = [snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number]
+  return { pos, quat, half: [box.hx, box.hy, box.hz] }
 }
 
 /** {@link wrapBodies} again into `bodies`, which was read for the rows `was`: an entry for the same body keeps its
@@ -87,27 +87,19 @@ export function unitAttrTypes(unit: UnitLoad): Record<string, 'boolean' | 'numbe
   return out
 }
 
-/** the rows a zone holds (by centre, or by overlap when the zone counts so) */
-export function rowsInZone(z: ZoneBox, bodies: WrapBody[]): number[] {
-  const out: number[] = []
-  for (let i = 0; i < bodies.length; i++) {
-    const { pos: p, quat: q, half: h } = bodies[i]!
-    if (bodyInZone(z, p[0], p[1], p[2], q[0], q[1], q[2], q[3], h[0], h[1], h[2])) out.push(i)
-  }
-  return out
-}
-
 /** The load in a zone, found the same way by every product-state op: its anchor (the lowest pallet the zone
  *  holds, else the lowest body) and everything resting on it (core/cargoWrap wrapLoad), anchor first, with the box
  *  a dressing is fitted to. A body with nothing on it is a load of one and is dressed over its own box (a load that
  *  arrives as one body); a bare pallet is not a load, and its box is null. Null when the zone holds no cargo. */
-export function loadInZone(z: ZoneBox, bodies: WrapBody[], boxes: readonly LiveBox[]): { rows: number[]; box: { min: Vec3; max: Vec3 } | null } | null {
-  const cands = rowsInZone(z, bodies).map((i) => ({ index: i, y: bodies[i]!.pos[1], pallet: (boxes[i]!.caps & CARGO_CAP_LOAD_BASE) !== 0 }))
+export function loadInZone(rows: readonly number[], snap: Float32Array, boxes: readonly LiveBox[]) {
+  const cands = rows.map((i) => ({ index: i, y: snap[i * 7 + 1]!, pallet: (boxes[i]!.caps & CARGO_CAP_LOAD_BASE) !== 0 }))
   const a = wrapAnchor(cands)
   if (a < 0) return null
   const pallet = (boxes[a]!.caps & CARGO_CAP_LOAD_BASE) !== 0
-  const w = wrapLoad(a, bodies, pallet)
-  return { rows: [a, ...(w?.members ?? [])], box: w ? w.box : pallet ? null : fitLoad(a, [], bodies, false) }
+  const anchor = wrapBodyAt(boxes, snap, a)
+  // The zone picks the anchor. Its stack can extend beyond the zone, especially on a tilted pallet.
+  const w = wrapLoad(a, { length: boxes.length, poses: snap, bodyAt: (i) => i === a ? anchor : wrapBodyAt(boxes, snap, i) }, pallet)
+  return { anchor, rows: [a, ...(w?.members ?? [])], box: w ? w.box : pallet ? null : fitLoad(0, [], [anchor], false) }
 }
 
 /** one of a package's materials as a LINEAR rgb (what a dressing is drawn in); a light grey when it has no such material */

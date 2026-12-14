@@ -21,9 +21,8 @@ import { palletFootprint } from '../core/pallet'
 import { toteSizeOf } from '../core/tote'
 import type { BodyHolds } from './bodyHolds'
 import { anyAssemblySlots } from './assemblyBodies'
-import { filmWeb, loadInZone, markPiece, packageMaterialColor, rowsInZone } from './cargoLoads'
+import { filmWeb, loadInZone, markPiece, packageMaterialColor } from './cargoLoads'
 import type { CargoRegistry } from './cargoRegistry'
-import { bodyInZone } from './cargoSensing'
 import type { ZoneBox } from './cargoSensing'
 import type { CargoOp } from './embeddedBehavior'
 import type { SensorRegistry } from './sensorRegistry'
@@ -104,19 +103,15 @@ export class CargoFlow {
     const set = new Set(names)
     for (const z of zones) {
       if (!set.has(z.name)) continue
-      // fetch per zone pass: a removal below bumps boxesRev, so the next zone re-snapshots rather than
-      // reading shifted rows. Within one pass the downward iteration keeps row i aligned with boxes[i]
-      // across removals (splice leaves lower indices untouched - same pattern as the cull loop).
-      const snap = this.cargo.stepSnapshot()
-      for (let i = this.boxes.length - 1; i >= 0; i--) {
-        const box = this.boxes[i]
-        if (!box || this.holds.personHeld(box)) continue
-        const o = i * 7
-        if (bodyInZone(z, snap[o] as number, snap[o + 1] as number, snap[o + 2] as number, snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number, box.hx, box.hy, box.hz)) {
-          this.completedCount++
-          this.totalCycleSeconds += this.clock.step / this.hz - box.spawnTime
-          this.cargo.removeBox(i)
-        }
+      // Remove in descending order so the lower rows keep their indices. Query again for each zone.
+      const rows = this.sensors.rowsInZone(z)
+      for (let k = rows.length - 1; k >= 0; k--) {
+        const i = rows[k]!
+        const box = this.boxes[i]!
+        if (this.holds.personHeld(box)) continue
+        this.completedCount++
+        this.totalCycleSeconds += this.clock.step / this.hz - box.spawnTime
+        this.cargo.removeBox(i)
       }
     }
   }
@@ -510,7 +505,7 @@ export class CargoFlow {
   // ctx.become: every item in the zone turns into product `part` where it stands (swapBody). Left as it is: an item
   // that already is that product, a piece of a unit load or of a product being built (not one item on its own), and
   // one a gripper or a hand holds, whose holder's record names its body.
-  private becomeInZone(b: BehaviorRecord, z: ZoneBox, part: string, bodies: WrapBody[]): void {
+  private becomeInZone(b: BehaviorRecord, z: ZoneBox, part: string): void {
     const pkg = getPackage(part)
     const refuse = (why: string): void => {
       if (b.partId) reportPartDiagnostic({ source: 'step', partId: b.partId, message: `become '${part}' skipped: ${why}`, simTime: this.clock.step / this.hz })
@@ -519,7 +514,7 @@ export class CargoFlow {
     if (pkg.unit) return refuse('a unit load is not one item')
     if (!isCargoPackage(pkg)) return refuse('it is not cargo')
     // the bodies first: each swap below removes and adds rows
-    const items = rowsInZone(z, bodies).map((i) => this.boxes[i]!)
+    const items = this.sensors.rowsInZone(z).map((i) => this.boxes[i]!)
     for (const item of items) {
       if (item.product === pkg.id || item.unit || this.holds.holders.has(item.id) || this.holds.personHeld(item)) continue
       this.swapBody(item, [], pkg.id, poseOf(item), { ...(item.marks ?? {}) }, null)
@@ -555,13 +550,12 @@ export class CargoFlow {
       }
       const z = zones?.find((zz) => zz.name === op.zone)
       if (!z) continue
-      const bodies = this.cargo.wrapBodies() // fresh per op: a join or split re-bodies the pieces
       if (op.op === 'mark') {
-        for (const i of rowsInZone(z, bodies)) this.markPiece(this.boxes[i]!, { [op.key]: op.value }, b)
+        for (const i of this.sensors.rowsInZone(z)) this.markPiece(this.boxes[i]!, { [op.key]: op.value }, b)
       } else if (op.op === 'dress') {
-        this.dressLoad(b, z, op, bodies)
+        this.dressLoad(b, z, op)
       } else if (op.op === 'join') {
-        const load = loadInZone(z, bodies, this.boxes)
+        const load = loadInZone(this.sensors.rowsInZone(z), this.cargo.stepSnapshot(), this.boxes)
         if (load && load.rows.length > 1) {
           const unit = this.cargo.joinRows(load.rows)
           // A load put together on a pallet in the line (an empty pallet, then cases placed on it) is a unit load
@@ -570,7 +564,7 @@ export class CargoFlow {
           if (unit && anchor.load === null && (anchor.caps & CARGO_CAP_LOAD_BASE) !== 0) anchor.load = unitLoadOn(anchor.product)
         }
       } else if (op.op === 'become') {
-        this.becomeInZone(b, z, op.part, bodies)
+        this.becomeInZone(b, z, op.part)
       }
     }
   }
@@ -581,15 +575,14 @@ export class CargoFlow {
     b: BehaviorRecord,
     z: ZoneBox,
     op: Extract<CargoOp, { op: 'dress' }>,
-    bodies: WrapBody[],
   ): void {
-    const load = loadInZone(z, bodies, this.boxes)
+    const load = loadInZone(this.sensors.rowsInZone(z), this.cargo.stepSnapshot(), this.boxes)
     if (!load || !load.box) return
     const a = load.rows[0]!
     const anchor = this.boxes[a]!
     const fit = load.box
     // the requested height, in the anchor's frame (a load on a conveyor stands level, so height is height)
-    const top = op.upTo === undefined ? fit.max[1] : Math.min(fit.max[1], b.pos[1] + op.upTo - bodies[a]!.pos[1])
+    const top = op.upTo === undefined ? fit.max[1] : Math.min(fit.max[1], b.pos[1] + op.upTo - load.anchor.pos[1])
     const have = this.dressings.get(anchor.id)?.get(op.id)
     if (top <= fit.min[1] && !have) return
     const next: FrameDressing = {
@@ -607,7 +600,7 @@ export class CargoFlow {
       }
     }
     if (op.web) {
-      const web = filmWeb(this.rigs, this.webRollPrev, b, op.web, bodies[a]!, next)
+      const web = filmWeb(this.rigs, this.webRollPrev, b, op.web, load.anchor, next)
       if (web) next.web = web
     }
     this.cargo.setDressing(next)

@@ -17,6 +17,14 @@ export interface WrapBody {
   half: Vec3
 }
 
+/** The simulation can test centres directly in its xyz + quaternion rows. Only the anchor and
+ *  bodies over its footprint need full geometry. */
+interface PackedWrapBodies {
+  length: number
+  poses: Float32Array
+  bodyAt: (row: number) => WrapBody
+}
+
 /** the film box in the anchor's local frame */
 export interface FilmBox {
   min: Vec3
@@ -64,8 +72,10 @@ function filmBox(half: Vec3, min: Vec3, max: Vec3, anchorIsPallet: boolean): Fil
  *
  * On a pallet the film follows {@link filmBox}. Any other anchor's film starts at its underside and includes the anchor.
  */
-export function wrapLoad(anchor: number, bodies: readonly WrapBody[], anchorIsPallet: boolean): { members: number[]; box: FilmBox } | null {
-  const a = bodies[anchor]
+export function wrapLoad(anchor: number, bodies: readonly WrapBody[] | PackedWrapBodies, anchorIsPallet: boolean): { members: number[]; box: FilmBox } | null {
+  const packed = 'poses' in bodies ? bodies : null
+  const at = 'poses' in bodies ? bodies.bodyAt : (i: number) => bodies[i]
+  const a = at(anchor)
   if (!a) return null
   const inv = qConjugate(a.quat)
   const [qx, qy, qz, qw] = inv
@@ -75,12 +85,13 @@ export function wrapLoad(anchor: number, bodies: readonly WrapBody[], anchorIsPa
   const cands: { i: number; min: Vec3; max: Vec3 }[] = []
   for (let i = 0; i < bodies.length; i++) {
     if (i === anchor) continue
-    const b = bodies[i]!
     // qApply(inv, b.pos - a.pos) term for term, in locals: this runs for every cargo body on each ctx.dress, and
     // almost all of them fail the footprint test
-    const x = b.pos[0] - ax
-    const y = b.pos[1] - ay
-    const z = b.pos[2] - az
+    const pos = packed ? packed.poses : at(i)!.pos
+    const o = packed ? i * 7 : 0
+    const x = pos[o]! - ax
+    const y = pos[o + 1]! - ay
+    const z = pos[o + 2]! - az
     const tx = 2 * (qy * z - qz * y)
     const ty = 2 * (qz * x - qx * z)
     const tz = 2 * (qx * y - qy * x)
@@ -91,6 +102,7 @@ export function wrapLoad(anchor: number, bodies: readonly WrapBody[], anchorIsPa
     const c2 = z + qw * tz + (qx * ty - qy * tx)
     if (Math.abs(c2) > reachZ) continue
     const c: Vec3 = [c0, c1, c2]
+    const b = at(i)!
     // the body's box in the anchor's frame: its three half-axes, rotated, summed per axis
     const rel = qMul(inv, b.quat)
     const ex = qApply(rel, [b.half[0], 0, 0])
