@@ -48,6 +48,66 @@ everything else (PLC scans, motions, view animations) follows sim time, never wa
 Randomness goes through a seeded `Rng` (`src/core/rng.ts`), never `Math.random`. Identical inputs
 replay to identical states on both surfaces.
 
+## Runtime state and publication
+
+The simulation worker owns mutable cargo. A body keeps its slot until removal. The dense
+row order follows creation order for Jolt queries, sensor tie breaks and recordings.
+Flow facts use the slot to retain state across row shifts and check the id before reuse.
+On a layout change Jolt's `BodySnapshot` reads all poses and indexes the runs of
+rows belonging to each body. Between solver updates it refreshes active bodies
+and any bodies that went to sleep since the last read. The deactivation callback
+only marks bits, so it can run on Jolt's worker threads. The reader compares pose
+bits and returns changed runs in row order. Every cargo pose write outside the
+solver activates the body. A build without tracking or a system with another
+activation listener uses a full read and compares pose bits in TypeScript.
+
+Each moving load expands to all its pieces. Grid queries, culling and flow facts
+use those rows on consecutive snapshots. The floor grid stores each row in a
+linked bucket. Crossing a cell boundary changes only that row's membership.
+Candidates are sorted by row before a query that depends on order. Conveyor
+starts use the grid to narrow live bounds checks unless a joined load or a
+pose write during the step makes the row bounds unreliable. Flow facts check
+changed beams and the earliest expiring clear gap on each sensor.
+
+Publication collects movement across steps. In an isolated worker, fixed cargo columns
+share one buffer per layout and poses share one buffer per moving frame. The worker
+finishes writing before posting and never reuses published memory for writes. The view
+and recorder can therefore retain different frames without blocking physics. Headless
+and non-isolated callers receive an independent transferable buffer. The view and
+recorder each track their last publication. A reader that skips one publication
+merges the two sorted row lists. A longer gap, a layout change or a different
+stream requires a complete frame.
+
+The behavior bus keeps tag writers and beam readers in attach order. Changes to the
+part list invalidate both lists. Tag and beam revisions let flow facts skip unchanged
+signals and the PLC worker reuse the input image. Scans and timers still advance on
+the simulation clock, including steps with no new inputs.
+
+After a reactive part has waited on unchanged inputs, `PartSchedule` can remove it
+from the step loop. A bit per behavior preserves attach order. The scheduler watches
+the tag names read on the last call, conveyor speed dependencies and rig feedback.
+On waking, a part compares edges against the preceding step, including tags it starts
+reading on a new branch. A layout, sensing or controller ownership change, a click or
+an explicit wake puts every behavior back through the normal input checks.
+
+When every beam on a waiting part reads clear and no cargo is nearby, `BeamSchedule`
+indexes its beam bounds by floor cell. Changed cargo rows wake nearby readers before
+the parts run. A cargo list edit during the step wakes later readers in time to see
+the edit. A pilot body, a full snapshot or a gap in pose revisions forces a recheck.
+
+Parts that need other sensing, motion, a closed gripper, a running travel counter or a check
+of the entire tag table still get a visit each step. A visit can leave the script
+asleep. The wait audit checks scheduled omissions against the full inputs.
+
+Between worker publications the behavior bus collects the part ids that wrote commands,
+changed tags, changed beam readings or changed conveyor speeds. The frame encoder updates
+private output tables for those ids and compares the entries against the last values sent.
+When a part starts or stops writing a field, the encoder rebuilds the tables in attach
+order. Reattaching parts resets the published records because their order can change.
+Cargo marks can change in place, so the encoder checks them and any beam carrying them
+on every publication. Only the publishing worker drains these sets. Inspection and
+recording can read a complete frame without consuming pending changes.
+
 ## Parts: the catalog is built on the public SDK
 
 Every first-party part ships as an ordinary **Part SDK** package. The built-in catalog is
