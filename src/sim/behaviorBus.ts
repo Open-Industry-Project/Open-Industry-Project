@@ -11,6 +11,14 @@ import type { TagChange } from '../core/live/tagChanges'
  *  stopped posting frames gets here. */
 const TAG_LOG_LIMIT = 100_000
 
+/** Part ids that may have changed since the worker last published a frame. */
+export interface PartFrameChanges {
+  commands: Set<string>
+  tags: Set<string>
+  beams: Set<string>
+  speeds: Set<string>
+}
+
 export class BehaviorBus {
   // custom-part behavior scripts (src/sim/embeddedBehavior.ts) driving a deck's surface velocity each
   // tick. Each holds a mutable `linear` ConveyorEntry that the contact listener reads live. Attach order is run order.
@@ -47,6 +55,58 @@ export class BehaviorBus {
   // hands over a new table on most of its calls, nearly always with the values it had (a 4,200-part line changed a
   // value on 2.5% of them), and merging every part's tags on every step cost a twentieth of its step.
   private tagsRev = 0
+  private beamsRev = 0
+  private writers?: BehaviorRecord[]
+  private sensors?: BehaviorRecord[]
+  private pendingFrame?: PartFrameChanges
+  private readonly markedBeams = new Set<BehaviorRecord>()
+
+  /** Only the worker drains these. A headless frame or a replay inspection consumes nothing. */
+  drainFrameChanges(): PartFrameChanges | undefined {
+    const pending = this.pendingFrame
+    // A beam can keep the same hit while a machine edits the unit's marks in place.
+    if (pending) for (const b of this.markedBeams) if (b.partId) pending.beams.add(b.partId)
+    this.pendingFrame = { commands: new Set(), tags: new Set(), beams: new Set(), speeds: new Set() }
+    return pending
+  }
+
+  noteCommands(id: string): void {
+    this.pendingFrame?.commands.add(id)
+  }
+
+  get tagRevision(): number { return this.tagsRev }
+  get beamRevision(): number { return this.beamsRev }
+
+  // Compile in attach order so duplicate tag writers keep their last-wins semantics.
+  private tagWriters(): BehaviorRecord[] {
+    return this.writers ??= this.behaviors.filter(b => b.partId && b.tags)
+  }
+
+  beamReaders(): readonly BehaviorRecord[] {
+    return this.sensors ??= this.behaviors.filter(b => b.partId && b.beamHits)
+  }
+
+  setBeams(b: BehaviorRecord, hits: BehaviorRecord['beamHits']): void {
+    if (hits === b.beamHits) return
+    if (!hits || !b.beamHits) this.sensors = undefined
+    b.beamHits = hits
+    if (b.partId) this.pendingFrame?.beams.add(b.partId)
+    this.markedBeams.delete(b)
+    for (const name in hits) {
+      if (hits[name]!.marks) {
+        this.markedBeams.add(b)
+        break
+      }
+    }
+    this.beamsRev++
+  }
+
+  private layoutChanged(): void {
+    this.pendingFrame = undefined
+    this.writers = this.sensors = undefined
+    this.tagsRev++
+    this.beamsRev++
+  }
   private flatRev = -1
   private flat: Record<string, number | boolean | string> = {}
 
@@ -97,7 +157,7 @@ export class BehaviorBus {
   /** attach a record; it runs after every record attached before it */
   add(rec: BehaviorRecord): void {
     this.behaviors.push(rec)
-    this.tagsRev++
+    this.layoutChanged()
   }
 
   /** the record attached last (a builder tags the one it just attached with its part id) */
@@ -162,7 +222,9 @@ export class BehaviorBus {
     if (!this.partsRunning) throw new Error("a part's tags are written in the parts phase of a step only (src/plc/DEVICE-IO.md, the program scans on a worker of its own)")
     const held = b.tags
     if (held === tags || (held !== undefined && sameTags(held, tags))) return
+    if (!held) this.writers = undefined
     ;(b as { tags?: Record<string, number | boolean | string> }).tags = tags
+    if (b.partId) this.pendingFrame?.tags.add(b.partId)
     this.tagsRev++
     if (this.changeLog && b.partId) {
       const t = this.stepTime
@@ -175,7 +237,7 @@ export class BehaviorBus {
   tagWrites(): Record<string, number | boolean | string> {
     if (this.flatRev === this.tagsRev) return this.flat
     const flat: Record<string, number | boolean | string> = {}
-    for (const b of this.behaviors) if (b.partId && b.tags) Object.assign(flat, b.tags)
+    for (const b of this.tagWriters()) Object.assign(flat, b.tags)
     this.flat = flat
     this.flatRev = this.tagsRev
     return flat
@@ -184,9 +246,8 @@ export class BehaviorBus {
   /** {@link tagWrites}, one write at a time and in the same order, with no table built: a later write of a tag is
    *  the one that counts, as there. For a reader that keeps them elsewhere (sim/plcThread.ts). */
   eachTagWrite(put: (name: string, value: number | boolean | string) => void): void {
-    for (const b of this.behaviors) {
-      if (!b.partId || !b.tags) continue
-      const tags = b.tags
+    for (const b of this.tagWriters()) {
+      const tags = b.tags!
       for (const k in tags) put(k, tags[k]!)
     }
   }
@@ -234,12 +295,16 @@ export class BehaviorBus {
   setConveyorSpeed(id: string, v: number): void {
     if (Object.is(this.conveyorSpeeds.get(id), v)) return
     this.conveyorSpeeds.set(id, v)
+    this.pendingFrame?.speeds.add(id)
     this.conveyorSpeedsRev++
   }
 
   /** a speed-bearing part no longer exists to interlock against */
   deleteConveyorSpeed(id: string): void {
-    if (this.conveyorSpeeds.delete(id)) this.conveyorSpeedsRev++
+    if (this.conveyorSpeeds.delete(id)) {
+      this.pendingFrame?.speeds.add(id)
+      this.conveyorSpeedsRev++
+    }
   }
 
   /** every conveying part's commanded speed as one object, the same object until a speed changes; undefined ⇒ no
@@ -261,17 +326,19 @@ export class BehaviorBus {
   /** drop these records and leave their instances alive, for a part rebuilt at a new pose to take again */
   detach(recs: readonly BehaviorRecord[]): void {
     const gone = new Set(recs)
+    for (const b of gone) this.markedBeams.delete(b)
     let n = 0
     for (const b of this.behaviors) if (!gone.has(b)) this.behaviors[n++] = b
     this.behaviors.length = n
-    this.tagsRev++
+    this.layoutChanged()
   }
 
   /** destroy every behavior instance and drop the records (the world is going) */
   destroyAll(): void {
+    this.markedBeams.clear()
     for (const b of this.behaviors) behavior.destroy(b.handle)
     this.behaviors.length = 0
-    this.tagsRev++
+    this.layoutChanged()
   }
 }
 

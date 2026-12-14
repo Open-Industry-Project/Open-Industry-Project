@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { FrameDressing } from '../core/frame'
+import { BehaviorBus } from './behaviorBus'
+import { partOutputs } from './partFrames'
+import { behaviorRecord, type BehaviorRecord } from './worldTypes'
 import { FrameWireDecoder, FrameWireEncoder, RecordDecoder, RecordEncoder } from './frameWire'
 
 // The worker sends partIds / dressings only as far as they changed; the client must still hand every consumer
@@ -243,6 +246,119 @@ describe('a record that crosses only as far as it changed', () => {
 })
 
 describe("a frame's records by part", () => {
+  const writer = (partId: string) => behaviorRecord(1, [0, 0, 0], [1, 0, 0], null, { partId })
+
+  it('keeps publications independent through inspections, late writes, clears and reattachment', () => {
+    const bus = new BehaviorBus()
+    const a = { ...writer('a'), lamps: { lit: true } }
+    const b = { ...writer('b'), lamps: { lit: false }, displays: { count: 0 } }
+    bus.add(a)
+    bus.add(b)
+    const encoder = new FrameWireEncoder()
+    const decoder = new FrameWireDecoder()
+    const publish = () => {
+      const expected = partOutputs(bus.behaviors, bus.conveyorSpeeds)
+      const sent = encoder.encodeParts(bus, undefined)
+      decoder.accept(sent)
+      expect(decoder.records).toEqual(expected)
+      return sent
+    }
+    const first = publish()
+    a.lamps = { lit: false }
+    bus.noteCommands('a')
+    const inspection = partOutputs(bus.behaviors, bus.conveyorSpeeds)
+    publish()
+    expect(first.lamps?.a?.lit).toBe(true)
+    a.lamps = { lit: true }
+    a.displays = { count: 1 }
+    bus.noteCommands('a')
+    publish()
+    expect(inspection.lamps?.a?.lit).toBe(false)
+    expect(Object.keys(decoder.records.displays!)).toEqual(['a', 'b'])
+    a.displays = {}
+    bus.noteCommands('a')
+    publish()
+    expect(decoder.records.displays).toEqual({ b: { count: 0 } })
+    bus.detach([a])
+    bus.add(a)
+    publish()
+    expect(Object.keys(decoder.records.lamps!)).toEqual(['b', 'a'])
+    encoder.reset()
+    expect(publish().lamps).toEqual(decoder.records.lamps)
+  })
+
+  it('does not read a sleeping part again while another writer updates its value', () => {
+    const bus = new BehaviorBus()
+    let reads = 0
+    const idle = { ...writer('idle'), get joints() { reads++; return { x: 0 } } }
+    const moving = { ...writer('moving'), joints: { x: 1 } }
+    bus.add(idle)
+    bus.add(moving)
+    const encoder = new FrameWireEncoder()
+    encoder.encodeParts(bus, undefined)
+    reads = 0
+    moving.joints = { x: 2 }
+    bus.noteCommands('moving')
+    const next = encoder.encodeParts(bus, undefined)
+    expect(next.recordPatches?.joints?.set).toEqual({ moving: { x: 2 } })
+    expect(reads).toBe(0)
+  })
+
+  it('reads only the nominated entries and preserves order through drops and additions', () => {
+    const encoder = new RecordEncoder()
+    const decoder = new RecordDecoder<number>()
+    let reads = 0
+    const record: Record<string, number> = { get a() { reads++; return 1 }, b: 2, c: 3, d: 4 }
+    const pass = (...ids: string[]) => {
+      const msg = structuredClone(encoder.encode(record, new Set(ids)))
+      return decoder.accept(typeof msg === 'object' && 'whole' in msg ? msg.whole : undefined,
+        typeof msg === 'object' && 'patch' in msg ? msg.patch : undefined, msg === 'kept')
+    }
+    const first = pass()
+    reads = 0
+    delete record.b
+    record.c = 5
+    expect(pass('c', 'b')).toEqual({ a: 1, c: 5, d: 4 })
+    expect(pass()).toEqual({ a: 1, c: 5, d: 4 })
+    expect(reads).toBe(0)
+    expect(first?.b).toBe(2)
+    record.b = 8
+    expect(Object.keys(pass('b')!)).toEqual(['a', 'c', 'd', 'b'])
+    encoder.reset()
+    expect(pass()).toEqual(record)
+  })
+
+  it('collects changes across ticks and keeps watching marks on an unchanged beam hit', () => {
+    const bus = new BehaviorBus()
+    const eye = { partId: 'eye' } as BehaviorRecord
+    bus.add(eye)
+    const marks = { batch: 1 }
+    bus.setBeams(eye, { lens: { hit: true, distance: 1, color: [1, 1, 1], marks } })
+    const encoder = new FrameWireEncoder()
+    const decoder = new FrameWireDecoder()
+    const publish = () => {
+      const frame = { beamHits: { eye: eye.beamHits!, other: {} } }
+      decoder.accept(structuredClone(encoder.encodeRecords(frame, bus.drainFrameChanges())))
+      return decoder.records.beamHits
+    }
+    const first = publish()
+    marks.batch++
+    expect(publish()?.eye?.lens?.marks?.batch).toBe(2)
+    expect(first?.eye?.lens?.marks?.batch).toBe(1)
+    bus.partsPhase(true)
+    bus.setPartTags(eye, { seen: true })
+    bus.noteCommands('lamp')
+    bus.setConveyorSpeed('belt', 1)
+    bus.setConveyorSpeed('belt', 2)
+    bus.partsPhase(false)
+    expect(bus.drainFrameChanges()).toEqual({
+      commands: new Set(['lamp']), tags: new Set(['eye']), speeds: new Set(['belt']), beams: new Set(['eye']),
+    })
+    bus.detach([eye])
+    expect(bus.drainFrameChanges()).toBeUndefined()
+    expect(bus.drainFrameChanges()?.beams.size).toBe(0)
+  })
+
   it('reach the client whole on every frame, sent as far as each changed', () => {
     const encoder = new FrameWireEncoder()
     const decoder = new FrameWireDecoder()

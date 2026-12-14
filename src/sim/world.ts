@@ -636,7 +636,7 @@ export class SimWorld implements SimCore<BoxFrame> {
               }
             }
           } else beams = b.beamHits
-          b.beamHits = beams // captured for the frame - the view draws beams from this, never re-casting
+          bus.setBeams(b, beams)
           b.beamBoxes = hitBoxes // what ctx.markHit marks, so the mark lands on the body the part saw
           b.beamsClear = clear
         }
@@ -769,6 +769,7 @@ export class SimWorld implements SimCore<BoxFrame> {
         }
         // capture commanded joints/grips/lamps/subPoses (rig) for parts tracked by id; frame() carries them to the view
         if (b.partId) {
+          bus.noteCommands(b.partId)
           b.joints = parsed.joints ?? {}
           b.grips = parsed.grips ?? {}
           b.lamps = parsed.lamps ?? {}

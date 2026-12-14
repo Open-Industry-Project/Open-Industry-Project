@@ -1,4 +1,6 @@
 import type { BoxFrame, CargoShapeRef, FrameDressing } from '../core/frame'
+import type { BehaviorBus, PartFrameChanges } from './behaviorBus'
+import { PartFrames } from './partFrames'
 
 /**
  * The two BoxFrame fields that cross the worker boundary only as far as they changed (protocol.ts 'frame').
@@ -19,7 +21,7 @@ import type { BoxFrame, CargoShapeRef, FrameDressing } from '../core/frame'
  *    two frames a sensor or two changed.
  * The client rebuilds all of them, and every consumer keeps seeing a complete BoxFrame.
  *
- * Change is judged by content, never by a revision counter: a box's owner can change without the box list
+ * The behavior bus narrows the part entries to compare. Cargo is compared by content: a box's owner can change without the box list
  * changing (a hand-off, a promotion), and the world's dressings are live objects it mutates in place, so
  * neither identity nor a rev the world forgot to bump could be trusted. Comparing per index stays exact when
  * entries are inserted or removed: every shifted index compares unequal and is re-sent.
@@ -51,16 +53,23 @@ export class RecordEncoder {
     this.sent = null
   }
 
-  encode<V>(record: Readonly<Record<string, V>> | undefined): { whole: Readonly<Record<string, V>> } | { patch: RecordPatch } | 'kept' | 'none' {
+  encode<V>(record: Readonly<Record<string, V>> | undefined, changed?: ReadonlySet<string>): { whole: Readonly<Record<string, V>> } | { patch: RecordPatch } | 'kept' | 'none' {
     if (!record) {
       this.sent = null
       return 'none'
     }
-    const keys = Object.keys(record)
-    let whole = this.sent === null || this.sent.size < keys.length
+    if (this.sent && changed?.size === 0) return 'kept'
+    const keys = changed && this.sent && changed.size < this.sent.size ? changed : Object.keys(record)
+    const full = Array.isArray(keys)
+    let whole = this.sent === null || (full && this.sent.size < keys.length)
     const sent = this.sent ??= new Map<string, string | number | boolean>()
     let set: Record<string, unknown> | undefined
+    let drop: string[] | undefined
     for (const key of keys) {
+      if (!full && !Object.hasOwn(record, key)) {
+        if (sent.delete(key)) (drop ??= []).push(key)
+        continue
+      }
       const value = record[key]
       // PLC values are mostly numbers and booleans. Snapshot mutable records and non-finite numbers as JSON.
       const snapshot = typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
@@ -71,8 +80,7 @@ export class RecordEncoder {
       if (had === undefined) whole = true
       if (!whole) (set ??= {})[key] = value
     }
-    let drop: string[] | undefined
-    if (sent.size > keys.length) {
+    if (full && sent.size > keys.length) {
       for (const key of sent.keys()) {
         if (Object.prototype.propertyIsEnumerable.call(record, key)) continue
         sent.delete(key)
@@ -127,18 +135,33 @@ export class FrameWireEncoder {
   private sentLoads: readonly (string | null)[] | null = null
   private sentShapeRefs = new Set<string>()
   private readonly records = new Map(FRAME_RECORDS.map((field) => [field, new RecordEncoder()]))
+  private parts = new PartFrames()
+
+  encodeParts(bus: BehaviorBus, marks: BoxFrame['marks']): FrameWireFields {
+    const changes = bus.drainFrameChanges()
+    // Reattaching an existing id can change the order without changing any values.
+    if (!changes) for (const encoder of this.records.values()) encoder.reset()
+    const outputs = this.parts.update(bus.behaviors, bus.conveyorSpeeds, changes)
+    return this.encodeRecords({ ...outputs, marks }, changes)
+  }
 
   /** a frame's records by part, each as far as it changed since the last frame */
-  encodeRecords(frame: Partial<FrameRecords>): FrameWireFields {
+  encodeRecords(frame: Partial<FrameRecords>, changes?: PartFrameChanges): FrameWireFields {
     const out: FrameWireFields = {}
     let kept: FrameRecordField[] | undefined
     let patches: Partial<Record<FrameRecordField, RecordPatch>> | undefined
     for (const [field, encoder] of this.records) {
-      const sent = encoder.encode(frame[field] as Readonly<Record<string, unknown>> | undefined)
+      // Marks belong to cargo and can change independently of any part call.
+      const changed = field === 'marks' ? undefined : field === 'beamHits' ? changes?.beams
+        : field === 'tags' ? changes?.tags : field === 'conveyorSpeeds' ? changes?.speeds : changes?.commands
+      const sent = encoder.encode(frame[field] as Readonly<Record<string, unknown>> | undefined, changed)
       if (sent === 'none') continue
       if (sent === 'kept') (kept ??= []).push(field)
       else if ('patch' in sent) (patches ??= {})[field] = sent.patch
-      else (out as Record<string, unknown>)[field] = sent.whole
+      else {
+        // The encoder edits its working tables in place between publications.
+        ;(out as Record<string, unknown>)[field] = { ...sent.whole }
+      }
     }
     if (kept) out.recordsKept = kept
     if (patches) out.recordPatches = patches
@@ -147,6 +170,7 @@ export class FrameWireEncoder {
 
   /** a new world's first frame must carry both in full */
   reset(): void {
+    this.parts = new PartFrames()
     for (const encoder of this.records.values()) encoder.reset()
     this.sentPartIds = null
     this.sentDressings = null

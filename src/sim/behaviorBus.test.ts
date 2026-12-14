@@ -5,6 +5,32 @@ import type { BehaviorRecord } from './worldTypes'
 // The scans for the next step are asked for as soon as the parts have run (sim/plcThread.ts). A tag written after
 // that would reach a controller on its own worker a step late.
 describe("a part's own tags", () => {
+  it('keeps attach order when writers start late, change or leave', () => {
+    const bus = new BehaviorBus()
+    const a = { partId: 'a' } as BehaviorRecord
+    const b = { partId: 'b' } as BehaviorRecord
+    bus.add(a)
+    bus.add(b)
+    bus.partsPhase(true)
+    bus.setPartTags(b, { Eye: false })
+    expect(bus.tagWrites()).toEqual({ Eye: false })
+    const rev = bus.tagRevision
+    bus.setPartTags(b, { Eye: false })
+    expect(bus.tagRevision).toBe(rev)
+    bus.setPartTags(a, { Eye: true })
+    const writes: unknown[] = []
+    bus.eachTagWrite((_, value) => writes.push(value))
+    expect(writes).toEqual([true, false])
+    expect(bus.tagWrites()).toEqual({ Eye: false })
+    bus.partsPhase(false)
+    expect(bus.beamReaders()).toEqual([])
+    bus.setBeams(b, {})
+    expect(bus.beamReaders()).toEqual([b])
+    bus.detach([b])
+    expect(bus.beamReaders()).toEqual([])
+    expect(bus.tagWrites()).toEqual({ Eye: true })
+  })
+
   it('are written while the parts run, and refused once they have', () => {
     const bus = new BehaviorBus()
     const part = { partId: 'p1' } as BehaviorRecord
