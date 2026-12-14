@@ -859,7 +859,13 @@ export class CargoRegistry {
     return true
   }
 
-  /** changes whenever a body is added to the list or removed from it */
+  /** A newly authored owner changes the identity reported by flow facts even for a sleeping box. */
+  adopt(box: LiveBox, partId: string): void {
+    box.partId = partId
+    this.boxesRev++
+  }
+
+  /** changes whenever a body is added, removed or adopted */
   get listRev(): number {
     return this.boxesRev
   }

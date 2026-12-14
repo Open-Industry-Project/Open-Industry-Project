@@ -110,6 +110,42 @@ function fallOff(id: number, rest: number, after: number): Step[] {
 beforeEach(() => registerPackage(rollerPkg()))
 afterEach(() => clearPackages())
 
+describe('stationary cargo rows', () => {
+  it('matches a full scan across sleep, adoption, replacement, removal and a pending drop', () => {
+    const run = (packed: boolean) => {
+      const tracker = new FlowFactTracker([roller()])
+      const box = (id: number, partId: string | null = null) => ({ id, partId, hx: H, hy: H, hz: H, kind: CARGO_KIND_BOX })
+      const bodies = [box(1), box(2), box(3)]
+      const poses = new Float32Array([0, 3, 6].flatMap((x) => [x, DECK + H, 0, 0, 0, 0, 1]))
+      let t = 0
+      const step = (revision: number, ticks: number) => {
+        for (let i = 0; i < ticks; i++) {
+          tracker.step({ t, count: bodies.length, bodies, poses, speeds: new Map([['r', 1]]), ...(packed ? { rowRevision: revision } : {}) })
+          t += DT
+        }
+      }
+      step(1, Math.ceil((STALL_TIME + 1) / DT))
+      bodies[1] = box(2, 'adopted')
+      bodies[2] = box(4)
+      step(2, 30)
+      poses.set(tilt(85), 17)
+      step(2, 1)
+      bodies.shift()
+      poses.copyWithin(0, 7)
+      step(3, 30)
+      poses[1] = H
+      step(3, 30)
+      tracker.finish()
+      return tracker.facts()
+    }
+    const facts = run(true)
+    expect(facts).toEqual(run(false))
+    expect(facts).toContainEqual(expect.objectContaining({ kind: 'stalled', cargo: 1 }))
+    expect(facts).toContainEqual(expect.objectContaining({ kind: 'tipped', cargo: 4 }))
+    expect(facts).toContainEqual(expect.objectContaining({ kind: 'dropped', cargo: 2, cargoPart: 'adopted' }))
+  })
+})
+
 describe('dropped', () => {
   it('a box that falls off a conveyor to the floor, naming the conveyor and the height it fell from', () => {
     const tr = new FlowFactTracker([roller()])

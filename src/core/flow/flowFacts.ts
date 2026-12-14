@@ -108,6 +108,8 @@ export interface FlowStepInput {
   t: number
   count: number
   bodies: ArrayLike<FlowBody>
+  /** When supplied, changes whenever row identity, order or part ownership changes. */
+  rowRevision?: number
   /** 7 per row, aligned with `bodies`: x y z qx qy qz qw */
   poses: ArrayLike<number>
   /** a body a holder (gripper, pin, the pilot) has: not falling, not tipping, not stalling on its own account */
@@ -234,7 +236,6 @@ interface BodyState {
   /** the step stamp this body was last seen at (a body not seen this step has left: its state goes) */
   seen: number
   prevY: number
-  prevT: number
   /** armed: supported above the floor long enough that reaching it is a drop */
   armed: boolean
   supportedFor: number
@@ -307,6 +308,9 @@ export class FlowFactTracker {
   private readonly bodies = new Map<number, BodyState>()
   /** last step's state per row, so a step finds each body's without a lookup while the rows have not shifted */
   private readonly rowStates: (BodyState | undefined)[] = []
+  private rowRevision: number | undefined
+  private sleeping = new Float64Array(0)
+  private active = new Uint32Array(0)
   private readonly beams = new Map<string, Map<string, BeamState>>()
   private readonly stalls = new Map<string, StallEpisode>()
   /** what passes through what, by pair, while it lasts (through) */
@@ -497,16 +501,43 @@ export class FlowFactTracker {
     return `${who} passed through ${solid}, ${Math.round((f.depth ?? 0) * 1000)} mm deep${times}${f.seated ? ' (one is seated on the other)' : ''}`
   }
 
+  /** Keep the common stationary check in a tight loop over packed poses. A changed
+   *  list needs a full pass so every surviving body gets its seen stamp. */
+  private activeRows({ poses, count, rowRevision }: FlowStepInput): number {
+    const full = rowRevision !== this.rowRevision || count !== this.rowStates.length
+    this.rowRevision = rowRevision
+    if (rowRevision === undefined) return count
+    if (this.active.length < count) {
+      this.active = new Uint32Array(Math.max(count, this.active.length * 2))
+      this.sleeping = new Float64Array(this.active.length * 4)
+    }
+    const prev = this.sleeping
+    let n = 0
+    for (let i = 0; i < count; i++) {
+      const p = i * 7
+      const q = i * 4
+      if (!full && poses[p] === prev[q] && poses[p + 1] === prev[q + 1] && poses[p + 2] === prev[q + 2] && poses[p + 6] === prev[q + 3]) continue
+      // Only the sleep check in step can make this row eligible to skip again.
+      prev[q] = NaN
+      this.active[n++] = i
+    }
+    return n
+  }
+
   /** feed one step */
   step(input: FlowStepInput): void {
     const t = input.t
+    const dtStep = t - this.lastT
     const stamp = ++this.stamp
     const { count, bodies, poses } = input
     const isHeld = input.isHeld
     const speeds = input.speeds
     const rows = this.rowStates
+    const n = this.activeRows(input)
+    const active = input.rowRevision === undefined ? null : this.active
     let lookups = 0
-    for (let i = 0; i < count; i++) {
+    for (let j = 0; j < n; j++) {
+      const i = active ? active[j]! : j
       const b = bodies[i]!
       const o = i * 7
       const x = poses[o]!
@@ -524,7 +555,13 @@ export class FlowFactTracker {
       // a sleeping body (exactly where it was), with nothing pending on it and nothing under it to stall on: no news
       if (st !== undefined && x === st.px && y === st.prevY && z === st.pz && qw === st.pqw && st.pending === null && st.support === null && st.stalling === null) {
         st.seen = stamp
-        st.prevT = t
+        if (active) {
+          const q = i * 4
+          this.sleeping[q] = x
+          this.sleeping[q + 1] = y
+          this.sleeping[q + 2] = z
+          this.sleeping[q + 3] = qw
+        }
         continue
       }
       const qx = poses[o + 3]!
@@ -544,16 +581,14 @@ export class FlowFactTracker {
         // a body that bears loads (a pallet) is set down and lifted by machines as a matter of course: never a drop
         const heavy = ((b.caps ?? capsOfKind(b.kind)) & CARGO_CAP_HEAVY) !== 0
         const armed = !held && bottom > ELEVATED && !heavy
-        st = { id: b.id, kind: b.kind, partId: b.partId, px: x, pz: z, pqw: qw, seen: stamp, prevY: y, prevT: t, armed, supportedFor: 0, sx: x, sz: z, sBottom: bottom, trail: new Float32Array(SUPPORT_SLOTS * 3).fill(Number.NaN), trailAt: 0, trailT: -Infinity, tipped: r11 < COS_TIP, ax: x, ay: y, az: z, at: t, support: undefined, runFrom: undefined, stalling: null, origin, pending: null }
+        st = { id: b.id, kind: b.kind, partId: b.partId, px: x, pz: z, pqw: qw, seen: stamp, prevY: y, armed, supportedFor: 0, sx: x, sz: z, sBottom: bottom, trail: new Float32Array(SUPPORT_SLOTS * 3).fill(Number.NaN), trailAt: 0, trailT: -Infinity, tipped: r11 < COS_TIP, ax: x, ay: y, az: z, at: t, support: undefined, runFrom: undefined, stalling: null, origin, pending: null }
         this.bodies.set(b.id, st)
         rows[i] = st
         continue
       }
       st.seen = stamp
-      const dtStep = t - st.prevT
       const vy = dtStep > 0 ? (y - st.prevY) / dtStep : 0
       st.prevY = y
-      st.prevT = t
       st.px = x
       st.pz = z
       st.pqw = qw

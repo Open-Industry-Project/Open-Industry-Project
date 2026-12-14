@@ -109,6 +109,7 @@ export class SimFlowFacts {
       t: this.clock.step / this.hz,
       count: n,
       bodies: boxes,
+      rowRevision: this.cargo.listRev,
       poses: rows,
       isHeld: this.isHeld,
       speeds: this.bus.conveyorSpeeds,

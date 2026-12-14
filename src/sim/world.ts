@@ -1871,7 +1871,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     if (this.disposed) return
     const box = this.boxes.find((b) => b.id === bodyId)
     if (!box) return
-    box.partId = partId
+    this.cargo.adopt(box, partId)
     this.bodies.adoptBox(partId, bodyId)
   }
 
