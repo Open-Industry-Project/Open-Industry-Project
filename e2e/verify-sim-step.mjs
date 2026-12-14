@@ -2,10 +2,9 @@
 // the PLC scans due in it, and nothing else moves it.
 //   - paused, the sim clock holds (the control: without it a "step" could just be the loop still running)
 //   - Shift+Period advances simTime by one step: more than 0, at most 1/60 s (the slowest rate a project can choose)
-//   - five clicks on the Watch dock's Step button advance it by five times that, and the program scans across them
+//   - five clicks on the toolbar's Step button advance it by five times that, and the program scans across them
 //   - the frame after a Step carries a fresh variable table, so the Watch dock shows what the step did
-//   - running, the Watch dock's Step button is greyed with the reason in its tooltip, and Shift+Period leaves the
-//     run alone; stopped, the button is gone (there is no run to step)
+//   - Step is disabled while running or stopped. Shift+Period leaves a running simulation alone.
 // Uses the demo project, which runs a PLC program. Run: node e2e/verify-sim-step.mjs
 /* global process, console, window, document, localStorage, HTMLElement */
 import { startServer } from './_server.mjs'
@@ -42,7 +41,7 @@ try {
         simTime: window.__oip.view.lastFrameSimTime,
         scans: sim.plcState?.scansRun ?? null,
         step: (() => {
-          const b = document.querySelector('[data-testid="plc-watch-step"]')
+          const b = document.querySelector('.run-transport .physics-step')
           return b ? { disabled: b.disabled, title: b.title } : null
         })(),
       }
@@ -60,7 +59,8 @@ try {
   await page.waitForFunction(() => (window.__oip.sim.plcState?.scansRun ?? 0) > 10 && window.__oip.view.lastFrameSimTime > 0.5, null, { timeout: 60000 })
   let s = await read()
   check('running: the Step button is shown greyed', s.running && !s.paused && s.step?.disabled === true)
-  check('... and its tooltip says to pause', /Pause the simulation/.test(s.step?.title ?? ''), s.step?.title)
+  await page.getByTestId('plc-watch-reset').waitFor()
+  check('Watch has no Step button', (await page.getByTestId('plc-watch').getByRole('button', { name: 'Step', exact: true }).count()) === 0)
 
   await page.evaluate(() => window.__oip.controller.togglePause())
   await page.waitForTimeout(400)
@@ -84,10 +84,10 @@ try {
   const watchFresh = await page.evaluate(() => window.__oip.sim.plcState?.watch !== window.__stepWatch)
   check('the stepped frame carries a fresh variable table', watchBefore && watchFresh)
 
-  // five clicks on the Watch dock's button
+  // five clicks on the toolbar's button
   const before5 = await read()
   for (let i = 0; i < 5; i++) {
-    await page.locator('[data-testid="plc-watch-step"]').click()
+    await page.locator('.run-transport .physics-step').click()
     // wait for this click's frame (half a step past the previous one), so no two clicks share a worker tick
     await page.waitForFunction((t) => window.__oip.view.lastFrameSimTime > t, before5.simTime + (i + 0.5) * dt, { timeout: 5000 }).catch(() => {})
   }
@@ -112,7 +112,7 @@ try {
   await page.evaluate(() => window.__oip.controller.stop())
   await page.waitForTimeout(300)
   s = await read()
-  check('stopped: the Step button is gone', !s.running && s.step === null)
+  check('stopped: the Step button is disabled', !s.running && s.step?.disabled === true)
 } finally {
   await browser.close()
   vite.kill()
