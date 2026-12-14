@@ -38,7 +38,7 @@ definePart({
     // owns the device — the pilot prompt shows "In auto - PLC controlled" instead of a dead "Use".
     tag: { type: 'tag', dir: 'in', stType: 'INT', autoWhenDriven: true, setpointFor: 'value', default: '', label: 'Lamp bitmask tag', group: 'Comms', desc: 'The program writes the lit-tier bitmask here. While it drives the tag it OWNS the light, so the Value field above becomes a read-only readout and a hand Use is refused with "In auto - PLC controlled".' },
   },
-  step(ctx) {
+  react(ctx) {
     const segs = Math.min(MAX_SEGS, Math.max(1, Math.round(ctx.params.segments)))
     const all = (1 << segs) - 1
     // Output ownership (ctx.tagDriven): the tag lights the lamps only while a controller actually drives it —
@@ -49,6 +49,7 @@ definePart({
     // refused ("In auto - PLC controlled"). It never changes the pattern — that is the Value field's, or the PLC's.
     if (ctx.used() && !auto) test = LAMP_TEST_S
     test = Math.max(0, test - ctx.dt)
+    if (test > 0) ctx.again()
     const v = (auto ? ctx.readNumber(ctx.params.tag) : Math.round(ctx.params.value)) & all // mask to the segment count
     ctx.report('value', v) // the pattern (masked), which is what 'value' means; a lamp test doesn't change it
     const lit = test > 0 ? all : v

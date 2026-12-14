@@ -113,7 +113,7 @@ definePart({
       bounds: { length: 2 * RING_R, width: 2 * RING_R, top: LENS_BOTTOM + n * SEG + TOP },
     }
   },
-  step(ctx) {
+  react(ctx) {
     const segs = Math.min(MAX_SEGS, Math.max(1, Math.round(ctx.params.segments)))
     const all = (1 << segs) - 1
     // Output ownership (ctx.tagDriven): the tag lights the lamps only while a controller actually drives it —
@@ -124,6 +124,7 @@ definePart({
     // refused ("In auto - PLC controlled"). It never changes the pattern — that is the Value field's, or the PLC's.
     if (ctx.used() && !auto) test = LAMP_TEST_S
     test = Math.max(0, test - ctx.dt)
+    if (test > 0) ctx.again()
     const v = (auto ? ctx.readNumber(ctx.params.tag) : Math.round(ctx.params.value)) & all // mask to the segment count
     ctx.report('value', v) // the pattern (masked), which is what 'value' means; a lamp test doesn't change it
     const lit = test > 0 ? all : v

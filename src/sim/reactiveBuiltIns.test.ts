@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-// The built-in conveyors and sensors written as reactive parts (definePart's `react`), each through the real world.
+// The built-in reactive parts (definePart's `react`), each through the real world.
 // A reactive part may be called on any step, so each must run the same when it is called on every step: that is what
 // it did as a `step` part. The conveyors are commanded through a start, a stop, a restart and a change of speed, so
 // the run crosses every reason a drive has to ask for its next tick (conveyorDrive.js driveAgain).
@@ -37,7 +37,7 @@ interface Run {
 }
 
 /** One part and one box, stepped through `script` (step -> the tags a program hands it from then on). */
-function run(folder: string, params: Record<string, unknown>, driven: string[], script: Record<number, Record<string, number | boolean>>, steps: number, box: [number, number, number], wakeAllParts: boolean): Run {
+function run(folder: string, params: Record<string, unknown>, driven: string[], script: Record<number, Record<string, number | boolean>>, steps: number, box: [number, number, number], wakeAllParts: boolean, presses?: readonly number[]): Run {
   clearPackages()
   const id = register(folder)
   const part = { id: 'p', type: 'part', packageId: id, position: [0, 1, 0], rotationY: 0, params }
@@ -49,9 +49,13 @@ function run(folder: string, params: Record<string, unknown>, driven: string[], 
   const called = (w as unknown as { called: unknown[] }).called
   for (let i = 0; i < steps; i++) {
     if (script[i]) w.setBehaviorInputTags(script[i]!)
+    if (presses?.includes(i)) w.usePart('p')
     w.step()
     calls += called.length
-    lines.push(JSON.stringify(w.behaviorTagWrites()))
+    if (presses) {
+      const f = w.frame()
+      lines.push(JSON.stringify([w.behaviorTagWrites(), f.lamps, f.subPoses, f.values]))
+    } else lines.push(JSON.stringify(w.behaviorTagWrites()))
   }
   const f = w.frame()
   lines.push(JSON.stringify([f.count, f.positions[0], f.positions[1], f.positions[2], f.conveyorSpeeds]))
@@ -72,6 +76,24 @@ const DRIVE_SCRIPT: Record<number, Record<string, number | boolean>> = {
 const DRIVE = { fpmUnits: false, runTag: 'Run', speedTag: 'Speed', runningTag: 'Running', velocityTag: 'Vel', accelTime: 0.6, decelTime: 0.4 }
 
 describe('built-in reactive parts run the same called on every step', () => {
+  for (const [name, folder, params] of [
+    ['momentary pulse and retrigger', 'push-button', { tag: 'Pressed', momentary: true }],
+    ['latch and PLC lamp', 'push-button', { tag: 'Pressed', momentary: false, lampSource: 'tag', lampTag: 'Lamp' }],
+    ['strike, twist and spring return', 'push-button', { tag: 'Released', emergencyStop: true }],
+    ['lamp test and restoration', 'stack-light', { segments: 3, value: 2 }],
+  ] as const) {
+    it(name, () => {
+      const trace = (wake: boolean) => run(folder, params, ['Lamp'], { 0: { Lamp: false }, 180: { Lamp: true } },
+        STEPS, [8, 3, 8], wake, [10, 16, 120, 270])
+      const quiet = trace(false)
+      const woken = trace(true)
+      expect(quiet.trace).toBe(woken.trace)
+      expect(woken.calls).toBe(STEPS)
+      expect(quiet.calls).toBeLessThan(STEPS / 2)
+      expect(new Set(quiet.trace.split('\n').slice(0, -1)).size).toBeGreaterThan(1)
+    })
+  }
+
   for (const folder of ['belt-conveyor', 'roller-conveyor', 'spur-conveyor', 'spur-roller-conveyor', 'curved-conveyor', 'curved-roller']) {
     const box: [number, number, number] = folder.startsWith('curved') ? [1.5, 1.3, 0] : [-0.5, 1.3, 0]
     it(`${folder}: ramps, stops and speed changes`, () => {

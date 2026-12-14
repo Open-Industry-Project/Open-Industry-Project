@@ -247,7 +247,7 @@ definePart({
     pressed = estop ? !!ctx.params.startStruck : !ctx.params.momentary && !!ctx.params.startPressed
     headDepth = estop && pressed ? -ESTOP_PRESS_DEPTH : 0
   },
-  step(ctx) {
+  react(ctx) {
     const estop = ctx.params.emergencyStop
     let turn = 0 // the head's twist, radians about its own axis (clockwise seen from the front is negative)
     if (estop) {
@@ -270,7 +270,11 @@ definePart({
     } else if (ctx.params.momentary) {
       if (ctx.used()) pulseTicks = Math.ceil(PULSE_S / ctx.dt)
       pressed = pulseTicks > 0
-      if (pulseTicks > 0) pulseTicks--
+      if (pressed) {
+        pulseTicks--
+        // The last pressed tick still needs a call to release the button.
+        ctx.again()
+      }
       twistTicks = springTicks = 0
     } else {
       if (ctx.used()) pressed = !pressed
@@ -289,6 +293,7 @@ definePart({
       const target = shown ? -ESTOP_PRESS_DEPTH : 0
       const stepM = (ESTOP_PRESS_DEPTH * ctx.dt) / ESTOP_MOVE_S
       headDepth = Math.abs(target - headDepth) <= stepM ? target : headDepth + Math.sign(target - headDepth) * stepM
+      if (headDepth !== target || twistTicks > 0 || springTicks > 0) ctx.again()
       depth = headDepth
     } else headDepth = 0
     ctx.setSubPose('cap', turn === 0
