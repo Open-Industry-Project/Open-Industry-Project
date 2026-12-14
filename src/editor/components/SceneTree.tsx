@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
-import { effectivelyHiddenSet, orderedTree, subtreeIds } from '../../core/scene/hierarchy'
+import { effectivelyHiddenSet, orderedTree, partsById as indexParts, subtreeIds } from '../../core/scene/hierarchy'
 import { PART_DEFS } from '../../core/types'
 import type { SdkPart, PartDef, PartInstance } from '../../core/types'
 import { getPackage } from '../../core/parts/partRegistry'
@@ -479,7 +479,7 @@ export function SceneTree({ store, state, controller }: SceneTreeProps) {
   // whole panel (App subscribes to the store wholesale), so without the memos each selection click would
   // re-walk the hierarchy and rebuild every Map/Set here even when the scene didn't change.
   // id → part, for the O(1) lookups the row handlers do (they read it through the `live` ref)
-  const partsById = useMemo(() => new Map(parts.map((p) => [p.id, p])), [parts])
+  const partsById = useMemo(() => indexParts(parts), [parts])
   // every part's row label, in one pass (partDisplayName per row would rescan the scene per row). A
   // custom part's label comes from its package name, which can change with `parts` untouched; hence
   // packageRev, as in renderRows below.
@@ -491,8 +491,8 @@ export function SceneTree({ store, state, controller }: SceneTreeProps) {
     () =>
       filtering
         ? parts.filter((p) => matchesTreeFilter(p, displayNames.get(p.id) ?? p.id, q)).map((part) => ({ part, depth: 0, hasChildren: false }))
-        : orderedTree(parts, (id) => collapsed.has(id)),
-    [parts, displayNames, filtering, q, collapsed],
+        : orderedTree(parts, (id) => collapsed.has(id), partsById),
+    [parts, partsById, displayNames, filtering, q, collapsed],
   )
   // part-scene focus ("open scene"): the dock shows only the opened part + its subtree as the tree.
   const focusId = state.focusedPartId
@@ -614,7 +614,7 @@ export function SceneTree({ store, state, controller }: SceneTreeProps) {
   const padTop = firstIdx * pitch
   const padBottom = Math.max(0, (total - lastIdx) * pitch)
   // a part hidden directly or via a hidden ancestor reads dimmed
-  const effHidden = useMemo(() => effectivelyHiddenSet(parts), [parts])
+  const effHidden = useMemo(() => effectivelyHiddenSet(parts, partsById), [parts, partsById])
   // reorder/reparent by drag only against the full, unfiltered tree
   const canReorder = !filtering
 

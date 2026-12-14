@@ -11,11 +11,10 @@ import type { PartInstance } from '../types'
 
 /** map of parent id -> its direct children, in their `parts` array order */
 function childrenByParent(parts: readonly PartInstance[]): Map<string, PartInstance[]> {
-  const present = new Set(parts.map((p) => p.id))
   const byParent = new Map<string, PartInstance[]>()
   for (const p of parts) {
     const parent = p.parent
-    if (parent === undefined || !present.has(parent)) continue
+    if (parent === undefined) continue
     const list = byParent.get(parent)
     if (list) list.push(p)
     else byParent.set(parent, [p])
@@ -25,17 +24,9 @@ function childrenByParent(parts: readonly PartInstance[]): Map<string, PartInsta
 
 /** map of id -> part, for callers that walk many parent chains against one scene (later duplicates win) */
 export function partsById(parts: readonly PartInstance[]): Map<string, PartInstance> {
-  return new Map(parts.map((p) => [p.id, p]))
-}
-
-/** depth-first descendants of `id` (excluding `id`) appended to `out`, skipping ids already in `seen` */
-function collectDescendants(byParent: Map<string, PartInstance[]>, id: string, seen: Set<string>, out: string[]): void {
-  for (const child of byParent.get(id) ?? []) {
-    if (seen.has(child.id)) continue // cyclic data: don't loop
-    seen.add(child.id)
-    out.push(child.id)
-    collectDescendants(byParent, child.id, seen, out)
-  }
+  const byId = new Map<string, PartInstance>()
+  for (const p of parts) byId.set(p.id, p)
+  return byId
 }
 
 /** direct children of `id`, in array order */
@@ -45,8 +36,19 @@ export function childIdsOf(parts: readonly PartInstance[], id: string): string[]
 
 /** every descendant id of `id` (depth-first, excluding `id` itself), cycle-safe */
 export function descendantIds(parts: readonly PartInstance[], id: string): string[] {
+  if (!parts.some((p) => p.parent === id) || !parts.some((p) => p.id === id)) return []
+  const byParent = childrenByParent(parts)
+  const pending = [id]
+  const seen = new Set<string>()
   const out: string[] = []
-  collectDescendants(childrenByParent(parts), id, new Set<string>([id]), out)
+  while (pending.length) {
+    const next = pending.pop()!
+    if (seen.has(next)) continue
+    seen.add(next)
+    if (next !== id) out.push(next)
+    const children = byParent.get(next)
+    if (children) for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]!.id)
+  }
   return out
 }
 
@@ -56,17 +58,27 @@ export function descendantIds(parts: readonly PartInstance[], id: string): strin
  * and the set a delete/duplicate acts on.
  */
 export function subtreeIds(parts: readonly PartInstance[], ids: Iterable<string>): string[] {
-  // one children index and one seen set for every id: a drag calls this per frame, and a node already
-  // seen has had its subtree collected, so skipping it loses nothing
-  const byParent = childrenByParent(parts)
-  const set = new Set<string>()
-  const collected: string[] = []
-  for (const id of ids) {
-    if (set.has(id)) continue
-    set.add(id)
-    collectDescendants(byParent, id, set, collected)
+  const wanted = new Set(ids)
+  if (!wanted.size) return []
+  // Most drags move leaves. Only index children if a selected id could be a parent.
+  const roots: string[] = []
+  let hasChildren = false
+  for (const p of parts) {
+    if (wanted.has(p.id)) roots.push(p.id)
+    if (p.parent !== undefined && wanted.has(p.parent)) hasChildren = true
   }
-  return parts.filter((p) => set.has(p.id)).map((p) => p.id)
+  if (!hasChildren || !roots.length) return roots
+  // Start from present ids only. A dangling parent cannot carry its children.
+  const byParent = childrenByParent(parts)
+  const set = new Set(roots)
+  // Set iteration visits newly added descendants once, including in cyclic scenes.
+  for (const id of set) {
+    const children = byParent.get(id)
+    if (children) for (const child of children) set.add(child.id)
+  }
+  const out: string[] = []
+  for (const p of parts) if (set.has(p.id)) out.push(p.id)
+  return out
 }
 
 /**
@@ -138,7 +150,7 @@ export function reseatContainers(parts: readonly PartInstance[], isContainer: (p
  * visible: hiding a part's ancestor would inherit-hide the part itself.
  */
 export function ancestorIds(parts: readonly PartInstance[], nodeId: string): string[] {
-  const byId = new Map(parts.map((p) => [p.id, p]))
+  const byId = partsById(parts)
   const out: string[] = []
   const seen = new Set<string>([nodeId])
   let cur: string | undefined = byId.get(nodeId)?.parent
@@ -251,27 +263,36 @@ export function groupRoot(
  * or any part with such an ancestor (visibility is inherited down the tree).
  * Cycle-safe. Visual/picking only; the sim is unaffected.
  */
-export function effectivelyHiddenSet(parts: readonly PartInstance[]): Set<string> {
-  const byId = new Map(parts.map((p) => [p.id, p]))
-  const memo = new Map<string, boolean>()
-  const hidden = (id: string, stack: Set<string>): boolean => {
-    const cached = memo.get(id)
-    if (cached !== undefined) return cached
-    const p = byId.get(id)
-    let result: boolean
-    if (!p) result = false
-    else if (p.visible === false) result = true
-    else if (p.parent === undefined || stack.has(id)) result = false // root or cyclic
-    else {
-      stack.add(id)
-      result = hidden(p.parent, stack)
-      stack.delete(id)
-    }
-    memo.set(id, result)
-    return result
-  }
+export function effectivelyHiddenSet(parts: readonly PartInstance[], index?: ReadonlyMap<string, PartInstance>): Set<string> {
   const out = new Set<string>()
-  for (const p of parts) if (hidden(p.id, new Set())) out.add(p.id)
+  if (!parts.some((p) => p.visible === false)) return out
+  const byId = index ?? partsById(parts)
+  const memo = new Map<string, boolean>()
+  const path: string[] = []
+  for (const part of parts) {
+    let id: string | undefined = part.id
+    let hidden = false
+    while (id !== undefined) {
+      const known = memo.get(id)
+      if (known !== undefined) {
+        hidden = known
+        break
+      }
+      const p = byId.get(id)
+      if (!p) break
+      hidden = p.visible === false
+      // A second visit on this path closes a cycle with no hidden ancestor.
+      memo.set(id, hidden)
+      if (hidden) break
+      path.push(id)
+      id = p.parent
+    }
+    if (hidden) {
+      for (const child of path) memo.set(child, true)
+      out.add(part.id)
+    }
+    path.length = 0
+  }
   return out
 }
 
@@ -290,33 +311,37 @@ export interface TreeRow {
 export function orderedTree(
   parts: readonly PartInstance[],
   isCollapsed?: (id: string) => boolean,
+  index?: ReadonlyMap<string, PartInstance>,
 ): TreeRow[] {
   const byParent = childrenByParent(parts)
-  const present = new Set(parts.map((p) => p.id))
+  const present = index ?? partsById(parts)
   const isRoot = (p: PartInstance) => p.parent === undefined || !present.has(p.parent)
-  // reachability from roots, ignoring collapse, so the leftover pass below can tell
-  // a collapse-hidden node (reachable) apart from a cycle-orphaned one (unreachable)
-  const reachable = new Set<string>()
-  const mark = (id: string): void => {
-    if (reachable.has(id)) return
-    reachable.add(id)
-    for (const child of byParent.get(id) ?? []) mark(child.id)
-  }
-  for (const p of parts) if (isRoot(p)) mark(p.id)
-
   const rows: TreeRow[] = []
   const seen = new Set<string>()
-  const emit = (part: PartInstance, depth: number): void => {
-    if (seen.has(part.id)) return // cyclic data guard
-    seen.add(part.id)
-    const children = byParent.get(part.id) ?? []
-    rows.push({ part, depth, hasChildren: children.length > 0 })
-    if (isCollapsed?.(part.id)) return
-    for (const child of children) emit(child, depth + 1)
+  const pending: PartInstance[] = []
+  const depths: number[] = []
+  const emit = (root: PartInstance, recovering: boolean): void => {
+    pending.push(root)
+    depths.push(0)
+    while (pending.length) {
+      const part = pending.pop()!
+      const depth = depths.pop()!
+      if (seen.has(part.id)) continue
+      seen.add(part.id)
+      const children = byParent.get(part.id)
+      // Negative depth marks descendants of a collapsed root as reachable without showing them.
+      if (depth >= 0) rows.push({ part, depth, hasChildren: !!children })
+      const skip = depth < 0 || isCollapsed?.(part.id)
+      if (!children || (recovering && skip)) continue
+      for (let i = children.length - 1; i >= 0; i--) {
+        pending.push(children[i]!)
+        depths.push(skip ? -1 : depth + 1)
+      }
+    }
   }
-  for (const p of parts) if (isRoot(p)) emit(p, 0)
+  for (const p of parts) if (isRoot(p)) emit(p, false)
   // any part not reachable from a root (only possible with cyclic data, which
   // sanitizeParents normally prevents) still renders, so nothing vanishes
-  for (const p of parts) if (!reachable.has(p.id)) emit(p, 0)
+  if (seen.size < parts.length) for (const p of parts) if (!seen.has(p.id)) emit(p, true)
   return rows
 }

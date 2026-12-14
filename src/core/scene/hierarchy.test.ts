@@ -8,6 +8,7 @@ import {
   groupRoot,
   isAncestor,
   orderedTree,
+  partsById,
   reseatContainers,
   sanitizeParents,
   subtreeIds,
@@ -32,6 +33,32 @@ function part(id: string, parent?: string, extra?: Partial<PartInstance>): PartI
 const tree = () => [part('a'), part('b', 'a'), part('c', 'a'), part('d', 'b'), part('e')]
 
 describe('hierarchy', () => {
+  it('ignores missing selections even when a part names them as its parent', () => {
+    const parts = [part('orphan', 'missing'), ...tree()]
+    expect(descendantIds(parts, 'missing')).toEqual([])
+    expect(subtreeIds(parts, ['missing', 'b'])).toEqual(['b', 'd'])
+    expect(subtreeIds(parts, ['e', 'd', 'e'])).toEqual(['d', 'e'])
+    expect(subtreeIds(parts, [])).toEqual([])
+  })
+
+  it('keeps collapsed descendants out of cycle recovery and propagates hidden flags through cycles', () => {
+    const parts = [...tree(), part('x', 'y'), part('y', 'x', { visible: false }), part('z', 'x')]
+    const index = partsById(parts)
+    expect(orderedTree(parts, id => id === 'a' || id === 'x', index).map(r => r.part.id))
+      .toEqual(['a', 'e', 'x', 'y', 'z'])
+    expect([...effectivelyHiddenSet(parts, index)]).toEqual(['x', 'y', 'z'])
+    expect(subtreeIds(parts, ['x'])).toEqual(['x', 'y', 'z'])
+  })
+
+  it('handles deep child-first hierarchies without recursive walks', () => {
+    const parts = Array.from({ length: 12000 }, (_, i) =>
+      i ? part(String(i), String(i - 1)) : part('0', undefined, { visible: false })).reverse()
+    expect(effectivelyHiddenSet(parts).size).toBe(parts.length)
+    expect(descendantIds(parts, '0')).toHaveLength(parts.length - 1)
+    expect(orderedTree(parts).at(-1)?.depth).toBe(parts.length - 1)
+    expect(orderedTree(parts, id => id === '0')).toHaveLength(1)
+  })
+
   it('childIdsOf returns direct children in array order', () => {
     expect(childIdsOf(tree(), 'a')).toEqual(['b', 'c'])
     expect(childIdsOf(tree(), 'b')).toEqual(['d'])
