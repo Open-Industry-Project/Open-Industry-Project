@@ -10,6 +10,7 @@ import type { PartInstance } from '../core/types'
 import { SCENE_VERSION } from '../core/types'
 import { buildPackage } from './buildPackage'
 import type { PackageManifest } from './buildPackage'
+import type { SensorRegistry } from './sensorRegistry'
 import { SimWorld } from './world'
 
 // Product state in a real SimWorld: ctx.join / mark / marked and a beam's marks (and the host's own split), driven by small test parts
@@ -175,6 +176,23 @@ function splitAll(w: SimWorld): void {
 }
 
 describe('unit loads (ctx.join, and the host taking one apart)', () => {
+  it('rechecks exact zone membership after moves within and across cached floor cells', () => {
+    const w = world([{ ...load()[1]!, id: 'case', position: [1, 1, 1] }], false)
+    for (let i = 0; i < 70; i++) w.spawnBoxAt(20 + i, 1, 1, 0.1, 0.1, 0.1)
+    const { sensors } = w as unknown as { sensors: SensorRegistry }
+    const zone = { name: 'pick', cx: 1, cy: 1, cz: 1, hx: 0.1, hy: 0.1, hz: 0.1, cos: 1, sin: 0 }
+    expect(sensors.rowsInZone(zone)).toEqual([0])
+    w.moveBody('case', [1.5, 1, 1], null)
+    expect(sensors.rowsInZone(zone)).toEqual([])
+    w.moveBody('case', [5, 1, 1], null)
+    expect(sensors.rowsInZone({ ...zone, cx: 5 })).toEqual([0])
+    w.moveBody('case', [1, 1, 1], null)
+    expect(sensors.rowsInZone(zone)).toEqual([0])
+    w.spawnBoxAt(1, 1, 1, 0.1, 0.1, 0.1)
+    expect(sensors.rowsInZone(zone)).toEqual([0, 71])
+    w.dispose()
+  })
+
   it('keeps separated runs of the same load aligned across a worker frame transfer and split', () => {
     const parts = load()
     parts.splice(4, 0, { ...parts[1]!, id: 'loose', position: [5, 1, 5] })

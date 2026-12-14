@@ -27,6 +27,15 @@ import type { JoltModule, LiveBox, PartGroup, StepClock, UnitLoad } from './worl
 const GRID_CELL = 2
 export const GRID_MIN_ROWS = 64
 const GRID_MAX_CELLS = 256
+const QUERY_SLOTS = 64
+interface CellQuery {
+  revision: number
+  x0: number
+  z0: number
+  x1: number
+  z1: number
+  rows: number[]
+}
 /** the bucket of floor cell (ix, iz) in a table of `mask + 1` buckets */
 const cellBucket = (ix: number, iz: number, mask: number): number => (Math.imul(ix, 73856093) ^ Math.imul(iz, 19349663)) & mask
 const ascending = (a: number, b: number): number => a - b
@@ -104,7 +113,9 @@ export class CargoRegistry {
   private rowGridRev = -1
   /** the largest bounding radius of any row this step: how far a beam can reach into a neighbouring cell */
   private rowGridMaxR = 0
-  private readonly nearRows: number[] = []
+  // Neighbouring rays often cover identical cells. Cache only the sorted candidates, never a hit.
+  private gridRevision = 0
+  private readonly queries = new Array<CellQuery | undefined>(QUERY_SLOTS).fill(undefined)
 
   /**
    * `boxes` is the list this registry fills (the holds read it too); `clock` + `hz` stamp spawn times and key the
@@ -659,7 +670,10 @@ export class CargoRegistry {
     if (pos && rot) this.bodyInterface.SetPositionAndRotation(id, pos, rot, J.EActivation_Activate)
     else if (pos) this.bodyInterface.SetPosition(id, pos, J.EActivation_Activate)
     else if (rot) this.bodyInterface.SetRotation(id, rot, J.EActivation_Activate)
-    if (!this.stepping) this.stepSnapStep = -1
+    if (!this.stepping) {
+      this.stepSnapStep = -1
+      this.rowGridStep = -1
+    }
   }
 
   /** SimWorld.step brackets the step with these, so placeBody knows which side of one a write is on */
@@ -776,6 +790,7 @@ export class CargoRegistry {
     if (this.rowGridStep === this.clock.step && this.rowGridRev === this.boxesRev) return
     this.rowGridStep = this.clock.step
     if (this.rowGridRev === this.boxesRev && this.sameCells(snap)) return
+    this.gridRevision++
     this.rowGridRev = this.boxesRev
     const boxes = this.boxes
     const n = boxes.length
@@ -854,8 +869,8 @@ export class CargoRegistry {
     return this.rowGridMaxR
   }
 
-  /** the rows whose centre may lie in world XZ box [x0, x1] x [z0, z1], ascending; null = scan every row */
-  rowsNear(snap: Float32Array, x0: number, z0: number, x1: number, z1: number): number[] | null {
+  /** Candidate rows in ascending order, valid until the next query. Null means scan every row. */
+  rowsNear(snap: Float32Array, x0: number, z0: number, x1: number, z1: number): readonly number[] | null {
     if (this.boxes.length < GRID_MIN_ROWS) return null
     const ix0 = Math.floor(x0 / GRID_CELL)
     const ix1 = Math.floor(x1 / GRID_CELL)
@@ -863,7 +878,16 @@ export class CargoRegistry {
     const iz1 = Math.floor(z1 / GRID_CELL)
     if (!((ix1 - ix0 + 1) * (iz1 - iz0 + 1) <= GRID_MAX_CELLS)) return null // huge, or not finite
     this.ensureRowGrid(snap)
-    const out = this.nearRows
+    const span = (ix1 - ix0) * 7 + (iz1 - iz0) * 13
+    const slot = cellBucket(ix0, iz0, QUERY_SLOTS - 1) ^ (span & (QUERY_SLOTS - 1))
+    const q = this.queries[slot] ??= { revision: -1, x0: 0, z0: 0, x1: 0, z1: 0, rows: [] }
+    if (q.revision === this.gridRevision && q.x0 === ix0 && q.z0 === iz0 && q.x1 === ix1 && q.z1 === iz1) return q.rows
+    q.revision = this.gridRevision
+    q.x0 = ix0
+    q.z0 = iz0
+    q.x1 = ix1
+    q.z1 = iz1
+    const out = q.rows
     out.length = 0
     const { gridMask: mask, gridStart: start, gridRows: rows, rowCellX: cellX, rowCellZ: cellZ } = this
     for (let ix = ix0; ix <= ix1; ix++) {
@@ -875,7 +899,7 @@ export class CargoRegistry {
         }
       }
     }
-    return out.sort(ascending)
+    return out.length < 2 ? out : out.sort(ascending)
   }
 
   /** Whether {@link rowsNear} would answer with no rows, and null where it answers null. It stops at the first cell
