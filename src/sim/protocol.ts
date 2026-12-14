@@ -107,10 +107,8 @@ export type MainToWorker =
 /** cumulative physics step-cost counters since run start - window-diff two frames' values to
  *  get avg step cost over the window (e2e/threaded-jolt-bench.mjs, StatsOverlay's `phys` line).
  *  bodies includes statics; active = awake rigid bodies (validates that a bench's cargo hasn't
- *  gone to sleep). frameTotalMs/frames time world.frame() - the per-body WASM-getter walk that
- *  builds the frame arrays - measured separately from stepping to size a native batch-snapshot
- *  candidate. plcTotalMs times the interleaved ST scans (PlcHost) - also separate, so the
- *  bench's step numbers stay Jolt-only. */
+ *  gone to sleep). frameTotalMs covers cargo frame assembly, part record encoding and
+ *  draining events before posting. plcTotalMs times the interleaved ST scans separately. */
 export type StepStats = {
   totalMs: number
   steps: number
@@ -190,6 +188,8 @@ export type WorkerToMain =
       colors: Float32Array
       kinds: Uint8Array
       caps: Uint8Array
+      /** Pose rows changed since the previous publication. Absent on a full refresh. */
+      poseRows?: Uint32Array
       // sent only as far as they changed: see frameWire.ts. One of `partIds` / `partIdsKept` is always
       // present; neither `dressings` nor `dressingsPatch` = nothing is dressed.
       partIds?: readonly (string | null)[]

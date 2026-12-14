@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BoxFrame } from '../core/frame'
+import { PoseCursor } from '../core/cargoChanges'
 import type { SceneJSON } from '../core/types'
 import type { WorkerToMain } from './protocol'
 
@@ -21,7 +22,7 @@ class FakeWorker {
   addEventListener(): void {}
 }
 
-type Wire = Pick<Extract<WorkerToMain, { type: 'frame' }>, 'partIds' | 'partIdsKept' | 'dressings' | 'dressingsPatch'>
+type Wire = Pick<Extract<WorkerToMain, { type: 'frame' }>, 'partIds' | 'partIdsKept' | 'dressings' | 'dressingsPatch' | 'poseRows'>
 
 function frame(n: number, wire: Wire): WorkerToMain {
   return {
@@ -55,6 +56,27 @@ const film = { anchor: 1, id: 'film', min: [0, 0, 0] as [number, number, number]
 
 describe('SimClient frame wire', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it('bridges one skipped pose update only while owners stay the same', async () => {
+    const { client, frames, deliver } = await makeClient()
+    client.start({ parts: [] } as unknown as SceneJSON)
+    const cursor = new PoseCursor()
+    const next = () => cursor.read(frames[frames.length - 1]!)
+    deliver(frame(2, { partIds: ['a', 'b'] }))
+    expect(next()).toBeUndefined()
+    const update = frame(2, { partIdsKept: true, poseRows: Uint32Array.of(1) })
+    deliver(update)
+    expect(next()).toEqual(Uint32Array.of(1))
+    deliver(update)
+    deliver(update)
+    expect(next()).toEqual(Uint32Array.of(1))
+    deliver(update)
+    deliver(update)
+    deliver(update)
+    expect(next()).toBeUndefined()
+    deliver(frame(2, { partIds: ['b', 'a'], poseRows: new Uint32Array() }))
+    expect(next()).toBeUndefined()
+  })
 
   it('decodes a frame it drops while stopped, so the next "kept" frame carries the right ids', async () => {
     const { client, frames, deliver } = await makeClient()

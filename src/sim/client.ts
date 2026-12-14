@@ -1,5 +1,6 @@
 import type { RunLog } from './runLog'
 import type { BoxFrame } from '../core/frame'
+import { PoseStream } from '../core/cargoChanges'
 import { FlowFactLog } from '../core/flow/flowFactLog'
 import type { TagChange } from '../core/live/tagChanges'
 import { InterventionLog } from '../core/flow/interventions'
@@ -102,6 +103,7 @@ export class SimClient {
   /** the last `partIds` / `dressings` the worker sent: it omits them while unchanged (frameWire.ts), and every
    *  frame handed on re-attaches these, so consumers still see a complete BoxFrame */
   private readonly frameWire = new FrameWireDecoder()
+  private framePoses = new PoseStream()
   /** The step rate the running world was built at; null while stopped. A world keeps the rate it started
    *  with, and the document's rate can move under a live run (a peer's edit in a room), so a surface that
    *  shows the rate compares against this to say the change applies on the next run. */
@@ -203,7 +205,10 @@ export class SimClient {
           // worker copies the table between two scans and counts them in the same frame: sim/worker.ts plcFrameWhole)
           this.plcState = { ...plc, inputs, outputs, watch: watch ?? this.plcState?.watch ?? {}, watchScans: watch ? plc.scansRun : (this.plcState?.watchScans ?? plc.scansRun) }
         } else this.plcState = null
-        if (!this._running) return
+        if (!this._running) {
+          this.framePoses = new PoseStream()
+          return
+        }
         // a paused frame advanced no sim time: sampling it would measure real time passing with the sim still
         if (!msg.paused) this.clock.sample(performance.now(), msg.simTime, this.requestedScale)
         const frame: BoxFrame = {
@@ -223,6 +228,7 @@ export class SimClient {
           ...(this.frameWire.shapes ? { shapes: this.frameWire.shapes, shapeRefs: this.frameWire.shapeRefs } : {}),
           ...(this.frameWire.loads ? { loads: this.frameWire.loads } : {}),
         }
+        this.framePoses.publish(frame, msg.partIdsKept && !msg.shapes && !msg.shapeRefsNew ? msg.poseRows : undefined)
         this.frameTap?.(frame)
         this.onFrame(frame)
         if (msg.breakpoint) this.onBreakpoint()

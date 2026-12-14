@@ -20,6 +20,7 @@ import { PlcThread, PlcThreadFault, plcThreadWanted, startPlcThread, type PlcThr
 import type { WatchPlan } from '../plc/types'
 import type { MainToWorker, WorkerToMain } from './protocol'
 import { FrameWireEncoder, RecordEncoder } from './frameWire'
+import { PoseCursor } from '../core/cargoChanges'
 import { applyInput, directInput, interventionNote, needsScan } from './runInputs'
 import type { Intervention } from '../core/flow/interventions'
 import { runStimuli } from './runStimuli'
@@ -119,7 +120,7 @@ let queue: Promise<void> = Promise.resolve()
 let stepMsTotal = 0
 let stepMsMax = 0
 let stepsDone = 0
-// world.frame() cost (the per-body WASM-getter walk), timed separately from stepping
+// Frame assembly and part record encoding, timed separately from stepping.
 let frameMsTotal = 0
 let framesDone = 0
 // interleaved PLC scan cost (plc.interleave): the third consumer of this thread's step budget,
@@ -618,6 +619,8 @@ function advance(w: SimWorld, stepSec: number): BreakpointHit | undefined {
 // partIds + dressings go out only when they changed (frameWire.ts); reset whenever the world is rebuilt or
 // dropped, so a new world's first frame carries both in full
 const frameWire = new FrameWireEncoder()
+const publishedPoses = new PoseCursor()
+const sharedFrames = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer !== 'undefined'
 function resetFrameWire(): void {
   frameWire.reset()
   plcIoSentFor = null
@@ -631,7 +634,9 @@ function resetFrameWire(): void {
 function postFrame(w: SimWorld, held: boolean, fullWatch = false, breakpoint?: BreakpointHit): void {
   const plcTransfer: Transferable[] = []
   const tf = performance.now()
-  const f = w.frame()
+  const { frame: f, records } = w.publicationFrame(sharedFrames, frameWire)
+  if (!sharedFrames) plcTransfer.push(f.ids.buffer as ArrayBuffer)
+  const poseRows = publishedPoses.read(f)
   const flowFacts = w.drainFlowFacts()
   const tagChanges = w.drainTagChanges()
   const notes = interventions.splice(0)
@@ -652,8 +657,9 @@ function postFrame(w: SimWorld, held: boolean, fullWatch = false, breakpoint?: B
       colors: f.colors,
       kinds: f.kinds,
       caps: f.caps!,
+      poseRows,
       ...frameWire.encode(f.partIds, f.dressings, f.shapes, f.shapeRefs, f.loads),
-      ...frameWire.encodeRecords(f),
+      ...records,
       ...(held ? { paused: true as const } : {}),
       ...(plc ? { plc: plcFrame(plc, fullWatch, plcTransfer) } : {}),
       ...(breakpoint ? { breakpoint } : {}),
@@ -664,10 +670,7 @@ function postFrame(w: SimWorld, held: boolean, fullWatch = false, breakpoint?: B
       ...(cut ? { replayCut: { reason: cut.reason, t: cut.step / w.hz } } : {}),
       stepStats: { totalMs: stepMsTotal, steps: stepsDone, maxMs: stepMsMax, frameTotalMs: frameMsTotal, frames: framesDone, plcTotalMs: plcMsTotal, ...(plc ? { plcSplit: { ...plc.perf } } : {}), ...(plc instanceof PlcThread ? { plcThread: true as const } : {}), ...(plc && plcKept ? { plcKept: true as const } : {}), worstStep: { ...w.worstStep }, overBudgetSteps: w.overBudgetSteps, ...(w.physicsErrors.steps > 0 ? { physicsErrors: { ...w.physicsErrors } } : {}), ...(w.perfParts ? { worstScriptCall: { ...w.worstScriptCall } } : {}), phases: { ...w.phaseMs, ...w.scriptPerf() }, scriptMsByPart: Object.fromEntries(w.scriptMsByPart), rigMsByPart: Object.fromEntries(w.rigMsByPart), ...w.bodyStats() },
     },
-    [
-      f.ids.buffer as ArrayBuffer, // all seven cargo columns share this allocation (frameBuild.ts)
-      ...plcTransfer,
-    ],
+    plcTransfer,
   )
 }
 
