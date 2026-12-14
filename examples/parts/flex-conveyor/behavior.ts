@@ -155,9 +155,10 @@ function flexStations(points, n) {
   return { stations: best, headings, pitch: Math.hypot(best[1][0] - best[0][0], best[1][1] - best[0][1]) }
 }
 
-// the fit only changes when the points do: cache it on their JSON
-let fitKey = ''
-let fit = null
+// The path is fixed for this behavior instance. Keep the hinge commands and zone buffers across steps.
+const hinges = []
+const eyes = new Array(N).fill(false)
+const speeds = new Array(N).fill(0)
 // accumulation state: the part's own clock, and when a case last left the discharge eye (for the release spacing)
 let clock = 0
 let lastExit = -1e9
@@ -316,17 +317,18 @@ definePart({
   },
   step(ctx) {
     const p = ctx.params
-    const key = JSON.stringify(p.points)
-    if (key !== fitKey || !fit) { fit = flexStations(p.points, N); fitKey = key }
-    // each hinge turns by the change of heading between its two sections; the first sets the bed off the infeed
-    let prev = 0
-    for (let i = 0; i < N; i++) {
-      let d = fit.headings[i] - prev
-      while (d > Math.PI) d -= 2 * Math.PI
-      while (d < -Math.PI) d += 2 * Math.PI
-      ctx.setJoint('h' + i, d)
-      prev = fit.headings[i]
+    if (!hinges.length) {
+      const { headings } = flexStations(p.points, N)
+      let prev = 0
+      for (let i = 0; i < N; i++) {
+        let d = headings[i] - prev
+        while (d > Math.PI) d -= 2 * Math.PI
+        while (d < -Math.PI) d += 2 * Math.PI
+        hinges.push({ joint: 'h' + i, angle: d, eye: 'e' + i })
+        prev = headings[i]
+      }
     }
+    for (const hinge of hinges) ctx.setJoint(hinge.joint, hinge.angle)
     const fpm = p.fpmUnits === true
     const setpointTag = fpm ? p.speedFpmTag : p.speedTag
     const setpointMs = (setpointTag ? ctx.readNumber(setpointTag) : fpm ? p.speedFpm : p.speed) * (fpm ? FPM_MS : 1)
@@ -349,16 +351,19 @@ definePart({
     // ZERO-PRESSURE ACCUMULATION, zone i = section i. A zone is FULL when its eye sees a case and it is stopped; a zone
     // runs unless it holds a case (its eye) and the zone ahead is full. The discharge zone is full while it holds a
     // case it has not been told to release, so a queue backs up from the discharge end, one case a zone, never touching.
-    const eye = []
-    for (let i = 0; i < N; i++) eye.push(ctx.sense('e' + i).hit)
+    eyes[0] = loadCovered
+    for (let i = 1; i < N; i++) eyes[i] = ctx.sense(hinges[i].eye).hit
     const released = !ctx.tagDriven(p.releaseTag) || ctx.readTag(p.releaseTag)
     // the release is metered: a case that has just left the discharge eye holds the next one for meterGap seconds
-    if (lastEye && !eye[N - 1]) lastExit = clock
-    lastEye = eye[N - 1]
+    if (lastEye && !eyes[N - 1]) lastExit = clock
+    lastEye = eyes[N - 1]
     const metered = clock - lastExit >= (p.meterGap || 0)
-    const run = new Array(N)
-    run[N - 1] = !eye[N - 1] || (released && metered)
-    for (let i = N - 2; i >= 0; i--) run[i] = !(eye[i] && eye[i + 1] && !run[i + 1])
-    ctx.setSurfaceSpeed(run.map((r) => (r ? commanded : 0)))
+    let moving = !lastEye || (released && metered)
+    speeds[N - 1] = moving ? commanded : 0
+    for (let i = N - 2; i >= 0; i--) {
+      moving = !(eyes[i] && eyes[i + 1] && !moving)
+      speeds[i] = moving ? commanded : 0
+    }
+    ctx.setSurfaceSpeed(speeds)
   },
 })

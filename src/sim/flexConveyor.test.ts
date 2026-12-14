@@ -9,6 +9,7 @@ import { clearPackages } from '../core/parts/partRegistry'
 import { validateScene } from '../core/scene/scene'
 import { SCENE_VERSION } from '../core/types'
 import { buildPackage } from './buildPackage'
+import { create, destroy, stepDirect } from './embeddedBehavior'
 import type { PackageManifest } from './buildPackage'
 import { SimWorld } from './world'
 
@@ -117,6 +118,27 @@ describe('Flex Conveyor (SDK part, headless)', () => {
       expect(lowest, 'the case dropped off the bed on the way').toBeGreaterThan(H)
     })
   }
+
+  it('refreshes every zone and releases on the exact metering tick', () => {
+    const handle = create(loadExample('flex-conveyor').behavior, JSON.stringify({
+      points: SHAPES.straight, speed: 1, fpmUnits: false, accumulate: true, releaseTag: 'Rel', meterGap: 0.25,
+    }))
+    const run = (occupied: number, release: boolean) => {
+      const beams = Object.fromEntries(Array.from({ length: occupied }, (_, i) =>
+        ['e' + i, { hit: true, distance: 0.1, color: [1, 0, 0] as [number, number, number] }]))
+      return stepDirect(handle, { beams, tags: { Rel: release }, driven: { Rel: true } }, 0.125)!.deckSpeed
+    }
+    try {
+      const stopped = run(N, false)
+      expect(stopped).toEqual(new Array(N).fill(0))
+      expect(run(N - 1, true)).toEqual(new Array(N).fill(1))
+      expect(run(N, true)).toEqual(new Array(N).fill(0))
+      expect(run(N, true)).toEqual(new Array(N).fill(1))
+      expect(stopped).toEqual(new Array(N).fill(0))
+    } finally {
+      destroy(handle)
+    }
+  })
 
   // Zero-pressure accumulation: every section is a zone with its own eye. Cases put down as a loader does (the load
   // eye lets the next one down once the last has cleared it: ~0.3 m behind) must queue a zone apart and stand still
