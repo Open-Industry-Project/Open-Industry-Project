@@ -5,6 +5,11 @@
 import * as behavior from './embeddedBehavior'
 import { flatRecEq } from './worldTypes'
 import type { BehaviorRecord } from './worldTypes'
+import type { TagChange } from '../core/live/tagChanges'
+
+/** Changes logged and not yet drained beyond this are counted and not kept: a frame drains them, so only a loop that
+ *  stopped posting frames gets here. */
+const TAG_LOG_LIMIT = 100_000
 
 export class BehaviorBus {
   // custom-part behavior scripts (src/sim/embeddedBehavior.ts) driving a deck's surface velocity each
@@ -44,6 +49,50 @@ export class BehaviorBus {
   private tagsRev = 0
   private flatRev = -1
   private flat: Record<string, number | boolean | string> = {}
+
+  // Every tag change at this boundary, at the step it happened (core/live/tagChanges.ts), for the recording. Null
+  // while off. The tables are replaced only when a value changes, so a step with no change costs one identity test.
+  private changeLog: TagChange[] | null = null
+  private loggedInputs: Record<string, number | boolean | string> = {}
+  private stepTime = 0
+  /** changes not kept because nothing drained the log */
+  tagChangesLost = 0
+
+  /** Start (an empty log, so the first step logs every value as it is) or stop logging tag changes. */
+  recordTagChanges(on: boolean): void {
+    this.changeLog = on ? [] : null
+    this.loggedInputs = {}
+    if (!on) return
+    // the tags parts hold already: they change only when a part writes again, so log them as they are
+    for (const b of this.behaviors) {
+      if (!b.partId || !b.tags) continue
+      for (const tag in b.tags) this.logChange({ t: this.stepTime, tag, value: b.tags[tag]!, part: b.partId })
+    }
+  }
+
+  /** the changes logged since the last drain, oldest first */
+  drainTagChanges(): TagChange[] {
+    const log = this.changeLog
+    if (!log || log.length === 0) return []
+    this.changeLog = []
+    return log
+  }
+
+  private logChange(c: TagChange): void {
+    const log = this.changeLog!
+    if (log.length >= TAG_LOG_LIMIT) this.tagChangesLost++
+    else log.push(c)
+  }
+
+  /** A step's parts phase begins at sim time `t`: log what the parts are handed, where it changed. */
+  beginTick(t: number): void {
+    this.stepTime = t
+    if (!this.changeLog || this.inputTags === this.loggedInputs) return
+    const was = this.loggedInputs
+    const now = this.inputTags
+    for (const tag in now) if (now[tag] !== was[tag]) this.logChange({ t, tag, value: now[tag]! })
+    this.loggedInputs = now
+  }
 
   /** attach a record; it runs after every record attached before it */
   add(rec: BehaviorRecord): void {
@@ -115,6 +164,10 @@ export class BehaviorBus {
     if (held === tags || (held !== undefined && sameTags(held, tags))) return
     ;(b as { tags?: Record<string, number | boolean | string> }).tags = tags
     this.tagsRev++
+    if (this.changeLog && b.partId) {
+      const t = this.stepTime
+      for (const tag in tags) if (!held || held[tag] !== tags[tag]) this.logChange({ t, tag, value: tags[tag]!, part: b.partId })
+    }
   }
 
   /** part→PLC: the tags behaviors wrote on the last step, flattened across parts in attach order, last wins,

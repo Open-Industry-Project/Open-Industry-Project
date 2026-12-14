@@ -48,3 +48,40 @@ describe("the parts' input tags", () => {
     expect(only.tags).toBe(links)
   })
 })
+
+// The recording keeps every tag change at this boundary exactly (core/live/tagChanges.ts), so a pulse one step long
+// that the 20 Hz frames would miss is still there.
+describe('the tag change log', () => {
+  it('logs each change in both directions at its step, a one-step pulse included, and nothing while off', () => {
+    const bus = new BehaviorBus()
+    const eye = { partId: 'eye1' } as BehaviorRecord
+    const loose = {} as BehaviorRecord // no part id: its tags reach no controller, so they are not logged
+    bus.behaviors.push(eye, loose)
+    const step = (t: number, inputs: Record<string, boolean>, seen: boolean): void => {
+      bus.setInputTags(inputs)
+      bus.beginTick(t)
+      bus.partsPhase(true)
+      bus.setPartTags(eye, { Seen: seen })
+      bus.setPartTags(loose, { Other: seen })
+      bus.partsPhase(false)
+    }
+    step(0, { Run: false }, false)
+    expect(bus.drainTagChanges()).toEqual([])
+    bus.recordTagChanges(true)
+    // what parts hold already is logged on turning on
+    expect(bus.drainTagChanges()).toEqual([{ t: 0, tag: 'Seen', value: false, part: 'eye1' }])
+    step(0.001, { Run: false }, true)
+    step(0.002, { Run: true }, false)
+    step(0.003, { Run: true }, false)
+    expect(bus.drainTagChanges()).toEqual([
+      { t: 0.001, tag: 'Run', value: false },
+      { t: 0.001, tag: 'Seen', value: true, part: 'eye1' },
+      { t: 0.002, tag: 'Run', value: true },
+      { t: 0.002, tag: 'Seen', value: false, part: 'eye1' },
+    ])
+    expect(bus.drainTagChanges()).toEqual([])
+    bus.recordTagChanges(false)
+    step(0.004, { Run: false }, true)
+    expect(bus.drainTagChanges()).toEqual([])
+  })
+})
