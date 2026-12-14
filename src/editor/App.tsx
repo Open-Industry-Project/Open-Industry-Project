@@ -53,7 +53,6 @@ import { subscribeWalkthrough, walkthroughShown } from './tutorial/walkthrough'
 import { PHONE_QUERY } from './demo/phoneDemo'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import { DesktopUpdateToast } from './components/DesktopUpdateToast'
-import { BenchOverlay } from './components/BenchOverlay'
 import { BENCH_STORAGE_KEY, BenchRun, createScreenWakeLock, readBenchParams, readSavedBench } from './bench'
 import { StatsOverlay } from './components/StatsOverlay'
 import type { FrameStats } from './components/StatsOverlay'
@@ -143,6 +142,7 @@ const AssignControllerDialog = lazy(() => import('./components/plc/AssignControl
 // Settings and the test results are opened on demand too; lazy, they kept the eager-JS budget (scripts/lib/eager-js.mjs)
 // from a raise when the flow-facts and rig-gizmo work grew the first frame
 const SettingsOverlay = lazy(() => import('./components/SettingsOverlay').then((m) => ({ default: m.SettingsOverlay })))
+const BenchOverlay = lazy(() => import('./components/BenchOverlay').then((m) => ({ default: m.BenchOverlay })))
 const ProjectsOverlay = lazy(() => import('./components/ProjectsOverlay').then((m) => ({ default: m.ProjectsOverlay })))
 const GetPartsWindow = lazy(() => import('./components/GetPartsWindow').then((m) => ({ default: m.GetPartsWindow })))
 const PublishPartDialog = lazy(() => import('./components/PublishPartDialog').then((m) => ({ default: m.PublishPartDialog })))
@@ -1380,7 +1380,7 @@ export function App({ store, sim }: AppProps) {
         {state.showStats && !presenting && (
           <StatsOverlay frameStats={frameStats} controller={controller} view={view} running={state.running} simHz={state.simHz} timeScale={state.timeScale} />
         )}
-        {benchEnabled && <BenchOverlay run={benchRun} recovered={benchRecovered} />}
+        {benchEnabled && <Suspense fallback={null}><BenchOverlay run={benchRun} recovered={benchRecovered} /></Suspense>}
         {/* the scene's own notes - visible in pilot mode too, since walking the plant and reading the
             labels is half of what they are for */}
         <AnnotationOverlay store={store} view={view} controller={controller} show={state.showNotes} />
