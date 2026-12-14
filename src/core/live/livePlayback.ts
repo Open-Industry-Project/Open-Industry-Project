@@ -80,13 +80,20 @@ export class LivePlayback {
 
 /** `b` with every pose, joint and mobile base moved back toward `a` by 1 - t. Anything not blendable is b's. */
 export function blendFrames(a: BoxFrame, b: BoxFrame, t: number): BoxFrame {
-  const at = new Map<number, number>()
-  for (let i = 0; i < a.count; i++) at.set(a.ids[i]!, i)
+  let at: Map<number, number> | undefined
   const positions = new Float32Array(b.positions)
   const quats = new Float32Array(b.quats)
   for (let i = 0; i < b.count; i++) {
-    const j = at.get(b.ids[i]!)
-    if (j === undefined) continue
+    let j = i
+    if (i >= a.count || a.ids[i] !== b.ids[i]) {
+      if (!at) {
+        at = new Map()
+        for (let k = 0; k < a.count; k++) at.set(a.ids[k]!, k)
+      }
+      const row = at.get(b.ids[i]!)
+      if (row === undefined) continue
+      j = row
+    }
     for (let k = 0; k < 3; k++) positions[i * 3 + k] = lerp(a.positions[j * 3 + k]!, b.positions[i * 3 + k]!, t)
     let dot = 0
     for (let k = 0; k < 4; k++) dot += a.quats[j * 4 + k]! * b.quats[i * 4 + k]!

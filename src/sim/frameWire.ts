@@ -45,7 +45,7 @@ export interface RecordPatch {
  * from Infinity: an entry that changed only that way stays as the receiver has it.
  */
 export class RecordEncoder {
-  private sent: Map<string, string> | null = null // per-key JSON of what the receiver holds; null = it holds none
+  private sent: Map<string, string | number | boolean> | null = null
 
   reset(): void {
     this.sent = null
@@ -56,23 +56,30 @@ export class RecordEncoder {
       this.sent = null
       return 'none'
     }
-    const prev = this.sent
-    const next = new Map<string, string>()
+    const keys = Object.keys(record)
+    let whole = this.sent === null || this.sent.size < keys.length
+    const sent = this.sent ??= new Map<string, string | number | boolean>()
     let set: Record<string, unknown> | undefined
-    let added = false
-    for (const key of Object.keys(record)) {
-      // serialized now, while the live object holds this frame's values (postMessage clones at the same moment)
-      const json = JSON.stringify(record[key]) ?? ''
-      next.set(key, json)
-      const had = prev?.get(key)
-      if (had === json) continue
-      if (had === undefined) added = true
-      ;(set ??= {})[key] = record[key]
+    for (const key of keys) {
+      const value = record[key]
+      // PLC values are mostly numbers and booleans. Snapshot mutable records and non-finite numbers as JSON.
+      const snapshot = typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
+        ? value : JSON.stringify(value) ?? ''
+      const had = sent.get(key)
+      if (had === snapshot) continue
+      sent.set(key, snapshot)
+      if (had === undefined) whole = true
+      if (!whole) (set ??= {})[key] = value
     }
-    this.sent = next
-    if (prev === null || added) return { whole: record }
     let drop: string[] | undefined
-    if (prev.size !== next.size) for (const key of prev.keys()) if (!next.has(key)) (drop ??= []).push(key)
+    if (sent.size > keys.length) {
+      for (const key of sent.keys()) {
+        if (Object.prototype.propertyIsEnumerable.call(record, key)) continue
+        sent.delete(key)
+        if (!whole) (drop ??= []).push(key)
+      }
+    }
+    if (whole) return { whole: record }
     if (!set && !drop) return 'kept'
     return { patch: { ...(set ? { set } : {}), ...(drop ? { drop } : {}) } }
   }

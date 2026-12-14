@@ -48,8 +48,14 @@ interface BodyState extends BodyMeta {
   pos: Int32Array
   /** largest-component index, then the other three scaled by ROT_SCALE */
   rot: Int16Array
-  /** the encoder's position before this frame, while encode() writes the body's delta */
-  prev?: Int32Array
+}
+
+interface EncodedBody extends BodyState {
+  id: number
+  seen: number
+  dx: number
+  dy: number
+  dz: number
 }
 
 /** what a part's records hold per field: part id -> leaf text (LEAF_FIELDS) or name -> leaf text */
@@ -72,7 +78,7 @@ interface Tail {
 export class LiveFrameEncoder {
   private seq = 0
   private simTime = 0
-  private readonly bodies = new Map<number, BodyState>()
+  private readonly bodies = new Map<number, EncodedBody>()
   private readonly records: RecordMirror = new Map()
   private dressings: string[] | null = null
   private dressingObjs: FrameDressing[] = []
@@ -96,52 +102,51 @@ export class LiveFrameEncoder {
     w.varint(this.seq)
     w.f64(f.simTime)
 
-    const seen = new Set<number>()
-    for (let i = 0; i < f.count; i++) seen.add(f.ids[i]!)
-    const gone: number[] = []
-    for (const id of this.bodies.keys()) if (!seen.has(id)) gone.push(id)
-    for (const id of gone) this.bodies.delete(id)
-    w.varint(gone.length)
-    for (const id of gone) w.varint(id)
-
-    const metaChanged: number[] = []
-    const moved: number[] = []
+    const metaChanged: EncodedBody[] = []
+    const moved: EncodedBody[] = []
     const pos = new Int32Array(3)
     const rot = new Int16Array(4)
     for (let i = 0; i < f.count; i++) {
       const id = f.ids[i]!
-      const meta = metaOf(f, i)
       quantise(f, i, pos, rot)
       let b = this.bodies.get(id)
       if (!b) {
-        b = { ...meta, pos: new Int32Array(3), rot: new Int16Array(4) }
+        b = { ...metaOf(f, i), id, seen: this.seq, dx: 0, dy: 0, dz: 0, pos: new Int32Array(3), rot: new Int16Array(4) }
         this.bodies.set(id, b)
-        metaChanged.push(id)
-        moved.push(id)
+        metaChanged.push(b)
       } else {
-        if (!sameMeta(b, meta)) {
-          Object.assign(b, meta)
-          metaChanged.push(id)
+        b.seen = this.seq
+        if (!sameMeta(b, f, i)) {
+          Object.assign(b, metaOf(f, i))
+          metaChanged.push(b)
         }
-        if (!poseNear(b, pos, rot)) moved.push(id)
+        if (poseNear(b, pos, rot)) continue
       }
-      if (moved[moved.length - 1] === id) {
-        b.prev = b.pos.slice()
-        b.pos.set(pos)
-        b.rot.set(rot)
-      }
+      b.dx = pos[0]! - b.pos[0]!
+      b.dy = pos[1]! - b.pos[1]!
+      b.dz = pos[2]! - b.pos[2]!
+      b.pos.set(pos)
+      b.rot.set(rot)
+      moved.push(b)
+    }
+    // Marking the mirror during the pose pass avoids building a set of all ids every frame.
+    const gone: number[] = []
+    for (const b of this.bodies.values()) if (b.seen !== this.seq) gone.push(b.id)
+    w.varint(gone.length)
+    for (const id of gone) {
+      this.bodies.delete(id)
+      w.varint(id)
     }
     w.varint(metaChanged.length)
-    for (const id of metaChanged) writeMeta(w, id, this.bodies.get(id)!)
+    for (const b of metaChanged) writeMeta(w, b.id, b)
     w.varint(moved.length)
-    for (const id of moved) {
-      const b = this.bodies.get(id)!
-      const prev = b.prev ?? ZERO3
-      w.varint(id)
-      for (let k = 0; k < 3; k++) w.zigzag(b.pos[k]! - prev[k]!)
+    for (const b of moved) {
+      w.varint(b.id)
+      w.zigzag(b.dx)
+      w.zigzag(b.dy)
+      w.zigzag(b.dz)
       w.u8(b.rot[0]!)
       for (let k = 1; k < 4; k++) w.i16(b.rot[k]!)
-      b.prev = undefined
     }
 
     const tail: Tail = {}
@@ -393,6 +398,17 @@ export class LiveFrameDecoder {
     return this.watchVars
   }
 
+  tag(part: string, name: string): unknown {
+    const tags = this.records.tags?.[part] as Record<string, unknown> | undefined
+    return tags && Object.hasOwn(tags, name) ? tags[name] : undefined
+  }
+
+  /** One historical position without rebuilding a whole frame for each trajectory point. */
+  position(id: number): [number, number, number] | null {
+    const p = this.bodies.get(id)?.pos
+    return p ? [p[0]! * POS_UNIT, p[1]! * POS_UNIT, p[2]! * POS_UNIT] : null
+  }
+
   /** The frame as the worker would have posted it, from what this decoder holds. The same object until the next apply. */
   frame(): BoxFrame {
     if (this.cached) return this.cached
@@ -443,8 +459,6 @@ export class LiveFrameDecoder {
   }
 }
 
-const ZERO3 = new Int32Array(3)
-
 function metaOf(f: BoxFrame, i: number): BodyMeta {
   return {
     halfExtents: [f.halfExtents[i * 3]!, f.halfExtents[i * 3 + 1]!, f.halfExtents[i * 3 + 2]!],
@@ -456,18 +470,19 @@ function metaOf(f: BoxFrame, i: number): BodyMeta {
   }
 }
 
-function sameMeta(a: BodyMeta, b: BodyMeta): boolean {
+function sameMeta(a: BodyMeta, f: BoxFrame, i: number): boolean {
+  const k = i * 3
   return (
-    a.kind === b.kind &&
-    a.caps === b.caps &&
-    a.partId === b.partId &&
-    a.shape === b.shape &&
-    a.halfExtents[0] === b.halfExtents[0] &&
-    a.halfExtents[1] === b.halfExtents[1] &&
-    a.halfExtents[2] === b.halfExtents[2] &&
-    a.color[0] === b.color[0] &&
-    a.color[1] === b.color[1] &&
-    a.color[2] === b.color[2]
+    a.kind === f.kinds[i] &&
+    a.caps === (f.caps ? f.caps[i] : null) &&
+    a.partId === (f.partIds[i] ?? null) &&
+    a.shape === (f.shapes?.[i] ?? null) &&
+    a.halfExtents[0] === f.halfExtents[k] &&
+    a.halfExtents[1] === f.halfExtents[k + 1] &&
+    a.halfExtents[2] === f.halfExtents[k + 2] &&
+    a.color[0] === f.colors[k] &&
+    a.color[1] === f.colors[k + 1] &&
+    a.color[2] === f.colors[k + 2]
   )
 }
 

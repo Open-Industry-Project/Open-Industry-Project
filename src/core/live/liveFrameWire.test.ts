@@ -58,6 +58,23 @@ function expectSameBodies(got: BoxFrame, want: BoxFrame): void {
 }
 
 describe('live frame wire', () => {
+  it('updates metadata on a stationary body and resets its position after removal', () => {
+    const enc = new LiveFrameEncoder()
+    const dec = new LiveFrameDecoder()
+    const f = frameOf([{ id: 7, pos: [1, -2, 3] }], 0)
+    dec.apply(enc.encode(f))
+    f.colors[2] = 0.5
+    f.halfExtents[1] = 2
+    f.caps = Uint8Array.of(1)
+    dec.apply(enc.encode(f))
+    expect(dec.frame().colors).toEqual(f.colors)
+    expect(dec.frame().halfExtents).toEqual(f.halfExtents)
+    expect(dec.frame().caps).toEqual(f.caps)
+    dec.apply(enc.encode(frameOf([], 1)))
+    dec.apply(enc.encode(f))
+    expectSameBodies(dec.frame(), f)
+  })
+
   it('round-trips bodies as they spawn, move, change owner and leave', () => {
     const enc = new LiveFrameEncoder()
     const dec = new LiveFrameDecoder()

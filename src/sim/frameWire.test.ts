@@ -163,6 +163,22 @@ describe('a record that crosses only as far as it changed', () => {
     }
   }
 
+  it('sends empty records and forgets removed keys even when the record stays the same size', () => {
+    const { send } = wire()
+    expect(send({})).toEqual({ how: 'whole', got: {} })
+    expect(send({ a: 1 }).how).toBe('whole')
+    expect(send({ b: 2 })).toEqual({ how: 'whole', got: { b: 2 } })
+    expect(send({ b: 2 }).how).toBe('kept')
+    expect(send({ a: 1 })).toEqual({ how: 'whole', got: { a: 1 } })
+  })
+
+  it('preserves JSON number comparisons and distinguishes scalar types', () => {
+    const { send } = wire()
+    send({ a: NaN, b: -0, c: false })
+    expect(send({ a: Infinity, b: 0, c: false }).how).toBe('kept')
+    expect(send({ a: 1, b: '0', c: 'false' }).got).toEqual({ a: 1, b: '0', c: 'false' })
+  })
+
   it('goes whole first, then not at all while nothing changes, then as the entries that did', () => {
     const { send } = wire()
     const lamps = { eye1: { on: false }, eye2: { on: false }, eye3: { on: true } }

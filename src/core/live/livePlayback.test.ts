@@ -16,6 +16,16 @@ const frame = (simTime: number, x: number, extra: Partial<BoxFrame> = {}): BoxFr
 })
 
 describe('live playback', () => {
+  it('matches reordered bodies by id and leaves new bodies at their own pose', () => {
+    const a = frame(0, 2)
+    const b = frame(1, 8, {
+      count: 2, ids: Uint32Array.of(3, 1), positions: Float32Array.of(8, 0, 0, 6, 0, 0),
+      quats: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1), partIds: [null, null],
+      halfExtents: new Float32Array(6), colors: new Float32Array(6), kinds: new Uint8Array(2),
+    })
+    expect([...blendFrames(a, b, 0.5).positions]).toEqual([8, 0, 0, 4, 0, 0])
+  })
+
   it('blends poses, joints and mobile bases between two frames', () => {
     const s = Math.SQRT1_2
     const a = frame(1, 0, { joints: { arm: { j: 0 } }, basePoses: { agv: { pos: [0, 0, 0], yaw: 3 } } })
