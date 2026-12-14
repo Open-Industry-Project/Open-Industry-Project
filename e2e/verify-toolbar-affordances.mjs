@@ -7,8 +7,7 @@
 //      scene), so there is nothing to ask: the project that was open is kept in the projects list. Replacing
 //      the active scene instead would clear the undo stack, leaving nothing to take it back with. Checked
 //      here: a project menu row, no confirm, a reload into a project named after the file, the old project kept.
-//   2. Pause is the resume (Play stays disabled for the whole run), so it must name its state and carry
-//      aria-pressed. A fixed "Toggle Pause Simulation" label leaves the paused state only in a CSS highlight.
+//   2. Play and Pause both resume a paused run. Pause reports its state through aria-pressed.
 //   3. File actions grey out while the sim runs and must say why. A disabled control whose tooltip still
 //      advertises what it would do reads as broken, not as blocked.
 //   4. The GitHub link must not say "the desktop version", which is wrong in the desktop app that renders
@@ -117,9 +116,12 @@ try {
   expect(/resume/i.test(pausePaused.title), `paused: pause offers "${pausePaused.title}"`)
   expect(/resume/i.test(pausePaused.aria ?? ''), `paused: the accessible name says resume ("${pausePaused.aria}")`)
   expect(pausePaused.pressed === 'true', 'paused: aria-pressed is true')
-  // Play stays disabled, so it has to point at where the resume actually is
-  expect(playPaused.disabled, 'paused: Play is still disabled')
-  expect(/pause/i.test(playPaused.title), `paused: Play points at the resume ("${playPaused.title}")`)
+  expect(!playPaused.disabled && /resume/i.test(playPaused.title) && /resume/i.test(playPaused.aria), 'paused: Play offers Resume')
+  const epoch = await page.evaluate(() => window.__oip.sim.runEpoch)
+  await page.click('.run-button.play')
+  await page.waitForFunction(() => !window.__oip.store.getState().paused)
+  expect(await page.evaluate(id => window.__oip.store.getState().running && window.__oip.sim.runEpoch === id, epoch), 'Play resumes the same run')
+  expect((await btn(page, '.run-button.play')).disabled, 'running: Play is disabled')
 
   // ── 3. A greyed file action says why ─────────────────────────────────────────────────────────────
   console.log('Project menu: why a greyed row is greyed')

@@ -50,7 +50,6 @@ const M = defineMessages('toolbar', {
   menuTitle: 'Menu (Alt)',
   menu: 'Menu',
   withChord: '{label} ({chord})',
-  pausedHint: 'Already running (paused). Use Pause to resume',
   runningHint: 'Running. Use Stop to end the run',
   runPart: 'Run this part on its own',
   startSimTitle: 'Start Simulation',
@@ -401,12 +400,9 @@ export function Toolbar({ store, state, controller }: ToolbarProps) {
           <button
             className={`run-button play${state.running ? ' running' : ''}${state.liveFollowing ? ' watching' : ''}`}
             data-tutorial="play"
-            // Paused is the case worth naming: the run is still going, so this stays disabled, and the
-            // instinct is to reach HERE to resume rather than back to Pause. Say where the resume is
-            // instead of leaving a dead button offering to "Start Simulation".
             title={
               state.paused
-                ? t(M.pausedHint)
+                ? withCommandKey(t(M.resumeSimTitle), 'sim.pause')
                 : state.running
                   ? t(M.runningHint)
                   : state.liveFollowing
@@ -415,19 +411,14 @@ export function Toolbar({ store, state, controller }: ToolbarProps) {
                   ? t(M.runPart)
                   : withCommandKey(t(M.startSimTitle), 'sim.run')
             }
-            aria-label={t(M.startSim)}
-            disabled={!controller || state.running}
-            onClick={() => controller?.run()}
+            aria-label={t(state.paused ? M.resumeSim : M.startSim)}
+            disabled={!controller || (state.running && !state.paused)}
+            onClick={() => runCommand(state.paused ? 'sim.pause' : 'sim.run')}
           >
             <PlayIcon />
           </button>
           <button
             className={`run-button pause${state.paused ? ' active' : ''}`}
-            // This button IS the resume, because Play stays disabled for the whole run. So while
-            // paused it has to SAY so: a fixed
-            // "Toggle Pause" left the highlight as the only clue the run was held, and left a
-            // screen reader with none at all - hence aria-pressed, which the two toggles beside
-            // it in this row already carry.
             title={withCommandKey(t(state.paused ? M.resumeSimTitle : M.pauseSimTitle), 'sim.pause')}
             aria-label={t(state.paused ? M.resumeSim : M.pauseSim)}
             aria-pressed={state.paused}
