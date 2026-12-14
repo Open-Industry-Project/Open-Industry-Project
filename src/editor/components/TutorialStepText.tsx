@@ -1,13 +1,18 @@
 import { useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { defineMessages, t } from '../../core/i18n'
 import { commandEnabled, getCommand, runCommand } from '../commands'
 import { withKeys } from '../keyHint'
 import { tutorialTextRuns } from '../../core/project/projectTutorial'
 import { pointAtPart, stopPointingAt } from '../tutorial/pointAt'
 import { isCodeParagraph, listOf } from '../tutorial/stepText'
+import { dialogHost } from '../dialogHost'
+import { useModalKeys } from './inspector/menu'
 
 const M = defineMessages('tutorialQuestion', {
+  enlargePicture: 'Show the picture larger',
+  largePicture: 'The picture, larger. Click anywhere to close it.',
   wrong: 'Not that one. Try again.',
   right: 'Right.',
   continue: 'Continue',
@@ -46,6 +51,34 @@ export function TutorialQuestion({ question, onRight }: { question: { choices: r
         </>
       )}
     </div>
+  )
+}
+
+/** a step's picture at the size of the window, over the app: a click anywhere or Escape closes it */
+function LargeImage({ src, onClose }: { src: string; onClose: () => void }): ReactElement {
+  const [host] = useState(dialogHost)
+  useModalKeys(onClose)
+  return createPortal(
+    <div className="tut-image-backdrop" role="dialog" aria-label={t(M.largePicture)} data-testid="tutorial-image-large" onPointerDown={onClose}>
+      <img className="tut-image-large" src={src} alt="" />
+    </div>,
+    host,
+  )
+}
+
+/**
+ * A step's picture. It is drawn small, to leave the step's text in view in a narrow panel, so pressing it shows it
+ * large: a screenshot of a panel is not read at the width of a card.
+ */
+function StepImage({ src }: { src: string }): ReactElement {
+  const [large, setLarge] = useState(false)
+  return (
+    <>
+      <button type="button" className="tut-image-open" data-testid="tutorial-image" title={t(M.enlargePicture)} aria-label={t(M.enlargePicture)} onClick={() => setLarge(true)}>
+        <img className="tut-image" src={src} alt="" />
+      </button>
+      {large && <LargeImage src={src} onClose={() => setLarge(false)} />}
+    </>
   )
 }
 
@@ -110,15 +143,17 @@ function Paragraph({ para }: { para: string }): ReactElement {
 }
 
 /**
- * A tutorial step's text, as the tour's card and the Lesson panel both show it, under its picture or clip. A blank line starts a paragraph, a
+ * A tutorial step's text, as the tour's card and the Lesson panel both show it, under its picture or clip. A picture
+ * is pressed to show it large. A blank line starts a paragraph, a
  * paragraph whose every line is Structured Text shows as code, one whose every line is a list item shows as a list,
  * `**word**` marks something the person types, and `[phrase](part:Name)` marks that placed part in the viewport
- * while the pointer is on the phrase.
+ * while the pointer is on the phrase. A step that asks for several things lists them under its text: the first
+ * `actionsDone` are ticked, and the next one is the one the ring is on.
  */
-export function TutorialStepText({ body, image, video }: { body: string; image?: string; video?: string }): ReactElement {
+export function TutorialStepText({ body, image, video, actions, actionsDone = 0 }: { body: string; image?: string; video?: string; actions?: readonly string[]; actionsDone?: number }): ReactElement {
   return (
     <>
-      {image && <img className="tut-image" src={image} alt="" />}
+      {image && <StepImage src={image} />}
       {/* the person presses play: a step starts nothing by itself */}
       {video && <video className="tut-image tut-video" data-testid="tutorial-video" src={video} controls playsInline preload="metadata" />}
       {withKeys(body)
@@ -126,6 +161,15 @@ export function TutorialStepText({ body, image, video }: { body: string; image?:
         .map((para, i) => (
           <Paragraph key={i} para={para} />
         ))}
+      {actions && (
+        <ol className="tut-items tut-actions" data-testid="tutorial-actions">
+          {actions.map((text, i) => (
+            <li key={i} className={i < actionsDone ? 'done' : i === actionsDone ? 'now' : undefined} aria-current={i === actionsDone ? 'step' : undefined}>
+              {marked(text)}
+            </li>
+          ))}
+        </ol>
+      )}
     </>
   )
 }

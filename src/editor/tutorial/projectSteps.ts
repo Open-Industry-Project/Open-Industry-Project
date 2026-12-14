@@ -4,24 +4,34 @@
 // names a place and a condition from the format's fixed lists, and this module is where each name gets its meaning.
 // A place becomes selectors for the spotlight. A condition becomes a test of the app's state. Nothing here acts for
 // the person: no step selects, opens, writes or reveals anything. A step frames the camera on the parts its `view`
-// names, which changes neither the document nor the run. The one thing more is an agent's walkthrough, whose steps
-// may play, pause or stop the run on the person's press (walkthrough.ts). A tutorial file cannot.
+// names, and scrolls a panel to what it rings (a field of the Inspector, a line of the program), which changes
+// neither the document nor the run. The one thing more is an agent's walkthrough, whose steps may play, pause or
+// stop the run on the person's press (walkthrough.ts). A tutorial file cannot.
 
+import { EditorView } from '@codemirror/view'
 import { defineMessages, t } from '../../core/i18n'
 import {
   tutorialImageMime,
   type ProjectTutorial,
+  type TutorialAction,
   type TutorialAdvance,
+  type TutorialVector,
+  type TutorialControlName,
   type TutorialPlaceName,
   type TutorialSpotlight,
   type TutorialValue,
 } from '../../core/project/projectTutorial'
 import { base64ToBytes } from '../../core/parts/partAssets'
 import { partDisplayName } from '../../core/parts/partDisplayName'
+import { packageParamSpecs } from '../../core/packageParams'
+import { packageCategory } from '../../core/parts/partCategory'
+import { getPackage } from '../../core/parts/partRegistry'
+import type { PartPackage } from '../../core/parts/partPackage'
 import type { PartInstance, SceneJSON } from '../../core/types'
 import { resolveWatchKey } from '../../core/watchKeys'
 import type { TagValue } from '../../plc'
 import { watchAliasesOf } from '../../plc/link/plcLink'
+import { hasGripTag, magazineTagOf, readJointPlcConfig } from '../jointPlcControl'
 import { surfaceFor } from '../program/programWorkerClient'
 import { editTarget } from '../store/store'
 import { problemsClearFor, testFailedLast, testFailedWhy, testMark, testPassedSince } from './observed'
@@ -44,6 +54,7 @@ const M = defineMessages('projectTutorialSteps', {
   waitNoTag: 'The running program has no variable named {tag}.',
   waitTagValue: 'Waiting for {tag} to be {want}. It is {now}.',
   waitTagCount: 'Waiting for {tag} to be {want}. Seen {seen} of {total}.',
+  waitMark: 'Press Play. This step reads the product in the running simulation.',
   waitChecking: 'Checking the program.',
   waitCompile: 'The program does not compile. The Problems tab lists why.',
   waitUses: 'The program compiles, but it does not use {name} yet.',
@@ -61,7 +72,50 @@ const dock = (panel: string): string => `[data-tutorial="dock-${panel}"]`
 /** a panel's tab while another panel of its slot is in front: where the person clicks to bring it forward */
 const tab = (panel: string): string => `.dock-slot-tab[data-dock-tab="${panel}"]:not(.active)`
 
-/** What each place is on screen: selectors in order, the first one present wins. */
+/** What each control of `inspector-control` is on screen. projectSteps.test.ts fails when a name has none. */
+export const CONTROL_SELECTORS: Readonly<Record<TutorialControlName, string>> = {
+  'node-offset': '.inspector [data-testid="node-offset"]',
+  'split-pieces': '.inspector [data-testid="split-pieces"]',
+  'add-joint': '.inspector [data-testid="add-joint"]',
+  'joint-type': '.inspector [data-testid="joint-type"]',
+  'joint-axis': '.inspector [data-testid="joint-axis"]',
+  'joint-min': '.inspector [data-testid="joint-min"]',
+  'joint-max': '.inspector [data-testid="joint-max"]',
+  'test-motion': '.inspector [data-testid="joint-test"]',
+  'plc-control': '.inspector [data-testid="plc-control"]',
+  'stroke-time': '.inspector [data-testid="stroke-time"]',
+  'add-grip-area': '.inspector [data-testid="add-grip"]',
+  'grip-size': '.inspector [data-testid="grip-size"]',
+  'grip-centre': '.inspector [data-testid="grip-centre"]',
+  'grip-takes': '.inspector [data-testid="grip-takes"]',
+  'grip-takes-part': '.inspector [data-testid="grip-takes-part"]',
+  'grip-plc-control': '.inspector [data-testid="grip-plc-control"]',
+  'add-magazine': '.inspector [data-testid="add-magazine"]',
+  'magazine-product': '.inspector [data-testid="magazine-product"]',
+  'magazine-amount': '.inspector [data-testid="magazine-amount"]',
+  'magazine-out': '.inspector [data-testid="magazine-out"]',
+  'magazine-travel': '.inspector [data-testid="magazine-travel"]',
+  'magazine-fit': '.inspector [data-testid="magazine-fit"]',
+  'magazine-test': '.inspector [data-testid="magazine-test"]',
+  'magazine-plc-control': '.inspector [data-testid="magazine-plc-control"]',
+  assembly: '.inspector [data-testid="inspector-assembly"]',
+}
+
+/** a category tab of the Parts panel while another category is shown */
+const categoryTab = (category: string): string => `.catalog-tab[data-category="${quoted(category)}"]:not(.active)`
+
+/** What brings a part's card on screen when it is not: the tab of the category the catalog files it under, as the
+ *  catalog names it (a part that names none is under Equipment), then the Parts panel's tab. A part the project
+ *  does not have has no category to lead to. */
+function wayToCard(part: string): string[] {
+  const pkg = getPackage(part)
+  return [...(pkg ? [categoryTab(packageCategory(pkg))] : []), tab('catalog')]
+}
+
+/**
+ * What each place is on screen: selectors in order, the first one present wins. A place inside a panel ends with what
+ * brings it on screen when it is not: the tab to click, so the ring leads there instead of showing nothing.
+ */
 export const PLACE_SELECTORS: Readonly<Record<TutorialPlaceName, (arg: string) => string[]>> = {
   play: () => ['[data-tutorial="play"]'],
   stop: () => ['[data-tutorial="stop"]'],
@@ -72,19 +126,38 @@ export const PLACE_SELECTORS: Readonly<Record<TutorialPlaceName, (arg: string) =
   parts: () => [dock('catalog'), tab('catalog')],
   plc: () => [dock('st'), '[data-floating="st"]', tab('st')],
   problems: () => [dock('problems'), tab('problems')],
-  'import-part': () => ['[data-testid="catalog-import"]'],
-  'parts-tab': (tab) => [`[data-tutorial="catalog-${quoted(tab)}"]`],
-  'part-card': (part) => [`button[data-package-id="${quoted(part)}"]`, `[data-package-id="${quoted(part)}"]`],
+  'import-part': () => ['[data-testid="catalog-import"]', tab('catalog')],
+  // the choice in the open menu, else the button that opens the menu
+  'import-choice': (choice) => [`[data-testid="catalog-import-${quoted(choice)}"]`, '[data-testid="catalog-import"]', tab('catalog')],
+  'close-part': () => ['.scene-def-scope-back', '.scene-breadcrumb', tab('tree')],
+  'parts-tab': (name) => [`[data-tutorial="catalog-${quoted(name)}"]`, tab('catalog')],
+  // the card, else the category it is under, else the Parts panel's tab
+  'part-card': (part) => [`button[data-package-id="${quoted(part)}"]`, `[data-package-id="${quoted(part)}"]`, ...wayToCard(part)],
+  // The pencil is drawn only while the pointer is over the card, but it has its place there all the time.
+  // The pencil comes after the card's own button, inside the card.
+  'part-edit': (part) => [`[data-package-id="${quoted(part)}"] ~ .catalog-card-edit`, ...wayToCard(part)],
   // the field itself: the row around it has no box of its own
   'inspector-field': (param) => {
     const row = `.inspector [data-param="${quoted(param)}"]`
-    return [`${row} input`, `${row} select`, `${row} button`, row]
+    return [`${row} input`, `${row} select`, `${row} button`, row, tab('inspector')]
   },
-  // The line is found by its text (programLine). With the PLC panel behind another one its tab is ringed. With the
-  // panel in front and the line not on screen there is no ring.
+  // The line is found by its text (programLine), and scrolled to once when its step comes up (programLineFinder).
+  // With the PLC panel behind another one its tab is ringed. With the panel in front and the line scrolled away
+  // there is no ring.
   'program-text': () => [tab('st')],
   // a placed part is found in the scene, not in the page: the step marks its position in the viewport (partPoint)
   'placed-part': () => [],
+  'inspector-control': (control) => (Object.hasOwn(CONTROL_SELECTORS, control) ? [CONTROL_SELECTORS[control as TutorialControlName], tab('inspector')] : []),
+}
+
+const PROGRAM_EDITOR = '[data-tutorial="dock-st"] .cm-editor, [data-floating="st"] .cm-editor'
+
+const editorFocused = (): boolean => !!document.activeElement?.closest(PROGRAM_EDITOR)
+
+/** the program's editor on screen, or null while the PLC panel is behind another */
+function programEditor(): EditorView | null {
+  const dom = document.querySelector<HTMLElement>(PROGRAM_EDITOR)
+  return dom ? EditorView.findFromDOM(dom) : null
 }
 
 /** one line's text as the editor shows it, with runs of spaces as one: a live value beside a variable adds some */
@@ -92,13 +165,13 @@ const squeezed = (text: string): string => text.replace(/\s+/g, ' ').trim().toLo
 
 /**
  * The first line of the program on screen that contains `text`. The editor draws only the lines in view, so a line
- * scrolled out of sight is not found and nothing is ringed. Nothing is ringed while the person is typing in the
+ * scrolled out of sight is not found and nothing is ringed. Nothing is ringed while the person is `typing` in the
  * editor either: every line they add above the ringed one would move the ring.
  */
-function programLine(text: string): Element | null {
+function programLine(text: string, typing = editorFocused()): Element | null {
   const words = squeezed(text).split(' ')
   if (words[0] === '') return null
-  if (document.activeElement?.closest('[data-tutorial="dock-st"] .cm-editor, [data-floating="st"] .cm-editor')) return null
+  if (typing) return null
   for (const line of document.querySelectorAll('[data-tutorial="dock-st"] .cm-line, [data-floating="st"] .cm-line')) {
     if (hasInOrder(squeezed(line.textContent ?? ''), words)) return inView(line) ? line : null
   }
@@ -131,7 +204,7 @@ export function hasInOrder(line: string, words: readonly string[]): boolean {
 
 function selectorsOf(spot: TutorialSpotlight): string[] {
   if (typeof spot === 'string') return PLACE_SELECTORS[spot]('')
-  return PLACE_SELECTORS[spot.place](spot.tab ?? spot.part ?? spot.param ?? spot.text ?? spot.name ?? '')
+  return PLACE_SELECTORS[spot.place](spot.tab ?? spot.part ?? spot.param ?? spot.text ?? spot.name ?? spot.control ?? spot.choice ?? '')
 }
 
 /** the program's text without its comments, for a check of what the program names */
@@ -236,10 +309,28 @@ function openPackageId(ctx: TutorialContext): string | null {
   return packageOf(ctx.state.scene.parts.find((p) => p.id === target.id) ?? ({} as PartInstance)) ?? null
 }
 
-function jointCount(ctx: TutorialContext): number {
+/** the open part's package, when it is one the project holds */
+function openPackage(ctx: TutorialContext): PartPackage | undefined {
   const id = openPackageId(ctx)
-  const pkg = id === null ? undefined : ctx.state.userPackages.find((p) => p.id === id)
+  return id === null ? undefined : ctx.state.userPackages.find((p) => p.id === id)
+}
+
+function jointCount(ctx: TutorialContext): number {
+  const pkg = openPackage(ctx)
   return pkg && pkg.geometry.kind === 'rig' ? pkg.geometry.joints.length : 0
+}
+
+const sameVector = (held: readonly number[], want: TutorialVector): boolean => want.every((w, i) => sameValue(held[i] ?? 0, w))
+
+/** Do the two point the same way? An axis is a direction: (2, 0, 0) is the axis (1, 0, 0). */
+function sameDirection(held: readonly number[], want: TutorialVector): boolean {
+  const unit = (v: readonly number[]): number[] | null => {
+    const len = Math.hypot(v[0] ?? 0, v[1] ?? 0, v[2] ?? 0)
+    return len < 1e-9 ? null : [0, 1, 2].map((i) => (v[i] ?? 0) / len)
+  }
+  const a = unit(held)
+  const b = unit(want)
+  return a !== null && b !== null && b.every((w, i) => Math.abs(a[i]! - w) <= 1e-4)
 }
 
 function modelCount(ctx: TutorialContext): number {
@@ -258,7 +349,16 @@ function selectedPart(ctx: TutorialContext): PartInstance | undefined {
   return ids.length === 1 ? ctx.state.scene.parts.find((p) => p.id === ids[0]) : undefined
 }
 
-const paramOf = (p: PartInstance, key: string): unknown => (p.params as Record<string, unknown> | undefined)?.[key]
+/**
+ * A parameter of a placed part as the Inspector shows it: the copy's own value, else the default its part gives it.
+ * A copy holds a value of its own only once one was set on it, or the project was saved.
+ */
+function paramOf(p: PartInstance, key: string): unknown {
+  const own = (p.params as Record<string, unknown> | undefined)?.[key]
+  if (own !== undefined || p.type !== 'part') return own
+  const pkg = getPackage(p.packageId)
+  return pkg ? packageParamSpecs(pkg).find((spec) => spec.key === key)?.default : undefined
+}
 
 interface Gate {
   /** what the counting conditions compare against, taken when the step comes up */
@@ -311,6 +411,59 @@ export function gateOf(a: TutorialAdvance): Gate {
       }
     case 'jointAdded':
       return { begin: jointCount, done: (ctx) => jointCount(ctx) > (typeof ctx.since === 'number' ? ctx.since : 0) }
+    case 'jointValue':
+      return {
+        done: (ctx) => {
+          const pkg = openPackage(ctx)
+          const joint = pkg && pkg.geometry.kind === 'rig' ? pkg.geometry.joints.find((j) => j.link === a.node) : undefined
+          if (!pkg || !joint) return false
+          // a limit as the Inspector shows it: degrees for a joint that turns
+          const shownLimit = (v: number): number => (joint.type === 'revolute' ? (v * 180) / Math.PI : v)
+          if (a.type !== undefined && joint.type !== a.type) return false
+          if (a.axis !== undefined && !sameDirection(joint.axis, a.axis)) return false
+          if (a.min !== undefined && !sameValue(shownLimit(joint.min), a.min)) return false
+          if (a.max !== undefined && !sameValue(shownLimit(joint.max), a.max)) return false
+          if (a.control === undefined && a.time === undefined) return true
+          const plc = readJointPlcConfig(pkg.behavior ?? '')?.[joint.name]
+          if (a.control !== undefined && (plc?.mode ?? 'none') !== a.control) return false
+          return a.time === undefined || (plc !== undefined && 'time' in plc && sameValue(plc.time, a.time))
+        },
+      }
+    case 'gripValue':
+      return {
+        done: (ctx) => {
+          const pkg = openPackage(ctx)
+          const link = pkg && pkg.geometry.kind === 'rig' ? pkg.geometry.links.find((l) => l.name === a.node) : undefined
+          const grip = link?.grip
+          if (!link || !grip) return false
+          if (a.offset !== undefined && !sameVector(link.offset ?? [0, 0, 0], a.offset)) return false
+          if (a.size !== undefined && !(grip.zone && sameVector(grip.zone.size, a.size))) return false
+          if (a.centre !== undefined && !(grip.zone && sameVector(grip.zone.offset ?? [0, 0, 0], a.centre))) return false
+          if (a.takes !== undefined && (grip.takes ? 'part' : 'any') !== a.takes) return false
+          if (a.control !== undefined && (hasGripTag(readJointPlcConfig(pkg!.behavior ?? ''), a.node) ? 'grip' : 'none') !== a.control) return false
+          return a.part === undefined || grip.takes?.part === a.part
+        },
+      }
+    case 'magazineValue':
+      return {
+        done: (ctx) => {
+          const pkg = openPackage(ctx)
+          const link = pkg && pkg.geometry.kind === 'rig' ? pkg.geometry.links.find((l) => l.name === a.node) : undefined
+          const mag = link?.magazine
+          if (!link || !mag) return false
+          const near = (now: number, want: number): boolean => Math.abs(now - want) <= 1e-6
+          const tag = magazineTagOf(readJointPlcConfig(pkg!.behavior ?? ''), a.node)
+          const step = link.array?.step ?? [0, 0, 0]
+          if (a.part !== undefined && mag.part !== a.part) return false
+          // the amount is the default of the capacity each placed copy sets, or the node's own number of positions
+          if (a.amount !== undefined && (tag ? tag.capacity : link.array?.copies) !== a.amount) return false
+          if (a.pitch !== undefined && !near(Math.hypot(step[0], step[1], step[2]), a.pitch)) return false
+          if (a.out !== undefined && (mag.out ?? 'down') !== a.out) return false
+          if (a.travel !== undefined && !near(mag.travel, a.travel)) return false
+          if (a.offset !== undefined && !sameVector(link.offset ?? [0, 0, 0], a.offset)) return false
+          return a.control === undefined || (tag ? 'tag' : 'none') === a.control
+        },
+      }
     case 'modelImported':
       return { begin: modelCount, done: (ctx) => modelCount(ctx) > (typeof ctx.since === 'number' ? ctx.since : 0) }
     case 'tagValue': {
@@ -355,6 +508,15 @@ export function gateOf(a: TutorialAdvance): Gate {
             return a.equals === undefined ? v !== undefined && v !== '' && v !== null : sameValue(v, a.equals)
           })
         },
+      }
+    case 'markValue':
+      return {
+        done: (ctx) =>
+          ctx.state.running &&
+          placedParts(ctx).some(
+            (p) => (a.part === undefined || packageOf(p) === a.part) && (a.name === undefined || p.id === a.name || p.name === a.name) && sameValue(ctx.controller.marksOf(p.id)[a.mark], a.equals ?? true),
+          ),
+        waiting: (ctx) => (ctx.state.running ? null : t(M.waitMark)),
       }
     case 'problemsClear':
       return { done: (ctx) => !ctx.state.packageEdit && problemsClearFor(ctx.state.scene.parts, ctx.state.stProgram) }
@@ -435,7 +597,106 @@ function frame(ctx: TutorialContext, names: readonly string[], marked: string | 
   ctx.controller.view.focusOn(ids, { from: ISO_CORNERS, ...(see !== undefined ? { see } : {}), insetBottom: cardShare() })
 }
 
-const programLineFinder = (text: string) => (): Element | null => programLine(text)
+/**
+ * Scroll the program so its first line that contains `text` is on screen. False when the editor is not there to
+ * scroll (the PLC panel is behind another), so the caller tries again. It moves the editor's view and nothing else.
+ */
+function revealProgramLine(text: string): boolean {
+  const words = squeezed(text).split(' ')
+  const view = programEditor()
+  if (!view) return false
+  if (words[0] === '') return true
+  for (let n = 1; n <= view.state.doc.lines; n++) {
+    const line = view.state.doc.line(n)
+    if (!hasInOrder(squeezed(line.text), words)) continue
+    view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: 'center' }) })
+    break
+  }
+  return true
+}
+
+/**
+ * Finds a step's line of the program for its ring. The first time the line is not on screen the program is scrolled
+ * to it, once each time the step comes up (`enter`): after that the person scrolls where they like. Opening the PLC
+ * panel puts the cursor in the editor, so the cursor being there does not hide the ring. A change to the program
+ * since the step came up, with the cursor still there, does: the person is typing.
+ */
+function programLineFinder(text: string): { locate: () => Element | null; enter: () => void } {
+  let revealed = false
+  let before: unknown = null
+  return {
+    enter: () => {
+      revealed = false
+      before = null
+    },
+    locate: () => {
+      const doc = programEditor()?.state.doc ?? null
+      if (before === null) before = doc
+      const typing = editorFocused() && doc !== before
+      // read again once they have left the editor, so what they wrote is not taken for typing the next time
+      if (!editorFocused()) before = doc
+      const line = programLine(text, typing)
+      if (line) revealed = true
+      else if (!revealed && !typing) revealed = revealProgramLine(text)
+      return line
+    },
+  }
+}
+
+/** What a spotlight is on screen now: the first of its selectors present. */
+function elementOf(spot: TutorialSpotlight | undefined): Element | null {
+  if (spot === undefined) return null
+  for (const sel of selectorsOf(spot)) {
+    const el = document.querySelector(sel)
+    if (el) return el
+  }
+  return null
+}
+
+/**
+ * A step's actions as one gate. They are done in order, and one whose condition already holds is passed over, so a
+ * field that already has the value asked for is not waited on. `at` is the one to do now.
+ */
+function actionsGate(actions: readonly TutorialAction[], fallback: TutorialSpotlight | undefined): Pick<TutorialStep, 'begin' | 'done' | 'waiting' | 'locate' | 'actions' | 'actionsDone'> {
+  const gates = actions.map((a) => gateOf(a.advance))
+  // an action that rings a line of the program finds it as a step does: scrolled to once, when its turn comes
+  const lines = actions.map((a) => {
+    const spot = a.spotlight ?? fallback
+    return typeof spot === 'object' && spot.place === 'program-text' ? programLineFinder(spot.text ?? '') : null
+  })
+  let at = 0
+  let since: unknown
+  /** the action whose line of the program was last scrolled to: once per action, so the person can scroll away */
+  let shown = -1
+  return {
+    actions: actions.map((a) => a.text),
+    actionsDone: () => at,
+    begin: (ctx) => {
+      at = 0
+      shown = -1
+      since = gates[0]?.begin?.(ctx)
+      return 0
+    },
+    done: (ctx) => {
+      while (at < gates.length && gates[at]!.done({ ...ctx, since })) {
+        at += 1
+        since = gates[at]?.begin?.(ctx)
+      }
+      return at >= gates.length
+    },
+    waiting: (ctx) => gates[at]?.waiting?.({ ...ctx, since }) ?? null,
+    locate: () => {
+      if (at >= actions.length) return null
+      const line = lines[at]
+      if (line && shown !== at) {
+        shown = at
+        line.enter()
+      }
+      // a field further down the Inspector than the last one is scrolled to by the overlay, as any place is
+      return line?.locate() ?? elementOf(actions[at]!.spotlight ?? fallback)
+    },
+  }
+}
 
 // The marker asks for its part on every frame, so the answer is kept per list of parts: one pass over the scene
 // for each name, until an edit makes a new list.
@@ -532,6 +793,11 @@ export function stepsOfTutorial(tutorial: ProjectTutorial, imageData: (name: str
   const last = tutorial.steps.length - 1
   return tutorial.steps.map((s, i): TutorialStep => {
     const gate = s.advance ? gateOf(s.advance) : null
+    const several = s.actions ? actionsGate(s.actions, s.spotlight) : null
+    const line = typeof s.spotlight === 'object' && s.spotlight.place === 'program-text' && !several ? programLineFinder(s.spotlight.text ?? '') : null
+    // A card's category is the part's, and the part may be one an earlier step of this tutorial imports: it is
+    // looked up when the ring is drawn, not when the steps are made.
+    const card = typeof s.spotlight === 'object' && (s.spotlight.place === 'part-card' || s.spotlight.place === 'part-edit') && !several ? s.spotlight : null
     const data = s.image !== undefined ? imageData(s.image) : null
     const clipData = s.video !== undefined ? imageData(s.video) : null
     const clip = s.video !== undefined && clipData !== null ? clipUrl(s.video, clipData) : null
@@ -541,8 +807,12 @@ export function stepsOfTutorial(tutorial: ProjectTutorial, imageData: (name: str
       id: `${tutorial.id}:${i}`,
       title: s.title,
       body: s.text,
-      ...(s.spotlight !== undefined ? { target: selectorsOf(s.spotlight) } : {}),
-      ...(typeof s.spotlight === 'object' && s.spotlight.place === 'program-text' ? { locate: programLineFinder(s.spotlight.text ?? '') } : {}),
+      // with actions the ring is on the one to do now (actionsGate), never on the step's place while another is asked for
+      // a card is found by `locate` below, which asks for its selectors anew each time
+      ...(s.spotlight !== undefined && !several && !card ? { target: selectorsOf(s.spotlight) } : {}),
+      ...(line ? { locate: line.locate } : {}),
+      ...(card ? { locate: () => elementOf(card) } : {}),
+      ...(several ?? {}),
       // a dimmed window would grey the part out
       ...(onPart !== null ? { placementHint: partPoint(onPart.name ?? '', onPart.node), hintPart: partCaption(onPart.name ?? '', onPart.label), dim: false as const } : {}),
       ...(onPart?.node !== undefined ? { hintNode: true } : {}),
@@ -551,11 +821,18 @@ export function stepsOfTutorial(tutorial: ProjectTutorial, imageData: (name: str
       ...(s.image !== undefined && data !== null ? { image: imageUrl(s.image, data) } : {}),
       ...(clip !== null ? { video: clip } : {}),
       ...(gate ? { done: gate.done, ...(gate.begin ? { begin: gate.begin } : {}), ...(gate.waiting ? { waiting: gate.waiting } : {}), ...(gate.offer ? { offer: gate.offer } : {}) } : {}),
-      ...(s.view !== undefined ? { onEnter: (ctx: TutorialContext) => frame(ctx, s.view!.parts, onPart?.name) } : {}),
+      ...(s.view !== undefined || line
+        ? {
+            onEnter: (ctx: TutorialContext) => {
+              line?.enter()
+              if (s.view !== undefined) frame(ctx, s.view.parts, onPart?.name)
+            },
+          }
+        : {}),
       // a card in the middle of the window would cover what the camera was just pointed at
       ...((s.view !== undefined && s.spotlight === undefined) || onPart !== null ? { anchor: 'bottom' as const } : {}),
     }
-    if (!gate && !s.question) {
+    if (!gate && !several && !s.question) {
       // the next step's run, done on this button (show_walkthrough has checked that this step ends on a button)
       const next = i < last ? runs[i + 1] : undefined
       if (next !== undefined) step.action = (ctx) => operateRun(ctx, next)

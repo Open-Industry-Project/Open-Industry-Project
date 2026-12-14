@@ -789,7 +789,7 @@ export function RigNodePanel({
 
         {/* Same compact X/Y/Z transform row a scene part uses; the only real difference is that a
             rig link's transform is LOCAL (relative to its parent link), so the labels say so. */}
-        <VectorRow label={t(M.offset, { unit: lengthUnit })} tooltip={t(M.offsetTip)}>
+        <VectorRow testId="node-offset" label={t(M.offset, { unit: lengthUnit })} tooltip={t(M.offsetTip)}>
           {([0, 1, 2] as const).map((axis) => (
             <AxisInput
               key={axis}
@@ -1059,7 +1059,7 @@ export function RigNodePanel({
                 {t(M.type)}
               </span>
               <span className="field-control">
-                <select className="rig-select" value={joint.type} disabled={!editable} onChange={(e) => editJoint({ type: e.target.value as 'revolute' | 'prismatic' })}>
+                <select className="rig-select" data-testid="joint-type" value={joint.type} disabled={!editable} onChange={(e) => editJoint({ type: e.target.value as 'revolute' | 'prismatic' })}>
                   {/* i18n-ok: the SDK's joint type names, as a manifest spells them */}
                   <option value="revolute">revolute</option>
                   {/* i18n-ok: the SDK's joint type names, as a manifest spells them */}
@@ -1067,23 +1067,25 @@ export function RigNodePanel({
                 </select>
               </span>
             </label>
-            {(['X', 'Y', 'Z'] as const).map((ax, i) => (
-              <NumberField
-                key={ax}
-                label={t(M.axis, { ax })}
-                unit=""
-                tooltip={t(revolute ? M.axisTurnTip : M.axisSlideTip, { ax })}
-                value={joint.axis[i]!}
-                decimals={2}
-                step={1}
-                disabled={!editable}
-                onCommit={(v) => {
-                  const a: [number, number, number] = [joint.axis[0], joint.axis[1], joint.axis[2]]
-                  a[i] = v
-                  editJoint({ axis: a })
-                }}
-              />
-            ))}
+            <div data-testid="joint-axis">
+              {(['X', 'Y', 'Z'] as const).map((ax, i) => (
+                <NumberField
+                  key={ax}
+                  label={t(M.axis, { ax })}
+                  unit=""
+                  tooltip={t(revolute ? M.axisTurnTip : M.axisSlideTip, { ax })}
+                  value={joint.axis[i]!}
+                  decimals={2}
+                  step={1}
+                  disabled={!editable}
+                  onCommit={(v) => {
+                    const a: [number, number, number] = [joint.axis[0], joint.axis[1], joint.axis[2]]
+                    a[i] = v
+                    editJoint({ axis: a })
+                  }}
+                />
+              ))}
+            </div>
             {revolute ? (
               <>
                 <BoolRow label={t(M.spin)} checked={spinning} disabled={!editable} tooltip={t(M.spinTip)} onChange={setSpinning} />
@@ -1104,8 +1106,8 @@ export function RigNodePanel({
                   </>
                 ) : (
                   <>
-                    <NumberField label={t(M.min)} unit="°" tooltip={t(M.minRotTip)} value={(joint.min * 180) / Math.PI} decimals={1} step={1} disabled={!editable} onCommit={(v) => editJoint({ min: toRad(v) })} />
-                    <NumberField label={t(M.max)} unit="°" tooltip={t(M.maxRotTip)} value={(joint.max * 180) / Math.PI} decimals={1} step={1} disabled={!editable} onCommit={(v) => editJoint({ max: toRad(v) })} />
+                    <NumberField testId="joint-min" label={t(M.min)} unit="°" tooltip={t(M.minRotTip)} value={(joint.min * 180) / Math.PI} decimals={1} step={1} disabled={!editable} onCommit={(v) => editJoint({ min: toRad(v) })} />
+                    <NumberField testId="joint-max" label={t(M.max)} unit="°" tooltip={t(M.maxRotTip)} value={(joint.max * 180) / Math.PI} decimals={1} step={1} disabled={!editable} onCommit={(v) => editJoint({ max: toRad(v) })} />
                   </>
                 )}
                 {pivot ? (
@@ -1140,8 +1142,8 @@ export function RigNodePanel({
               </>
             ) : (
               <>
-                <NumberField label={t(M.min)} unit="m" tooltip={t(M.minTravelTip)} value={joint.min} decimals={3} step={lenStep} disabled={!editable} onCommit={(v) => editJoint({ min: v })} />
-                <NumberField label={t(M.max)} unit="m" tooltip={t(M.maxTravelTip)} value={joint.max} decimals={3} step={lenStep} disabled={!editable} onCommit={(v) => editJoint({ max: v })} />
+                <NumberField testId="joint-min" label={t(M.min)} unit="m" tooltip={t(M.minTravelTip)} value={joint.min} decimals={3} step={lenStep} disabled={!editable} onCommit={(v) => editJoint({ min: v })} />
+                <NumberField testId="joint-max" label={t(M.max)} unit="m" tooltip={t(M.maxTravelTip)} value={joint.max} decimals={3} step={lenStep} disabled={!editable} onCommit={(v) => editJoint({ max: v })} />
               </>
             )}
             {(plcMode || canTwoPositions(joint) || canSpin(joint)) && (
@@ -1166,7 +1168,7 @@ export function RigNodePanel({
             )}
             {twoPositions && (
               <>
-                <NumberField label={t(M.strokeTime)} unit="s" tooltip={t(M.strokeTimeTip)} value={twoPositions.time} decimals={2} step={0.1} min={0.05} disabled={!editable} onCommit={(v) => setPlcControl({ mode: 'twoPositions', time: Math.max(0.05, v) })} />
+                <NumberField testId="stroke-time" label={t(M.strokeTime)} unit="s" tooltip={t(M.strokeTimeTip)} value={twoPositions.time} decimals={2} step={0.1} min={0.05} disabled={!editable} onCommit={(v) => setPlcControl({ mode: 'twoPositions', time: Math.max(0.05, v) })} />
                 <p className="inspector-hint" data-testid="plc-hint">
                   {t(M.plcHint)}
                 </p>
@@ -1208,7 +1210,7 @@ export function RigNodePanel({
           </>
         ) : (
           <div className="rig-script-actions">
-            <button type="button" className="array-add" disabled={!editable} title={t(M.addJointTip)} onClick={addJoint}>
+            <button type="button" className="array-add" data-testid="add-joint" disabled={!editable} title={t(M.addJointTip)} onClick={addJoint}>
               {t(M.addJoint)}
             </button>
           </div>

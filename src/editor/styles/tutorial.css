@@ -284,6 +284,44 @@
   object-fit: contain;
 }
 
+/* the picture is a button: pressing it shows it large (TutorialStepText.tsx StepImage) */
+.tut-image-open {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
+.tut-image-open:focus-visible .tut-image {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* the picture at the size of the window, over everything: above the tour's own overlay */
+.tut-image-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: light-dark(rgb(0 0 0 / 0.6), rgb(0 0 0 / 0.72));
+  cursor: zoom-out;
+}
+
+.tut-image-large {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+  object-fit: contain;
+}
+
 /* the list of a project's tutorials: the offer when the project opens, and Help > Project Tutorials */
 .tut-chooser .tut-title {
   margin: 0;
@@ -567,4 +605,13 @@ button.lesson-step-row:disabled {
 }
 .lesson-end {
   gap: 8px;
+}
+
+/* a step that asks for several things: the ones done are ticked, and the one to do now stands out */
+.tut-actions li.done {
+  color: var(--text-dim);
+  list-style-type: '✓  ';
+}
+.tut-actions li.now {
+  font-weight: 600;
 }

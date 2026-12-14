@@ -209,7 +209,7 @@ export function LessonPanel({ store, state }: LessonPanelProps): ReactElement {
                 <h3 className="tut-title">{s.title}</h3>
               </div>
               <div className="lesson-body">
-                <TutorialStepText body={step.body} image={step.image} video={step.video} />
+                <TutorialStepText body={step.body} image={step.image} video={step.video} actions={step.actions} actionsDone={view.actionsDone} />
                 {step.question && !reviewing && <TutorialQuestion key={step.id} question={step.question} onRight={view.next} />}
                 {!reviewing && !step.cta && !step.question && (
                   <p className="lesson-waiting" data-testid="tutorial-waiting">

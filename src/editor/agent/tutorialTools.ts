@@ -2,7 +2,7 @@
 // JSON and the app checks it: the format first (core/project/projectTutorial.ts), then what the steps name against the
 // open project, since a step that waits on a tag the program does not have never moves on.
 
-import { isReadableTutorial, TUTORIAL_CONDITIONS, TUTORIAL_FORMAT, TUTORIAL_ON_OPEN, TUTORIAL_PLACE_OPTIONS, TUTORIAL_PLACES, tutorialPartRefs, validateTutorial, type ProjectTutorial } from '../../core/project/projectTutorial'
+import { isReadableTutorial, TUTORIAL_CONDITION_CHOICES, TUTORIAL_CONDITIONS, TUTORIAL_CONTROLS, TUTORIAL_FORMAT, TUTORIAL_IMPORT_CHOICES, TUTORIAL_ON_OPEN, TUTORIAL_PLACE_OPTIONS, TUTORIAL_PLACES, tutorialPartRefs, validateTutorial, type ProjectTutorial } from '../../core/project/projectTutorial'
 import type { EditorStore } from '../store/store'
 import { programUses } from '../tutorial/projectSteps'
 import { lessonView } from '../tutorial/lessonView'
@@ -16,12 +16,15 @@ export function vocabulary(): Record<string, unknown> {
   return {
     format: TUTORIAL_FORMAT,
     tutorial: `{ format, id, title, summary?, onOpen?, start?: { program }, steps: [...] }. \`start.program\` is the whole program text the lesson begins from; Start and Restart put it back. \`onOpen\` is what the project does with the tutorial when it opens: ${TUTORIAL_ON_OPEN.join(', ')} (offer without it; start begins it at once, for a project that is the lesson).`,
-    step: '{ title, text, spotlight?, advance? | question?, view?: { parts: [placed part ids or names] }, image? | video?, dim?: false }. `image` (.png, .jpg, .webp, .gif, up to 2 MB) and `video` (.mp4, .webm, up to 8 MB, played by the person) name a file already in tutorials/images/ in the project folder. A step with neither `advance` nor `question` has a Continue button.',
+    step: '{ title, text, spotlight?, advance? | question? | actions?: [2 to 8 of { text, spotlight?, advance }] for a step that asks for several things in order, view?: { parts: [placed part ids or names] }, image? | video?, dim?: false }. `image` (.png, .jpg, .webp, .gif, up to 2 MB) and `video` (.mp4, .webm, up to 8 MB, played by the person) name a file already in tutorials/images/ in the project folder. A step with neither `advance` nor `question` has a Continue button.',
     text: 'Plain text. A blank line starts a paragraph, `**word**` marks something the person types, `[phrase](part:Name)` or `[phrase](part:Name#node)` makes the phrase a button that marks that placed part (or one node of it) in the viewport, a paragraph of Structured Text shows as code, and a paragraph whose every line starts with a number or a dash shows as a list.',
     places: Object.fromEntries(Object.entries(TUTORIAL_PLACES).map(([name, arg]) => [name, arg === null ? 'no argument: write the name as a string' : `{ place: '${name}', ${arg}: '...'${(TUTORIAL_PLACE_OPTIONS[name as keyof typeof TUTORIAL_PLACES] ?? []).map((o) => `, ${o}?: '...'`).join('')} }`])),
+    controls: { ...TUTORIAL_CONTROLS },
     conditions: Object.fromEntries(Object.entries(TUTORIAL_CONDITIONS).map(([when, fields]) => [when, Object.entries(fields).map(([k, f]) => `${k}${f.required ? '' : '?'}`)])),
+    conditionChoices: { ...TUTORIAL_CONDITION_CHOICES },
+    importChoices: [...TUTORIAL_IMPORT_CHOICES],
     question: "{ choices: ['...', '...'], answer: <index from 0>, explain?: '...' }",
-    rule: "A tutorial's step never acts for the person: no selectors, scripts or actions. Grade the work with `testsPassed` and tests kept by save_test. Only a walkthrough (show_walkthrough) may operate the run, with `run`; save_tutorial turns that into a wait.",
+    rule: "A tutorial's step never acts for the person: it holds no selector and no script, and its `actions` are what the person does, each checked by a condition. Grade the work with `testsPassed` and tests kept by save_test. Only a walkthrough (show_walkthrough) may operate the run, with `run`; save_tutorial turns that into a wait.",
   }
 }
 
@@ -54,8 +57,12 @@ export function unknownNames(store: EditorStore, tutorial: ProjectTutorial, read
     const at = `step ${i + 1} "${step.title}"`
     for (const name of step.view?.parts ?? []) if (!placed(name)) out.push(`${at}: view names '${name}', which is not a placed part's id or name`)
     const spot = typeof step.spotlight === 'object' ? step.spotlight : undefined
-    if (spot?.place === 'inspector-field' && spot.param !== undefined && !params.has(spot.param)) out.push(`${at}: no part has a parameter '${spot.param}'`)
-    if (spot?.place === 'part-card' && spot.part !== undefined && !packages.has(spot.part)) out.push(`${at}: the catalog has no part '${spot.part}'`)
+    // the step's own place, and the place of each thing it asks for
+    for (const one of [step.spotlight, ...(step.actions ?? []).map((x) => x.spotlight)]) {
+      if (typeof one !== 'object') continue
+      if (one.place === 'inspector-field' && one.param !== undefined && !params.has(one.param)) out.push(`${at}: no part has a parameter '${one.param}'`)
+      if ((one.place === 'part-card' || one.place === 'part-edit') && one.part !== undefined && !packages.has(one.part)) out.push(`${at}: the catalog has no part '${one.part}'`)
+    }
     if (spot?.place === 'placed-part' && spot.name !== undefined && !placed(spot.name)) out.push(`${at}: spotlight names '${spot.name}', which is not a placed part's id or name`)
     if (spot?.place === 'placed-part' && spot.name !== undefined && spot.node !== undefined) {
       const missing = nodeMissing(spot.name, spot.node)
@@ -68,14 +75,14 @@ export function unknownNames(store: EditorStore, tutorial: ProjectTutorial, read
     }
     if (spot?.place === 'program-text' && spot.text !== undefined && !programs.some((source) => source.toLowerCase().includes(spot.text!.toLowerCase())))
       out.push(`${at}: neither the program nor the tutorial's starting program contains '${spot.text}', so nothing is ringed until the person writes it`)
-    const a = step.advance
-    if (!a) return
-    if ((a.when === 'partPlaced' || a.when === 'partSelected' || a.when === 'partOpened' || a.when === 'paramValue') && a.part !== undefined && !packages.has(a.part)) out.push(`${at}: '${a.part}' is not a part id in this project`)
+    for (const a of [...(step.advance ? [step.advance] : []), ...(step.actions ?? []).map((x) => x.advance)]) {
+    if ((a.when === 'partPlaced' || a.when === 'partSelected' || a.when === 'partOpened' || a.when === 'paramValue' || a.when === 'markValue' || a.when === 'gripValue' || a.when === 'magazineValue') && a.part !== undefined && !packages.has(a.part)) out.push(`${at}: '${a.part}' is not a part id in this project`)
     if (a.when === 'paramValue' && !params.has(a.param)) out.push(`${at}: no part has a parameter '${a.param}'`)
     if (a.when === 'tagValue' && !inProgram(a.tag)) out.push(`${at}: the program does not name '${a.tag}' yet`)
     if (a.when === 'tagSequence') for (const tag of a.tags) if (!inProgram(tag)) out.push(`${at}: the program does not name '${tag}' yet`)
     if (a.when === 'testsPassed' && a.test !== undefined && !tests.has(a.test)) out.push(`${at}: the project keeps no test named '${a.test}'${keeps}`)
     if (a.when === 'testsPassed' && a.test === undefined && tests.size === 0) out.push(`${at}: the project keeps no tests${keeps}`)
+    }
   })
   return out
 }

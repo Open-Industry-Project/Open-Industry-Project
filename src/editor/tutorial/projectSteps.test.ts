@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
-import { TUTORIAL_CONDITIONS, TUTORIAL_PLACES, type ProjectTutorial, type TutorialAdvance } from '../../core/project/projectTutorial'
-import { gateOf, hasInOrder, heldClipCount, partPoint, PLACE_SELECTORS, programUses, releaseClips, stepsOfTutorial } from './projectSteps'
+import { TUTORIAL_CONDITIONS, TUTORIAL_CONTROLS, TUTORIAL_PLACES, type ProjectTutorial, type TutorialAdvance } from '../../core/project/projectTutorial'
+import { CONTROL_SELECTORS, gateOf, hasInOrder, heldClipCount, partPoint, PLACE_SELECTORS, programUses, releaseClips, stepsOfTutorial } from './projectSteps'
 import { noteProblems, noteTestRun, noteTestsFinished, resetObserved } from './observed'
 import type { TutorialContext } from './steps'
 import { getCommand } from '../commands'
 import { memoryTable } from '../../core/watchTable'
 import { compile } from '../../plc/compile'
 import { Aliases, aliasesOfProgram } from '../../plc/link/plcLink'
+import { jointPlcBehavior } from '../jointPlcControl'
+import type { PartPackage, RigJoint, RigLink } from '../../core/parts/partPackage'
+import { registerPackage, unregisterPackage } from '../../core/parts/partRegistry'
 
 // A project's tutorial names places and conditions; this is where each name means something. A name the format
 // accepts and this module does not know would be a step that spotlights nothing, or never advances.
@@ -26,12 +29,43 @@ const part = (id: string, packageId: string, params: Fake = {}, name?: string): 
 describe('places', () => {
   it('gives every place the format names a selector', () => {
     for (const name of Object.keys(TUTORIAL_PLACES) as (keyof typeof TUTORIAL_PLACES)[]) {
-      const selectors = PLACE_SELECTORS[name]('x')
+      // a control is one of a list, so it is asked for by a name the list has
+      const selectors = PLACE_SELECTORS[name](name === 'inspector-control' ? 'add-joint' : name === 'import-choice' ? 'product' : 'x')
       // a placed part is marked in the viewport by its position, not by a selector
       if (name === 'placed-part') expect(selectors).toEqual([])
       else expect(selectors.length, name).toBeGreaterThan(0)
     }
     expect(Object.keys(PLACE_SELECTORS).sort()).toEqual(Object.keys(TUTORIAL_PLACES).sort())
+  })
+  it('gives every Inspector control the format names a selector, and a name it does not have none', () => {
+    expect(Object.keys(CONTROL_SELECTORS).sort()).toEqual(Object.keys(TUTORIAL_CONTROLS).sort())
+    for (const control of Object.keys(TUTORIAL_CONTROLS)) expect(PLACE_SELECTORS['inspector-control'](control)[0]).toBe(CONTROL_SELECTORS[control as keyof typeof CONTROL_SELECTORS])
+    expect(PLACE_SELECTORS['inspector-control']('"] , body [x="')).toEqual([])
+  })
+  it('ends a place inside a panel with the tab that brings the panel forward', () => {
+    const hidden = (panel: string): string => `.dock-slot-tab[data-dock-tab="${panel}"]:not(.active)`
+    for (const place of ['import-part', 'import-choice', 'parts-tab', 'part-card', 'part-edit'] as const) expect(PLACE_SELECTORS[place]('x').at(-1), place).toBe(hidden('catalog'))
+    expect(PLACE_SELECTORS['close-part']('').at(-1)).toBe(hidden('tree'))
+    // the choice in the open menu, else the button that opens the menu
+    expect(PLACE_SELECTORS['import-choice']('product').slice(0, 2)).toEqual(['[data-testid="catalog-import-product"]', '[data-testid="catalog-import"]'])
+    expect(PLACE_SELECTORS['inspector-field']('x').at(-1)).toBe(hidden('inspector'))
+    expect(PLACE_SELECTORS['inspector-control']('add-joint').at(-1)).toBe(hidden('inspector'))
+    // a part that is not in the project has no category to lead to
+    expect(PLACE_SELECTORS['part-card']('course.none')).toHaveLength(3)
+  })
+  it('leads to the category tab the catalog files a part under, however the part spells it', () => {
+    const tabOf = (category: string | undefined): string | undefined => {
+      registerPackage({ id: 'course.filed', name: 'Filed', ...(category === undefined ? {} : { category }) } as unknown as PartPackage)
+      try {
+        return PLACE_SELECTORS['part-edit']('course.filed').at(-2)
+      } finally {
+        unregisterPackage('course.filed')
+      }
+    }
+    expect(tabOf('Products')).toBe('.catalog-tab[data-category="Products"]:not(.active)')
+    expect(tabOf(' devices')).toBe('.catalog-tab[data-category="Devices"]:not(.active)')
+    // a part that names no category is under Equipment
+    expect(tabOf(undefined)).toBe('.catalog-tab[data-category="Equipment"]:not(.active)')
   })
   it('cannot be made to select anything else by its argument', () => {
     expect(PLACE_SELECTORS['inspector-field']('a"] , body [x="')[0]).toBe('.inspector [data-param="a\\"] , body [x=\\""] input')
@@ -41,7 +75,7 @@ describe('places', () => {
 describe('conditions', () => {
   it('has a test for every condition the format names', () => {
     for (const when of Object.keys(TUTORIAL_CONDITIONS)) {
-      const gate = gateOf({ when, tag: 'T', equals: true, param: 'p', tags: ['A', 'B'], name: 'TON' } as unknown as TutorialAdvance)
+      const gate = gateOf({ when, tag: 'T', equals: true, param: 'p', tags: ['A', 'B'], name: 'TON', node: 'N', mark: 'm' } as unknown as TutorialAdvance)
       expect(typeof gate.done, when).toBe('function')
     }
   })
@@ -427,6 +461,168 @@ describe('steps', () => {
       releaseClips(() => null)
       expect(freed).toEqual(['blob:0'])
       expect(heldClipCount()).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('what a run has made of a product', () => {
+  it('markValue reads the marks on a placed product while the simulation runs', () => {
+    const base = part('b1', 'user.stack-light.base', {}, 'Base')
+    const marks = (m: Fake): Fake => ({ marksOf: (id: string) => (id === 'b1' ? m : {}) })
+    const gate = gateOf({ when: 'markValue', mark: 'green', part: 'user.stack-light.base' })
+    expect(gate.done(ctx({ running: true, scene: { parts: [base] } }, marks({ green: true })))).toBe(true)
+    expect(gate.done(ctx({ running: true, scene: { parts: [base] } }, marks({ green: false })))).toBe(false)
+    expect(gate.done(ctx({ running: true, scene: { parts: [base] } }, marks({})))).toBe(false)
+    // a stopped simulation has no marks to read
+    expect(gate.done(ctx({ running: false, scene: { parts: [base] } }, marks({ green: true })))).toBe(false)
+    expect(gate.waiting!(ctx({ scene: { parts: [base] } }, marks({})))).toMatch(/Press Play/)
+    expect(gateOf({ when: 'markValue', mark: 'green', name: 'Other' }).done(ctx({ running: true, scene: { parts: [base] } }, marks({ green: true })))).toBe(false)
+    expect(gateOf({ when: 'markValue', mark: 'count', equals: 3, name: 'Base' }).done(ctx({ running: true, scene: { parts: [base] } }, marks({ count: 3 })))).toBe(true)
+  })
+})
+
+describe('what the Part Editor holds', () => {
+  const pkg = (joint: Fake, behavior = '', grip?: Fake): Fake => ({
+    id: 'course.pnp',
+    behavior,
+    geometry: { kind: 'rig', links: [{ name: 'ZSlide', ...(grip ? { grip } : {}) }], joints: [{ name: 'zSlideJoint', link: 'ZSlide', type: 'prismatic', axis: [0, -1, 0], min: 0, max: 0.1, ...joint }] },
+  })
+  const open = { packageEdit: { packageId: 'course.pnp', partId: 'x', document: { parts: [] } }, focusedPartId: 'x' }
+  const on = (p: Fake): TutorialContext => ctx({ ...open, userPackages: [p] })
+
+  it('jointValue holds when every field given holds, on the joint of the node named', () => {
+    const gate = gateOf({ when: 'jointValue', node: 'ZSlide', type: 'prismatic', axis: [0, -1, 0], min: 0, max: 0.1 })
+    expect(gate.done(on(pkg({})))).toBe(true)
+    expect(gate.done(on(pkg({ max: 0.2 })))).toBe(false)
+    expect(gate.done(on(pkg({ axis: [0, 1, 0] })))).toBe(false)
+    expect(gate.done(on(pkg({ type: 'revolute' })))).toBe(false)
+    // an axis is a direction: its length is not compared
+    expect(gateOf({ when: 'jointValue', node: 'ZSlide', axis: [0, -1, 0] }).done(on(pkg({ axis: [0, -2, 0] })))).toBe(true)
+    // a node with no joint, and no part open
+    expect(gateOf({ when: 'jointValue', node: 'Body', min: 0 }).done(on(pkg({})))).toBe(false)
+    expect(gate.done(ctx({ userPackages: [pkg({})] }))).toBe(false)
+  })
+
+  it('jointValue reads a turning joint in degrees, and the PLC control the panel wrote', () => {
+    const turn = gateOf({ when: 'jointValue', node: 'ZSlide', min: -90, max: 90 })
+    expect(turn.done(on(pkg({ type: 'revolute', min: -Math.PI / 2, max: Math.PI / 2 })))).toBe(true)
+    const script = (time: number): string => jointPlcBehavior('Pnp', { zSlideJoint: { mode: 'twoPositions', time } }, [{ name: 'zSlideJoint', link: 'ZSlide', type: 'prismatic', axis: [0, -1, 0], min: 0, max: 0.1 } as RigJoint])
+    const plc = gateOf({ when: 'jointValue', node: 'ZSlide', control: 'twoPositions', time: 0.6 })
+    expect(plc.done(on(pkg({}, script(0.6))))).toBe(true)
+    expect(plc.done(on(pkg({}, script(1))))).toBe(false)
+    expect(plc.done(on(pkg({})))).toBe(false)
+    expect(gateOf({ when: 'jointValue', node: 'ZSlide', control: 'none' }).done(on(pkg({})))).toBe(true)
+  })
+
+  it('gripValue reads the grip area of the node: its box and the part it takes', () => {
+    const grip = { zone: { size: [0.05, 0.03, 0.05] }, takes: { part: 'course.segment' } }
+    // the node's own Offset: none is the origin
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', offset: [0, 0, 0] }).done(on(pkg({}, '', grip)))).toBe(true)
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', offset: [-0.1, 0.15, 0.07] }).done(on(pkg({}, '', grip)))).toBe(false)
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', size: [0.05, 0.03, 0.05], centre: [0, 0, 0], part: 'course.segment' }).done(on(pkg({}, '', grip)))).toBe(true)
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', size: [0.05, 0.05, 0.05] }).done(on(pkg({}, '', grip)))).toBe(false)
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', centre: [0, -0.02, 0] }).done(on(pkg({}, '', { zone: { size: [1, 1, 1], offset: [0, -0.02, 0] } })))).toBe(true)
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', part: 'course.segment' }).done(on(pkg({}, '', { radius: 0.2 })))).toBe(false)
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', takes: 'part' }).done(on(pkg({}, '', grip)))).toBe(true)
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', takes: 'part' }).done(on(pkg({}, '', { radius: 0.2 })))).toBe(false)
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', takes: 'any' }).done(on(pkg({}, '', { radius: 0.2 })))).toBe(true)
+    const gripScript = jointPlcBehavior('Pnp', { 'grip:ZSlide': { mode: 'grip' } }, [], [{ name: 'ZSlide', grip } as unknown as RigLink])
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', control: 'grip' }).done(on(pkg({}, gripScript, grip)))).toBe(true)
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', control: 'grip' }).done(on(pkg({}, '', grip)))).toBe(false)
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide', control: 'none' }).done(on(pkg({}, '', grip)))).toBe(true)
+    // a node with no grip area
+    expect(gateOf({ when: 'gripValue', node: 'ZSlide' }).done(on(pkg({})))).toBe(false)
+  })
+
+  it('magazineValue reads the magazine of the node: what it stores, how many, and how an item leaves', () => {
+    const node = { name: 'magazine', offset: [-0.1, 0.062, 0.13], grip: { zone: { size: [0.025, 0.015, 0.025] } }, array: { copies: 5, step: [0, 0.027, 0], posable: true }, magazine: { part: 'course.segment', out: 'zMinus', travel: 0.06 } }
+    const withNode = (behavior = '', n: Fake = node): Fake => ({ id: 'course.pnp', behavior, geometry: { kind: 'rig', links: [{ name: 'body' }, n], joints: [] } })
+    const is = (a: Fake, p = withNode()): boolean => gateOf({ when: 'magazineValue', node: 'magazine', ...a } as never).done(on(p))
+    expect(is({})).toBe(true)
+    expect(is({ part: 'course.segment', amount: 5, pitch: 0.027, out: 'zMinus', travel: 0.06, offset: [-0.1, 0.062, 0.13], control: 'none' })).toBe(true)
+    expect(is({ part: 'course.base' })).toBe(false)
+    expect(is({ amount: 3 })).toBe(false)
+    expect(is({ pitch: 0.03 })).toBe(false)
+    expect(is({ out: 'down' })).toBe(false)
+    expect(is({ travel: 0.042 })).toBe(false)
+    expect(is({ offset: [0, 0, 0] })).toBe(false)
+    expect(is({ control: 'tag' })).toBe(false)
+    // a direction not set is down
+    expect(is({ out: 'down' }, withNode('', { ...node, magazine: { part: 'course.segment', travel: 0.033 } }))).toBe(true)
+    // under Dispense tag the amount is the capacity the script gives each placed copy
+    const driven = { ...node, array: { count: 'magMagazineCapacity', step: [0, 0.027, 0], posable: true } }
+    const script = jointPlcBehavior('Pnp', { 'mag:magazine': { mode: 'magazine', capacity: 3 } }, [], [driven as unknown as RigLink])
+    expect(is({ amount: 3, control: 'tag' }, withNode(script, driven))).toBe(true)
+    expect(is({ amount: 5 }, withNode(script, driven))).toBe(false)
+    // a node that is not a magazine, and one that is not there
+    expect(gateOf({ when: 'magazineValue', node: 'body' }).done(on(withNode()))).toBe(false)
+    expect(gateOf({ when: 'magazineValue', node: 'magazine' }).done(on(pkg({})))).toBe(false)
+  })
+})
+
+describe('a step that asks for several things', () => {
+  const tutorial: ProjectTutorial = {
+    format: 1,
+    id: 't',
+    title: 'T',
+    steps: [
+      {
+        title: 'Set it',
+        text: 'Set these.',
+        spotlight: 'inspector',
+        actions: [
+          { text: 'Play', spotlight: 'play', advance: { when: 'running' } },
+          { text: 'Place a box', advance: { when: 'partPlaced', part: 'oip.box' } },
+          { text: 'Stop', spotlight: 'stop', advance: { when: 'stopped' } },
+        ],
+      },
+      { title: 'End', text: 'x' },
+    ],
+  }
+
+  it('does them in order, counts the ones done, and moves on after the last', () => {
+    const step = stepsOfTutorial(tutorial, () => null)[0]!
+    expect(step.actions).toEqual(['Play', 'Place a box', 'Stop'])
+    // no button, and no ring of the step's own: the ring is on the action to do now
+    expect(step.cta).toBeUndefined()
+    expect(step.target).toBeUndefined()
+    const box = part('b', 'oip.box')
+    step.begin!(ctx({}))
+    expect(step.done!(ctx({}))).toBe(false)
+    expect(step.actionsDone!()).toBe(0)
+    expect(step.waiting!(ctx({}))).toBe('Waiting for you to press Play.')
+    // a box placed before its turn does not count: the count is taken when its action comes up
+    expect(step.done!(ctx({ running: true, scene: { parts: [box] } }))).toBe(false)
+    expect(step.actionsDone!()).toBe(1)
+    expect(step.done!(ctx({ scene: { parts: [box] } }))).toBe(false)
+    expect(step.done!(ctx({ scene: { parts: [box, part('c', 'oip.box')] } }))).toBe(true)
+    expect(step.actionsDone!()).toBe(3)
+    // coming back to the step starts its list again
+    step.begin!(ctx({ running: true }))
+    expect(step.actionsDone!()).toBe(0)
+  })
+
+  it('passes over an action that already holds', () => {
+    const step = stepsOfTutorial({ ...tutorial, steps: [{ title: 'S', text: 'x', actions: [{ text: 'Stop', advance: { when: 'stopped' } }, { text: 'Play', advance: { when: 'running' } }] }] }, () => null)[0]!
+    step.begin!(ctx({}))
+    expect(step.done!(ctx({}))).toBe(false)
+    expect(step.actionsDone!()).toBe(1)
+  })
+
+  it('rings the place of the action to do now, and the step\'s own place for one that names none', () => {
+    const step = stepsOfTutorial(tutorial, () => null)[0]!
+    const asked: string[] = []
+    vi.stubGlobal('document', { activeElement: null, querySelector: (sel: string) => (asked.push(sel), null), querySelectorAll: () => [] })
+    try {
+      step.begin!(ctx({}))
+      step.locate!()
+      expect(asked).toEqual(['[data-tutorial="play"]'])
+      step.done!(ctx({ running: true }))
+      asked.length = 0
+      step.locate!()
+      expect(asked[0]).toBe('[data-tutorial="dock-inspector"]')
     } finally {
       vi.unstubAllGlobals()
     }

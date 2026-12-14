@@ -39,19 +39,66 @@ export const TUTORIAL_PLACES = {
   plc: null,
   problems: null,
   'import-part': null,
+  /** one choice of the Import part menu, by its name ({@link TUTORIAL_IMPORT_CHOICES}); the Import part button while the menu is shut */
+  'import-choice': 'choice',
+  /** the Scene button that closes the Part Editor */
+  'close-part': null,
   /** one tab of the Parts catalog, by its name */
   'parts-tab': 'tab',
   /** one card of the Parts catalog, by the part's id */
   'part-card': 'part',
+  /** the pencil on a part's card, which opens the part in the Part Editor */
+  'part-edit': 'part',
   /** one field of the Inspector, by the parameter's key */
   'inspector-field': 'param',
   /** the first line of the program in the PLC panel that contains this text: a declaration, a call, a statement */
   'program-text': 'text',
   /** a part placed in the scene, by its name or its id: a marker sits on it in the viewport */
   'placed-part': 'name',
-} as const satisfies Record<string, 'tab' | 'part' | 'param' | 'text' | 'name' | null>
+  /** one control of the Inspector that is not a parameter's field, by its name ({@link TUTORIAL_CONTROLS}): a button
+   *  or a section of the Part Editor, or of a part's Assembly */
+  'inspector-control': 'control',
+} as const satisfies Record<string, 'tab' | 'part' | 'param' | 'text' | 'name' | 'control' | 'choice' | null>
+
+/** The choices of the Import part menu that `import-choice` can ring. */
+export const TUTORIAL_IMPORT_CHOICES = ['files', 'folder', 'model', 'product', 'robot-file', 'robot'] as const
 
 export type TutorialPlaceName = keyof typeof TUTORIAL_PLACES
+
+/**
+ * The controls `inspector-control` can ring, each with what it is. A fixed list, as the places are: a tutorial names
+ * one and holds no selector. A control that is not on screen (its node is not selected, its section is folded)
+ * rings nothing, as any place does.
+ */
+export const TUTORIAL_CONTROLS = {
+  'node-offset': "a node's Offset",
+  'split-pieces': "a node's Split into pieces list",
+  'add-joint': "a node's Add joint button",
+  'joint-type': "a joint's Type",
+  'joint-axis': "a joint's three Axis fields",
+  'joint-min': "a joint's Min",
+  'joint-max': "a joint's Max",
+  'test-motion': "a joint's Test motion button",
+  'plc-control': "a joint's PLC control",
+  'stroke-time': "a joint's Stroke time, shown with the PLC control Two positions",
+  'add-grip-area': "a node's Add grip area button",
+  'grip-size': "a grip area's Size",
+  'grip-centre': "a grip area's Centre",
+  'grip-takes': "a grip area's Takes",
+  'grip-takes-part': "a grip area's Part, shown when it takes one part",
+  'grip-plc-control': "a grip area's PLC control",
+  'add-magazine': "a node's Add magazine button",
+  'magazine-product': "a magazine's Stored product",
+  'magazine-amount': "a magazine's Amount",
+  'magazine-out': "a magazine's Dispense direction",
+  'magazine-travel': "a magazine's Travel",
+  'magazine-fit': "a magazine's Fit to product button",
+  'magazine-test': "a magazine's Test dispense button",
+  'magazine-plc-control': "a magazine's PLC control",
+  assembly: "a part's Assembly section",
+} as const
+
+export type TutorialControlName = keyof typeof TUTORIAL_CONTROLS
 
 /**
  * What a place takes besides its argument. Each is optional. On a placed part, `node` moves the marker to one named
@@ -100,7 +147,9 @@ export const TUTORIAL_ON_OPEN = ['offer', 'start', 'quiet'] as const
 export type TutorialOnOpen = (typeof TUTORIAL_ON_OPEN)[number]
 
 /** A spotlight as a file writes it: a place's name, or the place with its argument. */
-export type TutorialSpotlight = TutorialPlaceName | { place: TutorialPlaceName; tab?: string; part?: string; param?: string; text?: string; name?: string; node?: string; label?: string }
+export type TutorialSpotlight =
+  | TutorialPlaceName
+  | { place: TutorialPlaceName; tab?: string; part?: string; param?: string; text?: string; name?: string; control?: string; choice?: string; node?: string; label?: string }
 
 /**
  * What advances a step: something the person did, read from the app's state. A step with none shows a Continue
@@ -126,12 +175,31 @@ export type TutorialAdvance =
   | { when: 'nodeSelected'; node?: string }
   /** the open part gained a joint since the step came up */
   | { when: 'jointAdded' }
+  /**
+   * The joint of the open part's node `node` is set as given. Every field given must hold. `min`, `max` are as the
+   * Inspector shows them: metres for a prismatic joint, degrees for a revolute one. `axis` is a direction, so its
+   * length does not matter. `control` is the joint's PLC control (none, twoPositions, spin, position) and `time` its
+   * Stroke time or Travel time in seconds.
+   */
+  | { when: 'jointValue'; node: string; type?: string; axis?: TutorialVector; min?: number; max?: number; control?: string; time?: number }
+  /**
+   * The grip area of the open part's node `node` is set as given: its box (metres), what it takes (`any`, or `part`
+   * for one part held in place), which part that is, and its PLC control (`none`, `grip`).
+   */
+  | { when: 'gripValue'; node: string; offset?: TutorialVector; size?: TutorialVector; centre?: TutorialVector; takes?: string; part?: string; control?: string }
+  | { when: 'magazineValue'; node: string; part?: string; amount?: number; pitch?: number; out?: string; travel?: number; offset?: TutorialVector; control?: string }
   /** the project's parts gained a model since the step came up */
   | { when: 'modelImported' }
   /** the running program's tag holds a value. With `times`, it came to hold it that many times since the step came up */
   | { when: 'tagValue'; tag: string; equals: TutorialValue; times?: number }
   /** a parameter of the selected part (or of any placed copy of `part`) is set; `equals` narrows it to one value */
   | { when: 'paramValue'; param: string; equals?: TutorialValue; part?: string }
+  /**
+   * During a run, a placed product carries a mark with a value (TRUE unless `equals` says otherwise). An assembly's
+   * base is marked with each of its places by name while a piece is in it, and with `assembled` once all are.
+   * `part` narrows it to placed copies of one part id, `name` to one placed part by its name or id.
+   */
+  | { when: 'markValue'; mark: string; equals?: TutorialValue; part?: string; name?: string }
   /** the Problems panel shows no errors and no warnings for the project as it is now */
   | { when: 'problemsClear' }
   /** the project's tests were run since the step came up and passed: the one named `test`, or with none all of them */
@@ -143,7 +211,10 @@ export type TutorialAdvance =
   /** the program compiles and names this outside its comments: a variable, a function block type such as TON, a keyword */
   | { when: 'programUses'; name: string }
 
-type FieldKind = 'string' | 'value' | 'count' | 'names'
+/** three numbers: a direction, a size or a place, as X, Y, Z */
+export type TutorialVector = [number, number, number]
+
+type FieldKind = 'string' | 'value' | 'count' | 'names' | 'number' | 'vector'
 const req = (kind: FieldKind) => ({ kind, required: true }) as const
 const opt = (kind: FieldKind) => ({ kind, required: false }) as const
 
@@ -158,14 +229,28 @@ export const TUTORIAL_CONDITIONS: Readonly<Record<TutorialAdvance['when'], Reado
   partClosed: {},
   nodeSelected: { node: opt('string') },
   jointAdded: {},
+  jointValue: { node: req('string'), type: opt('string'), axis: opt('vector'), min: opt('number'), max: opt('number'), control: opt('string'), time: opt('number') },
+  gripValue: { node: req('string'), offset: opt('vector'), size: opt('vector'), centre: opt('vector'), takes: opt('string'), part: opt('string'), control: opt('string') },
+  magazineValue: { node: req('string'), part: opt('string'), amount: opt('number'), pitch: opt('number'), out: opt('string'), travel: opt('number'), offset: opt('vector'), control: opt('string') },
   modelImported: {},
   tagValue: { tag: req('string'), equals: req('value'), times: opt('count') },
   paramValue: { param: req('string'), equals: opt('value'), part: opt('string') },
+  markValue: { mark: req('string'), equals: opt('value'), part: opt('string'), name: opt('string') },
   problemsClear: {},
   testsPassed: { test: opt('string') },
   tagSequence: { tags: req('names'), equals: opt('value') },
   programCompiles: {},
   programUses: { name: req('string') },
+}
+
+/**
+ * The fields of a condition that hold one word of a fixed list, with the list. A word outside it is refused: the
+ * condition could never hold, and its step would never move on.
+ */
+export const TUTORIAL_CONDITION_CHOICES: Readonly<Partial<Record<TutorialAdvance['when'], Readonly<Record<string, readonly string[]>>>>> = {
+  jointValue: { type: ['revolute', 'prismatic'], control: ['none', 'twoPositions', 'spin', 'position'] },
+  gripValue: { takes: ['any', 'part'], control: ['none', 'grip'] },
+  magazineValue: { out: ['down', 'xPlus', 'xMinus', 'zPlus', 'zMinus'], control: ['none', 'tag'] },
 }
 
 /** A question a step asks. The step moves on when the person picks the right choice. */
@@ -175,6 +260,18 @@ export interface TutorialQuestion {
   answer: number
   /** shown once the right choice is picked */
   explain?: string
+}
+
+/**
+ * One of the things a step asks for, when it asks for several. The step's ring is on this one's place until its
+ * condition holds, then on the next one's. One whose condition already holds is passed over.
+ */
+export interface TutorialAction {
+  /** one line, shown in the step's list and ticked off when done */
+  text: string
+  /** where the ring is while this is the one to do; without it, the step's own spotlight */
+  spotlight?: TutorialSpotlight
+  advance: TutorialAdvance
 }
 
 /** Where a tutorial starts from. Start and Restart, which the person presses, put the program back to this. */
@@ -203,6 +300,8 @@ export interface TutorialStepSpec {
   view?: TutorialView
   /** a question in place of a condition; the two do not go together */
   question?: TutorialQuestion
+  /** several things to do, in order, in place of one condition or a question: the step moves on when all are done */
+  actions?: TutorialAction[]
   /** false leaves the app undimmed around the card, for a step that asks the person to watch the scene */
   dim?: false
 }
@@ -268,6 +367,7 @@ const MAX_TIMES = 1000
 const MAX_VIEW_PARTS = 20
 const MAX_NAMES = 10
 const MAX_CHOICES = 6
+const MAX_ACTIONS = 8
 /** past this a starting program is refused; the largest shipped demo program is a tenth of it */
 const MAX_START_PROGRAM = 400_000
 /** past this a picture is refused: it is copied through every save of the project */
@@ -318,6 +418,7 @@ function looksLike(mime: string, b: Uint8Array): boolean {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isValue = (v: unknown): v is TutorialValue => typeof v === 'boolean' || typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))
+const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isArg = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= MAX_ARG
 
 function validateSpotlight(raw: unknown, at: string, errors: string[]): TutorialSpotlight | undefined {
@@ -335,6 +436,14 @@ function validateSpotlight(raw: unknown, at: string, errors: string[]): Tutorial
   const value = given[arg]
   if (!isArg(value)) {
     errors.push(`${at} the place "${place}" needs "${arg}" (a name)`)
+    return undefined
+  }
+  if (arg === 'choice' && !(TUTORIAL_IMPORT_CHOICES as readonly string[]).includes(value)) {
+    errors.push(`${at}.choice must be one of: ${TUTORIAL_IMPORT_CHOICES.join(', ')}`)
+    return undefined
+  }
+  if (arg === 'control' && !Object.hasOwn(TUTORIAL_CONTROLS, value)) {
+    errors.push(`${at}.control must be one of: ${Object.keys(TUTORIAL_CONTROLS).join(', ')}`)
     return undefined
   }
   const extra: Record<string, string> = {}
@@ -374,18 +483,28 @@ function validateAdvance(raw: unknown, at: string, errors: string[]): TutorialAd
     const bad =
       field.kind === 'string'
         ? !isArg(v)
-        : field.kind === 'names'
+        : field.kind === 'number'
+          ? !isNumber(v)
+          : field.kind === 'vector'
+          ? !(Array.isArray(v) && v.length === 3 && v.every(isNumber))
+          : field.kind === 'names'
           ? !(Array.isArray(v) && v.length >= 2 && v.length <= MAX_NAMES && v.every(isArg))
           : field.kind === 'count'
           ? !(typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_TIMES)
           : !isValue(v) || (typeof v === 'string' && v.length > MAX_ARG)
     if (bad) {
-      const want = field.kind === 'string' ? 'a name' : field.kind === 'names' ? `a list of 2 to ${MAX_NAMES} names` : field.kind === 'count' ? `a whole number from 1 to ${MAX_TIMES}` : 'true, false, a number or text'
+      const want = field.kind === 'string' ? 'a name' : field.kind === 'number' ? 'a number' : field.kind === 'vector' ? 'three numbers: X, Y, Z' : field.kind === 'names' ? `a list of 2 to ${MAX_NAMES} names` : field.kind === 'count' ? `a whole number from 1 to ${MAX_TIMES}` : 'true, false, a number or text'
       errors.push(`${at}.${key} must be ${want}`)
       ok = false
       continue
     }
-    out[key] = Array.isArray(v) ? [...(v as string[])] : v
+    const choices = TUTORIAL_CONDITION_CHOICES[when as TutorialAdvance['when']]?.[key]
+    if (choices && !choices.includes(v as string)) {
+      errors.push(`${at}.${key} must be one of: ${choices.join(', ')}`)
+      ok = false
+      continue
+    }
+    out[key] = Array.isArray(v) ? [...(v as unknown[])] : v
   }
   return ok ? (out as unknown as TutorialAdvance) : undefined
 }
@@ -418,7 +537,32 @@ function validateQuestion(raw: unknown, at: string, errors: string[]): TutorialQ
   return { choices: [...(choices as string[])], answer: raw.answer as number, ...(typeof raw.explain === 'string' && raw.explain !== '' ? { explain: raw.explain } : {}) }
 }
 
-const STEP_KEYS = new Set(['title', 'text', 'image', 'video', 'spotlight', 'advance', 'question', 'view', 'dim'])
+function validateActions(raw: unknown, at: string, errors: string[]): TutorialAction[] | undefined {
+  if (!Array.isArray(raw) || raw.length < 2 || raw.length > MAX_ACTIONS) {
+    errors.push(`${at} must list 2 to ${MAX_ACTIONS} things to do; a step that asks for one uses advance`)
+    return undefined
+  }
+  const before = errors.length
+  const out: TutorialAction[] = []
+  raw.forEach((a: unknown, i: number) => {
+    const here = `${at}[${i}]`
+    if (!isRecord(a)) {
+      errors.push(`${here} must be an object with text and an advance`)
+      return
+    }
+    for (const key of Object.keys(a)) if (key !== 'text' && key !== 'spotlight' && key !== 'advance') errors.push(`${here}.${key} is not something an action takes (text, spotlight, advance)`)
+    if (typeof a.text !== 'string' || a.text.trim() === '' || a.text.length > MAX_TITLE * 2) errors.push(`${here}.text must be one line of text`)
+    const spotlight = a.spotlight !== undefined ? validateSpotlight(a.spotlight, `${here}.spotlight`, errors) : undefined
+    // the marker on a placed part is the step's: a card has one
+    if (isRecord(a.spotlight) && a.spotlight.place === 'placed-part') errors.push(`${here}.spotlight cannot be a placed part; put that on the step`)
+    const advance = a.advance !== undefined ? validateAdvance(a.advance, `${here}.advance`, errors) : undefined
+    if (a.advance === undefined) errors.push(`${here} needs an advance: what shows that it is done`)
+    if (advance) out.push({ text: a.text as string, ...(spotlight !== undefined ? { spotlight } : {}), advance })
+  })
+  return errors.length > before ? undefined : out
+}
+
+const STEP_KEYS = new Set(['title', 'text', 'image', 'video', 'spotlight', 'advance', 'question', 'actions', 'view', 'dim'])
 
 function validateStep(raw: unknown, at: string, errors: string[]): TutorialStepSpec | undefined {
   if (!isRecord(raw)) {
@@ -438,6 +582,8 @@ function validateStep(raw: unknown, at: string, errors: string[]): TutorialStepS
   const view = raw.view !== undefined ? validateView(raw.view, `${at}.view`, errors) : undefined
   const question = raw.question !== undefined ? validateQuestion(raw.question, `${at}.question`, errors) : undefined
   if (raw.question !== undefined && raw.advance !== undefined) errors.push(`${at} has a question and an advance: a step moves on by one or the other`)
+  const actions = raw.actions !== undefined ? validateActions(raw.actions, `${at}.actions`, errors) : undefined
+  if (raw.actions !== undefined && (raw.question !== undefined || raw.advance !== undefined)) errors.push(`${at} has actions and ${raw.question !== undefined ? 'a question' : 'an advance'}: a step moves on by one or the other`)
   if (errors.length > before) return undefined
   return {
     title: raw.title as string,
@@ -447,6 +593,7 @@ function validateStep(raw: unknown, at: string, errors: string[]): TutorialStepS
     ...(spotlight !== undefined ? { spotlight } : {}),
     ...(advance !== undefined ? { advance } : {}),
     ...(question !== undefined ? { question } : {}),
+    ...(actions !== undefined ? { actions } : {}),
     ...(view !== undefined ? { view } : {}),
     ...(raw.dim === false ? { dim: false as const } : {}),
   }

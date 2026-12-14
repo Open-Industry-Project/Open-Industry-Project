@@ -175,7 +175,7 @@ export function MagazineSection({
         </span>
       </label>
       {plc || copies !== undefined ? (
-        <NumberField label={t(M.capacity)} unit="" tooltip={plc ? t(M.capacityPlcTip) : t(M.capacityTip)} value={plc ? plc.capacity : (copies ?? 1)} decimals={0} step={1} min={1} max={MAX_MAGAZINE_CAPACITY} disabled={!editable} onCommit={setAmount} />
+        <NumberField label={t(M.capacity)} unit="" tooltip={plc ? t(M.capacityPlcTip) : t(M.capacityTip)} value={plc ? plc.capacity : (copies ?? 1)} decimals={0} step={1} min={1} max={MAX_MAGAZINE_CAPACITY} disabled={!editable} testId="magazine-amount" onCommit={setAmount} />
       ) : (
         <p className="inspector-hint" data-testid="magazine-capacity-own">
           {t(M.capacityOwn, { param: countParam, count: typeof paramCount === 'number' ? paramCount : '-' })}
@@ -197,7 +197,7 @@ export function MagazineSection({
           </select>
         </span>
       </label>
-      <NumberField label={t(M.travel)} unit="m" tooltip={t(M.travelTip)} value={mag.travel} decimals={3} step={0.001} min={0} disabled={!editable || !!mag.travelParam} onCommit={(v) => set({ ...mag, travel: Math.max(0, v) })} />
+      <NumberField label={t(M.travel)} unit="m" tooltip={t(M.travelTip)} value={mag.travel} decimals={3} step={0.001} min={0} disabled={!editable || !!mag.travelParam} testId="magazine-travel" onCommit={(v) => set({ ...mag, travel: Math.max(0, v) })} />
       <NumberField label={t(M.speed)} unit="m/s" tooltip={t(M.speedTip)} value={mag.speed ?? 0.3} decimals={2} step={0.01} min={0.01} disabled={!editable || !!mag.speedParam} onCommit={(v) => set({ ...mag, speed: Math.max(0.01, v) })} />
       <NumberField
         label={t(M.moveTime)}

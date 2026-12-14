@@ -172,12 +172,12 @@ export function GripAreaSection({
           </label>
           {grip.zone ? (
             <>
-              <VectorRow label={t(M.gripSize, { unit: lengthUnit })} tooltip={t(M.gripSizeTip, { ax: 'X, Y, Z' })}>
+              <VectorRow testId="grip-size" label={t(M.gripSize, { unit: lengthUnit })} tooltip={t(M.gripSizeTip, { ax: 'X, Y, Z' })}>
                 {([0, 1, 2] as const).map((axis) => (
                   <AxisInput key={axis} prefix={['X', 'Y', 'Z'][axis]!} value={grip.zone!.size[axis]!} decimals={3} step={lenStep} entryUnit="m" disabled={!editable || gripSizeOwned} onCommit={(v) => setGripZone('size', axis, v)} />
                 ))}
               </VectorRow>
-              <VectorRow label={t(M.gripCentre, { unit: lengthUnit })} tooltip={t(M.gripCentreTip)}>
+              <VectorRow testId="grip-centre" label={t(M.gripCentre, { unit: lengthUnit })} tooltip={t(M.gripCentreTip)}>
                 {([0, 1, 2] as const).map((axis) => (
                   <AxisInput key={axis} prefix={['X', 'Y', 'Z'][axis]!} value={grip.zone!.offset?.[axis] ?? 0} decimals={3} step={lenStep} entryUnit="m" disabled={!editable} onCommit={(v) => setGripZone('offset', axis, v)} />
                 ))}
