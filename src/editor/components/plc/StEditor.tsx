@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
 import {
   commsTags,
@@ -660,7 +660,7 @@ export function StEditor({ store, state, controller, docked = false, compact = f
     const table = tableFactsOf(currentSource(), state.controller, state.stScanMs, state.externalPlc.mainName)
     setTableFacts((cur) => (sameTableFacts(cur, table) ? cur : table))
     // currentSource reads refs; only the store's half of the table is a dependency
-  }, [state.controller, state.stScanMs])
+  }, [state.controller, state.stScanMs, state.externalPlc.mainName])
 
   // Beside the code when the panel has the width for it, over the code when it does not. Measured on the row the two
   // share, so a docked, floating, popped-out and phone panel all decide the same way.
@@ -805,7 +805,7 @@ export function StEditor({ store, state, controller, docked = false, compact = f
   }
 
   /** Bring the organizer's Tasks into view: the controller table's problems and this panel's "Show tasks" links. */
-  const showTasks = (): void => {
+  const showTasks = useCallback((): void => {
     if (narrowRef.current) setOverlayOpen(true)
     else
       setOrganizer((cur) => {
@@ -815,9 +815,8 @@ export function StEditor({ store, state, controller, docked = false, compact = f
         return next
       })
     setRevealTasks((n) => n + 1)
-  }
-  // Each layout mounts its own editor, so compact stays fixed for this subscription.
-  useEffect(() => store.onRevealStOrganizer(showTasks), [store])
+  }, [compact])
+  useEffect(() => store.onRevealStOrganizer(showTasks), [store, showTasks])
   // where the reader is, for the agent's get_context (plcReading.ts); read from refs, so it is current when asked
   const readingRef = useRef({ blocks, activeBlock })
   readingRef.current = { blocks, activeBlock }
@@ -1026,7 +1025,7 @@ export function StEditor({ store, state, controller, docked = false, compact = f
       editorRef.current?.setWatchValues({})
       setOverruns(0)
     }
-  }, [attached, state.running])
+  }, [attached, state.running, pickInstance])
 
   // The controller owns the PLC lifecycle now (attaches on the sim run edge in run(), detaches
   // in stop()) so logic runs on Play in any layout - including phones, where this panel isn't

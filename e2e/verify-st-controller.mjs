@@ -342,6 +342,26 @@ async function main() {
       countText === '3 problems' && problemRows.length === 3, countText + ' | ' + problemRows.join(' | '))
     check('...and the instance on a task the table lacks is listed apart', (await tid(page, 'org-missing-task').locator('[data-program="Ghost"]').count()) === 1)
 
+    // A task with top-level code stays on the default PLC. Renaming that PLC changes the
+    // explanation even when the task table and source are unchanged.
+    await page.evaluate(() => {
+      const store = window.__oip.store
+      const table = store.getState().controller
+      store.setController({
+        tasks: [{ ...table.tasks[0], plc: 'RemoteCell' }],
+        programs: [{ name: 'Main', task: table.tasks[0].name }],
+      })
+    })
+    const pinned = tid(page, 'org-problem').filter({ hasText: 'names RemoteCell' })
+    await pinned.waitFor({ state: 'attached', timeout: 5000 })
+    const unchanged = await page.evaluate(() => {
+      const store = window.__oip.store
+      const before = store.getState()
+      return store.renameNamedPlc(before.externalPlc.mainName, 'LocalCell') && store.getState().controller === before.controller
+    })
+    await pinned.filter({ hasText: 'only LocalCell runs' }).waitFor({ state: 'attached', timeout: 5000 })
+    check('renaming the default PLC refreshes the pinned task explanation without a table edit', unchanged)
+
     const real = errors.filter((e) => !/favicon|DevTools|WebGPU|webgpu|GPU/i.test(e))
     check('no page errors', real.length === 0, real.slice(0, 3).join(' | '))
   } finally {
