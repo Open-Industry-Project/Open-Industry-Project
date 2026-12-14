@@ -9,6 +9,14 @@ change can land in any release (see the README's
 The first public source release. The [README](README.md#features) lists what it includes. It also includes:
 
 - A desktop app for Windows (a signed installer) and Linux (a `.deb` and an AppImage).
+- Project tutorials for work in the part editor. A step can ask for several things in order (`actions`), each with
+  its own ring and condition, ticked off in the Lesson panel. New conditions read the open part: `jointValue`,
+  `gripValue` and `magazineValue` (a node's joint, grip area or magazine is set as given), and `markValue` reads a
+  mark on a product in the run, such as a place of an assembly being filled. A ring can be on one control of the
+  Inspector (`inspector-control`), a choice of the Import part menu, the pencil on a part's card or the button that
+  closes the part editor. A place that is not on screen leads there: the tab of its panel or of its catalog category
+  is ringed, a place scrolled out of sight is scrolled to once, and a ring is cut to the panel it is in. A step's
+  picture opens large on a click. [docs/project-tutorials.md](docs/project-tutorials.md).
 - Magazines: a node of a part can be a magazine (a rig link with `magazine`, Part SDK level 27). It stores real
   cargo, one item per position, and lets it out one at a time, down or out of one of its four sides. The app runs
   it, so a part needs no code to have one, and it stands under any node: under a node a joint moves (a shaft on a

@@ -384,12 +384,14 @@ export interface NumberFieldProps {
   extra?: ReactNode
   /** short tag after the label (e.g. `plc` on a field a running program is commanding) */
   badge?: string
+  /** names the row for a tutorial's ring and for a test */
+  testId?: string
   onCommit: (v: number) => void
 }
 
-export function NumberField({ label, unit, value, decimals, min, max, step, disabled, mixed, tooltip, extra, badge, onCommit }: NumberFieldProps) {
+export function NumberField({ label, unit, value, decimals, min, max, step, disabled, mixed, tooltip, extra, badge, testId, onCommit }: NumberFieldProps) {
   return (
-    <label className="field">
+    <label className="field" data-testid={testId}>
       <span className="field-label" title={tooltip}>
         {label}
         {badge && <span className="field-badge">{badge}</span>}
@@ -501,15 +503,18 @@ export function VectorRow({
   label,
   tooltip,
   onContext,
+  testId,
   children,
 }: {
   label: string
   tooltip?: string
   onContext?: (e: ReactMouseEvent) => void
+  /** names the row for a tutorial's ring and for a test */
+  testId?: string
   children: ReactNode
 }) {
   return (
-    <div className="field vector-field" onContextMenu={onContext}>
+    <div className="field vector-field" data-testid={testId} onContextMenu={onContext}>
       <span className="field-label" title={tooltip}>
         {label}
       </span>

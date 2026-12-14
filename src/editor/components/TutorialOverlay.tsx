@@ -25,6 +25,7 @@ import {
   tutorialDone,
 } from '../tutorial/session'
 import { lessonCode, loadLessonCode, subscribeLessonCode } from '../tutorial/lessonCode'
+import { visibleBox } from '../tutorial/visibleBox'
 import { onPointAtPart, type PointedPart } from '../tutorial/pointAt'
 import { isReadableTutorial, runnableTutorials } from '../../core/project/projectTutorial'
 import { TUTORIAL_STEPS, type TutorialContext, type TutorialStep } from '../tutorial/steps'
@@ -87,7 +88,18 @@ interface Rect {
   h: number
   /** top edge of the dock panel the target sits in, if any - the card must not cover it (see below) */
   dockTop: number | null
+  /** space between the target and the ring above and below it (px). A line of a program has its neighbors right
+   *  against it, so its ring is drawn closer than a control's, which would cut through the lines beside it. */
+  padY: number
+  /** The place is scrolled out of sight, and this is where it last showed. The card stays where it was, and no
+   *  ring is drawn. */
+  out?: true
 }
+
+/** the ring's distance from a control, and from a line of text. The ring is drawn 4 px outside this box
+ *  (.tut-spotlight's outline and its offset), so the line's is negative: the ring ends 1 px outside the line. */
+const RING_PAD = 6
+const RING_PAD_LINE = -3
 
 function sameRect(a: Rect | null, b: Rect | null): boolean {
   if (a === b) return true
@@ -97,26 +109,43 @@ function sameRect(a: Rect | null, b: Rect | null): boolean {
     Math.abs(a.y - b.y) < 0.5 &&
     Math.abs(a.w - b.w) < 0.5 &&
     Math.abs(a.h - b.h) < 0.5 &&
-    a.dockTop === b.dockTop
+    a.dockTop === b.dockTop &&
+    a.padY === b.padY &&
+    a.out === b.out
   )
 }
 
-/** resolve a step's spotlight to the first selector currently present in the DOM */
-function resolveTarget(step: TutorialStep): Rect | null {
+/** the step's place is there, but none of it shows: it is scrolled out of the panel it is in */
+const OUT_OF_SIGHT = 'out'
+
+/**
+ * Resolve a step's spotlight to the first selector currently present in the DOM.
+ *
+ * This is also the one place a target is scrolled to. The first time an element is the step's place and not all of
+ * it shows (a field below the Inspector's fold, a card on the catalog's second row), it is scrolled into view.
+ * `scrolled` holds what that was done for since the step came up, so the person may then scroll away from it.
+ * A line of the program is left to its editor, which scrolls itself (projectSteps.ts revealProgramLine).
+ */
+function resolveTarget(step: TutorialStep, scrolled: WeakSet<Element>): Rect | typeof OUT_OF_SIGHT | null {
   const found = step.locate?.() ?? null
   for (const el of [found, ...(step.target ?? []).map((sel) => document.querySelector(sel))]) {
-    if (el) {
-      const r = el.getBoundingClientRect()
-      if (r.width > 0 && r.height > 0) {
-        // A card placed above a target low on screen would cover the rest of that target's dock. For
-        // the catalog steps that would hide the tab row the copy tells the user to click ("Open the
-        // Devices tab", with the tab behind the card). Remember the dock's top edge so the
-        // card can clear the whole panel instead of just the highlighted control.
-        const dock = el.closest('.dock')
-        const dockTop = dock ? dock.getBoundingClientRect().top : null
-        return { x: r.left, y: r.top, w: r.width, h: r.height, dockTop }
-      }
-    }
+    if (!el) continue
+    const whole = el.getBoundingClientRect()
+    if (whole.width <= 0 || whole.height <= 0) continue
+    // the ring is drawn outside the box: its pad, then the outline and its offset
+    const r = visibleBox(el, RING_PAD + 4)
+    const cut = r === null || r.width < whole.width - 1 || r.height < whole.height - 1
+    if (cut && !scrolled.has(el) && !el.classList.contains('cm-line')) el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    scrolled.add(el)
+    // it is the step's place, though out of sight: the next selector is not a stand-in for it
+    if (r === null) return OUT_OF_SIGHT
+    // A card placed above a target low on screen would cover the rest of that target's dock. For
+    // the catalog steps that would hide the tab row the copy tells the user to click ("Open the
+    // Devices tab", with the tab behind the card). Remember the dock's top edge so the
+    // card can clear the whole panel instead of just the highlighted control.
+    const dock = el.closest('.dock')
+    const dockTop = dock ? dock.getBoundingClientRect().top : null
+    return { x: r.left, y: r.top, w: r.width, h: r.height, dockTop, padY: el.classList.contains('cm-line') ? RING_PAD_LINE : RING_PAD }
   }
   return null
 }
@@ -150,6 +179,8 @@ export function TutorialOverlay({ store, state, controller, view, narrow = false
   const [rect, setRect] = useState<Rect | null>(null)
   // what the current step's gate says it is still waiting for
   const [waiting, setWaiting] = useState<string | null>(null)
+  // how many of the current step's actions are done, for a step that lists several
+  const [actionsDone, setActionsDone] = useState(0)
   // a placement marker: an on-screen ring (`edge:false`) or, when its world point is off the
   // screen / behind the camera, an arrow at the screen edge pointing toward it (`edge:true`)
   const [hint, setHint] = useState<{ x: number; y: number; label: string; edge: boolean; angle: number } | null>(null)
@@ -571,30 +602,6 @@ export function TutorialOverlay({ store, state, controller, view, narrow = false
     return () => cancelAnimationFrame(raf)
   }, [active, away, index, step, controller, store])
 
-  // Scroll the spotlight target into view once it exists - a field like the Inspector's
-  // PLC-tag row sits below the fold, so without this the highlight is off-screen and the
-  // user has to hunt for it. Polls until the target renders (onEnter selection is async).
-  useEffect(() => {
-    if (!active || away || !step?.target) return
-    const targets = step.target
-    let raf = 0
-    let scrolled = false
-    const tryScroll = (): void => {
-      if (scrolled) return
-      for (const sel of targets) {
-        const el = document.querySelector(sel)
-        if (el) {
-          el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-          scrolled = true
-          return
-        }
-      }
-      raf = requestAnimationFrame(tryScroll)
-    }
-    raf = requestAnimationFrame(tryScroll)
-    return () => cancelAnimationFrame(raf)
-  }, [active, away, index, step])
-
   // Gate: re-check the current step's `done` whenever the scene, run state, or program
   // status changes, and advance the moment it's satisfied. This is the whole "active"
   // mechanism - the step waits for the real action, it isn't click-through.
@@ -611,6 +618,7 @@ export function TutorialOverlay({ store, state, controller, view, narrow = false
     // single burst, since this effect's closure isn't refreshed until React re-renders.
     let advanced = false
     setWaiting(null)
+    setActionsDone(0)
     // what a counting gate compares against (a project tutorial's "a part was placed since this step came up")
     const since = step.begin?.({ state: store.getState(), store, controller, msOnStep: 0 })
     const check = (): void => {
@@ -620,6 +628,7 @@ export function TutorialOverlay({ store, state, controller, view, narrow = false
         advanced = true
         advance()
       } else if (step.waiting) setWaiting(step.waiting(ctx))
+      if (step.actionsDone) setActionsDone(step.actionsDone())
     }
     check()
     const unScene = store.subscribeView(check)
@@ -669,8 +678,16 @@ export function TutorialOverlay({ store, state, controller, view, narrow = false
       return
     }
     let raf = 0
+    // kept for as long as this step is up, so coming back to the step scrolls to its target again
+    const scrolled = new WeakSet<Element>()
+    /** where this step's place last showed */
+    let seen: Rect | null = null
     const loop = (): void => {
-      const r = resolveTarget(step)
+      const found = resolveTarget(step, scrolled)
+      // Scrolled out of sight, the card stays where the place last showed: it would otherwise jump to the middle of
+      // the window, and back when the place is scrolled to again.
+      const r = found === OUT_OF_SIGHT ? (seen ? { ...seen, out: true as const } : null) : found
+      if (found !== OUT_OF_SIGHT) seen = found
       setRect((prev) => (sameRect(prev, r) ? prev : r))
       raf = requestAnimationFrame(loop)
     }
@@ -794,8 +811,8 @@ export function TutorialOverlay({ store, state, controller, view, narrow = false
 
   const lesson = useMemo<LessonView | null>(() => {
     if (!active || away || run === null || !step) return null
-    return { id: run.id, title: run.title, steps, index, reached: maxIndex, waiting: reviewing ? null : waiting, cta: pressCta, next: advance, back: goBack, show: showStep, restart, hasStart: run.start !== undefined, end: finish, skip: walking ? advance : null }
-  }, [active, away, run, step, steps, index, maxIndex, reviewing, waiting, pressCta, advance, goBack, showStep, restart, finish, walking])
+    return { id: run.id, title: run.title, steps, index, reached: maxIndex, waiting: reviewing ? null : waiting, actionsDone: reviewing ? (step.actions?.length ?? 0) : actionsDone, cta: pressCta, next: advance, back: goBack, show: showStep, restart, hasStart: run.start !== undefined, end: finish, skip: walking ? advance : null }
+  }, [active, away, run, step, steps, index, maxIndex, reviewing, waiting, actionsDone, pressCta, advance, goBack, showStep, restart, finish, walking])
   useEffect(() => {
     publishLesson(lesson)
     return () => publishLesson(null)
@@ -925,7 +942,7 @@ export function TutorialOverlay({ store, state, controller, view, narrow = false
 
   return (
     <div className="tut-root" data-tutorial-run={runId ?? undefined} data-tutorial-step={index}>
-      {rect ? (
+      {rect?.out ? null : rect ? (
         <div
           // `dim: false` keeps the ring and drops the surround (see TutorialStep.dim)
           // and so does a step read in the Lesson panel, which the surround would grey out
@@ -933,7 +950,7 @@ export function TutorialOverlay({ store, state, controller, view, narrow = false
           className={`tut-spotlight${step.dim === false || inPanel || walking ? ' tut-spotlight-clear' : ''}`}
           // the surround is a box-shadow, invisible to a hit test: the desktop caption strip reads it from here
           data-strip-dim="shadow"
-          style={{ left: rect.x - 6, top: rect.y - 6, width: rect.w + 12, height: rect.h + 12 }}
+          style={{ left: rect.x - RING_PAD, top: rect.y - rect.padY, width: rect.w + 2 * RING_PAD, height: rect.h + 2 * rect.padY }}
         />
       ) : (
         // No spotlight: dim the app behind the card, unless the step is asking the user to watch
@@ -976,7 +993,7 @@ export function TutorialOverlay({ store, state, controller, view, narrow = false
           </button>
         </div>
         <h3 className="tut-title">{step.title}</h3>
-        <TutorialStepText body={step.body} image={step.image} video={step.video} />
+        <TutorialStepText body={step.body} image={step.image} video={step.video} actions={step.actions} actionsDone={reviewing ? (step.actions?.length ?? 0) : actionsDone} />
         {step.question && !reviewing && <TutorialQuestion key={step.id} question={step.question} onRight={advance} />}
         {!reviewing && waiting !== null && <p className="lesson-waiting" data-testid="tutorial-waiting">{waiting}</p>}
         <div className="tut-card-foot">

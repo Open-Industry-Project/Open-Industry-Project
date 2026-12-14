@@ -5,7 +5,7 @@ import { PROJECT_VERSION, serializeProject, validateProject } from './project'
 import type { ProjectJSON } from './project'
 import { folderFilesToProject, isBinaryProjectFile, projectToFolderFiles, PROJECT_MANIFEST, unreferencedProjectFiles } from './projectFolder'
 import { oipBytesToProject, projectToOipBytes } from './projectArchive'
-import { isReadableTutorial, TUTORIAL_CONDITIONS, TUTORIAL_PLACES, tutorialPartRefs, tutorialTextRuns, validateTutorial, validateTutorials } from './projectTutorial'
+import { isReadableTutorial, TUTORIAL_CONDITIONS, TUTORIAL_CONTROLS, TUTORIAL_PLACES, tutorialPartRefs, tutorialTextRuns, validateTutorial, validateTutorials } from './projectTutorial'
 import { SCENE_VERSION } from '../types'
 
 // a 1x1 PNG
@@ -69,6 +69,24 @@ describe('a tutorial file', () => {
     expect(errorsOf(step({ question: { choices: ['a', 'b'], answer: 2 } }))).toMatch(/answer must be the right choice/)
     expect(errorsOf(step({ question: { choices: ['a', 'b'], answer: 0, script: 'x' } }))).toMatch(/script is not something a question takes/)
     expect(errorsOf(step({ question: { choices: ['a', 'b'], answer: 0 }, advance: { when: 'running' } }))).toMatch(/a question and an advance/)
+    expect(errorsOf(step({ advance: { when: 'jointValue', node: 'ZSlide', axis: [0, 1] } }))).toMatch(/axis must be three numbers/)
+    expect(errorsOf(step({ advance: { when: 'jointValue', node: 'ZSlide', max: '0.1' } }))).toMatch(/max must be a number/)
+    expect(errorsOf(step({ advance: { when: 'jointValue', max: 0.1 } }))).toMatch(/"jointValue" needs "node"/)
+    expect(errorsOf(step({ advance: { when: 'jointValue', node: 'ZSlide', type: 'prismatic', axis: [0, -1, 0], min: 0, max: 0.1, control: 'twoPositions', time: 0.6 } }))).toBe('')
+    expect(errorsOf(step({ advance: { when: 'gripValue', node: 'ZSlide', size: [0.05, 0.03, 0.05], centre: [0, 0, 0], part: 'course.segment' } }))).toBe('')
+    expect(errorsOf(step({ advance: { when: 'magazineValue', node: 'magazine', part: 'course.segment', amount: 3, pitch: 0.027, out: 'zMinus', travel: 0.06, offset: [0, 0.06, 0.1], control: 'tag' } }))).toBe('')
+    expect(errorsOf(step({ advance: { when: 'magazineValue', part: 'course.segment' } }))).not.toBe('')
+    // a word of a fixed list is checked against it: one outside it could never hold
+    expect(errorsOf(step({ advance: { when: 'magazineValue', node: 'magazine', out: 'zminus' } }))).toContain('out must be one of: down, xPlus')
+    expect(errorsOf(step({ advance: { when: 'jointValue', node: 'ZSlide', control: 'two-positions' } }))).toContain('control must be one of')
+    expect(errorsOf(step({ advance: { when: 'gripValue', node: 'grip', offset: [-0.1, 0.15, 0.07], takes: 'part', control: 'grip' } }))).toBe('')
+    const two = [{ text: 'Type', spotlight: { place: 'inspector-control', control: 'joint-type' }, advance: { when: 'jointValue', node: 'ZSlide', type: 'prismatic' } }, { text: 'Max', advance: { when: 'jointValue', node: 'ZSlide', max: 0.1 } }]
+    expect(errorsOf(step({ actions: two }))).toBe('')
+    expect(errorsOf(step({ actions: [two[0]] }))).toMatch(/actions must list 2 to 8 things to do/)
+    expect(errorsOf(step({ actions: two, advance: { when: 'running' } }))).toMatch(/actions and an advance/)
+    expect(errorsOf(step({ actions: [two[0], { text: 'Max' }] }))).toMatch(/actions\[1\] needs an advance/)
+    expect(errorsOf(step({ actions: [two[0], { ...two[1], click: true }] }))).toMatch(/click is not something an action takes/)
+    expect(errorsOf(step({ actions: [two[0], { ...two[1], spotlight: { place: 'placed-part', name: 'A' } }] }))).toMatch(/cannot be a placed part/)
     expect(errorsOf({ ...gripper(), start: { program: 5 } })).toMatch(/start\.program must be the program's text/)
     expect(errorsOf({ ...gripper(), start: { program: '', scene: {} } })).toMatch(/scene is not something a start takes/)
     expect(errorsOf(step({ image: '../secret.png' }))).toMatch(/image must be a file name/)
@@ -113,7 +131,24 @@ describe('a tutorial file', () => {
 
   it('has a field list for every condition and an argument rule for every place', () => {
     expect(Object.keys(TUTORIAL_CONDITIONS).length).toBeGreaterThan(8)
-    for (const arg of Object.values(TUTORIAL_PLACES)) expect([null, 'tab', 'part', 'param', 'text', 'name']).toContain(arg)
+    for (const arg of Object.values(TUTORIAL_PLACES)) expect([null, 'tab', 'part', 'param', 'text', 'name', 'control', 'choice']).toContain(arg)
+  })
+
+  it('takes an Inspector control by its name from the list, and refuses any other', () => {
+    const withSpot = (spotlight: unknown): string => {
+      const t = gripper()
+      const steps = t.steps as Record<string, unknown>[]
+      const v = validateTutorial({ ...t, steps: [{ ...steps[0], spotlight }] })
+      return v.ok ? '' : v.errors.join('\n')
+    }
+    expect(withSpot({ place: 'inspector-control', control: 'add-joint' })).toBe('')
+    expect(withSpot({ place: 'inspector-control', control: 'button.danger' })).toContain('control must be one of')
+    expect(withSpot({ place: 'inspector-control' })).toContain('needs "control"')
+    expect(withSpot({ place: 'import-choice', choice: 'product' })).toBe('')
+    expect(withSpot({ place: 'import-choice', choice: 'anything' })).toContain('choice must be one of')
+    expect(withSpot({ place: 'part-edit', part: 'user.base' })).toBe('')
+    expect(withSpot('close-part')).toBe('')
+    expect(Object.keys(TUTORIAL_CONTROLS)).toContain('test-motion')
   })
 })
 

@@ -71,6 +71,7 @@ A step:
 | `video` | Optional, in place of `image`. A short clip in the same folder: `.mp4` or `.webm`, up to 8 MB. It shows where a picture would, with its own controls, and plays when the person presses play. A clip is copied through every save as a picture is, so the limit suits seconds of video. H.264 in `.mp4` plays in every browser the app runs in. |
 | `spotlight` | Optional. A place to ring. Without one the card sits in the middle of the window. |
 | `advance` | Optional. What moves the step on. Without one the step has a Continue button. |
+| `actions` | Optional, in place of `advance` and `question`, for a step that asks for several things. A list of 2 to 8, each `{ "text": "Max: **0.1**", "spotlight": ..., "advance": ... }`: one line of text, where the ring is while it is the one to do (the step's own `spotlight` without it), and the condition that shows it is done (needed). They are done in order and shown as a list under the step's text, ticked off one by one. The ring is on the one to do now. One whose condition already holds is passed over. The step moves on after the last. |
 | `question` | Optional, in place of `advance`. `{ "choices": ["...", "..."], "answer": 1, "explain": "..." }`: 2 to 6 choices, the right one counted from 0. A wrong pick says so and can be tried again. The right one shows `explain` and a Continue button. |
 | `view` | Optional. `{ "parts": ["Right-angle transfer"] }` frames the camera on those placed parts, each by its name or id, when the step comes up. It looks from above, from the first of the four corners (+X+Z, -X+Z, -X-Z, +X-Z) from which the part the step marks is not behind another part, so a step looks the same each time. Inside a building it stays under the roof, so name only the parts the step is about. On the floating card's layout the parts are framed above the card. The person can move the camera afterwards. A name no part has is skipped. |
 | `dim` | Optional. `false` leaves the app undimmed, for a step that asks the person to watch the scene. |
@@ -81,19 +82,28 @@ would delete its file on the next save.
 
 ### Places
 
-`play`, `stop`, `help`, `viewport`, `scene`, `inspector`, `parts`, `plc`, `problems`, `import-part`, and five that
-take a name. A panel that is behind another one in its dock has its tab ringed, so the person can bring it forward.
+`play`, `stop`, `help`, `viewport`, `scene`, `inspector`, `parts`, `plc`, `problems`, `import-part`, `close-part` (the
+Scene button that closes the Part Editor), and eight that take a name. A panel that is behind another one in its dock has its tab ringed, so the person can bring it forward.
 
 | | |
 |---|---|
 | `{ "place": "parts-tab", "tab": "Equipment" }` | a tab of the Parts catalog |
 | `{ "place": "part-card", "part": "oip.box" }` | a part's card in the catalog, by its id |
+| `{ "place": "part-edit", "part": "user.gripper" }` | the pencil on a part's card, which opens the part in the Part Editor. The pencil is drawn only while the pointer is on the card, and the ring is where it shows |
+| `{ "place": "import-choice", "choice": "product" }` | one choice of the Import part menu: `files`, `folder`, `model`, `product`, `robot-file` or `robot`. While the menu is shut the Import part button is ringed, and the ring moves to the choice when the menu opens |
 | `{ "place": "inspector-field", "param": "runTag" }` | a field of the Inspector, by the parameter's key |
-| `{ "place": "program-text", "text": "Edge(CLK := Eye)" }` | the first line of the program in the PLC panel that holds this text. Spaces do not matter, and a live value shown inside the line is skipped. The editor draws only the lines in view, so a line scrolled out of sight is not ringed, and nothing is ringed in its place. With the PLC panel behind another one, its tab is ringed. Nothing is ringed while the person is typing in the editor either, so the ring does not move with each line they add. |
+| `{ "place": "inspector-control", "control": "add-joint" }` | a control of the Inspector that is not a parameter's field, from a fixed list: `node-offset`, `split-pieces`, `add-joint`, `joint-type`, `joint-axis` (the three Axis fields), `joint-min`, `joint-max`, `test-motion`, `plc-control` (a joint's), `stroke-time`, `add-grip-area`, `grip-size`, `grip-centre`, `grip-takes`, `grip-takes-part`, `grip-plc-control`, `add-magazine`, `magazine-product`, `magazine-amount`, `magazine-out`, `magazine-travel`, `magazine-fit`, `magazine-test`, `magazine-plc-control`, and `assembly` (a part's Assembly section). It is there only while its node or part is selected |
+| `{ "place": "program-text", "text": "Edge(CLK := Eye)" }` | the first line of the program in the PLC panel that holds this text. Spaces do not matter, and a live value shown inside the line is skipped. When the step comes up the program is scrolled to the line, once. After that the person scrolls where they like, and a line scrolled out of sight is not ringed, with nothing ringed in its place. With the PLC panel behind another one, its tab is ringed. Nothing is ringed while the person is typing in the editor either, so the ring does not move with each line they add. |
 | `{ "place": "placed-part", "name": "Right-angle transfer" }` | a part placed in the scene, by its name or id. A pulsing ring sits on it in the viewport, captioned with the part's name, and follows the camera. With the part out of view, an arrow at the viewport's edge points towards it. A name no part has marks nothing. Two more fields are optional: `"node": "eye_PE_Centre"` moves the ring onto one named node of the part, such as a sensor or a lift, and `"label": "Centre eye"` is the caption in place of the part's name. A node the part does not have leaves the ring on the part. |
 
-A place that is not on screen (a panel behind another tab) rings nothing, and the card sits in the middle. The
-step's text should say how to get there.
+A place inside a panel that is behind another one leads there: the ring is on the panel's tab until it is in front.
+A part's card whose category is not the one shown has that category's tab ringed. A part an earlier step of the same tutorial imports is found when its step comes up. This holds for `import-part`,
+`import-choice`, `parts-tab`, `part-card`, `part-edit`, `close-part` (the Scene panel's tab), `inspector-field` and `inspector-control`. Any other place that is not on screen (a section
+that is folded, a control of a node that is not selected) rings nothing, and the card sits in the middle. The step's
+text should say how to get there. A ring round something longer than the panel it scrolls in, such as a whole
+section of the Inspector, is cut to that panel. A place that is in its panel but scrolled out of sight, such as a
+card on the catalog's second row, is scrolled into view once when the step comes up. Scrolling a panel is the one
+thing a ring does to the window: it changes neither the project nor the run.
 
 ### Conditions
 
@@ -108,14 +118,21 @@ step's text should say how to get there.
 | `partClosed` | the Part Editor is closed | |
 | `nodeSelected` | a node of the open part is selected | `node` (its name) |
 | `jointAdded` | the open part gained a joint since the step came up | |
+| `jointValue` | the joint of a node of the open part is set as given. Every field given must hold | `node` (needed), `type` (`prismatic`, `revolute`), `axis` (`[x, y, z]`, a direction: its length is not compared), `min`, `max` (as the Inspector shows them: metres, or degrees for a joint that turns), `control` (`none`, `twoPositions`, `spin`, `position`), `time` (Stroke time or Travel time, seconds) |
+| `magazineValue` | the magazine of a node of the open part is set as given | `node` (needed: the magazine node, `magazine` for the first one added), `part` (the id of the stored product), `amount`, `pitch` and `travel` (metres), `out` (`down`, `xPlus`, `xMinus`, `zPlus`, `zMinus`), `offset` (the node's Offset, `[x, y, z]` in metres), `control` (its PLC control: `none`, `tag`) |
+| `gripValue` | the grip area of a node of the open part is set as given | `node` (needed), `offset` (the node's Offset, `[x, y, z]`), `size`, `centre` (`[x, y, z]` in metres, of a box area), `takes` (`any`, or `part` for one part held in place), `part` (the id of the one part it takes), `control` (its PLC control: `none`, `grip`) |
 | `modelImported` | the project's parts gained a model since the step came up | |
 | `tagValue` | the running program's tag holds a value | `tag`, `equals` (both needed), `times` |
-| `paramValue` | a parameter of the selected part is set | `param` (needed), `equals`, `part` (any placed copy of it) |
+| `markValue` | during a run, a placed product carries a mark with a value. An assembly's base is marked with each of its places by name while a piece is in it, and with `assembled` once all are | `mark` (needed), `equals` (TRUE without it), `part` (placed copies of one part id), `name` (one placed part) |
+| `paramValue` | a parameter of the selected part is set, read as the Inspector shows it: the copy's own value, else the default its part gives it | `param` (needed), `equals`, `part` (any placed copy of it) |
 | `problemsClear` | the Problems panel shows no errors and no warnings | |
 | `testsPassed` | the project's tests were run since the step came up and passed | `test` (one test's name; without it, all of them) |
 | `tagSequence` | the running program's tags each came to hold a value, in order, since the step came up | `tags` (2 to 10 names, needed), `equals` (TRUE without it) |
 | `programCompiles` | the program in the PLC panel compiles | |
 | `programUses` | the program compiles and names this outside its comments: a variable, a block type such as `TON` | `name` (needed) |
+
+A field that holds one word of a fixed list (`type`, `takes`, `out`, a `control`) is checked against the list when the
+file is read. A word outside it refuses the tutorial, since its step could never move on.
 
 The three counting conditions compare against the moment the step came up, so a scene that already holds a box does
 not pass "place a box".
@@ -150,6 +167,7 @@ A lesson that teaches control logic is the same file, used this way:
   steps and the test read. It shows a new block or statement on a different example, not the answer to copy. It has a
   Continue button, and the next step checks it:
   `programCompiles`, `programUses`, or the program's behaviour with `tagValue` and `tagSequence` once the line runs.
+- A step that asks for several things with one ring leaves the ring on the first while the student is at the third. Give it `actions`, or make it several steps.
 - A `question` checks an idea before the student relies on it.
 - The last gated step is `testsPassed`, naming a test kept in the project. The test is the lesson's statement of what
   a working program does, and it is the same test `npm run test-project` runs.
@@ -211,6 +229,8 @@ id `~walkthrough`, which no tutorial file can have.
   ([TutorialOverlay.tsx](../src/editor/components/TutorialOverlay.tsx)), which owns the run. While no Lesson panel
   is on screen (it is behind another tab, or its column is folded) the overlay shows the step on a floating card.
   Starting a tutorial brings the panel to the front.
+- A step's picture is drawn small above its text. Pressing it shows it at the size of the window, and a click or
+  Escape closes it, so a screenshot of a panel can be read in a narrow Lesson panel.
 - The card's text is the author's and is shown as written.
 - A tutorial file edited in the project's folder shows on the card at the next folder sync, so a tutorial can be
   written with the app open beside the editor.

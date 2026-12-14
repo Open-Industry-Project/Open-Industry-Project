@@ -186,6 +186,10 @@ export interface TutorialStep {
   image?: string
   /** finds the thing to spotlight where a selector cannot (a line of the program by its text); tried before `target` */
   locate?: () => Element | null
+  /** the things the step asks for, in order, when it asks for several: one line each, shown as a list */
+  actions?: readonly string[]
+  /** how many of {@link actions} are done; the overlay asks each time it checks the gate */
+  actionsDone?: () => number
   /** a question the step asks in place of a gate or a button: it moves on when the right choice is picked */
   question?: { choices: readonly string[]; answer: number; explain?: string }
 }

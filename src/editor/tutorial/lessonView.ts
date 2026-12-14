@@ -14,6 +14,8 @@ export interface LessonView {
   reached: number
   /** what the step on show is still waiting for, when its gate can say */
   waiting: string | null
+  /** how many of the step's actions are done, for a step that lists several */
+  actionsDone: number
   /** press the step's own button (Continue or Finish) */
   cta: () => void
   /** move on from a step being read again */

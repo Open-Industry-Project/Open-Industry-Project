@@ -159,8 +159,10 @@ eslint enforces both.
   client's is in the tree. Gated by `verify-live-link-electron.mjs` and `node --test apps/desktop/liveLink.test.cjs`.
 - **A project's tutorials are data only** ([docs/project-tutorials.md](docs/project-tutorials.md)): a step names a
   place and a condition from the fixed lists in [projectTutorial.ts](src/core/project/projectTutorial.ts). Never give
-  the format a selector, a script or an action, and never make a step act for the person. A step's `view` frames the
-  camera and is the one exception: no step of a tutorial file may edit the document or operate the run. An agent's
+  the format a selector, a script or an action, and never make a step act for the person. A step's `actions` are not
+  that: each is a thing the person does, with a condition that checks it. A step's `view` frames the camera, and a
+  ring scrolls the panel its place is in to show it. Those are the exceptions: no step of a tutorial file may edit
+  the document or operate the run. An agent's
   walkthrough ([walkthrough.ts](src/editor/tutorial/walkthrough.ts)) may operate the run (`run`: play, pause, stop)
   on the person's press and never edits. `save_tutorial` turns each `run` into a wait, so the file format never gains
   an action. Start and Restart, which the
