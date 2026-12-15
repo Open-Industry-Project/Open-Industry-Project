@@ -180,6 +180,8 @@ export function ParamField({
     onContext(e, {
       key: spec.key,
       kind: spec.kind,
+      tag: spec.kind === 'tagRef' && !mixed && typeof shared === 'string' && shared.trim()
+        ? { key: shared, bool: spec.stType === 'BOOL' } : undefined,
       value: mixed ? undefined : shared,
       accept: (v) => coercePaste(spec, v, { allParts, targetIds }),
       setValue: (v) => setAny(v as ParamValue),

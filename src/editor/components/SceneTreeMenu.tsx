@@ -7,6 +7,7 @@ import type { TreeNodeSource } from '../treeNode'
 import { defineMessages, t } from '../../core/i18n'
 
 const M = defineMessages('sceneTreeMenu', {
+  breakpoint: 'Add breakpoint…',
   rename: 'Rename',
   addChild: 'Add Child Node',
   wrapsFocus: 'The part open in the Part Editor is the top of the tree and cannot be wrapped',
@@ -74,7 +75,7 @@ export function SceneTreeMenu({ menu, state, store, controller, onClose, beginRe
   const editorEnabled = editorCommand !== null && editorTarget !== null && commandEnabledOn(editorCommand, editorTarget)
   // a part's menu is tall (full scene ops); a rig link's is short (the capability subset) - clamp by kind.
   // The part's height is its 16 items and 4 separators at the default font size.
-  const menuH = menu.src.kind === 'rigLink' ? 232 : 450
+  const menuH = menu.src.kind === 'rigLink' ? 232 : 480
   const menuStyle = { left: Math.min(menu.x, window.innerWidth - MENU_W - 8), top: Math.min(menu.y, window.innerHeight - menuH - 8) }
 
   // Every shortcut in this menu comes from the active keymap, in this platform's notation (⌘ on a Mac).
@@ -91,6 +92,11 @@ export function SceneTreeMenu({ menu, state, store, controller, onClose, beginRe
     <>
       <div className="context-backdrop" onClick={onClose} onContextMenu={(e) => { e.preventDefault(); onClose() }} />
       <div className="context-menu" style={menuStyle}>
+        {controller && menu.src.kind === 'part' && <button className="context-item" onClick={run(() => {
+          if (menu.src.kind !== 'part') return
+          controller.sim.flowFacts.requestBreakpoint({ part: menu.src.part.id })
+          store.revealPanel('events')
+        })}>{t(M.breakpoint)}</button>}
         {/* clipboard + duplicate - multi-select scene ops, part rows only (no rig-link equivalent).
             Rendered from the command registry: these are the same actions the Edit menu, the
             palette and Ctrl+X/C/V/D run, so their enablement is one rule, not a per-surface guess. */}

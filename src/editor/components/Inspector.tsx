@@ -1,5 +1,6 @@
 // --- Inspector shell: selection routing + the top-level panel (pieces live in ./inspector/) ---
 
+import { useBreakpointParts } from '../program/breakpointParts'
 import { readyModule } from '../program/plcModule'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { versionedAssetUrl } from '../../core/assetVersions'
@@ -46,6 +47,8 @@ import { tNodes } from '../i18nNodes'
 import { selectionSet } from '../store/selectionSet'
 
 const M = defineMessages('inspector', {
+  breakpoint: 'Breakpoint enabled',
+  riseBreak: 'Pause when TRUE', fallBreak: 'Pause when FALSE', changeBreak: 'Pause on change', customBreak: 'Custom breakpoint...',
   partsSelected: { one: '{count} part selected', other: '{count} parts selected' },
   creditByFrom: 'by {by}, from {from}',
   creditFrom: 'from {from}',
@@ -270,6 +273,7 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
   // fold state persists across selections (remembered per group), keyed by group path
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [filter, setFilter] = useState('')
+  const breakParts = useBreakpointParts(controller, state)
   const [menu, setMenu] = useState<PropMenuState | null>(null)
   // A context menu belongs to the selection it was opened on (its Copy/Paste/Revert closures carry that
   // selection's ids), so it is dropped the moment the selection changes. Reset during render rather than in
@@ -328,6 +332,22 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
     return () => cancelAnimationFrame(frame)
     // a new request is a new seq; the rest is read when it arrives
   }, [paramFocus?.seq])
+  function propertyItems(m: PropMenuState) {
+    const items = menuItemsFor(m)
+    if (!m.tag || !controller) return items
+    const { key, bool } = m.tag
+    const add = (mode?: 'rise' | 'fall' | 'change') => {
+      controller.sim.flowFacts.requestBreakpoint({ key, mode })
+      store.revealPanel('events')
+    }
+    items.unshift(
+      ...(bool ? [{ label: t(M.riseBreak), onClick: () => add('rise') }, { label: t(M.fallBreak), onClick: () => add('fall') }] : []),
+      { label: t(M.changeBreak), onClick: () => add('change') },
+      { label: t(M.customBreak), onClick: () => add() },
+      { label: '-', onClick: () => {} },
+    )
+    return items
+  }
   const openCtx: OpenCtx = (e, m) => {
     e.preventDefault()
     e.stopPropagation()
@@ -467,7 +487,10 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
           icon={def.glyph ? { glyph: def.glyph } : { src: thumb }}
           actions={
             !multi && part.type === 'part' ? (
-              <PartActions part={part as SdkPart} focused={state.focusedPartId === part.id} readOnly={state.readOnly} />
+              <>
+                {breakParts.has(part.id) && <span className="part-break-dot" title={t(M.breakpoint)} aria-label={t(M.breakpoint)} role="img" />}
+                <PartActions part={part as SdkPart} focused={state.focusedPartId === part.id} readOnly={state.readOnly} />
+              </>
             ) : undefined
           }
         />
@@ -615,7 +638,7 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
         ))}
       </ControllerScope>
       {!multi && part.type === 'part' && <HoldsSection store={store} part={part as SdkPart} scene={state.scene} running={state.running} />}
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItemsFor(menu)} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={propertyItems(menu)} onClose={() => setMenu(null)} />}
     </div>
   )
 }

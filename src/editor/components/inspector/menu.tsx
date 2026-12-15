@@ -23,6 +23,7 @@ export interface PropMenuState {
   accept: (v: ClipValue) => ClipValue | null
   setValue: (v: ClipValue) => void
   revert?: () => void
+  tag?: { key: string; bool: boolean }
 }
 
 export type OpenCtx = (e: ReactMouseEvent, m: Omit<PropMenuState, 'x' | 'y'>) => void

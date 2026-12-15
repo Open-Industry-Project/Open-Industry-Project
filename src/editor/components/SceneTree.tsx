@@ -1,3 +1,4 @@
+import { useBreakpointParts } from '../program/breakpointParts'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import { effectivelyHiddenSet, orderedTree, partsById as indexParts, subtreeIds } from '../../core/scene/hierarchy'
@@ -179,6 +180,7 @@ interface TreeRowProps {
   collapsed: boolean
   canReorder: boolean
   /** a tag of the part is forced while the program runs (EditorController.forcePlcValue) */
+  breakpoint?: boolean
   forced?: boolean
   /** the controller its PLC tags are on, when the row names one (program/controllerBadges.ts) */
   controllerBadge?: string
@@ -209,6 +211,7 @@ const M = defineMessages('sceneTree', {
   // a mark, not a word: the forced badge the rungs draw beside an operand (LadderView)
   forced: 'F',
   forcedTitle: 'A tag of this part is forced: the running program holds it until released',
+  breakpoint: 'Breakpoint enabled',
   controllerTitle: 'Its PLC tags are on {name}',
   tagParam: 'param',
   whyParam: "Its position is partly set by the part's params: {params}",
@@ -354,6 +357,7 @@ const TreeRow = memo(function TreeRow(props: TreeRowProps) {
       ) : (
         <>
           <span className="tree-name">{label}</span>
+          {props.breakpoint && <span className="part-break-dot" title={t(M.breakpoint)} aria-label={t(M.breakpoint)} role="img" />}
           {props.forced && (
             <span className="tree-forced" data-testid="tree-forced" title={t(M.forcedTitle)}>
               {t(M.forced)}
@@ -451,6 +455,7 @@ const TreeRow = memo(function TreeRow(props: TreeRowProps) {
 
 export function SceneTree({ store, state, controller }: SceneTreeProps) {
   // the parts with a forced signal, re-worked out when a force is set or released (not every frame)
+  const breakParts = useBreakpointParts(controller, state)
   const forces = usePlcForces(controller)
   const forcedParts = useMemo(() => partsWithForces(state.scene.parts, forces, controller?.plcProgramWatch, controller?.plcAliases), [state.scene.parts, forces, controller])
   const [renamingId, setRenamingId] = useState<string | null>(null)
@@ -1161,6 +1166,7 @@ export function SceneTree({ store, state, controller }: SceneTreeProps) {
                 dropPos={dropAt?.id === part.id ? dropAt.pos : null}
                 collapsed={!open}
                 canReorder={canReorder}
+                breakpoint={breakParts.has(part.id)}
                 forced={forcedParts.has(part.id)}
                 controllerBadge={badgeOf.get(part.id)}
                 onRowClick={onRowClickDesc}

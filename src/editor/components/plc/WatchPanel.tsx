@@ -19,6 +19,7 @@ import { defineMessages, t } from '../../../core/i18n'
 import { watchGiven, watchKeysOf } from '../../../core/watchTable'
 
 const M = defineMessages('plcWatch', {
+  breakpoint: 'Add breakpoint…',
   givenAgain: '{name} is given by the program at each call of its block, which replaced the value. Force it to hold one',
   forcedAround: '{name} is forced before and after each scan. The compiled program does not hold it, so it may work with another value in between',
   scanProgram: 'Scan: last {last}, average {avg}, max {max}, every {interval}',
@@ -332,6 +333,15 @@ export function WatchPanel({ store, state, controller }: WatchPanelProps): React
       y: e.clientY,
       items: [
         {
+          label: t(M.breakpoint),
+          disabled: !controller,
+          onClick: () => {
+            if (!controller) return
+            controller.sim.flowFacts.requestBreakpoint({ key: rows.find(r => r.name === name)?.key ?? name })
+            store.revealPanel('events')
+          },
+        },
+        {
           label: t(shown ? M.displayOff : M.display),
           testid: 'plc-watch-display',
           title: full ? t(M.displayFull, { count: MAX_DISPLAY_VALUES }) : t(shown ? M.displayHintOff : M.displayHint),
@@ -488,7 +498,7 @@ export function WatchPanel({ store, state, controller }: WatchPanelProps): React
                     r.members.map((m) => {
                       const mType = typeOfKey(types, m.key)
                       return (
-                        <tr key={m.key} data-testid="plc-watch-member" data-name={m.key}>
+                        <tr key={m.key} data-testid="plc-watch-member" data-name={m.key} onContextMenu={e => openRowMenu(e, m.key)}>
                           <td className="plc-watch-name plc-watch-member">{m.key}</td>
                           <ValueCell name={m.key} rowKey={m.key} value={m.value} type={mType} live={writable && !isReadOnly(m.key)} flash={flashing(m.key)} forced={m.key in forces} controller={controller} onError={setError} />
                           <td className="plc-watch-type ld-vars-dim">{mType ?? ''}</td>

@@ -28,6 +28,16 @@
   border: 1px solid var(--panel);
 }
 
+.part-break-dot {
+  display: inline-block;
+  flex: none;
+  align-self: center;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
 .run-button.play {
   background: #2e8b46;
 }
