@@ -739,14 +739,58 @@ lists their ids in `ignoredIds`, and `get_problems` gives each one `ignored: tru
 so a rule changes what is listed, never a verdict.
 The Events JSON download follows the current filters.
 
-Open **Breakpoints** to choose conditions.
-From an event's actions, choose **Pause when this happens again** to match that event on the same component
-and link, regardless of cargo ID. **Custom breakpoints** lists these rules and any PLC change or arrival rules
-set by an agent. Uncheck a rule to suspend it, or remove it with the cross.
-Changes apply immediately. **Clear all** disables every breakpoint. When custom or agent-set rules would go too,
-it asks for a second click first.
+Open **Events → Breakpoints → Add breakpoint** to choose a category. The panel lists only configured
+rules. The Events tab shows a red dot
+when a breakpoint is enabled. Personal rules are remembered locally by the same project key as Watch (document ID
+when available, otherwise the project name). Agent settings and hit history are session-only.
+Breakpoints do not change the shared project or the PLC program. Right-click a Watch row or a
+Scene Tree component to start with its key or component selected. Right-click a bound Inspector tag
+to pause on a change, choose a Boolean edge or open the custom builder. A quick choice arms the
+breakpoint immediately if the key is valid. Otherwise the builder explains what needs attention.
 
-The pause banner names the matching rule and shows the pause time. **Review event** seeks to the event
+Search across inputs, outputs and internal names. Suggestions include the declared type when known,
+connected components and the current value during a run. Arrow keys move through the matches,
+Enter selects one and Escape closes the list. The picker shows up to 60 matches at a time.
+It resolves capitalization and single-instance aliases to the controller's watch keys.
+
+- Choose a PLC change, rising edge or falling edge to compare consecutive samples. Edges require
+  Boolean values. An initial value alone does not count as an edge.
+- Choose **PLC comparison** for a number, Boolean or single-quoted string. Add rows and choose
+  whether all or any must match. Ordered comparisons require numbers. **Within range** includes both
+  bounds. For a Boolean, choose **Remains TRUE for...** or **Remains FALSE for...** to set a hold.
+- **Structured Text condition** accepts a read-only subset such as
+  `MotorRunning AND NOT Fault AND Count >= 10`. It supports parentheses, comparisons,
+  Boolean operators, fields and fixed array indices. Calls, assignments and arithmetic are unavailable.
+  The builder flags unknown names, incompatible operands and non-Boolean results before saving.
+  A key available only in the live watch table must be selected during a run.
+- A comparison or expression pauses once when true, after any continuous hold in simulation seconds.
+  Review seeks to the start of the hold. Resume waits for the condition to become false and true again.
+  **Simulation time** pauses on the first step at or beyond the chosen time.
+  PLC and time rules can have names. **Trigger only once** disables the rule after a hit.
+  Check it again to rearm it.
+- **Product ? Falls to the floor** pauses on a confirmed drop. The defaults cover any product
+  anywhere. Choose a product type or restrict Location to the last conveyor, or to the spawning
+  component when there was no conveyor. A tip can also filter by product. Stalls are grouped by
+  conveyor and share a duration. **Trigger only once** disables an event rule after its first hit.
+- **Equipment** covers sensor flicker and robot failures. **Advanced** covers overlap at spawn,
+  passing through a solid and falling below ground. **Simulation** pauses at a chosen time.
+- **Zone** watches entry or exit for one
+  detection zone per rule, optionally for a single cargo ID. Multiple rules can watch different
+  zones or both transitions on one zone. An exit means a previously observed
+  product is absent at the next zone sample, including when it was removed.
+
+From an event's actions, choose **Pause when this happens again** to match that event on the same component
+and link, regardless of cargo ID. The panel also lists PLC change and arrival rules set by an agent. Uncheck a rule to suspend it, or remove it with the cross.
+The pencil edits a custom rule. An unavailable component or watch key is flagged beside the rule.
+The builder rejects duplicate conditions. Hit counts measure pauses in the current run, survive a
+rename and reset at the next start. **Disable all** suspends every rule. **Restore enabled** resumes the checked rules.
+**Clear all** removes the rules and asks for confirmation when custom or agent-set rules would go too.
+
+A red dot in the Scene Tree and Inspector marks a component with an enabled rule. When a rule fires,
+the editor selects the matching components. **Focus component** frames them in the viewport.
+The pause banner shows the rule, pause time, hit count and sampled values for PLC conditions.
+A red marker on the recording timeline marks the pause. **Rewind 2 s** seeks back from the pause,
+limited to the available history. **Step** and **Resume** return to live simulation. **Review event** seeks to the event
 start if that sample is available. **Resume**, Stop or stepping past the hit dismisses the banner and
 keeps the last hit in the run log. **Set by agent** identifies rules configured through the agent tools.
 
