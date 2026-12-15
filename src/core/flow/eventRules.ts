@@ -1,12 +1,26 @@
 export const FLOW_FACT_KINDS = ['inside', 'through', 'dropped', 'lost', 'tipped', 'flicker', 'stalled', 'failed'] as const
 export type FlowFactKind = typeof FLOW_FACT_KINDS[number]
-export interface EventMatch { kind: FlowFactKind; part?: string; link?: string }
-
-export function sameEvent(a: EventMatch, b: EventMatch): boolean {
-  return a.kind === b.kind && a.part === b.part && a.link === b.link
+export interface EventMatch { kind: FlowFactKind; part?: string; link?: string; anyLink?: boolean }
+export interface EventBreakpoint extends EventMatch {
+  productId?: string
+  once?: boolean
+  disabled?: boolean
 }
 
-// Ignore rules use wildcards. Repeat breakpoints use exact matches. Index by immutable rule list
+export function matchesEvent(rule: EventBreakpoint, fact: EventMatch & { product?: string }): boolean {
+  if (rule.disabled || rule.kind !== fact.kind || (rule.productId && rule.productId !== fact.product)) return false
+  return rule.anyLink ? !rule.part || rule.part === fact.part : sameEvent(rule, fact)
+}
+
+export function sameBreakpoint(a: EventBreakpoint, b: EventBreakpoint): boolean {
+  return sameEvent(a, b) && a.productId === b.productId
+}
+
+export function sameEvent(a: EventMatch, b: EventMatch): boolean {
+  return a.kind === b.kind && a.part === b.part && a.link === b.link && !!a.anyLink === !!b.anyLink
+}
+
+// Ignore rules use wildcards. A component breakpoint can cover all its links. Index by immutable rule list
 // because a held stall can check the same scope on every physics step.
 type Scopes = Map<string | undefined, Set<string | undefined>>
 const indexes = new WeakMap<readonly EventMatch[], Map<FlowFactKind, Scopes>>()

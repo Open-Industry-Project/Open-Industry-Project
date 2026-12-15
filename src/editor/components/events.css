@@ -109,7 +109,14 @@
 }
 .event-hit strong { color: var(--text-strong); }
 .event-hit small, .event-conditions small { color: var(--text-dim); font-size: 11px; }
-.event-actions { display: flex; gap: 6px; flex: none; }
+.event-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.event-hit [role="status"] { overflow-wrap: anywhere; min-width: 0; }
+.event-hit code { margin-right: 8px; }
+.event-hit small { display: block; }
+.event-settings[data-suspended="true"] [role="status"] { color: var(--warn); }
+.event-settings[data-suspended="true"] input[type="checkbox"] { accent-color: var(--text-dim); }
+.event-custom .break-issue { color: var(--danger); }
+.event-hit .event-actions button:last-child { background: var(--accent); color: var(--bg); }
 .event-tools button > svg { display: block; }
 @container (max-width: 610px) {
   .sim-events .event-hit { flex-direction: column; align-items: flex-start; justify-content: flex-start; }
@@ -144,10 +151,60 @@
 .event-settings .event-done { padding-inline: 18px; background: var(--selected); font-weight: 600; }
 .event-conditions { overflow-y: auto; padding: 0 12px 10px; }
 .event-conditions h4 { margin: 12px 0 4px; font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .06em; }
-.event-conditions label, .event-custom, .event-stall { display: flex; gap: 7px; align-items: center; min-height: 26px; }
+.event-conditions label, .event-custom { display: flex; gap: 7px; align-items: center; min-height: 26px; }
 .event-conditions label { cursor: pointer; }
 .event-conditions input[type="number"] { width: 58px; padding: 2px 4px; }
 .event-conditions input[type="checkbox"] { margin: 0; accent-color: var(--accent); }
+.break-controls, .break-comparison { display: flex; align-items: center; gap: 8px; }
+.break-controls { justify-content: space-between; }
+.break-add { font-weight: 600; }
+.break-empty { text-align: center; padding: 18px 0 10px; }
+.event-settings[data-suspended] footer { gap: 6px; flex-wrap: wrap; justify-content: flex-start; }
+.event-settings[data-suspended] footer .event-done { margin-inline-start: auto; }
+.event-settings[data-suspended] .event-custom { padding-block: 9px; }
+.event-settings[data-suspended] .event-conditions { padding-bottom: 0; }
+.event-settings[data-suspended="true"] [role="status"] { padding-block: 6px; }
+.event-settings:has(.break-controls), .event-settings.break-form { width: min(420px, calc(100vw - 28px)); }
+.break-count { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.event-custom { border-bottom: 1px solid var(--line-soft); }
+.event-custom label:has(input:not(:checked)) > span { color: var(--text-dim); }
+.break-builder [role="alert"] { color: var(--danger); overflow-wrap: anywhere; }
+.break-picker, .break-row, .break-comparison, .break-builder > * { min-width: 0; }
+.break-picker > input { width: 100%; box-sizing: border-box; }
+.break-list {
+  position: fixed;
+  z-index: 1;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 25%);
+}
+.break-list h4, .break-list p { margin: 0; padding: 6px 9px; }
+.break-list [role="option"] { display: flex; gap: 12px; align-items: center; padding: 6px 9px; cursor: pointer; }
+.break-list [role="option"]:hover, .break-list [aria-selected="true"] { background: var(--selected); }
+.break-list span { flex: 1; }
+.break-list span, .break-list code, .break-list small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.break-list code { max-width: 30%; font-variant-numeric: tabular-nums; }
+.break-list mark { background: transparent; color: var(--accent); font-weight: 700; }
+.break-builder { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; padding-top: 12px; }
+.break-builder label { justify-content: space-between; }
+.break-builder label:has(input[type="checkbox"]) { justify-content: flex-start; }
+.break-builder input:not([type="checkbox"]), .break-builder select, .break-builder textarea {
+  min-width: 0;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 5px;
+  font: inherit;
+}
+.break-builder textarea { resize: vertical; min-height: 62px; }
+.break-builder label select { max-width: 65%; }
+.break-row { display: grid; gap: 6px; }
+.break-comparison input, .break-comparison select:nth-child(2) { flex: 1; }
 .event-custom { padding-block: 4px; }
 .event-custom label { flex: 1; overflow-wrap: anywhere; }
 .event-custom small { display: block; color: var(--text-dim); font-size: 11px; }

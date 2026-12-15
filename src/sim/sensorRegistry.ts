@@ -2,7 +2,7 @@
 // sink's detection zones (measured when the part is built), the beam cast that feeds `input.beams` and the zone count
 // that feeds ctx.zone / zoneAge / marked. The geometry tests themselves are cargoSensing.ts's; this keeps what they
 // are cast from and reads the cargo through the registry's step caches. SimWorld owns one.
-import type { BreakpointHit, FlowBreakpoints } from '../core/flow/flowFacts'
+import { zoneKey, type BreakpointHit, type FlowBreakpoints, type ZoneBreakpoint } from '../core/flow/flowFacts'
 import type { FrameBeamHit, ZoneMix, ZoneTally } from '../core/frame'
 import { cargoKindName } from '../core/frame'
 import type { PartPackage } from '../core/parts/partPackage'
@@ -28,6 +28,13 @@ function tally(into: Record<string, ZoneTally>, key: string, age: number, held: 
 function rowInZone(z: ZoneBox, snap: Float32Array, i: number, box: LiveBox): boolean {
   const o = i * 7
   return bodyInZone(z, snap[o]!, snap[o + 1]!, snap[o + 2]!, snap[o + 3]!, snap[o + 4]!, snap[o + 5]!, snap[o + 6]!, box.hx, box.hy, box.hz)
+}
+
+interface ZoneWatch {
+  rule: ZoneBreakpoint
+  key?: string
+  occupants: Set<number>
+  arrivals: Set<number>
 }
 
 export class SensorRegistry {
@@ -209,16 +216,24 @@ export class SensorRegistry {
     return true
   }
 
-  private watchedZone?: FlowBreakpoints['zone']
-  private occupants = new Set<number>()
-  private arrivals = new Set<number>()
+  private readonly watches = new Map<string, Map<string, ZoneWatch[]>>()
   zoneHit?: Extract<BreakpointHit, { kind: 'zone' }>
 
-  watchZone(zone: FlowBreakpoints['zone']): void {
-    const old = this.watchedZone
-    if (old?.part === zone?.part && old?.link === zone?.link && old?.cargo === zone?.cargo) return
-    this.watchedZone = zone
-    this.occupants.clear()
+  watchZone(zone: FlowBreakpoints['zone'], zones: readonly ZoneBreakpoint[] = []): void {
+    const prior = new Map<string, ZoneWatch>()
+    for (const links of this.watches.values()) {
+      for (const group of links.values()) for (const w of group) prior.set(zoneKey(w.rule), w)
+    }
+    this.watches.clear()
+    for (const rule of zone ? [zone, ...zones] : zones) {
+      let links = this.watches.get(rule.part)
+      if (!links) this.watches.set(rule.part, links = new Map())
+      let group = links.get(rule.link)
+      if (!group) links.set(rule.link, group = [])
+      const key = zoneKey(rule)
+      const old = prior.get(key)
+      group.push({ rule, key: zone === rule ? undefined : key, occupants: old?.occupants ?? new Set(), arrivals: old?.arrivals ?? new Set() })
+    }
   }
 
   private nearZone(z: ZoneBox, snap: Float32Array): readonly number[] | null {
@@ -248,9 +263,8 @@ export class SensorRegistry {
 
   // Count the cargo a zone holds (→ ctx.zone()), leaving their summed age in lastZoneAge.
   countZone(z: ZoneBox, part?: string): number {
-    const zone = this.watchedZone
-    const watching = zone && zone.part === part && zone.link === z.name
-    if (watching) this.arrivals.clear()
+    const watching = part && this.watches.size ? this.watches.get(part)?.get(z.name) : undefined
+    if (watching) for (const watch of watching) watch.arrivals.clear()
     let n = 0
     let age = 0
     let marks: Record<string, number> | null = null
@@ -267,9 +281,13 @@ export class SensorRegistry {
       const box = boxes[i]
       if (!box || holds.personHeld(box)) continue
       if (rowInZone(z, snap, i, box)) {
-        if (watching && (zone.cargo === undefined || box.id === zone.cargo)) {
-          this.arrivals.add(box.id)
-          if (!this.occupants.has(box.id)) this.zoneHit ??= { kind: 'zone', part: zone.part, link: z.name, cargo: box.id, t: now, at: [z.cx, z.cy, z.cz] }
+        if (watching) for (const watch of watching) {
+          const { rule } = watch
+          if (rule.cargo !== undefined && box.id !== rule.cargo) continue
+          watch.arrivals.add(box.id)
+          if (!rule.exit && !watch.occupants.has(box.id)) this.zoneHit ??= {
+            kind: 'zone', zoneKey: watch.key, part: rule.part, link: z.name, cargo: box.id, t: now, at: [z.cx, z.cy, z.cz],
+          }
         }
         n++
         const a = now - box.spawnTime
@@ -289,7 +307,16 @@ export class SensorRegistry {
         }
       }
     }
-    if (watching) [this.occupants, this.arrivals] = [this.arrivals, this.occupants]
+    if (watching) for (const watch of watching) {
+      if (watch.rule.exit) for (const cargo of watch.occupants) {
+        if (watch.arrivals.has(cargo)) continue
+        this.zoneHit ??= { kind: 'zone', zoneKey: watch.key, exit: true, part: watch.rule.part, link: z.name, cargo, t: now, at: [z.cx, z.cy, z.cz] }
+        break
+      }
+      const last = watch.occupants
+      watch.occupants = watch.arrivals
+      watch.arrivals = last
+    }
     this.lastZoneAge = age
     this.lastZoneMarks = marks
     this.lastZoneMix = mix

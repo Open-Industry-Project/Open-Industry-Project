@@ -1,9 +1,14 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode, RefObject } from 'react'
-import { FLOW_FACT_KINDS, STALL_TIME, sameEvent, type EventMatch, type BreakpointHit, type FlowFactKind } from '../../core/flow/flowFacts'
-import { ignoredEvent, MAX_EVENT_RULES } from '../../core/flow/eventRules'
+import { hitParts } from '../program/breakpointParts'
+import { checkedPredicate } from '../program/breakpointTags'
+import { useBreakpointTags } from './BreakpointPicker'
+import { rigGeometryOf } from '../rigTree'
+import { zoneKey, FLOW_FACT_KINDS, type EventMatch, type BreakpointHit, type FlowFactKind } from '../../core/flow/flowFacts'
+import { getPackage } from '../../core/parts/partRegistry'
+import { ignoredEvent, MAX_EVENT_RULES, matchesEvent, sameBreakpoint, type EventBreakpoint } from '../../core/flow/eventRules'
 import { editEventRule } from '../eventRules'
-import type { FlowFactLog } from '../../core/flow/flowFactLog'
+import { repeatKey, type FlowFactLog } from '../../core/flow/flowFactLog'
 import { defineMessages, t } from '../../core/i18n'
 import { memoizeByParticipants } from '../../core/memoParts'
 import type { EditorController } from '../controller'
@@ -11,6 +16,7 @@ import { aimCameraAt } from '../controller/aimCamera'
 import { afterLabel } from '../interventionLabel'
 import { ReplayIcon } from './RecordingTimeline'
 import { ExportIcon, OverflowIcon, PauseIcon } from './toolbarIcons'
+import { BreakpointBuilder, conditionLabel, type BreakpointTarget } from './BreakpointBuilder'
 import './events.css'
 
 const M = defineMessages('events', {
@@ -18,11 +24,11 @@ const M = defineMessages('events', {
   lost: 'Fell below ground', failed: 'Robot failure', inside: 'Spawn overlap', through: 'Passed through solid',
   all: 'All events', search: 'Search events by part or cargo #', export: 'Export JSON',
   time: 'Time', event: 'Event', component: 'Component', product: 'Product', details: 'Details',
-  breaks: 'Breakpoints', configure: 'Configure breakpoints', title: 'Simulation breakpoints',
-  pause: 'Automatically pause the simulation when any selected condition occurs.',
-  delay: 'Stall duration in seconds', clear: 'Clear all', done: 'Done', remove: 'Remove breakpoint',
-  confirmClear: 'Clear custom rules too?', actions: 'Event actions',
-  products: 'Products', collisions: 'Collisions', equipment: 'Equipment', custom: 'Custom breakpoints',
+  breaks: 'Breakpoints', configure: 'Configure breakpoints',
+  clear: 'Clear all', done: 'Done', remove: 'Remove breakpoint',
+  confirmClear: 'Clear all breakpoints?', actions: 'Event actions',
+  noRules: 'No breakpoints yet', anyProduct: 'Any product', anywhere: 'Anywhere',
+  missingProduct: 'Product unavailable',
   drop: 'A product falls to the floor', tip: 'A product tips over', stall: 'A product stalls on a running conveyor',
   fall: 'A product falls below ground', overlap: 'A product spawns inside a solid',
   pass: 'A moving part or load passes through a solid', sensor: 'A sensor flickers', robot: 'A robot operation fails',
@@ -49,11 +55,19 @@ const M = defineMessages('events', {
   already: 'Already set to pause on this event',
   repeat: '{event} · {part}', anyPart: 'No component',
   changed: '{key} changed from {before} to {after} at {time} s',
+  rewind: 'Rewind 2 s', step: 'Step', locate: 'Focus component', focusMany: 'Focus components',
+  missingPart: 'Component unavailable', missingZone: 'Detection zone unavailable',
+  disabledRule: 'Disabled', value: '{key} = {value}', fired: 'Breakpoint hit',
+  disable: 'Disable all', restoreEnabled: 'Restore enabled', suspended: 'All breakpoints are suspended.',
+  edit: 'Edit breakpoint', hits: { one: '{count} hit', other: '{count} hits' },
+  add: 'Add breakpoint', once: 'Trigger once', matched: 'Condition met at {time} s',
+  exit: 'A product exits {area}', exitCargo: 'Cargo #{id} exits {area}',
+  exited: 'Cargo #{id} exited {part} / {link} at {time} s',
   entered: 'Cargo #{id} entered {part} / {link} at {time} s',
 })
 
 function focus(controller: EditorController, fact: BreakpointHit): void {
-  if (fact.kind === 'variable') return
+  if (fact.kind === 'variable' || fact.kind === 'condition') return
   const { store, view } = controller
   if (fact.part && store.getState().scene.parts.some(p => p.id === fact.part)) store.select(fact.part)
   aimCameraAt(view, fact.at)
@@ -66,6 +80,12 @@ function below(el: Element): { x: number; y: number } {
 }
 
 const partNames = memoizeByParticipants(() => true, parts => new Map(parts.map(p => [p.id, p.name])))
+
+const eventLabels = { dropped: M.drop, tipped: M.tip, stalled: M.stall, lost: M.fall, inside: M.overlap,
+  through: M.pass, flicker: M.sensor, failed: M.robot }
+function eventLabel(kind: FlowFactKind): string {
+  return t(eventLabels[kind])
+}
 
 function repeatLabel(rule: EventMatch, names: ReadonlyMap<string, string | undefined>): string {
   const name = rule.part ? names.get(rule.part) || rule.part : t(M.anyPart)
@@ -120,8 +140,8 @@ function RepeatMenu({ controller, target, close, manage }: {
     }}>{name ? t(M.ignoreOn, { event, part: name }) : t(M.ignoreAll, { event })}</button>
   }
   const repeats = config.repeats ?? []
-  const existing = repeats.find(r => sameEvent(r, rule))
-  const armed = config.kinds.includes(rule.kind) || (existing && !existing.disabled)
+  const existing = repeats.find(r => sameBreakpoint(r, rule))
+  const armed = config.kinds.includes(rule.kind) || repeats.some(r => matchesEvent(r, rule))
   useLayoutEffect(() => {
     const el = ref.current!
     el.showPopover()
@@ -135,7 +155,7 @@ function RepeatMenu({ controller, target, close, manage }: {
     <span>{repeatLabel(rule, names)}</span>
     <button disabled={muted || !!armed} onClick={() => {
       controller.sim.setFlowBreakpoints({ ...config, repeats: existing
-        ? repeats.map(r => r === existing ? rule : r)
+        ? repeats.map(r => r === existing ? { ...r, disabled: false } : r)
         : [...repeats, rule] })
       close()
     }}>{t(muted ? M.muted : armed ? M.already : M.again)}</button>
@@ -183,77 +203,119 @@ function Flyout({ id, anchor, label, children }: {
   </div>
 }
 
-function BreakpointSettings({ controller, close }: { controller: EditorController; close: () => void }) {
+function BreakpointSettings({ controller, close, initial }: { initial?: BreakpointTarget; controller: EditorController; close: () => void }) {
   const { sim, store } = controller
   const config = sim.flowFacts.breakpoints
   const { kinds, stallSeconds, variable, zone } = config
   const names = partNames(store.getState().scene.parts)
   const repeats = config.repeats ?? []
   const rules = sim.flowFacts.ignored
-  // Clearing the checkboxes is cheap to redo. Rules an agent set or a right-click added are not, so those take a second click.
   const [confirming, setConfirming] = useState(false)
-  const costly = !!(variable || zone || repeats.length || config.setByAgent?.length)
-  const area = zone && (names.get(zone.part) || zone.part) + ' / ' + zone.link
-  const zoneText = zone && area && (zone.cargo === undefined ? t(M.zone, { area }) : t(M.zoneCargo, { area, id: zone.cargo }))
-  function condition(kind: FlowFactKind, label: string) {
-    const checked = kinds.includes(kind)
-    return <label><input type="checkbox" checked={checked}
-      onChange={() => sim.setFlowBreakpoints({ ...config, setByAgent: config.setByAgent?.filter(k => k !== kind), kinds: checked ? kinds.filter(v => v !== kind) : [...kinds, kind] })} />
-      {label}{ignoredEvent(rules, { kind }) && <small>{t(M.ignored)}</small>}{checked && config.setByAgent?.includes(kind) && <small>{t(M.agent)}</small>}</label>
+  const [target, setTarget] = useState(initial)
+  const conditions = config.conditions ?? []
+  const zones = config.zones ?? []
+  const { tags } = useBreakpointTags(controller, !target && (!!variable || conditions.length > 0))
+  function issue(edit: BreakpointTarget) {
+    if (edit.event?.productId && !getPackage(edit.event.productId)) return t(M.missingProduct)
+    const test = edit.rule?.test
+    if (tags && test?.type === 'expression') return checkedPredicate(test.predicate, tags).error
+    if (tags && test && 'key' in test) return tags.error(test.key, test.type !== 'change')
+    if (tags && edit.variable && variable) return tags.error(variable)
+    const id = edit.zone?.part ?? edit.event?.part
+    if (id) {
+      const part = store.getState().scene.parts.find(p => p.id === id)
+      if (!part) return t(M.missingPart)
+      if (edit.zone && !rigGeometryOf(part)?.links.some(l => l.zone && l.name === edit.zone?.link)) return t(M.missingZone)
+    }
   }
-  function custom(label: string, details: string, disabled: boolean | undefined, toggle: () => void, remove: () => void, agent = false) {
+  if (target) return <BreakpointBuilder controller={controller} target={target} done={() => setTarget(undefined)} />
+  const hasRules = !!(conditions.length || zones.length || variable || zone || repeats.length || kinds.length)
+  const area = zone && (names.get(zone.part) || zone.part) + ' / ' + zone.link
+  const zoneText = zone && area && (zone.cargo === undefined ? t(zone.exit ? M.exit : M.zone, { area }) : t(zone.exit ? M.exitCargo : M.zoneCargo, { area, id: zone.cargo }))
+  function hits(id: string) {
+    return <small className="break-count">{t(M.hits, { count: sim.flowFacts.hitCount(id) })}</small>
+  }
+  function physical(rule: EventBreakpoint, general = false) {
+    const key = general ? rule.kind : repeatKey(rule)
+    const location = rule.part ? names.get(rule.part) || rule.part : t(rule.anyLink ? M.anywhere : M.anyPart)
+    const label = eventLabel(rule.kind)
+    const details = [
+      (rule.kind === 'dropped' || rule.kind === 'tipped') && (rule.productId ? getPackage(rule.productId)?.name || rule.productId : t(M.anyProduct)),
+      rule.link ? location + ' / ' + rule.link : location,
+      rule.once && t(M.once),
+      ignoredEvent(rules, rule) && t(M.muted),
+    ].filter(Boolean).join(' \u00b7 ')
+    function change(remove: boolean) {
+      const next = { ...rule, disabled: !rule.disabled }
+      if (general) {
+        sim.setFlowBreakpoints({ ...config, kinds: kinds.filter(k => k !== rule.kind),
+          setByAgent: config.setByAgent?.filter(k => k !== rule.kind), repeats: remove ? repeats : [...repeats, next] })
+      } else {
+        sim.setFlowBreakpoints({ ...config, repeats: remove ? repeats.filter(r => r !== rule) : repeats.map(r => r === rule ? next : r) })
+      }
+    }
+    return <div key={key}>{custom(key, { event: rule, general },
+      rule.kind === 'stalled' ? t(M.stallRule, { rule: label, seconds: stallSeconds }) : label, details,
+      rule.disabled, () => change(false), () => change(true), general && config.setByAgent?.includes(rule.kind))}</div>
+  }
+  function custom(id: string, edit: BreakpointTarget, label: string, details: string, disabled: boolean | undefined, toggle: () => void, remove: () => void, agent = false) {
+    const problem = issue(edit)
     return <div className="event-custom">
       <label><input type="checkbox" checked={!disabled} onChange={toggle} />
-        <span>{label}{details !== label && <small>{details}</small>}{agent && <small>{t(M.agent)}</small>}</span>
+        <span>{label}{details !== label && <small>{details}</small>}{agent && <small>{t(M.agent)}</small>}
+          {disabled && <small>{t(M.disabledRule)}</small>}
+          {problem && <small className="break-issue" role="alert">{problem}</small>}</span>
       </label>
+      {hits(id)}
+      <button aria-label={t(M.edit)} title={t(M.edit)} onClick={() => setTarget(edit)}>&#9998;</button>
       <button aria-label={t(M.remove)} title={t(M.remove)} onClick={remove}>×</button>
     </div>
   }
-  return <div className="event-settings">
-    <header><strong>{t(M.title)}</strong><p>{t(M.pause)}</p></header>
+  return <div className="event-settings" data-suspended={!!config.suspended}>
+    <header className="break-controls">
+      <strong>{t(M.breaks)}</strong>
+      <button className="break-add" onClick={() => setTarget({})}>+ {t(M.add)}</button>
+    </header>
     <div className="event-conditions">
-      <h4>{t(M.products)}</h4>
-      {condition('dropped', t(M.drop))}
-      {condition('tipped', t(M.tip))}
-      {condition('lost', t(M.fall))}
-      <div className="event-stall">
-        {condition('stalled', t(M.stall))}
-        {(kinds.includes('stalled') || repeats.some(r => r.kind === 'stalled')) && <label>
-          <input type="number" min={STALL_TIME} step="any" aria-label={t(M.delay)} defaultValue={stallSeconds}
-            onChange={e => { if (e.target.validity.valid && e.target.value) sim.setFlowBreakpoints({ ...config, stallSeconds: e.target.valueAsNumber }) }}
-            onBlur={e => { e.target.value = String(sim.flowFacts.breakpoints.stallSeconds) }} />
-          <span>{'s' /* i18n-ok: unit */}</span>
-        </label>}
-      </div>
-      <h4>{t(M.collisions)}</h4>
-      {condition('inside', t(M.overlap))}
-      {condition('through', t(M.pass))}
-      <h4>{t(M.equipment)}</h4>
-      {condition('flicker', t(M.sensor))}
-      {condition('failed', t(M.robot))}
-      {(variable || zone || repeats.length > 0) && <h4>{t(M.custom)}</h4>}
-      {variable && custom(config.variableLabel || t(M.variable, { name: variable }), variable, config.variableDisabled,
+      {config.suspended && <p role="status">{t(M.suspended)}</p>}
+      {!hasRules && <p className="break-empty">{t(M.noRules)}</p>}
+      {conditions.map(r => <div key={r.id}>
+        {custom(r.id, { rule: r }, r.name || conditionLabel(r), [r.name && conditionLabel(r), r.once && t(M.once)].filter(Boolean).join(' \u00b7 ') || conditionLabel(r), r.disabled,
+          () => sim.setFlowBreakpoints({ ...config, conditions: conditions.map(c => c === r ? { ...c, disabled: !c.disabled } : c) }),
+          () => sim.setFlowBreakpoints({ ...config, conditions: conditions.filter(c => c !== r) }))}
+      </div>)}
+      {zones.map(z => {
+        const area = (names.get(z.part) || z.part) + ' / ' + z.link
+        const label = z.cargo === undefined ? t(z.exit ? M.exit : M.zone, { area }) : t(z.exit ? M.exitCargo : M.zoneCargo, { area, id: z.cargo })
+        return <div key={zoneKey(z)}>
+          {custom(zoneKey(z), { zone: z }, label, label, z.disabled,
+            () => sim.setFlowBreakpoints({ ...config, zones: zones.map(item => item === z ? { ...z, disabled: !z.disabled } : item) }),
+            () => sim.setFlowBreakpoints({ ...config, zones: zones.filter(item => item !== z) }))}
+        </div>
+      })}
+      {kinds.map(kind => physical({ kind, anyLink: true }, true))}
+      {repeats.map(rule => physical(rule))}
+      {variable && custom('variable', { variable: true, key: variable }, config.variableLabel || t(M.variable, { name: variable }), variable, config.variableDisabled,
         () => sim.setFlowBreakpoints({ ...config, variableDisabled: !config.variableDisabled }),
         () => sim.setFlowBreakpoints({ ...config, variable: undefined, variableDisabled: undefined, variableLabel: undefined, setByAgent: config.setByAgent?.filter(k => k !== 'variable') }), config.setByAgent?.includes('variable'))}
-      {zoneText && custom(config.zoneLabel || zoneText, zoneText, config.zoneDisabled,
+      {zoneText && custom('zone', { zone }, config.zoneLabel || zoneText, zoneText, config.zoneDisabled,
         () => sim.setFlowBreakpoints({ ...config, zoneDisabled: !config.zoneDisabled }),
         () => sim.setFlowBreakpoints({ ...config, zone: undefined, zoneDisabled: undefined, zoneLabel: undefined, setByAgent: config.setByAgent?.filter(k => k !== 'zone') }), config.setByAgent?.includes('zone'))}
-      {repeats.map(rule => <div key={JSON.stringify([rule.kind, rule.part, rule.link])}>
-        {custom(repeatLabel(rule, names), ignoredEvent(rules, rule) ? t(M.muted) : rule.part || t(M.anyPart), rule.disabled,
-          () => sim.setFlowBreakpoints({ ...config, repeats: repeats.map(r => r === rule ? { ...r, disabled: !r.disabled } : r) }),
-          () => sim.setFlowBreakpoints({ ...config, repeats: repeats.filter(r => r !== rule) }))}
-      </div>)}
     </div>
     <footer>
-      <button disabled={!kinds.length && !variable && !zone && !repeats.length} className={confirming ? 'event-confirm' : undefined}
+      {hasRules && <button disabled={!config.suspended && !sim.flowFacts.activeCount}
+        onClick={() => sim.setFlowBreakpoints({ ...config, suspended: !config.suspended })}>
+        {t(config.suspended ? M.restoreEnabled : M.disable)}
+      </button>}
+      {hasRules && <button className={confirming ? 'event-confirm' : undefined}
         onBlur={() => setConfirming(false)} onClick={() => {
-          if (costly && !confirming) {
+          if (!confirming) {
             setConfirming(true)
             return
           }
           setConfirming(false)
           sim.setFlowBreakpoints({ kinds: [], stallSeconds })
-        }}>{t(confirming ? M.confirmClear : M.clear)}</button>
+        }}>{t(confirming ? M.confirmClear : M.clear)}</button>}
       <button className="event-done" onClick={close}>{t(M.done)}</button>
     </footer>
   </div>
@@ -270,31 +332,54 @@ function PauseBanner({ controller, pause }: {
   const canReview = useSyncExternalStore(r.subscribe, () => h.count > 0 && hit.t >= h.start && hit.t <= h.end)
   let rule: string
   let detail: string
-  if (hit.kind === 'variable') {
+  if (hit.kind === 'condition') {
+    const { test } = hit.rule
+    rule = hit.rule.name || conditionLabel(hit.rule)
+    detail = 'key' in test
+      ? t(M.changed, { key: test.key, before: String(hit.before), after: String(hit.after), time: hit.t.toFixed(3) })
+      : hit.rule.name ? conditionLabel(hit.rule) : t(M.matched, { time: hit.t.toFixed(3) })
+  } else if (hit.kind === 'variable') {
     rule = rules.variableLabel || t(M.variable, { name: hit.variable })
     detail = t(M.changed, { key: hit.variable, before: String(hit.before), after: String(hit.after), time: hit.t.toFixed(3) })
   } else if (hit.kind === 'zone') {
     const part = names.get(hit.part) || hit.part
     const area = part + ' / ' + hit.link
-    const id = rules.zone?.cargo
-    rule = rules.zoneLabel || (id === undefined ? t(M.zone, { area }) : t(M.zoneCargo, { area, id }))
-    detail = t(M.entered, { id: hit.cargo, part, link: hit.link, time: hit.t.toFixed(3) })
+    const id = hit.zoneKey ? rules.zones?.find(z => zoneKey(z) === hit.zoneKey)?.cargo : rules.zone?.cargo
+    rule = (!hit.zoneKey && rules.zoneLabel) || (id === undefined ? t(hit.exit ? M.exit : M.zone, { area }) : t(hit.exit ? M.exitCargo : M.zoneCargo, { area, id }))
+    detail = t(hit.exit ? M.exited : M.entered, { id: hit.cargo, part, link: hit.link, time: hit.t.toFixed(3) })
   } else {
-    rule = rules.kinds.includes(hit.kind) ? t(M[hit.kind]) : repeatLabel(hit, names)
+    const match = rules.repeats?.find(r => matchesEvent(r, hit))
+    rule = rules.kinds.includes(hit.kind) || match?.anyLink && !match.part ? eventLabel(hit.kind) : repeatLabel(hit, names)
     if (hit.kind === 'stalled') rule = t(M.stallRule, { rule, seconds: rules.stallSeconds })
     detail = hit.message
   }
 
+  const ids = hitParts(hit, controller.store.getState().scene.parts, controller.plcAliases)
+  const devices = ids.map(id => names.get(id) || id).join(', ')
+  const countKey = hit.kind === 'condition' ? hit.rule.id : hit.kind === 'zone' ? hit.zoneKey ?? 'zone'
+    : hit.kind === 'variable' || rules.kinds.includes(hit.kind) ? hit.kind
+      : repeatKey(rules.repeats?.find(r => matchesEvent(r, hit)) ?? hit)
+  const count = controller.sim.flowFacts.hitCount(countKey)
+  // The pause can arrive before its final recorded sample, after Review is already available.
+  const canRewind = useSyncExternalStore(r.subscribe, () => h.count > 0 && time > h.start && time <= h.end)
   return <div className="event-hit">
     <div role="status">
       <strong>{t(M.paused, { time: time.toFixed(3) })}</strong>
       <div><b>{rule}</b> · {detail}</div>
+      {hit.kind === 'condition' && hit.values?.map(([key, v]) =>
+        <code key={key}>{t(M.value, { key, value: String(v) })}</code>)}
+      <small>{[devices, count && t(M.hits, { count })].filter(Boolean).join(' \u00b7 ')}</small>
       {hit.t.toFixed(3) !== time.toFixed(3) && <small>{t(M.began, { time: hit.t.toFixed(3) })}</small>}
     </div>
     <div className="event-actions">
+      {!!ids.length && <button onClick={() => { controller.store.selectMany(ids); controller.view.focusOn(ids) }}>
+        {t(ids.length > 1 ? M.focusMany : M.locate)}
+      </button>}
+      <button disabled={!canRewind} onClick={() => r.seek(Math.max(h.start, time - 2))}>{t(M.rewind)}</button>
       <button disabled={!canReview} title={canReview ? undefined : t(M.unavailable, { time: hit.t.toFixed(3) })}
         onClick={() => { r.seek(hit.t); focus(controller, hit) }}>{t(M.review)}</button>
-      <button onClick={() => controller.setPaused(false)}>{t(M.resume)}</button>
+      <button onClick={() => { r.leave(); void controller.stepBy({ steps: 1 }) }}>{t(M.step)}</button>
+      <button onClick={() => { r.leave(); controller.setPaused(false) }}>{t(M.resume)}</button>
     </div>
   </div>
 }
@@ -318,6 +403,14 @@ export default function EventsPanel({ controller }: { controller: EditorControll
   const [target, setTarget] = useState<{ rule: EventMatch; x: number; y: number } | null>(null)
   const breaks = useRef<HTMLButtonElement>(null)
   const settingsId = useId()
+  const [initial, setInitial] = useState<BreakpointTarget>()
+  const pending = log.breakpointTarget
+  useLayoutEffect(() => {
+    if (!pending) return
+    log.breakpointTarget = undefined
+    setInitial(pending)
+    document.getElementById(settingsId)?.showPopover()
+  }, [pending, settingsId, log])
   const ignoredButton = useRef<HTMLButtonElement>(null)
   const ignoredId = useId()
   const rules = log.ignored
@@ -350,15 +443,15 @@ export default function EventsPanel({ controller }: { controller: EditorControll
       </select>
       <input type="search" aria-label={t(M.search)} placeholder={t(M.search)} value={query} onChange={e => setQuery(e.target.value)} />
       <span className="event-total">{t(M.total, { count: rows.length })}</span>
-      <button ref={breaks} popoverTarget={settingsId} className="event-breaks" data-armed={count > 0}>
+      <button ref={breaks} onClick={() => setInitial(undefined)} popoverTarget={settingsId} className="event-breaks" data-armed={count > 0}>
         <PauseIcon />{t(M.breaks)} {count > 0 && <span>{count}</span>}
       </button>
       {!!rules?.length && <button ref={ignoredButton} popoverTarget={ignoredId} title={t(M.manage)}
         aria-label={t(M.manage)} className="event-ignored">{t(M.ignored)} ({rules.length})</button>}
       <button disabled={!rows.length} onClick={download} aria-label={t(M.export)} title={t(M.export)}><ExportIcon /></button>
     </div>
-    <Flyout id={settingsId} anchor={breaks} label={t(M.title)}>
-      {close => <BreakpointSettings controller={controller} close={close} />}
+    <Flyout id={settingsId} anchor={breaks} label={t(M.breaks)}>
+      {close => <BreakpointSettings initial={initial} controller={controller} close={close} />}
     </Flyout>
     {!!rules?.length && <Flyout id={ignoredId} anchor={ignoredButton} label={t(M.manage)}>
       {close => <IgnoredSettings controller={controller} close={close} />}

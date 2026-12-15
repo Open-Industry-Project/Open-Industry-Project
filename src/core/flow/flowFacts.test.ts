@@ -111,6 +111,18 @@ function fallOff(id: number, rest: number, after: number): Step[] {
 beforeEach(() => registerPackage(rollerPkg()))
 afterEach(() => clearPackages())
 
+it('matches floor drops by product and last conveyor independently', () => {
+  for (const [part, productId, expected] of [
+    [undefined, undefined, true], ['r', 'oip.box', true], ['r', 'oip.pallet', false], ['other', 'oip.box', false],
+  ] as const) {
+    const tracker = new FlowFactTracker([roller()])
+    tracker.breakpoints = { kinds: [], stallSeconds: 3, repeats: [{ kind: 'dropped', anyLink: true, part, productId }] }
+    feed(tracker, fallOff(1, 0.25, 0.5))
+    expect(tracker.facts()[0]).toMatchObject({ kind: 'dropped', part: 'r', product: 'oip.box' })
+    expect(!!tracker.takeBreakpoint()).toBe(expected)
+  }
+})
+
 describe('conveyor support', () => {
   it('checks exact footprints across negative cell boundaries and chooses the closest height', () => {
     const lower: SdkPart = { ...roller(), position: [-4.2, DECK, -4.1], rotationY: Math.PI / 2 }

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { ConditionMonitor, type ConditionRule } from '../core/flow/conditions'
+import { FlowFactLog } from '../core/flow/flowFactLog'
 import { breakpointExpression } from './breakpointExpression'
 
 it('reads a bit addressed by a Watch row', () => {
@@ -55,4 +56,22 @@ it('detects changes and boolean edges only between consecutive known samples', (
     expect(m.step(3, { X: !before })).toMatchObject({ before, after: !before })
     if (type !== 'change') expect(m.step(4, { X: before })).toBeUndefined()
   }
+})
+
+it('a one-shot clock needs no watch and can be rearmed', () => {
+  const m = new ConditionMonitor()
+  const log = new FlowFactLog()
+  const rule: ConditionRule = { id: 'clock', hold: 0, once: true, test: { type: 'time', seconds: 4 } }
+  const config = { kinds: [], stallSeconds: 3, conditions: [rule] }
+  log.configure(config)
+  m.configure(log.activeBreakpoints.conditions)
+  expect(m.needsWatch).toBe(false)
+  expect(m.step(3.99)).toBeUndefined()
+  log.accept([], 0, m.step(4), 4)
+  expect(log.activeCount).toBe(0)
+  expect(log.pause?.hit).toMatchObject({ t: 4 })
+  expect(m.step(5)).toBeUndefined()
+  log.configure(config)
+  m.configure(log.activeBreakpoints.conditions)
+  expect(m.step(6)).toMatchObject({ t: 6 })
 })

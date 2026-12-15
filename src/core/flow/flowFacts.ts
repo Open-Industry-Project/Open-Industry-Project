@@ -9,27 +9,42 @@
 // Pure and deterministic: fed one step at a time from the same rows the frame carries (ids, poses, sizes, kinds), the
 // sensor beams' raw hits, the parts' tag writes and the live conveyor speeds. The sim runs it after every step
 // (sim/flowFacts.ts); the headless runner and check-flow read what it collected (docs/project-tests.md "Flow facts").
+import type { ConditionHit, ConditionRule } from './conditions'
 import { partDisplayNames } from '../parts/partDisplayName'
 import type { CargoChanges } from '../cargoChanges'
 import { ConveyorSupport } from './conveyorSupport'
-import { CARGO_CAP_HEAVY, capsOfKind, cargoKindName } from '../frame'
+import { CARGO_CAP_HEAVY, capsOfKind, cargoKindName, cargoKindProduct } from '../frame'
 import type { PartInstance } from '../types'
 
-import { FLOW_FACT_KINDS, ignoredEvent, sameEvent, type EventMatch, type FlowFactKind } from './eventRules'
+import { FLOW_FACT_KINDS, ignoredEvent, matchesEvent, type EventBreakpoint, type EventMatch, type FlowFactKind } from './eventRules'
 export { FLOW_FACT_KINDS, sameEvent, type EventMatch, type FlowFactKind } from './eventRules'
+
+export interface ZoneBreakpoint {
+  part: string
+  link: string
+  cargo?: number
+  exit?: boolean
+  disabled?: boolean
+}
+
+export function zoneKey(zone: ZoneBreakpoint): string {
+  return JSON.stringify([zone.part, zone.link, zone.cargo, !!zone.exit])
+}
 
 export interface FlowBreakpoints {
   ignored?: readonly EventMatch[]
-  repeats?: readonly EventMatch[]
+  repeats?: readonly EventBreakpoint[]
   kinds: readonly FlowFactKind[]
   stallSeconds: number
+  conditions?: readonly ConditionRule[]
   variable?: string
-  zone?: { part: string; link: string; cargo?: number }
+  zone?: ZoneBreakpoint
+  zones?: readonly ZoneBreakpoint[]
 }
 
-export type BreakpointHit = FlowFact
+export type BreakpointHit = FlowFact | ConditionHit
   | { kind: 'variable'; t: number; variable: string; before: number | boolean | string; after: number | boolean | string }
-  | { kind: 'zone'; t: number; part: string; link: string; cargo: number; at: [number, number, number] }
+  | { kind: 'zone'; zoneKey?: string; exit?: boolean; t: number; part: string; link: string; cargo: number; at: [number, number, number] }
 
 /**
  * One physical fact about the run. `id` is the fact's own: a fact that is still unfolding (a stall) is reported when
@@ -48,6 +63,7 @@ export interface FlowFact {
   cargoPart?: string
   /** The scene tree label at the event, retained after the product leaves the scene. */
   cargoName?: string
+  product?: string
   /** the part the fact is about: the conveyor a box was on or over, the sensor that flickered, or the part the box
    *  came from when it was over nothing */
   part?: string
@@ -93,6 +109,7 @@ export interface FlowBody {
   /** CARGO_CAP_* bits; a body without them (a unit test's plain object) has its kind's */
   readonly caps?: number
   readonly partId: string | null
+  readonly product?: string
 }
 
 /** A beam's raw reading this step (FrameBeamHit, before any normally-closed inversion). */
@@ -617,6 +634,7 @@ export class FlowFactTracker {
             const part = over ?? st.origin ?? undefined
             st.pending = {
               kind: 'dropped',
+              product: b.product ?? cargoKindProduct(b.kind),
               t,
               at: [round3(x), round3(y), round3(z)],
               cargo: b.id,
@@ -638,6 +656,7 @@ export class FlowFactTracker {
           const part = over ?? st.origin ?? undefined
           this.emit({
             kind: 'tipped',
+            product: b.product ?? cargoKindProduct(b.kind),
             t,
             at: [round3(x), round3(y), round3(z)],
             cargo: b.id,
@@ -919,8 +938,8 @@ export class FlowFactTracker {
     return name && name !== partId ? `'${name}' (${partId})` : `'${partId}'`
   }
 
-  private matchesBreakpoint(f: EventMatch): boolean {
-    const matches = this.breakpoints.kinds.includes(f.kind) || this.breakpoints.repeats?.some(rule => sameEvent(rule, f))
+  private matchesBreakpoint(f: FlowFact): boolean {
+    const matches = this.breakpoints.kinds.includes(f.kind) || this.breakpoints.repeats?.some(rule => matchesEvent(rule, f))
     return !!matches && !ignoredEvent(this.breakpoints.ignored, f)
   }
 
@@ -934,7 +953,7 @@ export class FlowFactTracker {
         if (name) fact.cargoName = name
       }
     }
-    if (f.kind !== 'stalled' && this.matchesBreakpoint(f)) this.hit ??= fact
+    if (f.kind !== 'stalled' && this.matchesBreakpoint(fact)) this.hit ??= fact
     if (this.stored.length >= MAX_FACTS) {
       this.overflow++
       return fact // reported nowhere: counted, so a reader knows the list is not the whole run

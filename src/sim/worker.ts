@@ -3,6 +3,7 @@
 // First: part behaviors step in this worker, so it locks down before anything else runs (core/lockdownBoot.ts)
 import '../core/lockdownBoot'
 import type { BreakpointHit, FlowBreakpoints } from '../core/flow/flowFacts'
+import { ConditionMonitor } from '../core/flow/conditions'
 import { memoryTable, watchHas, type WatchValue } from '../core/watchTable'
 import { subscribePartDiagnostics } from '../core/parts/partDiagnostics'
 import { clearPackages, listPackages } from '../core/parts/partRegistry'
@@ -82,26 +83,32 @@ function takeParked(runs: readonly PlcRun[]): PlcGroup | PlcThread | null {
 }
 let intervalId: ReturnType<typeof setInterval> | null = null
 let paused = false
+const conditions = new ConditionMonitor()
 let variable: string | undefined
 let previousValue: WatchValue | undefined
 let previousHost: PlcGroup | PlcThread | null = null
 
 function configureBreakpoints(config?: FlowBreakpoints): void {
   if (variable !== config?.variable) previousValue = undefined
+  conditions.configure(config?.conditions)
   variable = config?.variable
   if (config) engine?.world.setFlowBreakpoints(config)
 }
 
-function variableChange(w: SimWorld): BreakpointHit | undefined {
+function sampleBreakpoints(w: SimWorld): BreakpointHit | undefined {
   const plc = engine?.controller
-  if (!variable || !plc) return
+  const t = w.stepCount / w.hz
+  if ((!variable && !conditions.needsWatch) || !plc) return conditions.step(t)
   const plan = plc.watchPlan()
   plan?.refresh?.()
   const watch = plan ? memoryTable(plan.layout, plc instanceof PlcThread ? plc.watchBytes() : plan.memory) : plc.snapshot().watch
+  const hit = conditions.step(t, watch)
+  if (!variable) return hit
   const after = watch && watchHas(watch, variable) ? watch[variable] : undefined
   const before = previousHost === plc ? previousValue : undefined
   previousHost = plc
   previousValue = after
+  if (hit) return hit
   if (before !== undefined && after !== undefined && !Object.is(before, after)) {
     return { kind: 'variable', variable, before, after, t: w.stepCount / w.hz }
   }
@@ -329,6 +336,7 @@ async function handle(msg: MainToWorker): Promise<void> {
       })
       interventions = []
       cutSent = false
+      conditions.configure()
       previousValue = undefined
       configureBreakpoints(msg.breakpoints)
       // ...but don't step it yet when the caller says it has more to send. Ownership ('setDrivenTags') and
@@ -563,13 +571,14 @@ function advance(run: SimulationEngine): BreakpointHit | undefined {
   const before = plcMsTotal
   const start = performance.now()
   // A paused step and a watched variable must see the current scan only.
-  run.step(!paused && !variable)
+  run.step(!paused && !variable && !conditions.needsWatch)
   const dt = performance.now() - start - (plcMsTotal - before)
   stepMsTotal += dt
   if (dt > stepMsMax) stepMsMax = dt
   stepsDone++
-  const change = variableChange(w)
-  return w.takeFlowBreakpoint() ?? change
+  const change = sampleBreakpoints(w)
+  const physical = w.takeFlowBreakpoint()
+  return change?.kind === 'condition' ? change : physical ?? change
 }
 
 // partIds + dressings go out only when they changed (frameWire.ts); reset whenever the world is rebuilt or

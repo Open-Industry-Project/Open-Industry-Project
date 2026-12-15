@@ -8,16 +8,28 @@
 //
 // Lifetime: kept after Stop, like a part's runtime diagnostics, so the run can be read once it is over; cleared when
 // the next run starts.
-import { ignoredEvent } from './eventRules'
+import { ignoredEvent, matchesEvent, sameBreakpoint, type EventBreakpoint } from './eventRules'
+import { zoneKey } from './flowFacts'
 import type { BreakpointHit, EventMatch, FlowBreakpoints, FlowFact } from './flowFacts'
 
+export interface BreakpointRequest {
+  key?: string
+  part?: string
+  mode?: 'change' | 'rise' | 'fall'
+}
+
 export interface SessionBreakpoints extends Omit<FlowBreakpoints, 'ignored'> {
-  repeats?: readonly (EventMatch & { disabled?: boolean })[]
+  suspended?: boolean
+  repeats?: readonly EventBreakpoint[]
   setByAgent?: readonly BreakpointHit['kind'][]
   variableLabel?: string
   zoneLabel?: string
   variableDisabled?: boolean
   zoneDisabled?: boolean
+}
+
+export function repeatKey(rule: EventBreakpoint): string {
+  return JSON.stringify([rule.kind, rule.part, rule.link, rule.anyLink, rule.productId])
 }
 
 export class FlowFactLog {
@@ -29,6 +41,23 @@ export class FlowFactLog {
   private visible: readonly FlowFact[] = []
   private rules?: readonly EventMatch[]
   private includeIgnored = false
+
+  readonly markers: { time: number; hit: BreakpointHit }[] = []
+  private readonly hits = new Map<string, number>()
+  breakpointTarget?: BreakpointRequest
+
+  hitCount(key: string): number {
+    return this.hits.get(key) ?? 0
+  }
+
+  private count(key: string) {
+    this.hits.set(key, this.hitCount(key) + 1)
+  }
+
+  requestBreakpoint(target: BreakpointRequest): void {
+    this.breakpointTarget = target
+    this.bump()
+  }
 
   get ignored(): readonly EventMatch[] | undefined { return this.rules }
   get showIgnored(): boolean { return this.includeIgnored }
@@ -58,7 +87,31 @@ export class FlowFactLog {
     this.overflow = overflow
     if (hit) {
       this.lastHit = hit
+      if (pausedAt !== undefined) {
+        this.markers.push({ hit, time: pausedAt })
+        if (this.markers.length > 2000) this.markers.shift()
+      }
+      if (hit.kind === 'condition') this.count(hit.rule.id)
+      else if (hit.kind === 'zone') this.count(hit.zoneKey ?? 'zone')
+      else if (hit.kind === 'variable') this.count(hit.kind)
+      else {
+        if (this.breakpoints.kinds.includes(hit.kind)) this.count(hit.kind)
+        for (const rule of this.breakpoints.repeats ?? []) {
+          if (matchesEvent(rule, hit)) {
+            this.count(repeatKey(rule))
+          }
+        }
+      }
       this.pause = pausedAt === undefined ? undefined : { hit, time: pausedAt, rules: this.breakpoints }
+      if (hit.kind !== 'condition' && hit.kind !== 'variable' && hit.kind !== 'zone'
+        && this.breakpoints.repeats?.some(r => r.once && matchesEvent(r, hit))) {
+        this.breakpoints = { ...this.breakpoints, repeats: this.breakpoints.repeats.map(
+          r => r.once && matchesEvent(r, hit) ? { ...r, disabled: true } : r) }
+      }
+      if (hit.kind === 'condition' && hit.rule.once) {
+        this.breakpoints = { ...this.breakpoints, conditions: this.breakpoints.conditions?.map(
+          r => r.id === hit.rule.id ? { ...r, disabled: true } : r) }
+      }
     }
     for (const f of facts) this.byId.set(f.id, f)
     this.bump()
@@ -80,21 +133,36 @@ export class FlowFactLog {
   /** Keep disabled rules available for review without sampling them in the worker. */
   get activeBreakpoints(): FlowBreakpoints {
     const b = this.breakpoints
+    if (b.suspended) return { kinds: [], stallSeconds: b.stallSeconds, ignored: this.rules }
     return {
       kinds: b.kinds.filter(kind => !ignoredEvent(this.rules, { kind })), stallSeconds: b.stallSeconds,
       ...(this.rules?.length ? { ignored: this.rules } : {}),
+      conditions: b.conditions?.filter(r => !r.disabled),
       variable: b.variableDisabled ? undefined : b.variable,
+      zones: b.zones?.filter(z => !z.disabled),
       zone: b.zoneDisabled ? undefined : b.zone,
       repeats: b.repeats?.filter(rule => !rule.disabled && !ignoredEvent(this.rules, rule)),
     }
   }
 
   get activeCount(): number {
-    const { kinds, variable, zone, repeats } = this.activeBreakpoints
-    return kinds.length + Number(!!variable) + Number(!!zone) + (repeats?.length ?? 0)
+    const { kinds, variable, zone, zones, repeats, conditions } = this.activeBreakpoints
+    return (zones?.length ?? 0) + (conditions?.length ?? 0) + kinds.length + Number(!!variable) + Number(!!zone) + (repeats?.length ?? 0)
   }
 
   configure(config: SessionBreakpoints): void {
+    const previous = this.breakpoints
+    for (const zone of previous.zones ?? []) {
+      if (!config.zones?.some(z => zoneKey(z) === zoneKey(zone))) this.hits.delete(zoneKey(zone))
+    }
+    if (previous.zone !== config.zone) this.hits.delete('zone')
+    if (previous.variable !== config.variable) this.hits.delete('variable')
+    for (const rule of previous.conditions ?? []) {
+      if (!config.conditions?.some(r => r.id === rule.id)) this.hits.delete(rule.id)
+    }
+    for (const rule of previous.repeats ?? []) {
+      if (!config.repeats?.some(r => sameBreakpoint(rule, r))) this.hits.delete(repeatKey(rule))
+    }
     this.breakpoints = config
     this.bump()
   }
@@ -102,6 +170,8 @@ export class FlowFactLog {
   /** A new run clears events and keeps the session breakpoints. */
   clear(): void {
     if (!this.byId.size && !this.lastHit && !this.overflow) return
+    this.markers.length = 0
+    this.hits.clear()
     this.pause = undefined
     this.lastHit = undefined
     this.overflow = 0

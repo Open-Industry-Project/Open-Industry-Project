@@ -1335,7 +1335,7 @@ export class SimWorld implements SimCore<BoxFrame> {
   }
 
   setFlowBreakpoints(config: FlowBreakpoints): void {
-    this.sensors.watchZone(config.zone)
+    this.sensors.watchZone(config.zone, config.zones)
     if (this.flowFacts) this.flowFacts.tracker.breakpoints = config
   }
 

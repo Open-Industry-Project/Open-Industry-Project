@@ -180,7 +180,11 @@ export class SimClient {
         this.lastAliveAt = performance.now()
         this.framed = true
         this.stepStats = msg.stepStats
+        const armed = this.flowFacts.breakpoints
         if (msg.flowFacts || msg.breakpoint || msg.flowOverflow) this.flowFacts.accept(msg.flowFacts ?? [], msg.flowOverflow, msg.breakpoint, this._running ? msg.simTime : undefined)
+        if (this._running && msg.breakpoint && armed !== this.flowFacts.breakpoints) {
+          this.post({ type: 'flowBreakpoints', config: this.flowFacts.activeBreakpoints })
+        }
         if (this.flowFacts.pause && msg.simTime > this.flowFacts.pause.time) this.flowFacts.clearPause()
         if (msg.tagChanges) this.onTagChanges(msg.tagChanges)
         if (msg.replayCut) {
