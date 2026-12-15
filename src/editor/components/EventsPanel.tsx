@@ -50,7 +50,7 @@ const M = defineMessages('events', {
   ignoreEdit: 'Ignore event', restoreEdit: 'Remove event ignore rule', restore: 'Remove rule',
   global: '{event} · All components', muted: 'Ignored events cannot pause the simulation.',
   rulesHelp: 'These project rules hide matching events and prevent them from pausing the simulation. The run log keeps the evidence.',
-  hidden: 'All recorded events are ignored', unavailableEdit: 'Open an editable project to change ignore rules.',
+  unavailableEdit: 'Open an editable project to change ignore rules.',
   limit: 'Remove an ignore rule before adding another.',
   already: 'Already set to pause on this event',
   repeat: '{event} · {part}', anyPart: 'No component',
@@ -396,8 +396,9 @@ export default function EventsPanel({ controller }: { controller: EditorControll
   const h = r.history
   // Refresh rewind availability only when the retained range crosses an event.
   useSyncExternalStore(r.subscribe, () => {
-    const facts = log.shown()
-    return h.count ? h.start + '/' + facts.reduce((n, f) => n + Number(f.t <= h.end), 0) : ''
+    if (!h.count) return ''
+    const available = log.shown().reduce((n, f) => n + Number(f.t <= h.end), 0)
+    return h.start + '/' + log.markers.reduce((n, m) => n + Number(m.hit.t <= h.end), available)
   })
   const count = log.activeCount
   const [target, setTarget] = useState<{ rule: EventMatch; x: number; y: number } | null>(null)
@@ -414,18 +415,28 @@ export default function EventsPanel({ controller }: { controller: EditorControll
   const ignoredButton = useRef<HTMLButtonElement>(null)
   const ignoredId = useId()
   const rules = log.ignored
-  const hidden = log.size > 0 && !log.shown().length
   const pause = log.pause
   const parts = store.getState().scene.parts
   const names = partNames(parts)
   const nameOf = (id: string) => names.get(id) || id
   const search = query.trim().toLowerCase()
-  const rows = log.shown().filter(f => {
-    if (kind && kind !== f.kind) return false
+  const triggered = new Set(log.markers.flatMap(({ hit }) => 'id' in hit ? [hit.id] : []))
+  const hits = log.standaloneHits().map((hit, index) => {
+    const part = hit.kind === 'zone' ? hit.part : undefined
+    const cargo = hit.kind === 'zone' ? hit.cargo : undefined
+    const message = hit.kind === 'condition' ? hit.rule.name || conditionLabel(hit.rule)
+      : hit.kind === 'variable' ? t(M.changed, { key: hit.variable, before: String(hit.before), after: String(hit.after), time: hit.t.toFixed(3) })
+        : t(hit.exit ? M.exit : M.zone, { area: hit.link })
+    return { kind: 'breakpoint' as const, id: `hit-${index}`, t: hit.t, part, cargo, message, hit }
+  })
+  const rows = [...log.shown(), ...hits].filter(f => {
+    if (kind === 'breakpoint' ? f.kind !== 'breakpoint' && !triggered.has(f.id) : kind && kind !== f.kind) return false
     if (!search) return true
     if (search.startsWith('#')) return f.cargo !== undefined && String(f.cargo) === search.slice(1)
-    return [f.part, f.part && names.get(f.part), f.cargoPart, f.cargoName, f.cargo].some(v => v != null && String(v).toLowerCase().includes(search))
+    const details = f.kind === 'breakpoint' ? [f.message] : [f.cargoPart, f.cargoName]
+    return [f.part, f.part && names.get(f.part), ...details, f.cargo].some(v => v != null && String(v).toLowerCase().includes(search))
   }).reverse()
+  if (hits.length) rows.sort((a, b) => b.t - a.t)
   function download() {
     const data = JSON.stringify({ events: rows, ignoredEvents: rules, overflow: log.overflow, breakpoints: log.breakpoints, lastHit: log.lastHit }, null, 2)
     const a = document.createElement('a')
@@ -439,6 +450,7 @@ export default function EventsPanel({ controller }: { controller: EditorControll
     <div className="event-tools">
       <select aria-label={t(M.all)} value={kind} onChange={e => setKind(e.target.value)}>
         <option value="">{t(M.all)}</option>
+        <option value="breakpoint">{t(M.fired)}</option>
         {FLOW_FACT_KINDS.map(k => <option key={k} value={k}>{t(M[k])}</option>)}
       </select>
       <input type="search" aria-label={t(M.search)} placeholder={t(M.search)} value={query} onChange={e => setQuery(e.target.value)} />
@@ -461,11 +473,8 @@ export default function EventsPanel({ controller }: { controller: EditorControll
     {pause && <PauseBanner controller={controller} pause={pause} />}
     <div className="event-scroll">
       {log.overflow > 0 && <span>{t(M.omitted, { count: log.overflow })}</span>}
-      {!rows.length && (!pause || !!log.size || !!kind || !!query) && <div className="event-empty">
-        {hidden ? <>
-          <strong>{t(M.hidden)}</strong>
-          <button onClick={() => log.showIgnoredEvents(true)}>{t(M.show)}</button>
-        </> : log.size || kind || query ? <>
+      {!rows.length && (!pause || !!kind || !!search) && <div className="event-empty">
+        {kind || search ? <>
           <strong>{t(M.none)}</strong>
           <button onClick={() => { setKind(''); setQuery('') }}>{t(M.reset)}</button>
         </> : <>
@@ -479,8 +488,17 @@ export default function EventsPanel({ controller }: { controller: EditorControll
         <span>{t(M.time)}</span><span>{t(M.event)}</span><span>{t(M.component)}</span>
         <span>{t(M.product)}</span><span>{t(M.details)}</span>
       </div>}
-      {rows.map(f => { const after = interventions.before(f); return <div key={f.id} className="event-entry">
-        <button className="event-row" title={t(M.focus)} onClick={() => focus(controller, f)}
+      {rows.map(f => {
+        const after = f.kind === 'breakpoint' ? undefined : interventions.before(f)
+        const event = f.kind === 'breakpoint' ? f.hit : f
+        return <div key={f.id} className="event-entry">
+        {f.kind === 'breakpoint' ? <div className="event-row">
+          <time>{f.t.toFixed(3)} {'s' /* i18n-ok: unit */}</time>
+          <strong data-kind="breakpoint">{t(M.fired)}</strong>
+          <span>{f.part && nameOf(f.part)}</span>
+          <span>{f.cargo !== undefined && `#${f.cargo}`}</span>
+          <span>{f.message}</span>
+        </div> : <button className="event-row" title={t(M.focus)} onClick={() => focus(controller, f)}
         onContextMenu={e => {
           e.preventDefault()
           e.stopPropagation()
@@ -490,21 +508,22 @@ export default function EventsPanel({ controller }: { controller: EditorControll
         }}>
         <time>{f.t.toFixed(3)} {'s' /* i18n-ok: unit */}</time>
         <strong data-kind={f.kind}>{t(M[f.kind])}
+          {triggered.has(f.id) && <small className="event-after">{t(M.fired)}</small>}
           {log.showIgnored && ignoredEvent(rules, f) && <small className="event-muted">{t(M.ignored)}</small>}
         </strong>
         <span title={f.part}>{f.part ? (names.get(f.part) || f.part) : ''}</span>
         <span>{f.cargoName}{f.cargo !== undefined && <span className={f.cargoName ? 'event-product-id' : undefined}>#{f.cargo}</span>}</span>
         <span>{f.message}{after && <small className="event-after">{afterLabel(after, nameOf)}</small>}</span>
-        </button>
+        </button>}
         {h.count > 0 && <button className="event-replay"
           disabled={f.t < h.start || f.t > h.end || store.getState().liveFollowing}
           aria-label={t(M.replay, { time: f.t.toFixed(3) })}
           title={t(f.t < h.start || f.t > h.end ? M.unavailable : M.replay, { time: f.t.toFixed(3) })}
-          onClick={() => { r.seek(f.t); focus(controller, f) }}><ReplayIcon /></button>}
-        <button className="event-more" aria-label={t(M.actions)} title={t(M.actions)} aria-haspopup="menu"
+          onClick={() => { r.seek(f.t); focus(controller, event) }}><ReplayIcon /></button>}
+        {f.kind !== 'breakpoint' && <button className="event-more" aria-label={t(M.actions)} title={t(M.actions)} aria-haspopup="menu"
           onClick={e => setTarget({ rule: { kind: f.kind, part: f.part, link: f.link }, ...below(e.currentTarget) })}>
           <OverflowIcon />
-        </button>
+        </button>}
       </div> })}
     </div>
   </section>

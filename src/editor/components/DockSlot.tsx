@@ -60,7 +60,7 @@ interface DockSlotProps {
 export function EventIndicators({ log }: { log: FlowFactLog }) {
   useSyncExternalStore(useCallback(fn => log.subscribe(fn), [log]), () => log.rev())
   const armed = log.activeCount > 0
-  const count = log.shown().length + (log.ignored?.length && !log.showIgnored ? 0 : log.overflow)
+  const count = log.shown().length + log.standaloneHits().length + (log.ignored?.length && !log.showIgnored ? 0 : log.overflow)
   return <>
     {count > 0 && <span className="dock-event-count" role="img" aria-label={t(M.count, { count })}>{count}</span>}
     {armed && <span className="dock-event-armed" role="img" aria-label={t(M.armed)} title={t(M.armed)} />}

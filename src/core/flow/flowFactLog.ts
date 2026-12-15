@@ -43,6 +43,11 @@ export class FlowFactLog {
   private includeIgnored = false
 
   readonly markers: { time: number; hit: BreakpointHit }[] = []
+  /** Physical hits already have a row in shown(), subject to the project's ignore rules. */
+  standaloneHits() {
+    return this.markers.flatMap(({ hit }) => 'id' in hit ? [] : [hit])
+  }
+
   private readonly hits = new Map<string, number>()
   breakpointTarget?: BreakpointRequest
 
