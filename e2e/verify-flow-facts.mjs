@@ -73,7 +73,9 @@ async function main() {
     expect(await page.locator('.event-settings input[type=checkbox]').count() === 0, 'empty panel has no preset checklist')
     await page.locator('.break-add').click()
     await category.selectOption('product')
-    await page.getByLabel('Pause when', { exact: true }).selectOption('stalled')
+    await page.getByLabel('Trigger when', { exact: true }).selectOption('stalled')
+    const action = page.getByLabel('On trigger', { exact: true })
+    expect(await action.inputValue() === 'pause', 'new breakpoints pause by default')
     await page.getByLabel('Stall duration in seconds').fill('5')
     await saveBreakpoint()
     expect(await page.evaluate(() => window.__oip.controller.sim.flowFacts.breakpoints.stallSeconds === 5), 'empty state opens configurable stall breakpoints')
@@ -228,7 +230,7 @@ async function main() {
     await openBreaks()
     await page.locator('.break-add').click()
     await category.selectOption('product')
-    expect(await page.getByLabel('Pause when', { exact: true }).inputValue() === 'dropped', 'product category offers floor drops first')
+    expect(await page.getByLabel('Trigger when', { exact: true }).inputValue() === 'dropped', 'product category offers floor drops first')
     await saveBreakpoint()
     expect(await custom.filter({ hasText: 'Any product' }).filter({ hasText: 'Anywhere' }).count() === 1, 'floor drops default to every product and location')
     await done()
@@ -265,14 +267,14 @@ async function main() {
     await watchKey.fill('CaseMute')
     await watchKey.press('Enter')
     expect(await watchKey.inputValue() === 'CaseMuteA1', 'keyboard selection completes the watch key')
-    await page.getByLabel('Pause when', { exact: true }).selectOption('high')
+    await page.getByLabel('Trigger when', { exact: true }).selectOption('high')
     expect(await page.getByLabel('Hold for (seconds)').inputValue() === '1'
       && await page.getByLabel('Value', { exact: true }).inputValue() === 'TRUE', 'Boolean hold preset selects TRUE')
-    await page.getByLabel('Pause when', { exact: true }).selectOption('change')
+    await page.getByLabel('Trigger when', { exact: true }).selectOption('change')
     await watchKey.fill('UnknownKey')
     await watchKey.press('Escape')
     expect(await page.locator('.event-settings .event-done').isDisabled() && await page.locator('.break-builder [role=alert]').isVisible(), 'unknown key blocks saving')
-    await page.getByLabel('Pause when', { exact: true }).selectOption('compare')
+    await page.getByLabel('Trigger when', { exact: true }).selectOption('compare')
     await watchKey.fill('Count')
     await watchKey.press('Enter')
     expect(await page.locator('.break-builder option[value="rise"]').count() === 0, 'numeric keys have no boolean edges')
@@ -338,6 +340,31 @@ async function main() {
     await done()
     await page.evaluate(() => window.__oip.controller.stop())
     await openBreaks()
+    await comparison.getByRole('button', { name: 'Edit breakpoint' }).click()
+    await action.selectOption('log')
+    await saveBreakpoint()
+    await comparison.getByRole('checkbox').check()
+    // Keep a later floor drop from pausing while the test opens the timeline.
+    await custom.filter({ hasText: 'Any product' }).getByRole('checkbox').uncheck()
+    expect(await comparison.getByRole('img', { name: 'Log only' }).isVisible(), 'log-only mode is visible in the list')
+    await done()
+    await page.evaluate(() => window.__oip.controller.run())
+    await page.waitForFunction(() => window.__oip.controller.lastFrame?.simTime > 0.4 && window.__oip.controller.sim.flowFacts.markers.length)
+    expect(await page.evaluate(() => {
+      const log = window.__oip.controller.sim.flowFacts
+      const rule = log.breakpoints.conditions[0]
+      return !window.__oip.store.getState().paused && !log.pause && log.hitCount(rule.id) === 1 &&
+        rule.disabled && log.markers[0].logOnly && log.markers[0].hit.values.length
+    }), 'one-shot PLC logpoint captures values, disarms and keeps running')
+    expect(await page.locator('.event-row').filter({ hasText: 'Renamed' }).filter({ hasText: 'Logpoint hit' }).isVisible(), 'logpoint appears in Events')
+    if (!await page.locator('.toolbar .rec-strip').isVisible()) {
+      await page.locator('.rec-settings').click()
+      await page.locator('.rec-details > button.rec-actions').click()
+    }
+    await page.locator('.rec-breakpoint[data-log=true]').first().waitFor()
+    expect(await banner.count() === 0, 'timeline marks logpoints without a pause banner')
+    await page.evaluate(() => window.__oip.controller.stop())
+    await openBreaks()
     await page.evaluate(() => window.__oip.controller.sim.setFlowBreakpoints({
       kinds: [], stallSeconds: 3, variable: 'Count', variableLabel: 'Cycle count changes', setByAgent: ['variable'],
     }))
@@ -400,6 +427,18 @@ async function main() {
     const exit = await page.evaluate(() => window.__oip.controller.sim.flowFacts.lastHit)
     expect(exit?.kind === 'zone' && exit.exit && exit.part === 'sink', 'zone exit pauses after removal')
     await page.evaluate(() => window.__oip.controller.stop())
+    await openBreaks()
+    await custom.filter({ hasText: 'Product reaches the exit' }).getByRole('button', { name: 'Edit breakpoint' }).click()
+    await action.selectOption('log')
+    await saveBreakpoint()
+    await done()
+    await page.evaluate(() => window.__oip.controller.run())
+    await page.waitForFunction(() => window.__oip.store.getState().paused)
+    expect(await page.evaluate(() => {
+      const log = window.__oip.controller.sim.flowFacts
+      return log.markers[0].logOnly && log.markers[0].hit.kind === 'zone' && log.pause?.hit.exit
+    }), 'logged zone entry continues to the exit breakpoint')
+    await page.evaluate(() => window.__oip.controller.stop())
 
     await page.evaluate(scene => {
       const { controller, store, getPackage } = window.__oip
@@ -422,6 +461,19 @@ async function main() {
     expect(named.product === 'oip.box' && named.part === 'belt' && await page.evaluate(() => !window.__oip.controller.sim.flowFacts.activeCount),
       'filtered floor drop pauses once and disarms')
     expect(named.cargoName === 'Case 2' && named.message.startsWith('Case 2 fell'), 'named cargo appears in the event message')
+    await page.evaluate(() => window.__oip.controller.stop())
+    await openBreaks()
+    await custom.getByRole('button', { name: 'Edit breakpoint' }).click()
+    await action.selectOption('log')
+    await saveBreakpoint()
+    await custom.getByRole('checkbox').check()
+    await done()
+    await page.evaluate(() => window.__oip.controller.run())
+    await page.waitForFunction(() => window.__oip.controller.sim.flowFacts.lastHit?.kind === 'dropped')
+    expect(await page.evaluate(() => {
+      const log = window.__oip.controller.sim.flowFacts
+      return !window.__oip.store.getState().paused && !log.activeCount && log.markers[0].logOnly
+    }), 'a one-shot floor logpoint disarms without pausing')
     await page.evaluate(() => window.__oip.controller.stop())
     await search.fill('Case 2')
     const row = page.locator('.event-row').first()

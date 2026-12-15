@@ -42,7 +42,7 @@ export class FlowFactLog {
   private rules?: readonly EventMatch[]
   private includeIgnored = false
 
-  readonly markers: { time: number; hit: BreakpointHit }[] = []
+  readonly markers: { time: number; hit: BreakpointHit; logOnly?: boolean }[] = []
   /** Physical hits already have a row in shown(), subject to the project's ignore rules. */
   standaloneHits() {
     return this.markers.flatMap(({ hit }) => 'id' in hit ? [] : [hit])
@@ -87,39 +87,41 @@ export class FlowFactLog {
 
   /** Take a batch from one posted frame: a fact seen before (a stall that ended, a flicker that repeated) replaces
    *  its earlier record. Notifies once for the batch, including changes to overflow or a breakpoint. */
-  accept(facts: readonly FlowFact[], overflow = 0, hit?: BreakpointHit, pausedAt?: number): void {
-    if (!facts.length && overflow === this.overflow && !hit) return
+  accept(facts: readonly FlowFact[], overflow = 0, hit?: BreakpointHit, pausedAt?: number,
+    logged?: readonly { hit: BreakpointHit; time: number }[]): void {
+    if (!facts.length && overflow === this.overflow && !hit && !logged?.length) return
     this.overflow = overflow
-    if (hit) {
-      this.lastHit = hit
-      if (pausedAt !== undefined) {
-        this.markers.push({ hit, time: pausedAt })
-        if (this.markers.length > 2000) this.markers.shift()
-      }
-      if (hit.kind === 'condition') this.count(hit.rule.id)
-      else if (hit.kind === 'zone') this.count(hit.zoneKey ?? 'zone')
-      else if (hit.kind === 'variable') this.count(hit.kind)
-      else {
-        if (this.breakpoints.kinds.includes(hit.kind)) this.count(hit.kind)
-        for (const rule of this.breakpoints.repeats ?? []) {
-          if (matchesEvent(rule, hit)) {
-            this.count(repeatKey(rule))
-          }
-        }
-      }
-      this.pause = pausedAt === undefined ? undefined : { hit, time: pausedAt, rules: this.breakpoints }
-      if (hit.kind !== 'condition' && hit.kind !== 'variable' && hit.kind !== 'zone'
-        && this.breakpoints.repeats?.some(r => r.once && matchesEvent(r, hit))) {
-        this.breakpoints = { ...this.breakpoints, repeats: this.breakpoints.repeats.map(
-          r => r.once && matchesEvent(r, hit) ? { ...r, disabled: true } : r) }
-      }
-      if (hit.kind === 'condition' && hit.rule.once) {
-        this.breakpoints = { ...this.breakpoints, conditions: this.breakpoints.conditions?.map(
-          r => r.id === hit.rule.id ? { ...r, disabled: true } : r) }
-      }
-    }
+    if (logged) for (const entry of logged) this.recordHit(entry.hit, entry.time, true)
+    if (hit) this.recordHit(hit, pausedAt, false)
+    if (this.markers.length > 2000) this.markers.splice(0, this.markers.length - 2000)
     for (const f of facts) this.byId.set(f.id, f)
     this.bump()
+  }
+
+  private recordHit(hit: BreakpointHit, time: number | undefined, logOnly: boolean): void {
+    this.lastHit = hit
+    if (time !== undefined) this.markers.push({ hit, time, logOnly })
+    if (hit.kind === 'condition') this.count(hit.rule.id)
+    else if (hit.kind === 'zone') this.count(hit.zoneKey ?? 'zone')
+    else if (hit.kind === 'variable') this.count(hit.kind)
+    else {
+      if (this.breakpoints.kinds.includes(hit.kind)) this.count(hit.kind)
+      for (const rule of this.breakpoints.repeats ?? []) {
+        if (matchesEvent(rule, hit)) {
+          this.count(repeatKey(rule))
+        }
+      }
+    }
+    if (!logOnly) this.pause = time === undefined ? undefined : { hit, time, rules: this.breakpoints }
+    if (hit.kind !== 'condition' && hit.kind !== 'variable' && hit.kind !== 'zone'
+      && this.breakpoints.repeats?.some(r => r.once && matchesEvent(r, hit))) {
+      this.breakpoints = { ...this.breakpoints, repeats: this.breakpoints.repeats.map(
+        r => r.once && matchesEvent(r, hit) ? { ...r, disabled: true } : r) }
+    }
+    if (hit.kind === 'condition' && hit.rule.once) {
+      this.breakpoints = { ...this.breakpoints, conditions: this.breakpoints.conditions?.map(
+        r => r.id === hit.rule.id ? { ...r, disabled: true } : r) }
+    }
   }
 
   overflow = 0

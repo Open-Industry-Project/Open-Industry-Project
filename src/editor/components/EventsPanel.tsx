@@ -34,7 +34,8 @@ const M = defineMessages('events', {
   fall: 'A product falls below ground', overlap: 'A product spawns inside a solid',
   pass: 'A moving part or load passes through a solid', sensor: 'A sensor flickers', robot: 'A robot operation fails',
   empty: 'No simulation events yet', auto: 'Events show what happens during a simulation, including dropped cargo, stalls and sensor changes.',
-  explain: 'Use breakpoints to pause when an event occurs.', agent: 'Set by agent',
+  explain: 'Use breakpoints to pause or log an event while the simulation continues.', agent: 'Set by agent',
+  logOnly: 'Log only', pauseAction: 'Pause simulation', logged: 'Logpoint hit',
   none: 'No events match these filters.', reset: 'Clear filters', focus: 'Focus on the recorded location',
   replay: 'Replay event at {time} s', unavailable: 'No recording at {time} s',
   total: { one: '{count} event', other: '{count} events' },
@@ -53,7 +54,7 @@ const M = defineMessages('events', {
   rulesHelp: 'These project rules hide matching events and prevent them from pausing the simulation. The run log keeps the evidence.',
   unavailableEdit: 'Open an editable project to change ignore rules.',
   limit: 'Remove an ignore rule before adding another.',
-  already: 'Already set to pause on this event',
+  already: 'A breakpoint is already set for this event',
   repeat: '{event} · {part}', anyPart: 'No component',
   changed: '{key} changed from {before} to {after} at {time} s',
   rewind: 'Rewind 2 s', step: 'Step', locate: 'Focus component', focusMany: 'Focus components',
@@ -156,7 +157,7 @@ function RepeatMenu({ controller, target, close, manage }: {
     <span>{repeatLabel(rule, names)}</span>
     <button disabled={muted || !!armed} onClick={() => {
       controller.sim.setFlowBreakpoints({ ...config, repeats: existing
-        ? repeats.map(r => r === existing ? { ...r, disabled: false } : r)
+        ? repeats.map(r => r === existing ? { ...r, disabled: false, logOnly: false } : r)
         : [...repeats, rule] })
       close()
     }}>{t(muted ? M.muted : armed ? M.already : M.again)}</button>
@@ -261,8 +262,11 @@ function BreakpointSettings({ controller, close, initial }: { initial?: Breakpoi
   }
   function custom(id: string, edit: BreakpointTarget, label: string, details: string, disabled: boolean | undefined, toggle: () => void, remove: () => void, agent = false) {
     const problem = issue(edit)
+    const logOnly = edit.rule?.logOnly || edit.zone?.logOnly || edit.event?.logOnly
     return <div className="event-custom">
       <label><input type="checkbox" checked={!disabled} onChange={toggle} />
+        <span className="break-action" data-log={!!logOnly} role="img" title={t(logOnly ? M.logOnly : M.pauseAction)}
+          aria-label={t(logOnly ? M.logOnly : M.pauseAction)}>{logOnly ? <>&#9670;</> : <PauseIcon />}</span>
         <span>{label}{details !== label && <small>{details}</small>}{agent && <small>{t(M.agent)}</small>}
           {disabled && <small>{t(M.disabledRule)}</small>}
           {problem && <small className="break-issue" role="alert">{problem}</small>}</span>
@@ -421,7 +425,12 @@ export default function EventsPanel({ controller }: { controller: EditorControll
   const names = partNames(parts)
   const nameOf = (id: string) => names.get(id) || id
   const search = query.trim().toLowerCase()
-  const triggered = new Set(log.markers.flatMap(({ hit }) => 'id' in hit ? [hit.id] : []))
+  const triggered = new Map<number, boolean>()
+  const logged = new Set<BreakpointHit>()
+  for (const { hit, logOnly } of log.markers) {
+    if ('id' in hit) triggered.set(hit.id, !!logOnly)
+    else if (logOnly) logged.add(hit)
+  }
   // Repeated hits on the same PLC keys share one wiring lookup.
   const wired = new Map<string, string[]>()
   function targets(hit: BreakpointHit) {
@@ -511,10 +520,13 @@ export default function EventsPanel({ controller }: { controller: EditorControll
         const components = ids.map(nameOf).join(', ')
         const cells = f.kind === 'breakpoint' && <>
           <time>{f.t.toFixed(3)} {'s' /* i18n-ok: unit */}</time>
-          <strong data-kind="breakpoint">{t(M.fired)}</strong>
+          <strong data-kind="breakpoint" data-log={logged.has(event)}>{t(logged.has(event) ? M.logged : M.fired)}</strong>
           <span>{components || f.part}</span>
           <span>{f.cargo !== undefined && `#${f.cargo}`}</span>
-          <span>{f.message}</span>
+          <span>{f.message}{event.kind === 'condition' && 'key' in event.rule.test &&
+            <small className="event-muted">{t(M.changed, { key: event.rule.test.key, before: String(event.before), after: String(event.after), time: event.t.toFixed(3) })}</small>}
+            {event.kind === 'condition' && event.values?.map(([key, v]) =>
+            <small className="event-muted" key={key}>{t(M.value, { key, value: String(v) })}</small>)}</span>
         </>
         return <div key={f.id} className="event-entry" aria-current={current || undefined}>
         {f.kind === 'breakpoint' ? ids.length
@@ -531,7 +543,7 @@ export default function EventsPanel({ controller }: { controller: EditorControll
         }}>
         <time>{f.t.toFixed(3)} {'s' /* i18n-ok: unit */}</time>
         <strong data-kind={f.kind}>{t(M[f.kind])}
-          {triggered.has(f.id) && <small className="event-after">{t(M.fired)}</small>}
+          {triggered.has(f.id) && <small className="event-after">{t(triggered.get(f.id) ? M.logged : M.fired)}</small>}
           {log.showIgnored && ignoredEvent(rules, f) && <small className="event-muted">{t(M.ignored)}</small>}
         </strong>
         <span title={f.part}>{f.part ? (names.get(f.part) || f.part) : ''}</span>

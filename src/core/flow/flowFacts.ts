@@ -20,6 +20,7 @@ import { FLOW_FACT_KINDS, ignoredEvent, matchesEvent, type EventBreakpoint, type
 export { FLOW_FACT_KINDS, sameEvent, type EventMatch, type FlowFactKind } from './eventRules'
 
 export interface ZoneBreakpoint {
+  logOnly?: boolean
   part: string
   link: string
   cargo?: number
@@ -345,6 +346,8 @@ export class FlowFactTracker {
   private readonly dirty = new Set<FlowFact>()
   breakpoints: FlowBreakpoints = { kinds: [], stallSeconds: 3 }
   private hit?: FlowFact
+  onLog?: (hit: FlowFact) => void
+  private readonly firedOnce = new WeakSet<EventBreakpoint>()
   private readonly pausedStalls = new WeakSet<FlowFact>()
 
   /** A merged stall can linger after the last box moves. Pause only while a box is still held. */
@@ -356,9 +359,12 @@ export class FlowFactTracker {
     }
     if (this.stalls.size && (this.breakpoints.kinds.includes('stalled') || this.breakpoints.repeats?.length)) {
       for (const { fact, bodies } of this.stalls.values()) {
-        if (!this.matchesBreakpoint(fact) || !bodies.size || this.lastT - fact.t + 1e-9 < this.breakpoints.stallSeconds || this.pausedStalls.has(fact)) continue
+        if (!bodies.size || this.lastT - fact.t + 1e-9 < this.breakpoints.stallSeconds || this.pausedStalls.has(fact)) continue
+        const action = this.breakpointAction(fact)
+        if (!action) continue
         this.pausedStalls.add(fact)
-        return fact
+        if (action === 'pause') return fact
+        this.onLog?.(fact)
       }
     }
   }
@@ -938,9 +944,19 @@ export class FlowFactTracker {
     return name && name !== partId ? `'${name}' (${partId})` : `'${partId}'`
   }
 
-  private matchesBreakpoint(f: FlowFact): boolean {
-    const matches = this.breakpoints.kinds.includes(f.kind) || this.breakpoints.repeats?.some(rule => matchesEvent(rule, f))
-    return !!matches && !ignoredEvent(this.breakpoints.ignored, f)
+  private breakpointAction(f: FlowFact): 'pause' | 'log' | undefined {
+    let pause = this.breakpoints.kinds.includes(f.kind)
+    const rules = this.breakpoints.repeats
+    if ((!pause && !rules?.length) || ignoredEvent(this.breakpoints.ignored, f)) return
+    let log = false
+    if (rules) for (const rule of rules) {
+      if (!matchesEvent(rule, f) || this.firedOnce.has(rule)) continue
+      if (rule.logOnly) log = true
+      else pause = true
+      // Several steps can run before the editor disarms a one-shot logpoint.
+      if (rule.once && rule.logOnly) this.firedOnce.add(rule)
+    }
+    return pause ? 'pause' : log ? 'log' : undefined
   }
 
   private emit(f: Omit<FlowFact, 'id'>): FlowFact {
@@ -953,7 +969,11 @@ export class FlowFactTracker {
         if (name) fact.cargoName = name
       }
     }
-    if (f.kind !== 'stalled' && this.matchesBreakpoint(fact)) this.hit ??= fact
+    if (f.kind !== 'stalled') {
+      const action = this.breakpointAction(fact)
+      if (action === 'log') this.onLog?.(fact)
+      if (action === 'pause') this.hit ??= fact
+    }
     if (this.stored.length >= MAX_FACTS) {
       this.overflow++
       return fact // reported nowhere: counted, so a reader knows the list is not the whole run

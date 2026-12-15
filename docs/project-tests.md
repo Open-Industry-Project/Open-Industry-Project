@@ -748,6 +748,12 @@ Scene Tree component to start with its key or component selected. Right-click a 
 to pause on a change, choose a Boolean edge or open the custom builder. A quick choice arms the
 breakpoint immediately if the key is valid. Otherwise the builder explains what needs attention.
 
+**On trigger** defaults to **Pause simulation**. Choose **Log only** to record hits in Events and
+mark them with a diamond on the recording timeline without interrupting playback or a step request.
+The breakpoint list shows a pause icon or a diamond beside each rule. Both actions count hits and
+capture PLC values. If a physical event matches both actions, it pauses and appears once in Events.
+The latest 2,000 hit markers are retained for the run.
+
 Search across inputs, outputs and internal names. Suggestions include the declared type when known,
 connected components and the current value during a run. Arrow keys move through the matches,
 Enter selects one and Escape closes the list. The picker shows up to 60 matches at a time.
@@ -763,17 +769,17 @@ It resolves capitalization and single-instance aliases to the controller's watch
   Boolean operators, fields and fixed array indices. Calls, assignments and arithmetic are unavailable.
   The builder flags unknown names, incompatible operands and non-Boolean results before saving.
   A key available only in the live watch table must be selected during a run.
-- A comparison or expression pauses once when true, after any continuous hold in simulation seconds.
-  Review seeks to the start of the hold. Resume waits for the condition to become false and true again.
-  **Simulation time** pauses on the first step at or beyond the chosen time.
+- A comparison or expression triggers once when true, after any continuous hold in simulation seconds.
+  Replay seeks to the start of the hold. The condition must become false before it can trigger again.
+  **Simulation time** triggers on the first step at or beyond the chosen time.
   PLC and time rules can have names. **Trigger only once** disables the rule after a hit.
   Check it again to rearm it.
-- **Product ? Falls to the floor** pauses on a confirmed drop. The defaults cover any product
+- **Product ? Falls to the floor** triggers on a confirmed drop. The defaults cover any product
   anywhere. Choose a product type or restrict Location to the last conveyor, or to the spawning
   component when there was no conveyor. A tip can also filter by product. Stalls are grouped by
   conveyor and share a duration. **Trigger only once** disables an event rule after its first hit.
 - **Equipment** covers sensor flicker and robot failures. **Advanced** covers overlap at spawn,
-  passing through a solid and falling below ground. **Simulation** pauses at a chosen time.
+  passing through a solid and falling below ground. **Simulation** triggers at a chosen time.
 - **Zone** watches entry or exit for one
   detection zone per rule, optionally for a single cargo ID. Multiple rules can watch different
   zones or both transitions on one zone. An exit means a previously observed
@@ -782,11 +788,11 @@ It resolves capitalization and single-instance aliases to the controller's watch
 From an event's actions, choose **Pause when this happens again** to match that event on the same component
 and link, regardless of cargo ID. The panel also lists PLC change and arrival rules set by an agent. Uncheck a rule to suspend it, or remove it with the cross.
 The pencil edits a custom rule. An unavailable component or watch key is flagged beside the rule.
-The builder rejects duplicate conditions. Hit counts measure pauses in the current run, survive a
+The builder rejects duplicate conditions. Hit counts measure triggers in the current run, survive a
 rename and reset at the next start. **Disable all** suspends every rule. **Restore enabled** resumes the checked rules.
 **Clear all** removes the rules and asks for confirmation when custom or agent-set rules would go too.
 
-A red dot in the Scene Tree and Inspector marks a component with an enabled rule. When a rule fires,
+A red dot in the Scene Tree and Inspector marks a component with an enabled rule. When a rule pauses the simulation,
 the editor selects the matching components. **Focus component** frames them in the viewport.
 The pause banner shows the rule, pause time, hit count and sampled values for PLC conditions.
 A red marker on the recording timeline marks the pause. **Rewind 2 s** seeks back from the pause,
@@ -796,12 +802,12 @@ the current pause. Click a breakpoint row to focus its associated components whe
 **Resume**, Stop or stepping past the hit dismisses the banner and
 keeps the last hit in the run log. **Set by agent** identifies rules configured through the agent tools.
 
-Breakpoints pause at the first step that confirms a matching event. Its start time can be earlier, for example
-when a box has been still for the selected stall duration. Merged episodes break once. A zone watches arrivals
+Breakpoints trigger at the first step that confirms a matching event. Its start time can be earlier, for example
+when a box has been still for the selected stall duration. Merged episodes trigger once. A zone watches arrivals
 by cargo id, including bodies present on the first observed step. A PLC breakpoint compares the exact watch key
 once per physics step. A change that reverses within a step is invisible. Monitoring a variable can slow large
 programs because the worker synchronizes the controller and reads its memory each step. Zone and variable hits
-appear as the latest breakpoint, separate from the physical event list. Pausing the simulation does not pause
+appear alongside physical events in the Events panel. Pausing the simulation does not pause
 an external controller.
 
 The demo cell gives a stall per row at the row former's blade stop, which is the accumulation it is built for, and

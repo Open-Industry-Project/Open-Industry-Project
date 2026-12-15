@@ -84,6 +84,11 @@ function takeParked(runs: readonly PlcRun[]): PlcGroup | PlcThread | null {
 let intervalId: ReturnType<typeof setInterval> | null = null
 let paused = false
 const conditions = new ConditionMonitor()
+const loggedHits: { hit: BreakpointHit; time: number }[] = []
+function logHit(hit: BreakpointHit): void {
+  const w = engine!.world
+  loggedHits.push({ hit, time: w.stepCount / w.hz })
+}
 let variable: string | undefined
 let previousValue: WatchValue | undefined
 let previousHost: PlcGroup | PlcThread | null = null
@@ -92,17 +97,17 @@ function configureBreakpoints(config?: FlowBreakpoints): void {
   if (variable !== config?.variable) previousValue = undefined
   conditions.configure(config?.conditions)
   variable = config?.variable
-  if (config) engine?.world.setFlowBreakpoints(config)
+  if (config) engine?.world.setFlowBreakpoints(config, logHit)
 }
 
 function sampleBreakpoints(w: SimWorld): BreakpointHit | undefined {
   const plc = engine?.controller
   const t = w.stepCount / w.hz
-  if ((!variable && !conditions.needsWatch) || !plc) return conditions.step(t)
+  if ((!variable && !conditions.needsWatch) || !plc) return conditions.step(t, undefined, logHit)
   const plan = plc.watchPlan()
   plan?.refresh?.()
   const watch = plan ? memoryTable(plan.layout, plc instanceof PlcThread ? plc.watchBytes() : plan.memory) : plc.snapshot().watch
-  const hit = conditions.step(t, watch)
+  const hit = conditions.step(t, watch, logHit)
   if (!variable) return hit
   const after = watch && watchHas(watch, variable) ? watch[variable] : undefined
   const before = previousHost === plc ? previousValue : undefined
@@ -337,6 +342,7 @@ async function handle(msg: MainToWorker): Promise<void> {
       interventions = []
       cutSent = false
       conditions.configure()
+      loggedHits.length = 0
       previousValue = undefined
       configureBreakpoints(msg.breakpoints)
       // ...but don't step it yet when the caller says it has more to send. Ownership ('setDrivenTags') and
@@ -628,6 +634,7 @@ function postFrame(w: SimWorld, held: boolean, fullWatch = false, breakpoint?: B
       ...records,
       ...(held ? { paused: true as const } : {}),
       ...(plc ? { plc: plcFrame(plc, fullWatch, plcTransfer) } : {}),
+      ...(loggedHits.length ? { loggedHits: loggedHits.splice(0) } : {}),
       ...(breakpoint ? { breakpoint } : {}),
       flowOverflow: w.flowFactsOf().overflow,
       ...(flowFacts.length > 0 ? { flowFacts } : {}),

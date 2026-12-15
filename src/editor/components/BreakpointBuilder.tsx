@@ -14,7 +14,8 @@ import { rigGeometryOf } from '../rigTree'
 import { breakpointExpression } from '../breakpointExpression'
 
 const M = defineMessages('breakpointBuilder', {
-  add: 'Add breakpoint', cancel: 'Cancel', type: 'Pause when', name: 'Name (optional)',
+  add: 'Add breakpoint', cancel: 'Cancel', type: 'Trigger when', name: 'Name (optional)',
+  action: 'On trigger', pause: 'Pause simulation', log: 'Log only',
   change: 'PLC variable changes', rise: 'Becomes TRUE (rising edge)', fall: 'Becomes FALSE (falling edge)',
   high: 'Remains TRUE for...', low: 'Remains FALSE for...',
   compare: 'PLC comparison', expression: 'Structured Text condition', time: 'Simulation time',
@@ -110,6 +111,7 @@ export function BreakpointBuilder({ controller, target, done }: {
   const [source, setSource] = useState(test?.type === 'expression' ? test.source : '')
   const [seconds, setSeconds] = useState(String(test?.type === 'time' ? test.seconds : original?.hold ?? 0))
   const [once, setOnce] = useState(!!(original?.once || target.event?.once))
+  const [logOnly, setLogOnly] = useState(!!(original?.logOnly || target.event?.logOnly || target.zone?.logOnly))
   const [part, setPart] = useState(target.event?.part ?? target.part ?? '')
   const [kind, setKind] = useState<FlowFactKind>(target.event?.kind ?? 'dropped')
   const category = categoryFor(type, kind)
@@ -146,7 +148,7 @@ export function BreakpointBuilder({ controller, target, done }: {
   const eventRule: EventBreakpoint = {
     kind, part: part || undefined, anyLink: keepScope ? target.event?.anyLink : true,
     link: keepScope ? target.event?.link : undefined, productId: hasProduct && product || undefined,
-    once, disabled: target.event?.disabled,
+    once, logOnly, disabled: target.event?.disabled,
   }
   function duplicate() {
     if (type === 'zone') return zoneRule && [config.zone, ...(config.zones ?? [])].some(z =>
@@ -191,7 +193,7 @@ export function BreakpointBuilder({ controller, target, done }: {
     if (!valid) return
     if (type === 'zone' && zoneRule) {
       const legacy = !!target.zone && target.zone === config.zone
-      const next = { ...zoneRule, disabled: legacy ? config.zoneDisabled : target.zone?.disabled }
+      const next = { ...zoneRule, logOnly, disabled: legacy ? config.zoneDisabled : target.zone?.disabled }
       sim.setFlowBreakpoints({ ...config, ...(legacy ? { zone: undefined, zoneDisabled: undefined, zoneLabel: undefined,
         setByAgent: config.setByAgent?.filter(k => k !== 'zone') } : {}),
         zones: [...(config.zones ?? []).filter(z => z !== target.zone), next] })
@@ -215,7 +217,7 @@ export function BreakpointBuilder({ controller, target, done }: {
       } else if (type !== 'zone') test = { type, key }
       else return
       const disabled = target.variable ? config.variableDisabled : original?.disabled
-      const rule: ConditionRule = { test, name: name.trim(), once, hold: timed ? +seconds : 0, id: crypto.randomUUID(), disabled }
+      const rule: ConditionRule = { test, name: name.trim(), once, logOnly, hold: timed ? +seconds : 0, id: crypto.randomUUID(), disabled }
       if (original && original.hold === rule.hold && sameCondition(original.test, test)) rule.id = original.id
       const conditions = config.conditions ?? []
       sim.setFlowBreakpoints({ ...config, ...(target.variable ? { variable: undefined, variableLabel: undefined,
@@ -329,6 +331,10 @@ export function BreakpointBuilder({ controller, target, done }: {
       {(isPLC || type === 'time') && <>
         <input aria-label={t(M.name)} placeholder={t(M.name)} value={name} onChange={e => setName(e.target.value)} />
       </>}
+      <label>{t(M.action)}<select aria-label={t(M.action)} value={logOnly ? 'log' : 'pause'} onChange={e => setLogOnly(e.target.value === 'log')}>
+        <option value="pause">{t(M.pause)}</option>
+        <option value="log">{t(M.log)}</option>
+      </select></label>
       {type !== 'zone' && <label><input type="checkbox" checked={once} onChange={e => setOnce(e.target.checked)} />{t(M.once)}</label>}
       {error && <span role="alert">{error}</span>}
       {isPLC && <small>{t(tags ? M.cost : M.loading)}</small>}

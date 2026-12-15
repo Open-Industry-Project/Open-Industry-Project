@@ -167,6 +167,9 @@
 .event-settings:has(.break-controls), .event-settings.break-form { width: min(420px, calc(100vw - 28px)); }
 .break-count { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .event-custom { border-bottom: 1px solid var(--line-soft); }
+.break-action { display: inline-grid; place-items: center; width: 14px; color: var(--danger); }
+.break-action[data-log="true"] { color: var(--accent); }
+.event-row strong[data-log="true"]::before { border-radius: 0; transform: rotate(45deg); }
 .event-custom label:has(input:not(:checked)) > span { color: var(--text-dim); }
 .break-builder [role="alert"] { color: var(--danger); overflow-wrap: anywhere; }
 .break-picker, .break-row, .break-comparison, .break-builder > * { min-width: 0; }

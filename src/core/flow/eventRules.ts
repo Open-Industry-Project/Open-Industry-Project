@@ -2,6 +2,7 @@ export const FLOW_FACT_KINDS = ['inside', 'through', 'dropped', 'lost', 'tipped'
 export type FlowFactKind = typeof FLOW_FACT_KINDS[number]
 export interface EventMatch { kind: FlowFactKind; part?: string; link?: string; anyLink?: boolean }
 export interface EventBreakpoint extends EventMatch {
+  logOnly?: boolean
   productId?: string
   once?: boolean
   disabled?: boolean

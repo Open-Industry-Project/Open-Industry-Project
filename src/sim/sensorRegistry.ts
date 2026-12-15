@@ -218,6 +218,16 @@ export class SensorRegistry {
 
   private readonly watches = new Map<string, Map<string, ZoneWatch[]>>()
   zoneHit?: Extract<BreakpointHit, { kind: 'zone' }>
+  onZoneLog?: (hit: Extract<BreakpointHit, { kind: 'zone' }>) => void
+
+  private triggerZone(watch: ZoneWatch, cargo: number, t: number, z: ZoneBox): void {
+    const { rule } = watch
+    const hit: Extract<BreakpointHit, { kind: 'zone' }> = {
+      kind: 'zone', zoneKey: watch.key, exit: rule.exit, part: rule.part, link: z.name, cargo, t, at: [z.cx, z.cy, z.cz],
+    }
+    if (rule.logOnly) this.onZoneLog?.(hit)
+    else this.zoneHit ??= hit
+  }
 
   watchZone(zone: FlowBreakpoints['zone'], zones: readonly ZoneBreakpoint[] = []): void {
     const prior = new Map<string, ZoneWatch>()
@@ -285,9 +295,7 @@ export class SensorRegistry {
           const { rule } = watch
           if (rule.cargo !== undefined && box.id !== rule.cargo) continue
           watch.arrivals.add(box.id)
-          if (!rule.exit && !watch.occupants.has(box.id)) this.zoneHit ??= {
-            kind: 'zone', zoneKey: watch.key, part: rule.part, link: z.name, cargo: box.id, t: now, at: [z.cx, z.cy, z.cz],
-          }
+          if (!rule.exit && !watch.occupants.has(box.id)) this.triggerZone(watch, box.id, now, z)
         }
         n++
         const a = now - box.spawnTime
@@ -310,8 +318,8 @@ export class SensorRegistry {
     if (watching) for (const watch of watching) {
       if (watch.rule.exit) for (const cargo of watch.occupants) {
         if (watch.arrivals.has(cargo)) continue
-        this.zoneHit ??= { kind: 'zone', zoneKey: watch.key, exit: true, part: watch.rule.part, link: z.name, cargo, t: now, at: [z.cx, z.cy, z.cz] }
-        break
+        this.triggerZone(watch, cargo, now, z)
+        if (!watch.rule.logOnly) break
       }
       const last = watch.occupants
       watch.occupants = watch.arrivals

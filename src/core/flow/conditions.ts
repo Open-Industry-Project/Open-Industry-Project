@@ -11,6 +11,7 @@ export type ComparisonRow = { key: string; op: Comparison | 'range'; value: stri
 
 export interface ConditionRule {
   id: string
+  logOnly?: boolean
   name?: string
   disabled?: boolean
   once?: boolean
@@ -140,13 +141,14 @@ export class ConditionMonitor {
     this.samples = next
   }
 
-  step(t: number, table?: Table): ConditionHit | undefined {
+  step(t: number, table?: Table, log?: (hit: ConditionHit) => void): ConditionHit | undefined {
     if (!this.samples.size) return
     let hit: ConditionHit | undefined
     for (const sample of this.samples.values()) {
       const match = sample.step(t, table)
-      if (match && !hit) {
-        hit = match
+      if (match && (match.rule.logOnly || !hit)) {
+        if (match.rule.logOnly) log?.(match)
+        else hit = match
         if (match.rule.once) this.samples.delete(match.rule.id)
       }
     }

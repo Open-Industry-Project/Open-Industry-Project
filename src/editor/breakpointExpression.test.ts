@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { ConditionMonitor, type ConditionRule } from '../core/flow/conditions'
+import { ConditionMonitor, type ConditionHit, type ConditionRule } from '../core/flow/conditions'
 import { FlowFactLog } from '../core/flow/flowFactLog'
 import { breakpointExpression } from './breakpointExpression'
 
@@ -56,6 +56,30 @@ it('detects changes and boolean edges only between consecutive known samples', (
     expect(m.step(3, { X: !before })).toMatchObject({ before, after: !before })
     if (type !== 'change') expect(m.step(4, { X: before })).toBeUndefined()
   }
+})
+
+it('keeps same-step logpoints alongside a pause and counts every change in a frame', () => {
+  const m = new ConditionMonitor()
+  const log = new FlowFactLog()
+  const rules: ConditionRule[] = [
+    { id: 'count', hold: 0, logOnly: true, test: { type: 'change', key: 'Count' } },
+    { id: 'pause', hold: 0, test: { type: 'time', seconds: 2 } },
+    { id: 'clock', hold: 0, once: true, logOnly: true, test: { type: 'time', seconds: 2 } },
+  ]
+  log.configure({ kinds: [], stallSeconds: 3, conditions: rules })
+  m.configure(rules)
+  const logged: { hit: ConditionHit; time: number }[] = []
+  const step = (time: number) => m.step(time, { Count: time }, hit => logged.push({ hit, time }))
+  expect(step(0)).toBeUndefined()
+  expect(step(1)).toBeUndefined()
+  const pause = step(2)
+  log.accept([], 0, pause, 2, logged)
+  expect(log.markers.map(m => [m.time, m.logOnly])).toEqual([[1, true], [2, true], [2, true], [2, false]])
+  expect(log.pause?.hit).toBe(pause)
+  expect(log.lastHit).toBe(pause)
+  expect(log.hitCount('count')).toBe(2)
+  expect(log.hitCount('clock')).toBe(1)
+  expect(log.activeCount).toBe(2)
 })
 
 it('a one-shot clock needs no watch and can be rearmed', () => {

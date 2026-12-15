@@ -231,6 +231,7 @@ export type WorkerToMain =
       // again, same `id`, when it ends: keep the latest record per id (SimClient.flowFacts). Absent = none new.
       flowFacts?: FlowFact[]
       breakpoint?: BreakpointHit
+      loggedHits?: { hit: BreakpointHit; time: number }[]
       flowOverflow?: number
       // Every tag change between the parts and the controllers since the last posted frame, at its step
       // (core/live/tagChanges.ts), for the recording's exact history. Absent = none.
