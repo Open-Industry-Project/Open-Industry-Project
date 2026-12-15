@@ -34,8 +34,17 @@ import { ImportRunning } from './ImportRunning'
 import { isModelFile, isRobotArchive, isUrdfFile, MODEL_ACCEPT, newPartFromModel, partNameFromFile } from '../parts/modelPartImport'
 import type { SimReadyImport } from '../parts/simReadyImport'
 import { RobotOptionsDialog } from './RobotOptionsDialog'
-import { ProductImportDialog } from './ProductImportDialog'
-import { addProduct, readProductModel, type ProductModel } from '../parts/productImport'
+
+// Load the assembly reader and dialog alongside the chosen file. A failed import
+// follows the same error path as a file that could not be read.
+async function loadProduct(file: File) {
+  const [buf, { ProductImportDialog }, { readProductModel, addProduct }] = await Promise.all([
+    file.arrayBuffer(),
+    import('./ProductImportDialog'),
+    import('../parts/productImport'),
+  ])
+  return { model: readProductModel(file.name, new Uint8Array(buf)), Dialog: ProductImportDialog, addProduct }
+}
 
 const M = defineMessages('catalog', {
   title: 'Parts',
@@ -230,15 +239,14 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
   const importModelRef = useRef<HTMLInputElement>(null)
   const importRobotRef = useRef<HTMLInputElement>(null)
   const importProductRef = useRef<HTMLInputElement>(null)
-  const [productModel, setProductModel] = useState<ProductModel | null>(null)
+  const [product, setProduct] = useState<Awaited<ReturnType<typeof loadProduct>> | null>(null)
   // a product model: read here, then asked about (ProductImportDialog) before anything is added
   const onPickProduct = (e: ChangeEvent<HTMLInputElement>): void => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file || !controller || state.readOnly) return
-    void file
-      .arrayBuffer()
-      .then((buf) => setProductModel(readProductModel(file.name, new Uint8Array(buf))))
+    void loadProduct(file)
+      .then(setProduct)
       .catch((err: unknown) => alert(t(M.importProductFailed, { error: err instanceof Error ? err.message : String(err) })))
   }
   const importRobotFileRef = useRef<HTMLInputElement>(null)
@@ -918,18 +926,17 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
         )}
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
-      {productModel && store && (
-        <ProductImportDialog
-          file={productModel.file}
-          pieces={productModel.pieces}
-          order={productModel.order}
-          initialName={partNameFromFile(productModel.file)}
-          onClose={() => setProductModel(null)}
+      {product && store && (
+        <product.Dialog
+          file={product.model.file}
+          pieces={product.model.pieces}
+          order={product.model.order}
+          initialName={partNameFromFile(product.model.file)}
+          onClose={() => setProduct(null)}
           onImport={(plan) => {
-            const model = productModel
-            setProductModel(null)
+            setProduct(null)
             try {
-              addProduct(store, model, plan, plan.finished)
+              product.addProduct(store, product.model, plan, plan.finished)
             } catch (err) {
               alert(t(M.importProductFailed, { error: err instanceof Error ? err.message : String(err) }))
             }
