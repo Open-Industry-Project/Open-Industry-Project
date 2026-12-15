@@ -55,6 +55,11 @@ describe('cargo contacts', () => {
     expect(touching.get(idOf('high'))).toEqual([`cargo ${idOf('low')}`])
     expect(touching.get(idOf('ground'))).toEqual(['floor'])
     expect(touching.get(idOf('falling'))).toEqual([])
+    // New contacts use the current body identities, even when an old query is retained.
+    const extra = w.spawnBoxAt(6, 0.6, 0, 0.2, 0.2, 0.2)
+    for (let i = 0; i < 60; i++) w.step()
+    expect(w.cargoContacts().get(idOf('ground'))).toContain(`cargo ${extra}`)
+    expect(touching.get(idOf('ground'))).toEqual(['floor'])
     w.dispose()
   })
 

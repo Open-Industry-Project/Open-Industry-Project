@@ -801,7 +801,11 @@ export class CargoRegistry {
    * that step's snapshot, which saves the next step a second fill of every body.
    */
   frameSnapshot(): Float32Array {
-    return this.keepAsStepSnapshot(this.snapshotBoxes())
+    // A second frame between steps must not advance the pose revision. A gap wakes every parked beam.
+    if (this.stepping) return this.keepAsStepSnapshot(this.snapshotBoxes())
+    const snap = this.stepSnapshot()
+    this.frameTemplate.observe()
+    return snap
   }
 
   private keepAsStepSnapshot(snap: Float32Array): Float32Array {
@@ -947,17 +951,30 @@ export class CargoRegistry {
     q.x1 = ix1
     q.z1 = iz1
     const out = q.rows
-    out.length = 0
+    let count = 0
     const { gridMask: mask, gridHead: head, gridNext: next, rowCellX: cellX, rowCellZ: cellZ } = this
     for (let ix = ix0; ix <= ix1; ix++) {
       for (let iz = iz0; iz <= iz1; iz++) {
         const b = cellBucket(ix, iz, mask)
         for (let i = head[b]!; i >= 0; i = next[i]!) {
-          if (cellX[i] === ix && cellZ[i] === iz) out.push(i)
+          if (cellX[i] === ix && cellZ[i] === iz) out[count++] = i
         }
       }
     }
-    return out.length < 2 ? out : out.sort(ascending)
+    out.length = count
+    // Most beam queries cover just a few boxes. Sort those in place without allocating
+    // a sort buffer per beam. Bound the quadratic work on dense stacks.
+    if (count > 16) return out.sort(ascending)
+    for (let i = 1; i < count; i++) {
+      const row = out[i]!
+      let j = i
+      while (j && out[j - 1]! > row) {
+        out[j] = out[j - 1]!
+        j--
+      }
+      out[j] = row
+    }
+    return out
   }
 
   /** Test each candidate sphere against the beam group without listing or sorting a rack's rows.

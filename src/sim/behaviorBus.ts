@@ -12,6 +12,11 @@ import type { TagChange } from '../core/live/tagChanges'
  *  stopped posting frames gets here. */
 const TAG_LOG_LIMIT = 100_000
 
+interface TagSlot {
+  name: string
+  value: number | boolean | string
+}
+
 /** Part ids that may have changed since the worker last published a frame. */
 export interface PartFrameChanges {
   commands: Set<string>
@@ -58,7 +63,8 @@ export class BehaviorBus {
   // value on 2.5% of them), and merging every part's tags on every step cost a twentieth of its step.
   private tagsRev = 0
   private beamsRev = 0
-  private writers?: BehaviorRecord[]
+  private writes?: TagSlot[]
+  private readonly offsets = new Map<BehaviorRecord, number>()
   private sensors?: BehaviorRecord[]
   private readonly changedSensors: BehaviorRecord[] = []
   private pendingFrame?: PartFrameChanges
@@ -81,8 +87,17 @@ export class BehaviorBus {
   get beamRevision(): number { return this.beamsRev }
 
   // Compile in attach order so duplicate tag writers keep their last-wins semantics.
-  private tagWriters(): BehaviorRecord[] {
-    return this.writers ??= this.behaviors.filter(b => b.partId && b.tags)
+  private tagWritesInOrder() {
+    if (this.writes) return this.writes
+    const writes: TagSlot[] = []
+    this.offsets.clear()
+    for (const b of this.behaviors) {
+      if (!b.partId || !b.tags) continue
+      this.offsets.set(b, writes.length)
+      for (const name in b.tags) writes.push({ name, value: b.tags[name]! })
+    }
+    this.writes = writes
+    return writes
   }
 
   beamReaders(): readonly BehaviorRecord[] {
@@ -119,7 +134,8 @@ export class BehaviorBus {
   private layoutChanged(): void {
     this.schedule.reset()
     this.pendingFrame = undefined
-    this.writers = this.sensors = undefined
+    this.writes = this.sensors = undefined
+    this.offsets.clear()
     this.changedSensors.length = 0
     this.tagsRev++
     this.beamsRev++
@@ -240,7 +256,20 @@ export class BehaviorBus {
     if (!this.partsRunning) throw new Error("a part's tags are written in the parts phase of a step only (src/plc/DEVICE-IO.md, the program scans on a worker of its own)")
     const held = b.tags
     if (held === tags || (held !== undefined && sameTags(held, tags))) return
-    if (!held) this.writers = undefined
+    // Value-only changes update just this writer's slots. A new layout needs attach order again.
+    if (this.writes && b.partId) {
+      const start = this.offsets.get(b)
+      const names = Object.keys(tags)
+      if (start === undefined || !held || Object.keys(held).length !== names.length) this.writes = undefined
+      else for (let i = 0; i < names.length; i++) {
+        const slot = this.writes[start + i]!
+        if (slot.name !== names[i]) {
+          this.writes = undefined
+          break
+        }
+        slot.value = tags[slot.name]!
+      }
+    }
     ;(b as { tags?: Record<string, number | boolean | string> }).tags = tags
     if (b.beamHits) this.noteSensor(b)
     if (b.partId) this.pendingFrame?.tags.add(b.partId)
@@ -256,7 +285,7 @@ export class BehaviorBus {
   tagWrites(): Record<string, number | boolean | string> {
     if (this.flatRev === this.tagsRev) return this.flat
     const flat: Record<string, number | boolean | string> = {}
-    for (const b of this.tagWriters()) Object.assign(flat, b.tags)
+    for (const slot of this.tagWritesInOrder()) flat[slot.name] = slot.value
     this.flat = flat
     this.flatRev = this.tagsRev
     return flat
@@ -265,10 +294,7 @@ export class BehaviorBus {
   /** {@link tagWrites}, one write at a time and in the same order, with no table built: a later write of a tag is
    *  the one that counts, as there. For a reader that keeps them elsewhere (sim/plcThread.ts). */
   eachTagWrite(put: (name: string, value: number | boolean | string) => void): void {
-    for (const b of this.tagWriters()) {
-      const tags = b.tags!
-      for (const k in tags) put(k, tags[k]!)
-    }
+    for (const slot of this.tagWritesInOrder()) put(slot.name, slot.value)
   }
 
   /** C-interaction: register a "use" on a part; wasUsed reads true for it on the next tick */

@@ -31,6 +31,32 @@ describe("a part's own tags", () => {
     expect(bus.tagWrites()).toEqual({ Eye: true })
   })
 
+  it('updates writer slots without changing retained scans and rebuilds on key changes', () => {
+    const bus = new BehaviorBus()
+    const a = { partId: 'a' } as BehaviorRecord
+    const b = { partId: 'b' } as BehaviorRecord
+    bus.add(a)
+    bus.add(b)
+    bus.partsPhase(true)
+    bus.setPartTags(a, { Eye: false, Count: 1 })
+    bus.setPartTags(b, { Eye: true })
+    const first = bus.tagWrites()
+    bus.setPartTags(a, { Eye: true, Count: 2 })
+    bus.setPartTags(b, { Eye: false })
+    expect(bus.tagWrites()).toEqual({ Eye: false, Count: 2 })
+    expect(first).toEqual({ Eye: true, Count: 1 })
+    bus.setPartTags(a, { Count: 3, Name: 'box' })
+    const writes: unknown[] = []
+    bus.eachTagWrite((name, value) => writes.push([name, value]))
+    expect(writes).toEqual([['Count', 3], ['Name', 'box'], ['Eye', false]])
+    bus.setPartTags(a, {})
+    expect(bus.tagWrites()).toEqual({ Eye: false })
+    bus.setPartTags(a, { Eye: true })
+    expect(bus.tagWrites()).toEqual({ Eye: false })
+    bus.setPartTags(b, {})
+    expect(bus.tagWrites()).toEqual({ Eye: true })
+  })
+
   it('collects beam and tag changes once per reader until the next tick', () => {
     const bus = new BehaviorBus()
     const a = { partId: 'a', beamHits: {} } as BehaviorRecord

@@ -773,6 +773,11 @@ describe('freeze body (gizmo grab)', () => {
       }
       expect(near(0)).toEqual([0])
       expect(near(-512)).toEqual([2, 4, 6])
+      // Grow past the small-sort limit, then reuse the same query for fewer rows.
+      for (let i = 7; i <= 20; i++) world.moveBody('box' + i, [-512, i, 0], null)
+      expect(near(-512)).toEqual([2, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
+      world.moveBody('box10', [30, 1, 0], null)
+      expect(near(-512)).toEqual([2, 4, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
     } finally {
       world.dispose()
     }

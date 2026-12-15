@@ -111,6 +111,8 @@ export interface ContactSources {
   /** changes whenever `groups` or `ground` may hold other bodies (PartBodies.rev); the parts' owners are kept while it
    *  stands. Absent: they are made again on every call */
   rev?: number
+  /** CargoRegistry.listRev changes on add, removal, join and split. */
+  cargoRev?: number
 }
 
 /** What owns a body: a part (with its link when the part has several solids, and whether that link is a conveying
@@ -131,6 +133,8 @@ export function owners(src: ContactSources): Map<number, Owner> {
   return owner
 }
 
+const keptCargo = new WeakMap<readonly LiveBox[], { rev: number; owner: Map<number, Owner> }>()
+
 /** {@link owners} as a lookup, made for one query: the parts' and the floor's owners are kept between calls while
  *  `src.rev` stands, and the cargo's are filed on the first lookup. A part spawns cargo on many steps, and filing
  *  every body of a 4,000-part line for each spawn was a twentieth of the step. */
@@ -140,8 +144,14 @@ function ownerLookup(src: ContactSources): OwnerLookup {
   return {
     get(key: number): Owner | undefined {
       if (cargo === null) {
-        cargo = new Map()
-        for (const box of src.boxes) if (!cargo.has(box.key)) cargo.set(box.key, { name: `cargo ${box.id}`, cargo: true })
+        // Many boxes can stall together. Only ownership is shared, never the collision results.
+        const kept = keptCargo.get(src.boxes)
+        if (src.cargoRev !== undefined && kept?.rev === src.cargoRev) cargo = kept.owner
+        else {
+          cargo = new Map()
+          for (const box of src.boxes) if (!cargo.has(box.key)) cargo.set(box.key, { name: `cargo ${box.id}`, cargo: true })
+          if (src.cargoRev !== undefined) keptCargo.set(src.boxes, { rev: src.cargoRev, owner: cargo })
+        }
       }
       return cargo.get(key) ?? parts.get(key)
     },
@@ -187,7 +197,8 @@ interface Hit {
 
 /** The owners of every body within TOUCH_GAP of each of `boxes`' shapes, where it stands, measured by the rounded
  *  shapes or by their square faces (faceGap), whichever is nearer. */
-function collide(J: JoltModule, src: ContactSources, boxes: readonly LiveBox[], owner: OwnerLookup, each: (box: LiveBox, hits: Hit[]) => void): void {
+function collide(J: JoltModule, src: ContactSources, boxes: readonly LiveBox[], scope: 'all' | 'solids', each: (box: LiveBox, hits: Hit[]) => void): void {
+  const owner = ownerLookup(src)
   const settings = new J.CollideShapeSettings()
   settings.mMaxSeparationDistance = REACH
   settings.mCollectFacesMode = J.ECollectFacesMode_CollectFaces
@@ -205,13 +216,16 @@ function collide(J: JoltModule, src: ContactSources, boxes: readonly LiveBox[], 
       const hits: Hit[] = []
       for (let i = 0; i < collector.mHits.size(); i++) {
         const h = collector.mHits.at(i)
+        // Flow queries ignore other cargo. Avoid clipping its faces against the stalled box.
+        const other = owner.get(h.mBodyID2.GetIndexAndSequenceNumber()) ?? UNNAMED
+        if (scope === 'solids' && other.cargo) continue
         let depth = h.mPenetrationDepth
         if (depth < -TOUCH_GAP) {
           const gap = faceGap(vec(h.mPenetrationAxis), faceOf(h.mShape1Face), faceOf(h.mShape2Face))
           if (gap === undefined || gap > TOUCH_GAP) continue
           depth = -gap
         }
-        hits.push({ owner: owner.get(h.mBodyID2.GetIndexAndSequenceNumber()) ?? UNNAMED, depth })
+        hits.push({ owner: other, depth })
       }
       J.destroy(notSelf)
       J.destroy(collector)
@@ -241,19 +255,18 @@ function faceOf(face: Jolt.CollideShapeResultFace): V3[] {
  *  collision boxes is otherwise found by listing every box. A body touching nothing has an empty list. */
 export function cargoContacts(J: JoltModule, src: ContactSources): Map<number, string[]> {
   const out = new Map<number, string[]>()
-  collide(J, src, src.boxes, ownerLookup(src), (box, hits) => out.set(box.id, [...new Set(hits.map((h) => h.owner.name))].sort()))
+  collide(J, src, src.boxes, 'all', (box, hits) => out.set(box.id, [...new Set(hits.map((h) => h.owner.name))].sort()))
   return out
 }
 
 /** The parts one cargo body touches other than `conveyor`'s decks (or `conveyor` itself when it is one solid), the
- *  floor and other cargo, for a stall's flow fact (FlowStepInput.touching). Asked when a body starts to stall, which
- *  is rare, so the owner table is built for the call. */
+ *  floor and other cargo, for a stall's flow fact (FlowStepInput.touching). Asked when a body starts to stall. */
 export function stallContacts(J: JoltModule, src: ContactSources, box: LiveBox, conveyor: string): FlowContact[] {
   const out: FlowContact[] = []
   const seen = new Set<string>()
-  collide(J, src, [box], ownerLookup(src), (_, hits) => {
+  collide(J, src, [box], 'solids', (_, hits) => {
     for (const { owner: h } of hits) {
-      if (h.part === undefined || h.cargo) continue
+      if (h.part === undefined) continue
       if (h.part === conveyor && (h.deck || h.link === undefined)) continue
       if (seen.has(h.name)) continue
       seen.add(h.name)
@@ -264,17 +277,16 @@ export function stallContacts(J: JoltModule, src: ContactSources, box: LiveBox, 
 }
 
 /** The solids other than cargo that `boxes` (just spawned) reach more than INSIDE_DEPTH into, by body: each body is
- *  asked once, though a spawned unit load's pieces share one. The deepest overlap per solid is kept. Asked when a
- *  part spawns, so the owner table is built for the call. */
+ *  asked once, though a spawned unit load's pieces share one. The deepest overlap per solid is kept. Asked when a part spawns. */
 export function spawnOverlaps(J: JoltModule, src: ContactSources, boxes: readonly LiveBox[]): Map<LiveBox, FlowOverlap[]> {
   const out = new Map<LiveBox, FlowOverlap[]>()
   const seen = new Set<number>()
   const once = boxes.filter((b) => !seen.has(b.key) && (seen.add(b.key), true))
   if (once.length === 0) return out
-  collide(J, src, once, ownerLookup(src), (box, hits) => {
+  collide(J, src, once, 'solids', (box, hits) => {
     const deepest = new Map<string, FlowOverlap>()
     for (const { owner: h, depth } of hits) {
-      if (h.cargo || h === UNNAMED || depth <= INSIDE_DEPTH) continue
+      if (h === UNNAMED || depth <= INSIDE_DEPTH) continue
       const prev = deepest.get(h.name)
       if (prev && prev.depth >= depth) continue
       deepest.set(h.name, h.part === undefined ? { floor: true, depth } : h.link === undefined ? { part: h.part, depth } : { part: h.part, link: h.link, depth })

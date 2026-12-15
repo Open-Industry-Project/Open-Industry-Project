@@ -332,7 +332,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     this.rigDriver = new RigDriver(this.bodyInterface, this.kin, this.dt, this.cargo, this.holds, this.sensors, this.rigMsByPart)
     this.flow = new CargoFlow(this.cargo, boxes, this.holds, this.sensors, this.rigDriver.rigs, this.partGroups, this.cargo.dressings, this.clock, this.hz)
     this.rigDriver.gripTargets = (picked) => this.flow.gripTargets(picked)
-    const contactSources = () => ({ system: this.system, boxes: this.boxes, groups: this.bodies.groups, ground: this.bodies.ground, rev: this.bodies.rev })
+    const contactSources = () => this.contactSources()
     this.driven = opts.flowFacts === false ? null : new DrivenContacts(this.J, contactSources, this.rigDriver.moved, this.holds, boxes)
     const driven = this.driven
     this.flowFacts =
@@ -1196,10 +1196,17 @@ export class SimWorld implements SimCore<BoxFrame> {
     return this.boxes.map((b) => marksOf(b))
   }
 
+  private contactSources() {
+    return {
+      system: this.system, boxes: this.boxes, groups: this.bodies.groups, ground: this.bodies.ground,
+      rev: this.bodies.rev, cargoRev: this.cargo.listRev,
+    }
+  }
+
   /** What each cargo body touches, by frame id (cargoContacts.ts). For a test run's snapshots only: it runs a
    *  collision query per body. */
   cargoContacts(): Map<number, string[]> {
-    return cargoContacts(this.J, { system: this.system, boxes: this.boxes, groups: this.bodies.groups, ground: this.bodies.ground })
+    return cargoContacts(this.J, this.contactSources())
   }
 
   /** Each cargo row's frame id and linear velocity in m/s (x, y, z), index-aligned with frame(). A unit load's pieces

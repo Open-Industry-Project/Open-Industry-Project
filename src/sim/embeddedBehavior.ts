@@ -503,8 +503,6 @@ function seedFrom(paramsJson: string): number {
   return h >>> 0
 }
 
-const NO_MAGAZINES: Instance['magazines'] = []
-
 export function create(source: string, paramsJson = '{}', jointsJson?: string, arraysJson?: string, geometry?: RigGeometry): number {
   try {
     // The one eval chokepoint for part code lives in core/parts/partScript.ts, shared with the render/headless
@@ -624,7 +622,20 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     const measuredGrips: Record<string, boolean> = {}
     for (const g of def.grippers ?? []) measuredGrips[g] = false
     // this call's output containers, made on the first write (NO_OUT)
-    const tagsOut = (): Record<string, TagVal> => (out.tags === NO_OUT ? (out.tags = {}) : out.tags)
+    // Photoeyes often write the same single bit on every call. Keep one such result per
+    // instance and copy on a second write so retained frames never see it change.
+    let borrowed = false
+    let bitName: string | undefined
+    let bitValue = false
+    let bitTags: Record<string, TagVal> | undefined
+    const tagsOut = (): Record<string, TagVal> => {
+      if (out.tags === NO_OUT) out.tags = {}
+      else if (out.tags === bitTags) {
+        if (borrowed) out.tags = { ...bitTags }
+        bitTags = undefined
+      }
+      return out.tags
+    }
     const subPosesOut = (): Record<string, SubPose> => (out.subPoses === NO_OUT ? (out.subPoses = {}) : out.subPoses)
     const cargoOut = (): CargoOp[] => (out.cargo === NO_LIST ? (out.cargo = []) : out.cargo)
     const commandJoint = (name: string, value: number): void => {
@@ -639,10 +650,17 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
       gripState[name] = v
       ;(out.grips === NO_OUT ? (out.grips = {}) : out.grips)[name] = v
     }
+    // A single indicator has just two possible output tables. A second write needs its own table.
+    const lamp = def.lamps?.length === 1 ? def.lamps[0] : undefined
+    const indicator = lamp === undefined ? undefined : { name: lamp, lit: { [lamp]: true }, dark: { [lamp]: false } }
     const commandLamp = (name: string, on: boolean): void => {
       const v = on === true
       lampState[name] = v
-      ;(out.lamps === NO_OUT ? (out.lamps = {}) : out.lamps)[name] = v
+      if (out.lamps === NO_OUT && indicator && name === indicator.name) out.lamps = v ? indicator.lit : indicator.dark
+      else {
+        if (indicator && (out.lamps === indicator.lit || out.lamps === indicator.dark)) out.lamps = { ...out.lamps }
+        ;(out.lamps === NO_OUT ? (out.lamps = {}) : out.lamps)[name] = v
+      }
     }
     const again = { v: false }
     const readSpeeds = { v: false }
@@ -910,7 +928,20 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
           if (Number.isFinite(value)) tagsOut()[tagKey(name)] = value
         } else {
           bitOnReal(name, 'writeTag', 'writeNumber')
-          tagsOut()[tagKey(name)] = value === true
+          const key = tagKey(name)
+          const bit = value === true
+          if (out.tags !== NO_OUT) tagsOut()[key] = bit
+          else if (bitTags && key === bitName && bit === bitValue) {
+            borrowed = true
+            out.tags = bitTags
+          } else {
+            borrowed = false
+            const tags: Record<string, TagVal> = {}
+            tags[key] = bit
+            bitName = key
+            bitValue = bit
+            bitTags = out.tags = tags
+          }
         }
       },
       readNumber: (name: string) => {
@@ -1255,7 +1286,7 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
     // something moving or waiting keeps a reactive part called
     // Not in the stopped editor's preview (idlePose.ts), which has no world: with no grips reporting, every
     // position would be put away out of sight, and a magazine link that is drawn would vanish
-    for (const m of input.position === undefined ? NO_MAGAZINES : inst.magazines) {
+    if (input.position !== undefined && inst.magazines.length) for (const m of inst.magazines) {
       m.mag.step(m.io, dt, ctx.simTime)
       // and one whose state is not what the part last read is read again, so the tags written from it are current
       if (!m.mag.settled || m.mag.takeChange()) inst.again.v = true
@@ -1263,7 +1294,7 @@ export function stepDirect(handle: number, input: BehaviorInput, dt: number): Be
     // the servos run after the tick's commands, so a command takes effect this tick, and each poses its joint. A
     // wrapping servo poses its joint at its travel, never wrapped, so a joint geared to it turns on through each turn
     // (rigPose heldValue); its `position` and ctx.measured.joints read the wrapped value
-    for (const [name, ax] of inst.servos) {
+    if (inst.servos.size) for (const [name, ax] of inst.servos) {
       stepAxis(ax, dt)
       const posed = inst.out
       ;(posed.joints === NO_OUT ? (posed.joints = {}) : posed.joints)[name] = ax.x

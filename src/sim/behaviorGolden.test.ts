@@ -107,6 +107,44 @@ function hash(v: unknown): string {
 }
 
 describe('behavior trace', () => {
+  it('keeps single-indicator frames intact across repeated writes and omitted commands', () => {
+    const handle = create(`definePart({ lamps: ['led'], step(ctx) {
+      if (!ctx.readTag('skip')) ctx.lamps.led = true
+      if (ctx.used()) ctx.lamps.led = false
+    } })`, '{}')
+    try {
+      const read = (used = false, skip = false) => stepDirect(handle, { tags: { skip }, used }, DT)!.lamps
+      const lit = read()
+      expect(read()).toBe(lit)
+      expect(read(true)).toEqual({ led: false })
+      expect(read(false, true)).toEqual({})
+      expect(lit).toEqual({ led: true })
+    } finally {
+      destroy(handle)
+    }
+  })
+
+  it('keeps a single bit independent of later writes in the same or following call', () => {
+    const handle = create(`definePart({ step(ctx) {
+      ctx.writeTag('Eye', ctx.readTag('run'))
+      if (ctx.used()) {
+        ctx.writeNumber('Speed', 2)
+        ctx.writeTag('Eye', false)
+      }
+    } })`, '{}')
+    try {
+      const read = (run: boolean, used = false) => stepDirect(handle, { tags: { run }, used }, DT)!.tags
+      const first = read(true)
+      expect(read(true)).toBe(first)
+      expect(read(true, true)).toEqual({ Eye: false, Speed: 2 })
+      expect(read(true)).toEqual({ Eye: true })
+      expect(read(false)).toEqual({ Eye: false })
+      expect(first).toEqual({ Eye: true })
+    } finally {
+      destroy(handle)
+    }
+  })
+
   for (const [name, src] of Object.entries(PARTS)) {
     it(`${name}: identical across two independent runs (deterministic)`, () => {
       expect(trace(src)).toEqual(trace(src))

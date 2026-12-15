@@ -19,9 +19,10 @@ export class FrameTemplate {
   private readonly pending = new PendingRows()
   private observed = false
 
-  observe(changes: CargoChanges): void {
+  /** A repeated read of the same snapshot contributes no additional rows. */
+  observe(changes?: CargoChanges): void {
     this.observed = true
-    this.pending.add(changes.full ? undefined : changes.rows, changes.length)
+    if (changes) this.pending.add(changes.full ? undefined : changes.rows, changes.length)
   }
 
   moved(count: number): Uint32Array | undefined {
