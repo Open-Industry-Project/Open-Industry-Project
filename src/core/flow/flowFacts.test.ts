@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CARGO_KIND_BOX, CARGO_KIND_PALLET, CARGO_KIND_TOTE } from '../frame'
+import { ConveyorSupport } from './conveyorSupport'
 import { DROP_CONFIRM, FlowFactTracker, MAX_FACTS, STALL_MERGE_GAP, STALL_TIME, THROUGH_MERGE, summarizeFlowFacts } from './flowFacts'
 import type { FlowBeamReading, FlowContact, FlowFact, FlowStepInput } from './flowFacts'
 import { PACKAGE_FORMAT } from '../parts/partPackage'
@@ -109,6 +110,34 @@ function fallOff(id: number, rest: number, after: number): Step[] {
 
 beforeEach(() => registerPackage(rollerPkg()))
 afterEach(() => clearPackages())
+
+describe('conveyor support', () => {
+  it('checks exact footprints across negative cell boundaries and chooses the closest height', () => {
+    const lower: SdkPart = { ...roller(), position: [-4.2, DECK, -4.1], rotationY: Math.PI / 2 }
+    const higher: SdkPart = { ...lower, id: 'upper', position: [-4.2, DECK + 0.04, -4.1] }
+    const decks = new ConveyorSupport([lower, higher])
+    expect(decks.under(-4.2, -3, DECK + 0.03, 0.06)).toBe('upper')
+    expect(decks.under(-4.2, -3, DECK, 0.06)).toBe('r')
+    expect(decks.under(-4.2, -3, DECK + 1, 0.06)).toBeNull()
+    expect(decks.under(-3.7, -4, DECK, 0.06)).toBeNull()
+  })
+
+  it('breaks ties in scene order even when a long deck spans too many cells to index', () => {
+    const short = roller()
+    const long = { ...short, id: 'long', params: { ...short.params, length: 200 } }
+    const decks = new ConveyorSupport([long, short])
+    expect(decks.under(95, 0, DECK, 0.06)).toBe('long')
+    expect(decks.under(0, 0, DECK, 0.06)).toBe('long')
+    expect(new ConveyorSupport([short, long]).under(0, 0, DECK, 0.06)).toBe('r')
+  })
+
+  it('uses the new layout for stall reports after a live edit', () => {
+    const tracker = new FlowFactTracker([{ ...roller(), position: [40, DECK, 0] }])
+    tracker.setParts([roller()])
+    feed(tracker, repeat(120, () => ({ bodies: [{ id: 1, pos: [0, DECK + H, 0] }] })))
+    expect(tracker.facts()).toMatchObject([{ kind: 'stalled', part: 'r' }])
+  })
+})
 
 describe('stationary cargo rows', () => {
   it('checks sleeping bodies again after missing a snapshot', () => {

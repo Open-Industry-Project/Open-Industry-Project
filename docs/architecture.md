@@ -126,8 +126,14 @@ use those rows on consecutive snapshots. The floor grid stores each row in a
 linked bucket. Crossing a cell boundary changes only that row's membership.
 Candidates are sorted by row before a query that depends on order. Conveyor
 starts use the grid to narrow live bounds checks unless a joined load or a
-pose write during the step makes the row bounds unreliable. Flow facts check
-changed beams and the earliest expiring clear gap on each sensor.
+pose write during the step makes the row bounds unreliable.
+
+Flow facts locate supporting conveyors through a separate floor grid built from
+the scene. Large decks that would span more than 64 cells are checked separately.
+The closest surface wins, with scene order breaking ties across both lists.
+The behavior bus lists sensors whose beams or tags changed during this tick in
+attach order. Flow tracking checks those sensors and expiring clear gaps, with
+a full pass when the reader list changes.
 
 Publication collects movement across steps. In an isolated worker, fixed cargo columns
 share one buffer per layout and poses share one buffer per moving frame. The worker

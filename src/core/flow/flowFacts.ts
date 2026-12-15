@@ -11,9 +11,7 @@
 // (sim/flowFacts.ts); the headless runner and check-flow read what it collected (docs/project-tests.md "Flow facts").
 import { partDisplayNames } from '../parts/partDisplayName'
 import type { CargoChanges } from '../cargoChanges'
-import { bedOf } from '../conveyor/conveyorBeds'
-import { conveyorSpeedParams } from '../conveyor/conveyorDirection'
-import { conveyingSurfaceAt } from '../conveyor/conveyorSurface'
+import { ConveyorSupport } from './conveyorSupport'
 import { CARGO_CAP_HEAVY, capsOfKind, cargoKindName } from '../frame'
 import type { PartInstance } from '../types'
 
@@ -296,12 +294,6 @@ interface BeamState {
 const round3 = (v: number): number => Math.round(v * 1000) / 1000
 const fmt = (v: number, d = 2): string => v.toFixed(d)
 
-/** a conveyor's reach from its origin (m), for a quick "could this point be over it" test; null = not a conveyor */
-function conveyorReach(part: PartInstance): number | null {
-  if (conveyorSpeedParams(part).speed === undefined) return null
-  return bedOf(part)?.reach() ?? null
-}
-
 /**
  * The tracker. Construct it with the scene's parts, call {@link step} after every physics step, {@link lost} when a
  * body is culled below the world, {@link noteOrigin} when a part spawns one, and {@link finish} when the run ends.
@@ -328,7 +320,7 @@ export class FlowFactTracker {
   private readonly prevTags = new Map<string, Readonly<Record<string, number | boolean | string>>>()
   /** Earliest clear time per part. Unchanged readings only need a visit when a gap expires. */
   private readonly watching = new Map<string, number>()
-  private conveyors: { part: PartInstance; reach2: number }[] = []
+  private conveyors!: ConveyorSupport
   private names = new Map<string, string>()
   /** each part's position, where a flicker is placed when the sim cannot say where its beam was blocked */
   private positions = new Map<string, [number, number, number]>()
@@ -366,15 +358,12 @@ export class FlowFactTracker {
 
   /** the scene changed while running (a live edit): conveyors and names are read from the new parts */
   setParts(parts: readonly PartInstance[]): void {
-    const conveyors: { part: PartInstance; reach2: number }[] = []
     const names = partDisplayNames(parts)
     const positions = new Map<string, [number, number, number]>()
     for (const p of parts) {
       positions.set(p.id, [round3(p.position[0]), round3(p.position[1]), round3(p.position[2])])
-      const reach = conveyorReach(p)
-      if (reach !== null) conveyors.push({ part: p, reach2: (reach + 0.05) * (reach + 0.05) })
     }
-    this.conveyors = conveyors
+    this.conveyors = new ConveyorSupport(parts)
     this.names = names
     this.positions = positions
   }
@@ -645,7 +634,7 @@ export class FlowFactTracker {
         if (!st.tipped && r11 < COS_TIP) {
           st.tipped = true
           const angle = (Math.acos(Math.max(-1, Math.min(1, r11))) * 180) / Math.PI
-          const over = this.conveyorUnder(x, z, bottom, 0.5)
+          const over = this.conveyors.under(x, z, bottom, 0.5)
           const part = over ?? st.origin ?? undefined
           this.emit({
             kind: 'tipped',
@@ -678,7 +667,7 @@ export class FlowFactTracker {
       if (st.support === undefined) {
         if (lookups >= SUPPORT_LOOKUPS_PER_STEP) continue // the rest wait a step: a scene full of cargo settles at once
         lookups++
-        st.support = this.conveyorUnder(x, z, bottom, SUPPORT_TOL)
+        st.support = this.conveyors.under(x, z, bottom, SUPPORT_TOL)
       }
       if (st.support === null) continue
       const speed = speeds?.get(st.support) ?? 0
@@ -915,30 +904,10 @@ export class FlowFactTracker {
       const k = ((st.trailAt - i + SUPPORT_SLOTS) % SUPPORT_SLOTS) * 3
       const x = st.trail[k]!
       if (Number.isNaN(x)) break
-      const on = this.conveyorUnder(x, st.trail[k + 1]!, st.trail[k + 2]!, 0.5)
+      const on = this.conveyors.under(x, st.trail[k + 1]!, st.trail[k + 2]!, 0.5)
       if (on) return on
     }
-    return this.conveyorUnder(st.sx, st.sz, st.sBottom, 0.5)
-  }
-
-  /** the conveyor whose conveying surface is under (x, z) within `tol` of height `bottom`, else null */
-  private conveyorUnder(x: number, z: number, bottom: number, tol: number): string | null {
-    let best: string | null = null
-    let bestGap = Infinity
-    for (const c of this.conveyors) {
-      const p = c.part
-      const ox = x - p.position[0]
-      const oz = z - p.position[2]
-      if (ox * ox + oz * oz > c.reach2) continue
-      const s = conveyingSurfaceAt(p, x, z, bottom)
-      if (!s) continue
-      const gap = Math.abs(bottom - s.y)
-      if (gap <= tol && gap < bestGap) {
-        best = p.id
-        bestGap = gap
-      }
-    }
-    return best
+    return this.conveyors.under(st.sx, st.sz, st.sBottom, 0.5)
   }
 
   private product(id: number, partId: string | null | undefined, kind: number | undefined): string {

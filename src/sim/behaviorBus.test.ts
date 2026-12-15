@@ -31,6 +31,31 @@ describe("a part's own tags", () => {
     expect(bus.tagWrites()).toEqual({ Eye: true })
   })
 
+  it('collects beam and tag changes once per reader until the next tick', () => {
+    const bus = new BehaviorBus()
+    const a = { partId: 'a', beamHits: {} } as BehaviorRecord
+    const b = { partId: 'b', beamHits: {} } as BehaviorRecord
+    const other = { partId: 'other' } as BehaviorRecord
+    for (const part of [a, b, other]) bus.add(part)
+    const initial = bus.beamReaders()
+    bus.partsPhase(true)
+    bus.beginTick(0)
+    bus.setBeams(a, {})
+    bus.setPartTags(a, { A: true })
+    bus.setPartTags(b, { B: false })
+    bus.setPartTags(other, { C: true })
+    expect(bus.changedBeamReaders()).toEqual([a, b])
+    bus.beginTick(1)
+    bus.setPartTags(a, { A: true })
+    bus.setBeams(b, {})
+    expect(bus.changedBeamReaders()).toEqual([b])
+    bus.partsPhase(false)
+    bus.detach([a])
+    expect(bus.beamReaders()).not.toBe(initial)
+    expect(bus.beamReaders()).toEqual([b])
+    expect(bus.changedBeamReaders()).toEqual([])
+  })
+
   it('are written while the parts run, and refused once they have', () => {
     const bus = new BehaviorBus()
     const part = { partId: 'p1' } as BehaviorRecord

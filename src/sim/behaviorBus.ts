@@ -60,6 +60,7 @@ export class BehaviorBus {
   private beamsRev = 0
   private writers?: BehaviorRecord[]
   private sensors?: BehaviorRecord[]
+  private readonly changedSensors: BehaviorRecord[] = []
   private pendingFrame?: PartFrameChanges
   private readonly markedBeams = new Set<BehaviorRecord>()
 
@@ -88,10 +89,22 @@ export class BehaviorBus {
     return this.sensors ??= this.behaviors.filter(b => b.partId && b.beamHits)
   }
 
+  /** Flow facts read once after every parts phase. A new reader list needs a full pass. */
+  changedBeamReaders(): readonly BehaviorRecord[] {
+    return this.changedSensors
+  }
+
+  private noteSensor(b: BehaviorRecord): void {
+    // Parts run in attach order. A part's beam and tag writes are adjacent.
+    const changed = this.changedSensors
+    if (this.sensors && b.partId && b.beamHits && changed[changed.length - 1] !== b) changed.push(b)
+  }
+
   setBeams(b: BehaviorRecord, hits: BehaviorRecord['beamHits']): void {
     if (hits === b.beamHits) return
     if (!hits || !b.beamHits) this.sensors = undefined
     b.beamHits = hits
+    this.noteSensor(b)
     if (b.partId) this.pendingFrame?.beams.add(b.partId)
     this.markedBeams.delete(b)
     for (const name in hits) {
@@ -107,6 +120,7 @@ export class BehaviorBus {
     this.schedule.reset()
     this.pendingFrame = undefined
     this.writers = this.sensors = undefined
+    this.changedSensors.length = 0
     this.tagsRev++
     this.beamsRev++
   }
@@ -149,6 +163,7 @@ export class BehaviorBus {
 
   /** A step's parts phase begins at sim time `t`: log what the parts are handed, where it changed. */
   beginTick(t: number): void {
+    this.changedSensors.length = 0
     this.stepTime = t
     if (!this.changeLog || this.inputTags === this.loggedInputs) return
     const was = this.loggedInputs
@@ -227,6 +242,7 @@ export class BehaviorBus {
     if (held === tags || (held !== undefined && sameTags(held, tags))) return
     if (!held) this.writers = undefined
     ;(b as { tags?: Record<string, number | boolean | string> }).tags = tags
+    if (b.beamHits) this.noteSensor(b)
     if (b.partId) this.pendingFrame?.tags.add(b.partId)
     this.tagsRev++
     if (this.changeLog && b.partId) {

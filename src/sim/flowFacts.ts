@@ -73,12 +73,13 @@ export class SimFlowFacts {
     const bus = this.bus
     if (this.beamRevision !== bus.beamRevision || this.tagRevision !== bus.tagRevision) {
       const readers = bus.beamReaders()
-      if (readers !== this.seenReaders) {
+      const rebuild = readers !== this.seenReaders
+      if (rebuild) {
         beamHits.clear()
         partTags.clear()
         this.seenReaders = readers
       }
-      for (const b of readers) {
+      for (const b of rebuild ? readers : bus.changedBeamReaders()) {
         const part = b.partId!
         if (beamHits.get(part) === b.beamHits && partTags.get(part) === b.tags) continue
         beamHits.set(part, b.beamHits!)
