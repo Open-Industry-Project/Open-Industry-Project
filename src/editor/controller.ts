@@ -1,3 +1,4 @@
+import { hitParts } from './program/breakpointParts'
 import type { BoxFrame } from '../core/frame'
 import { subscribePartDiagnostics } from '../core/parts/partDiagnostics'
 import { getPackage, onPackagesChanged } from '../core/parts/partRegistry'
@@ -236,6 +237,11 @@ export class EditorController {
     sim.onBreakpoint = () => {
       if (!this.store.getState().running) return
       this.setPaused(true)
+      const hit = sim.flowFacts.lastHit
+      if (hit) {
+        const ids = hitParts(hit, this.store.getState().scene.parts, this.plcAliases)
+        if (ids.length) this.store.selectMany(ids)
+      }
       if (this.recording.enabled || this.recording.history.count) this.recording.timeline(true)
       this.store.revealPanel('events')
     }

@@ -11,6 +11,7 @@ import { PauseIcon, PlayIcon, StepIcon } from './toolbarIcons'
 import './recording.css'
 
 const M = defineMessages('timeline', {
+  breakpoint: 'Breakpoint at {time} s',
   settings: 'Recording settings', enable: 'Automatically record simulations', record: 'Record', rec: 'REC', off: 'Recording off',
   tooltip: 'Automatically record simulations for playback and inspection.',
   overview: 'Recording captures motion, events and selected Watch values so you can review what happened.',
@@ -216,6 +217,10 @@ function Track({ controller }: Props) {
         title={label} aria-label={label} onClick={() => r.seek(f.t)} />
     })
   }, [facts, start, end, r])
+  const stops = new Map<number, number>()
+  if (end > start) for (const { time } of log.markers) {
+    if (time >= start && time <= end) stops.set(Math.round((time - start) / (end - start) * 500), time)
+  }
   const parts = controller.store.getState().scene.parts
   const notes = done.all()
   const handMarks = useMemo(() => {
@@ -260,6 +265,11 @@ function Track({ controller }: Props) {
         {cut && cutLabel && cut.t < end && <span className="rec-cut" title={cutLabel.reason}
           style={{ left: Math.max(0, (cut.t - start) / (end - start || 1)) * 100 + '%' }} />}
         {markers}{handMarks}
+        {Array.from(stops, ([slot, time]) => {
+          const label = t(M.breakpoint, { time: time.toFixed(3) })
+          return <button key={'pause' + slot} className="rec-marker rec-breakpoint" style={{ left: slot / 5 + '%' }}
+            title={label} aria-label={label} onClick={() => r.seek(time)} />
+        })}
       </div>
     </div>
     <time>{time.toFixed(3)} / {end.toFixed(3)} {'s' /* i18n-ok: unit */}</time>

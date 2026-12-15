@@ -203,6 +203,7 @@
   .app.phone .toolbar .run-button { min-width: 30px; padding-inline: 5px; }
 }
 /* something done by hand: a diamond, apart from the events' dots */
+.rec-marker.rec-breakpoint::before { width: 8px; height: 8px; background: var(--danger); box-shadow: 0 0 0 1px var(--panel); }
 .rec-marker.rec-intervention::before { border-radius: 1px; transform: rotate(45deg); background: var(--text); }
 /* past where input capture stopped: a replay of the run is not exact there */
 .rec-track .rec-cut {
