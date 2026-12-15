@@ -1,6 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { hitParts } from '../program/breakpointParts'
+import { conditionKeys } from '../../core/flow/conditions'
 import { checkedPredicate } from '../program/breakpointTags'
 import { useBreakpointTags } from './BreakpointPicker'
 import { rigGeometryOf } from '../rigTree'
@@ -22,7 +23,7 @@ import './events.css'
 const M = defineMessages('events', {
   dropped: 'Dropped', tipped: 'Tipped', stalled: 'Stalled', flicker: 'Sensor flicker',
   lost: 'Fell below ground', failed: 'Robot failure', inside: 'Spawn overlap', through: 'Passed through solid',
-  all: 'All events', search: 'Search events by part or cargo #', export: 'Export JSON',
+  all: 'All events', search: 'Search events…', export: 'Export JSON',
   time: 'Time', event: 'Event', component: 'Component', product: 'Product', details: 'Details',
   breaks: 'Breakpoints', configure: 'Configure breakpoints',
   clear: 'Clear all', done: 'Done', remove: 'Remove breakpoint',
@@ -39,14 +40,14 @@ const M = defineMessages('events', {
   total: { one: '{count} event', other: '{count} events' },
   omitted: { one: '{count} additional event was not stored.', other: '{count} additional events were not stored.' },
   paused: 'Simulation paused at {time} s · Breakpoint triggered',
-  began: 'Event started at {time} s', review: 'Review event', resume: 'Resume',
+  began: 'Event started at {time} s', review: 'Replay from here', resume: 'Resume',
   stallRule: '{rule} for {seconds} s',
   variable: 'PLC variable {name} changes',
   zone: 'A product enters {area}',
   zoneCargo: 'Cargo #{id} enters {area}',
   again: 'Pause when this happens again',
   ignoreOn: 'Ignore “{event}” on {part}', ignoreAll: 'Ignore “{event}” everywhere',
-  ignored: 'Ignored', manage: 'Manage ignored events', show: 'Show ignored events',
+  ignored: 'Ignored', ignoreRules: 'Ignore rules ({count})', manage: 'Manage ignore rules', show: 'Show ignored events',
   ignoreEdit: 'Ignore event', restoreEdit: 'Remove event ignore rule', restore: 'Remove rule',
   global: '{event} · All components', muted: 'Ignored events cannot pause the simulation.',
   rulesHelp: 'These project rules hide matching events and prevent them from pausing the simulation. The run log keeps the evidence.',
@@ -377,7 +378,7 @@ function PauseBanner({ controller, pause }: {
       </button>}
       <button disabled={!canRewind} onClick={() => r.seek(Math.max(h.start, time - 2))}>{t(M.rewind)}</button>
       <button disabled={!canReview} title={canReview ? undefined : t(M.unavailable, { time: hit.t.toFixed(3) })}
-        onClick={() => { r.seek(hit.t); focus(controller, hit) }}>{t(M.review)}</button>
+        onClick={() => { r.seek(hit.t, hit.t < h.end); focus(controller, hit) }}>{t(M.review)}</button>
       <button onClick={() => { r.leave(); void controller.stepBy({ steps: 1 }) }}>{t(M.step)}</button>
       <button onClick={() => { r.leave(); controller.setPaused(false) }}>{t(M.resume)}</button>
     </div>
@@ -421,6 +422,20 @@ export default function EventsPanel({ controller }: { controller: EditorControll
   const nameOf = (id: string) => names.get(id) || id
   const search = query.trim().toLowerCase()
   const triggered = new Set(log.markers.flatMap(({ hit }) => 'id' in hit ? [hit.id] : []))
+  // Repeated hits on the same PLC keys share one wiring lookup.
+  const wired = new Map<string, string[]>()
+  function targets(hit: BreakpointHit) {
+    if (hit.kind === 'zone') return names.has(hit.part) ? [hit.part] : []
+    const keys = hit.kind === 'condition' ? conditionKeys(hit.rule.test) : hit.kind === 'variable' ? [hit.variable] : []
+    if (!keys.length) return []
+    const key = JSON.stringify(keys)
+    let ids = wired.get(key)
+    if (!ids) {
+      ids = hitParts(hit, parts, controller.plcAliases)
+      wired.set(key, ids)
+    }
+    return ids
+  }
   const hits = log.standaloneHits().map((hit, index) => {
     const part = hit.kind === 'zone' ? hit.part : undefined
     const cargo = hit.kind === 'zone' ? hit.cargo : undefined
@@ -433,7 +448,7 @@ export default function EventsPanel({ controller }: { controller: EditorControll
     if (kind === 'breakpoint' ? f.kind !== 'breakpoint' && !triggered.has(f.id) : kind && kind !== f.kind) return false
     if (!search) return true
     if (search.startsWith('#')) return f.cargo !== undefined && String(f.cargo) === search.slice(1)
-    const details = f.kind === 'breakpoint' ? [f.message] : [f.cargoPart, f.cargoName]
+    const details = f.kind === 'breakpoint' ? [f.message, ...targets(f.hit).map(nameOf)] : [f.cargoPart, f.cargoName]
     return [f.part, f.part && names.get(f.part), ...details, f.cargo].some(v => v != null && String(v).toLowerCase().includes(search))
   }).reverse()
   if (hits.length) rows.sort((a, b) => b.t - a.t)
@@ -459,7 +474,7 @@ export default function EventsPanel({ controller }: { controller: EditorControll
         <PauseIcon />{t(M.breaks)} {count > 0 && <span>{count}</span>}
       </button>
       {!!rules?.length && <button ref={ignoredButton} popoverTarget={ignoredId} title={t(M.manage)}
-        aria-label={t(M.manage)} className="event-ignored">{t(M.ignored)} ({rules.length})</button>}
+        className="event-ignored">{t(M.ignoreRules, { count: rules.length })}</button>}
       <button disabled={!rows.length} onClick={download} aria-label={t(M.export)} title={t(M.export)}><ExportIcon /></button>
     </div>
     <Flyout id={settingsId} anchor={breaks} label={t(M.breaks)}>
@@ -491,14 +506,22 @@ export default function EventsPanel({ controller }: { controller: EditorControll
       {rows.map(f => {
         const after = f.kind === 'breakpoint' ? undefined : interventions.before(f)
         const event = f.kind === 'breakpoint' ? f.hit : f
-        return <div key={f.id} className="event-entry">
-        {f.kind === 'breakpoint' ? <div className="event-row">
+        const current = event === pause?.hit || ('id' in event && pause && 'id' in pause.hit && event.id === pause.hit.id)
+        const ids = f.kind === 'breakpoint' ? targets(f.hit) : []
+        const components = ids.map(nameOf).join(', ')
+        const cells = f.kind === 'breakpoint' && <>
           <time>{f.t.toFixed(3)} {'s' /* i18n-ok: unit */}</time>
           <strong data-kind="breakpoint">{t(M.fired)}</strong>
-          <span>{f.part && nameOf(f.part)}</span>
+          <span>{components || f.part}</span>
           <span>{f.cargo !== undefined && `#${f.cargo}`}</span>
           <span>{f.message}</span>
-        </div> : <button className="event-row" title={t(M.focus)} onClick={() => focus(controller, f)}
+        </>
+        return <div key={f.id} className="event-entry" aria-current={current || undefined}>
+        {f.kind === 'breakpoint' ? ids.length
+          ? <button className="event-row" title={t(ids.length > 1 ? M.focusMany : M.locate)}
+              onClick={() => { store.selectMany(ids); controller.view.focusOn(ids) }}>{cells}</button>
+          : <div className="event-row">{cells}</div>
+        : <button className="event-row" title={t(M.focus)} onClick={() => focus(controller, f)}
         onContextMenu={e => {
           e.preventDefault()
           e.stopPropagation()

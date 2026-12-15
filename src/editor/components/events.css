@@ -222,6 +222,10 @@
 }
 
 .event-entry { display: flex; align-items: center; }
+.event-entry[aria-current="true"] {
+  background: var(--selected);
+  box-shadow: inset 3px 0 var(--warn);
+}
 .sim-events .event-entry .event-row { flex: 1; }
 .sim-events .event-replay { display: grid; place-items: center; margin-right: 4px; }
 /* Always shown, like the replay button beside it: a button that appears only on hover hid the menu as well as

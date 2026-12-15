@@ -728,7 +728,7 @@ set `OIP_REPLAY_SCALE=1` and run `npm test -- replayScale --silent=false`.
 
 An event's actions open from the **⋯** button at the end of its row or
 by right-clicking it. Ignore its kind on one component, on a particular sensor beam when available,
-or everywhere. **Ignored** lists the project's rules and lets you remove them. **Show ignored events**
+or everywhere. **Ignore rules** lists the project's rules and lets you remove them. **Show ignored events**
 reveals the matching rows and replay markers without enabling pauses. Ignore rules take precedence
 over general and repeat breakpoints. They do not affect PLC change or zone arrival breakpoints.
 Rules are undoable project edits shared with collaborators. The visibility toggle is local. Ignored
@@ -790,8 +790,10 @@ A red dot in the Scene Tree and Inspector marks a component with an enabled rule
 the editor selects the matching components. **Focus component** frames them in the viewport.
 The pause banner shows the rule, pause time, hit count and sampled values for PLC conditions.
 A red marker on the recording timeline marks the pause. **Rewind 2 s** seeks back from the pause,
-limited to the available history. **Step** and **Resume** return to live simulation. **Review event** seeks to the event
-start if that sample is available. **Resume**, Stop or stepping past the hit dismisses the banner and
+limited to the available history. **Step** and **Resume** return to live simulation. **Replay from here** plays
+from the event start or shows the last sample if the recording ends there. The highlighted Events row marks
+the current pause. Click a breakpoint row to focus its associated components when available.
+**Resume**, Stop or stepping past the hit dismisses the banner and
 keeps the last hit in the run log. **Set by agent** identifies rules configured through the agent tools.
 
 Breakpoints pause at the first step that confirms a matching event. Its start time can be earlier, for example
