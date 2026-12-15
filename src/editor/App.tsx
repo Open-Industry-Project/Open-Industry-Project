@@ -1,3 +1,5 @@
+import { rememberBreakpoints } from './program/breakpointPrefs'
+import { tabWatchListKey } from './program/plcWatchList'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 import type { WebGLRenderer } from 'three'
@@ -496,6 +498,12 @@ export function App({ store, sim }: AppProps) {
     }
   })
   const [controller, setController] = useState<EditorController | null>(null)
+  const breakpointProject = tabWatchListKey(state.projectName, state.collab)
+  useLayoutEffect(() => {
+    if (!controller) return
+    const { sim } = controller
+    return rememberBreakpoints(breakpointProject, sim.flowFacts, rules => sim.setFlowBreakpoints(rules))
+  }, [controller, breakpointProject])
   // what a connected agent is doing and has changed (agent/agentSession.ts): handed over by the agent door once its
   // tools load, so null in the browser and until then
   const [agentSession, setAgentSession] = useState<AgentSession | null>(null)
