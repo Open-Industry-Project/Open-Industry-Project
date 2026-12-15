@@ -105,7 +105,8 @@ export const waitCheck = { on: false }
  * pose of its last call, whose rig has written nothing it reads back since (BehaviorRecord.feedbackRev), that has no
  * zone and no load cell, and whose beams all read clear with nothing near them. These are
  * inputsSame's tests on what the input would hold. A part with any other input answers false and is asked the long
- * way. The caller has already ruled out what every part is handed alike: a click, PLC memory to read, cargo
+ * way. A `cast` result means only the beam readings still need to be checked.
+ * The caller has already ruled out what every part is handed alike: a click, PLC memory to read, cargo
  * inspected, a test that wakes every part.
  *
  * `senseRev` counts the changes to which parts have beams, zones and load cells; what this part senses with is
@@ -119,7 +120,7 @@ export function stillWaiting(
   senseRev: number,
   sensors: { beamsOf(partId: string): BeamEmitter[] | undefined; zonesOf(partId: string): unknown; nothingNear(emitters: readonly BeamEmitter[], rec: BehaviorRecord): boolean },
   loadCells: { has(partId: string): boolean },
-): boolean {
+): boolean | 'cast' {
   const s = b.sleep
   if (s === undefined || !s.idle) return false
   if (!s.tags?.same(tags) || driven !== s.driven || (s.usesSpeeds && speeds !== s.speeds)) return false
@@ -134,8 +135,8 @@ export function stillWaiting(
   const em = sense.emitters
   if (em === undefined) return s.beams === undefined
   // every beam read clear last time, the part was handed that record, and nothing is near any of them now
-  if (s.beams !== b.beamHits || b.beamsClear !== true || b.beamHits === undefined || b.beamList === undefined || b.beamList.length !== em.length) return false
-  if (!sensors.nothingNear(em, b)) return false
+  if (s.beams !== b.beamHits || b.beamHits === undefined || b.beamList === undefined || b.beamList.length !== em.length) return false
+  if (!b.beamsClear || !sensors.nothingNear(em, b)) return 'cast'
   b.beamBoxes = undefined
   return true
 }

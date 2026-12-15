@@ -38,7 +38,7 @@ describe('joint feedback (world end-to-end)', () => {
       },
     })`
 
-  function setup(): SimWorld {
+  function setup(script = PUSH_PAST_LIMIT, parts = [part('p', 'test.jointfb')]): SimWorld {
     registerPackage(
       buildPackage(
         {
@@ -53,12 +53,29 @@ describe('joint feedback (world end-to-end)', () => {
             joints: [{ name: 'j1', link: 'arm', type: 'revolute', axis: [0, 1, 0], min: -1, max: 1 }],
           },
         },
-        PUSH_PAST_LIMIT,
+        script,
       ),
     )
-    world = new SimWorld(Jolt, scene([part('p', 'test.jointfb')]))
+    world = new SimWorld(Jolt, scene(parts))
     return world
   }
+
+  it('wakes a parked rig after removing the rig ahead of it', () => {
+    const arm = part('arm', 'test.jointfb')
+    const w = setup(`definePart({
+      joints: ['j1'],
+      react(ctx) {
+        if (ctx.readTag('Move')) ctx.joints.j1 = 0.5
+        ctx.writeNumber('pos', ctx.measured.joints.j1)
+      }
+    })`, [part('first', 'test.jointfb', [2, 0, 0]), arm])
+    for (let i = 0; i < 6; i++) w.step()
+    w.updateScene(scene([arm]))
+    w.setBehaviorInputTags({ Move: true })
+    w.step()
+    w.step()
+    expect(w.frame().tags?.arm?.pos).toBe(0.5)
+  })
 
   it('feeds back the host-clamped joint pose, not the (over-limit) command', () => {
     const w = setup()

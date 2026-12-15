@@ -24,6 +24,8 @@ export class RigDriver {
   // (FK shared with the renderer via core/rig/rigPose) so the links push cargo where the visual shows them.
   // Read anywhere (the frame's film web, bodyStats); added to only through add().
   readonly rigs: RigInstance[] = []
+  // Scan consecutive flags in attach order without fetching thousands of parked rig records.
+  private readonly active: boolean[] = []
   /** the rigs the last drive() posed: their links may have moved on the step that followed (drivenContacts.ts) */
   readonly moved: RigInstance[] = []
 
@@ -48,7 +50,13 @@ export class RigDriver {
 
   /** a rig built for a part: driven from the next step on */
   add(rig: RigInstance): void {
+    rig.rec.rigIndex = this.rigs.length
     this.rigs.push(rig)
+    this.active.push(true)
+  }
+
+  wake(index: number): void {
+    this.active[index] = true
   }
 
   // Drive each rig's link bodies to the FK pose for the latest joint commands (after tickBehaviors),
@@ -59,14 +67,11 @@ export class RigDriver {
     const dt = this.dt
     const kinPos = this.kin.pos
     const kinQuat = this.kin.quat
-    for (const rig of this.rigs) {
+    for (let i = 0; i < this.rigs.length; i++) {
+      if (!this.active[i]) continue
+      const rig = this.rigs[i]!
       const tr = perfParts ? performance.now() : 0
       const rec = rig.rec
-      // Parked, and its part not called since: nothing it is posed from can have changed, so nothing is compared.
-      // Only a call writes a part's joints, grips and sub poses, and a rig that is not mobile stands where it was
-      // built. A commanded gripper is the exception, as below: it looks for cargo on every step.
-      if (rig.settleSteps === 2 && rec.rigDirty !== true && rec.mobile !== true && rec.gripsOn !== true) continue
-      rec.rigDirty = false
       const rk = rec.partId ?? '#anon'
       // C-drive: a mobile part (one that called ctx.drive) has a live root pose on its behavior record that has
       // moved off the saved scene pose; compose the rig from it so the kinematic bodies follow as it navigates.
@@ -91,6 +96,8 @@ export class RigDriver {
           }
         }
       }
+      // Closed grippers still poll for cargo. A mobile rig uses the live root pose.
+      if (clean && rig.settleSteps && !rec.gripsOn && !rec.mobile) this.active[i] = false
       if (clean && rig.settleSteps === 2) {
         if (perfParts) this.rigMsByPart.set(rk, (this.rigMsByPart.get(rk) ?? 0) + (performance.now() - tr))
         continue
@@ -374,12 +381,22 @@ export class RigDriver {
   remove(rigs: readonly RigInstance[]): void {
     const gone = new Set(rigs)
     let n = 0
-    for (const r of this.rigs) if (!gone.has(r)) this.rigs[n++] = r
+    for (const r of this.rigs) {
+      if (gone.has(r)) {
+        r.rec.rigIndex = undefined
+        continue
+      }
+      this.active[n] = this.active[r.rec.rigIndex!]!
+      r.rec.rigIndex = n
+      this.rigs[n++] = r
+    }
+    this.active.length = n
     this.rigs.length = n
   }
 
   /** drop every rig (their bodies are torn down via their part groups; these are just stale refs) */
   clear(): void {
+    this.active.length = 0
     this.rigs.length = 0
   }
 }

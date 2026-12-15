@@ -19,7 +19,7 @@ interface PartDependencies {
   bus: BehaviorBus
   sensors: SensorRegistry
   loadCells: LoadCells
-  rigDriver: Pick<RigDriver, 'moved'>
+  rigDriver: Pick<RigDriver, 'moved' | 'wake'>
   pilot: Pick<PilotCapsule, 'body'>
   cargo: CargoRegistry
   flow: Pick<CargoFlow, 'fulfillSpawns' | 'fulfillDespawns' | 'fulfillCargoOps'>
@@ -104,7 +104,8 @@ export class PartExecution {
       const skipped = check && schedule.next(at) !== at
       // a waiting part with nothing new to be handed is left out before its input is put together (partSleep.ts)
       let unasked = false
-      if (calm && stillWaiting(b, tags, driven, conveyorSpeeds, senseRev, sensors, this.deps.loadCells)) {
+      const waiting = calm && stillWaiting(b, tags, driven, conveyorSpeeds, senseRev, sensors, this.deps.loadCells)
+      if (waiting === true) {
         if (!skipped) schedule.park(b, at, sensors.beamReach)
         if (!check) {
           this.countWaiting(b, dt)
@@ -114,7 +115,9 @@ export class PartExecution {
       }
       if (skipped && !unasked) throw new Error(`part '${b.partId}' was left out of the schedule with changed inputs`)
       // C-sensing: cast this part's sensor beams against cargo and hand the nearest hits in as `input.beams`
-      const emitters = b.partId ? sensors.beamsOf(b.partId) : undefined
+      const beamOnly = waiting === 'cast' && !check
+      const emitters = beamOnly ? b.sense!.emitters : b.partId ? sensors.beamsOf(b.partId) : undefined
+      const single = emitters?.length === 1 && emitters[0]!.link === undefined
       let beams: Record<string, FrameBeamHit> | undefined
       if (emitters) {
         const tb = perfParts ? performance.now() : 0
@@ -124,10 +127,28 @@ export class PartExecution {
         const list = (b.beamList ??= [])
         const n = emitters.length
         // every beam read clear last time and nothing is near any of them: they read clear again, and none is cast
-        const quiet = !this.deps.castAllBeams && sensors.nothingNear(emitters, b) && b.beamsClear === true && b.beamHits !== undefined && list.length === n
+        // The first query also prepares the bounds for the next step.
+        const quiet = !this.deps.castAllBeams && waiting !== 'cast' && b.beamsClear !== false &&
+          sensors.nothingNear(emitters, b) && b.beamsClear === true && b.beamHits !== undefined && list.length === n
         if (quiet) {
           beams = b.beamHits
           b.beamBoxes = undefined
+        } else if (single) {
+          // A single ray has no row to reduce. The body can change even if the reading stays the same.
+          const e = emitters[0]!
+          const was = list[0]
+          const now = sensors.castBeam(e.origin, e.dir, e.range, was)
+          const hit = sensors.lastBeamHit.box
+          b.beamsClear = !now.hit && now.distance === e.range
+          if (!hit) b.beamBoxes = undefined
+          else if (b.beamBoxes?.[e.name] !== hit) b.beamBoxes = { [e.name]: hit }
+          beams = b.beamHits
+          if (now !== was || !beams || list.length !== 1) {
+            list[0] = now
+            list.length = 1
+            beams = { [e.name]: now }
+            bus.setBeams(b, beams)
+          }
         } else {
           let changed = b.beamHits === undefined || list.length !== n
           let hitBoxes: Record<string, LiveBox> | undefined
@@ -171,58 +192,67 @@ export class PartExecution {
           b.beamsClear = clear
         }
         if (perfParts) this.deps.phaseMs.beams += performance.now() - tb
-      }
-      const zoneList = b.partId ? sensors.zonesOf(b.partId) : undefined // C-despawn
-      let zones: Record<string, number> | undefined
-      let zoneAges: Record<string, number> | undefined
-      let zoneMarks: Record<string, Record<string, number>> | undefined
-      let zoneMix: Record<string, ZoneMix> | undefined
-      if (zoneList) {
-        const tz = perfParts ? performance.now() : 0
-        zones = {}
-        zoneAges = {}
-        for (const z of zoneList) {
-          zones[z.name] = sensors.countZone(z, b.partId)
-          zoneAges[z.name] = sensors.lastZoneAge
-          if (sensors.lastZoneMarks) (zoneMarks ??= {})[z.name] = sensors.lastZoneMarks
-          if (sensors.lastZoneMix) (zoneMix ??= {})[z.name] = sensors.lastZoneMix
+        if (waiting === 'cast' && beams === b.sleep!.beams) {
+          if (!check) {
+            this.countWaiting(b, dt)
+            continue
+          }
+          unasked = true
         }
-        if (perfParts) this.deps.phaseMs.zones += performance.now() - tz
       }
-      const used = b.partId ? bus.wasUsed(b.partId) : false // C-interaction: a click this tick
-      // In-process hot path: hand a reused input struct straight to the behavior runtime - no per-tick JSON
-      // round-trip and no per-tick object churn (the string `behavior.step` boundary stays for an
-      // out-of-process/sandboxed host). Every field is overwritten each tick (so a value absent this tick -
-      // e.g. beams - clears last tick's), and the runtime copies them into its own state, so sharing the
-      // b.pos / tag-table references here is safe. `null` = bad handle / script threw this tick → skip,
-      // leaving the last velocity/joints/rig pose in place.
       const inp = (b.input ??= { simTime, position: b.pos, forward: b.fwd })
-      inp.simTime = simTime
-      inp.position = b.pos
-      inp.forward = b.fwd
-      inp.tags = tags
-      inp.driven = driven
-      inp.beams = beams
-      inp.zones = zones
-      inp.zoneAges = zoneAges
-      inp.zoneMarks = zoneMarks
-      inp.zoneMix = zoneMix
-      inp.weights = b.partId ? this.deps.loadCells.readingsOf(b.partId) : undefined // ctx.weight
-      inp.joints = b.measuredJoints
-      inp.grips = b.heldGrips
-      inp.gripWidths = b.heldWidths
-      inp.used = used
-      inp.usedLinks = used && b.partId ? bus.usedLinks(b.partId) : undefined
-      inp.conveyorSpeeds = conveyorSpeeds
-      // A reactive part with nothing new to answer is not called, and its outputs stand (partSleep.ts)
       const sl = (b.sleep ??= newSleepState(behavior.partTags(b.handle)))
-      if (waits(sl, inp, this.deps.wakeAllParts || (b.partId !== undefined && bus.wasPoked(b.partId)))) {
-        // (its inputs are what it was last handed, so the read-back is as it was then)
-        b.calmRev = b.feedbackRev ?? 0
-        this.countWaiting(b, dt)
-        continue
+      inp.simTime = simTime
+      inp.tags = tags
+      inp.beams = beams
+      inp.conveyorSpeeds = conveyorSpeeds
+      // A changed single ray has no row aliases. stillWaiting already checked pose, feedback,
+      // zones, weights and tag reads. A click from an earlier step must still clear.
+      if (beamOnly && single) {
+        inp.used = false
+        inp.usedLinks = undefined
+        sl.idle = false
+      } else {
+        const zoneList = b.partId ? sensors.zonesOf(b.partId) : undefined // C-despawn
+        let zones: Record<string, number> | undefined
+        let zoneAges: Record<string, number> | undefined
+        let zoneMarks: Record<string, Record<string, number>> | undefined
+        let zoneMix: Record<string, ZoneMix> | undefined
+        if (zoneList) {
+          const tz = perfParts ? performance.now() : 0
+          zones = {}
+          zoneAges = {}
+          for (const z of zoneList) {
+            zones[z.name] = sensors.countZone(z, b.partId)
+            zoneAges[z.name] = sensors.lastZoneAge
+            if (sensors.lastZoneMarks) (zoneMarks ??= {})[z.name] = sensors.lastZoneMarks
+            if (sensors.lastZoneMix) (zoneMix ??= {})[z.name] = sensors.lastZoneMix
+          }
+          if (perfParts) this.deps.phaseMs.zones += performance.now() - tz
+        }
+        const used = b.partId ? bus.wasUsed(b.partId) : false // C-interaction: a click this tick
+        // Overwrite optional inputs too, so a missing value clears the previous step's.
+        inp.position = b.pos
+        inp.forward = b.fwd
+        inp.driven = driven
+        inp.zones = zones
+        inp.zoneAges = zoneAges
+        inp.zoneMarks = zoneMarks
+        inp.zoneMix = zoneMix
+        inp.weights = b.partId ? this.deps.loadCells.readingsOf(b.partId) : undefined // ctx.weight
+        inp.joints = b.measuredJoints
+        inp.grips = b.heldGrips
+        inp.gripWidths = b.heldWidths
+        inp.used = used
+        inp.usedLinks = used && b.partId ? bus.usedLinks(b.partId) : undefined
+        if (waits(sl, inp, this.deps.wakeAllParts || (b.partId !== undefined && bus.wasPoked(b.partId)))) {
+          // (its inputs are what it was last handed, so the read-back is as it was then)
+          b.calmRev = b.feedbackRev ?? 0
+          this.countWaiting(b, dt)
+          continue
+        }
+        if (unasked) throw new Error(`part '${b.partId ?? ''}' would have been left out of this step, but its inputs are not what it was last handed (partSleep.ts: stillWaiting and inputsSame disagree)`)
       }
-      if (unasked) throw new Error(`part '${b.partId ?? ''}' would have been left out of this step, but its inputs are not what it was last handed (partSleep.ts: stillWaiting and inputsSame disagree)`)
       this.called.push(b)
       const ts = perfParts ? performance.now() : 0
       const parsed = behavior.stepDirect(b.handle, inp, dt)
@@ -299,22 +329,31 @@ export class PartExecution {
         }
         // capture commanded joints/grips/lamps/subPoses (rig) for parts tracked by id; frame() carries them to the view
         if (b.partId) {
-          bus.noteCommands(b.partId)
-          b.joints = parsed.joints ?? {}
-          b.grips = parsed.grips ?? {}
-          b.lamps = parsed.lamps ?? {}
-          b.values = parsed.values ?? {}
-          b.displays = parsed.displays ?? {}
-          b.subPoses = parsed.subPoses ?? {}
-          b.rigDirty = true
-          b.gripsOn = false
-          for (const g in b.grips) {
-            if (b.grips[g] === true) {
-              b.gripsOn = true
-              break
+          // A sensor can change distance every step while its indicator stays on. The runtime
+          // replaces command tables on writes and shares the empty and single-indicator tables.
+          const pose = !!parsed.drive || b.joints !== parsed.joints || b.subPoses !== parsed.subPoses
+          const grips = b.grips !== parsed.grips
+          if (b.rigIndex !== undefined && (pose || grips)) this.deps.rigDriver.wake(b.rigIndex)
+          if (pose || b.mobile || b.copyDecks || b.values !== parsed.values ||
+              b.displays !== parsed.displays || b.lamps !== parsed.lamps) {
+            bus.noteCommands(b.partId)
+            b.joints = parsed.joints
+            b.lamps = parsed.lamps
+            b.values = parsed.values
+            b.displays = parsed.displays
+            b.subPoses = parsed.subPoses
+            if (b.copyDecks) b.copySpeeds = parsed.copySpeeds ?? {}
+          }
+          if (grips) {
+            b.grips = parsed.grips
+            b.gripsOn = false
+            for (const g in b.grips) {
+              if (b.grips[g] === true) {
+                b.gripsOn = true
+                break
+              }
             }
           }
-          if (b.copyDecks) b.copySpeeds = parsed.copySpeeds ?? {}
         }
         // a behavior's tag writes are captured for any part (deck or rig): the part→PLC half of the bus.
         // (copied before the travel count is added: an output table is the runtime's, and one the part did not write

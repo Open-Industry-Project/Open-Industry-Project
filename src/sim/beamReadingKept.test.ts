@@ -5,6 +5,7 @@ import { clearPackages } from '../core/parts/partRegistry'
 import { validateScene } from '../core/scene/scene'
 import { SCENE_VERSION } from '../core/types'
 import { buildPackage } from './buildPackage'
+import { FrameWireEncoder } from './frameWire'
 import { GRID_MIN_ROWS } from './cargoRegistry'
 import type { SensorRegistry } from './sensorRegistry'
 import { SimWorld } from './world'
@@ -26,14 +27,14 @@ const twoBeams = buildPackage(
     geometry: {
       kind: 'rig',
       links: [
-        { name: 'ahead', shape: { kind: 'box', size: [0.05, 0.05, 0.05] }, offset: [0, 0.3, 0], beam: { range: 10 } },
+        { name: 'ahead', shape: { kind: 'box', size: [0.05, 0.05, 0.05] }, offset: [0, 0.3, 0], lamps: [{ name: 'led', emissive: [1, 0, 0] }], beam: { range: 10 } },
         { name: 'side', shape: { kind: 'box', size: [0.05, 0.05, 0.05] }, offset: [0, 0.3, 0], beam: { range: 4, axis: [1, 0, 0] } },
       ],
       joints: [],
       bounds: { length: 0.1, width: 0.1, top: 0.4 },
     },
   },
-  "definePart({ react(ctx){ ctx.writeTag('seen', ctx.sense('ahead').hit) } })",
+  "definePart({ lamps: ['led'], react(ctx){ const hit = ctx.sense('ahead').hit; ctx.lamps.led = hit; ctx.writeTag('seen', hit) } })",
 )
 
 function world(withSpawner = false, eyes = 1): SimWorld {
@@ -88,12 +89,77 @@ describe('a beam reading is kept until the beam reads something new', () => {
       expect(first).toBeGreaterThan(0)
       for (let i = 0; i < 8; i++) w.step()
       expect(visits).toBe(first)
+      // A second frame inspection must not wake every parked eye.
+      const frame = w.frame(true)
+      expect(w.frame(true).positions.buffer).toBe(frame.positions.buffer)
+      w.step()
+      expect(visits).toBe(first)
       expect(w['cargo'].changes.full).toBe(count === GRID_MIN_ROWS)
       w.grabBody(id)
       w.setGrabbedPose(id, [0, 0.3, 1], [0, 0, 0, 1])
       w.step()
       expect(w.behaviorTagWrites().seen).toBe(true)
       expect(visits - first).toBeLessThanOrEqual(2)
+    } finally {
+      w.dispose()
+    }
+  })
+
+  it('clears a previous click when a single ray wakes on distance alone', () => {
+    const eye = buildPackage({
+      id: 'acme.single', name: 'Single',
+      geometry: {
+        kind: 'rig', joints: [], bounds: { length: 0.1, width: 0.1, top: 0.4 },
+        links: [{ name: 'lens', shape: { kind: 'box', size: [0.05, 0.05, 0.05] }, offset: [0, 0.3, 0], beam: { range: 3 } }],
+      },
+    }, `definePart({ interactive: true, react(ctx) {
+      ctx.writeTag('clicked', ctx.used())
+      ctx.writeNumber('distance', ctx.sense('lens').distance)
+      ctx.writeTag('enabled', ctx.readTag('Enable'))
+    } })`)
+    clearPackages()
+    const scene = validateScene({ version: SCENE_VERSION, packages: [eye], parts: [
+      { id: 'eye', type: 'part', packageId: eye.id, position: [0, 0, 0], rotationY: 0, params: {} },
+    ] })
+    if (!scene.ok) throw new Error(scene.errors.join(', '))
+    const w = new SimWorld(Jolt, scene.scene)
+    try {
+      const id = w.spawnBoxAt(0, 0.3, 1, 0.1, 0.1, 0.1)
+      w.grabBody(id)
+      for (let i = 0; i < 6; i++) w.step()
+      w.usePart('eye')
+      w.step()
+      const clicked = w.behaviorTagWrites()
+      expect(clicked.clicked).toBe(true)
+      w.setGrabbedPose(id, [0, 0.3, 1.001], [0, 0, 0, 1])
+      w.step()
+      expect(w.behaviorTagWrites().clicked).toBe(false)
+      expect(w.behaviorTagWrites().distance).toBeGreaterThan(clicked.distance as number)
+      expect(w.frame().beamHits!.eye).toEqual(fresh(w))
+      w.setBehaviorInputTags({ Enable: true })
+      w.step()
+      expect(w.behaviorTagWrites().enabled).toBe(true)
+    } finally {
+      w.dispose()
+    }
+  })
+
+  it('publishes distance changes while keeping the lamp until the beam clears', () => {
+    const w = world()
+    try {
+      const encoder = new FrameWireEncoder()
+      const id = w.spawnBoxAt(0, 0.3, 1, 0.1, 0.1, 0.1)
+      w.grabBody(id)
+      const move = (x: number, z: number) => {
+        w.setGrabbedPose(id, [x, 0.3, z], [0, 0, 0, 1])
+        w.step()
+        return w.publicationFrame(true, encoder).records
+      }
+      expect(move(0, 1).lamps).toEqual({ eye: { led: true } })
+      const moved = move(0, 1.001)
+      expect(moved.recordsKept).toContain('lamps')
+      expect(moved.recordPatches?.beamHits?.set).toEqual(w.frame().beamHits)
+      expect(move(2, 2).recordPatches?.lamps?.set).toEqual({ eye: { led: false } })
     } finally {
       w.dispose()
     }

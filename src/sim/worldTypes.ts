@@ -210,9 +210,8 @@ export function snapshotRigInputs(rec: BehaviorRecord, rootPos: [number, number,
 
 export interface BehaviorRecord {
   handle: number
-  /** a call wrote this part's joints, grips or sub poses since its rig last looked: the rig driver compares them
-   *  only then (rigDriver.ts), and clears it */
-  rigDirty?: boolean
+  /** Index in RigDriver's parallel rig and activity arrays, updated on removal. */
+  rigIndex?: number
   /** a gripper is commanded closed: its rig looks for cargo on every step, called or not */
   gripsOn?: boolean
   /** counts the times this part's rig wrote what the part reads back (its measured joints, what its grippers hold) */
