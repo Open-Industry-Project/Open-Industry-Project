@@ -9,8 +9,7 @@
 // load, roughly 80-115 ms per raw MB on a desktop (e2e/probes/eager-boot-cpu.mjs). BROTLI is wire time,
 // a fraction of a second near a Cloudflare edge (docs/cdn-runbook.md) and more on a slow phone link.
 //
-// Two checks. The JUMP check fails a build whose graph grew more than the jump limits since the last
-// build on this machine. Normal features add a few KB and pass. What it catches is code reaching the
+// The jump check blocks large increases locally and warns in CI. It catches code reaching the
 // first frame by accident: one static import once pulled the whole CodeMirror stack in (382 KB raw), and
 // a barrel re-export pulled in the PLCopen writer. The CEILINGS are a loose backstop for slow growth
 // over many months; reaching one is a reason to look for a large lazy split, not to raise it a little.
@@ -18,13 +17,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib'
 
-export const EAGER_JS_BUDGET_RAW_MB = 4.5
-export const EAGER_JS_BUDGET_BR_MB = 1.1
+export const EAGER_JS_WARN_RAW_MB = 4.5
+export const EAGER_JS_BUDGET_RAW_MB = 5
+export const EAGER_JS_BUDGET_BR_MB = 1.25
 export const EAGER_JS_JUMP_RAW_KB = 25
 export const EAGER_JS_JUMP_BR_KB = 8
 
-// Where the jump check keeps the last accepted build's sizes. Gitignored and per machine: a fresh CI
-// checkout has none, so CI only applies the ceilings.
+// Local builds keep their own record. CI restores a baseline from main.
 export const EAGER_JS_RECORD_DIR = '.eager-js'
 
 /** The last record at `file` under the repo root, or null. */

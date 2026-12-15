@@ -122,10 +122,22 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
+      - name: Restore startup JavaScript sizes from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .eager-js/last-build.json
+          key: eager-main-v1-${{ github.event.pull_request.base.sha || github.event.before }}
+          restore-keys: eager-main-v1-
       - name: Build
         # Also where the ASSET BUDGET is enforced (scripts/optimize-assets.mjs fails the build when
         # the payload grows past it) — on the commit, rather than only at deploy time.
         run: npm run build
+      - name: Record startup JavaScript sizes on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .eager-js/last-build.json
+          key: eager-main-v1-${{ github.sha }}
       - name: First-load gate
         # Throttled prod-build load through the local edge server (e2e/_edge-server.mjs, which
         # replays public/_headers and public/_redirects as Cloudflare Pages serves them): asserts the building is complete when

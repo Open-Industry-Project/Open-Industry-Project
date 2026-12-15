@@ -1,6 +1,5 @@
 // The eager-JS jump check: fails the build when the first-frame JS graph grew more than the jump
-// limits in scripts/lib/eager-js.mjs since the last build on this machine, and names the chunks that
-// grew. A passing build becomes the new record, so normal features never touch a number.
+// limits in scripts/lib/eager-js.mjs since the last local build. CI reports growth for review.
 //
 // Usage:
 //   node scripts/eager-check.mjs              # runs at the end of `npm run build`
@@ -11,6 +10,8 @@ import { join } from 'node:path'
 import {
   chunkName,
   eagerJsChunks,
+  EAGER_JS_BUDGET_RAW_MB,
+  EAGER_JS_WARN_RAW_MB,
   EAGER_JS_JUMP_BR_KB,
   EAGER_JS_JUMP_RAW_KB,
   readEagerRecord,
@@ -20,6 +21,8 @@ import {
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const RECORD = 'last-build.json'
 const accept = process.argv.includes('--accept')
+const actions = process.env.GITHUB_ACTIONS === 'true'
+const warn = (message) => console.warn(actions ? `::warning title=Startup JavaScript::${message}` : `Warning: ${message}`)
 
 const chunks = eagerJsChunks(join(ROOT, 'dist'))
 if (!chunks.length) {
@@ -33,6 +36,10 @@ const now = {
 }
 const last = readEagerRecord(ROOT, RECORD)
 const kb = (n) => `${n >= 0 ? '+' : ''}${(n / 1024).toFixed(1)} KB`
+
+if (now.raw >= EAGER_JS_WARN_RAW_MB * 1e6) {
+  warn(`Startup JavaScript is ${(now.raw / 1e6).toFixed(3)} MB raw (limit ${EAGER_JS_BUDGET_RAW_MB} MB). Run npm run eager-census to review.`)
+}
 
 if (!last) {
   writeEagerRecord(ROOT, RECORD, now)
@@ -54,13 +61,17 @@ if (jumped && !accept) {
     .slice(0, 12)
   console.log('\nThe first-frame JS grew more than one change normally adds. Chunks that changed:')
   for (const r of rows) console.log(`  ${kb(r.d).padStart(11)}  ${r.n}${r.isNew ? '  (new in the first frame)' : r.gone ? '  (left the first frame)' : ''}`)
-  console.log(
-    '\nWhich modules: `npm run eager-census` (it lists the modules that moved since its last run).' +
-      '\nIf the code belongs in the first frame: `npm run eager-check -- --accept`.' +
-      '\nIf not: put it behind a dynamic import, and check barrels for re-exports.',
-  )
-  process.exit(1)
+  if (actions) {
+    warn(`Growth since the main baseline is ${kb(dRaw)} raw, ${kb(dBr)} Brotli. Review the changed chunks with npm run eager-census.`)
+  } else {
+    console.log(
+      '\nWhich modules: `npm run eager-census` (it lists the modules that moved since its last run).' +
+        '\nIf the code belongs in the first frame: `npm run eager-check -- --accept`.' +
+        '\nIf not: put it behind a dynamic import, and check barrels for re-exports.',
+    )
+    process.exit(1)
+  }
 }
 
 writeEagerRecord(ROOT, RECORD, now)
-if (jumped) console.log('eager-check: accepted and recorded')
+if (jumped && accept) console.log('eager-check: accepted and recorded')

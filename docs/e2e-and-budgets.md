@@ -119,14 +119,16 @@ who isn't near one. Raw is CPU: the main thread parses and runs the uncompressed
 (`node e2e/probes/eager-boot-cpu.mjs` measures it, with a `--cpu` option). That probe is too noisy to resolve a 10%
 change. Only `npm run eager-census` can.
 
-At that rate a few KB costs well under a millisecond, so a tight ceiling would only make every feature raise a number.
-What the eager check is for is catching code that reaches the first frame by accident (a barrel re-export, or the
-CodeMirror stack behind one static import in `StEditor.tsx`). So the ceilings are loose, and
-[scripts/eager-check.mjs](../scripts/eager-check.mjs), the last step of `npm run build`, fails a build whose eager graph
-grew more than the jump limits (25 KB raw, 8 KB brotli) since the last build on the same machine, naming the chunks
-that grew. A passing build becomes the new record (`.eager-js/`, gitignored). A fresh checkout has no record, so CI
-applies only the ceilings. `npm run eager-census` lists the modules that moved since its last run, and
-`npm run eager-check -- --accept` records intended growth.
+The build warns at 4.5 MB raw and fails above 5 MB raw or 1.25 MB Brotli. The model and texture budgets are separate.
+The growth check in [scripts/eager-check.mjs](../scripts/eager-check.mjs) catches accidental imports before the
+total reaches a ceiling. It lists changed chunks when startup JS grows by more than 25 KB raw or 8 KB Brotli.
+
+Locally, that growth blocks the build. Compare modules with `npm run eager-census` and record intended growth with
+`npm run eager-check -- --accept`. The last accepted sizes live in `.eager-js/last-build.json` (gitignored).
+
+CI reports growth as a warning. It looks up the pull request base or the commit before a push, then falls back
+to the most recent cached sizes from main. Without a cached record, only the absolute thresholds apply.
+Only pushes to main save a new baseline after the build passes.
 
 ## Draw budget
 
