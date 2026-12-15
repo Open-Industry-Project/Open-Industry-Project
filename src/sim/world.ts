@@ -67,6 +67,7 @@ import { CargoRegistry } from './cargoRegistry'
 import { DECK_AXES } from './conveyorContacts'
 import { ConveyorFacets } from './conveyorFacets'
 import { deckCurves, type DeckPose } from './deckCurve'
+import { joltWorkerLimit } from './joltThreads'
 import { DrivenContacts } from './drivenContacts'
 import { SimFlowFacts } from './flowFacts'
 import { hashWorld } from './stateHash'
@@ -249,7 +250,7 @@ export class SimWorld implements SimCore<BoxFrame> {
    *  hz: the scene's physics step rate; absent steps at DEFAULT_SIM_HZ; anything else goes through toSimRate.
    *  flowFacts: false skips collecting flow facts (sim/flowFacts.ts): the A/B lever that shows they cost little and
    *  change nothing. */
-  constructor(jolt: JoltModule, scene: SceneJSON, opts: { benchRaw?: boolean; perfParts?: boolean; hz?: number; flowFacts?: boolean; wakeAllParts?: boolean; castAllBeams?: boolean } = {}) {
+  constructor(jolt: JoltModule, scene: SceneJSON, opts: { benchRaw?: boolean; benchWorkers?: number; perfParts?: boolean; hz?: number; flowFacts?: boolean; wakeAllParts?: boolean; castAllBeams?: boolean } = {}) {
     const J = jolt
     this.J = J
     this.hz = toSimRate(opts.hz)
@@ -260,6 +261,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     behavior.resetPerfStats()
     const benchRaw = opts.benchRaw === true
 
+    const workers = joltWorkerLimit(globalThis.navigator?.hardwareConcurrency ?? 4, opts.benchWorkers)
     const settings = new J.JoltSettings()
     const capacity = physicsCapacity(scene.parts.length, settings)
     settings.mMaxBodies = capacity.bodies
@@ -291,13 +293,7 @@ export class SimWorld implements SimCore<BoxFrame> {
       objectFilter,
       NUM_OBJECT_LAYERS,
     )
-    // Cap the job system (multithreaded build only; the single-thread build ignores this).
-    // Jolt's default is cores−1, which on big machines grabs 15 threads for a solver that
-    // saturates well before that - and starves the render/main threads. cores−2 leaves them
-    // room; 8 is the saturation ceiling for our body counts. Must stay ≤ the build's
-    // PTHREAD_POOL_SIZE (runtime-sized to match in the fork) or thread spawn deadlocks the
-    // blocked main thread. Determinism is thread-count-independent (mtDeterminism.test.ts).
-    settings.mMaxWorkerThreads = Math.max(1, Math.min((globalThis.navigator?.hardwareConcurrency ?? 4) - 2, 8))
+    settings.mMaxWorkerThreads = workers
     this.joltInterface = new J.JoltInterface(settings)
     J.destroy(settings)
     this.system = this.joltInterface.GetPhysicsSystem()

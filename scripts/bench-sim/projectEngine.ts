@@ -11,7 +11,7 @@ import type { JoltModule } from '../../src/sim/world'
 /** The CLI declares built-ins before validation. An embedded definition
  * loses to the project's library, as in the editor. */
 export function projectEngine(jolt: JoltModule, project: ProjectJSON,
-  options: { hz?: number; scanMs?: number; replay?: boolean; perfParts?: boolean; onScan?: (ms: number) => void } = {}) {
+  options: { benchWorkers?: number; hz?: number; scanMs?: number; replay?: boolean; perfParts?: boolean; onScan?: (ms: number) => void } = {}) {
   const { scene, stProgram, stDialect } = project
   if (stProgram?.trim() && !isKnownDialect(stDialect)) throw new Error(dialectRefusal(stDialect))
   for (const pkg of project.packages ?? []) registerPackage(pkg, true)
@@ -22,7 +22,7 @@ export function projectEngine(jolt: JoltModule, project: ProjectJSON,
     ? { ...project.controller, tasks: project.controller.tasks.map(k => ({ ...k, intervalMs: scanMs })) }
     : project.controller
   const initial = options.replay ? { ...scene, packages: definitionsUsedBy(scene.parts, getPackage) } : scene
-  const engine = new SimulationEngine(jolt, initial, { hz, perfParts: options.perfParts, recordInputs: options.replay, onScan: options.onScan })
+  const engine = new SimulationEngine(jolt, initial, { hz, benchWorkers: options.benchWorkers, perfParts: options.perfParts, recordInputs: options.replay, onScan: options.onScan })
   try {
     if (stProgram?.trim()) {
       const source = runnableSource(stProgram, controllerFor(stProgram, controller, scanMs))

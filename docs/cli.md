@@ -383,9 +383,19 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   The default run covers 500 and 2,000 components. Set `FACTORY_EXPAND=1` for all five
   sizes. The headless engine warms up for 60 ticks and measures 120 at 60 Hz, including
   frame preparation. `.bench-sim/factory.jsonl` gives mean, p95 and worst tick,
-  misses above 16.67 ms, phase averages, memory and fingerprints. `warmupFacetMs`
+  misses above 16.67 ms, phase averages, memory and fingerprints. `slowestTicksMs`
+  lists the slowest 5% of measured ticks with their individual phase times in milliseconds.
+  Tick numbers start at 1 and include warmup, so the first measured tick is 61. `warmupFacetMs`
   totals conveyor table updates over the 60 warmup ticks, including the first.
   Set `BENCH_JOLT=mt` for threaded physics or leave it unset for single-threaded WASM.
+  For threaded runs, `FACTORY_WORKERS` can lower the Jolt worker count from its normal limit
+  (up to eight, leaving two logical cores free where possible). The record includes `cores`
+  and `workers`. Single-threaded runs report zero workers.
+  `cpuPct` averages CPU use over the measured window. One logical core is 100%. Process
+  usage includes worker threads. Simulation thread usage is omitted when Node lacks the counter.
+  `gc` reports milliseconds of Node GC activity overlapping measured ticks, the number of
+  affected ticks and how many missed the budget (`gcMisses` in the table). Each slow tick
+  includes `gcOverlapMs`. Overlap alone cannot establish the cause of a miss.
   Beam and SDK timers are nested within behaviors and come from a second run with matching
   world and controller hashes. Memory includes the test process and reused WASM heap.
   Each tick publishes locally. There is no browser or worker transport in this run.

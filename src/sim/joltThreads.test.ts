@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { JOLT_THREADS_MIN_CORES, joltThreadsMode, joltThreadsToken, joltThreadsWanted } from './joltThreads'
+import { JOLT_THREADS_MIN_CORES, joltThreadsMode, joltThreadsToken, joltThreadsWanted, joltWorkerLimit } from './joltThreads'
 
 const modeFor = (query: string): string => joltThreadsMode(`jolt${joltThreadsToken(new URLSearchParams(query))}-noplcthread`)
+
+it('lets benchmarks reduce the worker pool within the machine and build limits', () => {
+  expect(joltWorkerLimit(1)).toBe(1)
+  expect(joltWorkerLimit(8)).toBe(6)
+  expect(joltWorkerLimit(16)).toBe(8)
+  expect(joltWorkerLimit(16, 4)).toBe(4)
+  for (const n of [NaN, 0, -1, 1.5, 7]) expect(() => joltWorkerLimit(8, n)).toThrow()
+  expect(() => joltWorkerLimit(32, 9)).toThrow()
+})
 
 describe('which Jolt build the sim worker loads', () => {
   it('threads by default on a machine with enough cores', () => {
