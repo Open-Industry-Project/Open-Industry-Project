@@ -36,10 +36,12 @@ const twoBeams = buildPackage(
   "definePart({ react(ctx){ ctx.writeTag('seen', ctx.sense('ahead').hit) } })",
 )
 
-function world(withSpawner = false): SimWorld {
+function world(withSpawner = false, eyes = 1): SimWorld {
   clearPackages() // SimWorld registers the scene's embedded packages itself
   const packages = [twoBeams]
   const parts = [{ id: 'eye', type: 'part', packageId: twoBeams.id, position: [0, 0, 0], rotationY: 0, params: {} }]
+  // Keep eye last so its tag is the one the test reads.
+  for (let i = 1; i < eyes; i++) parts.unshift({ ...parts[0]!, id: 'far' + i, position: [-10 - i, 0, 0] })
   if (withSpawner) {
     const source = buildPackage({
       id: 'acme.source', name: 'Source',
@@ -66,9 +68,11 @@ function fresh(w: SimWorld): Record<string, FrameBeamHit> {
 }
 
 describe('a beam reading is kept until the beam reads something new', () => {
-  it('skips proximity checks for distant movement and wakes when a box enters the beam', () => {
-    const w = world()
+  it.each([1, GRID_MIN_ROWS])('skips distant movement and wakes on entry with %i moving boxes', count => {
+    const w = world(false, count)
     try {
+      // All rows move each step. Above the sparse change limit only the full snapshot is available.
+      for (let i = 1; i < count; i++) w.spawnBoxAt(20 + i, 3, 1, 0.1, 0.1, 0.1)
       const id = w.spawnBoxAt(20, 3, 1, 0.1, 0.1, 0.1)
       const sensors = (w as unknown as Inside).sensors
       const near = sensors.nothingNear.bind(sensors)
@@ -84,10 +88,12 @@ describe('a beam reading is kept until the beam reads something new', () => {
       expect(first).toBeGreaterThan(0)
       for (let i = 0; i < 8; i++) w.step()
       expect(visits).toBe(first)
+      expect(w['cargo'].changes.full).toBe(count === GRID_MIN_ROWS)
       w.grabBody(id)
       w.setGrabbedPose(id, [0, 0.3, 1], [0, 0, 0, 1])
       w.step()
       expect(w.behaviorTagWrites().seen).toBe(true)
+      expect(visits - first).toBeLessThanOrEqual(2)
     } finally {
       w.dispose()
     }

@@ -1,7 +1,9 @@
+import { physicsCapacity, PhysicsStep } from './physicsStep'
+import { PartExecution } from './partExecution'
 import type Jolt from 'jolt-physics'
 import { CARGO_KIND_BOX, cargoFriction, cargoRefKey, cargoView, kindSpawnRef, partQuat } from '../core/frame'
 import { unitPieces } from '../core/frame'
-import type { BoxFrame, FrameBeamHit, FrameDressing, ZoneMix } from '../core/frame'
+import type { BoxFrame, FrameDressing } from '../core/frame'
 import type { CargoPiece } from '../core/cargoBody'
 import type { BreakpointHit, FlowBreakpoints, FlowFact } from '../core/flow/flowFacts'
 import type { TagChange } from '../core/live/tagChanges'
@@ -64,9 +66,6 @@ import { CargoFlow } from './cargoFlow'
 import { CargoRegistry } from './cargoRegistry'
 import { DECK_AXES } from './conveyorContacts'
 import { ConveyorFacets } from './conveyorFacets'
-import { newSleepState, noteCall, stillWaiting, waitCheck, waits } from './partSleep'
-import { advanceTravel, newTravelCount, travelWritten, writeTravel } from './travelCount'
-import { driveDeckEntries, ownDriveSpeed } from './deckDrive'
 import { deckCurves, type DeckPose } from './deckCurve'
 import { DrivenContacts } from './drivenContacts'
 import { SimFlowFacts } from './flowFacts'
@@ -101,8 +100,6 @@ interface PartBuildContext {
 type PartBuilder = (world: SimWorld, part: PartInstance, ctx: PartBuildContext) => void
 
 const CULL_Y = -5
-/** how far past a starting deck's bounds its cargo wake reaches (wakeCargoOn): contact scale, not a search radius */
-const CARGO_WAKE_MARGIN = 0.05
 /** one 60 Hz frame: a step() slower than this is a visible hitch whatever the average says (overBudgetSteps) */
 const STEP_BUDGET_MS = 1000 / 60
 // Resting penetration the solver tolerates (Jolt default 0.02). Lowered so cargo
@@ -227,7 +224,7 @@ export class SimWorld implements SimCore<BoxFrame> {
   /** Steps on which the engine ran out of room in a contact table and dropped contacts for that step, and every
    *  EPhysicsUpdateError flag seen (physicsErrorNames). Cargo can fall through a deck on such a step, so a run that
    *  has any says so (StatsOverlay, bench-sim). A build without the flags (stock jolt-physics) counts none. */
-  readonly physicsErrors = { steps: 0, flags: 0 }
+  get physicsErrors() { return this.physics.errors }
   /** per-part cumulative cost (ms since world build), keyed by part id ('#anon' for keyless attaches):
    *  script = this part's behavior.stepDirect body, rig = its RigDriver.drive iteration (FK + kinematic
    *  moves + grips). Lets probes rank which parts the phase totals go to - see e2e/probes/phys-breakdown.mjs. */
@@ -242,8 +239,8 @@ export class SimWorld implements SimCore<BoxFrame> {
    *  8 of them per step, ~2.8 us, most of its reported cost. That overhead makes the per-part script floor
    *  look flat and body-independent. Probes turn it on; shipping runs leave it off. */
   perfParts = false
-  private readonly wakeAllParts: boolean // a test's check: call every reactive part on every step
-  private readonly castAllBeams: boolean // a test's check: cast every beam on every step
+  private readonly parts: PartExecution
+  private readonly physics: PhysicsStep
   private disposed = false
 
   /** benchRaw (?joltraw, bench-only): skip the contact listener entirely and disable sleeping, so
@@ -253,8 +250,6 @@ export class SimWorld implements SimCore<BoxFrame> {
    *  flowFacts: false skips collecting flow facts (sim/flowFacts.ts): the A/B lever that shows they cost little and
    *  change nothing. */
   constructor(jolt: JoltModule, scene: SceneJSON, opts: { benchRaw?: boolean; perfParts?: boolean; hz?: number; flowFacts?: boolean; wakeAllParts?: boolean; castAllBeams?: boolean } = {}) {
-    this.wakeAllParts = opts.wakeAllParts === true
-    this.castAllBeams = opts.castAllBeams === true
     const J = jolt
     this.J = J
     this.hz = toSimRate(opts.hz)
@@ -266,6 +261,9 @@ export class SimWorld implements SimCore<BoxFrame> {
     const benchRaw = opts.benchRaw === true
 
     const settings = new J.JoltSettings()
+    const capacity = physicsCapacity(scene.parts.length, settings)
+    settings.mMaxBodies = capacity.bodies
+    settings.mMaxContactConstraints = capacity.contacts
     const objectFilter = new J.ObjectLayerPairFilterTable(NUM_OBJECT_LAYERS)
     objectFilter.EnableCollision(LAYER_NON_MOVING, LAYER_MOVING)
     objectFilter.EnableCollision(LAYER_MOVING, LAYER_MOVING)
@@ -317,7 +315,7 @@ export class SimWorld implements SimCore<BoxFrame> {
 
     this.axisY = new J.Vec3(0, 1, 0)
     this.kin = { pos: new J.RVec3(0, 0, 0), quat: new J.Quat(0, 0, 0, 1) }
-    this.facets = new ConveyorFacets(J, this.system, { benchRaw })
+    this.facets = new ConveyorFacets(J, this.system, { benchRaw, capacity: capacity.facets })
     this.bodies = new PartBodies(J, this.bodyInterface, this.axisY, this.facets)
     this.seams = new ConveyorSeams(J, this.system)
     this.partGroups = this.bodies.groups
@@ -343,6 +341,13 @@ export class SimWorld implements SimCore<BoxFrame> {
         : new SimFlowFacts(scene.parts, this.cargo, boxes, this.holds, this.sensors, this.bus, this.clock, this.hz,
             (box, conveyor) => stallContacts(this.J, contactSources(), box, conveyor), (spawned) => spawnOverlaps(this.J, contactSources(), spawned),
             driven ? () => driven.hits() : undefined)
+    this.physics = new PhysicsStep(this.joltInterface, this.facets)
+    this.parts = new PartExecution({
+      bus: this.bus, sensors: this.sensors, loadCells: this.loadCells, rigDriver: this.rigDriver,
+      pilot: this.pilot, cargo: this.cargo, flow: this.flow, flowFacts: this.flowFacts, bodyInterface: this.bodyInterface,
+      wakeAllParts: opts.wakeAllParts === true, castAllBeams: opts.castAllBeams === true,
+      phaseMs: this.phaseMs, scriptMsByPart: this.scriptMsByPart, worstScriptCall: this.worstScriptCall,
+    })
     this.boxes = boxes
     this.units = this.cargo.units
     this.dressings = this.cargo.dressings
@@ -458,52 +463,19 @@ export class SimWorld implements SimCore<BoxFrame> {
   step(afterParts?: () => void): void {
     const t0 = performance.now()
     const boxesIn = this.boxes.length
-    this.cargo.beginStep()
-    if (this.flow.seedDue) this.flow.seedAuthoredUnits(this.sceneParts)
-    // Cull cargo that has fallen off the world (SDK sinks remove in-zone cargo via CargoFlow.fulfillDespawns).
-    // Heights come from the batched pose snapshot - one WASM
-    // crossing for every body, shared with beams via the step snapshot (CargoRegistry.stepSnapshot) - instead of two
-    // getters per box. Downward iteration keeps row i aligned with boxes[i] across removals, and a
-    // removal bumps boxesRev so any later consumer re-snapshots rather than reading shifted rows.
-    const cargo = this.cargo
-    const boxes = this.boxes
-    const cullSnap = cargo.stepSnapshot()
-    const moved = cargo.cullChanges()
-    for (let j = (moved?.length ?? boxes.length) - 1; j >= 0; j--) {
-      const i = moved ? moved.rows[j]! : j
-      const box = boxes[i]
-      if (!box) continue
-      const y = cullSnap[i * 7 + 1] as number
-      if (y < CULL_Y) {
-        if (this.flowFacts) {
-          const p = box.body.GetPosition()
-          this.flowFacts.culled(box, p.GetX(), y, p.GetZ())
-        }
-        cargo.removeBox(i)
-      }
-    }
+    this.prepareCargo()
     const t1 = performance.now()
-    this.bus.partsPhase(true)
-    this.tickBehaviors()
-    this.bus.partsPhase(false)
+    const called = this.parts.run(this.clock.step, this.hz, this.dt, this.perfParts)
     const t2 = performance.now()
     afterParts?.()
     // flow facts read the rows as the behaviors just sensed them (the same snapshot) and the beams they were handed
     this.flowFacts?.step()
     const tf = this.flowFacts ? performance.now() : t2
-    this.holds.drive()
-    this.pilot.drive(this.dt)
-    this.rigDriver.drive(this.perfParts)
-    this.flow.snapAssemblies() // after the grippers: a piece one let go of this step is loose now
+    this.driveMotion()
     const t3 = performance.now()
-    for (const b of this.called) this.facets.syncPart(b) // only a called part drove an entry; the solver reads the table next
+    this.physics.syncSurfaces(called)
     const t4 = performance.now()
-    const errors = this.joltInterface.Step(this.dt, 1) as number | undefined
-    if (errors) {
-      this.physicsErrors.steps++
-      this.physicsErrors.flags |= errors
-    }
-    this.facets.keepConveyedAwake()
+    this.physics.solve(this.dt)
     const p = this.phaseMs
     p.cull += t1 - t0
     p.behaviors += t2 - t1
@@ -529,385 +501,38 @@ export class SimWorld implements SimCore<BoxFrame> {
     this.clock.step++
   }
 
-  // Run each attached custom-part script and fold its surface-velocity output into the live conveyor
-  // entry, before the physics Step so cargo is dragged this tick. Event-cheap: a handful of parts, a
-  // flat JSON in/out per part - dwarfed by the solver. simTime/dt are sim time (deterministic).
-  /** A part that waits through this step: its travel is counted (travelCount.ts). Stopped, the count and the tags
-   *  stand. */
-  private countWaiting(b: BehaviorRecord, dt: number): void {
-    // A later branch can read an edge on a tag this part did not read last time.
-    const inputs = b.sleep?.tags
-    if (inputs && inputs.cur !== this.bus.tags) inputs.cur = this.bus.tags
-    const tr = b.travel
-    if (tr !== undefined && tr.on && tr.speed !== 0) {
-      const pulse = advanceTravel(tr, dt)
-      // a pulse-only count reads the same on most steps: the part's table is copied only when it changes
-      if (travelWritten(tr, pulse, b.tags)) return
-      const tags = { ...b.tags }
-      writeTravel(tr, pulse, tags)
-      this.bus.setPartTags(b, tags)
+  private prepareCargo(): void {
+    this.cargo.beginStep()
+    if (this.flow.seedDue) this.flow.seedAuthoredUnits(this.sceneParts)
+    // Cull cargo that has fallen off the world (SDK sinks remove in-zone cargo via CargoFlow.fulfillDespawns).
+    // Heights come from the batched pose snapshot - one WASM
+    // crossing for every body, shared with beams via the step snapshot (CargoRegistry.stepSnapshot) - instead of two
+    // getters per box. Downward iteration keeps row i aligned with boxes[i] across removals, and a
+    // removal bumps boxesRev so any later consumer re-snapshots rather than reading shifted rows.
+    const cargo = this.cargo
+    const boxes = this.boxes
+    const cullSnap = cargo.stepSnapshot()
+    const moved = cargo.cullChanges()
+    for (let j = (moved?.length ?? boxes.length) - 1; j >= 0; j--) {
+      const i = moved ? moved.rows[j]! : j
+      const box = boxes[i]
+      if (!box) continue
+      const y = cullSnap[i * 7 + 1] as number
+      if (y < CULL_Y) {
+        if (this.flowFacts) {
+          const p = box.body.GetPosition()
+          this.flowFacts.culled(box, p.GetX(), y, p.GetZ())
+        }
+        cargo.removeBox(i)
+      }
     }
   }
 
-  private readonly called: BehaviorRecord[] = [] // this tick: every `step` part, and the `react` parts with a reason
-  private tickBehaviors(): void {
-    const bus = this.bus
-    const behaviors = bus.behaviors
-    if (behaviors.length === 0) return
-    // a film web lasts one tick: a wrapper that is still wrapping asks for it again below (fulfillWraps)
-    for (const m of this.dressings.values()) for (const d of m.values()) if (d.web) delete d.web
-    const dt = this.dt
-    const simTime = this.clock.step / this.hz
-    bus.beginTick(simTime)
-    // the PLC→part half of the device-IO bus: the latest ST tag values, the same flat (global) map for every
-    // behavior; a behavior reads the tag names it knows from its params.
-    const tags = bus.tags
-    const driven = bus.driven // (output ownership: set between steps, never inside one)
-    // the conveying decks that went stopped→running this tick: a box that slept on a stopped belt must be woken
-    // or the surface velocity below never reaches it (see wakeCargoOn). Edge-triggered, so no work at steady state.
-    const started: BehaviorRecord[] = []
-    const startedDecks: Jolt.Body[] = [] // single decks of a zoned bed that started (see wasDeckConveying)
-    // Snapshot every conveying part's commanded speed once, before the loop, so a spawner's interlock
-    // (ctx.conveyorRunning) reads the same values regardless of behavior order - a deterministic 1-tick lag on
-    // this tick's conveyor updates (which happen below), invisible at spawn cadences. undefined ⇒ no conveyors.
-    const conveyorSpeeds = bus.speedSnapshot()
-    const sensors = this.sensors
-    this.called.length = 0
-    // Nothing every part is handed changed in a way only a call can answer: no click, no PLC memory to read, no
-    // cargo inspected, and no test asking for every part or every beam.
-    const calm = !this.wakeAllParts && !this.castAllBeams && !bus.anyUse
-    const senseRev = sensors.rev * 4096 + this.loadCells.rev
-    const schedule = bus.schedule
-    let cargoRev = this.cargo.listRev
-    schedule.begin(behaviors.length, calm, tags, driven, conveyorSpeeds, senseRev, this.rigDriver.moved, this.cargo, !!this.pilot.body)
-    const check = waitCheck.on
-    for (let at = check ? 0 : schedule.next(0); at < behaviors.length; at = check ? at + 1 : schedule.next(at + 1)) {
-      const b = behaviors[at]!
-      const skipped = check && schedule.next(at) !== at
-      // a waiting part with nothing new to be handed is left out before its input is put together (partSleep.ts)
-      let unasked = false
-      if (calm && stillWaiting(b, tags, driven, conveyorSpeeds, senseRev, sensors, this.loadCells)) {
-        if (!skipped) schedule.park(b, at, sensors.beamReach)
-        if (!check) {
-          this.countWaiting(b, dt)
-          continue
-        }
-        unasked = true // (a test's check: asked the long way below, which has to agree)
-      }
-      if (skipped && !unasked) throw new Error(`part '${b.partId}' was left out of the schedule with changed inputs`)
-      // C-sensing: cast this part's sensor beams against cargo and hand the nearest hits in as `input.beams`
-      const emitters = b.partId ? sensors.beamsOf(b.partId) : undefined
-      let beams: Record<string, FrameBeamHit> | undefined
-      if (emitters) {
-        const tb = this.perfParts ? performance.now() : 0
-        // The record by link name is built again only on a step where a beam reads something new. Most beams
-        // read the same on most steps, and on a line with 840 of them building every entry each step cost a third of
-        // the time this loop spends outside the parts.
-        const list = (b.beamList ??= [])
-        const n = emitters.length
-        // every beam read clear last time and nothing is near any of them: they read clear again, and none is cast
-        const quiet = !this.castAllBeams && sensors.nothingNear(emitters, b) && b.beamsClear === true && b.beamHits !== undefined && list.length === n
-        if (quiet) {
-          beams = b.beamHits
-          b.beamBoxes = undefined
-        } else {
-          let changed = b.beamHits === undefined || list.length !== n
-          let hitBoxes: Record<string, LiveBox> | undefined
-          let rowNearest: Record<string, number> | undefined
-          let clear = true
-          for (let i = 0; i < n; i++) {
-            const e = emitters[i]!
-            const was = list[i]
-            const now = sensors.castBeam(e.origin, e.dir, e.range, was)
-            const hit = sensors.lastBeamHit.box
-            if (hit) {
-              ;(hitBoxes ??= {})[e.name] = hit
-              // a row of beams marks what its nearest ray saw
-              if (e.link !== undefined && (rowNearest === undefined || !(e.link in rowNearest) || now.distance < rowNearest[e.link]!)) {
-                ;(rowNearest ??= {})[e.link] = now.distance
-                hitBoxes[e.link] = hit
-              }
-            }
-            if (now.hit || now.distance !== e.range) clear = false
-            if (now !== was) {
-              changed = true
-              list[i] = now
-            }
-          }
-          if (changed) {
-            list.length = n
-            beams = {}
-            for (let i = 0; i < n; i++) {
-              const e = emitters[i]!
-              const now = list[i]!
-              beams[e.name] = now
-              // a row of beams also reads as one, under its link's name: its nearest hit, or clear
-              if (e.link !== undefined) {
-                const row = beams[e.link]
-                if (row === undefined || (now.hit && (!row.hit || now.distance < row.distance))) beams[e.link] = now
-              }
-            }
-          } else beams = b.beamHits
-          bus.setBeams(b, beams)
-          b.beamBoxes = hitBoxes // what ctx.markHit marks, so the mark lands on the body the part saw
-          b.beamsClear = clear
-        }
-        if (this.perfParts) this.phaseMs.beams += performance.now() - tb
-      }
-      const zoneList = b.partId ? sensors.zonesOf(b.partId) : undefined // C-despawn
-      let zones: Record<string, number> | undefined
-      let zoneAges: Record<string, number> | undefined
-      let zoneMarks: Record<string, Record<string, number>> | undefined
-      let zoneMix: Record<string, ZoneMix> | undefined
-      if (zoneList) {
-        const tz = this.perfParts ? performance.now() : 0
-        zones = {}
-        zoneAges = {}
-        for (const z of zoneList) {
-          zones[z.name] = sensors.countZone(z, b.partId)
-          zoneAges[z.name] = sensors.lastZoneAge
-          if (sensors.lastZoneMarks) (zoneMarks ??= {})[z.name] = sensors.lastZoneMarks
-          if (sensors.lastZoneMix) (zoneMix ??= {})[z.name] = sensors.lastZoneMix
-        }
-        if (this.perfParts) this.phaseMs.zones += performance.now() - tz
-      }
-      const used = b.partId ? bus.wasUsed(b.partId) : false // C-interaction: a click this tick
-      // In-process hot path: hand a reused input struct straight to the behavior runtime - no per-tick JSON
-      // round-trip and no per-tick object churn (the string `behavior.step` boundary stays for an
-      // out-of-process/sandboxed host). Every field is overwritten each tick (so a value absent this tick -
-      // e.g. beams - clears last tick's), and the runtime copies them into its own state, so sharing the
-      // b.pos / tag-table references here is safe. `null` = bad handle / script threw this tick → skip,
-      // leaving the last velocity/joints/rig pose in place.
-      const inp = (b.input ??= { simTime, position: b.pos, forward: b.fwd })
-      inp.simTime = simTime
-      inp.position = b.pos
-      inp.forward = b.fwd
-      inp.tags = tags
-      inp.driven = driven
-      inp.beams = beams
-      inp.zones = zones
-      inp.zoneAges = zoneAges
-      inp.zoneMarks = zoneMarks
-      inp.zoneMix = zoneMix
-      inp.weights = b.partId ? this.loadCells.readingsOf(b.partId) : undefined // ctx.weight
-      inp.joints = b.measuredJoints
-      inp.grips = b.heldGrips
-      inp.gripWidths = b.heldWidths
-      inp.used = used
-      inp.usedLinks = used && b.partId ? bus.usedLinks(b.partId) : undefined
-      inp.conveyorSpeeds = conveyorSpeeds
-      // A reactive part with nothing new to answer is not called, and its outputs stand (partSleep.ts)
-      const sl = (b.sleep ??= newSleepState(behavior.partTags(b.handle)))
-      if (waits(sl, inp, this.wakeAllParts || (b.partId !== undefined && bus.wasPoked(b.partId)))) {
-        // (its inputs are what it was last handed, so the read-back is as it was then)
-        b.calmRev = b.feedbackRev ?? 0
-        this.countWaiting(b, dt)
-        continue
-      }
-      if (unasked) throw new Error(`part '${b.partId ?? ''}' would have been left out of this step, but its inputs are not what it was last handed (partSleep.ts: stillWaiting and inputsSame disagree)`)
-      this.called.push(b)
-      const ts = this.perfParts ? performance.now() : 0
-      const parsed = behavior.stepDirect(b.handle, inp, dt)
-      if (this.perfParts) {
-        const tsd = performance.now() - ts
-        this.phaseMs.script += tsd
-        const sk = b.partId ?? '#anon'
-        this.scriptMsByPart.set(sk, (this.scriptMsByPart.get(sk) ?? 0) + tsd)
-        if (tsd > this.worstScriptCall.ms) {
-          this.worstScriptCall.ms = tsd
-          this.worstScriptCall.partId = sk
-          this.worstScriptCall.step = this.clock.step
-        }
-      }
-      if (!parsed) {
-        // a throwing step() would vanish here - report it (deduped: one entry, a bumped count) so the
-        // author sees why the part froze at its last-good output instead of debugging a silent stall.
-        const msg = behavior.error()
-        if (msg) reportPartDiagnostic({ source: 'step', partId: b.partId ?? '', message: msg, simTime })
-        continue
-      }
-      try {
-        const sv = parsed.surfaceVelocity
-        driveDeckEntries(b, parsed, sv) // C-convey (deckDrive.ts): every conveying deck, in place, arc over linear
-        if (b.copyDecks) {
-          // a copy whose belt starts wakes the cargo asleep on it, as a zone of an accumulating bed does
-          for (const cd of b.copyDecks) {
-            const speeds = parsed.copySpeeds?.[cd.link]
-            for (let i = 0; i < cd.bodies.length; i++) {
-              const on = (speeds?.[i] ?? 0) !== 0
-              if (on && !cd.was[i]) startedDecks.push(cd.bodies[i]!)
-              cd.was[i] = on
-            }
-          }
-        }
-        // stopped→running edge for this deck (linear speed = sv·forward, or arc omega): flag a cargo wake below.
-        if (b.conveyorEntries || b.entry) {
-          const conveying = parsed.arc ? parsed.arc.omega !== 0 : parsed.deckSpeed !== undefined ? (typeof parsed.deckSpeed === 'number' ? parsed.deckSpeed !== 0 : parsed.deckSpeed.some((v) => v !== 0)) : sv ? sv[0] * b.fwd[0] + sv[2] * b.fwd[2] !== 0 : false
-          if (conveying && !b.wasConveying) started.push(b)
-          b.wasConveying = conveying
-          if (Array.isArray(parsed.deckSpeed) && b.deckBodies) {
-            const was = (b.wasDeckConveying ??= [])
-            const decks = b.deckBodies
-            for (let i = 0; i < decks.length; i++) {
-              const on = parsed.deckSpeed[i] !== undefined && parsed.deckSpeed[i] !== 0
-              if (on && !was[i] && b.wasConveying) startedDecks.push(decks[i]!)
-              was[i] = on
-            }
-          }
-          // a deck with a drive of its own (ctx.setDeckDrive) starts on its own edge
-          if (parsed.deckDrives && b.deckLinks && b.deckBodies) {
-            const was = (b.wasOwnDriveRunning ??= [])
-            const links = b.deckLinks
-            for (let i = 0; i < links.length; i++) {
-              const d = parsed.deckDrives[links[i]!]
-              const on = d !== undefined && ownDriveSpeed(d, b.fwd) !== 0
-              if (on && !was[i]) startedDecks.push(b.deckBodies[i]!)
-              was[i] = on
-            }
-          } else if (b.wasOwnDriveRunning) b.wasOwnDriveRunning = undefined
-        }
-        // live interlock speed: a spawner gating on this conveyor reads the behavior's commanded (PLC-gated /
-        // reversed) forward speed, not just the saved param - so spawning pauses the moment a run tag stops the
-        // belt, and resumes when it runs again. Only for conveying parts (a jointed rig commands no sv).
-        // An arc-driving behavior (SDK curved conveyor) commands `arc.omega` (rad/s), not a linear sv; record
-        // the signed omega as its speed (arc takes precedence over sv, mirroring the entry drive above): the interlock gate
-        // only compares against 0, and omega is nonzero exactly while the curve runs.
-        if (b.partId && (b.conveyorEntries || b.entry)) {
-          // per-deck speeds (an accumulating bed): the part reads as running while its infeed deck (the first) runs
-          const deckRun = parsed.deckSpeed === undefined ? undefined : typeof parsed.deckSpeed === 'number' ? parsed.deckSpeed : (parsed.deckSpeed[0] ?? 0)
-          // ...and so it does while that deck runs on a drive of its own
-          const infeed = parsed.deckDrives && b.deckLinks ? parsed.deckDrives[b.deckLinks[0]!] : undefined
-          bus.setConveyorSpeed(b.partId, infeed ? ownDriveSpeed(infeed, b.fwd) : parsed.arc ? parsed.arc.omega : deckRun !== undefined ? deckRun : sv ? sv[0] * b.fwd[0] + sv[2] * b.fwd[2] : 0)
-        }
-        // capture commanded joints/grips/lamps/subPoses (rig) for parts tracked by id; frame() carries them to the view
-        if (b.partId) {
-          bus.noteCommands(b.partId)
-          b.joints = parsed.joints ?? {}
-          b.grips = parsed.grips ?? {}
-          b.lamps = parsed.lamps ?? {}
-          b.values = parsed.values ?? {}
-          b.displays = parsed.displays ?? {}
-          b.subPoses = parsed.subPoses ?? {}
-          b.rigDirty = true
-          b.gripsOn = false
-          for (const g in b.grips) {
-            if (b.grips[g] === true) {
-              b.gripsOn = true
-              break
-            }
-          }
-          if (b.copyDecks) b.copySpeeds = parsed.copySpeeds ?? {}
-        }
-        // a behavior's tag writes are captured for any part (deck or rig): the part→PLC half of the bus.
-        // (copied before the travel count is added: an output table is the runtime's, and one the part did not write
-        // is shared by every part)
-        const written = parsed.travel !== undefined ? { ...parsed.tags } : (parsed.tags ?? {})
-        // ctx.countTravel: this step's travel, at the speed the part just gave. A call that did not ask stops the count.
-        if (parsed.travel !== undefined) {
-          const tr = (b.travel ??= newTravelCount())
-          tr.speed = parsed.travel.speed
-          tr.encoderKey = parsed.travel.encoderKey
-          tr.pulseKey = parsed.travel.pulseKey
-          tr.pitch = parsed.travel.pitch
-          tr.on = true
-          writeTravel(tr, advanceTravel(tr, dt), written)
-        } else if (b.travel !== undefined) b.travel.on = false
-        bus.setPartTags(b, written)
-        // C-spawn: fulfill cargo-spawn requests at the part's pose + (rotated) local offset
-        if (parsed.spawns && parsed.spawns.length > 0) {
-          const before = this.boxes.length
-          this.flow.fulfillSpawns(b, parsed.spawns)
-          if (this.flowFacts && b.partId) this.flowFacts.spawned(before, b.partId) // a fact about the box can name where it came from
-        }
-        // a robot job that ended on a failed step: a fact saying which step and why
-        if (parsed.robotFailed && this.flowFacts && b.partId) this.flowFacts.robotFailed(b.partId, b.pos, parsed.robotFailed)
-        // C-despawn: remove cargo in the requested zones (a sink)
-        if (parsed.despawns && parsed.despawns.length > 0) this.flow.fulfillDespawns(b, parsed.despawns)
-        // product state: mark / dress / join / split the cargo in a zone (ctx.mark etc.), in call order
-        if (parsed.cargoOps && parsed.cargoOps.length > 0) this.flow.fulfillCargoOps(b, parsed.cargoOps)
-        // C-drive: integrate the base velocity into the part's live root pose (b.pos/b.fwd), so its rig bodies
-        // follow + the behavior reads the new pose next tick (ctx.position/forward). Marks the part mobile.
-        if (parsed.drive) {
-          const yaw = Math.atan2(-b.fwd[2], b.fwd[0]) + parsed.drive.turn * dt
-          b.fwd = [Math.cos(yaw), 0, -Math.sin(yaw)]
-          const v = parsed.drive.forward * dt
-          b.pos = [b.pos[0] + b.fwd[0] * v, b.pos[1], b.pos[2] + b.fwd[2] * v]
-          b.mobile = true
-        }
-        noteCall(sl, inp, parsed)
-        b.calmRev = b.feedbackRev ?? 0
-      } catch {
-        // a script error already surfaced via behavior.error(); leave the last velocity/joints in place
-      }
-      if (this.cargo.listRev !== cargoRev) {
-        cargoRev = this.cargo.listRev
-        schedule.cargoEdited(at)
-      }
-    }
-    for (const b of started) this.wakeCargoOn(b)
-    if (startedDecks.length) this.wakeCargoOnDecks(startedDecks)
-    bus.clearUses() // each "use" pulses ctx.used() for exactly the tick after the click
-  }
-
-  /**
-   * A deck just started: wake the cargo resting on it, so a box that slept on the stopped belt starts riding again
-   * (a sleeping body gets no contact callbacks, so the deck's surface velocity can't reach it otherwise). Anything
-   * stacked on that cargo wakes with it next step, as Jolt wakes a sleeping body an active one touches.
-   *
-   * Only the cargo on that deck: waking every cargo body in the scene has a cost. Each wake settles a resting
-   * stack a little further into the penetration slop, so the demo's floor stock of empty pallets, woken at every
-   * start, would ratchet down and lean until it fell through itself (palletStack.test.ts; bodyFactory.ts
-   * buildPalletShape holds that stack up either way), and every sleeping pile would rejoin the solver on the tick
-   * the line starts.
-   *
-   * Only cargo, too. Cargo and the kinematic bodies of parts share a layer, so activating every body in the deck's
-   * bounds also woke the frames, guards and sensors there. On a 420-part line whose program starts every conveyor
-   * together that was 2,900 bodies awake for over a second, and 5 ms a step in the solver with two boxes on the line.
-   */
-  private wakeCargoOn(b: BehaviorRecord): void {
-    this.wakeCargoOnDecks(b.deckBodies ?? (b.body ? [b.body] : []))
-  }
-
-  private wakeCargoOnDecks(decks: readonly Jolt.Body[]): void {
-    if (this.boxes.length === 0 || decks.length === 0) return
-    const m = CARGO_WAKE_MARGIN
-    // each deck's bounds, grown so cargo resting on the top face, whose bounds only touch the deck's, is inside for
-    // certain. Copied out, because GetWorldSpaceBounds is a reference into the body.
-    const reach = new Float64Array(decks.length * 6)
-    for (let i = 0; i < decks.length; i++) {
-      const b = decks[i]!.GetWorldSpaceBounds()
-      const lo = b.mMin
-      const hi = b.mMax
-      const o = i * 6
-      reach[o] = lo.GetX() - m
-      reach[o + 1] = lo.GetY() - m
-      reach[o + 2] = lo.GetZ() - m
-      reach[o + 3] = hi.GetX() + m
-      reach[o + 4] = hi.GetY() + m
-      reach[o + 5] = hi.GetZ() + m
-    }
-    const nearby = this.cargo.deckRows(reach)
-    const count = nearby?.length ?? this.boxes.length
-    for (let i = 0; i < count; i++) {
-      const body = this.boxes[nearby ? nearby[i]! : i]!.body
-      const b = body.GetWorldSpaceBounds()
-      const lo = b.mMin
-      const x0 = lo.GetX()
-      const y0 = lo.GetY()
-      const z0 = lo.GetZ()
-      const hi = b.mMax
-      const x1 = hi.GetX()
-      const y1 = hi.GetY()
-      const z1 = hi.GetZ()
-      for (let o = 0; o < reach.length; o += 6) {
-        if (x1 < reach[o]! || x0 > reach[o + 3]! || y1 < reach[o + 1]! || y0 > reach[o + 4]! || z1 < reach[o + 2]! || z0 > reach[o + 5]!) continue
-        // A box still awake but at rest is part-way to sleep. Its sleep timer starts again, as a wake's does, or it
-        // falls asleep a few steps into the start, having moved less than the sleep test allows.
-        if (body.IsActive()) this.bodyInterface.ResetSleepTimer(body.GetID())
-        else this.bodyInterface.ActivateBody(body.GetID())
-        break
-      }
-    }
+  private driveMotion(): void {
+    this.holds.drive()
+    this.pilot.drive(this.dt)
+    this.rigDriver.drive(this.perfParts)
+    this.flow.snapAssemblies() // after the grippers: a piece one let go of this step is loose now
   }
 
   /** PLC→part: hold the latest ST tag values so the next tickBehaviors feeds them to behaviors as inputs.

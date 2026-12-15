@@ -313,8 +313,6 @@ export interface BehaviorRecord {
   input?: BehaviorInput
   /** a reactive part's last inputs, and whether it is waiting for one to change (sim/partSleep.ts) */
   sleep?: import('./partSleep').SleepState
-  /** where this part's conveyor entries are in the native facet table (ConveyorFacets.syncPart) */
-  facetSlots?: { rev: number; entries: ConveyorEntry[]; slots: number[] }
 }
 
 /**
@@ -360,7 +358,6 @@ export function behaviorRecord(handle: number, pos: [number, number, number], fw
     mobile: undefined,
     input: undefined,
     sleep: undefined,
-    facetSlots: undefined,
   }
 }
 

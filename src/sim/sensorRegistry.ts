@@ -82,6 +82,10 @@ export class SensorRegistry {
     this.rev++
   }
 
+  get beamPartCount(): number {
+    return this.beamsByPartId.size
+  }
+
   /** a part's beam emitters (live: RigDriver.drive re-aims them in place), or undefined when it has none */
   beamsOf(partId: string): BeamEmitter[] | undefined {
     return this.beamsByPartId.get(partId)

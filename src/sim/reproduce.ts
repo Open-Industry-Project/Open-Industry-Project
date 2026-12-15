@@ -1,53 +1,45 @@
 import { clearPackages } from '../core/parts/partRegistry'
 import { PlcGroup } from './plcGroup'
-import { applyInput, needsScan } from './runInputs'
+import { SimulationEngine } from './engine'
 import type { RunLog } from './runLog'
-import { SimWorld, type JoltModule } from './world'
+import type { SimWorld, JoltModule } from './world'
 
 /** Run in an isolated, locked-down realm with its own package registry. Only accepts internal worker logs. */
 export function reproduce(jolt: JoltModule, log: RunLog, report?: ReplayReport, compare = false, visit?: ReplayVisit) {
   if (!Number.isSafeInteger(log.end) || log.end < 0) throw new Error('Invalid replay length')
   if (visit && !(visit.stopAt <= log.end)) throw new Error('Invalid replay stop')
   clearPackages()
-  let scene = log.scene
-  const world = new SimWorld(jolt, scene, { hz: log.hz })
-  let plc: PlcGroup | null = null
-  const dt = 1 / log.hz
+  const engine = new SimulationEngine(jolt, log.scene, { hz: log.hz })
+  const { world } = engine
   let next = 0
   let checked = 0
   let visited = 0
   try {
     for (;;) {
       const step = world.stepCount
+      const plc = engine.controller
       // the state after `step` steps, before the inputs that arrived after it
-      while (visit && visit.steps[visited] === step) visit.at(visit.steps[visited++]!, world, plc)
+      while (visit && visit.steps[visited] === step) visit.at(visit.steps[visited++]!, world, plc instanceof PlcGroup ? plc : null)
       if (visit && step === visit.stopAt && step < log.end) return { step, mismatch: null, checked, stopped: true }
       while (log.inputs[next]?.step === step) {
         const { input } = log.inputs[next++]!
-        if (input.type === 'runProgram') {
-          if (input.runs.some(r => r.module)) throw new Error('Cannot reproduce external controller modules')
-          plc = new PlcGroup(input.runs)
-        } else if (input.type === 'stopProgram') plc = null
-        else {
-          if (needsScan(input)) plc?.beforeStep(world, dt)
-          scene = applyInput(world, scene, plc, input)
-        }
+        engine.input(input)
       }
       if (step === log.end) break
-      plc?.beforeStep(world, dt)
       const check = log.checks[checked]
       if (check?.step === step + 1) {
-        if (check.plc !== (plc?.stateHash() ?? null)) {
-          if (!compare) return { step: check.step, mismatch: 'plc', checked }
-          if (report) report.firstPlcDifference ??= check.step
-        }
-        world.step()
+        const advanced = engine.step(false, hash => {
+          if (hash === check.plc) return true
+          if (report && compare) report.firstPlcDifference ??= check.step
+          return compare
+        })
+        if (!advanced) return { step: check.step, mismatch: 'plc', checked }
         if (world.stateHash() !== check.world) {
           if (!compare) return { step: check.step, mismatch: 'world', checked }
           if (report) report.firstWorldDifference ??= check.step
         }
         checked++
-      } else world.step()
+      } else engine.step()
     }
     if (next !== log.inputs.length || checked !== log.checks.length) throw new Error('Unconsumed replay data')
     const finalMatches = world.stateHash() === log.finalWorld
@@ -61,7 +53,7 @@ export function reproduce(jolt: JoltModule, log: RunLog, report?: ReplayReport, 
     }
     return { step: log.end, mismatch: finalMatches ? null : 'world', checked }
   } finally {
-    world.dispose()
+    engine.dispose()
   }
 }
 

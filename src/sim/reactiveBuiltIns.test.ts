@@ -42,25 +42,28 @@ function run(folder: string, params: Record<string, unknown>, driven: string[], 
   const id = register(folder)
   const part = { id: 'p', type: 'part', packageId: id, position: [0, 1, 0], rotationY: 0, params }
   const w = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [part] } as unknown as SceneJSON, { wakeAllParts })
-  w.setBehaviorDrivenTags(driven)
-  w.spawnBoxAt(box[0], box[1], box[2], 0.2, 0.15, 0.2, 0, 5, [1, 0, 0])
-  const lines: string[] = []
-  let calls = 0
-  const called = (w as unknown as { called: unknown[] }).called
-  for (let i = 0; i < steps; i++) {
-    if (script[i]) w.setBehaviorInputTags(script[i]!)
-    if (presses?.includes(i)) w.usePart('p')
-    w.step()
-    calls += called.length
-    if (presses) {
-      const f = w.frame()
-      lines.push(JSON.stringify([w.behaviorTagWrites(), f.lamps, f.subPoses, f.values]))
-    } else lines.push(JSON.stringify(w.behaviorTagWrites()))
+  try {
+    w.setBehaviorDrivenTags(driven)
+    w.spawnBoxAt(box[0], box[1], box[2], 0.2, 0.15, 0.2, 0, 5, [1, 0, 0])
+    const lines: string[] = []
+    let calls = 0
+    const called = (w as unknown as { parts: { called: unknown[] } }).parts.called
+    for (let i = 0; i < steps; i++) {
+      if (script[i]) w.setBehaviorInputTags(script[i]!)
+      if (presses?.includes(i)) w.usePart('p')
+      w.step()
+      calls += called.length
+      if (presses) {
+        const f = w.frame()
+        lines.push(JSON.stringify([w.behaviorTagWrites(), f.lamps, f.subPoses, f.values]))
+      } else lines.push(JSON.stringify(w.behaviorTagWrites()))
+    }
+    const f = w.frame()
+    lines.push(JSON.stringify([f.count, f.positions[0], f.positions[1], f.positions[2], f.conveyorSpeeds]))
+    return { trace: lines.join('\n'), calls }
+  } finally {
+    w.dispose()
   }
-  const f = w.frame()
-  lines.push(JSON.stringify([f.count, f.positions[0], f.positions[1], f.positions[2], f.conveyorSpeeds]))
-  w.dispose()
-  return { trace: lines.join('\n'), calls }
 }
 
 const STEPS = 600

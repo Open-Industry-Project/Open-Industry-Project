@@ -30,11 +30,14 @@ export class PartSchedule {
     this.active.fill(0xffffffff)
   }
 
-  begin(count: number, calm: boolean, tags: Tags, driven: unknown, speeds: unknown, senseRev: number, moved: readonly RigInstance[], cargo?: CargoRegistry, pilot = false): void {
+  begin(
+    count: number, calm: boolean, tags: Tags, driven: unknown, speeds: unknown, senseRev: number,
+    moved: readonly RigInstance[], cargo?: CargoRegistry, pilot = false, beamParts = 0,
+  ): void {
     const words = Math.ceil(count / 32)
     if (this.active.length < words) this.active = new Uint32Array(words).fill(0xffffffff)
     if (!calm || this.driven !== driven || this.senseRev !== senseRev) this.reset()
-    if (cargo) this.beams.begin(cargo, pilot, this.wakeBeam)
+    if (cargo) this.beams.begin(cargo, pilot, beamParts, this.wakeBeam)
     if (this.parked.size) {
       for (const rig of moved) this.wake(rig.rec)
       if (speeds !== this.speeds) for (const b of this.speedReaders) this.wake(b)

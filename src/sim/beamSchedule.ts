@@ -54,26 +54,32 @@ export class BeamSchedule {
   }
 
   /** Only the new position matters: a watched beam had no nearby body to leave it. */
-  begin(cargo: CargoRegistry, pilot: boolean, wake: (b: BehaviorRecord) => void): void {
+  begin(cargo: CargoRegistry, pilot: boolean, beamParts: number, wake: (b: BehaviorRecord) => void): void {
     const changes = cargo.changes
     const consecutive = this.revision + 1 === changes.revision && this.layout === cargo.listRev
     this.layout = cargo.listRev
     this.revision = changes.revision
-    this.enabled = !pilot && !changes.full
+    // A full snapshot can just mean many moving boxes. When there are more
+    // sensors than boxes, checking every box against the beam grid is cheaper
+    // than sending every waiting sensor back through the part loop.
+    const full = changes.full
+    const boxes = cargo.boxes
+    this.enabled = !pilot && (!full || boxes.length <= beamParts)
     if (!this.size) return
     if (!this.enabled || !consecutive) {
       for (const b of this.watched.keys()) wake(b)
       return
     }
-    if (!changes.length) return
+    const count = full ? boxes.length : changes.length
+    if (!count) return
     const snap = cargo.stepSnapshot()
-    for (let j = 0; j < changes.length; j++) {
-      const row = changes.rows[j]!
+    for (let j = 0; j < count; j++) {
+      const row = full ? j : changes.rows[j]!
       const x = snap[row * 7]!, z = snap[row * 7 + 2]!
       const parts = this.cells.get(key(Math.floor(x / CELL), Math.floor(z / CELL)))
       if (!parts) continue
       for (const b of parts) {
-        if (cargo.boxes.length < GRID_MIN_ROWS || reachesBeams(b.beamBounds!, cargo.boxes[row]!, x, snap[row * 7 + 1]!, z)) wake(b)
+        if (boxes.length < GRID_MIN_ROWS || reachesBeams(b.beamBounds!, boxes[row]!, x, snap[row * 7 + 1]!, z)) wake(b)
       }
     }
   }

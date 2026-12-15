@@ -8,7 +8,8 @@ import { resolveWatchKey } from '../../core/watchKeys'
 import { watchAliasesOf } from '../../plc/link/plcLink'
 import type { RecordAsk } from './recording.worker'
 import { FRAME_RECORDS } from '../../sim/frameWire'
-import { clipRunLog, type RunLog } from '../../sim/runLog'
+import type { RunLog } from '../../sim/runLog'
+import { recordingFile } from '../../sim/recordingFile'
 import type { EditorController } from '../controller'
 import { readWatchList, tabWatchListKey } from '../program/plcWatchList'
 
@@ -331,22 +332,16 @@ export class RunRecording {
    * replay of the file (scripts/replay-recording.mjs) can rebuild the run. Throws a {@link ReplayRefused} without one.
    */
   async save(from = this.history.start, to = this.history.end, replay = false): Promise<number> {
-    const { times, gaps, packets } = this.history.clip(from, to)
-    if (!packets.length) return 0
+    const clip = this.history.clip(from, to)
+    if (!clip.packets.length) return 0
     let inputs: { build: string; log: RunLog } | undefined
     if (replay) {
       const log = await this.host.sim.readRun()
       if (!log) throw new ReplayRefused()
-      inputs = { build: __BUILD_ID__, log: clipRunLog(log, Math.ceil(to * log.hz - 1e-9)) }
+      inputs = { build: __BUILD_ID__, log }
     }
-    const events = this.host.sim.flowFacts.all().filter(f => f.t >= from && f.t <= to)
-    // the exact tag history beside the sampled frames: each tag's value at `from`, then every change, as
-    // [time, tag, value, part?] rows (part present when a part wrote it)
-    const clip = this.tags.clip(from, to)
-    const row = (c: TagChange) => (c.part === undefined ? [c.t, c.tag, c.value] : [c.t, c.tag, c.value, c.part])
-    const tags = { exactFrom: Math.max(from, this.tags.exactFrom), start: clip.start.map(row), changes: clip.changes.map(row) }
-    const header = JSON.stringify({ format: 'oip-recording', version: 1, times, gaps, events, tags, lengths: packets.map(p => p.length), ...(inputs ? { replay: inputs } : {}) })
-    const blob = new Blob([header + '\n', ...packets.map(p => p.buffer as ArrayBuffer)], { type: 'application/octet-stream' })
+    const chunks = recordingFile(clip, this.tags, this.host.sim.flowFacts.all(), from, to, inputs)
+    const blob = new Blob(chunks as Uint8Array<ArrayBuffer>[], { type: 'application/octet-stream' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
     a.download = 'run.oiprec'

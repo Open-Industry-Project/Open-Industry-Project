@@ -375,6 +375,80 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   overlay's rows (parts / plc / physics / upkeep), run headless and locked down like the worker, plus a fingerprint
   of what the line did. Before and after an engine change the timings compare and the fingerprint must match. Runs
   append to `.bench-sim/results.jsonl`.
+- **`npm run bench-factory`** measures a repeatable factory at 500/100, 2,000/500,
+  5,000/1,000, 10,000/2,500 and 25,000/5,000 installed components/boxes. Each
+  lane has ten 2 m roller conveyors and ten diffuse sensors. A 10 ms Structured
+  Text program reads the sensors and commands the drives. Idle stops the drives,
+  production runs at 0.6 m/s, and congestion packs boxes against an opposing drive.
+  The default run covers 500 and 2,000 components. Set `FACTORY_EXPAND=1` for all five
+  sizes. The headless engine warms up for 60 ticks and measures 120 at 60 Hz, including
+  frame preparation. `.bench-sim/factory.jsonl` gives mean, p95 and worst tick,
+  misses above 16.67 ms, phase averages, memory and fingerprints. `warmupFacetMs`
+  totals conveyor table updates over the 60 warmup ticks, including the first.
+  Set `BENCH_JOLT=mt` for threaded physics or leave it unset for single-threaded WASM.
+  Beam and SDK timers are nested within behaviors and come from a second run with matching
+  world and controller hashes. Memory includes the test process and reused WASM heap.
+  Each tick publishes locally. There is no browser or worker transport in this run.
+
+  Set `FACTORY_PARTS` to one size and `FACTORY_MODE` to `idle`, `production` or
+  `congested` to narrow the run. `FACTORY_CARGO` overrides the box count with
+  one to five boxes per lane. For the 10,000-component, 1,000-box reference on PowerShell
+
+  ```powershell
+  $env:FACTORY_PARTS = '10000'
+  $env:FACTORY_CARGO = '1000'
+  $env:FACTORY_MODE = 'production'
+  $env:BENCH_JOLT = 'mt'
+  npm run bench-factory
+  ```
+
+  Both benchmarks use the engine's normal capacity settings. Selecting a size
+  directly runs that size even without `FACTORY_EXPAND`.
+  Clear the four environment variables to restore the default matrix.
+
+- **`npm run bench-factory:browser`** uses the same filters and `BENCH_JOLT` choice. A full view of a large factory can exhaust GPU memory.
+  Run `npm run build` first for optimized assets. Headless Chromium frames the
+  entire line at 1440 by 900 and samples two seconds after at least 30 steps.
+  `.bench-sim/factory-browser.jsonl` reports simulation steps/s, rendered frames/s,
+  frame intervals, view CPU and available GPU timings, draws and triangles.
+  Message delay includes serialization and waiting for the main thread from the
+  worker's send until the page receives the frame. Compare runs on the same
+  hardware and graphics backend. These samples measure a running editor.
+- **`npm run bench-parts`** compares five execution paths in a
+  locked-down test process. Each of 1, 100 or 1,000 cells has a conveyor, photoeye, cylinder
+  and box. The scalar paths use the SDK for all three parts. Each scalar WASM cylinder has a
+  private global. `batch-js` and `batch-wasm` keep conveyors and photoeyes on the JS SDK.
+  The first scheduled cylinder advances all rods once per tick in contiguous typed arrays.
+  This works because every rod runs every tick and reads the same controller snapshot.
+  The batch bypasses the cylinder SDK callbacks but keeps normal attachment, scheduling,
+  per-part command delivery and Jolt physics. Only the test supplies WASM.
+  `batch-all` adds two experiments to `batch-js`. Scheduled conveyors with the same drive
+  configuration, fixed orientation and control inputs share one drive calculation per tick.
+  Scheduled photoeyes collect presence bits and publish their outputs together before the PLC
+  scan. Beam casting stays with the simulation. The work counts include scheduled calls and
+  groups so a group of one is visible.
+  Separate verification runs hash tags, joint commands, conveyor speeds, beam readings
+  and cargo poses every step for 120 steps at 60 Hz. A mismatch fails the run.
+  Four interleaved runs per engine report median world setup time (including spawning cargo),
+  retained V8 heap growth after GC (excluding native and external allocations), batch buffer
+  capacity in bytes, and mean step time per run without frame publication. Compare the sample ranges before
+  interpreting small median differences. The shared JavaScript fixtures are already compiled
+  during packaging. WASM module construction is included in setup.
+  Set `PARTS_PROJECT` to a project path (for example `examples/projects/jam-detect`) to compare
+  the original scripts with JS drive and photoeye grouping on a saved scene instead.
+  The benchmark recognizes reviewed script hashes and skips unsupported configurations.
+  A project without any eligible calls fails the comparison. It runs the project as opened,
+  with no operator input. The two-second warm-up and ten measured seconds include the PLC
+  and a frame each step. Verification covers every frame's part outputs and cargo poses,
+  final PLC values and completion count. Project timings include dispatch through the test
+  adapters. These paths are experimental and never installed in the app.
+- **`npm run record-project -- <project.oip | folder> <new.oiprec> [seconds] [--replay]`** runs a
+  project from its initial state with no operator input. The default is 10 simulated seconds
+  and the maximum is 600. The recording samples the first and last steps and approximately
+  20 frames per simulated second. Tag changes retain step timing. The bounded timeline
+  can drop old segments. The command reports the retained interval and refuses to overwrite
+  a file. Add `--replay` for deterministic verification and PLC state queries. This embeds
+  scene data, part scripts and program source in the file.
 - **`npm run replay-recording -- <run.oiprec> [--at t1,t2] [--include plc,cargo,parts] [--variables a,b]`** - replays
   a recording saved with **Include replay data**, locked down like the worker, and checks it against the
   run's recorded checkpoints (`verified`; exit 1 when it does not match). `--at` gives the exact state at those times

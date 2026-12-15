@@ -48,6 +48,66 @@ everything else (PLC scans, motions, view animations) follows sim time, never wa
 Randomness goes through a seeded `Rng` (`src/core/rng.ts`), never `Math.random`. Identical inputs
 replay to identical states on both surfaces.
 
+## One simulation run
+
+[`SimulationEngine`](../src/sim/engine.ts) owns a world, its fixed step duration, the
+attached controller and optional input capture. The caller owns pacing, package
+registration and publication. Headless callers step without a viewport or a wall
+clock. The live worker also handles pause, breakpoints, controller reuse and editor
+messages. Disposing the engine frees the world and any controller thread it still owns.
+
+1. Apply inputs at the current completed step. Commands that edit controller memory or
+   replace its inputs first settle scans due for that step. A paused drag does not scan.
+2. Settle due scans once. Step zero has no scan, so the first scan sees the first part
+   outputs. Read any PLC checkpoint before the next scan can change memory.
+3. Advance [`SimWorld.step`](../src/sim/world.ts) in this order.
+   - Begin the cargo snapshot, seed authored units when due and cull fallen cargo.
+   - [`PartExecution`](../src/sim/partExecution.ts) visits scheduled parts in attachment
+     order. Each part senses before it acts. Later sensors can see cargo edits from
+     earlier parts. Only this phase can write part tags.
+   - Close tag writes. The threaded PLC may now start the next scan. A paused step
+     or a watched variable keeps that scan at the next step boundary.
+   - Collect flow facts from the sensed rows and beams. Drive holds, the pilot and
+     rigs, then align assemblies after any releases.
+   - [`PhysicsStep`](../src/sim/physicsStep.ts) syncs conveyor surfaces for the parts
+     called this tick, steps Jolt once and keeps conveyed cargo awake.
+   - End the cargo snapshot and advance the shared step count once.
+4. Checkpoint the completed world. Replay checks the PLC and world at the same two
+   boundaries. The hashes detect divergence. Resuming from a saved state would also
+   require restoring the controller, physics and part state.
+
+The project-test runner uses the engine for the world lifecycle and physics step. Its
+test scheduler owns scan-level assertions, injected faults and controller comparisons.
+
+### Recording
+
+The input log starts with the scene and records ordered inputs, checkpoint hashes and
+the final world hash. Capture can end early while simulation continues. Treat scene
+and input messages as immutable. A headless run that needs replay must embed the
+referenced part definitions in the initial scene.
+
+The visual timeline samples frames separately and keeps exact tag changes between samples.
+The editor encodes published frames on its recording worker. Headless callers can create
+[`EngineRecording`](../src/sim/engineRecording.ts) before stepping, call `sample()` at
+their chosen cadence and call `file()` before disposal. Use one tag reader per run.
+Both paths use the version 1 recording writer. Including the input log is optional
+because it carries the project and controller source.
+
+### Physics capacity and conveyor contacts
+
+Jolt and the native conveyor listener allocate their tables when a world is created.
+[`physicsCapacity`](../src/sim/physicsStep.ts) estimates space from the initial
+scene count including cargo. The factory workload uses 42 bodies per 20 installed
+components plus one per box. The estimate allows 2.5 bodies, one contact constraint
+and one conveyor surface per scene entry, within fixed bounds. Small worlds keep
+the defaults. Live edits and spawning use the remaining space. A complex rig can
+exhaust it sooner, and the next run sizes the tables from the edited scene.
+
+[`ConveyorFacets`](../src/sim/conveyorFacets.ts) indexes native slots by the command
+object that drives them. A command can drive several bodies. Releasing one body
+removes only its slots before reuse. This keeps surface updates proportional to the
+entries driven this tick even immediately after a scene edit.
+
 ## Runtime state and publication
 
 The simulation worker owns mutable cargo. A body keeps its slot until removal. The dense
@@ -92,8 +152,12 @@ an explicit wake puts every behavior back through the normal input checks.
 
 When every beam on a waiting part reads clear and no cargo is nearby, `BeamSchedule`
 indexes its beam bounds by floor cell. Changed cargo rows wake nearby readers before
-the parts run. A cargo list edit during the step wakes later readers in time to see
-the edit. A pilot body, a full snapshot or a gap in pose revisions forces a recheck.
+the parts run. When many boxes move, the pose snapshot omits the changed-row list.
+If there are at least as many parts with beams as cargo rows, the scheduler checks
+every row against the same index. Otherwise it revisits the sensors directly.
+The normal beam cast still decides what each sensor sees. A cargo list edit during
+the step wakes later readers in time to see the edit. A pilot body, changed layout
+or gap in pose revisions forces a recheck.
 
 Parts that need other sensing, motion, a closed gripper, a running travel counter or a check
 of the entire tag table still get a visit each step. A visit can leave the script

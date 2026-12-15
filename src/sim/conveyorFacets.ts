@@ -4,23 +4,21 @@
 // reads them. The gates' constants and the table's layout live in conveyorContacts.ts.
 import type Jolt from 'jolt-physics'
 import type { ConveyorEntry } from '../core/geometry/collisionShapes'
-import { allocFacets, CONVEYOR_TAG, FACET_CAPACITY, FACET_STRIDE, FLANK_PROTECT_COS, freeFacets, pressureCenterOn, GHOST_MIN_SEPARATION, GHOST_RAM_DEPTH, GHOST_RAM_UP_DOT, GHOST_SPEC_UP_DOT, SEAM_EDGE_DEPTH, SEAM_EDGE_FLAT_COS, seamEdgeNormalCos, STACK_MASS_FACTOR, SURFACE_GATE_COS, syncFacet, syncFacetBlock, writeFacetAxes } from './conveyorContacts'
+import { allocFacets, CONVEYOR_TAG, FACET_STRIDE, FLANK_PROTECT_COS, freeFacets, pressureCenterOn, GHOST_MIN_SEPARATION, GHOST_RAM_DEPTH, GHOST_RAM_UP_DOT, GHOST_SPEC_UP_DOT, SEAM_EDGE_DEPTH, SEAM_EDGE_FLAT_COS, seamEdgeNormalCos, STACK_MASS_FACTOR, SURFACE_GATE_COS, syncFacet, syncFacetBlock, writeFacetAxes } from './conveyorContacts'
 import type { FacetAxes } from './conveyorContacts'
 import type { JoltModule } from './worldTypes'
 
-/** What {@link ConveyorFacets.syncPart} reads of a behavior record, and the lookup it keeps on it. */
+/** What {@link ConveyorFacets.syncPart} reads of a behavior record, including independently driven copies. */
 export interface FacetOwner {
   entry?: ConveyorEntry
   conveyorEntries?: ConveyorEntry[]
   copyDecks?: { entries: ConveyorEntry[] }[]
-  facetSlots?: { rev: number; entries: ConveyorEntry[]; slots: number[] }
 }
 
 export class ConveyorFacets {
-  // body id -> surface-velocity entries. A single-shape conveyor body maps to a
-  // one-element array; a compound conveyor body maps to one entry per sub-shape,
-  // indexed by the sub-shape's 1-based user data.
-  private readonly conveyors = new Map<number, ConveyorEntry[]>()
+  // One command may drive several bodies. Looking up each part by scanning all bodies
+  // makes the first tick and the first tick after an edit quadratic in the deck count.
+  private readonly slots = new Map<ConveyorEntry, number[]>()
   /** the Jolt build's conveyor listener (null = ?joltraw) */
   private readonly nativeConveyor: Jolt.ConveyorContactListener | null
   /** Float64 view over the native listener's facet table (see FACET_* constants) */
@@ -28,13 +26,13 @@ export class ConveyorFacets {
   /** free slot blocks in the facet table (first-fit, coalesced on free) */
   private facetFree: { base: number; count: number }[] = []
   /** bodyKey → allocated facet block, for freeing when the conveyor body is destroyed */
-  private readonly facetBlocks = new Map<number, { base: number; count: number }>()
+  private readonly facetBlocks = new Map<number, { base: number; entries: ConveyorEntry[] }>()
 
   /** Installs the contact listener on `system`. benchRaw: no listener at all. */
   constructor(
     private readonly J: JoltModule,
     private readonly system: Jolt.PhysicsSystem,
-    opts: { benchRaw: boolean },
+    opts: { benchRaw: boolean; capacity: number },
   ) {
     // The listener is the fork's C++ class: a contact callback in JS costs a WASM to JS crossing per contact
     // (measured ~12 ms a step at 1000 boxes) and cannot run on the threaded build, whose job threads are JS realms
@@ -42,7 +40,7 @@ export class ConveyorFacets {
     // each step. The contract is JoltJS.h in the fork.
     const NativeListener = (J as unknown as { ConveyorContactListener: new (cap: number, a: number, b: number, c: number, d: number) => Jolt.ConveyorContactListener }).ConveyorContactListener
     this.nativeConveyor = !opts.benchRaw
-      ? new NativeListener(FACET_CAPACITY, GHOST_MIN_SEPARATION, GHOST_SPEC_UP_DOT, GHOST_RAM_DEPTH, GHOST_RAM_UP_DOT)
+      ? new NativeListener(opts.capacity, GHOST_MIN_SEPARATION, GHOST_SPEC_UP_DOT, GHOST_RAM_DEPTH, GHOST_RAM_UP_DOT)
       : null
     if (this.nativeConveyor) {
       // without this a load many times the mass of its pallet presses the pallet into the deck
@@ -57,8 +55,8 @@ export class ConveyorFacets {
       // without this cargo sleeps on a slow deck (see keepConveyedAwake)
       this.nativeConveyor.SetKeepConveyedAwake(system)
       const heap = (J as unknown as { HEAPF64: Float64Array }).HEAPF64
-      this.facetTable = new Float64Array(heap.buffer, this.nativeConveyor.GetFacetTablePtr(), FACET_CAPACITY * FACET_STRIDE)
-      this.facetFree = [{ base: 0, count: FACET_CAPACITY }]
+      this.facetTable = new Float64Array(heap.buffer, this.nativeConveyor.GetFacetTablePtr(), opts.capacity * FACET_STRIDE)
+      this.facetFree = [{ base: 0, count: opts.capacity }]
       system.SetContactListener(this.nativeConveyor)
     }
   }
@@ -70,21 +68,24 @@ export class ConveyorFacets {
    * participates in ghost gating only (a conveying rig's frame rail). `key` is the body's bodyKey.
    */
   register(body: Jolt.Body, key: number, entries: ConveyorEntry[], axes?: readonly (FacetAxes | null)[]): void {
-    this.rev++
-    this.conveyors.set(key, entries)
     if (!this.nativeConveyor) return
     let base = 0
     let count = entries.length
     if (count > 0) {
-      const block = allocFacets(this.facetFree, count)
+      // Even on a large table the per-body count has only 12 bits.
+      const block = count < 4096 ? allocFacets(this.facetFree, count) : null
       if (block === null) {
-        // table exhausted (4096 facets ≈ hundreds of conveyors): degrade this body to gates-only
-        // rather than failing the build; carry loss is visible, so log loudly
-        console.error('[sim] conveyor facet table full - body registered for ghost gates only')
+        console.error('[sim] conveyor facet capacity exceeded - body registered for ghost gates only')
         count = 0
       } else {
         base = block
-        this.facetBlocks.set(key, { base, count })
+        this.facetBlocks.set(key, { base, entries })
+        for (let i = 0; i < count; i++) {
+          const entry = entries[i]!
+          const slots = this.slots.get(entry)
+          if (slots) slots.push(base + i)
+          else this.slots.set(entry, [base + i])
+        }
         syncFacetBlock(this.facetTable, entries, base)
         writeFacetAxes(this.facetTable, entries.length, axes, base)
       }
@@ -95,71 +96,37 @@ export class ConveyorFacets {
 
   /** forget a conveyor body that is being destroyed, and hand its facet block back */
   release(key: number): void {
-    this.rev++
-    this.conveyors.delete(key)
     const block = this.facetBlocks.get(key)
-    if (block) {
-      freeFacets(this.facetFree, block.base, block.count)
-      this.facetBlocks.delete(key)
+    if (!block) return
+    const { base, entries } = block
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!
+      const slots = this.slots.get(entry)!
+      if (slots.length === 1) this.slots.delete(entry)
+      else slots.splice(slots.indexOf(base + i), 1)
     }
+    freeFacets(this.facetFree, base, entries.length)
+    this.facetBlocks.delete(key)
   }
 
-  /**
-   * Push every conveyor's current entry values into the native facet table, once per step after
-   * behaviors ran (SDK belts recompute their `tan` facets' vx/vy/vz each tick; PLC speed changes
-   * mutate entries live). O(total facets) double writes (hundreds). Must complete before Jolt's Step, which reads the
-   * table (on job threads in the multithreaded build).
-   */
-  sync(): void {
-    if (!this.nativeConveyor) return
-    for (const [key, arr] of this.conveyors) {
-      if (arr.length === 0) continue
-      const block = this.facetBlocks.get(key)
-      if (block) syncFacetBlock(this.facetTable, arr, block.base)
-    }
+  private write(table: Float64Array, entry: ConveyorEntry): void {
+    const slots = this.slots.get(entry)
+    if (slots) for (const slot of slots) syncFacet(table, entry, slot)
   }
 
-  /** moves when a body is registered or released: a part's kept slots (syncPart) are looked up again */
-  private rev = 0
-
-  /**
-   * Push one part's entries into the native facet table. SimWorld calls it for the parts whose scripts ran this
-   * step: only they can have driven an entry (deckDrive.ts), and a line's surfaces are mostly at a steady speed.
-   * Writing all 2,700 of a large line's every step took longer than its physics. Where the part's entries are in
-   * the table is looked up once and kept on `b.facetSlots` until a body is registered or released.
-   */
+  /** Only parts called this tick can have changed their surface commands. */
   syncPart(b: FacetOwner): void {
-    const t = this.facetTable
-    if (!this.nativeConveyor || !t) return
-    let at = b.facetSlots
-    if (!at || at.rev !== this.rev) {
-      // every slot that holds one of the part's entries: an entry can stand in more than one registered body
-      at = b.facetSlots = { rev: this.rev, entries: [], slots: [] }
-      const own = new Set<ConveyorEntry>(b.conveyorEntries)
-      if (b.entry) own.add(b.entry)
-      if (b.copyDecks) for (const cd of b.copyDecks) for (const e of cd.entries) own.add(e)
-      if (own.size > 0) {
-        for (const [key, arr] of this.conveyors) {
-          const block = this.facetBlocks.get(key)
-          if (!block) continue
-          for (let i = 0; i < arr.length; i++) {
-            const e = arr[i]
-            if (e && own.has(e)) {
-              at.entries.push(e)
-              at.slots.push(block.base + i)
-            }
-          }
-        }
-      }
-    }
-    const { entries, slots } = at
-    for (let i = 0; i < entries.length; i++) syncFacet(t, entries[i]!, slots[i]!)
+    const table = this.facetTable
+    if (!table) return
+    if (b.entry && b.entry !== b.conveyorEntries?.[0]) this.write(table, b.entry)
+    if (b.conveyorEntries) for (const entry of b.conveyorEntries) this.write(table, entry)
+    if (b.copyDecks) for (const deck of b.copyDecks) for (const entry of deck.entries) this.write(table, entry)
   }
 
-  /** drop every registration (the world's bodies are going) */
+  /** Drop every registration when the world goes away. */
   clear(): void {
-    this.rev++
-    this.conveyors.clear()
+    this.slots.clear()
+    this.facetBlocks.clear()
   }
 
   /**

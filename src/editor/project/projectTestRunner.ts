@@ -29,7 +29,7 @@ import { getPackage } from '../../core/parts/partRegistry'
 import type { PartInstance } from '../../core/types'
 import { deviceTags } from '../../plc/bindings'
 import { canonicalAddress, looksLikeAddress } from '../../core/io/iecAddress'
-import { SimWorld } from '../../sim/world'
+import { SimulationEngine } from '../../sim/engine'
 import { MAX_SCANS_PER_STEP } from '../../sim/plcHost'
 import { DEFAULT_SCAN_MS } from '../program/stProgram'
 import { LocalPlcLink } from '../../plc/link/plcLink'
@@ -41,7 +41,7 @@ import { sceneSettings } from '../../core/scene/scenePlcs'
 import type { Controller } from '../../core/controller'
 import { TaskScheduler } from '../../plc/scanEngine'
 import { SimController } from '../../plc/simController'
-type JoltModule = ConstructorParameters<typeof SimWorld>[0]
+type JoltModule = ConstructorParameters<typeof SimulationEngine>[0]
 
 const EPS = 1e-9
 
@@ -190,7 +190,7 @@ export interface RunTiming {
 /**
  * Run one test spec against a project and return the per-check verdict. `Jolt` is an initialized
  * jolt-physics module (the caller owns `await initJolt()` so the runner stays synchronous, like
- * `new SimWorld`). Deterministic: the project's fixed step rate, seeded parts, no wall-clock - the
+ * `new SimulationEngine`). Deterministic: the project's fixed step rate, seeded parts, no wall-clock - the
  * same project + spec always produces the same result.
  */
 /** `trace`: a recorder fed every sample the checks see (core/project/projectTest.ts `TraceRecorder`), for a caller that has to
@@ -242,7 +242,8 @@ export function runProjectTest(
       }
     }
   }
-  const world = new SimWorld(Jolt, scene, { hz, ...(opts?.flowFacts === false ? { flowFacts: false } : {}), ...(opts?.wakeAllParts ? { wakeAllParts: true } : {}) })
+  const engine = new SimulationEngine(Jolt, scene, { hz, ...(opts?.flowFacts === false ? { flowFacts: false } : {}), ...(opts?.wakeAllParts ? { wakeAllParts: true } : {}) })
+  const { world } = engine
   // what onFrame may ask beyond the frame, each read only when asked (the cargo snapshots' contacts)
   const frameExtras: FrameExtras = { contacts: () => world.cargoContacts() }
   // The scan time Play uses: the project's own (what the editor loads, sceneFile.ts), or the editor's default when it
@@ -460,7 +461,7 @@ export function runProjectTest(
       const toParts = plain && others.length === 0 ? plcOut : { ...plcOut, ...Object.assign({}, ...others.map((o) => o.out)), ...overlay, ...faultToPart }
       world.setBehaviorInputTags(toParts)
       const t1 = performance.now()
-      world.step()
+      engine.step()
       simMs += performance.now() - t1
 
       // sample after the step: the table the checks see = part tags, then the PLC's own
@@ -561,7 +562,7 @@ export function runProjectTest(
     // the run is over: a stall still going is closed with how long it lasted
     flow = world.flowFactsOf({ finish: true })
   } finally {
-    world.dispose()
+    engine.dispose()
   }
 
   return { ...evaluator.finalize(), facts: [...flow.facts], factsOverflow: flow.overflow }

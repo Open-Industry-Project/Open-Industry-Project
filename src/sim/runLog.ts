@@ -12,7 +12,7 @@ export interface RunLog {
   cutoff?: 'budget' | 'controller' | 'fault' | 'disabled'
 }
 
-/** Owned by the simulation worker. Messages arrive structured-cloned and are treated as immutable.
+/** The engine retains immutable scene and input messages.
  * Reserve the start scene separately. Never evict inputs needed to reproduce the prefix. */
 export class RunRecorder {
   private readonly inputs: RunLog['inputs'] = []
@@ -52,7 +52,7 @@ export class RunRecorder {
 
   read(w: SimWorld): RunLog {
     return this.stopped ?? {
-      scene: this.scene, hz: this.hz, inputs: this.inputs, checks: this.checks,
+      scene: this.scene, hz: this.hz, inputs: this.inputs.slice(), checks: this.checks.slice(),
       end: w.stepCount, finalWorld: w.stateHash(),
     }
   }
