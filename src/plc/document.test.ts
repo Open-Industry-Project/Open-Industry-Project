@@ -9,6 +9,7 @@ import {
   addBlock,
   blockNameError,
   declaredName,
+  documentReader,
   defaultBlockName,
   deleteBlock,
   flattenDocument,
@@ -17,11 +18,22 @@ import {
   renameBlock,
   type NewBlockKind,
 } from './document'
-import { parseAndCheck } from './checker'
+import { compile } from './compile'
 import { CONFORMANCE_CASES } from './conformanceCases'
 
 /** compare ST ignoring only whitespace runs, so a real change of meaning cannot hide */
 const norm = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
+it('keeps the organizer identical to a fresh read through moves, renames and unfinished syntax', () => {
+  const read = documentReader()
+  const a = '(* FUNCTION_BLOCK Wrong *) FUNCTION_BLOCK LongStationName VAR n : INT; END_VAR n := 1; END_FUNCTION_BLOCK'
+  const b = 'FUNCTION Counter : INT Counter := 0; END_FUNCTION'
+  const base = a + '\n' + b
+  for (const text of [base, base.replace('1;', '123;'), b + '\n' + a, base.replace('LongStationName', 'Pump'),
+    base.replace('Counter := 0', "Counter := '"), '(*' + base, base, base + '\n' + b, '']) {
+    expect(read(text)).toStrictEqual(parseDocument(text))
+  }
+})
 
 describe('a program is its blocks, in the order they were written', () => {
   const SRC = `TYPE Span : STRUCT lo : INT; hi : INT; END_STRUCT; END_TYPE
@@ -90,19 +102,13 @@ describe('declaredName reads the declaration, not the prose around it', () => {
 describe('splitting and rejoining changes nothing', () => {
   const valid = CONFORMANCE_CASES.filter((c) => !c.rejects)
 
-  it('gives every corpus program back, and it still compiles', () => {
+  it('keeps every corpus program valid and stable after splitting and rejoining', () => {
     for (const c of valid) {
-      const flat = flattenDocument(parseDocument(c.src))
+      const doc = parseDocument(c.src)
+      const flat = flattenDocument(doc)
       expect(norm(flat), c.name).toBe(norm(c.src))
-      expect(() => parseAndCheck(flat), c.name).not.toThrow()
-    }
-  })
-
-  it('is a fixpoint: a second trip moves nothing', () => {
-    for (const c of valid) {
-      const once = parseDocument(c.src)
-      const twice = parseDocument(flattenDocument(once))
-      expect(twice, c.name).toEqual(once)
+      expect(() => compile(flat), c.name).not.toThrow()
+      expect(parseDocument(flat), c.name).toEqual(doc)
     }
   })
 })
@@ -151,7 +157,7 @@ describe('adding a block', () => {
     // arrives broken is a command nobody uses twice
     for (const kind of KINDS) {
       const { source } = addBlock(PROGRAM, kind)
-      expect(() => parseAndCheck(source), kind).not.toThrow()
+      expect(() => compile(source), kind).not.toThrow()
     }
   })
 
@@ -159,7 +165,7 @@ describe('adding a block', () => {
     let src = PROGRAM
     for (let i = 0; i < 3; i++) src = addBlock(src, 'functionBlock').source
     expect(parseDocument(src).blocks.map((b) => b.name)).toEqual(['Block1', 'Block2', 'Block3', ''])
-    expect(() => parseAndCheck(src)).not.toThrow()
+    expect(() => compile(src)).not.toThrow()
     // including names taken by something that is not a block at all
     expect(defaultBlockName('VAR Flag1 : BOOL; END_VAR\nFlag1 := TRUE;', 'global')).toBe('Flag2')
   })
@@ -192,7 +198,7 @@ l(s := TRUE);`
     expect(source).toContain('FUNCTION_BLOCK Seal')
     expect(source).toContain('VAR l : Seal; END_VAR') // the type reference in the body followed
     expect(source).not.toMatch(/\bLatch\b(?![^(]*\*\))/) // no code mentions the old name
-    expect(() => parseAndCheck(source)).not.toThrow()
+    expect(() => compile(source)).not.toThrow()
     expect(parseDocument(source).blocks[0]!.name).toBe('Seal')
   })
 
@@ -211,7 +217,7 @@ l(s := TRUE);`
     const { source } = renameBlock(src, 0, 'Halve')
     expect(source).toContain('Halve := v / 2;')
     expect(source).toContain('n := Halve(8);')
-    expect(() => parseAndCheck(source)).not.toThrow()
+    expect(() => compile(source)).not.toThrow()
   })
 
   it('says why a name is refused, before anything is applied', () => {
@@ -261,7 +267,7 @@ n := 1;`
     expect(source).not.toContain('Latch')
     expect(source).not.toContain('documents the latch')
     expect(parseDocument(source).blocks.map((b) => b.name)).toEqual(['Other', ''])
-    expect(() => parseAndCheck(source)).not.toThrow()
+    expect(() => compile(source)).not.toThrow()
   })
 
   it('refuses the program body: that is the part that runs', () => {
@@ -294,7 +300,7 @@ a();`
     const { source, index } = moveBlock(SRC, 1, 0)
     expect(order(source)).toEqual(['B', 'A', 'Main'])
     expect(index).toBe(0)
-    expect(() => parseAndCheck(source)).not.toThrow()
+    expect(() => compile(source)).not.toThrow()
   })
 
   it('keeps the program body last - a POU below it would not be a POU', () => {
@@ -340,7 +346,7 @@ ${CONFIG}`
 
   it('still flattens back to the file as written, so seeing it reorders nothing', () => {
     expect(flattenDocument(parseDocument(SOURCE))).toBe(SOURCE)
-    expect(() => parseAndCheck(flattenDocument(parseDocument(SOURCE)))).not.toThrow()
+    expect(() => compile(flattenDocument(parseDocument(SOURCE)))).not.toThrow()
   })
 
   it('can be deleted from the strip, leaving the code', () => {
@@ -360,7 +366,7 @@ Level := Level + 1;`)
   it('takes a new POU above the code, where the grammar wants it', () => {
     const edit = addBlock(SOURCE, 'functionBlock', 'Latch')
     expect(parseDocument(edit.source).blocks.map((b) => b.kind)).toEqual(['functionBlock', 'program', 'configuration'])
-    expect(() => parseAndCheck(edit.source)).not.toThrow()
+    expect(() => compile(edit.source)).not.toThrow()
   })
 
   it('reads the same either side of the code', () => {
@@ -398,7 +404,7 @@ END_CONFIGURATION`
     const blocks = parseDocument(generated).blocks
     expect(blocks.map((b) => `${b.kind}:${b.name}`)).toEqual(['programPou:Mixer', 'program:', 'configuration:Config0'])
     expect(flattenDocument({ blocks })).toBe(generated)
-    expect(() => parseAndCheck(generated)).not.toThrow()
+    expect(() => compile(generated)).not.toThrow()
   })
 
   it('leaves a file with no configuration alone', () => {

@@ -10,11 +10,12 @@
 // still runs after it.
 
 import type { Controller } from '../core/controller'
+import { controllerTag, splitControllerTag } from '../core/io/controllerTag'
+import { withoutConnections } from '../core/scene/machineReferences'
 import { DEFAULT_TASK_PRIORITY } from './controller'
-import { addBlock, blockNameError, parseDocument, renameBlock } from './document'
-import { KEYWORDS } from './lexer'
-import type { parse } from './parser'
-import { parseStructure } from './structure'
+import { type ProgramKind, addBlock, blockNameError, parseDocument, renameBlock } from './document'
+import { controllerCompiler } from './controllerCompiler'
+import { KEYWORDS } from './keywords'
 import { identKey } from './program'
 
 /** One tag an edit renames: what parts are wired to now, and what they must be wired to after. */
@@ -23,18 +24,66 @@ export interface TagRename {
   to: string
 }
 
-const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/
-
-/** A tolerant parse: code outside every PROGRAM beside PROGRAMs is only legal once a table runs it, and
- *  these queries are asked of the program alone, often mid-edit. Null when it does not even tokenize. */
-function tolerantParse(source: string): ReturnType<typeof parse> | null {
-  return parseStructure(source).ast // (shared with every other reader of this text: structure.ts)
+/** PLC identifiers ignore case. The controller prefix selects a link by its exact name. */
+function tagKey(path: string): string {
+  const { controller, local } = splitControllerTag(path)
+  return controllerTag(controller, identKey(local))
 }
+
+/** Prefer an exact wire, then its closest renamed parent. Only peel complete
+ * IEC members, bit selectors or numeric indices, keeping the suffix as written. */
+export function tagRenamer(renames: readonly TagRename[]) {
+  const names = new Map(renames.map(r => [tagKey(r.from.trim()), r.to]))
+  return (path: string): string | undefined => {
+    const name = path.trim()
+    let base = name
+    while (base) {
+      const replacement = names.get(tagKey(base))
+      if (replacement !== undefined) return replacement + name.slice(base.length)
+      const tail = /(?:\.(?:[A-Za-z_]\w*|\d+)|\[-?\d+(?:\s*,\s*-?\d+)*\])$/.exec(base)
+      if (!tail) break
+      base = base.slice(0, tail.index)
+    }
+  }
+}
+
+/** Move both ends in one pass. An agent or CLI may spell the old IEC name in a different case. */
+export function renameLinkedTags(controller: Controller, renames: readonly TagRename[]): Controller {
+  if (!renames.length) return controller
+  const renamed = tagRenamer(renames)
+  let changed = false
+  const programs = controller.programs.map((p) => {
+    if (!p.ports?.length && !p.parameters?.length) return p
+    function rename<T extends { variable: string }>(target: T): T {
+      const next = renamed(p.name + '.' + target.variable)
+      if (!next?.startsWith(p.name + '.')) return target
+      changed = true
+      return { ...target, variable: next.slice(p.name.length + 1) }
+    }
+    const ports = p.ports?.map((port) => !port.signals ? port : {
+      ...port,
+      signals: port.signals.map(rename),
+    })
+    const parameters = p.parameters?.map(param => ({
+      ...param, targets: param.targets.map(t => t.kind === 'plc' ? rename(t) : t),
+    }))
+    return { ...p, ...(ports && { ports }), ...(parameters && { parameters }) }
+  })
+  const links = controller.links?.map((link) => {
+    const from = renamed(link.from) ?? link.from
+    const to = renamed(link.to) ?? link.to
+    if (from === link.from && to === link.to) return link
+    changed = true
+    return { ...link, from, to }
+  })
+  return changed ? { ...controller, programs, ...(links ? { links } : {}) } : controller
+}
+
+const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** The VAR_INPUT and VAR_OUTPUT names of a PROGRAM type: the variables that are an instance's tags. */
 function ioNames(source: string, type: string): string[] {
-  const def = tolerantParse(source)?.programDefs.find((p) => identKey(p.name) === identKey(type))
-  return (def?.decls ?? []).filter((d) => d.section === 'VAR_INPUT' || d.section === 'VAR_OUTPUT').map((d) => d.name)
+  return controllerCompiler()?.queryJson<string[]>(2, source, { kind: 'programIoNames', type }) ?? []
 }
 
 /** Every tag of an instance of `type` called `from`, renamed to `to`. */
@@ -59,7 +108,7 @@ export function addProgram(
   source: string,
   controller: Controller,
   task?: string,
-  kind: 'programPou' | 'ladderProgram' = 'programPou',
+  kind: ProgramKind = 'programPou',
 ): { source: string; controller: Controller; index: number } {
   const edit = addBlock(source, kind)
   const type = parseDocument(edit.source).blocks[edit.index]?.name ?? ''
@@ -127,6 +176,7 @@ export function renameTask(controller: Controller, index: number, name: string):
   const to = name.trim()
   if (!old || to === old.name) return controller
   return {
+    ...controller,
     tasks: controller.tasks.map((t, i) => (i === index ? { ...t, name: to } : t)),
     programs: controller.programs.map((p) => (p.task !== undefined && identKey(p.task) === identKey(old.name) ? { ...p, task: to } : p)),
   }
@@ -169,10 +219,13 @@ export function renameProgram(source: string, controller: Controller, index: num
   const old = controller.programs[index]
   const to = name.trim()
   if (!old || to === old.name) return { controller, renames: [] }
-  return {
-    controller: { ...controller, programs: controller.programs.map((p, i) => (i === index ? { ...p, name: to } : p)) },
-    renames: old.type !== undefined ? instanceRenames(source, old.type, old.name, to) : [],
-  }
+  const device = controller.devices?.find(d => d.name === old.machinePlc)
+  const renames = old.type !== undefined ? instanceRenames(device?.source ?? source, old.type, old.name, to) : []
+  const programs = controller.programs.map((p, i) => (i === index ? { ...p, name: to } : p))
+  if (device) controller = { ...controller, devices: controller.devices!.map(d => d !== device ? d : {
+    ...d, programs: d.programs.map(p => p.binding === old.name ? { ...p, binding: to } : p),
+  }) }
+  return { controller: renameLinkedTags({ ...controller, programs }, renames), renames }
 }
 
 /**
@@ -212,13 +265,16 @@ export function setProgramTask(controller: Controller, index: number, task: stri
 
 /** Point program instance `index` at another PROGRAM type, or with null at the code outside every PROGRAM. */
 export function setProgramType(controller: Controller, index: number, type: string | null): Controller {
+  const root = controller.programs[index]?.machineRoot
+  if (root && type === null) controller = withoutConnections(controller, (c) => c.a.root === root || c.b.root === root)
   return {
     ...controller,
     programs: controller.programs.map((p, i) => {
       if (i !== index) return p
-      const { name, task, plc } = p
+      if (type !== null) return { ...p, type }
+      const { name, task } = p
       // the code outside every PROGRAM is the default controller's, so an instance pointed at it leaves its controller
-      return { name, ...(type !== null ? { type } : {}), ...(task !== undefined ? { task } : {}), ...(plc !== undefined && type !== null ? { plc } : {}) }
+      return { name, ...(task !== undefined ? { task } : {}) }
     }),
   }
 }
@@ -236,7 +292,19 @@ export function moveProgram(controller: Controller, index: number, delta: number
 
 /** Take program instance `index` out of the controller. Its PROGRAM stays in the code, unrun. */
 export function removeProgram(controller: Controller, index: number): Controller {
-  return { ...controller, programs: controller.programs.filter((_, i) => i !== index) }
+  const old = controller.programs[index]
+  if (!old) return controller
+  if (controller.devices?.some(d => d.name === old.machinePlc)) {
+    controller = { ...controller, devices: controller.devices.map(d => d.name !== old.machinePlc ? d : {
+      ...d, programs: d.programs.map(p => p.binding === old.name ? { ...p, binding: undefined } : p),
+    }) }
+  }
+  if (old.machineRoot) controller = withoutConnections(controller, (c) => c.a.root === old.machineRoot || c.b.root === old.machineRoot)
+  const { links, ...table } = controller
+  const programs = table.programs.filter((_, i) => i !== index)
+  const prefix = identKey(old.name) + '.'
+  const kept = links?.filter((link) => !identKey(link.from).startsWith(prefix) && !identKey(link.to).startsWith(prefix))
+  return { ...table, programs, ...(kept?.length ? { links: kept } : {}) }
 }
 
 /**
@@ -249,10 +317,10 @@ export function renameProgramType(source: string, controller: Controller, from: 
   const taken = controller.programs.map((p) => p.name)
   const renames: TagRename[] = []
   const programs = controller.programs.map((p) => {
-    if (p.type === undefined || identKey(p.type) !== identKey(from)) return p
+    if (p.type === undefined || identKey(p.type) !== identKey(from) || controller.devices?.some(d => d.name === p.machinePlc)) return p
     const follows = identKey(p.name) === identKey(from) && !taken.some((n) => n !== p.name && identKey(n) === identKey(to))
     if (follows) renames.push(...instanceRenames(source, to, p.name, to))
     return { ...p, type: to, ...(follows ? { name: to } : {}) }
   })
-  return { controller: { ...controller, programs }, renames }
+  return { controller: renameLinkedTags({ ...controller, programs }, renames), renames }
 }

@@ -3,7 +3,7 @@
 // (inputs, outputs, setInput, get) speaks addresses while the watch table keeps speaking names.
 
 import { describe, expect, it } from 'vitest'
-import { diagnostics } from './checker'
+import { diagnostics } from './diagnostics'
 import { exportProgram, toPlcopenXml } from './exchange/export'
 import { renderIecText } from './exchange/exportText'
 import { importIecText } from './exchange/importText'
@@ -131,7 +131,7 @@ describe('located variables: what the checker refuses', () => {
     refuses('VAR a AT %IX0.0 : INT; END_VAR', /'a' is INT, which does not fit the bit address %IX0.0; a bit holds BOOL/)
     refuses('VAR a AT %IW0 : BOOL; END_VAR', /'a' is BOOL, which does not fit the word address %IW0; a word holds INT, UINT, WORD/)
     refuses('VAR a AT %QD1 : INT; END_VAR', /double-word holds DINT, UDINT, DWORD, REAL/)
-    refuses('VAR a AT %IL0 : LREAL; END_VAR', /long-word \(64-bit\) address, which is not supported/)
+    refuses('VAR a AT %IL0 : REAL; END_VAR', /long-word holds LINT, ULINT, LWORD, LREAL/)
     refuses('VAR a AT %IW0 : TIME; END_VAR', /'a' is TIME, which does not fit/)
   })
 
@@ -155,11 +155,7 @@ describe('located variables: what the checker refuses', () => {
     refuses('VAR_OUTPUT a AT %QX0.0 : BOOL; END_VAR', /\(not VAR_OUTPUT\)/)
   })
 
-  it('a located variable in a function block or a function', () => {
-    refuses(
-      'FUNCTION_BLOCK Motor\nVAR run AT %QX0.0 : BOOL; END_VAR\nrun := TRUE;\nEND_FUNCTION_BLOCK\nVAR m : Motor; END_VAR\nm();',
-      /a function block cannot declare a located variable/,
-    )
+  it('a located variable in a function', () => {
     refuses('FUNCTION Probe : BOOL\nVAR x AT %IX0.0 : BOOL; END_VAR\nProbe := x;\nEND_FUNCTION', /a function cannot declare a located variable/)
   })
 
@@ -206,8 +202,9 @@ END_CONFIGURATION`,
     expect(p.inputs).not.toContain('%I*')
   })
 
-  it('a direct address in code, which has to be a declared variable here', () => {
-    refuses('VAR q : BOOL; END_VAR\nq := %IX0.0;', /a direct address cannot be used in code here; declare a variable at it \(VAR name AT %IX0.0/)
+  it('a direct input as a destination, or an incomplete direct address', () => {
+    refuses('%IX0.0 := TRUE;', /%IX0.0 is a read-only input/)
+    refuses('VAR q : BOOL; END_VAR\nq := %I*;', /incomplete address/)
   })
 
   it('reports every located mistake at the address, and keeps going', () => {

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import * as lexer from './lexer'
-import { lex } from './lexer'
-import { sourceWords, tokenAt } from './sourceFacts'
+import { controllerCompiler } from './controllerCompiler'
+import { sourceWords, valueRefs } from './sourceFacts'
 import { udtError } from './udt'
 import { blockNameError } from './document'
 
@@ -35,17 +34,7 @@ END_LADDER
 END_PROGRAM
 `
 
-describe('sourceWords: the names a text spells, once per text', () => {
-  it('answers the same text with the same object, without reading it again', () => {
-    const first = sourceWords(PROGRAM)
-    const spy = vi.spyOn(lexer, 'lex')
-    // (a different string object with the same characters: the key is the text, not the reference)
-    const again = sourceWords(`${PROGRAM.slice(0, 40)}${PROGRAM.slice(40)}`)
-    expect(again).toBe(first)
-    expect(spy).not.toHaveBeenCalled()
-    spy.mockRestore()
-  })
-
+describe('sourceWords', () => {
   it('folds identifiers, keeps keywords apart, and answers an edited text afresh', () => {
     const before = sourceWords(PROGRAM)!
     expect(before.idents.has('COUNT')).toBe(true)
@@ -54,34 +43,14 @@ describe('sourceWords: the names a text spells, once per text', () => {
     expect(before.idents.has('ADDED')).toBe(false)
     const edited = PROGRAM.replace('Count : INT;', 'Count : INT;\n  Added : BOOL;')
     const after = sourceWords(edited)!
-    expect(after).not.toBe(before)
     expect(after.idents.has('ADDED')).toBe(true)
     // ...and the text before the edit still has its own answer (an undo lands on it)
     expect(sourceWords(PROGRAM)!.idents.has('ADDED')).toBe(false)
   })
 
-  it('is null for a text that does not tokenize, and remembers that too', () => {
+  it('returns null for an unterminated comment', () => {
     const broken = `${PROGRAM}\n(* never closed`
     expect(sourceWords(broken)).toBeNull()
-    expect(sourceWords(broken)).toBeNull()
-  })
-
-  it('keeps only the few texts in play', () => {
-    const first = sourceWords(PROGRAM)
-    for (let i = 0; i < 6; i++) sourceWords(`${PROGRAM}(* ${i} *)`)
-    expect(sourceWords(PROGRAM)).not.toBe(first) // pushed out, read again - and equal
-    expect(sourceWords(PROGRAM)!.idents.has('COUNT')).toBe(true)
-  })
-})
-
-describe('tokenAt: a token by its offset', () => {
-  it('finds what findIndex found, and -1 where no token begins', () => {
-    const toks = lex(PROGRAM)
-    // (what the binary search stands on: the lexer emits tokens in source order - ladder and pragmas included)
-    for (let i = 1; i < toks.length; i++) expect(toks[i]!.pos.offset).toBeGreaterThan(toks[i - 1]!.pos.offset)
-    for (const i of [0, 1, 7, toks.length - 1]) expect(tokenAt(toks, toks[i]!.pos.offset)).toBe(toks.findIndex((t) => t.pos.offset === toks[i]!.pos.offset))
-    expect(tokenAt(toks, toks[1]!.pos.offset + 1)).toBe(toks.findIndex((t) => t.pos.offset === toks[1]!.pos.offset + 1))
-    expect(tokenAt(toks, -5)).toBe(-1)
   })
 })
 
@@ -97,10 +66,9 @@ describe('the validators a dialog runs per keystroke answer from the facts', () 
 
   it('does not walk the program again for the second keystroke', () => {
     udtError(PROGRAM, { name: 'Fre', members: [{ name: 'A', type: 'BOOL' }] })
-    const spy = vi.spyOn(lexer, 'lex')
+    const spy = vi.spyOn(controllerCompiler()!, 'sourceWords')
     udtError(PROGRAM, { name: 'Fres', members: [{ name: 'A', type: 'BOOL' }] })
     blockNameError(PROGRAM, 1, 'Fres')
-    // (document.ts names a block through the lexer on the block's own small text; the PROGRAM text is never re-lexed)
     expect(spy.mock.calls.filter(([text]) => text === PROGRAM)).toHaveLength(0)
     spy.mockRestore()
   })
@@ -109,5 +77,29 @@ describe('the validators a dialog runs per keystroke answer from the facts', () 
     expect(blockNameError(PROGRAM, 1, 'Count')).toMatch(/already used/)
     expect(blockNameError(PROGRAM, 1, 'fill')).toBeNull() // re-spelling itself
     expect(blockNameError(PROGRAM, 1, 'Fresh')).toBeNull()
+  })
+})
+
+describe('valueRefs (inline value overlay anchors)', () => {
+  it('skips comments and keywords/types, keeps every use of a variable', () => {
+    const src = 'VAR x : BOOL; END_VAR\n(* x here *) x := x AND TRUE; // x there'
+    expect(valueRefs(src).map((r) => r.name)).toEqual(['x', 'x', 'x'])
+  })
+
+  it('collapses an FB member access into one reference spanning inst..member', () => {
+    const refs = valueRefs('Lamp := OnDelay.Q;')
+    expect(refs).toEqual([
+      { name: 'Lamp', from: 0, to: 4 },
+      { name: 'OnDelay.Q', from: 8, to: 17 }, // box anchored just after '.Q'
+    ])
+  })
+
+  it('keeps AND/NOT as keywords, not references, around a member access', () => {
+    const names = valueRefs('Lamp := OnDelay.Q AND NOT Stop;').map((r) => r.name)
+    expect(names).toEqual(['Lamp', 'OnDelay.Q', 'Stop'])
+  })
+
+  it('returns [] for a source that cannot be lexed', () => {
+    expect(valueRefs('a := @bad;')).toEqual([]) // '@' is not a valid character
   })
 })

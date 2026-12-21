@@ -1,7 +1,7 @@
 // The ST conformance corpus: the single source of truth for "what the standard says
 // this program does", read by two independent checkers:
 //
-//   - src/plc/conformance.test.ts runs every case on both scan engines, asserting the goldens below.
+//   - src/plc/conformance.test.ts runs the typed engine against the goldens below.
 //   - scripts/oracle-matiec.mjs replays every case, rendered as a spec-legal IEC
 //     program, through MATIEC (`iec2c`), an external compiler.
 //
@@ -21,7 +21,7 @@ export interface Step {
   expect?: Record<string, TagValue>
   /** float expectations checked with toBeCloseTo (accumulated timer clocks etc.) */
   close?: Record<string, number>
-  /** the scan must fault on both engines; ends the case */
+  /** A scan fault ends the case. */
   throws?: RegExp
 }
 
@@ -72,19 +72,19 @@ const OUTSIDE_EVERY_POU =
  * in one place because several cases share it word for word, and copies would drift apart.
  */
 const WSTRING_WITHHELD =
-  'NEITHER external compiler can check a WSTRING beyond its declaration, as measured. MATIEC parses the type and a double-quoted literal, then stops on the literal with an internal compiler error (generate_c_base.cc), and its string functions and comparisons take no WSTRING. STruC++ 0.6.2 compiles the declaration, the literal with its escapes, an assignment and the two conversions, and refuses a STRING stored into a WSTRING, but its runtime has no string function or comparison for the type and it reads no WSTRING[n]. Both scan engines are held to these goldens instead.'
+  'NEITHER external compiler can check a WSTRING beyond its declaration, as measured. MATIEC parses the type and a double-quoted literal, then stops on the literal with an internal compiler error (generate_c_base.cc), and its string functions and comparisons take no WSTRING. STruC++ 0.6.2 compiles the declaration, the literal with its escapes, an assignment and the two conversions, and refuses a STRING stored into a WSTRING, but its runtime has no string function or comparison for the type and it reads no WSTRING[n]. The typed engine runs these goldens in-process.'
 
 const FB_ARRAY_UNCHECKABLE =
-  'no external compiler here can build it. MATIEC (2nd edition) has no arrays of function-block instances and refuses the declaration ("invalid item data type in array specification"), and STruC++ 0.6.2 cannot parse a call on an array element ("Expected `Assign`, found `(`"), so it never reaches the check. The goldens are checked in-process, through both engines'
+  'no external compiler here can build it. MATIEC (2nd edition) has no arrays of function-block instances and refuses the declaration ("invalid item data type in array specification"), and STruC++ 0.6.2 cannot parse a call on an array element ("Expected `Assign`, found `(`"), so it never reaches the check. The goldens are checked in-process'
 
 /** The same limit, for a `rejects` case: both compilers answer, but not about the rule the case is for. */
 const FB_ARRAY_REJECT_UNCHECKABLE =
-  'MATIEC refuses this program before reaching the rule it is about, because it has no arrays of function-block instances at all, so its rejection says nothing about the rule; STruC++ is not the strictness oracle (see scripts/oracle-strucpp.mjs). The rule is checked in-process, through both engines'
+  'MATIEC refuses this program before reaching the rule it is about, because it has no arrays of function-block instances at all, so its rejection says nothing about the rule; STruC++ is not the strictness oracle (see scripts/oracle-strucpp.mjs). The rule is checked in-process'
 
 /** Why a starting value that mixes the two kinds of list cannot reach an external compiler, as
  *  measured; shared by every case that nests one kind of list inside the other. */
 const STRUCTURED_LIST_UNCHECKABLE =
-  'no external compiler here can check it. MATIEC takes a (field := ...) list, nested ones included, but refuses the two kinds of list mixed: a [...] list inside a struct\'s initializer, or field lists inside an array\'s [...] list, whether the array type is named or spelled out ("Initialization element identifier (...) is not declared in referenced structure/FB scope, or is set to value of incompatible datatype"). STruC++ 0.6.2 has no structured initial values at all. The goldens are checked in-process, through both engines'
+  'no external compiler here can check it. MATIEC takes a (field := ...) list, nested ones included, but refuses the two kinds of list mixed: a [...] list inside a struct\'s initializer, or field lists inside an array\'s [...] list, whether the array type is named or spelled out ("Initialization element identifier (...) is not declared in referenced structure/FB scope, or is set to value of incompatible datatype"). STruC++ 0.6.2 has no structured initial values at all. The goldens are checked in-process'
 
 /** Why an object-oriented case is an edition difference: measured against STruC++ 0.6.2. */
 const OOP_EDITION =
@@ -92,11 +92,11 @@ const OOP_EDITION =
 
 /** The same limit, for a `rejects` case. */
 const OOP_REJECT_UNCHECKABLE =
-  'MATIEC refuses this program before reaching the rule it is about, because it has no object orientation at all, so its rejection says nothing about the rule; STruC++ is not the strictness oracle (see scripts/oracle-strucpp.mjs). The rule is checked in-process, through both engines'
+  'MATIEC refuses this program before reaching the rule it is about, because it has no object orientation at all, so its rejection says nothing about the rule; STruC++ is not the strictness oracle (see scripts/oracle-strucpp.mjs). The rule is checked in-process'
 
 /** Why the interface-variable cases reach no external compiler, as measured. */
 const OOP_IFACE_UNCHECKABLE =
-  'no external compiler here has interface VARIABLES. STruC++ 0.6.2 has interfaces as signatures a block IMPLEMENTS, but refuses an instance assigned to a variable of one ("Cannot assign BELT to IDRIVE") and crashes when one is the input of a block; MATIEC has no object orientation. The goldens are checked in-process, through both engines'
+  'no external compiler here has interface VARIABLES. STruC++ 0.6.2 has interfaces as signatures a block IMPLEMENTS, but refuses an instance assigned to a variable of one ("Cannot assign BELT to IDRIVE") and crashes when one is the input of a block; MATIEC has no object orientation. The goldens are checked in-process'
 
 /** Why a case mixing integer families, or an integer with a real, reaches no external compiler. */
 const WIDE_MIX_UNCHECKED =
@@ -424,7 +424,7 @@ e1 := arr[1]; e2 := arr[2]; top := arr[i].%X31;`,
           { expect: { w: 8, e1: 16, e2: 2147483649, top: true } },
           { in: { set: false }, expect: { w: 0, e1: 0, e2: 2147483648, top: true } },
         ],
-        oracle: { skip: 'partial access (`.%Xn`) is an IEC 3rd-edition feature, which MATIEC, a 2nd-edition compiler, does not read; not yet replayed on STruC++, so the goldens are checked in-process, through both engines' },
+        oracle: { skip: 'partial access (`.%Xn`) is an IEC 3rd-edition feature, which MATIEC, a 2nd-edition compiler, does not read; not yet replayed on STruC++, so the goldens are checked in-process' },
       },
     ],
   },
@@ -1309,14 +1309,13 @@ q := F(TRUE);`,
     title: 'arrays and structs are values, copied whole',
     cases: [
       {
-        // An index outside its declared range faults here, naming the index and the range, on both
-        // engines. MATIEC does not check: it emits C, which reads past the array. A simulator
+        // An index outside its declared range faults here, naming the index and the range.
+        // MATIEC does not check: it emits C, which reads past the array. A simulator
         // that returned the neighbouring bytes would hide the bug where it is cheapest to find, and
         // it would show up on the real line instead.
         //
-        // The write half has no case here. An out-of-range store is undefined behaviour in C, so
-        // an external compiler would corrupt its own harness. It is tested on the helpers directly,
-        // in builtins.test.ts.
+        // An out-of-range store is undefined in C and could corrupt the external
+        // replay harness. plc.test.ts checks the write fault in-process.
         name: 'an array index outside its bounds faults',
         src: `VAR a : ARRAY [0..3] OF INT := [10, 11, 12, 13]; i : INT := 9; v : INT; END_VAR
 v := a[i];`,
@@ -1364,7 +1363,7 @@ b2 := b[2]; a2 := a[2];`,
           { expect: { b2: 2, a2: 20 } }, // copied before the write
           { expect: { b2: 20, a2: 20 } }, // and copied again, write included, on the next scan
         ],
-        oracle: { editionReject: 'MATIEC gives every anonymous ARRAY declaration a type of its own, so two arrays declared identically still do not assign ("Incompatible data types for \':=\' operation"). STruC++ (3rd edition) builds it. A named array type would satisfy MATIEC, but this subset has no TYPE ... : ARRAY declarations yet.' },
+        oracle: { editionReject: 'MATIEC gives every anonymous ARRAY declaration a type of its own, so two arrays declared identically still do not assign ("Incompatible data types for \':=\' operation"). STruC++ (3rd edition) builds it. Use one named array type for both declarations to satisfy MATIEC.' },
       },
       {
         // a struct input is taken by value, and a struct output is read back through the instance
@@ -1536,8 +1535,8 @@ chained := 2.0 ** 3.0 ** 2.0;`,
       {
         // the qualified spelling in every place a member can appear: an initial value, a store, a
         // CASE label and a comparison. The initial value is the one place in this corpus where an
-        // enumeration starts somewhere other than its first member, so it checks that both engines
-        // keep a declared starting value.
+        // enumeration starts somewhere other than its first member, so it checks that the engine
+        // keeps a declared starting value.
         name: 'Mode#Member names an enumeration value wherever a member can go',
         src: `TYPE Mode : (Idle, Running, Faulted); END_TYPE
 VAR_INPUT go : BOOL; END_VAR
@@ -1617,13 +1616,13 @@ f := ADD(IN3 := 3, IN1 := 1, IN2 := 2);`,
         ],
       },
       {
-        name: 'a formal call of a standard function that leaves an input out is rejected',
-        src: 'VAR x : INT; n : INT; END_VAR\nn := LIMIT(IN := x, MX := 9);',
-        steps: [],
-        rejects: /'LIMIT' input 'MN' is not given/,
-        oracle: {
-          skip: "MATIEC builds it, leaving MN at its type's zero, as a user FUNCTION's omitted input is left at its start value. This engine asks for every input of a STANDARD function: which type that zero has is overload resolution's to say (LIMIT is generic), and a program that means 0 can write it. A limit of this subset, stricter than the standard, so it is withheld rather than claimed",
-        },
+        name: 'an omitted standard function input takes its type default',
+        src: 'VAR_INPUT x : INT; END_VAR\nVAR_OUTPUT n : INT; END_VAR\nn := LIMIT(IN := x, MX := 9);',
+        steps: [
+          { in: { x: -3 }, expect: { n: 0 } },
+          { in: { x: 5 }, expect: { n: 5 } },
+          { in: { x: 12 }, expect: { n: 9 } },
+        ],
       },
       {
         name: 'a formal call naming an input the function does not have is rejected',
@@ -1663,8 +1662,7 @@ m := Idle;`,
     title: 'named types: TYPE Name : ARRAY and plain aliases',
     cases: [
       {
-        // A subrange place holds its declared bounds at run time, on both engines (checkRange),
-        // applied after the width coercion and before the store.
+        // Check subrange bounds after width coercion and before the store.
         name: 'a store outside a subrange faults',
         src: `TYPE Percent : INT (0..100); END_TYPE
 VAR n : INT := 250; level : Percent; END_VAR
@@ -1705,7 +1703,7 @@ b2 := b[2]; a2 := a[2];`,
           { expect: { b2: 4, a2: 20 } },
           { expect: { b2: 40, a2: 20 } }, // doubled from a as last scan's write left it
         ],
-        oracle: { skip: 'MATIEC compiles this program, which is its verdict that the ST is valid, but the C it generates cannot pass an array into a function or take one back as the result ("aggregate value used where an integer was expected"), so the replay has nothing to run. STruC++ (3rd edition) builds it. The goldens are checked in-process, through both engines' },
+        oracle: { skip: 'MATIEC compiles this program, which is its verdict that the ST is valid, but the C it generates cannot pass an array into a function or take one back as the result ("aggregate value used where an integer was expected"), so the replay has nothing to run. STruC++ (3rd edition) builds it. The goldens are checked in-process' },
       },
       {
         // the addend is `inc`, not `step`: MATIEC reserves STEP, a Sequential Function Chart keyword,
@@ -1846,7 +1844,7 @@ p.id := 2;`,
         // Two names here are chosen to pass MATIEC, both measured in CI, because
         // a case about order must not fail over a name:
         //   - the input is `inc`, not `step` - STEP is an SFC keyword to a 2nd-edition compiler,
-        //     so it cannot sit in identifier position; our engine has no SFC and takes it. The
+        //     so it cannot sit in identifier position; our engine accepts it as a variable. The
         //     same spelling in the VAR_GLOBAL case below is invisible only because that case is
         //     withheld from the oracle.
         //   - the output is `halved`, not `half` - IEC identifiers are case-insensitive and the
@@ -2170,12 +2168,18 @@ st(text := w); out := Wrap(w); n := st.len; l := st.last;`,
         oracle: { skip: WSTRING_WITHHELD },
       },
       {
-        // strictness, and the one WSTRING rule an external compiler checks here: no literal is involved
-        name: 'rejects a STRING stored into a WSTRING',
-        src: `VAR w : WSTRING; s : STRING; END_VAR
+        name: 'a STRING widens to WSTRING in a store',
+        src: `VAR w : WSTRING; s : STRING := 'abc'; END_VAR
 w := s;`,
+        steps: [{ expect: { w: 'abc' } }],
+        oracle: { skip: 'Edition 4 implicit text widening. The external compilers target earlier editions.' },
+      },
+      {
+        name: 'rejects a WSTRING stored into a STRING',
+        src: `VAR w : WSTRING; s : STRING; END_VAR
+s := w;`,
         steps: [],
-        rejects: /cannot assign STRING to 'w' of type WSTRING \(write STRING_TO_WSTRING\(\.\.\.\)\)/,
+        rejects: /cannot assign WSTRING to 's' of type STRING \(write WSTRING_TO_STRING\(\.\.\.\)\)/,
       },
       {
         name: 'rejects a WSTRING compared with a STRING',
@@ -3133,7 +3137,7 @@ g := drive^.Gain();`,
           { in: { useChild: false }, expect: { g: 1 } },
         ],
         oracle: {
-          skip: 'no external compiler here runs it. MATIEC has no references; STruC++ 0.6.2 refuses a METHOD called through a dereferenced reference ("Expected `Semicolon`, found `(`" at drive^.Gain()) and does not build REF() of a function block either. The goldens are checked in-process, through both engines',
+          skip: 'no external compiler here runs it. MATIEC has no references; STruC++ 0.6.2 refuses a METHOD called through a dereferenced reference ("Expected `Semicolon`, found `(`" at drive^.Gain()) and does not build REF() of a function block either. The goldens are checked in-process',
         },
       },
       {
@@ -3166,7 +3170,7 @@ bump(target := r2, seen => hit);`,
         src: 'VAR r : REF_TO INT; x : INT; END_VAR\nx := r^;',
         steps: [{ throws: /a REF_TO that is NULL was dereferenced/ }],
         divergence: 'IEC 61131-3 makes dereferencing a NULL reference an error and leaves what a controller then does to the implementation. This engine faults the scan, naming it, as it faults a subscript out of range; STruC++\'s runtime stops the POU the same way (its NullReference fault). MATIEC has no references',
-        oracle: { skip: 'the fault is a null dereference in every compiled target: a scan fault has no comparable image, and asking an external run for one asks its harness to stop. The rule is pinned in-process, through both engines' },
+        oracle: { skip: 'the fault is a null dereference in every compiled target: a scan fault has no comparable image, and asking an external run for one asks its harness to stop. The rule is pinned in-process' },
       },
       {
         name: 'rejects REF() of a CONSTANT, which the reference would write through to',
@@ -3306,13 +3310,10 @@ END_FOR;`,
         oracle: { skip: OOP_IFACE_UNCHECKABLE },
       },
       {
-        name: 'rejects an ARRAY OF REF_TO, which this engine does not implement',
-        src: 'VAR a : INT; refs : ARRAY [1..3] OF REF_TO INT; END_VAR\na := 1;',
-        steps: [],
-        rejects: /an ARRAY OF REF_TO is not implemented/,
-        oracle: {
-          skip: 'a limit of this engine, not a rule of IEC 61131-3, which allows an array of references: no external compiler is expected to refuse it',
-        },
+        name: 'an indexed reference aliases the selected element and copies its binding',
+        src: 'VAR a : INT; refs : ARRAY [1..3] OF REF_TO INT; END_VAR\nrefs[1] := REF(a); refs[2] := refs[1]; refs[2]^ := refs[1]^ + 1;',
+        steps: [{ expect: { a: 1 } }, { expect: { a: 2 } }],
+        oracle: { skip: 'arrays of references are checked only in-process' },
       },
     ],
   },
@@ -3424,14 +3425,17 @@ END_LADDER`,
         oracle: { skip: LADDER_TEXT },
       },
       {
-        name: 'ladder: rejects a jump back up the section',
-        src: `VAR_INPUT A : BOOL; END_VAR VAR_OUTPUT X : BOOL; END_VAR
+        name: 'ladder: a backward jump repeats only the labelled group in this scan',
+        src: `VAR_INPUT A : BOOL; END_VAR VAR_OUTPUT X : INT; END_VAR
 LADDER
-  Top: |A| (X);
-  |A| >>Top;
+  MOVE(IN := 0, OUT => X);
+  Top: ADD(IN1 := X, IN2 := 1, OUT => X);
+  |A| LT(IN1 := X, IN2 := 3, OUT) >>Top;
 END_LADDER`,
-        steps: [],
-        rejects: /a jump back up to 'Top' \(rung 0\) would run rungs again in one scan/,
+        steps: [
+          { in: { A: true }, expect: { X: 3 } },
+          { in: { A: false }, expect: { X: 1 } },
+        ],
         oracle: { skip: LADDER_TEXT },
       },
       {
@@ -3792,14 +3796,16 @@ END_LADDER`,
         oracle: { skip: LADDER_TEXT },
       },
       {
-        // anywhere but the left rail, its left link would lead nowhere
-        name: 'ladder: rejects a comparison that does not stand at the left rail',
+        name: 'ladder: a contact enables a comparison in series',
         src: `VAR_INPUT n : INT; a : BOOL; END_VAR VAR_OUTPUT q : BOOL; END_VAR
 LADDER
   |a| GT(IN1 := n, IN2 := 5, OUT) (q);
 END_LADDER`,
-        steps: [],
-        rejects: /nothing feeds it, so it stands at the left rail/,
+        steps: [
+          { in: { a: true, n: 6 }, expect: { q: true } },
+          { in: { a: false }, expect: { q: false } },
+          { in: { a: true, n: 4 }, expect: { q: false } },
+        ],
         oracle: { skip: LADDER_TEXT },
       },
       {
@@ -3891,7 +3897,7 @@ cb := c.B.Limit; ca := c.A.Limit; bs := c.B.Speed; db := d.B.Limit; ds := d.B.Sp
         // d.B names only Speed: its Limit is Cell's default for B (7), over Axis's own (100)
         steps: [{ expect: { cb: 7, ca: 100, bs: 1.5, db: 7, ds: 2 } }],
         oracle: {
-          skip: 'MATIEC refuses a NESTED (field := ...) value of a struct type that declares field defaults ("Initialization element identifier (Limit) is not declared in referenced structure/FB scope"), while it builds the same value for a struct without defaults and a top-level one for a struct with them: a gap in its type resolution, not a reading of the standard. vendorSyntax.test.ts holds the semantics on both engines',
+          skip: 'MATIEC refuses a NESTED (field := ...) value of a struct type that declares field defaults ("Initialization element identifier (Limit) is not declared in referenced structure/FB scope"), while it builds the same value for a struct without defaults and a top-level one for a struct with them: a gap in its type resolution, not a reading of the standard. vendorSyntax.test.ts checks the expected values in-process',
         },
       },
       {
@@ -4202,7 +4208,7 @@ total := c.n;`,
           { in: { sig: true }, expect: { total: 2 } },
         ],
         oracle: {
-          skip: 'MATIEC reads the R_EDGE declaration and then does not know the variable: every use of it in the block reports "Variable not declared in this scope" (measured on this case). The qualifier is IEC 2nd edition, so this is a limit of that compiler, and the case is held in-process, through both engines',
+          skip: 'MATIEC reads the R_EDGE declaration and then does not know the variable: every use of it in the block reports "Variable not declared in this scope" (measured on this case). The qualifier is IEC 2nd edition, so this is a limit of that compiler, and the case is held in-process',
         },
       },
       {

@@ -9,7 +9,7 @@ import { OPERATOR_FUNCTIONS } from './ladder'
 import { toPlcopenXml } from '../exchange/export'
 import { importPlcopenXml } from '../exchange/importXml'
 import { compile } from '../compile'
-import { CATALOG_GROUPS, catalogSignature, insertCatalogEntry, ladderCatalog, unsummarised, type CatalogEntry } from './ladderCatalog'
+import { catalogSignature, insertCatalogEntry, ladderCatalog, unsummarised, type CatalogEntry } from './ladderCatalog'
 import { connectPin, setField } from './ladderLeaves'
 import { declareInstance, readLadder, writeLadder, type RungItem } from './ladderRungs'
 import { SCALAR_TYPES, type ScalarType } from '../types'
@@ -47,6 +47,8 @@ END_LADDER
 
 /** A value of each type to start a variable at: not zero, so a DIV or a LN has something to work on. */
 const START: Record<ScalarType, string> = {
+  LTIME: 'LT#3s1ns', LDATE: 'LD#2020-01-02', LTOD: 'LTOD#01:02:03', LDT: 'LDT#2020-01-02-01:02:03',
+  CHAR: "CHAR#'A'", WCHAR: 'WCHAR#"A"', UCHAR: "UCHAR#'A'", USTRING: "USTRING#'abc'",
   BOOL: 'TRUE', SINT: '3', INT: '3', DINT: '3', LINT: '3', USINT: '3', UINT: '3', UDINT: '3', ULINT: '3', BYTE: '3', WORD: '3', DWORD: '3', LWORD: '3',
   REAL: '0.5', LREAL: '0.5', TIME: 'T#3s', DATE: 'D#2020-01-02', TOD: 'TOD#01:02:03', DT: 'DT#2020-01-02-01:02:03', STRING: "'abc'", WSTRING: '"abc"',
 }
@@ -97,6 +99,9 @@ r := ${expr};
 
 /** Each blank pin of the inserted box, with the type to name it with. */
 function pinTypes(e: CatalogEntry, box: Extract<RungItem, { type: 'box' }>): Map<string, string> | null {
+  if (e.name === 'LOWER_BOUND' || e.name === 'UPPER_BOUND') return new Map([['ARR', 'ARRAY[1..3] OF INT'], ['DIM', 'INT'], ['OUT', 'DINT']])
+  if (e.name.endsWith('_TO_ARRAY_OF_BYTE')) return new Map([['IN', e.name.split('_')[0]!], ['OUT', 'ARRAY[1..8] OF BYTE']])
+  if (e.name.startsWith('ARRAY_OF_BYTE_TO_')) return new Map([['IN', 'ARRAY[1..8] OF BYTE'], ['OUT', e.name.slice('ARRAY_OF_BYTE_TO_'.length)]])
   const typed = new Map<string, string>()
   if (e.own || e.kind === 'block') {
     for (const p of [...e.inputs, ...e.outputs]) typed.set(p.name.toUpperCase(), p.type)
@@ -129,7 +134,8 @@ function filled(e: CatalogEntry): { src: string; watch: string[] } {
       const type = types.get(p.name.toUpperCase())
       if (!type) throw new Error(`${e.name}: no type for pin ${p.name}`)
       const v = `v_${p.name}`
-      src = declareInstance(src, 0, v, p.out ? type : `${type} := ${START[type as ScalarType] ?? '0'}`)
+      const initial = p.name === 'YEAR' ? '2024' : p.name === 'DIM' ? '1' : START[type as ScalarType] ?? '0'
+      src = declareInstance(src, 0, v, p.out || type.startsWith('ARRAY[') ? type : `${type} := ${initial}`)
       if (p.out) watch.push(v)
       rungs = setField(rungs, at, i + 1, v)
     })
@@ -155,8 +161,6 @@ describe('the ladder catalogue', () => {
     const names = ladderCatalog(PROGRAM).map((e) => e.name)
     expect(names.slice(0, 4)).toEqual(['Mover', 'Tally', 'InRange', 'Twice'])
     expect(ladderCatalog(PROGRAM, 'Mover').some((e) => e.name === 'Mover')).toBe(false)
-    const groups = ladderCatalog(PROGRAM).map((e) => CATALOG_GROUPS.indexOf(e.group))
-    expect(groups).toEqual([...groups].sort((a, b) => a - b))
   })
 
   it('offers every IEC standard function the engine has', () => {

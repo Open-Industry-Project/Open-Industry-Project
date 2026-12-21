@@ -1,15 +1,11 @@
-// Random ST expressions with the value IEC arithmetic gives them, worked out here independently of both engines.
-//
-// The differential fuzzer (stFuzz.test.ts) holds the two engines to each other, so a rule both share (a helper in
-// runtime.ts or builtins.ts that each calls) is wrong in both alike and unseen: a UDINT product losing its low bits,
-// MUL() disagreeing with `*`, MUX with a negative selector. This is the other half: integers are computed exactly in
-// BigInt and wrapped to their width, reals in binary64 rounded to binary32 for a REAL after every operation, and the
-// program's variables after one scan must hold exactly those values.
+// Calculate expected expression results independently of the PLC compiler.
+// Integer operations use BigInt and wrap to their declared width. REAL
+// operations round to binary32 after each operation.
 //
 // Where IEC 61131-3 leaves a result open, the expected value is this engine's documented rule, so the check pins it:
 // integer overflow wraps modulo the width (a conversion too), MUX with a selector outside its inputs answers 0, a
 // shift by the width or more gives 0, and a rotate counts modulo the width. Division and MOD by zero are not generated
-// (they fault, which the differential fuzzer compares), nor is a real converted to an integer it does not fit.
+// (they fault), nor is a real converted to an integer it does not fit.
 //
 // Test support, not app code: nothing outside the specs imports it.
 

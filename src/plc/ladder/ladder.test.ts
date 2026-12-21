@@ -2,12 +2,10 @@
 // behaviour below is IEC 61131-3's (8.2.3-8.2.4), derived by hand from the element definitions.
 
 import { describe, expect, it } from 'vitest'
-import { diagnostics } from '../checker'
-import { exportProgram } from '../exchange/export'
+import { diagnostics } from '../diagnostics'
+import { readDiagrams } from '../diagrams'
+import { expandDiagrams, exportProgram, ladderExportCaveatsForSource } from '../exchange/export'
 import { compile } from '../compile'
-import { ladderExportCaveats, expandLadder } from './ladder'
-import { lex } from '../lexer'
-import { parse } from '../parser'
 import type { TagValue } from '../types'
 
 /** Run `src` for one scan per entry of `inputs`, returning the listed variables after each scan. */
@@ -22,12 +20,31 @@ function trace(src: string, inputs: Record<string, TagValue>[], watch: string[],
 
 /** The ST a program's ladder lowers to, as the text exporters write it. */
 function lowered(src: string): string {
-  return expandLadder(src, parse(lex(src)).ladder)
+  return expandDiagrams(src)
 }
 
 const BOOLS = (names: string): string => `VAR ${names.split(' ').join(', ')} : BOOL; END_VAR\n`
 
 describe('a rung, read and run', () => {
+  it.each([19, 9999])('samples indexed contacts once before a box rewrites their index (upper bound %i)', last => {
+    const src = `VAR A, Lamp, Pulse, Echo : BOOL; K : INT; Bits : ARRAY[0..${last}] OF BOOL; END_VAR
+LADDER
+  |A| (Bits[K]);
+  |Bits[K]| MOVE(IN := 1, OUT => K) (Lamp);
+  |P Bits[0]| (Pulse);
+  MOVE(IN := Bits[0], OUT => Bits[${last}]);
+  |Bits[${last}]| (Echo);
+END_LADDER`
+    expect(diagnostics(src)).toEqual([])
+    const inputs = [true, true, false, true].map(A => ({ A, K: 0 }))
+    expect(trace(src, inputs, ['Lamp', 'Pulse', 'Echo', 'K'])).toEqual([
+      { Lamp: true, Pulse: true, Echo: true, K: 1 },
+      { Lamp: true, Pulse: false, Echo: true, K: 1 },
+      { Lamp: false, Pulse: false, Echo: false, K: 0 },
+      { Lamp: true, Pulse: true, Echo: true, K: 1 },
+    ])
+  })
+
   it('seals in: start latches the motor through its own contact, stop drops it', () => {
     const src = `${BOOLS('Start Stop Motor')}LADDER
   [|Start|, |Motor|] |/Stop| (Motor);
@@ -246,8 +263,8 @@ END_LADDER`
 END_LADDER`
     expect(lowered(src)).toContain('LD_R1 := GT(N, 5);')
     expect(lowered(src)).toContain('Q := LD_R1;')
-    const box = parse(lex(src)).ladder[0]!.rungs[0]!.elements[0]!
-    expect(box).toMatchObject({ kind: 'box', result: 'LD_R1', resolved: { type: 'GT', input: null, output: 'OUT' } })
+    const box = readDiagrams(src).ladder[0]!.rungs[0]!.elements[0]!
+    expect(box).toMatchObject({ type: 'box', result: 'LD_R1', resolved: { type: 'GT', input: null, output: 'OUT' } })
     expect(compile(src).bindable).not.toContain('LD_R1')
   })
 
@@ -290,14 +307,22 @@ END_LADDER`
     expect(trace(src, [{ N: 3 }, { N: 7 }], ['Q']).map((r) => r['Q'])).toEqual([true, false])
   })
 
-  it('stands only where the left rail does: anywhere later nothing would feed it', () => {
+  it('uses the incoming link to enable a comparison after or inside a branch', () => {
     for (const rung of ['|A| EQ(IN1 := N, IN2 := 3, OUT) (Q);', '[|A|, |B|] EQ(IN1 := N, IN2 := 3, OUT) (Q);', '|A| [EQ(IN1 := N, IN2 := 3, OUT), |B|] (Q);']) {
-      expect(errors(`${VARS}LADDER\n  ${rung}\nEND_LADDER`)).toEqual([expect.stringMatching(/starts a rung: nothing feeds it, so it stands at the left rail/)])
+      const src = `${VARS}LADDER\n  ${rung}\nEND_LADDER`
+      const t = trace(src, [{ N: 3, A: true }, { A: false }, { A: true, N: 2 }], ['Q'])
+      expect(t.map((r) => r.Q)).toEqual([true, false, false])
     }
   })
 
+  it('skips operand evaluation on a dead link and resets a previously true result', () => {
+    const src = `${VARS}LADDER\n  |A| GT(IN1 := 10 / N, IN2 := 2, OUT) (Q);\nEND_LADDER`
+    expect(trace(src, [{ N: 2, A: true }, { N: 0, A: false }], ['Q'])).toEqual([{ Q: true }, { Q: false }])
+    expect(() => trace(src, [{ A: true, N: 0 }], ['Q'])).toThrow(/zero/)
+  })
+
   it('is no export caveat at the start of a rung, and one on a branch or with more than two operands', () => {
-    const gaps = (rungs: string): string[] => ladderExportCaveats(parse(lex(`${VARS}LADDER\n${rungs}\nEND_LADDER`)).ladder[0]!)
+    const gaps = (rungs: string): string[] => ladderExportCaveatsForSource(`${VARS}LADDER\n${rungs}\nEND_LADDER`)
     expect(gaps('  EQ(IN1 := N, IN2 := 3, OUT) |A| (Q);')).toEqual([])
     // a box a contact feeds on a branch is fine: only the one that starts a path is refused
     expect(gaps('  |A| [ADD(IN1 := N, IN2 := 1, OUT => N), |B|] (Q);')).toEqual([])
@@ -309,6 +334,30 @@ END_LADDER`
     expect(errors(`${VARS}LADDER\n  EQ(EN, IN1 := N, IN2 := 3, OUT) (Q);\nEND_LADDER`)).toEqual([expect.stringMatching(/starts the rung by OUT, so nothing feeds it and it has no EN/)])
     expect(errors(`${VARS}LADDER\n  ADD(IN1 := N, IN2 := 3, OUT) (Q);\nEND_LADDER`)).toEqual([expect.stringMatching(/ADD's result is not a BOOL, so it cannot start a rung/)])
     expect(errors(`${VARS}LADDER\n  EQ(IN1 := N, IN2 := 3, OUT, OUT => A) (Q);\nEND_LADDER`)).toEqual([expect.stringMatching(/EQ's OUT carries the rung, so it cannot also be written to A/)])
+  })
+})
+
+describe('backward jumps', () => {
+  it('runs from the target, skips forward and resets the program counter each scan', () => {
+    const src = `VAR n, cycles : INT; done : BOOL; END_VAR
+LADDER
+  ADD(IN1 := cycles, IN2 := 1, OUT => cycles);
+  MOVE(IN := 0, OUT => n);
+  Again: ADD(IN1 := n, IN2 := 1, OUT => n);
+  EQ(IN1 := n, IN2 := 3, OUT) >>Finish;
+  >>Again;
+  Finish: (done);
+END_LADDER`
+    for (const s of [src, lowered(src)]) {
+      expect(trace(s, [{}, {}], ['n', 'cycles', 'done'])).toEqual([
+        { n: 3, cycles: 1, done: true }, { n: 3, cycles: 2, done: true },
+      ])
+    }
+  })
+
+  it('bounds self-jumps with the ST loop watchdog', () => {
+    const p = compile('VAR go : BOOL := TRUE; END_VAR\nLADDER\n  Top: |go| >>Top;\nEND_LADDER')
+    expect(() => p.scan(0.01)).toThrow(/WHILE loop exceeded its iteration limit/)
   })
 })
 

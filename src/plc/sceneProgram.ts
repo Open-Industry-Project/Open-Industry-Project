@@ -6,36 +6,42 @@
 // (which program's `Extend` would it be?), and the program still loads, validates and runs while a part wired to
 // `Extend` never sees it - which is what the warning below is for.
 
-import { parseStructure } from './structure'
+import type { Controller } from '../core/controller'
+import { controllerCompiler } from './controllerCompiler'
 
 /** The PROGRAM types a scene program consists entirely of (no code or variables outside them, no CONFIGURATION),
  *  each with its variable names. Empty when the program has top-level code, or doesn't parse (a parse error is
  *  another tool's report). */
 export function wrappedPrograms(source: string): { type: string; vars: string[] }[] {
-  const { ast } = parseStructure(source)
-  if (!ast || ast.configuration || ast.programDefs.length === 0) return []
-  if (ast.decls.length > 0 || ast.body.length > 0) return []
-  return ast.programDefs.map((p) => ({ type: p.name, vars: p.decls.map((d) => d.name) }))
+  return controllerCompiler()?.queryJson<{ type: string; vars: string[] }[]>(2, source, { kind: 'wrappedPrograms' }) ?? []
 }
 
 /**
- * The warning both CLIs print, or null. `sceneTagRefs` are the tag names the scene's parts are wired to; a scene
- * that already refers to `Main.<variable>` meant the qualified names, so it is left alone. One wrapped PROGRAM needs
- * no warning: its variables answer to their bare names too.
+ * A qualified name in part wiring or a project link shows that the scene uses instance names.
+ * Count scheduled instances. A type can run several times or stay unscheduled.
  */
-export function wrappedProgramWarning(scene: string, source: string, sceneTagRefs: readonly string[]): string | null {
+export function wrappedProgramWarning(scene: string, source: string, sceneTagRefs: readonly string[], controller?: Controller | null): string | null {
   const wrapped = wrappedPrograms(source)
-  if (wrapped.length < 2) return null
-  const refs = sceneTagRefs.map((t) => t.toUpperCase())
-  const qualifiedInUse = wrapped.some((w) => refs.some((r) => r.startsWith(`${w.type.toUpperCase()}.`)))
-  if (qualifiedInUse) return null
-  const first = wrapped[0]!
+  if (!wrapped.length) return null
+  const types = new Map(wrapped.map((w) => [w.type.toUpperCase(), w.vars]))
+  const instances = controller
+    ? controller.programs.flatMap((p) => {
+        const vars = p.type && types.get(p.type.toUpperCase())
+        return vars ? [{ name: p.name, vars }] : []
+      })
+    : wrapped.map((w) => ({ name: w.type, vars: w.vars }))
+  if (instances.length < 2) return null
+  const names = new Set(instances.map((p) => p.name.toUpperCase()))
+  const qualified = (ref: string): boolean => {
+    const dot = ref.indexOf('.')
+    return dot > 0 && names.has(ref.slice(0, dot).toUpperCase())
+  }
+  if (sceneTagRefs.some(qualified) || controller?.links?.some((link) => qualified(link.from) || qualified(link.to))) return null
+  const first = instances[0]!
   const example = first.vars[0] ?? 'Variable'
   return (
-    `scene "${scene}": the whole program is inside PROGRAMs ${wrapped.map((w) => w.type).join(', ')}, so its ` +
-    `variables are scene tags named "${first.type}.${example}", not "${example}" - only a program that runs as ONE ` +
-    `instance answers to bare names, and a part whose tag says "${example}" never sees it. Wire the parts to ` +
-    `"${first.type}.<variable>", or put the code that owns the scene's I/O outside every PROGRAM (bare VAR_INPUT / ` +
-    `VAR_OUTPUT blocks and statements).`
+    `Scene "${scene}" runs program instances ${instances.map((p) => p.name).join(', ')}. ` +
+    `Use a qualified tag such as "${first.name}.${example}" because only a program that runs as ONE instance ` +
+    `answers to bare names. For bare tags such as "${example}", declare the scene's I/O outside every PROGRAM.`
   )
 }

@@ -5,8 +5,8 @@
 // name tags, and how the element touches each - so every ladder family's editor has the same Cross Reference.
 
 import { isBranch, type RungElementOf, type RungOf } from './ladder/ladderEdit'
-import { lex } from './lexer'
 import { identKey } from './program'
+import { compiler } from './rustCompiler'
 
 /** One field of an element that names a tag, and how the element touches it. */
 export interface LeafUse {
@@ -98,18 +98,14 @@ export function crossReference<L>(source: string, name: string, routines: readon
     })
   })
   // the text, outside the ladder sections
-  try {
-    const inLadder = (offset: number): boolean => routines.some((r) => offset >= r.start && offset < r.end)
-    const seenLines = new Set<number>()
-    for (const t of lex(source)) {
-      if (t.kind !== 'ident' || identKey(t.value) !== key || inLadder(t.pos.offset) || seenLines.has(t.pos.line)) continue
-      seenLines.add(t.pos.line)
-      const start = source.lastIndexOf('\n', t.pos.offset - 1) + 1
-      const end = source.indexOf('\n', t.pos.offset)
-      refs.push({ kind: 'text', line: t.pos.line, offset: t.pos.offset, text: source.slice(start, end < 0 ? undefined : end).trim() })
-    }
-  } catch {
-    // unlexable text: the rung references still stand
+  const inLadder = (offset: number): boolean => routines.some((r) => offset >= r.start && offset < r.end)
+  const seenLines = new Set<number>()
+  for (const ref of compiler()?.textRefs(source, name) ?? []) {
+    if (inLadder(ref.offset) || seenLines.has(ref.line)) continue
+    seenLines.add(ref.line)
+    const start = source.lastIndexOf('\n', ref.offset - 1) + 1
+    const end = source.indexOf('\n', ref.offset)
+    refs.push({ kind: 'text', line: ref.line, offset: ref.offset, text: source.slice(start, end < 0 ? undefined : end).trim() })
   }
   return refs
 }

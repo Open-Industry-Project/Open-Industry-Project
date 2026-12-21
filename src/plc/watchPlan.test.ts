@@ -3,7 +3,6 @@ import { withWatchValue } from '../core/watchKeys'
 import { forEachWatchValue, memoryTable, overlayTable, readUnlistedArray, watchElementKey, watchElementsUnder, watchKeysOf } from '../core/watchTable'
 import { CONFORMANCE_CASES } from './conformanceCases'
 import { compile } from './compile'
-import { setScanEngine } from './walker'
 import type { CompiledProgram, TagValue } from './types'
 
 // A frame carries a copy of the typed engine's memory and not its watch table (core/watchTable.ts), and the editor
@@ -245,14 +244,5 @@ Big[1] := 11; Big[600] := 66; Grid[1,2] := 1.5; Grid[29,20] := 2.5; Flags[599] :
     // not an array the table leaves unlisted: a short one, one element, a name it does not hold, a plain object
     for (const name of ['Short', 'Big[3]', 'Nope']) expect(readUnlistedArray(table, name, out), name).toBe(false)
     expect(readUnlistedArray({ Big: 1 }, 'Big', out)).toBe(false)
-  })
-
-  it('has no plan on the walker, whose memory is not one buffer', () => {
-    const was = setScanEngine('walker')
-    try {
-      expect(compile('VAR n : INT; END_VAR\nn := 1;').watchPlan?.() ?? null).toBeNull()
-    } finally {
-      setScanEngine(was)
-    }
   })
 })

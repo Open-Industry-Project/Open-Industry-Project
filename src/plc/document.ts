@@ -21,12 +21,11 @@
 // in which order, spelled how. Half-written source still has a shape, which is why nothing here
 // throws (an editor holds code that does not compile most of the time).
 
-import { declaredLibraryName, splitLibrary, trailingConfiguration } from './exchange/exportText'
-import type { LibraryBlock } from './exchange/exportText'
+import { declaredLibraryName, splitLibrary, trailingConfiguration, type LibraryBlock } from './sourceSplit'
+import { controllerCompiler } from './controllerCompiler'
 import { identKey } from './program'
-import { KEYWORDS, lex } from './lexer'
+import { KEYWORDS } from './keywords'
 import { sourceWords } from './sourceFacts'
-import type { Token } from './types'
 
 /** `program` is the implicit program's body (the remainder of a file with no PROGRAM header);
  *  `programPou` is a `PROGRAM Name ... END_PROGRAM` block, one of the POUs a controller runs. */
@@ -59,6 +58,7 @@ const KIND: Record<LibraryBlock['kind'], StBlockKind> = {
   fb: 'functionBlock',
   // an INTERFACE is a type: the organizer lists it among the data types
   interface: 'type',
+  declaration: 'type',
   func: 'function',
   program: 'programPou',
   configuration: 'configuration',
@@ -72,16 +72,12 @@ const KIND: Record<LibraryBlock['kind'], StBlockKind> = {
  * regex would read the comment's name instead of the declaration's.
  */
 export function declaredName(text: string): string {
-  try {
-    let atName = false
-    for (const t of lex(text)) {
-      if (atName) return t.kind === 'ident' ? t.value : ''
-      if (t.kind === 'kw' && (t.value === 'FUNCTION_BLOCK' || t.value === 'FUNCTION')) atName = true
-    }
-  } catch {
-    // unlexable half-written source: it has no name yet, which is not an error
-  }
-  return ''
+  return controllerCompiler()?.queryJson<{ name: string }>(2, text, { kind: 'declaredName' })?.name ?? ''
+}
+
+/** A single named type or namespace block. A TYPE block itself can declare many names. */
+export function declaredTypeName(text: string): string {
+  return controllerCompiler()?.queryJson<{ name: string }>(2, text, { kind: 'declaredTypeName' })?.name ?? ''
 }
 
 /**
@@ -93,6 +89,32 @@ export function declaredName(text: string): string {
  * which is accurate (that is the only shape known about it) and lossless.
  */
 export function parseDocument(source: string): StDocument {
+  return readDocument(source, declaredName)
+}
+
+/** Keep one revision per open organizer. Re-split the text so edits to comments
+ * and boundaries take effect immediately. Only changed POUs need lexing to
+ * locate their names. A lexical error anywhere in a POU can remove its name. */
+export function documentReader() {
+  let names = new Map<string, string>()
+  let previous: { source: string; document: StDocument } | undefined
+  return (source: string): StDocument => {
+    if (previous?.source === source) return previous.document
+    const next = new Map<string, string>()
+    const document = readDocument(source, text => {
+      const name = names.get(text) ?? declaredName(text)
+      // A name slice must not retain the whole document it first came from.
+      const detached = name.length >= 13 ? name.split('').join('') : name
+      next.set(text, detached)
+      return detached
+    })
+    previous = { source, document }
+    names = next
+    return document
+  }
+}
+
+function readDocument(source: string, nameOf: (text: string) => string): StDocument {
   let split: ReturnType<typeof splitLibrary>
   try {
     split = splitLibrary(source)
@@ -105,7 +127,7 @@ export function parseDocument(source: string): StDocument {
     kind: KIND[b.kind],
     name:
       b.kind === 'fb' || b.kind === 'func'
-        ? declaredName(b.text)
+        ? nameOf(b.text)
         : b.kind === 'program'
           ? declaredLibraryName(b.text, 'PROGRAM')
           : b.kind === 'configuration'
@@ -171,7 +193,8 @@ export function flattenDocument(doc: StDocument): string {
  * body - one LADDER section that is the whole of it, which is what makes the POU a ladder diagram
  * (`LdSection.whole`) - and it lands as a `programPou` block like any other.
  */
-export type NewBlockKind = 'functionBlock' | 'function' | 'type' | 'global' | 'programPou' | 'ladderProgram'
+export type ProgramKind = 'programPou' | 'ladderProgram' | 'sfcProgram' | 'fbdProgram'
+export type NewBlockKind = ProgramKind | 'functionBlock' | 'function' | 'type' | 'global' | 'sfcFunctionBlock' | 'fbdFunctionBlock' | 'genericFunction'
 
 /** A structural edit's result: the whole program back, and where the block it touched ended up
  *  (an index into `parseDocument(source).blocks`), so a caller can point the view at it. */
@@ -194,6 +217,8 @@ function skeleton(kind: NewBlockKind, name: string): string {
   switch (kind) {
     case 'functionBlock':
       return `FUNCTION_BLOCK ${name}\nVAR_INPUT\n  In : BOOL;\nEND_VAR\nVAR_OUTPUT\n  Out : BOOL;\nEND_VAR\n\nOut := In;\nEND_FUNCTION_BLOCK`
+    case 'genericFunction':
+      return `FUNCTION ${name} : ANY_NUM\nVAR_INPUT\n  x : ANY_NUM;\nEND_VAR\n\n${name} := x + x;\nEND_FUNCTION`
     case 'function':
       // a FUNCTION needs a result type, and its result is assigned to its own name
       return `FUNCTION ${name} : BOOL\nVAR_INPUT\n  In : BOOL;\nEND_VAR\n\n${name} := In;\nEND_FUNCTION`
@@ -203,6 +228,24 @@ function skeleton(kind: NewBlockKind, name: string): string {
       return `VAR_GLOBAL\n  ${name} : BOOL;\nEND_VAR`
     case 'programPou':
       return `PROGRAM ${name}\nVAR\n  Count : INT;\nEND_VAR\n\nCount := Count + 1;\nEND_PROGRAM`
+    case 'sfcProgram':
+    case 'sfcFunctionBlock':
+    case 'fbdProgram':
+    case 'fbdFunctionBlock': {
+      const keyword = kind === 'sfcProgram' || kind === 'fbdProgram' ? 'PROGRAM' : 'FUNCTION_BLOCK'
+      const body = kind === 'sfcProgram' || kind === 'sfcFunctionBlock'
+        ? `INITIAL_STEP Idle : Hold(N); END_STEP
+STEP Running : Drive(N); END_STEP
+TRANSITION FROM Idle TO Running := Enable; END_TRANSITION
+TRANSITION FROM Running TO Idle := NOT Enable; END_TRANSITION
+ACTION Hold : Motor := FALSE; END_ACTION
+ACTION Drive : Motor := TRUE; END_ACTION`
+        : `FBD
+  Motor := Enable AND NOT Blocked;
+END_FBD`
+      const inputs = kind === 'fbdProgram' || kind === 'fbdFunctionBlock' ? 'Enable, Blocked' : 'Enable'
+      return `${keyword} ${name}\nVAR_INPUT\n  ${inputs} : BOOL;\nEND_VAR\nVAR_OUTPUT\n  Motor : BOOL;\nEND_VAR\n\n${body}\nEND_${keyword}`
+    }
     case 'ladderProgram':
       // one rung, the ladder's own "Out := In": a sheet with a rung on it shows where the next one goes
       return `PROGRAM ${name}\nVAR\n  In : BOOL;\n  Out : BOOL;\nEND_VAR\nLADDER\n  |In| (Out);\nEND_LADDER\nEND_PROGRAM`
@@ -214,10 +257,15 @@ function skeleton(kind: NewBlockKind, name: string): string {
 const NAME_BASE: Record<NewBlockKind, string> = {
   functionBlock: 'Block',
   function: 'Func',
+  genericFunction: 'Twice',
   type: 'Type',
   global: 'Flag',
   programPou: 'Program',
   ladderProgram: 'Program',
+  sfcProgram: 'Sequence',
+  fbdProgram: 'Diagram',
+  sfcFunctionBlock: 'Sequence',
+  fbdFunctionBlock: 'Diagram',
 }
 
 /**
@@ -300,11 +348,12 @@ export function addBlock(source: string, kind: NewBlockKind, name?: string): Doc
   const index = body < 0 ? blocks.length : body
   const next = [...blocks]
   next.splice(index, 0, {
-    // a ladder program is a PROGRAM like any other; only its body differs
-    kind: kind === 'ladderProgram' ? 'programPou' : kind,
+    kind: kind === 'ladderProgram' || kind === 'sfcProgram' || kind === 'fbdProgram' ? 'programPou'
+      : kind === 'sfcFunctionBlock' || kind === 'fbdFunctionBlock' ? 'functionBlock'
+      : kind === 'genericFunction' ? 'function' : kind,
     // TYPE and VAR_GLOBAL blocks declare no name of their own (one block declares as many as it
     // likes), so the chosen name goes inside the skeleton and the block itself stays unnamed
-    name: kind === 'functionBlock' || kind === 'function' || kind === 'programPou' || kind === 'ladderProgram' ? chosen : '',
+    name: kind === 'type' || kind === 'global' ? '' : chosen,
     text: skeleton(kind, chosen),
   })
   return { source: flattenDocument({ blocks: next }), index }
@@ -329,20 +378,7 @@ export function renameBlock(source: string, index: number, name: string): Docume
   const b = parseDocument(source).blocks[index]
   const to = name.trim()
   if (!b || b.name === '' || to === '' || to === b.name) return { source, index }
-  let toks: Token[]
-  try {
-    toks = lex(source)
-  } catch {
-    return { source, index } // cannot tell a reference from prose; blockNameError says so
-  }
-  const from = identKey(b.name)
-  let out = source
-  // back to front, so an earlier replacement cannot move a later one's offsets
-  for (let i = toks.length - 1; i >= 0; i--) {
-    const t = toks[i]!
-    if (t.kind !== 'ident' || identKey(t.value) !== from) continue
-    out = out.slice(0, t.pos.offset) + to + out.slice(t.pos.offset + t.value.length)
-  }
+  const out = controllerCompiler()?.queryJson<{ source: string }>(2, source, { kind: 'renameIdent', from: b.name, to })?.source ?? source
   return { source: out, index }
 }
 

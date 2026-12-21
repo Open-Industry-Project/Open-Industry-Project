@@ -15,10 +15,9 @@
 // whose fields may be scalars, arrays, or nested structs - so arbitrary access
 // paths like `p.inner.data[i]` and `items[k].qty` resolve.
 //
-// RS/SR latches are left as the user-FB pattern (so those names stay free for user POUs).
+// A user FUNCTION_BLOCK may shadow a standard block, including RS, SR and SEMA.
 
-export { BUILTIN_FUNCTIONS, isBuiltinFunc } from './builtins'
-export { diagnostics, parseAndCheck, syntaxDiagnostics } from './checker'
+export { BUILTIN_FUNCTIONS, ST_FUNCTIONS, isBuiltinFunc } from './builtins'
 // a scene's controller table (core/controller.ts) as the engine runs it
 export {
   ControllerError,
@@ -67,7 +66,8 @@ export { compile } from './compile'
 // Not re-exported here: giving the controller's tags I/O addresses (Assign I/O, Import I/O list), ./ioAssign. Only
 // those commands use it and they load it when run; a re-export here would put it in the first frame
 export { locatedVariables } from './locatedIndex'
-export { KEYWORDS, valueRefs } from './lexer'
+export { KEYWORDS } from './keywords'
+export { valueRefs } from './sourceFacts'
 // which watch-table entry a name in the text stands for, read in the POU it is written in
 export { watchInstances, watchScopes } from './watchScope'
 export type { MonitoredProgram, WatchInstance, WatchScopes } from './watchScope'
@@ -87,20 +87,15 @@ export {
   renameBlock,
   type DocumentEdit,
   type NewBlockKind,
+  type ProgramKind,
 } from './document'
 export { LocalPlcLink, NO_WIRED_BINDINGS, type PlcLink, type WiredBindings } from './link/plcLink'
 export { commsTags, deviceTags, devicesForTag, sceneTags, unhandledProgramTags } from './bindings'
 export type { DeviceTagField, DeviceTagUse, DeviceTags, SceneTag, TaggedPart } from './bindings'
-export {
-  DEFAULT_MAX_CATCHUP_SCANS,
-  DEFAULT_SCAN_HZ,
-  DEFAULT_SCAN_PERIOD_SEC,
-  ScanEngine,
-  type Scannable,
-  type ScanResult,
-  type Schedulable,
-  TaskScheduler,
-} from './scanEngine'
+// Import the scheduler directly from scanEngine in the worker. A runtime
+// re-export here includes its Wasm module in the first editor frame.
+export { DEFAULT_MAX_CATCHUP_SCANS, DEFAULT_SCAN_HZ, DEFAULT_SCAN_PERIOD_SEC } from './scanSettings'
+export type { Scannable, ScanResult, Schedulable } from './scanEngine'
 export { type ProcessImage, type ProcessImageSnapshot, SimController } from './simController'
 export { FB_TYPES, SCALAR_TYPES, StError, USER_FB_TYPES } from './types'
 export { FAULT, StFault, type FaultCode } from './faults'

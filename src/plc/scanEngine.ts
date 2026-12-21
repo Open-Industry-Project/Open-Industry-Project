@@ -19,7 +19,9 @@
 // The single concern here is *cadence*. Reading inputs, solving, and writing outputs (the
 // process image) is the Scannable's job - `SimController` is the production one.
 
-import type { TaskInfo } from './types'
+import { DEFAULT_SCAN_PERIOD_SEC, DEFAULT_MAX_CATCHUP_SCANS } from './scanSettings'
+import { taskClock } from './taskClock'
+import type { TaskInfo, TaskRelease } from './types'
 
 /** A unit that can execute exactly one PLC scan cycle, advancing its internal clock by
  *  `dt` seconds. `SimController.tick` is the production implementation. */
@@ -31,22 +33,12 @@ export interface Scannable {
  *  scheduler's own period; a controller with tasks scans each one through `tickTask`. */
 export interface Schedulable extends Scannable {
   readonly tasks: readonly TaskInfo[]
-  tickTask(index: number, dt: number): unknown
+  tickTask(index: number, dt: number, release?: TaskRelease): unknown
   /** whether the last `tickTask` of `index` ran it (CompiledProgram.taskRan); absent when each one does */
   taskRan?(index: number): boolean
 }
 
-/** Default PLC cycle time: 100 Hz / 10 ms - a typical fast task interval, and short
- *  enough that several scans fit in one render frame so wall-clock time stays tracked. */
-export const DEFAULT_SCAN_HZ = 100
-export const DEFAULT_SCAN_PERIOD_SEC = 1 / DEFAULT_SCAN_HZ
-
-/** Most fixed scans one `advance` will run before shedding the rest. Bounds the CPU a
- *  single janky frame can cost: at the 10 ms default this still tracks wall-clock down to
- *  ~12 fps before time is dropped, while never letting a long stall trigger a scan storm.
- *  Mirrors the `steps < 3` clamp on the physics step loop, scaled for the shorter period.
- *  With tasks, the cap applies to each task on its own. */
-export const DEFAULT_MAX_CATCHUP_SCANS = 8
+export { DEFAULT_MAX_CATCHUP_SCANS, DEFAULT_SCAN_HZ, DEFAULT_SCAN_MS, DEFAULT_SCAN_PERIOD_SEC } from './scanSettings'
 
 /** How many *consecutive* frames must shed backlog before it is reported as a task overrun.
  *  A single isolated shed is almost always a one-off render-frame hitch that has nothing to
@@ -57,10 +49,20 @@ export const DEFAULT_MAX_CATCHUP_SCANS = 8
  *  overload sheds every frame, so this small threshold still surfaces it within a few frames. */
 export const OVERRUN_SUSTAIN_FRAMES = 3
 
-/** Two scans whose release times differ by less than this came due at the same instant, so
- *  priority decides between them. Far below any period a task can have, far above the residue
- *  of summing step lengths. */
-const RELEASE_EPSILON_SEC = 1e-9
+const releases = [undefined, 'periodic', 'both', 'sample'] as const
+
+function taskRows(tasks: readonly TaskInfo[]) {
+  const rows = new Float64Array(tasks.length * 4)
+  for (let i = 0; i < tasks.length; i++) {
+    const task = tasks[i]!
+    const row = i * 4
+    rows[row] = task.kind === 'periodic' ? 0 : task.kind === 'event' ? 1 : 2
+    rows[row + 1] = task.periodSec
+    rows[row + 2] = task.priority
+    rows[row + 3] = task.trigger ? 1 : 0
+  }
+  return rows
+}
 
 export interface ScanResult {
   /** fixed-period scans executed this advance (0 when too little time has accrued yet) */
@@ -80,19 +82,18 @@ export interface ScanResult {
  * scanned task's constant period as its `dt`.
  */
 export class TaskScheduler {
-  // unscanned time carried between advances (seconds): one entry per task, or [0] with none
-  #acc: number[] = [0]
+  readonly #clock: ReturnType<typeof taskClock>
+  /** A trace can attach between advances without resetting the release clock. */
+  onScan?: (behind: number) => void
   #period: number
-  #maxCatchUp: number
-  #onScan: ((behind: number) => void) | undefined
-  // the tasks that have a turn each step, in the order they have it
-  #stepTasks: { of: readonly TaskInfo[]; order: number[] } | null = null
-  // cumulative telemetry for a HUD / debugging
-  #scansRun = 0
-  #overruns = 0
-  // consecutive frames whose backlog was shed; a run past OVERRUN_SUSTAIN_FRAMES is a real
-  // (sustained) overrun. Reset by any frame that keeps up, so isolated hitches never count.
-  #consecutiveSheds = 0
+  #tasks?: readonly TaskInfo[]
+  #exception: unknown
+  #running = false
+
+  captureTiming() {
+    const timing = this.#idle().timing()
+    return (fresh: TaskScheduler) => fresh.#idle().restore(timing)
+  }
 
   constructor(
     private readonly target: Schedulable,
@@ -106,142 +107,60 @@ export class TaskScheduler {
     } = {},
   ) {
     this.#period = opts.periodSec ?? DEFAULT_SCAN_PERIOD_SEC
-    this.#maxCatchUp = opts.maxCatchUp ?? DEFAULT_MAX_CATCHUP_SCANS
-    this.#onScan = opts.onScan
-    if (!(this.#period > 0)) throw new Error(`ScanEngine period must be > 0 (got ${this.#period})`)
-    if (!(this.#maxCatchUp >= 1)) throw new Error(`ScanEngine maxCatchUp must be >= 1 (got ${this.#maxCatchUp})`)
+    const max = opts.maxCatchUp ?? DEFAULT_MAX_CATCHUP_SCANS
+    if (!Number.isInteger(max) || max < 1 || max > 0xffffffff) throw Error('Invalid PLC catch-up limit')
+    this.onScan = opts.onScan
+    this.#clock = taskClock(this.#period, max, this.#tick)
   }
 
-  /**
-   * Accrue `realDtSec` of time and run all whole scans it now covers. Sub-period remainder is
-   * carried to the next call, so over time the scan count tracks the clock precisely regardless of
-   * how it is sliced. If more than {@link maxCatchUp} scans of one task are due (a long stall), it
-   * runs the cap and sheds the rest rather than blocking the frame - reported via `overrun`.
-   */
+  // A thrown Wasm import would skip the scheduler's cleanup. Keep the
+  // original fault, including its source location, until Rust returns.
+  readonly #tick = (index: number, dt: number, release: number, behind: number) => {
+    try {
+      if (index < 0) this.target.tick(dt)
+      else this.target.tickTask(index, dt, releases[release])
+      if (behind < 0) return this.target.taskRan?.(index) === false ? 0 : 1
+      this.onScan?.(behind)
+      return 1
+    } catch (error) {
+      this.#exception = error
+      return -1
+    }
+  }
+
+  #idle() {
+    if (this.#running) throw Error('PLC scheduler is already running')
+    return this.#clock
+  }
+
   advance(realDtSec: number): ScanResult {
+    const clock = this.#idle()
     const tasks = this.target.tasks
-    const { scans, shed } = tasks.length === 0 ? this.#advanceProgram(realDtSec) : this.#advanceTasks(tasks, realDtSec)
-    if (shed) {
-      this.#consecutiveSheds++
-      // Only a *sustained* run of shed frames is a genuine task overrun (the logic can't hold
-      // the scan period). An isolated shed is a one-off frame hitch - e.g. selecting a part
-      // compiles its selection-outline pipeline for a single frame, inflating the next frame's
-      // sim-clock delta past the catch-up budget - and must not be reported as an overrun, or
-      // it would falsely tell the user to raise the scan time. See OVERRUN_SUSTAIN_FRAMES.
-      if (this.#consecutiveSheds >= OVERRUN_SUSTAIN_FRAMES) this.#overruns++
-    } else {
-      this.#consecutiveSheds = 0
+    if (tasks !== this.#tasks) {
+      if (tasks.length || this.#tasks?.length) clock.configure(taskRows(tasks))
+      this.#tasks = tasks
     }
-    this.#scansRun += scans
-    return { scans, overrun: shed }
+    this.#running = true
+    try {
+      const count = clock.advance(realDtSec, this.#tick)
+      if (Number.isNaN(count)) throw this.#exception
+      return { scans: count < 0 ? -count - 1 : count, overrun: count < 0 }
+    } finally {
+      this.#running = false
+      this.#exception = undefined
+    }
   }
 
-  /** One program, no tasks: scan it every {@link periodSec}. */
-  #advanceProgram(realDtSec: number): { scans: number; shed: boolean } {
-    if (this.#acc.length !== 1) this.#acc = [0] // the program swapped from one with tasks
-    if (realDtSec > 0) this.#acc[0]! += realDtSec // ignore zero / negative deltas (clock jitter, first frame)
-    // Compare against a hair under one period so floating-point residue - both from
-    // accumulating fractional frame deltas and from `period` itself not being exactly
-    // representable - never swallows a scan that has, to any meaningful precision, come
-    // due. The tolerance is microscopic next to any real frame, so no scan runs early.
-    const threshold = this.#period * (1 - 1e-6)
-    let scans = 0
-    while (this.#acc[0]! >= threshold && scans < this.#maxCatchUp) {
-      this.target.tick(this.#period)
-      this.#acc[0]! -= this.#period
-      scans++
-      this.#onScan?.(Math.max(0, this.#acc[0]!))
-    }
-    const shed = this.#acc[0]! >= threshold
-    if (shed) this.#acc[0] = 0 // shed backlog so we never death-spiral (mirrors sim/worker.ts)
-    return { scans, shed }
-  }
+  reset(): void { this.#idle().reset() }
 
-  /** A controller's tasks, each on its own interval, in release order. */
-  #advanceTasks(tasks: readonly TaskInfo[], realDtSec: number): { scans: number; shed: boolean } {
-    if (this.#acc.length !== tasks.length) this.#acc = tasks.map(() => 0) // a new program brings new tasks
-    const acc = this.#acc
-    if (realDtSec > 0) {
-      tasks.forEach((t, i) => {
-        if (t.kind === 'periodic') acc[i]! += realDtSec
-      })
-    }
-    const due = (i: number): boolean => acc[i]! >= tasks[i]!.periodSec * (1 - 1e-6)
-    const ran = tasks.map(() => 0)
-    let scans = 0
-    for (;;) {
-      let pick = -1
-      for (let i = 0; i < tasks.length; i++) {
-        if (tasks[i]!.kind !== 'periodic' || ran[i]! >= this.#maxCatchUp || !due(i)) continue
-        if (pick < 0) {
-          pick = i
-          continue
-        }
-        // how far past due a task is says how long ago its scan was released: the earliest goes first
-        const lateness = acc[i]! - tasks[i]!.periodSec
-        const pickLateness = acc[pick]! - tasks[pick]!.periodSec
-        const sameInstant = Math.abs(lateness - pickLateness) <= RELEASE_EPSILON_SEC
-        if ((!sameInstant && lateness > pickLateness) || (sameInstant && tasks[i]!.priority < tasks[pick]!.priority)) pick = i
-      }
-      if (pick < 0) break
-      const period = tasks[pick]!.periodSec
-      this.target.tickTask(pick, period)
-      acc[pick]! -= period
-      ran[pick]!++
-      scans++
-      this.#onScan?.(Math.max(0, acc[pick]!))
-    }
-    let shed = false
-    tasks.forEach((t, i) => {
-      if (t.kind === 'periodic' && due(i)) {
-        acc[i] = 0
-        shed = true
-      }
-    })
-    // Once per step of time, with the whole step as its dt, after the periodic scans: an event task's look at its
-    // trigger, by priority, and then the step task, which has the lowest.
-    if (realDtSec > 0) {
-      if (!this.#stepTasks || this.#stepTasks.of !== tasks) {
-        const of = (kind: TaskInfo['kind']): number[] => tasks.flatMap((t, i) => (t.kind === kind ? [i] : []))
-        this.#stepTasks = { of: tasks, order: [...of('event').sort((a, b) => tasks[a]!.priority - tasks[b]!.priority), ...of('step')] }
-      }
-      for (const i of this.#stepTasks.order) {
-        this.target.tickTask(i, realDtSec)
-        if (this.target.taskRan?.(i) !== false) scans++
-      }
-    }
-    return { scans, shed }
-  }
-
-  /** Drop any accrued-but-unscanned time. Call on (re)start / resume so a long gap since
-   *  the last advance doesn't unleash a catch-up burst on the first frame back. */
-  reset(): void {
-    this.#acc = this.#acc.map(() => 0)
-    this.#consecutiveSheds = 0 // a resume shouldn't carry a partial overrun run into the next frame
-  }
-
-  /** the fixed scan period in seconds (the PLC's cycle time) of a program with no tasks. A
-   *  controller's tasks carry their own intervals, which this does not touch. */
-  get periodSec(): number {
-    return this.#period
-  }
-  /** retune the cycle time live; the catch-up clamp bounds any resulting burst */
+  get periodSec(): number { return this.#period }
   set periodSec(sec: number) {
-    if (!(sec > 0)) throw new Error(`ScanEngine period must be > 0 (got ${sec})`)
+    this.#idle().setPeriod(sec)
     this.#period = sec
   }
 
-  /** total fixed scans executed since construction (telemetry) */
-  get scansRun(): number {
-    return this.#scansRun
-  }
-  /** cumulative *sustained* task overruns since construction (telemetry): frames where the
-   *  logic could not hold the scan period across a run of {@link OVERRUN_SUSTAIN_FRAMES}+
-   *  consecutive frames. One-off render hitches (a single shed - e.g. selecting a part) are
-   *  excluded so they don't raise a false "raise your scan time" warning. */
-  get overruns(): number {
-    return this.#overruns
-  }
+  get scansRun(): number { return this.#idle().scansRun() }
+  get overruns(): number { return this.#idle().overruns() }
 }
 
 /**

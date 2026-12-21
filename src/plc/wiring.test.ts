@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { clearPackages, registerPackage } from '../core/parts/partRegistry'
 import type { PartPackage } from '../core/parts/partPackage'
-import { LocalPlcLink } from './link/plcLink'
-import { unhandledProgramTags } from './bindings'
-import { checkWiring, type WiringPart, wiredBindings } from './wiring'
+import { boundNames, LocalPlcLink } from './link/plcLink'
+import { compile } from './compile'
+import { surfaceOf } from './programSurface'
+import { commsTags, devicesForTag, deviceTags, unhandledProgramTags } from './bindings'
+import { checkWiring, partDrivenInputs, type WiringPart, wiredBindings } from './wiring'
 import { PACKAGE_FORMAT } from '../core/parts/partPackage'
 import { parseParamArgs, withParamArgs } from '../core/parts/partParamArgs'
 import { createSdkPart } from '../core/scene/scene'
@@ -43,6 +45,29 @@ afterEach(() => {
 })
 
 describe('checkWiring', () => {
+  it('checks and cross-references an array per element while editing one base name', () => {
+    const array = pkg('t.array', {
+      lamps: { type: 'tag', dir: 'out', stType: 'BOOL', length: 3, default: 'Lamp' },
+      eyes: { type: 'tag', dir: 'in', stType: 'DINT', length: 3, default: 'Eye' },
+    })
+    registerPackage(array)
+    const parts = scene(part('a', array.id, { eyes: 'Value' }))
+    expect(commsTags(parts)).toEqual(['Lamp[0]', 'Lamp[1]', 'Lamp[2]', 'Value[0]', 'Value[1]', 'Value[2]'])
+    const devices = deviceTags(parts)
+    expect(devices[0]!.fields).toHaveLength(2)
+    expect(devicesForTag(devices, 'LAMP[2]')).toHaveLength(1)
+    expect(devicesForTag(devices, 'Lamp[3]')).toEqual([])
+    expect([...partDrivenInputs(parts, new Map())]).toEqual(['Lamp[0]', 'Lamp[1]', 'Lamp[2]'])
+    const plc = new LocalPlcLink('VAR Lamp : ARRAY[0..2] OF BOOL; Value : ARRAY[0..2] OF DINT; END_VAR\nIF Lamp[1] THEN Value[1] := 1; END_IF;')
+    const wired = wiredBindings(parts, plc)
+    expect(wired).toEqual({ inputs: ['Lamp[0]', 'Lamp[1]', 'Lamp[2]'], outputs: ['Value[0]', 'Value[1]', 'Value[2]'] })
+    const link = plc.withBindings(wired)
+    expect(unhandledProgramTags(parts, link)).toEqual({ unbound: [], unwired: [] })
+    expect(checkWiring(parts, link).problems).toEqual([])
+    expect(link.step({ 'Lamp[1]': true }, 0.01)).toMatchObject({ 'Value[1]': 1 })
+    expect(commsTags(scene(part('a', array.id, { lamps: '', eyes: '' })))).toEqual([])
+  })
+
   it('passes a scene whose every tag has exactly one driver and a reader', () => {
     registerPackage(CONVEYOR)
     registerPackage(SENSOR)
@@ -361,6 +386,117 @@ END_CONFIGURATION`
   })
 })
 
+describe('links between declared PLC outputs and inputs', () => {
+  const source = `PROGRAM Station
+VAR_INPUT Start : BOOL; END_VAR
+VAR_OUTPUT Ready : BOOL; END_VAR
+Ready := Start;
+END_PROGRAM
+CONFIGURATION Line
+  TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+  PROGRAM A WITH Tick : Station;
+  PROGRAM B WITH Tick : Station;
+END_CONFIGURATION`
+  const links = [{ from: 'A.Ready', to: 'B.Start' }]
+  const wired = { inputs: [], outputs: [], links }
+
+  it('copies the last completed scan for both directions, independent of instance order and part input caching', () => {
+    const cycle = [...links, { from: 'B.Ready', to: 'A.Start' }]
+    const plc = new LocalPlcLink(source, { ...wired, links: cycle })
+    plc.write({ 'A.Ready': true })
+    expect(plc.stepTask(0, {}, 0.01, 1)).toEqual({ 'A.Ready': false, 'B.Ready': true })
+    expect(plc.stepTask(0, {}, 0.01, 1)).toEqual({ 'A.Ready': true, 'B.Ready': false })
+    expect(unhandledProgramTags([], plc)).toEqual({ unbound: [], unwired: [] })
+  })
+
+  it('supports the line PROGRAM, fan-out, text, and source initial values', () => {
+    const plc = new LocalPlcLink(`VAR_INPUT A, B : STRING; END_VAR
+VAR_OUTPUT Code : STRING := 'first'; ReadA, ReadB : STRING; END_VAR
+ReadA := A; ReadB := B; Code := 'next';`, {
+      inputs: [], outputs: [], links: [{ from: 'Code', to: 'A' }, { from: 'Code', to: 'B' }],
+    })
+    expect(plc.step({}, 0.01)).toMatchObject({ ReadA: 'first', ReadB: 'first' })
+    expect(plc.step({}, 0.01)).toMatchObject({ ReadA: 'next', ReadB: 'next' })
+  })
+
+  it('holds a forced input over the link and resumes the connection on release', () => {
+    const plc = new LocalPlcLink(source, wired)
+    plc.setForces({ 'B.Start': false })
+    plc.step({ 'A.Start': true }, 0.01)
+    expect(plc.step({ 'A.Start': true }, 0.01)['B.Ready']).toBe(false)
+    plc.setForces({})
+    expect(plc.step({}, 0.01)['B.Ready']).toBe(true)
+  })
+
+  it('resolves the ports on the new program after a live edit, rebind and restart', () => {
+    const plc = new LocalPlcLink(source, wired)
+    plc.step({ 'A.Start': true }, 0.01)
+    const next = plc.prepareChange(source.replace(':= Start;', ':= NOT Start;'))!()!
+    expect(next.step({}, 0.01)).toMatchObject({ 'A.Ready': false, 'B.Ready': false })
+    expect(next.step({}, 0.01)['B.Ready']).toBe(true)
+    const restarted = next.restarted(wired)!
+    expect(restarted.step({}, 0.01)['B.Ready']).toBe(true)
+    expect(restarted.step({}, 0.01)['B.Ready']).toBe(false)
+    restarted.bind({ inputs: [], outputs: [] })
+    expect(restarted.step({ 'B.Start': false }, 0.01)['B.Ready']).toBe(true)
+  })
+
+  it('checks direction, spelling, type and duplicate input drivers at authoring and bind time', () => {
+    const declared = new LocalPlcLink(source.replace('Start : BOOL;', 'Start : BOOL; Count : INT;'))
+    for (const invalid of [
+      [{ from: 'A.Start', to: 'B.Start' }], [{ from: 'A.Ready', to: 'B.Ready' }],
+      [{ from: 'A.ready', to: 'B.Start' }], [{ from: 'A.Ready', to: 'Other.Start' }],
+      [{ from: 'A.Ready', to: 'B.Count' }], [...links, ...links],
+    ]) {
+      expect(() => wiredBindings([], declared, invalid)).toThrow()
+      expect(() => declared.bind({ inputs: [], outputs: [], links: invalid })).toThrow()
+    }
+    registerPackage(SENSOR)
+    expect(() => wiredBindings(scene(part('s', 't.sensor', { tag: 'B.Start' })), declared, links)).toThrow(/part.*B.Start/)
+    expect(wiredBindings([], declared, links)).toEqual(wired)
+  })
+
+  it('checks the worker surface too, including part writers using a sole instance alias', () => {
+    registerPackage(SENSOR)
+    const one = source.replace('PROGRAM B WITH Tick : Station;', '')
+    const surface = surfaceOf(compile(one))
+    const aliases = new Map(surface.aliases)
+    const declared = { ...boundNames(surface, aliases), aliases, vars: surface.vars }
+    const feedback = [{ from: 'A.Ready', to: 'A.Start' }]
+    expect(partDrivenInputs(scene(part('s', 't.sensor', { tag: 'Start' })), aliases)).toEqual(new Set(['A.Start']))
+    const bound = boundNames(surface, aliases, wiredBindings([], declared, feedback))
+    expect(unhandledProgramTags([], { ...bound, aliases })).toEqual({ unbound: [], unwired: [] })
+    expect(() => wiredBindings([], declared, [{ from: 'Ready', to: 'A.Start' }])).toThrow(/Ready/)
+    expect(() => wiredBindings(scene(part('s', 't.sensor', { tag: 'Start' })), surface, feedback)).toThrow(/part.*A.Start/)
+  })
+
+  it('reserves only the exact cell driven through a compact machine input alias', () => {
+    registerPackage(SENSOR)
+    const one = source.replace('PROGRAM B WITH Tick : Station;', '')
+      .replace('Start : BOOL;', 'Start : BOOL; Eyes : ARRAY[-2..65536] OF BOOL;')
+    const surface = surfaceOf(compile(one))
+    const writers = (tag: string) => partDrivenInputs([part('s', SENSOR.id, { tag })], new Map(surface.aliases), surface.arrayPorts)
+    expect(writers('Eyes[-2]')).toEqual(new Set(['A.Eyes[-2]']))
+    expect(writers('Eyes[65536]')).toEqual(new Set(['A.Eyes[65536]']))
+    for (const tag of ['eyes[-2]', 'Eyes[-3]', 'Eyes[02]']) expect(writers(tag)).toEqual(new Set([tag]))
+  })
+
+  it('counts an enabled part writing through its default tag and respects an explicit disconnection', () => {
+    registerPackage(pkg('t.default', { target: { type: 'tag', dir: 'out', stType: 'BOOL', default: 'B.Start' } }))
+    const declared = new LocalPlcLink(source)
+    expect(partDrivenInputs([part('s', 't.default', {})], new Map())).toEqual(new Set(['B.Start']))
+    expect(() => wiredBindings([part('s', 't.default', {})], declared, links)).toThrow(/part.*B.Start/)
+    expect(wiredBindings([part('s', 't.default', { target: '' })], declared, links)).toEqual(wired)
+  })
+
+  it('rejects an I/O address and local variable even when both can drive parts', () => {
+    const declared = new LocalPlcLink('VAR_INPUT In : BOOL; END_VAR VAR A AT %QX0.0 : BOOL; B : BOOL; END_VAR', { inputs: [], outputs: ['B'] })
+    for (const from of ['%QX0.0', 'B']) {
+      expect(() => wiredBindings([], declared, [{ from, to: 'In' }])).toThrow(/VAR_OUTPUT/)
+    }
+  })
+})
+
 describe('a word inside a double word', () => {
   // one memory on a real PLC and on every link, two separate names in the sim, so only this check says so
   const overlaps = (r: ReturnType<typeof checkWiring>) => r.problems.filter((p) => p.kind === 'overlap')
@@ -418,6 +554,22 @@ Motor := PE;`)
     expect(unhandledProgramTags(parts, PROGRAM)).toEqual({ unbound: [], unwired: [] })
     // the program's own PE and Motor bind; Cell2's do not
     expect(wiredBindings(parts, { inputs: [], outputs: [], bindable: ['PE', 'Motor'] })).toEqual({ inputs: ['PE'], outputs: ['Motor'] })
+  })
+
+  it('checks local device I/O and leaves an external controller to its own program', () => {
+    registerPackage(CONVEYOR)
+    registerPackage(SENSOR)
+    const parts = scene(
+      part('s', 't.sensor', { tag: 'Cell::Main.Eye' }),
+      part('c', 't.conveyor', { runTag: 'Cell::Main.Run' }),
+      part('bad', 't.conveyor', { runTag: 'Cell::Main.Missing' }),
+      part('other', 't.conveyor', { runTag: 'External::Main.Run' }),
+    )
+    const link = { inputs: ['Cell::Main.Eye'], outputs: ['Cell::Main.Run'], watch: { 'Cell::Main.Eye': false, 'Cell::Main.Run': 0 } }
+    const report = checkWiring(parts, link, ['Cell'])
+    expect(report.tags.find(t => t.name === 'Cell::Main.Eye')?.programReads).toBe(true)
+    expect(report.tags.find(t => t.name === 'Cell::Main.Run')?.programWrites).toBe(true)
+    expect(report.problems.map(p => [p.kind, p.tag])).toEqual([['program-type', 'Cell::Main.Run'], ['undriven', 'Cell::Main.Missing']])
   })
 
   it('lets two controllers use the same address, and still catches two writers on one', () => {

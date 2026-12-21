@@ -24,8 +24,8 @@
 //               a controller in a spelling other tags spell differently (`cell2::` beside `Cell2::`). IEC names
 //               ignore case, but the sim matches tags exactly, so the two would not meet.
 //
-// A tag that names another controller (`Cell2::%IX0.0`) is checked as that controller's: its address, its writers
-// and its type, but not against the program here, which does not run it. Whether Cell2 drives it is Cell2's business.
+// A qualified tag (`Cell2::%IX0.0`) belongs to that controller. Check its address, writers and type, and
+// check program ownership when the supplied link includes that device.
 //
 // The first three, and address, are errors. Undriven and unread are warnings: an undeclared program tag is
 // a forward reference (see TagRefParamSpec's doc), mid-authoring scenes are full of them, and a check that cries wolf
@@ -36,17 +36,20 @@
 //   â€¢ only tag params with a non-empty value - an unset tag is unwired by intent, not by error;
 //   â€¢ only parts whose package is loaded: `unresolvedPackages` carries the others out so the caller can say so.
 
+import type { ControllerLink } from '../core/controller'
 import { badControllerPrefix, controllerOf, controllerTag, splitControllerTag } from '../core/io/controllerTag'
 import { canonicalAddress, looksLikeAddress, parseDirectAddress, sizeWord } from '../core/io/iecAddress'
 import type { IoSize } from '../core/io/iecAddress'
 import { labelHead, packageParamSpecs } from '../core/packageParams'
 import { commsOn } from '../core/conveyor/conveyorDirection'
 import { getPackage } from '../core/parts/partRegistry'
+import { portTags } from '../core/parts/tagPort'
 import { robotDeclOfPackage } from '../core/flow/robotCarries'
 import { robotJobCanFail } from '../core/robot/robotController'
 import type { TaggedPart } from './bindings'
-import type { PlcLink, WiredBindings } from './link/plcLink'
-import { valueKinds } from './link/plcLink'
+import type { PlcLink, WiredBindings, WiringProgram } from './link/plcAliases'
+import { validateProgramLinks, valueKinds } from './link/plcAliases'
+import { arrayAliasTarget, arrayPort } from './arrayPorts'
 
 /** A scene part as the wiring walk needs it - {@link TaggedPart} plus its display name. */
 export interface WiringPart extends TaggedPart {
@@ -121,7 +124,7 @@ export function addressProblem(raw: string, dir: 'in' | 'out', stType: Decl['stT
   const a = parseDirectAddress(raw)
   if ('error' in a) return a.error
   if (a.area === 'M') return `${a.text} is a memory address, and only inputs (%I) and outputs (%Q) are carried between the scene and the PLC`
-  if (a.size === 'L') return `${a.text} is a 64-bit address, and 64-bit values are not supported`
+  if (a.size === 'L') return `${a.text} is a 64-bit address. Scene wiring carries bit, byte, word and double-word addresses only`
   if (dir === 'out' && a.area !== 'I') return `this part publishes the value, so it is the PLC's input: an %I address (${a.text.replace(/^%Q/, '%I')}), not ${a.text}`
   if (dir === 'in' && a.area !== 'Q') return `this part is driven by the value, so it is the PLC's output: a %Q address (${a.text.replace(/^%I/, '%Q')}), not ${a.text}`
   if (stType === 'STRING') return `the value is text, which has no direct address: wire it to a STRING variable by its name, not to ${a.text}`
@@ -155,7 +158,24 @@ function undrivenCost(readers: readonly Decl[]): string {
  * compiled program the part-vs-part checks still run (contested writers, type clashes), and the
  * program-side ones are not attempted.
  */
-export function checkWiring(parts: readonly WiringPart[], link?: Pick<PlcLink, 'inputs' | 'outputs' | 'watch' | 'aliases' | 'declaredKind'>): WiringReport {
+export function checkWiring(
+  parts: readonly WiringPart[],
+  link?: Pick<PlcLink, 'inputs' | 'outputs' | 'watch' | 'aliases' | 'declaredKind'>,
+  deviceNames?: readonly string[],
+): WiringReport {
+  return inspectWiring(parts, link, deviceNames?.length ? new Set(deviceNames) : undefined)
+}
+
+/** Inputs already driven by equipment, including a part's default tag or a sole instance's bare name. */
+export function partDrivenInputs(parts: readonly WiringPart[], aliases: ReadonlyMap<string, string>, arrays?: WiringProgram['arrayPorts']): Set<string> {
+  const writers = new Set<string>()
+  wiringSources(parts, writers)
+  return new Set([...writers].map(tag => arrayAliasTarget(arrayPort(arrays, tag), tag) ?? aliases.get(tag) ?? tag))
+}
+
+/** Binding needs the directions and names only. Constructing unused diagnostics
+ * for every array element on each attach can cost more than the scan itself. */
+function wiringSources(parts: readonly WiringPart[], linkWriters?: Set<string>) {
   const byTag = new Map<string, Decl[]>()
   const unresolved = new Set<string>()
 
@@ -186,7 +206,8 @@ export function checkWiring(parts: readonly WiringPart[], link?: Pick<PlcLink, '
     }
     for (const spec of specs) {
       if (spec.kind !== 'tagRef') continue
-      const raw = params[spec.key]
+      const raw = params[spec.key] ?? spec.default
+      // An omitted field still writes to its SDK default. An explicitly blank field disconnects it.
       let tag = typeof raw === 'string' ? raw.trim() : ''
       if (!tag) continue
       if (spec.dir !== 'in' && spec.dir !== 'out') {
@@ -207,20 +228,29 @@ export function checkWiring(parts: readonly WiringPart[], link?: Pick<PlcLink, '
       }
       const { controller, local } = splitControllerTag(tag)
       if (looksLikeAddress(local)) {
-        const why = addressProblem(local, spec.dir, spec.stType)
+        const why = spec.length ? 'Wire an array port to an array name' : addressProblem(local, spec.dir, spec.stType)
         if (why) {
           problems.push({ severity: 'error', kind: 'address', tag, message: `${named({ partLabel: p.name ?? p.id, paramLabel: labelHead(spec.label) })}: ${why}`, parts: [p.id] })
           continue
         }
         tag = controllerTag(controller, canonicalAddress(local) ?? local)
       }
-      const list = byTag.get(tag) ?? []
       const replaced = spec.setpointFor ? specs.find((s) => s.key === spec.setpointFor) : undefined
-      list.push({ partId: p.id, partLabel: p.name ?? p.id, paramLabel: labelHead(spec.label), dir: spec.dir, stType: spec.stType, ...(replaced ? { replaces: labelHead(replaced.label) } : {}), ...(spec.onlyWhenDriven ? { gated: true } : {}) })
-      byTag.set(tag, list)
+      const decl = { partId: p.id, partLabel: p.name ?? p.id, paramLabel: labelHead(spec.label), dir: spec.dir, stType: spec.stType, ...(replaced ? { replaces: labelHead(replaced.label) } : {}), ...(spec.onlyWhenDriven ? { gated: true } : {}) }
+      for (const element of portTags(tag, spec.length)) {
+        if (linkWriters && spec.dir === 'out') linkWriters.add(element)
+        const list = byTag.get(element) ?? []
+        list.push(decl)
+        byTag.set(element, list)
+      }
     }
   }
 
+  return { byTag, problems, unresolved }
+}
+
+function inspectWiring(parts: readonly WiringPart[], link?: Parameters<typeof checkWiring>[1], devices?: ReadonlySet<string>): WiringReport {
+  const { byTag, problems, unresolved } = wiringSources(parts)
   // What each tag holds, from its declaration where that says: a link builds its whole value table on each read
   // (reading it per tag made Play take wired tags x table size), and even one read is a third of a second on a large
   // program. The reader builds it at most once, for a tag only the table can answer.
@@ -232,8 +262,8 @@ export function checkWiring(parts: readonly WiringPart[], link?: Pick<PlcLink, '
   for (const [tag, decls] of [...byTag.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     const writers = decls.filter((d) => d.dir === 'out')
     const readers = decls.filter((d) => d.dir === 'in')
-    // another controller's tag is that controller's to drive and read, not the program's here
-    const ours = controllerOf(tag) === null
+    const controller = controllerOf(tag)
+    const ours = controller === null || devices?.has(controller) === true
     const programWrites = ours && programWriteSet.has(tag)
     const programReads = ours && programReadSet.has(tag)
 
@@ -379,17 +409,30 @@ export function checkWiring(parts: readonly WiringPart[], link?: Pick<PlcLink, '
  * device on the other end decides.
  *
  * Declared I/O keeps its declaration, a located variable its address, and a tag the program does not have
- * stays the `unwired` warning it always was.
+ * stays the `unwired` warning it always was. A requested link that cannot be wired throws before
+ * changing the running controller.
  */
-export function wiredBindings(parts: readonly WiringPart[], program: { inputs: readonly string[]; outputs: readonly string[]; bindable: readonly string[] }): WiredBindings {
+export function wiredBindings(parts: readonly WiringPart[], program: WiringProgram, links?: readonly ControllerLink[], parameters?: WiredBindings['parameters']): WiredBindings {
   const bindable = new Set(program.bindable)
   const declared = new Set([...program.inputs, ...program.outputs])
   const inputs: string[] = []
   const outputs: string[] = []
-  for (const t of checkWiring(parts).tags) {
-    if (!bindable.has(t.name) || declared.has(t.name)) continue
-    if (t.writers.length > 0) inputs.push(t.name)
-    else if (t.readers.length > 0) outputs.push(t.name)
+  const writers = links?.length ? new Set<string>() : undefined
+  const { byTag } = wiringSources(parts, writers)
+  for (const [name, decls] of byTag) {
+    if (declared.has(name)) continue
+    const array = arrayPort(program.arrayPorts, name)
+    if (!array && !bindable.has(name)) continue
+    if (array?.dir === 'in' || (!array?.dir && decls.some(d => d.dir === 'out'))) inputs.push(name)
+    else outputs.push(name)
   }
-  return { inputs, outputs }
+  inputs.sort((a, b) => a.localeCompare(b))
+  outputs.sort((a, b) => a.localeCompare(b))
+  const wired: WiredBindings = { inputs, outputs }
+  if (links?.length && writers) {
+    validateProgramLinks(program, links, [...writers])
+    wired.links = links.map(({ from, to }) => ({ from, to }))
+  }
+  if (parameters && Object.keys(parameters).length) wired.parameters = parameters
+  return wired
 }

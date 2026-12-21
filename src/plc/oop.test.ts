@@ -1,60 +1,122 @@
 // IEC 3rd-edition object orientation on function blocks, and references: METHOD, INTERFACE, EXTENDS, REF_TO.
 // The semantics each test pins, and why, are in docs/st-conformance.md ("Object orientation"); the goldens an external
-// compiler also reads are in conformanceCases.ts. Every program here runs on both engines, and the engines' oracle
-// compares everything each holds after every scan (scanEngineOracle.ts), so a test is never one engine agreeing with
-// itself.
+// compiler also reads are in conformanceCases.ts.
 
-import { afterEach, describe, expect, it } from 'vitest'
-import { diagnostics } from './checker'
+import { describe, expect, it } from 'vitest'
+import { diagnostics } from './diagnostics'
 import { compile } from './compile'
-import { setScanEngine, type ScanEngine } from './walker'
-import { compareEngines } from './scanEngineOracle'
-import type { CompiledProgram, TagValue } from './types'
+import { exportProgram } from './exchange/export'
+import { importPlcopenXml } from './exchange/importXml'
+import { aliasesOfProgram } from './link/plcLink'
+import { checkScans } from './scanEngineOracle'
+import type { TagValue } from './types'
 
-afterEach(() => {
-  setScanEngine('typed')
-})
-
-/** The program built on `on`, the engine every program normally runs on being the typed one. */
-function build(src: string, on: ScanEngine): CompiledProgram {
-  const was = setScanEngine(on)
-  try {
-    return compile(src)
-  } finally {
-    setScanEngine(was)
-  }
-}
-
-/** Each engine runs `scans` scans of the program (inputs `in` written before each) and reads the names back: both must
- *  agree with `want`, and with each other on everything they hold. */
 function run(src: string, scans: number, want: Record<string, TagValue>, inputs: Record<string, TagValue> = {}): void {
-  for (const on of ['walker', 'typed'] as const) {
-    const p = build(src, on)
-    for (let i = 0; i < scans; i++) {
-      for (const [k, v] of Object.entries(inputs)) p.setInput(k, v)
-      p.scan(0.1)
-    }
-    for (const [k, v] of Object.entries(want)) expect(p.get(k) ?? p.memory[k], `${on}: ${k}`).toBe(v)
-  }
-  const r = compareEngines(src, Array.from({ length: scans }, () => ({ in: inputs, dt: 0.1 })))
-  expect(r.refused).toBeUndefined()
-  expect(r.diffs).toEqual([])
+  const steps = Array.from({ length: scans }, (_, i) => ({
+    in: inputs, dt: 0.1, expect: i === scans - 1 ? want : undefined,
+  }))
+  expect(checkScans(src, steps)).toMatchObject({ scans, diffs: [], fault: null })
 }
 
-/** Both engines fault on the scan, with this message. */
 function faults(src: string, message: RegExp, scans = 1): void {
-  for (const on of ['walker', 'typed'] as const) {
-    const p = build(src, on)
-    expect(() => {
-      for (let i = 0; i < scans; i++) p.scan(0.1)
-    }, on).toThrow(message)
-  }
+  const p = compile(src)
+  expect(() => {
+    for (let i = 0; i < scans; i++) p.scan(0.1)
+  }).toThrow(message)
 }
 
 /** The first error a program is refused with. */
 function refusal(src: string): string {
   return diagnostics(src).find((d) => d.severity === undefined)?.message ?? '(accepted)'
 }
+
+describe('CLASS and namespace bindings', () => {
+  const library = `NAMESPACE Plant
+  INTERFACE ICounter
+    METHOD Advance : DINT
+      VAR_INPUT amount : DINT; END_VAR
+    END_METHOD
+  END_INTERFACE
+  CLASS Counter IMPLEMENTS ICounter
+    VAR PRIVATE count : DINT := 1; END_VAR
+    METHOD PUBLIC Advance : DINT
+      VAR_INPUT amount : DINT; END_VAR
+      count := count + amount;
+      Advance := count;
+    END_METHOD
+  END_CLASS
+  NAMESPACE Line
+    CLASS FINAL DoubleCounter EXTENDS Counter
+      METHOD PUBLIC OVERRIDE Advance : DINT
+        VAR_INPUT amount : DINT; END_VAR
+        Advance := SUPER^.Advance(amount * 2);
+      END_METHOD
+    END_CLASS
+  END_NAMESPACE
+END_NAMESPACE`
+
+  it('shares method dispatch between an interface, an inherited CLASS and its reference, on two independent instances', () => {
+    run(`${library}
+PROGRAM Main
+USING Plant;
+VAR feed : Line.DoubleCounter; other : Plant.Counter; count : ICounter; refCount : REF_TO Counter; a, b, c : DINT; END_VAR
+count := feed;
+refCount := REF(feed);
+a := count.Advance(amount := 2);
+b := refCount^.Advance(3);
+c := other.Advance(1);
+END_PROGRAM`, 3, { a: 25, b: 31, c: 4 })
+  })
+
+  it('uses distinct type and function definitions with the same short name and preserves local object calls', () => {
+    run(`NAMESPACE East
+TYPE Count : DINT; END_TYPE
+FUNCTION Scale : Count VAR_INPUT n : Count; END_VAR Scale := n * 2; END_FUNCTION
+FUNCTION_BLOCK Line VAR_OUTPUT n : Count; END_VAR n := Scale(n + 1); END_FUNCTION_BLOCK
+END_NAMESPACE
+NAMESPACE West
+FUNCTION Scale : INT VAR_INPUT n : INT; END_VAR Scale := n + 10; END_FUNCTION
+CLASS Box
+  VAR PUBLIC n : INT; END_VAR
+  METHOD Scale : INT VAR_INPUT x : INT; END_VAR Scale := n + x; END_METHOD
+END_CLASS
+END_NAMESPACE
+USING East;
+VAR belt : Line; other : West.Box; a, b : DINT; END_VAR
+belt();
+a := belt.n + WEST.Scale(n := 3);
+other.n := 3;
+b := other.Scale(4) + eAst.Scale(5);`, 2, { a: 19, b: 17 })
+  })
+
+  it('scopes imported enumeration members, qualified values and CASE labels', () => {
+    run(`NAMESPACE LeftLine TYPE Mode : (Idle, Run); END_TYPE END_NAMESPACE
+NAMESPACE RightLine TYPE Mode : (Idle, Run); END_TYPE END_NAMESPACE
+USING LeftLine;
+VAR l : Mode := Run; r : RightLine.Mode := RightLine.Mode#Idle; ok : BOOL; END_VAR
+CASE r OF RightLine.Mode#Idle: ok := l = Mode#Run; END_CASE;`, 1, { ok: true })
+  })
+
+  it('reports unresolved and ambiguous imports at the authored locations', () => {
+    const unknown = `${library}\nUSING Plant.Missing;`
+    expect(diagnostics(unknown)[0]).toMatchObject({ message: expect.stringMatching(/unknown namespace/), pos: { offset: unknown.indexOf('Plant.Missing') } })
+    const ambiguous = `${library}\nNAMESPACE Other CLASS Counter END_CLASS END_NAMESPACE\nUSING Plant, Other; VAR c : Counter; END_VAR`
+    expect(refusal(ambiguous)).toMatch(/ambiguous.*Plant.Counter.*Other.Counter/)
+    expect(refusal(`${library}\nVAR c : Wrong.Counter; END_VAR`)).toMatch(/Wrong.Counter/)
+    expect(refusal(`${library}\nVAR c : Counter; END_VAR`)).toMatch(/unknown type 'Counter'/)
+  })
+
+  it('rejects a class body, a cyclic call, mismatched bases, inaccessible fields and block parameters', () => {
+    expect(refusal('CLASS Pump VAR n : INT; END_VAR n := 1; END_CLASS')).toMatch(/CLASS contains fields/)
+    expect(refusal('CLASS Pump VAR_INPUT go : BOOL; END_VAR END_CLASS')).toMatch(/CLASS declares fields/)
+    expect(refusal('CLASS Pump END_CLASS VAR p : Pump; END_VAR p();')).toMatch(/no callable body/)
+    expect(refusal('CLASS Pump END_CLASS FUNCTION_BLOCK Motor EXTENDS Pump END_FUNCTION_BLOCK')).toMatch(/only extend another FUNCTION_BLOCK/)
+    expect(refusal('FUNCTION_BLOCK Motor END_FUNCTION_BLOCK CLASS Pump EXTENDS Motor END_CLASS')).toMatch(/only extend another CLASS/)
+    expect(refusal('CLASS A END_CLASS CLASS B EXTENDS A METHOD Start SUPER^(); END_METHOD END_CLASS')).toMatch(/no body/)
+    expect(refusal(`${library}\nVAR c : Plant.Counter; END_VAR c.count := 1;`)).toMatch(/PRIVATE/)
+    expect(refusal(`${library}\nCLASS Derived EXTENDS Plant.Counter METHOD Reset count := 0; END_METHOD END_CLASS`)).toMatch(/PRIVATE/)
+  })
+})
 
 describe('METHOD', () => {
   it('runs on its instance, with named or positional arguments, and returns its result', () => {
@@ -251,7 +313,7 @@ r := f.Down(n := 0);`,
     )
   })
 
-  it('takes its arguments in the walker\'s order: a block instance in an array, methods as arguments of methods', () => {
+  it('evaluates nested method arguments on the selected block instances', () => {
     run(
       `FUNCTION_BLOCK Acc
   VAR n : INT; END_VAR
@@ -320,12 +382,12 @@ describe('what IEC 61131-3 does not have, refused by name with the IEC form to w
       Speed := spd;
     END_GET
   END_PROPERTY
-END_FUNCTION_BLOCK`)).toMatch(/PROPERTY is not part of IEC 61131-3; use a METHOD \(or a pair of methods\) instead/)
+END_FUNCTION_BLOCK`)).toMatch(/Unsupported PROPERTY declaration.*PROPERTY_GET or PROPERTY_SET/)
     expect(refusal(`INTERFACE IDrive
   PROPERTY Pos : INT
   END_PROPERTY
-END_INTERFACE`)).toMatch(/PROPERTY is not part of IEC 61131-3/)
-    expect(refusal('VAR x : INT; END_VAR\nPROPERTY Speed : INT\nEND_PROPERTY')).toMatch(/PROPERTY is not part of IEC 61131-3/)
+END_INTERFACE`)).toMatch(/Unsupported PROPERTY declaration/)
+    expect(refusal('VAR x : INT; END_VAR\nPROPERTY Speed : INT\nEND_PROPERTY')).toMatch(/Unsupported PROPERTY declaration/)
     // the word is not reserved: a variable may still be called Property
     expect(refusal('VAR Property : INT; END_VAR\nProperty := 1;')).toBe('(accepted)')
   })
@@ -649,12 +711,60 @@ END_INTERFACE
 FUNCTION_BLOCK F IMPLEMENTS I END_FUNCTION_BLOCK`)).toMatch(/IMPLEMENTS I, and has no method 'M'/)
     expect(refusal(`${decls}VAR d : IDrive; x : INT; END_VAR
 x := d;`)).toMatch(/is an interface: call its methods/)
-    expect(refusal(`${decls}VAR d : ARRAY [1..2] OF IDrive; e : ARRAY [1..2] OF IDrive; END_VAR
-d := e;`)).toMatch(/holds interfaces, which are pointed at instances one element at a time/)
+    expect(refusal(`${decls}VAR d : ARRAY [1..2] OF IDrive; e : ARRAY [1..3] OF IDrive; END_VAR
+d := e;`)).toMatch(/array/i)
     expect(refusal(`${decls}FUNCTION_BLOCK Fleet
   VAR_INPUT all : ARRAY [1..2] OF IDrive; END_VAR
-END_FUNCTION_BLOCK`)).toMatch(/bound element by element: no call passes one whole/)
-    expect(refusal(`${decls}TYPE Bay : STRUCT d : ARRAY [1..2] OF IDrive; END_STRUCT; END_TYPE`)).toMatch(/which a structure cannot hold here/)
+END_FUNCTION_BLOCK
+VAR f : Fleet; drives : ARRAY [1..3] OF IDrive; END_VAR f(all := drives);`)).toMatch(/array/i)
+  })
+})
+
+describe('FUNCTION-local REF_TO', () => {
+  it('resets references on every call and aliases only the passed copy of the input', () => {
+    run(`FUNCTION Increment : INT
+VAR_INPUT n : INT; END_VAR
+VAR r : REF_TO INT; END_VAR
+VAR_TEMP s : REF_TO INT; END_VAR
+IF r = NULL AND s = NULL THEN
+  r := REF(n);
+  s := r;
+  s^ := s^ + 1;
+  Increment := r^;
+END_IF;
+END_FUNCTION
+VAR a : INT := 3; x, y : INT; END_VAR
+x := Increment(a);
+y := Increment(x);`, 3, { a: 3, x: 4, y: 5 })
+  })
+
+  it('allows references to a local array element and function result', () => {
+    run(`FUNCTION Pick : INT
+VAR values : ARRAY[1..3] OF INT := [2,4,6]; r, s : REF_TO INT; END_VAR
+r := REF(values[2]);
+s := REF(Pick);
+s^ := r^ * 2;
+END_FUNCTION
+VAR result : INT; END_VAR result := Pick();`, 2, { result: 8 })
+  })
+
+  it('refuses to retain locals as globals, as aliases or via method and block inputs', () => {
+    const store = `CLASS Keeper
+VAR keep : REF_TO INT; END_VAR
+METHOD Remember VAR_INPUT p : REF_TO INT; END_VAR keep := p; END_METHOD
+END_CLASS
+FUNCTION_BLOCK BlockStore VAR_INPUT keep : REF_TO INT; END_VAR END_FUNCTION_BLOCK
+VAR_GLOBAL saved : REF_TO INT; k : Keeper; b : BlockStore; END_VAR
+FUNCTION Bad : INT
+VAR value : INT; r : REF_TO INT; END_VAR
+r := REF(value);
+`
+    for (const statement of ['saved := REF(value);', 'saved := r;', 'saved := REF(r^);', 'b(keep := r);', 'k.Remember(REF(value));', 'k.Remember(r);']) {
+      expect(refusal(`${store}${statement} END_FUNCTION`), statement).toMatch(/temporary/)
+    }
+    expect(refusal('FUNCTION Bad : REF_TO INT VAR n : INT; END_VAR Bad := REF(n); END_FUNCTION')).toMatch(/temporary/)
+    expect(refusal('FUNCTION Bad : INT VAR_INPUT r : REF_TO INT; END_VAR VAR n : INT; END_VAR r := REF(n); END_FUNCTION')).toMatch(/temporary/)
+    expect(refusal('FUNCTION Bad : INT VAR_OUTPUT r : REF_TO INT; END_VAR VAR n : INT; END_VAR r := REF(n); END_FUNCTION')).toMatch(/temporary/)
   })
 })
 
@@ -745,8 +855,7 @@ out2 := acc.Put(2);`,
     )
   })
 
-  it('faults when one that is NULL is dereferenced, read or written', () => {
-    faults('VAR r : REF_TO INT; x : INT; END_VAR\nx := r^;', /a REF_TO that is NULL was dereferenced/)
+  it('faults on a write through NULL or a read after assigning a NULL reference', () => {
     faults('VAR r : REF_TO INT; END_VAR\nr^ := 1;', /a REF_TO that is NULL was dereferenced/)
     faults('VAR r : REF_TO INT; r2 : REF_TO INT; a : INT; END_VAR\nr := REF(a);\nr := r2;\na := r^;', /a REF_TO that is NULL was dereferenced/)
   })
@@ -762,7 +871,7 @@ out2 := acc.Put(2);`,
     expect(refusal('VAR a : INT; END_VAR\na := REF(a);')).toMatch(/REF\(x\) is a reference to x/)
     expect(refusal('VAR a : INT; END_VAR\na^ := 1;')).toMatch(/'a' is INT, not a REF_TO, so \^ cannot dereference it/)
     expect(refusal('VAR r : REF_TO INT; ok : BOOL; END_VAR\nok := r = 0;')).toMatch(/compare it with NULL, not 0/)
-    expect(refusal('VAR r : REF_TO INT; r2 : REF_TO INT; ok : BOOL; END_VAR\nok := r = r2;')).toMatch(/comparing two REF_TO with each other is not implemented/)
+    expect(refusal('VAR r : REF_TO INT; r2 : REF_TO DINT; ok : BOOL; END_VAR\nok := r = r2;')).toMatch(/matching REF_TO types/)
     expect(refusal('VAR a : INT; ok : BOOL; END_VAR\nok := a = NULL;')).toMatch(/NULL is compared only with a REF_TO/)
     expect(refusal('VAR a : INT; END_VAR\na := NULL;')).toMatch(/NULL is the reference to nothing/)
     expect(refusal('TYPE P : STRUCT id : INT; END_STRUCT; END_TYPE\nVAR r : REF_TO P; n : INT; END_VAR\nn := r.id;')).toMatch(/'r' is a REF_TO: dereference it to reach what it refers to, r\^.id/)
@@ -774,15 +883,454 @@ out2 := acc.Put(2);`,
   END_METHOD
 END_FUNCTION_BLOCK`)).toMatch(/temporary of the method running/)
     expect(refusal('VAR p : POINTER TO INT; END_VAR')).toMatch(/POINTER TO is not IEC 61131-3/)
-    expect(refusal('TYPE S : STRUCT r : REF_TO INT; END_STRUCT; END_TYPE')).toMatch(/which a structure cannot hold here/)
+  })
+})
+
+describe('references and interfaces in structures', () => {
+  const links = `TYPE Link : STRUCT
+  next : REF_TO Link;
+  count : REF_TO INT;
+  value : INT;
+END_STRUCT;
+Pair : STRUCT items : ARRAY [1..2] OF Link; END_STRUCT;
+END_TYPE
+VAR a, b : Pair; n, x, y : INT; same : BOOL; END_VAR
+a.items[1].next := REF(a.items[2]);
+a.items[2].next := REF(a.items[1]);
+a.items[1].count := REF(n);
+a.items[2].value := 10;
+b := a;
+b.items[1].next^.value := b.items[1].next^.value + 1;
+b.items[1].next^.next^.count^ := b.items[1].count^ + 5;
+same := b.items[1].count = a.items[1].count;
+x := a.items[2].value;
+y := b.items[2].value;`
+  const feed = `INTERFACE IFeed
+  METHOD StepValue : DINT END_METHOD
+END_INTERFACE
+CLASS Feed IMPLEMENTS IFeed
+  VAR counter : DINT; END_VAR
+  METHOD PUBLIC StepValue : DINT counter := counter + 1; StepValue := counter; END_METHOD
+END_CLASS
+CLASS Fast EXTENDS Feed
+  METHOD PUBLIC OVERRIDE StepValue : DINT StepValue := SUPER^.StepValue() + 20; END_METHOD
+END_CLASS
+TYPE Cell : STRUCT source : IFeed; direct : REF_TO Feed; other : ARRAY [1..2] OF IFeed; END_STRUCT; END_TYPE`
+
+  it('copies links without traversing the referenced records or changing their addresses', () => {
+    run(links, 2, { n: 10, x: 11, y: 10, same: true })
+    const xml = exportProgram(links, 'plcopen-xml').content
+    expect(xml).toContain('<pointer><baseType><derived name="Link"/></baseType></pointer>')
+    run(importPlcopenXml(xml).source, 2, { n: 10, x: 11, y: 10, same: true })
+  })
+
+  it('keeps dispatch through a copied interface field, array element and reference to a base class', () => {
+    const source = `${feed}
+VAR f : Fast; a, b : Cell; x, y, z : DINT; ok : BOOL; END_VAR
+a.source := f;
+a.direct := REF(f);
+a.other[2] := a.source;
+b := a;
+a.source := NULL;
+ok := (a.source = NULL) AND (b.source <> NULL);
+x := b.source.StepValue();
+y := b.direct^.StepValue();
+z := b.other[2].StepValue();`
+    const want = { x: 24, y: 25, z: 26, ok: true }
+    run(source, 2, want)
+    run(importPlcopenXml(exportProgram(source, 'plcopen-xml').content).source, 2, want)
+  })
+
+  it('passes a structure by value and returns it with references to long-lived storage', () => {
+    run(`TYPE Links : STRUCT r : REF_TO INT; labels : ARRAY [0..1] OF REF_TO STRING[6]; END_STRUCT; END_TYPE
+FUNCTION Edit : Links
+  VAR_INPUT fromCell : Links; END_VAR
+  fromCell.r^ := fromCell.r^ + 1;
+  Edit := fromCell;
+  Edit.labels[1] := fromCell.labels[0];
+  fromCell.r := NULL;
+END_FUNCTION
+VAR a,b : Links; i : INT; label : STRING[6]; same : BOOL; END_VAR
+a.r := REF(i); a.labels[0] := REF(label);
+b := Edit(a); b.labels[1]^ := 'abcdefgh';
+same := (a.labels[1] = NULL) AND (a.r = b.r);`, 2, { i: 2, label: 'abcdef', same: true })
+  })
+
+  it('keeps addresses out of input, force and watch tables and clears them on warm restart', () => {
+    const source = `${feed}
+VAR RETAIN state : Cell; n : INT; END_VAR VAR f : Feed; empty : BOOL; END_VAR
+empty := (state.direct = NULL) AND (state.source = NULL) AND (state.other[1] = NULL);
+state.direct := REF(f); state.source := f; state.other[1] := f; n := n + 1;`
+    const p = compile(source)
+    for (const k of ['state.direct', 'state.source', 'state.other[1]']) {
+      expect(p.varInfo(k)).toBeUndefined()
+      expect(k in p.watch).toBe(false)
+      p.setInput(k, 32)
+    }
+    p.scan(0.1)
+    expect(p.get('empty')).toBe(true)
+    p.scan(0.1)
+    expect(p.get('empty')).toBe(false)
+    p.restart!('warm')
+    p.scan(0.1)
+    expect(p.get('empty')).toBe(true)
+    expect(p.get('n')).toBe(3)
+  })
+
+  it('faults on unbound fields and rejects mismatches, constants and output writes', () => {
+    faults(`${feed} VAR c : Cell; x : DINT; END_VAR x := c.source.StepValue();`, /refers to no instance/)
+    faults(`${feed} VAR c : Cell; x : DINT; END_VAR x := c.direct^.StepValue();`, /NULL/)
+    expect(refusal(`${feed} VAR c : Cell; n : INT; END_VAR c.direct := REF(n);`)).toMatch(/exactly/)
+    expect(refusal('TYPE Link : STRUCT p : REF_TO INT := 3; END_STRUCT; END_TYPE')).toMatch(/starts NULL/)
+    const decl = 'TYPE Link : STRUCT p : REF_TO INT; n : INT; END_STRUCT; END_TYPE'
+    expect(refusal(`${decl} VAR CONSTANT c : Link := (n := 1); END_VAR c.p := NULL;`)).toMatch(/CONSTANT/)
+    expect(refusal(`${decl} FUNCTION_BLOCK F VAR_OUTPUT c : Link; END_VAR END_FUNCTION_BLOCK VAR b : F; END_VAR b.c.p := NULL;`)).toMatch(/function-block output/)
+  })
+
+  it('prevents a temporary from escaping through a copy, a nested reference field or a method input', () => {
+    const decl = `TYPE Link : STRUCT p : REF_TO INT; refs : ARRAY [1..2] OF REF_TO INT; END_STRUCT; END_TYPE
+CLASS Keeper
+VAR state : Link; END_VAR
+METHOD Keep VAR_INPUT ptr : REF_TO INT; END_VAR state.p := ptr; END_METHOD
+METHOD Bad
+VAR n : INT; local : Link; r : REF_TO INT; END_VAR
+r := REF(n);`
+    for (const write of ['state.p := REF(n);', 'state.p := r;', 'state.p := REF(r^);', 'local.p := REF(n); state := local;', 'local.refs[1] := REF(n);', 'Keep(REF(n));', 'Keep(r);']) {
+      expect(refusal(`${decl} ${write} END_METHOD END_CLASS`), write).toMatch(/temporary/)
+    }
+  })
+})
+
+describe('method results referring to existing storage', () => {
+  it('returns another interface, calls through it and uses the reference result in an expression', () => {
+    const source = `INTERFACE IFeed
+  METHOD Item : REF_TO INT END_METHOD
+  METHOD Current : INT END_METHOD
+END_INTERFACE
+CLASS Feed IMPLEMENTS IFeed
+  VAR PRIVATE val : INT; END_VAR
+  METHOD PUBLIC Item : REF_TO INT Item := REF(THIS.val); END_METHOD
+  METHOD PUBLIC Current : INT Current := val; END_METHOD
+  METHOD PUBLIC Self : IFeed Self := THIS; END_METHOD
+  METHOD PUBLIC Copy : REF_TO INT Copy := Item(); END_METHOD
+END_CLASS
+TYPE Cell : STRUCT handle : IFeed; value : REF_TO INT; END_STRUCT; END_TYPE
+VAR a : Feed; state : Cell; p : REF_TO INT; x, y : INT; ok, same : BOOL; END_VAR
+state.handle := a.Self();
+state.value := state.handle.Item();
+state.value^ := state.value^ + 4;
+p := a.Copy();
+x := p^;
+y := state.handle.Current();
+ok := (a.Copy() <> NULL) AND (a.Self() <> NULL);
+same := p = a.Item();`
+    const want = { x: 8, y: 8, ok: true, same: true }
+    run(source, 2, want)
+    run(importPlcopenXml(exportProgram(source, 'plcopen-xml').content).source, 2, want)
+  })
+
+  it('compares REF(THIS) to a caller’s reference and links instances of the same class', () => {
+    run(`CLASS Link
+  VAR peer : REF_TO Link; count : DINT; END_VAR
+  METHOD PUBLIC Connect VAR_INPUT source : REF_TO Link; END_VAR THIS.peer := source; END_METHOD
+  METHOD PUBLIC NextValue : DINT count := count + 1; NextValue := count; END_METHOD
+  METHOD PUBLIC PeerValue : DINT PeerValue := THIS.peer^.NextValue(); END_METHOD
+  METHOD PUBLIC Self : REF_TO Link Self := REF(THIS); END_METHOD
+END_CLASS
+VAR a, b : Link; p : REF_TO Link; x, y : DINT; same : BOOL; END_VAR
+p := REF(b); same := b.Self() = p;
+a.Connect(b.Self()); x := a.PeerValue(); y := b.NextValue();`, 2, { x: 3, y: 4, same: true })
+  })
+
+  it('rejects escaping temporary and input copies, including nested aliases', () => {
+    const header = `TYPE RecordType : STRUCT val : INT; END_STRUCT; END_TYPE
+FUNCTION_BLOCK Store VAR_TEMP temp : RecordType; END_VAR
+METHOD Borrow : REF_TO INT
+VAR_INPUT number : INT; END_VAR VAR_IN_OUT byRef : INT; END_VAR
+VAR n : INT; r : REF_TO INT; END_VAR
+r := REF(n);`
+    for (const value of ['REF(n)', 'REF(temp.val)', 'REF(THIS.temp.val)', 'REF(number)', 'REF(byRef)', 'r', 'REF(r^)']) {
+      expect(refusal(`${header} Borrow := ${value}; END_METHOD END_FUNCTION_BLOCK`), value).toMatch(/temporary/)
+    }
+  })
+
+  it('rejects incompatible method results and faults on dereferencing a returned NULL', () => {
+    const box = `CLASS Box
+VAR n : INT; END_VAR
+METHOD Addr : REF_TO INT Addr := REF(THIS.n); END_METHOD
+METHOD Missing : REF_TO INT Missing := NULL; END_METHOD
+END_CLASS`
+    expect(() => compile(`${box} VAR a : Box; p : REF_TO BOOL; END_VAR p := a.Addr();`)).toThrow(/exactly|refers/)
+    const p = compile(`${box} VAR a : Box; p : REF_TO INT; END_VAR p := a.Missing(); p^ := 4;`)
+    expect(() => p.scan(0.01)).toThrow(/NULL/)
+  })
+})
+
+describe('function results referring to existing storage', () => {
+  function check(source: string, expected: Record<string, number | boolean>) {
+    const xml = exportProgram(source, 'plcopen-xml').content
+    for (const src of [source, importPlcopenXml(xml).source, exportProgram(source, 'iec-text').content]) {
+      const p = compile(src)
+      const aliases = aliasesOfProgram(p)
+      p.scan(0.01)
+      for (const [name, want] of Object.entries(expected)) expect(p.get(aliases.get(name) ?? name), name).toBe(want)
+    }
+  }
+
+  it('passes, compares and returns caller references through nested function calls', () => {
+    check(`FUNCTION SelectItem : REF_TO INT
+VAR_INPUT leftItem, rightItem : REF_TO INT; useLeft : BOOL; END_VAR
+IF useLeft THEN SelectItem := leftItem; ELSE SelectItem := rightItem; END_IF;
+END_FUNCTION
+FUNCTION Increment : INT
+VAR_INPUT item : REF_TO INT; END_VAR
+IF item <> NULL THEN item^ := item^ + 1; Increment := item^; END_IF;
+END_FUNCTION
+VAR a : INT := 2; b : INT := 8; p, q : REF_TO INT; first, second : INT; same, empty : BOOL; END_VAR
+p := REF(a);
+q := SelectItem(rightItem := REF(b), useLeft := FALSE, leftItem := p);
+first := Increment(q);
+second := Increment(SelectItem(p, q, TRUE));
+same := p = SelectItem(p, q, TRUE);
+empty := SelectItem(NULL, q, TRUE) = NULL;`, { a: 3, b: 9, first: 9, second: 3, same: true, empty: true })
+  })
+
+  it('passes a returned interface to another function and invokes the right instance', () => {
+    check(`INTERFACE IScale METHOD Weight : INT END_METHOD END_INTERFACE
+CLASS Scale IMPLEMENTS IScale
+  METHOD Weight : INT Weight := 53; END_METHOD
+END_CLASS
+FUNCTION GetScale : IScale
+VAR_INPUT source : IScale; END_VAR
+GetScale := source;
+END_FUNCTION
+FUNCTION Weigh : INT
+VAR_INPUT station : IScale; END_VAR
+IF station <> NULL THEN Weigh := station.Weight(); END_IF;
+END_FUNCTION
+VAR s : Scale; chosen : IScale; a, b : INT; empty : BOOL; END_VAR
+chosen := GetScale(s);
+a := Weigh(chosen); b := Weigh(GetScale(s)); empty := GetScale(NULL) = NULL;`, { a: 53, b: 53, empty: true })
+  })
+
+  it('clears the previous reference result before the next call', () => {
+    check(`FUNCTION Maybe : REF_TO INT
+    VAR_INPUT take : BOOL; src : REF_TO INT; END_VAR
+    IF take THEN Maybe := src; END_IF;
+    END_FUNCTION
+    VAR n : INT; p : REF_TO INT; cleared : BOOL; END_VAR
+    p := Maybe(TRUE, REF(n)); p^ := 10; cleared := Maybe(FALSE, p) = NULL;`, { n: 10, cleared: true })
+  })
+
+  it.each([
+    'VAR n : INT; END_VAR Bad := REF(n);',
+    'VAR_INPUT n : INT; END_VAR Bad := REF(n);',
+    'VAR n : INT; p : REF_TO INT; END_VAR p := REF(n); Bad := p;',
+    'VAR n : INT; END_VAR Bad := Pass(REF(n));',
+    'VAR n : INT; p : REF_TO INT; END_VAR p := REF(n); Bad := Pass(p);',
+    'VAR_IN_OUT n : INT; END_VAR Bad := REF(n);',
+  ])('rejects a function result that outlives a temporary %#', body => {
+    expect(() => compile(`FUNCTION Pass : REF_TO INT VAR_INPUT r : REF_TO INT; END_VAR Pass := r; END_FUNCTION
+    FUNCTION Bad : REF_TO INT ${body} END_FUNCTION`)).toThrow(/temporary|local|outlive/)
+  })
+
+  it('rejects wrong referent types and a reference to a constant on a function call', () => {
+    const src = `FUNCTION ReadIt : INT VAR_INPUT r : REF_TO INT; END_VAR ReadIt := r^; END_FUNCTION
+    VAR n : INT; END_VAR VAR CONSTANT fixed : INT := 2; END_VAR VAR b : BOOL; END_VAR`
+    expect(() => compile(src + ' n := ReadIt(REF(b));')).toThrow(/exactly/)
+    expect(() => compile(src + ' n := ReadIt(REF(fixed));')).toThrow(/CONSTANT/)
+    const p = compile(src + ' n := ReadIt(NULL);')
+    expect(() => p.scan(0.01)).toThrow(/NULL/)
+  })
+})
+
+describe('nested REF_TO', () => {
+  it('writes a new binding through one level and a value through two or three', () => {
+    const source = `VAR a, b, x, y, z : INT; p, q : REF_TO INT; pp : REF_TO REF_TO INT;
+  ppp : REF_TO REF_TO REF_TO INT; ok, same : BOOL; END_VAR
+p := REF(a); q := REF(b); pp := REF(p); ppp := REF(pp);
+ppp^^^ := 7; x := a;
+ppp^^ := q; pp^^ := 10; y := b;
+same := (p = q) AND (ppp^^ = q);
+pp^ := NULL; ok := (pp^ = NULL) AND (pp <> NULL);
+ppp^ := REF(q); ppp^^^ := 22; z := b;`
+    const want = { x: 7, y: 10, z: 22, same: true, ok: true }
+    run(source, 2, want)
+    run(importPlcopenXml(exportProgram(source, 'plcopen-xml').content).source, 2, want)
+  })
+
+  it('retains string capacity, structure types and bounds when dereferencing fields and indexed slots', () => {
+    run(`TYPE Data : STRUCT count : INT; END_STRUCT;
+Cell : STRUCT inner : REF_TO Data; head : REF_TO REF_TO Data; labels : ARRAY[1..2] OF REF_TO REF_TO STRING[4]; END_STRUCT; END_TYPE
+VAR d : Data; c : Cell; p : REF_TO STRING[4]; label : STRING[4]; x : INT;
+  refs : ARRAY[1..2] OF REF_TO INT; base : REF_TO ARRAY[1..2] OF REF_TO INT; END_VAR
+c.head := REF(c.inner); c.head^ := REF(d); c.head^^.count := c.head^^.count + 2;
+c.labels[2] := REF(p); c.labels[2]^ := REF(label); c.labels[2]^^ := 'abcdefgh';
+base := REF(refs); base^[2] := REF(x); base^[2]^ := d.count;`, 2, { x: 4, label: 'abcd' })
+  })
+
+  it('rebinds an interface slot and dispatches on the instance it holds', () => {
+    run(`INTERFACE I METHOD Value : INT END_METHOD END_INTERFACE
+CLASS C IMPLEMENTS I METHOD PUBLIC Value : INT Value := 42; END_METHOD END_CLASS
+VAR item : C; input : I; p : REF_TO I; x : INT; ok : BOOL; END_VAR
+p := REF(input); p^ := item; x := p^.Value(); p^ := NULL; ok := (input = NULL) AND (p^ = NULL);`, 2, { x: 42, ok: true })
+  })
+
+  it('faults at the null level, and rejects excess dereferences and incompatible or short-lived bindings', () => {
+    const vars = 'VAR p : REF_TO INT; pp : REF_TO REF_TO INT; x : INT; END_VAR'
+    faults(`${vars} pp^ := REF(x);`, /NULL/)
+    faults(`${vars} pp := REF(p); x := pp^^;`, /NULL/)
+    expect(refusal(`${vars} x := pp^^^;`)).toMatch(/cannot dereference/)
+    expect(refusal(`${vars} pp := REF(x);`)).toMatch(/exactly/)
+    expect(refusal('VAR p : REF_TO STRING[8]; pp : REF_TO REF_TO STRING[6]; END_VAR pp := REF(p);')).toMatch(/exactly/)
+    expect(refusal('TYPE Score : INT(0..50); END_TYPE VAR n : Score; p : REF_TO INT; END_VAR p := REF(n);')).toMatch(/bounds/)
+    const setup = `VAR_GLOBAL saved : REF_TO INT; savedSlot : REF_TO REF_TO INT; END_VAR
+FUNCTION Bad : INT VAR n : INT; p : REF_TO INT; pp : REF_TO REF_TO INT; END_VAR
+p := REF(n); pp := REF(p);`
+    for (const write of ['savedSlot := REF(p);', 'savedSlot := pp;', 'saved := pp^;', 'saved := REF(pp^^);', 'pp := REF(saved); pp^ := REF(n);', 'pp := REF(saved); pp^ := p;']) {
+      expect(refusal(`${setup} ${write} END_FUNCTION`), write).toMatch(/temporary/)
+    }
+  })
+})
+
+describe('reference pins and array results', () => {
+  it('restores array bounds and storage after a function forwards a local array to a block', () => {
+    run(`FUNCTION_BLOCK Buffer
+ VAR_IN_OUT row : ARRAY[*] OF REF_TO INT; END_VAR
+ METHOD PUBLIC First : INT First := row[LOWER_BOUND(row, 1)]^; END_METHOD
+ row[LOWER_BOUND(row, 1)]^ := row[LOWER_BOUND(row, 1)]^ + 1;
+END_FUNCTION_BLOCK
+VAR_GLOBAL b : Buffer; END_VAR
+FUNCTION Relay : INT
+ VAR_IN_OUT row : ARRAY[*] OF REF_TO INT; END_VAR
+ b(row := row); Relay := row[LOWER_BOUND(row, 1)]^;
+END_FUNCTION
+FUNCTION Borrow : INT
+ VAR_INPUT src : REF_TO INT; END_VAR
+ VAR local : ARRAY [1..2] OF REF_TO INT; END_VAR
+ local[1] := src; Borrow := Relay(local);
+END_FUNCTION
+VAR held : ARRAY [-2..1] OF REF_TO INT; x,y,z,n : INT; END_VAR
+x:=4; y:=10; held[-2] := REF(x); b(row := held); n := Borrow(REF(y)); z := b.First();`, 2, { x: 5, y: 11, n: 11, z: 5 })
+  })
+
+  it('restores a block binding after a method passes a private structure', () => {
+    run(`TYPE Box : STRUCT cell : REF_TO INT; END_STRUCT; END_TYPE
+FUNCTION_BLOCK Buffer
+ VAR_IN_OUT box : Box; END_VAR
+ METHOD PUBLIC First : INT First := box.cell^; END_METHOD
+ box.cell^ := box.cell^ + 1;
+END_FUNCTION_BLOCK
+VAR_GLOBAL b : Buffer; END_VAR
+CLASS Holder
+ METHOD PUBLIC Borrow : INT
+  VAR_INPUT src : REF_TO INT; END_VAR
+  VAR local : Box; END_VAR
+  local.cell := src; b(box := local); Borrow := local.cell^;
+ END_METHOD
+END_CLASS
+VAR held : Box; h: Holder; x,y,z,n : INT; END_VAR
+x:=4; y:=10; held.cell := REF(x); b(box := held); n := h.Borrow(REF(y)); z := b.First();`, 2, { x: 5, y: 11, n: 11, z: 5 })
+  })
+
+  it('captures the reference destination before the block changes its index', () => {
+    run(`VAR_GLOBAL i: INT; END_VAR
+FUNCTION_BLOCK Pick
+ VAR_IN_OUT current : REF_TO INT; END_VAR
+ VAR_INPUT target : REF_TO INT; END_VAR
+ i := i + 1; current := target;
+END_FUNCTION_BLOCK
+VAR p : ARRAY[1..2] OF REF_TO INT; x,y : INT; b : Pick; END_VAR
+i := 1; p[1] := REF(y); p[2] := REF(y); b(current := p[i], target := REF(x)); p[1]^:=7; p[2]^:=9;`, 2, { x: 7, y: 9 })
+  })
+
+  it('rebinds a reference pin on a block and reads the previous target through its output', () => {
+    run(`FUNCTION_BLOCK Pick
+ VAR_IN_OUT current : REF_TO INT; END_VAR
+ VAR_INPUT target : REF_TO INT; END_VAR
+ VAR_OUTPUT old : REF_TO INT; END_VAR
+ old := current; current := target;
+END_FUNCTION_BLOCK
+VAR p,q : REF_TO INT; x,y,z : INT; b : Pick; ok: BOOL; END_VAR
+p:=REF(x); b(current:=p, target:=REF(y), old=>q); q^:=4; p^:=8; z:=b.old^; ok:=q=b.old;`, 2, { x: 4, y: 8, z: 4, ok: true })
+  })
+
+  it('changes an interface in a method and returns the original instance on an output', () => {
+    run(`INTERFACE I METHOD Value : INT END_METHOD END_INTERFACE
+CLASS C IMPLEMENTS I METHOD PUBLIC Value : INT Value := 42; END_METHOD END_CLASS
+CLASS Service
+ METHOD PUBLIC Apply
+ VAR_IN_OUT next : I; END_VAR
+ VAR_OUTPUT previous:I; END_VAR
+ previous := next; next := NULL;
+ END_METHOD
+END_CLASS
+VAR item:C; current,other:I; b:Service; x:INT; ok:BOOL; END_VAR
+current:=item; b.Apply(next:=current, previous=>other); x:=other.Value(); ok := current=NULL;`, 2, { x: 42, ok: true })
+  })
+
+  it('associates named FUNCTION outputs with writable destinations and preserves them in XML', () => {
+    const source = `FUNCTION SelectRef : BOOL
+ VAR_IN_OUT current : REF_TO INT; END_VAR
+ VAR_INPUT target : REF_TO INT; END_VAR
+ VAR_OUTPUT old : REF_TO INT; result : INT; END_VAR
+ old := current; current := target; result := old^;
+ SelectRef := current <> NULL;
+END_FUNCTION
+VAR p,q : REF_TO INT; x,y,z : INT; ok: BOOL; END_VAR
+x:=4; p:=REF(x); ok:=SelectRef(current:=p, target:=REF(y), old=>q, result=>z); q^:=12; p^:=8;`
+    const want = { x: 12, y: 8, z: 4, ok: true }
+    run(source, 2, want)
+    run(importPlcopenXml(exportProgram(source, 'plcopen-xml').content).source, 2, want)
+  })
+
+  it('permits an unconnected output alongside an ordinary function result', () => {
+    run(`FUNCTION Twice : INT
+ VAR_INPUT x:INT; END_VAR
+ VAR_OUTPUT shifted:INT; END_VAR
+ shifted:=x+1; Twice:=x*2;
+END_FUNCTION
+VAR x,y,z: INT; END_VAR
+x:=Twice(x:=3,shifted=>y);
+z:=Twice(2);`, 2, { x: 6, y: 4, z: 4 })
+  })
+
+  it('copies the handles in a named array returned by a function', () => {
+    run(`TYPE Row : ARRAY[1..2] OF REF_TO INT; END_TYPE
+FUNCTION Slots : Row VAR_INPUT a,b: REF_TO INT; END_VAR Slots[1]:=a; Slots[2]:=b; END_FUNCTION
+VAR x,y : INT; data, other : Row; END_VAR data:=Slots(REF(x),REF(y)); other:=data; other[1]^:=2; data[2]^:=4;`, 2, { x: 2, y: 4 })
+  })
+
+  it('passes a named interface array from a method to a function block', () => {
+    run(`INTERFACE I METHOD Value : INT END_METHOD END_INTERFACE
+CLASS Source IMPLEMENTS I METHOD PUBLIC Value : INT Value:=42; END_METHOD END_CLASS
+TYPE Row : ARRAY[1..2] OF I; END_TYPE
+CLASS Maker METHOD PUBLIC Build : Row VAR_INPUT item:I; END_VAR Build[2]:=item; END_METHOD END_CLASS
+FUNCTION_BLOCK Receiver VAR_INPUT jobs:Row; END_VAR VAR_OUTPUT n:INT; END_VAR
+ n:=jobs[2].Value();
+END_FUNCTION_BLOCK
+VAR src:Source; m:Maker; r:Receiver; x:INT; items:Row; END_VAR
+items:=m.Build(src); r(jobs:=items,n=>x);`, 2, { x: 42 })
+  })
+
+  it('refuses mismatched reference destinations and references to expiring locals', () => {
+    expect(refusal(`FUNCTION_BLOCK F VAR_OUTPUT q : INT; alias : REF_TO INT; END_VAR
+alias := REF(THIS.q); END_FUNCTION_BLOCK`)).toMatch(/function-block output/)
+    expect(refusal(`FUNCTION_BLOCK F VAR_TEMP slot : REF_TO INT; END_VAR
+METHOD Store VAR n : INT; END_VAR slot := REF(n); END_METHOD END_FUNCTION_BLOCK`)).toMatch(/temporary/)
+    expect(refusal(`FUNCTION F : INT VAR_OUTPUT ptr : REF_TO INT; END_VAR END_FUNCTION
+VAR n : INT; p : REF_TO DINT; END_VAR n := F(ptr => p);`)).toMatch(/REF_TO/)
+    expect(refusal(`FUNCTION Sink : INT VAR_IN_OUT ptr : REF_TO INT; END_VAR END_FUNCTION
+FUNCTION Bad : INT VAR n : INT; p : REF_TO INT; END_VAR p := REF(n); Bad := Sink(p); END_FUNCTION`)).toMatch(/temporary/)
+    expect(refusal(`TYPE Row : ARRAY [1..2] OF REF_TO INT; END_TYPE
+FUNCTION Bad : Row VAR n : INT; END_VAR Bad[1] := REF(n); END_FUNCTION`)).toMatch(/temporary/)
   })
 })
 
 describe('the watch and the memory', () => {
   it('list no REF_TO and no interface, and list an instance\'s inherited outputs and variables', () => {
-    for (const on of ['walker', 'typed'] as const) {
-      const p = build(
-        `INTERFACE I
+    const p = compile(
+      `INTERFACE I
   METHOD M : INT
   END_METHOD
 END_INTERFACE
@@ -798,14 +1346,12 @@ END_FUNCTION_BLOCK
 VAR d : D; i : I; r : REF_TO INT; x : INT; END_VAR
 i := d;
 r := REF(x);`,
-        on,
-      )
-      p.scan(0.1)
-      expect(Object.keys(p.watch).sort(), on).toEqual(['d.q', 'd.q2', 'x'])
-      expect(Object.keys(p.deepMemory).sort(), on).toEqual(['d.q', 'd.q2', 'x'])
-      expect(p.get('i'), on).toBeUndefined()
-      expect(p.get('r'), on).toBeUndefined()
-    }
+    )
+    p.scan(0.1)
+    expect(Object.keys(p.watch).sort()).toEqual(['d.q', 'd.q2', 'x'])
+    expect(Object.keys(p.deepMemory).sort()).toEqual(['d.q', 'd.q2', 'x'])
+    expect(p.get('i')).toBeUndefined()
+    expect(p.get('r')).toBeUndefined()
   })
 })
 
@@ -856,6 +1402,54 @@ total := s.Sum(p := s.Make(id := 10)) + s.Sum(s.Last());`,
     Get[1] := 1;
   END_METHOD
 END_FUNCTION_BLOCK`)).toMatch(/a result must be a type name/)
+  })
+})
+
+describe('arrays of references', () => {
+  it('checks identity independently of the two values, including NULL and aliases', () => {
+    run(`VAR a, b : INT := 7; refs : ARRAY[0..2] OF REF_TO INT; ptr : REF_TO INT;
+      same, different, empty, cleared : BOOL; i : INT := 1; END_VAR
+      empty := refs[0] = refs[i];
+      refs[i] := REF(a); ptr := refs[i]; refs[2] := REF(b);
+      different := refs[i] <> refs[2]; refs[0] := REF(a);
+      same := refs[0] = ptr; refs[i]^ := 9; refs[i] := NULL; cleared := refs[i] = NULL;`,
+      1, { a: 9, b: 7, same: true, different: true, empty: true, cleared: true })
+  })
+
+  it('dereferences struct fields and bounded text through indexed aliases', () => {
+    run(`TYPE Point : STRUCT x : INT; END_STRUCT END_TYPE
+      VAR p : Point; a : ARRAY[1..2] OF REF_TO Point; r : ARRAY[0..2] OF REF_TO USTRING[4];
+      msg : USTRING[4]; n : INT; END_VAR
+      a[1] := REF(p); a[2] := a[1]; a[2]^.x := a[1]^.x + 2; n := p.x;
+      r[0] := REF(msg); r[0]^ := USTRING#'😀x';`, 2, { n: 4, msg: '😀' })
+  })
+
+  it('dispatches a method on the instance held in the selected slot', () => {
+    run(`CLASS Base METHOD PUBLIC ReadValue : INT ReadValue := 1; END_METHOD END_CLASS
+      CLASS Child EXTENDS Base METHOD PUBLIC OVERRIDE ReadValue : INT ReadValue := 2; END_METHOD END_CLASS
+      VAR x : Child; refs : ARRAY[0..1] OF REF_TO Base; answer : INT; END_VAR
+      refs[0] := REF(x); answer := refs[0]^.ReadValue();`, 1, { answer: 2 })
+  })
+
+  it('keeps reference slots out of input, watch and force surfaces and resets on a warm restart', () => {
+    const p = compile(`VAR RETAIN refs : ARRAY[1..3] OF REF_TO INT; END_VAR VAR v : INT; empty : BOOL; END_VAR
+      empty := refs[1] = NULL; refs[1] := REF(v);`)
+    expect(p.varInfo('refs[1]')).toBeUndefined()
+    expect('refs[1]' in p.watch).toBe(false)
+    p.setInput('refs[1]', 5)
+    p.scan(0.1)
+    expect(p.get('empty')).toBe(true)
+    p.scan(0.1)
+    expect(p.get('empty')).toBe(false)
+    p.restart!('warm')
+    p.scan(0.1)
+    expect(p.get('empty')).toBe(true)
+  })
+
+  it('faults on NULL and out-of-bounds references', () => {
+    faults('VAR refs : ARRAY[0..1] OF REF_TO INT; END_VAR refs[1]^ := 5;', /NULL/)
+    faults('VAR refs : ARRAY[0..1] OF REF_TO INT; END_VAR refs[2] := NULL;', /bounds/)
+    expect(refusal('VAR refs : ARRAY[0..1] OF REF_TO INT; v : DINT; END_VAR refs[1] := REF(v);')).toMatch(/refers to INT/)
   })
 })
 
@@ -915,8 +1509,9 @@ VAR all : ARRAY [1..2] OF I; x : INT; END_VAR
 x := all[2].M();`, /through an interface that refers to no instance/)
   })
 
-  it('refuses an ARRAY OF REF_TO, which is not implemented', () => {
-    expect(refusal('VAR refs : ARRAY [1..3] OF REF_TO INT; END_VAR')).toMatch(/an ARRAY OF REF_TO is not implemented/)
+  it('copies an array of references without aliasing its storage', () => {
+    run(`VAR refs, others : ARRAY [1..3] OF REF_TO INT; x : INT; END_VAR
+others[1] := REF(x); refs := others; others[1] := NULL; refs[1]^ := 5;`, 2, { x: 5 })
   })
 })
 

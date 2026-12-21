@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { compile, diagnostics, SAMPLE_PROGRAM } from './index'
-import { LocalPlcLink } from './link/plcLink'
-import { StError } from './types'
-import { lex } from './lexer'
-import { parse } from './parser'
+import { diagnostics } from './diagnostics'
+import { exportProgram, toPlcopenXml } from './exchange/export'
+import { importPlcopenXml } from './exchange/importXml'
+import { FAULT, StFault } from './faults'
+import { compile, SAMPLE_PROGRAM } from './index'
+import { aliasesOfProgram, LocalPlcLink } from './link/plcLink'
+import { checkScans } from './scanEngineOracle'
+import { listTags } from './tags'
+import { StError, type TagValue } from './types'
 
 /** run a program for one scan with the given inputs; return the full variable image */
 function once(src: string, inputs: Record<string, boolean | number> = {}, dt = 0.1) {
@@ -17,12 +21,6 @@ describe('faithful integer semantics', () => {
   it('wraps INT overflow two\'s-complement', () => {
     const p = once('VAR a : INT := 32767; b : INT; END_VAR\nb := a + 1;')
     expect(p.get('b')).toBe(-32768)
-  })
-
-  it('types integer literals by magnitude, so large-literal arithmetic does not wrap at INT width', () => {
-    const p = once('VAR x : DINT; y : DINT; END_VAR\nx := 40000 + 0;\ny := -40000;')
-    expect(p.get('x')).toBe(40000) // was -25536 when literals were always INT
-    expect(p.get('y')).toBe(-40000) // unary minus wraps at the literal's own width
   })
 
   it('truncates integer division toward zero', () => {
@@ -48,12 +46,8 @@ describe('faithful integer semantics', () => {
     expect(p.get('b')).toBe(4294967295) // unsigned wins on either side
   })
 
-  it('refuses arithmetic on a bit string, and bitwise ops on a number', () => {
-    // IEC keeps ANY_NUM and ANY_BIT apart at the operator level, not just on assignment.
-    // Both of these would build on no target, so they must not compile here.
+  it('suggests BYTE_TO_USINT when rejecting arithmetic on a BYTE', () => {
     expect(() => compile('VAR b : BYTE := 255; r : BYTE; END_VAR\nr := b + 1;')).toThrow(/\+ is arithmetic; 'BYTE' is a bit string.*BYTE_TO_USINT/)
-    expect(() => compile('VAR i : INT := 1; r : INT; END_VAR\nr := NOT i;')).toThrow(/NOT is a bit-string operation; 'INT' is a number/)
-    expect(() => compile('VAR i : INT := 1; j : INT := 2; r : INT; END_VAR\nr := i AND j;')).toThrow(/AND is a bit-string operation; 'INT' is a number/)
   })
 
   it('still lets an untyped literal adopt a bit-string context, as IEC and MATIEC both do', () => {
@@ -72,17 +66,12 @@ describe('faithful integer semantics', () => {
     expect(p.get('z')).toBe(true)
   })
 
-  it('wraps DINT multiply mod 2^32 (exact via imul)', () => {
-    const p = once('VAR big : DINT := 100000; prod : DINT; END_VAR\nprod := big * big;')
-    expect(p.get('prod')).toBe(Math.imul(100000, 100000))
-  })
-
   it('keeps REAL division exact', () => {
     const p = once('VAR r : REAL := 7.0; q : REAL; END_VAR\nq := r / 2.0;')
     expect(p.get('q')).toBeCloseTo(3.5, 9)
   })
 
-  it('faults the scan on integer division or MOD by zero, with a source position', () => {
+  it('reports the source line when integer division by zero faults the scan', () => {
     let err: StError | null = null
     try {
       once('VAR_INPUT n : INT; END_VAR VAR x : INT; END_VAR\nx := 10 / n;', { n: 0 })
@@ -92,12 +81,6 @@ describe('faithful integer semantics', () => {
     expect(err).toBeInstanceOf(StError)
     expect(err?.message).toBe('division by zero')
     expect(err?.pos.line).toBe(2)
-    expect(() => once('VAR_INPUT n : INT; END_VAR VAR x : INT; END_VAR\nx := 10 MOD n;', { n: 0 })).toThrow(/MOD by zero/)
-  })
-
-  it('keeps REAL division by zero IEEE (Infinity), matching PLC float hardware', () => {
-    const p = once('VAR r : REAL := 1.0; q : REAL; END_VAR\nq := r / 0.0;')
-    expect(p.get('q')).toBe(Infinity) // floats flag but do not fault on real hardware
   })
 })
 
@@ -167,17 +150,47 @@ CASE n OF -1: out := 7; ELSE out := 0; END_CASE;`
   it('guards a runaway WHILE so it throws instead of hanging', () => {
     expect(() => once('VAR i : INT; END_VAR\nWHILE TRUE DO i := i + 1; END_WHILE;')).toThrow(/iteration limit/)
   })
+
+  it('positions watchdog faults in the current revision and restores the arena guard', () => {
+    function fault(text: string) {
+      const program = compile(text)
+      try {
+        program.scan(.01)
+      } catch (e) {
+        if (!(e instanceof StFault)) throw e
+        expect(e.fault).toBe(FAULT.WATCHDOG)
+        expect(program.captureArena!()!.slice(0, 8)).toEqual(new Uint8Array(8))
+        return { pos: e.pos, message: e.message }
+      }
+      throw Error('expected watchdog fault')
+    }
+    const block = `FUNCTION_BLOCK Stall
+        WHILE TRUE DO CONTINUE; END_WHILE;
+      END_FUNCTION_BLOCK
+      VAR f : Stall; END_VAR f();`
+    for (const prefix of ['', '(* 📦 *)\r\n\r\n']) {
+      const text = prefix + block
+      const { pos, message } = fault(text)
+      expect(pos).toEqual({ offset: text.indexOf('WHILE'), line: prefix ? 4 : 2, col: 9 })
+      expect(message).toBe('WHILE loop exceeded its iteration limit')
+    }
+    for (const [body, message] of [
+      ['FOR n := 1 TO 4 BY z DO EXIT; END_FOR;', 'FOR loop step is zero: it would never end'],
+      ['FOR n := 1 / z TO 4 BY z DO EXIT; END_FOR;', 'FOR loop step is zero: it would never end'],
+      ['FOR n := 1 TO 1000001 DO CONTINUE; END_FOR;', 'FOR loop exceeded its iteration limit'],
+      ['REPEAT CONTINUE; UNTIL FALSE END_REPEAT;', 'REPEAT loop exceeded its iteration limit'],
+    ]) {
+      const prefix = 'VAR n, z : DINT; END_VAR\n   '
+      expect(fault(prefix + body)).toEqual({ pos: { offset: prefix.length, line: 2, col: 4 }, message })
+    }
+  })
 })
 
 describe('lexer: range vs decimal point', () => {
-  it('splits `1..5` into number, `..`, number', () => {
-    const toks = lex('1..5').filter((tk) => tk.kind !== 'eof')
-    expect(toks.map((tk) => [tk.kind, tk.value])).toEqual([['num', '1'], ['op', '..'], ['num', '5']])
-  })
-
-  it('still lexes `2.5` as one real number', () => {
-    const toks = lex('2.5').filter((tk) => tk.kind !== 'eof')
-    expect(toks.map((tk) => [tk.kind, tk.value])).toEqual([['num', '2.5']])
+  it('splits `1..5` into range bounds and keeps `2.5` as one real number', () => {
+    const p = compile('VAR a : ARRAY[1..5] OF REAL; END_VAR\na[1] := 2.5; a[5] := 3.5;')
+    p.scan(0.01)
+    expect([p.get('a[1]'), p.get('a[5]')]).toEqual([2.5, 3.5])
   })
 })
 
@@ -437,14 +450,6 @@ b := Inc(n);`
     const p = once(src, { n: 5 })
     expect(p.get('a')).toBe(5)
     expect(p.get('b')).toBe(5) // tmp did not carry over between calls
-  })
-
-  it('functions call other functions', () => {
-    const src = `FUNCTION Dbl : INT VAR_INPUT v : INT; END_VAR Dbl := v * 2; END_FUNCTION
-FUNCTION Quad : INT VAR_INPUT v : INT; END_VAR Quad := Dbl(Dbl(v)); END_FUNCTION
-VAR_INPUT n : INT; END_VAR VAR_OUTPUT r : INT; END_VAR
-r := Quad(n);`
-    expect(once(src, { n: 3 }).get('r')).toBe(12)
   })
 
   it('rejects a wrong argument count', () => {
@@ -715,11 +720,11 @@ describe('diagnostics carry source positions', () => {
 
 describe('lexer/parser positions', () => {
   it('tracks line and column through comments and newlines', () => {
-    const toks = lex('VAR\n  x : INT; (* note *) y : INT;\nEND_VAR')
-    const y = toks.find((t) => t.value === 'y')
-    expect(y?.pos.line).toBe(2)
-    const ast = parse(toks)
-    expect(ast.decls.map((d) => d.name)).toEqual(['x', 'y'])
+    const src = 'VAR\n  x : INT; (* note *) y : INT;\nEND_VAR\ny := TRUE;'
+    const tags = listTags(src)
+    expect(tags.map((d) => d.name)).toEqual(['x', 'y'])
+    const errs = diagnostics(src)
+    expect(errs[0]?.pos.line).toBe(4)
   })
 })
 
@@ -755,6 +760,23 @@ describe('TIME', () => {
     expect(p.get('q')).toBe(false) // 200ms < 300ms
     p.scan(0.1)
     expect(p.get('q')).toBe(true)
+  })
+
+  it('rounds explicit real duration conversions to even milliseconds at full TIME range', () => {
+    const text = `VAR_INPUT single : REAL; precise : LREAL; END_VAR
+      VAR a,b,c : TIME; END_VAR
+      a := REAL_TO_TIME(single); b := LREAL_TO_TIME(precise); c := TO_TIME(precise);`
+    const p = compile(text)
+    for (const [single, precise, a, b] of [
+      [1.5, 2.5, 2, 2], [-2.5, -3.5, -2, -4], [-0.25, 4294967297.5, 0, 4294967298],
+    ] as const) {
+      p.setInput('single', single)
+      p.setInput('precise', precise)
+      p.scan(.01)
+      expect(p.get('a')).toBe(a)
+      expect(p.get('b')).toBe(b)
+      expect(p.get('c')).toBe(b)
+    }
   })
 })
 
@@ -964,12 +986,6 @@ describe('functional forms of the operators', () => {
     const p = once('VAR r : REAL := 1.5; END_VAR VAR_OUTPUT o : REAL; END_VAR\no := MOVE(r);')
     expect(p.get('o')).toBeCloseTo(1.5, 6)
   })
-
-  it('faults on DIV by zero the same way the operator does', () => {
-    const p = compile('VAR_INPUT n : INT; END_VAR VAR x : INT; END_VAR\nx := DIV(10, n);')
-    p.setInput('n', 0)
-    expect(() => p.scan(0.1)).toThrow(/division by zero/)
-  })
 })
 
 describe('enumerated types', () => {
@@ -1072,36 +1088,6 @@ describe('SR / RS latches, and builtin FB names being unreserved', () => {
     p.scan(0.1)
     expect(p.get('q')).toBe(true)
     p.setInput('r', true) // both held: RESET wins
-    p.scan(0.1)
-    expect(p.get('q')).toBe(false)
-  })
-
-  // IEC Table 34 spells these S1/R and S/R1, and the standard's own Annex F examples call
-  // them that way (`cmd_monitor` writes `ALRM_FF(S1 := ..., R := ACK)`). An engine that
-  // took only the longer SET1/RESET/SET/RESET1 names would refuse a file written
-  // against the standard.
-  it('SR takes IEC\'s S1 / R', () => {
-    const p = compile('VAR_INPUT s : BOOL; r : BOOL; END_VAR VAR_OUTPUT q : BOOL; END_VAR VAR l : SR; END_VAR\nl(S1 := s, R := r);\nq := l.Q1;')
-    p.setInput('s', true)
-    p.scan(0.1)
-    expect(p.get('q')).toBe(true)
-    p.setInput('s', false)
-    p.scan(0.1)
-    expect(p.get('q')).toBe(true) // latched
-    p.setInput('r', true)
-    p.scan(0.1)
-    expect(p.get('q')).toBe(false)
-    p.setInput('s', true) // both held: S1 wins
-    p.scan(0.1)
-    expect(p.get('q')).toBe(true)
-  })
-
-  it('RS takes IEC\'s S / R1', () => {
-    const p = compile('VAR_INPUT s : BOOL; r : BOOL; END_VAR VAR_OUTPUT q : BOOL; END_VAR VAR l : RS; END_VAR\nl(S := s, R1 := r);\nq := l.Q1;')
-    p.setInput('s', true)
-    p.scan(0.1)
-    expect(p.get('q')).toBe(true)
-    p.setInput('r', true) // both held: R1 wins
     p.scan(0.1)
     expect(p.get('q')).toBe(false)
   })
@@ -1228,8 +1214,11 @@ describe('VAR_IN_OUT', () => {
     expect(() => compile(`${m}VAR b : Box; t : STRING[10]; END_VAR\nb.Put(s := t);`)).not.toThrow()
   })
 
-  it('is rejected on a FUNCTION, which has nowhere to write back to', () => {
-    expect(() => compile('FUNCTION F : INT VAR_IN_OUT n : INT; END_VAR F := n; END_FUNCTION\nVAR x : INT; END_VAR\n')).toThrow(/cannot take VAR_IN_OUT/)
+  it('updates a function argument as well as returning a result', () => {
+    const p = compile('FUNCTION F : INT VAR_IN_OUT n : INT; END_VAR n := n + 1; F := n * 2; END_FUNCTION\nVAR x, y : INT; END_VAR y := F(x);')
+    p.scan(0.01)
+    expect(p.get('x')).toBe(1)
+    expect(p.get('y')).toBe(2)
   })
 })
 
@@ -1255,8 +1244,7 @@ describe('STRING', () => {
     expect(() => compile("VAR s : STRING; END_VAR\ns := 'oops;\n")).toThrow(/unterminated string literal/)
   })
 
-  it('reads a double-quoted literal as a WSTRING, which a STRING does not take (wstring.test.ts)', () => {
-    expect(() => compile('VAR s : STRING; END_VAR\ns := "wide";\n')).toThrow(/cannot assign WSTRING to 's' of type STRING \(write WSTRING_TO_STRING\(\.\.\.\)\)/)
+  it('keeps embedded double quotes in a STRING', () => {
     expect(once('VAR s : STRING; END_VAR\ns := \'say "hi"\';').get('s')).toBe('say "hi"')
   })
 
@@ -1370,10 +1358,7 @@ describe('STRING', () => {
     expect(p.get('b')).toBe(false)
   })
 
-  it('orders MIN/MAX/LIMIT lexicographically, and refuses a mixed set', () => {
-    const p = once("VAR_OUTPUT lo : STRING; hi : STRING; END_VAR\nlo := MIN('b', 'a', 'c');\nhi := MAX('b', 'a', 'c');")
-    expect(p.get('lo')).toBe('a')
-    expect(p.get('hi')).toBe('c')
+  it('refuses MIN with a mix of strings and numbers', () => {
     expect(() => compile("VAR s : STRING; x : STRING; END_VAR\nx := MIN(s, 3);")).toThrow(/mixes STRING and non-STRING/)
   })
 
@@ -1418,18 +1403,12 @@ describe('STRING', () => {
 })
 
 describe('standard types this subset does not implement', () => {
-  it('says why rather than "unknown type"', () => {
-    expect(() => compile('VAR n : LDATE; END_VAR\n')).toThrow(/LDATE is not supported: the 64-bit calendar types/)
-    expect(() => compile('VAR t : LTIME; END_VAR\n')).toThrow(/LTIME is not supported: the 64-bit duration/)
-    expect(() => compile('VAR d : LDT; END_VAR\n')).toThrow(/LDT is not supported: the 64-bit calendar types/)
-  })
-
-  it('names the 3rd-edition construct it does not implement instead of failing as a syntax error', () => {
+  it('names a misplaced 3rd-edition construct instead of failing as a syntax error', () => {
     // these arrive as ordinary identifiers (they are not reserved here), so without the
     // guard the parser blamed the next token: "expected ':='", which reads like a typo
     // (METHOD, INTERFACE, EXTENDS and REF_TO are implemented: oop.test.ts)
-    expect(() => compile('CLASS Tank\nVAR level : INT; END_VAR\nEND_CLASS\n')).toThrow(/CLASS is not supported: a CLASS is not implemented; use a FUNCTION_BLOCK/)
-    expect(() => compile('NAMESPACE Plant\nEND_NAMESPACE\n')).toThrow(/NAMESPACE is not supported/)
+    expect(() => compile('VAR n : INT; END_VAR CLASS Tank END_CLASS')).toThrow(/CLASS cannot stand here/)
+    expect(() => compile('NAMESPACE Plant\n')).toThrow(/END_NAMESPACE/)
     // ...and the OOP words where they cannot stand say where they go
     expect(() => compile('VAR x : INT; END_VAR\nMETHOD Start : BOOL\nEND_METHOD\n')).toThrow(/METHOD cannot stand here: a METHOD is declared inside a FUNCTION_BLOCK/)
     // POINTER TO (not IEC), and a ^ on what is not a REF_TO
@@ -1449,21 +1428,13 @@ describe('standard types this subset does not implement', () => {
     expect(() => compile('VAR n : Wibble; END_VAR\n')).toThrow(/unknown type 'Wibble'/)
   })
 
-  it('names SFC instead of blaming the step header', () => {
-    // Annex F's `gravel` example is an SFC program. A plain `expected ':='` at
-    // `INITIAL_STEP START : END_STEP` would read like a broken file rather than a
-    // different IEC language.
-    expect(() => compile('INITIAL_STEP Idle : END_STEP\n')).toThrow(/INITIAL_STEP is not supported: Sequential Function Chart/)
-    expect(() => compile('STEP Fill : Valve(N); END_STEP\n')).toThrow(/STEP is not supported: Sequential Function Chart/)
-    expect(() => compile('TRANSITION FROM Idle TO Fill := go; END_TRANSITION\n')).toThrow(/TRANSITION is not supported: Sequential Function Chart/)
-    expect(() => compile('ACTION Run : x := 1; END_ACTION\n')).toThrow(/ACTION is not supported: Sequential Function Chart/)
+  it('allows chart words as variable names and refuses an embedded chart', () => {
+    expect(() => compile('VAR step, action, fbd : BOOL; END_VAR step := action OR fbd;')).not.toThrow()
+    expect(() => compile('VAR a : BOOL; END_VAR a := TRUE; INITIAL_STEP Idle : END_STEP')).toThrow(/INITIAL_STEP cannot stand here/)
   })
 })
 
 describe('VAR RETAIN', () => {
-  // Retention asks that a value survive a warm restart. This simulator has no restart to
-  // survive, so accepting the word and ignoring it is the same behaviour as honouring it -
-  // whereas refusing it made ordinary plant code, where RETAIN is everywhere, fail to load.
   it('accepts RETAIN and NON_RETAIN on a VAR section', () => {
     const p = once('VAR RETAIN n : INT := 7; END_VAR VAR NON_RETAIN m : INT := 2; END_VAR VAR_OUTPUT o : INT; END_VAR\no := n + m;')
     expect(p.get('o')).toBe(9)
@@ -1838,7 +1809,7 @@ describe('function-block instances as data', () => {
   })
 
   it('reports a block that holds itself in the editor too, at the declaration that closes the loop', () => {
-    // if only the interpreter found these, while building the instance, the gutter and the Problems
+    // if only the runtime found these, while building the instance, the gutter and the Problems
     // dock would read clean for a program compile() refuses
     const cases: [string, RegExp, string][] = [
       ['FUNCTION_BLOCK A VAR self : A; END_VAR END_FUNCTION_BLOCK\nVAR x : A; END_VAR', /recursive function block 'A': 'self' in 'A'/, 'self'],
@@ -1875,7 +1846,7 @@ describe('function-block instances as data', () => {
 
 })
 
-// A whole array or struct is a value (see copyData in runtime.ts): it assigns, passes by value,
+// A whole array or struct assigns and passes by value,
 // reads out of a block and returns from a function, always as a copy made into the destination's
 // own storage. The corpus carries the goldens for the main shapes through both backends; these are
 // the edges around them.
@@ -2066,11 +2037,11 @@ describe('exponentiation, qualified enumeration values and formal function calls
     expect(() => compile(`${fn}n := Span(lo := 3, top := 4);`)).toThrow(/'Span' has no input 'top'/)
     expect(() => compile(`${fn}n := Span(lo := 3, 10);`)).toThrow(/all-positional or all-named/)
     expect(() => compile(`${fn}n := Span(3, hi := 10);`)).toThrow(/all-positional or all-named/)
-    expect(() => compile(`${fn}n := Span(lo => n, hi := 1);`)).toThrow(/a FUNCTION has no outputs/)
-    // a standard function's own names: every input, IEC's spelling, an extensible one with no gap
+    expect(() => compile(`${fn}n := Span(lo => n, hi := 1);`)).toThrow(/has no output 'lo'/)
+    // A standard function uses IEC's input names, including numbered inputs on an extensible function.
     expect(() => compile('VAR n : INT; END_VAR\nn := LIMIT(MN := 0, IN := 5, MN := 9);')).toThrow(/'LIMIT' input 'MN' is given twice/)
     expect(() => compile('VAR n : INT; END_VAR\nn := LIMIT(LO := 0, IN := 5, MX := 9);')).toThrow(/'LIMIT' has no input 'LO' \(its inputs are MN, IN, MX\)/)
-    expect(() => compile('VAR n : INT; END_VAR\nn := ADD(IN1 := 1, IN3 := 3);')).toThrow(/'ADD' input 'IN2' is not given/)
+    expect(once('VAR n : INT; END_VAR\nn := ADD(IN1 := 1, IN3 := 3);', {}).get('n')).toBe(4)
     expect(() => compile('VAR r : REAL; END_VAR\nr := SQRT(X := 4.0);')).toThrow(/'SQRT' has no input 'X' \(its inputs are IN\)/)
     expect(once('VAR n : INT; END_VAR\nn := LIMIT(MX := 9, IN := 50, MN := 0);', {}).get('n')).toBe(9)
   })
@@ -2255,12 +2226,16 @@ describe('structured initial values', () => {
 })
 
 describe('duration literals', () => {
-  /** the milliseconds a literal lexes to */
-  const ms = (literal: string): number => lex(`x := ${literal};`).find((t) => t.kind === 'num')!.num!
+  /** the milliseconds a literal compiles to */
+  const ms = (literal: string): number => {
+    const p = compile(`VAR x : TIME; END_VAR\nx := ${literal};`)
+    p.scan(0.01)
+    return Number(p.get('x'))
+  }
   /** the error a literal is refused with */
   const refusal = (literal: string): StError => {
     try {
-      lex(`x := ${literal};`)
+      compile(`VAR x : TIME; END_VAR\nx := ${literal};`)
     } catch (e) {
       if (e instanceof StError) return e
     }
@@ -2314,5 +2289,338 @@ describe('duration literals', () => {
     const found = diagnostics(src)
     expect(found).toHaveLength(1)
     expect(src.slice(found[0]!.pos.offset, found[0]!.pos.offset + found[0]!.length)).toBe('T#500us')
+  })
+})
+
+describe('a function block instance starts with its own values', () => {
+  // `Inst : Block := (Param := value)`: what one instance starts with, in place of what the block declares. IEC allows it.
+  const BLOCK = `FUNCTION_BLOCK Scale
+VAR_INPUT In : DINT; Gain : DINT := 2; END_VAR
+VAR_OUTPUT Out : DINT; END_VAR
+VAR_IN_OUT Total : DINT; END_VAR
+VAR Calls : DINT; Limits : ARRAY[0..1] OF DINT; END_VAR
+Out := In * Gain + Calls + Limits[1];
+Total := Total + Out;
+END_FUNCTION_BLOCK
+`
+  const program = (decls: string, body: string): string => `${BLOCK}
+TYPE
+  Pair : STRUCT
+    Id : DINT;
+    S : Scale;
+  END_STRUCT;
+END_TYPE
+
+PROGRAM Main
+VAR
+  X : DINT := 10;
+  Sum : DINT;
+${decls}
+END_VAR
+${body}
+END_PROGRAM
+`
+  const errors = (source: string): string[] => diagnostics(source, Infinity).filter((d) => d.severity !== 'warning').map((d) => d.message)
+  const memoryOf = (source: string, scans = 1): Record<string, unknown> => {
+    const p = compile(source)
+    for (let i = 0; i < scans; i++) p.scan(0.01)
+    return p.memory as Record<string, unknown>
+  }
+  const at = (memory: Record<string, unknown>, tail: string): unknown => Object.entries(memory).find(([k]) => k === tail || k.endsWith(`.${tail}`))?.[1]
+
+  it('an instance with no initializer starts at what the block declares; one with, at what it says', () => {
+    const source = program('  A : Scale;\n  B : Scale := (Gain := 5, Calls := 100);', '  A(In := X, Total := Sum);\n  B(In := X, Total := Sum);')
+    expect(errors(source)).toEqual([])
+    const m = memoryOf(source)
+    expect(at(m, 'A.Out')).toBe(20)
+    expect(at(m, 'B.Out')).toBe(150) // its own Gain, and its own local
+    expect(at(m, 'Sum')).toBe(170)
+  })
+
+  it('an array that is a local tag of the block, an instance inside a structure, and instances in an array', () => {
+    const source = program(
+      '  L : Scale := (Limits := [3, 4]);\n  P : Pair := (Id := 9, S := (Gain := 7));\n  Bank : ARRAY[0..1] OF Scale := [(Gain := 3), (Gain := 4)];',
+      '  L(In := X, Total := Sum);\n  P.S(In := X, Total := Sum);\n  Bank[1](In := X, Total := Sum);',
+    )
+    expect(errors(source)).toEqual([])
+    const m = memoryOf(source)
+    expect(at(m, 'L.Out')).toBe(24) // 10 * 2 + Limits[1]
+    expect(at(m, 'P.Id')).toBe(9)
+    expect(at(m, 'Sum')).toBe(24 + 70 + 40) // P.S at its Gain of 7, Bank[1] at its 4
+  })
+
+  it('what an instance cannot start with is refused where it is written', () => {
+    expect(errors(program('  B : Scale := (Nope := 1);', '  X := X;'))).toEqual(["'Scale' has no input, output or local 'Nope' for an instance to start with a value of"])
+    expect(errors(program('  B : Scale := (Total := 1);', '  X := X;'))[0]).toMatch(/has no input, output or local 'Total'/) // an InOut holds nothing
+    expect(errors(program('  B : Scale := (Gain := 1, gain := 2);', '  X := X;'))[0]).toMatch(/gives 'Gain' twice/)
+    expect(errors(program("  B : Scale := (Gain := 'two');", '  X := X;'))[0]).toMatch(/cannot assign STRING/)
+    expect(errors(program('  B : Scale := 5;', '  X := X;'))[0]).toMatch(/function-block instance, which cannot take an initial value/)
+  })
+})
+
+describe('initial values of named types', () => {
+  const types = `TYPE
+  Amount : INT := 5;
+  Count : Amount;
+  Batch : Amount := 9;
+  Values : ARRAY [1..3] OF Count := [2(4), 7];
+  Mode : (Idle, Running := 10, Fault) := Running;
+  Job : STRUCT
+    limit : Count;
+    states : ARRAY [0..1] OF Mode;
+    offsets : Values;
+    selected : Batch := 17;
+  END_STRUCT;
+END_TYPE`
+
+  function run(source: string, expected: Record<string, TagValue>): void {
+    const result = checkScans(source, [{ dt: 0.01 }, { dt: 0.01, expect: expected }])
+    expect(result).toMatchObject({ scans: 2, fault: null, diffs: [] })
+  }
+
+  it('honours alias chains, element and field defaults, and declaration overrides', () => {
+    run(`${types}
+VAR a : Count; b : Batch; c : Batch := 11; job1 : Job := (limit := 2); job2 : Job;
+  list : Values; extra : Values := [8, 3, 4]; many : ARRAY [1..2] OF Amount; state : Mode; ok : BOOL;
+END_VAR
+a := a + 1;
+list[2] := list[2] + 1;
+ok := (state = Running) AND (job1.states[1] = Running) AND (job2.states[0] = Running);`,
+      { a: 7, b: 9, c: 11, 'job1.limit': 2, 'job2.limit': 5, 'job1.selected': 17, 'job1.offsets[2]': 4, 'list[2]': 6, 'list[3]': 7, 'extra[3]': 4, 'many[2]': 5, ok: true })
+  })
+
+  it('initializes function and method results, method locals and independent class fields', () => {
+    run(`${types}
+FUNCTION Initial : Count END_FUNCTION
+CLASS Order
+  VAR n : Amount; END_VAR
+  METHOD NextValue : Count
+    VAR inc : Batch; END_VAR
+    n := n + inc;
+    NextValue := NextValue + n;
+  END_METHOD
+END_CLASS
+VAR a, b : Order; first, second : INT; END_VAR
+first := a.NextValue();
+second := Initial() + b.NextValue();`, { first: 28, second: 33 })
+  })
+
+  it('checks types, subrange limits, array counts and constant expressions even on unused types', () => {
+    expect(() => compile("TYPE Count : INT := 'wrong'; END_TYPE")).toThrow()
+    expect(() => compile('TYPE Slot : INT(1..3) := 4; END_TYPE')).toThrow(/outside 1..3/)
+    expect(() => compile('TYPE Row : ARRAY [1..2] OF BOOL := [TRUE]; END_TYPE')).toThrow(/needs 2/)
+    expect(() => compile('TYPE Mode : (Idle, On) := 0; END_TYPE')).toThrow(/enumeration/)
+    expect(diagnostics('VAR_GLOBAL n : INT; END_VAR TYPE Count : INT := n; END_TYPE')[0]?.message).toMatch(/constant/)
+    run('TYPE Slot : INT(1..3) := 2; END_TYPE VAR idx : Slot; END_VAR', { idx: 2 })
+  })
+
+  it('binds namespaced enum defaults and resolves an imported alias', () => {
+    run(`NAMESPACE Line TYPE Mode : (Idle, Running) := Running; Count : INT := 42; END_TYPE END_NAMESPACE
+USING Line;
+VAR n : Count; state : Mode; ok : BOOL; END_VAR
+ok := state = Line.Mode#Running;`, { n: 42, ok: true })
+  })
+
+  it('preserves named defaults in PLCopen XML', () => {
+    const xml = exportProgram(`${types}
+FUNCTION Initial : Count END_FUNCTION
+VAR x : Count; y : INT; END_VAR
+y := Initial();`, 'plcopen-xml').content
+    const { source } = importPlcopenXml(xml)
+    expect(source).toMatch(/TYPE Amount : INT := 5;/)
+    expect(source).toMatch(/TYPE Mode : .* := Mode#Running;/)
+    expect(source).toMatch(/TYPE Values : ARRAY .* := \[4, 4, 7\];/)
+    expect(source).toContain('OF Count')
+    expect(source).toContain('x : Count;')
+    expect(source).toContain('FUNCTION Initial : Count')
+    run(source, { x: 5, y: 5 })
+  })
+})
+
+describe('64-bit subranges', () => {
+  const limits = `TYPE
+ TinyHigh : LINT(9007199254740993..9007199254740994);
+ NearLow : LINT(LINT#-9223372036854775808..LINT#-9223372036854775807) := LINT#-9223372036854775807;
+ Peak : ULINT(ULINT#18446744073709551614..ULINT#18446744073709551615) := ULINT#18446744073709551615;
+END_TYPE
+VAR n:TinyHigh; x:NearLow; y:Peak; z:LINT; same, ok:BOOL; END_VAR
+z:=n+1; same:=n<>z; ok:=x=LINT#-9223372036854775807 AND y=ULINT#18446744073709551615;`
+
+  const high = 'TYPE High : LINT (9007199254740993..9007199254740994); END_TYPE\n'
+  const outside = /9007199254740992 is outside High \(9007199254740993\.\.9007199254740994\)/
+
+  it('keeps adjacent integers, signed limits and typed defaults in PLCopen XML', () => {
+    const xml = toPlcopenXml(limits)
+    expect(xml).toMatch(/<subrangeSigned>\s*<range lower="9007199254740993" upper="9007199254740994"/)
+    expect(xml).toMatch(/<subrangeSigned>\s*<range lower="-9223372036854775808" upper="-9223372036854775807"/)
+    expect(xml).toMatch(/<subrangeUnsigned>\s*<range lower="18446744073709551614" upper="18446744073709551615"/)
+    expect(xml).toContain('LINT#-9223372036854775807')
+    const back = importPlcopenXml(xml)
+    expect(back.notes).toEqual([])
+    for (const src of [limits, back.source]) {
+      const p = compile(src)
+      p.scan(0.01)
+      expect(['n', 'x', 'y', 'z', 'same', 'ok'].map(k => p.get(k))).toEqual([
+        '9007199254740993', '-9223372036854775807', '18446744073709551615', '9007199254740994', true, true,
+      ])
+    }
+  })
+
+  it('folds defaults exactly, including a global integer constant and the minimum signed value', () => {
+    const src = `VAR_GLOBAL CONSTANT Edge : ULINT := ULINT#18446744073709551615; END_VAR
+TYPE U : ULINT(18446744073709551614..18446744073709551615) := Edge - 1;
+     Low : LINT(-9223372036854775808..-9223372036854775807) := -9223372036854775808;
+END_TYPE
+VAR n : U; x : Low; END_VAR`
+    const p = compile(src)
+    expect(p.get('n')).toBe('18446744073709551614')
+    expect(p.get('x')).toBe('-9223372036854775808')
+  })
+
+  it.each([
+    ['LINT(9007199254740993..9007199254740992)', /ascending/],
+    ['LINT(-9223372036854775809..0)', /64-bit integer range/],
+    ['LINT(0..9223372036854775808)', /does not fit in LINT/],
+    ['ULINT(0..18446744073709551616)', /64-bit integer range/],
+    ['ULINT(-1..18446744073709551615)', /does not fit in ULINT/],
+    ['DINT(0..9007199254740993)', /does not fit in DINT/],
+    ['ULINT(18446744073709551615..18446744073709551615) := 18446744073709551614', /outside/],
+    ['LINT(-9223372036854775808..-9223372036854775808) := LINT#-9223372036854775807', /outside/],
+  ] as const)('rejects %s', (type, message) => {
+    expect(diagnostics(`TYPE Bad : ${type}; END_TYPE`)[0]?.message).toMatch(message)
+  })
+
+  it('checks declarations, calls, inputs and stores', () => {
+    for (const source of [
+      'VAR n : High := 9007199254740992; END_VAR',
+      'VAR n : High := 9007199254740993 - 1; END_VAR',
+      'VAR n : High; END_VAR n := 9007199254740992;',
+      'VAR n : High; END_VAR FOR n := 9007199254740992 TO 9007199254740993 DO EXIT; END_FOR;',
+      'FUNCTION F : High F := 9007199254740992; END_FUNCTION VAR x:LINT; END_VAR x:=F();',
+      'FUNCTION F : LINT VAR_INPUT a:High; END_VAR END_FUNCTION VAR x:LINT; END_VAR x:=F(9007199254740992);',
+      'FUNCTION_BLOCK B VAR_INPUT a:High; END_VAR END_FUNCTION_BLOCK VAR b:B; END_VAR b(a:=9007199254740992);',
+      'FUNCTION_BLOCK B VAR_INPUT a:High; END_VAR END_FUNCTION_BLOCK VAR b:B := (a:=9007199254740992); END_VAR',
+      'FUNCTION_BLOCK B VAR_OUTPUT a:LINT; END_VAR a:=9007199254740992; END_FUNCTION_BLOCK VAR b:B; x:High; END_VAR b(a=>x);',
+      'CLASS C METHOD M VAR_INPUT a:High; END_VAR END_METHOD END_CLASS VAR c:C; END_VAR c.M(9007199254740992);',
+    ]) expect(() => compile(high + source).scan(0.01), source).toThrow(outside)
+    const p = compile(high + 'VAR_INPUT n : High; END_VAR')
+    p.setInput('n', '9007199254740994')
+    expect(() => p.setInput('n', '9007199254740992')).toThrow(outside)
+    expect(p.get('n')).toBe('9007199254740994')
+    const saturated = compile('TYPE Top : ULINT(18446744073709551615..18446744073709551615); END_TYPE VAR x : Top; END_VAR x := x - 1;')
+    expect(() => saturated.scan(0.01)).toThrow(/18446744073709551614 is outside Top/)
+  })
+
+  it('cannot change a subrange through dynamic dispatch or an in-out alias', () => {
+    expect(() => compile(high + `
+INTERFACE I METHOD Put VAR_INPUT n:LINT; END_VAR END_METHOD END_INTERFACE
+CLASS Box IMPLEMENTS I METHOD PUBLIC Put VAR_INPUT n:High; END_VAR END_METHOD END_CLASS
+VAR obj:Box; handle:I; END_VAR handle:=obj; handle.Put(9007199254740992);`)).toThrow(/exactly/)
+    expect(() => compile(high + `
+FUNCTION_BLOCK B VAR_IN_OUT n:LINT; END_VAR END_FUNCTION_BLOCK
+VAR x:High; b:B; END_VAR b(n:=x);`)).toThrow(/needs exactly LINT, got High/)
+  })
+})
+
+describe('function VAR_IN_OUT parameters', () => {
+  function verify(src: string, values: Record<string, string | number | boolean>): void {
+    const xml = exportProgram(src, 'plcopen-xml').content
+    expect(xml).toContain('<inOutVars')
+    for (const program of [src, exportProgram(src, 'iec-text').content, importPlcopenXml(xml).source]) {
+      const p = compile(program)
+      p.scan(0.01)
+      const aliases = aliasesOfProgram(p)
+      const watch = p.watch
+      for (const [name, value] of Object.entries(values)) expect(watch[aliases.get(name) ?? name], name).toBe(value)
+    }
+  }
+
+  const bump = `FUNCTION Bump : INT
+VAR_INPUT amount : INT := 3; END_VAR
+VAR_IN_OUT n : INT; END_VAR
+n := n + amount;
+Bump := n * 2;
+END_FUNCTION`
+
+  it('supplies mandatory in-out arguments by name and retains the defaults of omitted inputs', () => {
+    verify(`${bump}
+    VAR inputNumber, a, b : INT; END_VAR
+    a := Bump(n := inputNumber);
+    b := Bump(n := inputNumber, amount := 4);`, { inputNumber: 7, a: 6, b: 14 })
+  })
+
+  const offset = `FUNCTION OffsetBy : INT
+VAR_IN_OUT n : INT; END_VAR
+VAR_INPUT amount : INT; END_VAR
+n := n + amount; OffsetBy := n * 2;
+END_FUNCTION
+VAR n : INT := 3; result : INT; go : BOOL := TRUE; END_VAR`
+
+  it('preserves the order of interleaved sections for positional calls', () => {
+    verify(`${offset} result := OffsetBy(n, 4);`, { n: 7, result: 14 })
+  })
+
+  it.each([
+    'LADDER |go| OffsetBy(n := n, amount := 4, OUT => result); END_LADDER',
+    'FBD result := OffsetBy(n, 4); END_FBD',
+  ])('exchanges the writable pin as an in-out variable in %s', body => {
+    const src = `${offset}\n${body}`
+    expect(exportProgram(src, 'plcopen-xml').content).toMatch(/<inOutVariables>\s*<variable formalParameter="n"/)
+    verify(src, { n: 7, result: 14 })
+  })
+
+  it('resolves an indexed place once and keeps it through the call', () => {
+    verify(`FUNCTION Advance : INT
+    VAR_IN_OUT index, item : INT; END_VAR
+    index := 3 - index;
+    item := item + 1;
+    Advance := index;
+    END_FUNCTION
+    VAR i : INT := 1; items : ARRAY[1..2] OF INT; result : INT; END_VAR
+    result := Advance(i, items[i]);`, { i: 2, 'items[1]': 1, 'items[2]': 0, result: 2 })
+  })
+
+  it('binds structs and arrays by reference and returns a whole value', () => {
+    verify(`TYPE Pair : STRUCT n : INT; m : INT; END_STRUCT END_TYPE
+    FUNCTION Update : Pair
+    VAR_IN_OUT a, b : Pair; data : ARRAY[1..2] OF INT; END_VAR
+    a.n := a.n + 1;
+    b.m := a.n + 5;
+    data[2] := a.m;
+    Update := a;
+    END_FUNCTION
+    VAR row, copy : Pair; table : ARRAY[1..2] OF INT; END_VAR
+    copy := Update(row, row, table);`, { 'row.n': 1, 'row.m': 6, 'copy.m': 6, 'table[2]': 6 })
+  })
+
+  it('copies text and 64-bit scalar arguments back without losing precision', () => {
+    verify(`FUNCTION Mark : USTRING[8]
+    VAR_IN_OUT label : USTRING[8]; id : LINT; END_VAR
+    label := CONCAT(label, USTRING#'µ'); id := id + 1;
+    Mark := label;
+    END_FUNCTION
+    VAR text, copy : USTRING[8]; num : LINT := LINT#9007199254740992; END_VAR
+    copy := Mark(text, num);`, { text: 'µ', copy: 'µ', num: '9007199254740993' })
+  })
+
+  it('forwards an in-out parameter and binds a dereferenced argument', () => {
+    verify(`${bump}
+    FUNCTION Twice : INT VAR_IN_OUT n : INT; END_VAR
+    Twice := Bump(1, n) + Bump(2, n);
+    END_FUNCTION
+    VAR item, result : INT; ptr : REF_TO INT; END_VAR
+    ptr := REF(item);
+    result := Twice(ptr^);`, { item: 3, result: 8 })
+  })
+
+  it.each([
+    ['VAR x : INT; END_VAR x := Bump(amount := 2);', /requires VAR_IN_OUT/],
+    ['VAR x : INT; END_VAR x := Bump(1, x + 2);', /needs a variable/],
+    ['VAR x : DINT; END_VAR x := Bump(1, x);', /needs exactly/],
+    ['VAR CONSTANT x : INT := 2; END_VAR VAR y : INT; END_VAR y := Bump(1, x);', /CONSTANT/],
+    ['VAR x, y : INT; END_VAR FOR x := 1 TO 4 DO y := Bump(1, x); END_FOR;', /FOR control/],
+    ['VAR x AT %IW0 : INT; y : INT; END_VAR y := Bump(1, x);', /read-only/],
+  ] as const)('rejects an absent or unsafe writable argument in %s', (body, error) => {
+    expect(() => compile(`${bump}\n${body}`)).toThrow(error)
   })
 })

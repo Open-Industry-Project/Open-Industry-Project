@@ -41,14 +41,16 @@ function writeField(el: RungItem, index: number, value: string): void {
 /** Field `index` of the element at `sel` written `text`. Emptied, a field is a blank (`?`), except a function block's pin,
  *  which goes: every input and output of a block may be left unconnected (IEC: an input keeps its value, an output is
  *  read off the instance), and that is how the pins a program's own block is inserted with (ladderCatalog.ts
- *  `catalogItem`) are dropped. A function's are all needed, and a blank says so. */
+ *  `catalogItem`) are dropped. A function can also leave named outputs unconnected. */
 export function setField(rungs: readonly Rung[], sel: LadderSel, index: number, text: string): Rung[] {
   const value = text.trim()
   return updateLeaf(rungs, sel, (el) => {
-    if (value === '' && el.type === 'box' && !el.func && index > 0) {
+    if (value === '' && el.type === 'box' && index > 0) {
       const pin = el.pins.filter((p) => p.value !== null)[index - 1]
-      if (pin) el.pins.splice(el.pins.indexOf(pin), 1)
-      return
+      if (pin && (!el.func || (pin.out && pin.name.toUpperCase() !== 'OUT'))) {
+        el.pins.splice(el.pins.indexOf(pin), 1)
+        return
+      }
     }
     writeField(el, index, value || '?')
   })
@@ -63,7 +65,8 @@ export function setField(rungs: readonly Rung[], sel: LadderSel, index: number, 
 export function connectPin(rungs: readonly Rung[], sel: LadderSel, name: string, out: boolean): { rungs: Rung[]; field: number } | null {
   const made: { field: number | null } = { field: null }
   const next = updateLeaf(rungs, sel, (el) => {
-    if (el.type !== 'box' || el.func || el.pins.some((p) => p.name.toUpperCase() === name.toUpperCase())) return
+    if (el.type !== 'box' || el.pins.some((p) => p.name.toUpperCase() === name.toUpperCase())) return
+    if (el.func && (!out || !el.resolved?.outputs?.some((p) => p.toUpperCase() === name.toUpperCase()))) return
     const pin = { name, value: '?', out }
     const firstOut = el.pins.findIndex((p) => p.out)
     if (out || firstOut < 0) el.pins.push(pin)
@@ -118,13 +121,19 @@ export interface IecTypes {
   members(type: string): readonly TypeMember[]
 }
 
+/** The declarations a rung can name. Locals hide controller tags of the same name. */
+export function visibleDeclarations(rows: readonly TagRow[], pou: string): ReadonlyMap<string, TagRow> {
+  const names = new Map<string, TagRow>()
+  for (const r of rows) if (r.scope.kind === 'controller') names.set(r.name.toUpperCase(), r)
+  const own = pou.toUpperCase()
+  for (const r of rows) if (r.scope.kind === 'pou' && r.scope.name.toUpperCase() === own) names.set(r.name.toUpperCase(), r)
+  return names
+}
+
 /** {@link IecTypes} for the POU named `pou` ('' for the code outside every POU), from the program's tag rows
  *  (tags.ts listTags) and its structures (udt.ts listUdts). */
 export function iecTypes(rows: readonly TagRow[], udts: readonly Udt[], pou: string): IecTypes {
-  const names = new Map<string, string>()
-  for (const r of rows) if (r.scope.kind === 'controller') names.set(r.name.toUpperCase(), r.type)
-  const own = pou.toUpperCase()
-  for (const r of rows) if (r.scope.kind === 'pou' && r.scope.name.toUpperCase() === own) names.set(r.name.toUpperCase(), r.type)
+  const names = visibleDeclarations(rows, pou)
   const members = (type: string): readonly TypeMember[] => {
     const t = elementType(type)
     const fb = builtinFbInfo(t)
@@ -136,7 +145,7 @@ export function iecTypes(rows: readonly TagRow[], udts: readonly Udt[], pou: str
     if (udt) return udt.members.map((m) => ({ name: m.name, type: m.type }))
     return rows.filter((r) => r.scope.kind === 'pou' && r.scope.name.toUpperCase() === t && (r.section === 'VAR_INPUT' || r.section === 'VAR_OUTPUT')).map((r) => ({ name: r.name, type: r.type }))
   }
-  return { typeOf: (name) => names.get(name.toUpperCase()), members }
+  return { typeOf: (name) => names.get(name.toUpperCase())?.type, members }
 }
 
 /** The type `path` names (`Conv.Drive`, `Lines[2].Timer`), walked member by member; undefined where a step is unknown. */

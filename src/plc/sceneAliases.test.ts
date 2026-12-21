@@ -79,6 +79,22 @@ describe('no bare names', () => {
     expect(wrappedProgramWarning('s', two, ['Line.Run'])).toBeNull() // the scene meant the qualified names
   })
 
+  it('checks the scheduled names when the same PROGRAM runs twice', () => {
+    const table = { tasks: [], programs: [{ name: 'A', type: 'line' }, { name: 'B', type: 'Line' }] }
+    expect(wrappedProgramWarning('s', LINE, ['Go'], table)).toContain('A.Go')
+    expect(wrappedProgramWarning('s', LINE, ['Line.Run'], table)).toContain('A.Go')
+    expect(wrappedProgramWarning('s', LINE, ['B.Run'], table)).toBeNull()
+    expect(wrappedProgramWarning('s', LINE, [], { ...table, links: [{ from: 'A.Run', to: 'B.Go' }] })).toBeNull()
+  })
+
+  it('counts a link between different PROGRAMs as wiring and ignores unscheduled types', () => {
+    const two = `${LINE}\nPROGRAM Feed\nVAR_OUTPUT Done : BOOL; END_VAR\nDone := TRUE;\nEND_PROGRAM\n`
+    const table = { tasks: [], programs: [{ name: 'A', type: 'Feed' }, { name: 'B', type: 'Line' }] }
+    expect(wrappedProgramWarning('s', two, [], table)).toContain('A.Done')
+    expect(wrappedProgramWarning('s', two, [], { ...table, links: [{ from: 'A.Done', to: 'B.Go' }] })).toBeNull()
+    expect(wrappedProgramWarning('s', two, ['Go'], { ...table, programs: table.programs.slice(1) })).toBeNull()
+  })
+
   it('beside code outside every PROGRAM, whose variables are the bare tags already', () => {
     const link = sceneLink(`${LINE}\nVAR_OUTPUT Lamp : BOOL; END_VAR\nLamp := TRUE;\n`)
     expect(link.aliases.size).toBe(0)

@@ -1,48 +1,88 @@
-# PLC device-IO bus
+# PLC device I/O
 
-How an ST program (or a real PLC) exchanges I/O with the running sim. This documents the design
-behind `simController.ts` / `bindings.ts`.
+This guide describes how simulated and external controllers exchange values with parts, how the
+controller scan aligns with physics and which [links the desktop app supplies](#real-plcs).
 
-## Where the program runs: inside the sim worker, interleaved with the steps
+## Configured addresses and access paths
 
-The Jolt physics runs in a Web Worker, and **so does the attached ST program**
-([`src/sim/plcHost.ts`](../sim/plcHost.ts)): before every fixed physics step, the worker loop latches %I
-from the tags behaviors wrote on the previous step, drains however many whole scan periods one step of
-**sim time** covers, and applies %Q so the step about to run reads it. That is the same lockstep the
-headless project-test runner uses ([`editor/project/projectTestRunner.ts`](../editor/project/projectTestRunner.ts)). The
-live sim and the test harness share one interleave, which reproduces exactly at any render frame rate and under
-main-thread jank, tab throttling or a changed timeScale.
+A program or structure field declared with an incomplete address such as `AT %I*` can receive a
+different address in each instance through `VAR_CONFIG`, for example `Cpu.A.pair.eye AT %IX0.0 : BOOL;`.
+Writes by address and reads by the program use the same scalar. Unbound variables are available by name.
+A `VAR_ACCESS` name points to existing storage and defaults to read-only. The
+[configuration guide](../../docs/st-conformance.md#access-paths-and-configured-initial-values) gives an example.
 
-The **editor** keeps the authoring half: it compile-validates the source (so `StError` lands on the panel
-synchronously), computes the authoring warnings and the driven-keys mirror, then ships the source over the
-protocol (`SimClient.runProgram` → the worker compiles its own copy). Watch table / IO monitor / scan
-telemetry render from the PLC state each worker frame carries back (`frame.plc`); a runtime scan fault
-drops the program to STOP worker-side and comes back as a `plcFault` message.
+## Where the program runs
 
-> **Why the worker.** In the render loop the scan would exchange tags at *frame* cadence: inputs sampled
-> from the last frame the rAF loop happened to see, outputs landing a frame hop later. Timer cadence is
-> frame-independent either way (the fixed-timestep `TaskScheduler`), but input sampling and reaction latency
-> would depend on the render frame rate, so timing-sensitive logic would behave differently at 30 vs 120 fps. In
-> the step loop there is no main-thread hop on the latency path.
+The [Rust world](../../engine/world/src/lib.rs) runs both the parts and their
+controllers on Windows and in browser Wasm. Browser code instantiates the
+compiled scan modules in a [separate memory per controller](worldController.ts).
+The script worker uses [PlcHost](../sim/plcHost.ts) when a project needs
+JavaScript callbacks, an external controller module or a diagnostic mode.
+See [worker selection](../../docs/unified-engine.md#browser-worker-selection).
+
+Both hosts use the [fixed step](../../engine/runtime/src/lib.rs). The parts
+publish the first sensor image before the first PLC scan. At each later
+boundary the controllers read that completed image, finish any scans due
+in simulation time and supply outputs for the next parts phase. Rendering
+and Watch refreshes have no effect on release times.
+
+### Task releases and process images
+
+[`TaskScheduler`](scanEngine.ts) binds the controller's task list once.
+The [Rust clock](../../engine/runtime/src/plc.rs) carries each fractional
+period across steps and selects releases by deadline, priority and declaration
+order. It samples event tasks at the step boundary. A combined trigger and
+deadline there count once. Untasked programs run last. A live edit can
+transfer the clock remainders, scan count and sustained overrun history.
+If a scan faults, the host retains the original exception while the clock
+stops dispatching, then reports the fault after Rust returns.
+
+The [shared signal bus](../../engine/world/src/bus.rs) resolves names when
+a controller is attached. Windows and Wasm bind compatible numeric and
+Boolean signals to byte offsets in the typed PLC arena. A [batch transfer](../../engine/runtime/src/plc_io.rs)
+groups adjacent cells. An absent writer leaves its cell alone. The output
+transfer compares the completed values with the previous image and commits
+changes to the bus. [OIP Script execution](../../docs/oip-runtime.md#storage-and-execution)
+describes text channels, holds, duplicate writers and rebinding.
+
+In the script worker, [LocalPlcLink](link/plcLink.ts) also handles names,
+parameters, held forces, text and special conversions. An input batch that
+encounters text in a numeric slot declines before any store. The ordinary
+port handlers supply that scan. Both paths execute the same compiled
+program and apply forces in the same order.
+
+The [program worker](../editor/program/programWorkerClient.ts) checks source
+as the author edits. On Play the editor resolves the driven names and sends
+the source and bindings through `SimClient.runProgram`. The simulation host
+compiles the controller and publishes Watch data, I/O and scan telemetry in
+`frame.plc`. A scan fault stops the affected controller and returns a
+`plcFault` message.
 
 ### The program scans on a worker of its own
 
-A step is the parts, then the physics. The scans before the next step read only what the parts wrote, and nothing
-after the parts in a step writes a tag. So the program is compiled on a second worker
-([`src/sim/plcThread.ts`](../sim/plcThread.ts)), and the sim worker asks for the next step's scans as soon as the
-parts have run. They are made while the physics steps, and their outputs are collected before the parts run again.
+The script worker can overlap physics with scans on a second
+[PLC worker](../sim/plcThread.ts). Once the parts publish, the simulation
+worker requests scans for the next step. Nothing after the parts phase
+can change a sensor tag. The simulation worker collects the controller
+outputs before the parts run again.
 
 What a scan reads and what it drives are the same as on one worker, and so is the run: only when the scan is made
 differs. A Step taken while paused scans on its own turn, so the frame it posts shows that step's scan and no later
 one. A frame's watch table is a copy of the program's memory taken between two scans.
 
 - **When.** One default controller, in a cross-origin isolated page (`plcThreadWanted`), whatever the program's
-  size. `?plcthread=0` turns it off. Several controllers,
-  and a run under `?plcengine=walker` (which turns the thread off), scan on the sim worker as before.
+  size. `?plcthread=0` turns it off. Several controllers scan on the simulation worker.
 - **How they talk.** Two flags and a few buffers of shared memory ([`plcThreadWire.ts`](../sim/plcThreadWire.ts)).
   The sim worker asks from inside a step, where it cannot take a message, so nothing crosses by message once a run
-  has started. A tag crosses as a number in a slot its name was given once; a text tag's UTF-16 units go in the table's text area,
-  written afresh with each table.
+  has started. Each name takes a stable slot on first use. The writer stores numbers in a numeric column and
+  rewrites the UTF-16 text area with each image. Columns start at 64 KiB and grow on demand. Both workers see
+  the same growable `SharedArrayBuffer`. A browser without growable buffers uses shared WebAssembly memory
+  and refreshes views on growth. If the browser cannot share memory, the simulation worker runs ST itself.
+  A compiled controller module still requires a separate worker for its watchdog.
+- **Capacity.** Each direction supports 2,097,152 distinct slots over the life of the worker. UTF-8 names
+  occupy up to 64 MiB including a two-byte length per name (65,535 bytes maximum per name). Text values occupy
+  up to 64 MiB per image including one UTF-16 unit for each length. The 1,024-unit limit per text value also
+  applies on a single worker. The command and reply buffers can each grow to 64 MiB independently.
 - **What it gains.** The scan and the rest of the step overlap, so a step costs the parts plus the longer of the
   two. Measured on a 420-part line whose program scans in 1.6 ms a step: 4.4 to 3.2 ms a step. On the 2,000-part
   reference line (`e2e/_reference.mjs`), which has almost no physics to overlap with: 146 to 154 steps a second.
@@ -67,9 +107,8 @@ controller makes.
 - **What it gains.** Nothing is compiled, and the programs scan on the code the last run left optimised. Measured on
   a generated 6,000-line program: 336 ms to compile against 0.4 ms to restart, 35 ms for the first step's scans
   against 0.9 ms, and 0.7 to 0.8 ms a step over the first six seconds against 0.4 ms.
-- **When not.** A run that ended in a fault, other program text, other controllers, and a run under
-  `?plcengine=walker` are compiled as on a first run. One controller is kept, and any other run ends it. The first run after a
-  program edit is a first run.
+- **When to recompile.** After a fault, a program edit or a controller change, the next run starts
+  with a fresh controller. Only one controller is kept.
 - **How it shows.** `StepStats.plcKept`.
 
 Gated by the restart cases of `plcGroup.test.ts` and `plcThread.test.ts`, and by the third run of
@@ -84,15 +123,16 @@ An SDK part's behavior reads and writes PLC tags **by name**: `ctx.readTag`/`wri
 ```
   each fixed step, in the worker (PlcHost.interleave, before world.step()):
 
-  behaviors' last-step ctx.writeTag/writeNumber/writeText ─► world.behaviorTagWrites()
+  behaviors' last-step ctx.writeTag/writeNumber/writeText ─► world.behaviorSignals()
                                                                     │
-  plc.setExternalInputs(flattened tags) ─► TaskScheduler.advance(1/hz) ─► PlcLink.step(%I, dt) ─► %Q
+  plc.setSignalInputs(signals)         ─► TaskScheduler.advance(1/hz) ─► PlcLink.step(%I, dt) ─► %Q
                                                                     │
   world.setBehaviorInputTags(%Q) ◄──────────────────────────────────┘  ─► ctx.readTag/readNumber/readText, the step about to run
 ```
 
-- **part → PLC.** A behavior's tag writes are flattened across parts (`SimWorld.behaviorTagWrites`, same
-  last-wins order as `frame.tags`) and latched into the %I image via `SimController.setExternalInputs`.
+- **part → PLC.** Part writes resolve to signal slots in the same last-writer order as `frame.tags`.
+  `SimController.setSignalInputs` supplies the indexed values, or `setExternalInputs` supplies
+  named values when the source has no retained signal image.
 - **PLC → part.** After the scans (outputs hold in between, like a real PLC), every program output value
   is written back to the world's tag table for each behavior's next `step`, which reads them by name. Only the
   values the step's last scan left reach the parts: with a scan shorter than the step (10 ms against 1/60 s), an
@@ -109,24 +149,28 @@ project test. So our rule (IEC leaves when field inputs are first valid to the i
 not stepped, `PlcHost.interleave` does nothing**: no scan, and no PLC time. The parts take step 0 on no PLC
 output, as a line does at power-up; the first scan runs before step 1 and reads what step 0 published, through
 the same path as every scan after it. A program attached to a world that is already running (a live re-attach)
-scans at once. The project-test runner keeps the same rule (`world.stepCount > 0`), so a test and Play see the
-same first scan. The PLC's clock therefore starts one step after the world's: a program output reaches the parts
+scans at once. Project tests use the same host for the first scan and each later scan. The PLC's clock therefore starts one step after the world's: a program output reaches the parts
 one step after the first scan, and a timer started on scan 1 ends one step later in sim time.
 
 External PLCs (Modbus, S7, SLMP, OPC UA, EtherNet/IP, ADS) are untouched by this: a real PLC scans on its own clock and
 exchanges the image per frame on the main thread, and the Modbus server starts with the scene's tags in its
 image so the PLC's first poll does not read zeros (`ExternalPlcSession.start` in `editor/links/externalPlc.ts`).
 
-`SimController` is thin: `setExternalInputs(tags)` latches the part-written inputs,
-`sampleInputs()` is just that image, `scan(%I, dt)` solves one cycle, `tick(dt)` composes them. It has no
-`IoAdapter` and no output-actuator step. A part drives its own visuals and motion from the tags it reads, in its
-behavior.
+The monitor's %I belongs to the scan that produced %Q. On the local path, `SimController`
+retains a copy of the input columns for that revision. On the worker path, `PlcThread`
+retains the values sent to the worker when it acknowledges a scan. A step without a scan
+leaves both images alone. The host can hand %Q to the parts without constructing a named
+input table. On request the monitor reads the saved inputs, with each named controller's values
+taken from its own last scan.
 
 ## Which variables cross: declared I/O, and the program's own tags by wiring
 
-A program's **declared** I/O always crosses: a `VAR_INPUT` is written in before each scan, a `VAR_OUTPUT` handed
-back after it, and a located variable is bound by its address (`%IX0.0`). Those are `CompiledProgram.inputs` /
-`outputs`, and they keep their direction whatever the scene does.
+A program's **declared** scene I/O crosses on every scan. A `VAR_INPUT` is written in before each scan and
+a `VAR_OUTPUT` handed back after it. A located variable and a direct operand use the same address, so
+`%QX0.1 := %IX0.0;` adds an input and an output even without declarations. `CompiledProgram.inputs` and
+`outputs` keep their direction whatever the scene does. Memory (`%M`), long-word addresses (`%IL`, `%QL`)
+and 64-bit integer variables stay local. Use `get` or `setInput` by address for a local test, passing a
+decimal string when a 64-bit integer is outside the safe range of a JavaScript number.
 
 The program's **own tags** cross too, when a part is wired to one by name: a plain `VAR` of the code outside
 every PROGRAM, a `VAR_GLOBAL`, a top-level variable (the code outside every POU beside a CONFIGURATION), or a
@@ -225,7 +269,7 @@ reads a *frozen* copy of its inputs and writes its outputs once at the end. Two 
   the physics loop sheds wall-clock backlog and the sim slows down as one consistent unit, so control logic and
   physics cannot shed independently. The headless project-test runner uses the same scheduler, so a test scans on
   exactly the cadence Play does.
-- **Writes and forces.** A write from the Watch dock, the ladder's Toggle Bit or `set_tag` goes into the running
+- **Writes and forces.** A write from the Watch dock, the ladder's Toggle Bit or `write_tag` goes into the running
   program once, between scans (`LocalPlcLink.force`), so a variable the program writes is overwritten by its next
   scan. A force holds it instead (`LocalPlcLink.setForces`), through the whole scan: the program reads the held value
   whatever the scene feeds and whatever it wrote itself, and the output image and the parts get it. It holds what is
@@ -233,7 +277,7 @@ reads a *frozen* copy of its inputs and writes its outputs once at the end. Two 
   reaches inside a block too, until a call gives an input again or the body stores over it, but for an input the block
   only compares with the call before (a counter's `CU`), which can only be forced. A force is set from the Watch dock, a part's tag field in the Inspector, a device's tags
   dialog (the PLC panel's Devices list), or the right-click menu on a rung's operand or a variable in the code; the
-  agent has `force_tag` / `release_forces`. It shows in the warning colour wherever the variable or its part appears:
+  agent has `write_tag` (`mode: "force"` / `"release"`). It shows in the warning colour wherever the variable or its part appears:
   the Watch dock, the rungs (an F beside the operand), the Inspector field, the Scene tree and Devices list rows, and
   the toolbar's count, which lists them with the parts they reach and releases them. A write to a forced variable
   changes the held value. The shared reading of it is `editor/program/plcForces.ts`. A force stays until
@@ -242,19 +286,19 @@ reads a *frozen* copy of its inputs and writes its outputs once at the end. Two 
   with the same type and names it in a notice; the ones still held show on the toolbar's count. Loading another scene
   releases them all. Never saved, never an undo step. Gated by `e2e/verify-plc-force.mjs`.
 - **Tasks.** A program that declares a `CONFIGURATION` brings its own tasks (`CompiledProgram.tasks`), and the
-  scheduler keeps one accumulator per task instead of one for the program: each task comes due when its
-  `INTERVAL` of sim time has elapsed, the scans a step makes due run in the order they came due, tasks due
-  together run by `PRIORITY` (0 first, then declaration order), and a program instance with no task runs once
-  per step after the periodic scans (IEC gives it the lowest priority). A scan takes no sim time, so no task
+  scheduler keeps one accumulator per periodic task. Each comes due when its `INTERVAL` of simulation time
+  has elapsed. Scans run in release order, with ties broken by `PRIORITY` (0 first, then declaration order).
+  Next each `SINGLE` task samples its BOOL once per step in priority order and runs on a rising edge.
+  Finally a program instance with no task runs once per step. A scan takes no sim time, so no task
   interrupts another mid-scan: the interleaving is fixed by the periods, which keeps it reproducible, and it
   also means the sim does not reproduce a bug that depends on preemption landing between two statements. The
-  scene's scan time is the interval of the default task a program with no controller table runs on. A `PROGRAM`
+  scene's scan time sets the default period when there is neither a controller table nor a `CONFIGURATION`. A `PROGRAM`
   instance's variables cross the bus as `Instance.Name` (`Line1.Motor`), and as the bare `Motor` too when it is
   the only instance (above); the top-level code's are the controller's tags and keep their bare names, whichever
   table runs them.
 
-> **The interleave is a `LocalPlcLink` concern, not a `PlcLink`-wide one.** It works because the local
-> interpreter scans on *our* clock. A remote PLC owns its **own** scan cadence, and you cannot drive it one
+> **Local scans follow the simulation clock.** `LocalPlcLink` interleaves them with the world's
+> physics steps. A remote PLC owns its scan cadence, so the simulator cannot drive it one
 > `step()` per 10 ms scan over a socket. A link to one would be a **main-thread** link that
 > exchanges the process image at roughly frame rate through the direct-injection seam (`SimClient.setTags` +
 > `frame.tags`), **not** through `PlcHost`. Sampling fidelity note: scans faster than the step period all see
@@ -275,29 +319,34 @@ reads a *frozen* copy of its inputs and writes its outputs once at the end. Two 
 
 ## Real PLCs
 
-SDK sensors cast their beams in the sim worker ([`core/beamCast.ts`](../core/beamCast.ts)). The editor runs
-external PLCs end to end
-([`editor/links/externalPlc.ts`](../editor/links/externalPlc.ts), UI in `ExternalPlcSection.tsx`), and the I/O table is
-derived from the parts' address tags (`modbusServerFromTags` / `modbusClientFromTags` in
-[`core/io/externalIo.ts`](../core/io/externalIo.ts)) rather than stored in the document.
+The [Windows desktop services](../../docs/native-services.md) provide Modbus TCP client and server
+connections, S7 and SLMP clients, and a TCP connection for the MQTT publisher. The browser can use
+MQTT over WebSocket. The TypeScript code for OPC UA, EtherNet/IP and ADS describes optional host
+interfaces. The current native app provides none of those three transports.
+
+The [editor](../editor/links/externalPlc.ts) derives the I/O table from the tags on placed parts.
+For example, [externalIo.ts](../core/io/externalIo.ts) maps addresses for Modbus client and server modes.
+Configure endpoints in **Controller Properties**. Confirm the address and port in the desktop prompt.
+For read-only monitoring, check the [Watch only restrictions](../../docs/live-share.md#watch-only).
 
 ## External PLC: the simulator as a Modbus TCP server
 
-A controller outside the simulator cannot read tags by name. It exchanges numbered points, so a table says
-which point carries which tag ([`core/io/externalIo.ts`](../core/io/externalIo.ts)), and the direction comes from
-the Modbus area: the PLC reads discrete inputs and input registers (sensors) and writes coils and holding
-registers (actuators). The tags it writes are DRIVEN, exactly like an attached program's outputs.
+Modbus TCP uses numbered points. The [address map](../core/io/externalIo.ts) associates each point
+with a scene tag. In server mode, the PLC reads discrete inputs and input registers for sensors and
+writes coils and holding registers for actuators. An attached controller owns those outputs.
 
-The simulator is the **server** and the PLC polls it. That is how OpenPLC and most soft PLCs reach field I/O
-as a Modbus master, and with a master PLC it is the only way round that works: Modbus has no function code
-that writes a discrete input or an input register, so a sim acting as a client could never feed its inputs.
-(A PLC that runs a Modbus SERVER instead is the other topology, below.) The protocol lives in
-[`modbusServer.ts`](link/modbusServer.ts) with no socket (`ModbusServerIo` maps the table to an image,
-`ModbusStream` reassembles one connection's frames); a host carries the bytes. This is also why this does not
-reuse oip-comms: every backend there is a client.
+Use this mode when the external PLC polls field I/O. If the PLC serves registers instead, use the
+simulator's client mode described below. The shared
+[Rust Modbus module](../../engine/modbus) owns the four data areas, checks the TCP framing
+and answers requests. [`modbusServer.ts`](link/modbusServer.ts) maps scene tags to the
+WebAssembly image and retains an incomplete frame for each socket. Connections share the
+server image and keep separate receive buffers.
 
-As in the cadence note above, the external PLC is not interleaved with the steps. Tags cross the image once
-per step, the PLC samples them on its own poll, and its outputs land a poll and a scan later.
+The external PLC samples the latest inputs on its own clock. Each editor exchange reuses
+unchanged sensor data and checks the watchdog even when the simulation has no new values.
+The server acknowledges repeated writes. Only a request that changes a coil or a holding
+register advances the image revision. Repeating an unchanged value still refreshes the
+watchdog. The next exchange can retain the whole output table.
 
 `npm run openplc-loop` ([scripts/openplc-loop.mjs](../../scripts/openplc-loop.mjs)) is the end-to-end proof:
 
@@ -317,11 +366,12 @@ This mode reads the server's registers as an image of the PLC's process image, b
 client WRITES holding registers to reach the PLC's inputs and READS input registers to see its outputs, so our fixed
 rule ([`registerImagePointFor`](../core/io/externalIo.ts)) is: `%IXb.n` is holding register `b>>1`, bit `(b&1)*8 + n`;
 `%IWn` is holding register `n`; `%IDn` is holding registers `2n, 2n+1`, low word first; `%Q` the same in the input
-registers. Coils are never used. The protocol lives in
-[`modbusClient.ts`](link/modbusClient.ts), again with no socket: `ModbusPoller` moves the whole holding block with one
-FC16 and reads the whole input block with one FC4 per cycle (split past 123 / 125 registers), and
-`ModbusClientStream` frames one connection. Its tests poll this repo's own server, so the two halves are checked
-against each other byte for byte.
+registers. Coils are never used. [Rust](../../engine/modbus) creates the FC16 writes and
+FC4 reads and checks replies on both targets. The complete holding span travels in blocks
+of at most 123 words. Reads split after 125 words. A sensor update during a split write
+applies to the next cycle. A failed read leaves the last complete output image intact.
+The socket host in [`modbusClient.ts`](link/modbusClient.ts) exercises the same module
+against the simulator's server.
 
 **The addresses are the PLC's own.** Which `%I`/`%Q` addresses the device's registers map to is set in the
 PLC's configuration, and its I/O mapping page shows them; the ranges a device maps are that configuration's.
@@ -330,269 +380,170 @@ PLC's configuration, and its I/O mapping page shows them; the ranges a device ma
 (double-click the Controller node at the top of the PLC panel's organizer, or PLC > Controller Properties…). You
 give the PLC's address and port, and where its server device sits in the image: "Holding register 0 is %IW..." and
 "Input register 0 is %QW...", the two addresses the device's own I/O mapping page shows, both 0 when it is the PLC's
-only I/O. On Play the desktop shell connects out (`plcio:connect`, apps/desktop/plcIo.cjs) and
-[`ExternalPlcClientSession`](../editor/links/externalPlc.ts) polls every 20 ms. Pressing Play before the PLC is up is
-fine: it retries every second and the dock says what it is waiting for. The watchdog is the server's: no complete
-cycle for 1 s, or the connection closed, and the PLC's outputs are handed to the scene OFF until it answers.
+only I/O. On Play the [desktop service](../../apps/native/src/services/plc/poll.rs)
+connects and polls every 20 ms. The dock reports any connection problem while the client
+retries once per second. After a disconnect or one second without a complete cycle, the
+watchdog hands the scene zero or false for each output until a poll succeeds.
 
 **Assign I/O follows the choice.** For a PLC that serves, a bit and the word that holds it are one place (the image
 is byte-addressed: `%IX0.3` is a bit of `%IW0`), so addresses are packed from the device's first register up, every
 size at the first free spot, and Import refuses a word on a register a bit already uses. A conveyor with an eye, a
 run bit and a REAL each way lands on `%IX0.0`, `%QX0.0`, `%ID1`, `%QD1`. Export I/O List names each point's register
-("holding register 0 bit 0"). `e2e/verify-external-plc-electron.mjs` drives the whole path in the real desktop
-shell, with the test playing a PLC that serves its image and runs `Run := NOT Eye`.
+("holding register 0 bit 0").
 
 ## By name: OPC UA
 
-Modbus carries numbered points, which is why the two modes above need addresses. OPC UA carries NAMES: a PLC's
-OPC UA server publishes its program's variables as nodes, and the simulator reads and writes them as a client.
-So in the dock's "OPC UA, tags by name" mode nothing is assigned. A part's PLC tag is the PLC's own name for
-the signal (`Eye`, `Main.Eye`, `"Conveyor".Eye`), which is also how a scene wired to the
-program here is already written.
+The OPC UA client session requires an `OpcUaHost` (`window.oipOpcUa`), unavailable in the native
+desktop app. The [session](../editor/links/externalPlc.ts) and [mapping rules](../core/io/opcUa.ts)
+are tested with a simulated host. A part's tag uses a variable name or path such as `Eye`,
+`Main.Eye` or `"Conveyor".Eye`.
 
-**Finding the node** ([`core/io/opcUa.ts`](../core/io/opcUa.ts)). On Play the link browses the server's tree under
-Objects (the standard namespace and properties left out) and matches each tag against the END of every
-variable's browse path, so the same tag works whatever the server puts above it: OPC UA leaves that to each
-server (a DI `DeviceSet` and a device object, a runtime object, a global-data folder, any depth), and the match
-assumes none of it. Case is ignored as IEC ignores it (an exact spelling wins a tie); a name that fits
-more than one variable is refused with the candidates listed; a NodeId written out is taken as it is. Each match
-is checked before use: a bit on a Boolean, a number on a numeric type, a text (a part's `STRING` tag) on a String,
-and the user's access level allowing the write or the read. A tag that holds no text is written as an empty
-String, and a null String reads as empty. The dock lists every tag against the node it found.
+**Finding a node.** The session normally browses under Objects. The mapping checks the end of
+each variable's browse path, so `Eye` can match `Main.Eye`. Lookup ignores case but prefers exact
+spelling. Ambiguous matches return a list of candidates. Explicit NodeIds bind directly. The session
+checks the data type and access permissions before using the node. An absent text value is sent
+as an empty string and a null String reads as empty.
 
-**An array element** (`Lane[3]`, `Grid[2,3]`, `Recs[2].Ok`). OPC UA lets a server publish an array two ways, and
-the link takes both. Where each element is a node of its own, the browse lists it under some spelling of its index
-(`[3]`, `3`, or `Lane[3]`, under the array's node or beside it), and the tag binds to that node like any other: the
-index is the PLC's own, and a member of an element (`Recs[2].Ok`) is found the same way. Where the array is one node
-holding every element, the tag binds to that node with an index range, and each cycle reads or writes that one
-element. The element's own node is preferred when a server offers both, because its index needs no translating.
+**Arrays.** If the server exposes each element as a separate node, the declared PLC index applies.
+The matcher accepts paths such as `Lane[3]`, `Grid[2,3]` and `Recs[2].Ok`. When the server exposes
+the entire array as one node, the link uses a zero-based index range. In this case `Lane[3]` is
+the fourth element regardless of the declared lower bound. An individual node takes precedence
+when both forms exist.
 
-Two rules here are ours. An index range counts from 0, as OPC UA defines it, and a server does not say what
-lower bound the PLC declared, so against an array that is one node `Lane[3]` is the fourth element whatever the
-program's bounds are; the dock says `element 3, counted from 0` beside such a tag. And a PLC that refuses a write
-to one element is reported by tag with that said: the link never reads the whole array, changes one element and
-writes it all back, which would overwrite whatever the PLC changed in between. At bind the node's ValueRank and
-ArrayDimensions are read, so an array named without an index, an index on a single value, the wrong number of
-indexes and an element past a known length are each refused by name before the first cycle. A NodeId names the
-whole node (it may itself end in brackets), so an element of an array node is asked for by the tag's name.
+The link checks ValueRank and ArrayDimensions for missing indices, extra indices and bounds.
+A NodeId names a whole node even if it ends in brackets. Use the tag name for an indexed range.
+If the server refuses a single-element write, the session reports the tag. Rewriting the whole array
+could overwrite concurrent PLC changes.
 
-**Where the browse starts.** Objects, unless the link names start points in "Browse from": paths of browse names
-from Objects (`DeviceSet.PLC.Programs`) or NodeIds, set per link on this computer like its address. A controller
-that also runs a CNC or drives can hold tens of thousands of variables a program never uses, and reading them all
-makes every connect slow and the tag list long. A path is followed one browse name at a time, matched as a tag is,
-and its variables keep their whole path from Objects, so a tag binds the same with start points as without. A
-NodeId's variables start at its own browse name. A start point the server does not hold, or a path that fits two
-nodes, fails the read with that said, rather than showing up later as tags reported missing. When every tag a
-link carries is a NodeId it does not browse at all.
+**Browse roots.** A link can restrict browsing to named paths under Objects, such as
+`DeviceSet.PLC.Programs`, or to explicit NodeIds. Path-based roots preserve the full path.
+NodeId-based roots begin at the node's own browse name.
 
-**A large tree.** A browse request asks for at most 1000 references per node (the rest follow by continuation
-point) and gets 30 s to answer, where a cycle's requests get 5 s. A batch that still times out goes again in
-halves, each time on a new session, since the server may keep continuation points reserved for an answer the
-client gave up on. A node that times out alone, twice, is left out, and the dock names it: `a branch of the
-PLC's tags did not answer in time`. While the run's browse is under way the dock counts the variables found.
+**Large trees.** The host supplies browse results, progress and any truncation flag. If every tag is
+a NodeId, the session requests descriptions directly.
 
-**Picking a name** ([`inspector/tagField.tsx`](../editor/components/inspector/tagField.tsx)). A tag field suggests
-the scene's tags, the program's (of the field's type), and, in this mode, the PLC's: what the run's link last
-browsed, kept after Stop (`controller.plcTagList`), or a one-shot connect-browse-close from the list's "Read the
-PLC's tags" while stopped (`readOpcUaTagList`; the shell holds one link per window, so a run that starts meanwhile
-takes it over and the read never closes it). Each variable is offered by the shortest end of its path that names
-it ALONE (`opcUaTagNames`), so a pick always binds. An array element that has a node of its own is offered as
-`Lanes[3]`, however the server spells it, and the array above it is left out, as a structure is. An array that is
-one node is offered by its name, since a browse does not say what a node holds: its element is typed by hand. The
-PLC's names are listed only once something is typed, best 50 first, because a large program's tree
-runs to thousands. A typed tag the PLC does not hold gets a "not on PLC" chip naming the closest names
-(`closestOpcUaTagNames`), the verdict Play would give, before Play. Not filtered by type: the browse carries no
-data types, and reading 20,000 of them for a suggestion list is not worth a connect's time. The list stays a
-suggestion: a name typed by hand is taken as typed. Gated by `e2e/verify-tag-suggest.mjs` (a fake host).
+**Tag suggestions.** The [Inspector](../editor/components/inspector/tagField.tsx) can use cached
+browse results from the last run or request a fresh list with `readOpcUaTagList`. Suggestions use
+the shortest unique path suffix (`opcUaTagNames`). A separately published array element appears as
+`Lanes[3]`. For an array exposed as one node, type the element index after choosing the array.
+The list shows the best 50 matches after typing. Unknown names trigger suggestions from
+`closestOpcUaTagNames`. A browse result alone cannot establish type compatibility.
 
-**Direction** comes from the parts: a tag a part publishes is written to the PLC, one parts only read is read
-from it. Writing is where OPC UA differs from Modbus in practice: most PLCs will not let a client write their
-real inputs, which their I/O system overwrites every scan. The program needs variables for the simulator to
-write, or the PLC must be a simulated one that accepts them; a node the server marks read-only is reported
-by name, with that advice.
+**Direction.** By default the link sends signals produced by parts and reads the signals they
+consume. A read-only node cannot receive a simulated sensor value. A physical input refresh can
+also overwrite the value at the next PLC scan.
 
-**The shell speaks the protocol.** OPC UA is too large to carry by hand the way Modbus is, so node-opcua (MIT)
-runs in the desktop shell's main process ([`apps/desktop/opcUaIo.cjs`](../../apps/desktop/opcUaIo.cjs)):
-connect, browse, describe, and one write-then-read per cycle. Everything that decides (which tag is which
-node, what a value means, the retries, the watchdog) stays in the app
-([`ExternalPlcOpcUaSession`](../editor/links/externalPlc.ts)).
+**Host responsibilities.** The host connects, browses, describes nodes, and writes and reads values.
+`ExternalPlcOpcUaSession` handles tag binding, retries and the watchdog. When a host reports a
+discovery server, the session lists the advertised endpoints and stops retrying that address.
+A server can continue replying with stale values after the program stops. The watchdog detects
+lost communication but cannot infer whether a program is executing.
 
-**Unsecured.** Security policy None and an anonymous session: no certificates to trust on either
-side. That is what a soft PLC on the same machine or a test bench allows; a plant network usually does not,
-and the dock says the connection is unsecured. A server that only accepts secured clients is reported as
-such. Certificates and logins other than anonymous are not supported.
-
-**A discovery server is not a PLC.** Port 4840 is OPC UA's standard port, and on a machine where a vendor
-install brought the OPC Foundation's Local Discovery Server, that is what answers
-there: a directory of the machine's OPC UA servers, with no tags. The shell asks what kind of server answered
-before it opens a session (every OPC UA server declares its application type), and for a discovery server it
-asks for the list instead. The dock then says `<address> is an OPC UA discovery server, not a PLC` and names
-the servers it lists, and the link stops retrying; without this, every tag would be reported missing, which
-sends the user looking in the wrong place.
-
-**What the watchdog cannot see here.** A Modbus server device goes quiet when its application stops. An OPC UA
-server belongs to the runtime, not the program, and keeps answering with the last values, so a PLC whose
-PROGRAM is stopped still looks alive; only a lost connection or a silent server trips the watchdog.
-
-`e2e/verify-external-plc-electron.mjs` drives it in the real desktop shell against a node-opcua server holding a
-`MAIN` object with `Eye` and `Run` under Objects, including the PLC going away mid-run and coming back, when the
-tags are found anew. Array elements are held by `core/io/opcUa.test.ts` (which node a tag names),
-`externalPlc.test.ts` (the session, on a fake host) and `apps/desktop/opcUaIo.test.cjs` (index ranges on the wire,
-against a node-opcua server that holds its arrays the library's own way).
-
-**Connecting to a PLC runtime's OPC UA server:** publish the program's variables to its OPC UA server (how is the
-vendor's to document), and wire the parts to the variables' names. If a discovery server already holds port 4840
-on that machine, move the PLC's server to another port in its own configuration, and the endpoint is then
-`opc.tcp://<host>:<port>`.
+[Mapping tests](../core/io/opcUa.test.ts) cover array elements. The
+[session tests](../editor/links/externalPlc.test.ts) use a simulated host.
 
 ## By name: EtherNet/IP to a Logix or Micro800 controller
 
-The dock's "EtherNet/IP, tags by name" mode talks CIP to a ControlLogix or CompactLogix, which holds its tags
-symbolically, so it works like OPC UA without the browse: a part's PLC tag is the request (`Eye`,
-`Program:MainProgram.Eye`, `Lane[3]`, `Status.3` for one bit of a DINT). Settings: the controller's address
-(`host` or `host:port`, 44818 by default) and the path to its CPU (`1,0` = backplane, slot 0; empty when the
-address is the controller's own port), and the controller family. A Micro800 (Micro820/850/870) is the same
-CIP tag services reached at the controller's own port, so it takes no path (a path kept from a Logix setup is not
-sent) and libplctag is told `plc=Micro800`; only its global variables answer over the network. On Play every tag is read once, which is how the controller says what
-type it holds (`raw_tag_type_bytes`: 0xC1 BOOL ... 0xCA REAL); `core/io/eip.ts` refuses a bit on a number and the
-reverse, structures, LINT and STRING (text travels to a program in the app, or over OPC UA). Then one write+read cycle every 20 ms.
+The EtherNet/IP session requires an `EipHost` (`window.oipEip`), unavailable in the native desktop app.
+It addresses tags by name, including `Eye`, `Program:MainProgram.Eye`, `Lane[3]` and `Status.3`.
+The target includes an address, port (default 44818), controller family and optional CPU route.
+For Logix, `1,0` selects slot 0 on the backplane. Micro800 uses a direct connection and global tags.
 
-**The shell speaks the protocol** through libplctag (MPL-2.0 / LGPL, an unmodified release binary), loaded with
-koffi in `apps/desktop/eipIo.cjs`. Every call is started with timeout 0 and finished by polling its status, so
-a dead controller never blocks main; a request unanswered after 1 s is aborted. The library is fetched, pinned
-and SHA-256-checked, by `scripts/fetch-libplctag.mjs` (the shell's `postinstall`) into
-`apps/desktop/vendor/libplctag/`, together with `ab_server`, libplctag's Logix simulator, which only the tests
-use (`apps/desktop/eipIo.test.cjs`, and the EtherNet/IP phase of `e2e/verify-external-plc-electron.mjs`).
+[Binding](../core/io/eip.ts) checks the type returned for each tag against the part's declared type.
+The session handles Boolean and numeric values. It rejects structures, LINT and STRING.
+If every tag fails with a missing-tag or routing status, `eipNothingAnswered` reports a possible
+path problem. Check the route before renaming tags. An isolated failure stays with that tag.
 
-**Watchdog:** libplctag holds the session and reconnects by itself, so "gone" means every request of a cycle
-failing as unreachable (timeout, bad gateway ...): the outputs go off, and the tags are asked for again a second
-later. Like OPC UA, a controller in Program mode still answers, so it is not detected.
-
-**Which failures mean what is read off libplctag's own CIP error table** (`src/libplctag/protocols/ab/error_codes.c`
-in v2.7.3), not guessed. Only statuses no answer can produce (timeout, socket, session) count as "nothing
-answered"; REMOTE_ERR is that table's "Unknown error code" / "Miscellaneous", a reply, so it stays one tag's
-problem. A wrong path does not time out: the Ethernet module answers it itself ("Link Address Not Valid" ->
-BAD_PARAM, "Port Not Available" -> BAD_DEVICE), the same statuses a missing tag gives, and ab_server answers a
-path that is not its own with BAD_PARAM too. So when every tag fails that way the link reports one thing (check the path, then
-the names; `eipNothingAnswered`) instead of calling each tag missing.
-
-**ab_server is not a controller** in one way the smoke test pins: a missing tag answers BAD_PARAM (a real one
-answers NOT_FOUND; both read "the controller has no tag named ..."). It writes one bit of a word (`Count.3`) and
-lists its tags, and the smoke test checks both. The smoke test runs the same checks against ab_server's Micro800
-mode, the listing included: libplctag sends a Micro800 the same `@tags` request as a Logix controller and hands
-back the same entry layout. A Micro850 user reported it listing reliably from libplctag 2.6.10, after a regression
-in earlier 2.6 releases. The listing leaves out BOOL arrays, which the tag picker drops anyway. The link has not
-been run against real Logix or Micro800 hardware.
+If every request in a cycle fails as unreachable, the session holds simulated outputs off and
+retries after one second. A controller that continues answering in Program mode does not trip
+this watchdog.
 
 ## By name: ADS to a TwinCAT runtime
 
-The dock's "ADS, tags by name" mode reads and writes a TwinCAT 3 PLC's variables by their symbol paths
-(`MAIN.Eye`, `GVL.Run`): ADS "symbol info by name" says each one's type and size, a handle by name is taken once,
-and each 20 ms cycle is two ADS SUM commands, every write in one request and every read in another
-(`apps/desktop/adsIo.cjs`). Rules in `src/core/io/ads.ts`: BOOL, SINT..UDINT, REAL, LREAL travel, an enum or TIME as
-its base integer; structures, strings and 64-bit integers are refused. Settings: the PLC's AMS Net ID (empty = the
-runtime on this PC) and AMS port (851). The session (`editor/links/adsLink.ts`) is a lazy chunk, loaded on Play.
+The [ADS session](../editor/links/adsLink.ts) requires an `AdsHost` (`window.oipAds`), unavailable in
+the native desktop app. It takes an AMS Net ID, an AMS port (default 851) and symbol paths such as
+`MAIN.Eye` and `GVL.Run`. The host supplies each symbol's type, size and handle.
 
-**Through TwinCAT's own router, by Beckhoff's TcAdsDll, as oip-comms does (`tcads_loader.cpp`).** A client on a PC
-with TwinCAT hands its ADS requests to that PC's AMS router through TcAdsDll, which is how a local client is meant
-to reach a PLC. The router owns the routes, the Net IDs and the transport to each PLC, secured or not, so the app
-carries no ADS transport of its own. So ADS is Windows-only and needs TwinCAT on this PC. Any install carries the
-DLL. It is found at `OIP_TCADSDLL_PATH` when that is set, and then only there, else at the registry's install, then
-the standard paths. The link needs no route of its own, because the engineering PC's router already reaches its
-PLCs. Calls run on koffi's worker thread with a 500 ms router timeout, so a dead PLC never blocks main. Error codes
-are worded after oip-comms' `ads_err_name`. Unreachable ones (no route, Config mode, no answer) trip the watchdog
-and retry, and a PLC downloaded again under the link (symbol version changed, not active) is bound anew. Like OPC
-UA, a PLC that is merely stopped still answers, so it is not detected.
-
-Running a TwinCAT PLC needs a TwinCAT license on the user's system (TwinCAT's own documentation says how to get
-one); without one the runtime stays in Config mode. No test here talks to a TwinCAT router, installed or not: the
-Electron gate's ADS phase points `OIP_TCADSDLL_PATH` at a file that is not there and checks only the app's own side
-(the dock, the lazy session, the IPC into adsIo.cjs, its argument checks and its missing-DLL answer reaching the
-dock); `src/editor/links/adsLink.test.ts` covers the session against a fake. `guides/ads/` is the step-by-step page.
+[Type mapping](../core/io/ads.ts) accepts BOOL, SINT through UDINT, REAL and LREAL. Enumerations and
+TIME travel as their base integer types. Structures, strings and 64-bit integers are rejected.
+Each cycle writes the part outputs and reads PLC values. The session rebinds stale handles and
+retries after communication failures. A stopped program can still return its last values.
+[Session tests](../editor/links/adsLink.test.ts) use a simulated host.
 
 ## By address: S7 PUT/GET to an S7-1200 / S7-1500
 
-The dock's "S7 PUT/GET" mode reads and writes a CPU's I, Q and M memory, and its data blocks (below), over the S7
-protocol (TCP port 102), which every S7-1200 and S7-1500 answers once PUT/GET is permitted in its properties (off by
-default; Siemens' documentation shows where the setting is). No license, no OPC UA server, no table: S7 memory is
-byte-addressed as IEC direct addresses are, so a part's address tag is its S7 address (`%IX80.4` is I80.4, `%QD84`
-is QD84), and `core/io/s7Io.ts` only decides direction: I is written, Q read, and M goes the way the parts use it (a
-part writes it: to the PLC). Values are big-endian; a double word is DINT or REAL by what the tag carries, as over
-Modbus. Settings: the CPU's address, port (102), rack (0) and slot (1).
+The **S7 PUT/GET** client addresses I, Q and M memory and data blocks. It requires an endpoint
+that permits PUT/GET. The default settings are TCP port 102, rack 0 and slot 1.
 
-**The protocol is ours**, ported from the oip-comms driver (`S7Com.cpp`) into
-`src/plc/link/s7Client.ts`, with no socket of its own: the desktop shell's plain TCP connection carries it, as it
-does the Modbus client. Per connection: COTP connect (it names rack and slot), S7 setup (the PDU size: a 1200
-usually agrees 240), then each 20 ms cycle one multi-item write job per batch of points (a bit is written as a
-BIT, so the rest of its byte, a real input card's, is untouched) and one read of each area's byte run. Every
-job is cut to the NEGOTIATED PDU and 20 items. The session (`editor/links/s7Link.ts`) and the protocol are a lazy
-chunk, loaded on Play. Retries and the watchdog are the Modbus client's. A REFUSED job (PUT/GET off) keeps the
-connection and is asked again once a second. Until a job goes through, the dock says it is still waiting for the
-CPU, and where the checkbox is. `guides/s7/` is the step-by-step page, followed by `e2e/guide-s7.mjs` against the
-fake CPU below (a curated gate).
+[Address mapping](../core/io/s7Io.ts) uses byte offsets. `%IX80.4` maps to I80.4 and `%QD84` to
+QD84. In normal operation the simulator writes I, reads Q and uses part wiring to determine the
+direction of M points. Multi-byte values are big-endian. The declared type determines whether a
+double word carries DINT or REAL.
 
-**What has proved it, and what has not.** The unit tests pin our bytes to oip-comms' request templates (which talk
-to real CPUs) and run the client against a strict fake CPU (`src/plc/link/s7FakeCpu.ts`: rack/slot, the PDU limit, bit
-writes, PUT/GET off). `npm run s7-loop` runs the conveyor case against snap7's server (its C library, python-snap7
-2.x), with the program on the far side transcribed into Python over the server's memory. It runs the same verdict as
-`openplc-loop` (`behaviourChecks` in `scripts/lib/conveyor-loop.mjs`): the belt stops within 500 ms of the eye, the
-box comes to rest within 0.15 m of where it does in-process, and the belt creeps once the laser measures a box
-within 1 m. It also checks that the eye's byte keeps the bits planted beside it. snap7 is not a CPU: it enforces no
-PUT/GET setting, rack, slot or protection level. So two things are believed, not measured: that PUT/GET off answers
-header error 0x8104 (snap7's users report it; `s7Client.ts` HEADER_ERRORS is where to correct it), and that a wrong
-slot is refused at the COTP connect.
+The [Rust S7 module](../../engine/s7) handles COTP framing, PDU negotiation, batching
+and the process image. The [desktop service](../../apps/native/src/services/plc/poll/s7.rs)
+and [WebAssembly host](link/s7Client.ts) use the same job planner and reply checks.
+The connection identifies the rack and slot. Each 20 ms cycle writes the supplied points,
+then reads each area's byte runs. A bit write changes only the requested bit. Each job
+fits the negotiated PDU and has at most 20 items. A delayed answer must match the job
+reference. Results become visible only after the last job succeeds.
+
+The watchdog follows the Modbus client's rules. A refused job keeps the connection open
+and retries once a second. The dock reports that it is waiting for the CPU and shows
+where to enable PUT/GET. See [the S7 guide](../../guides/s7/) and its
+[offline checks](../../e2e/guide-s7.mjs).
+
+**Verification.** The [test CPU](link/s7FakeCpu.ts) checks rack and slot selection, PDU limits,
+bit writes and refused PUT/GET. `npm run s7-loop` runs a Python conveyor controller against a snap7
+server. The [checks](../../scripts/lib/conveyor-loop.mjs) require a belt stop within 500 ms of the
+eye, a final position within 0.15 m of the in-process result and a slower belt when the laser
+detects a box within 1 m. They also check that writing the eye's bit preserves neighboring bits.
+The snap7 server does not enforce rack, slot or protection settings. The tests cannot confirm how
+a physical CPU responds to a wrong slot or disabled PUT/GET.
 
 **Data blocks** travel too, in the S7 data-block spelling but without a `%` (a `%` tag is an IEC address to the
 whole scene, so `%DB10.DBW4` is refused with a hint): `DB10.DBX0.0`, `DB10.DBB2`, `DB10.DBW4`, `DB10.DBD6`. Area
 0x84 with the DB number in each item's address; each block is read as its own byte run; direction follows the
 wiring, as for M. The scene keeps a DB tag as the part spells it (it is not an IEC address, so nothing canonicalises
-it), so `db10.dbw4` and `DB10.DBW4` in two parts are reported as one address spelled two ways. Only a standard DB
-has byte offsets: a new DB on a 1200/1500 uses OPTIMIZED block access, and the link's error for a refused DB item
-(0x05 or 0x0A) says to turn it off for that DB. Which of the two codes a real CPU answers an optimized DB with is,
-again, what snap7's users report, not measured here. `npm run s7-loop -- --db` runs the case with the laser's
-distance in DB10.DBD0 and the speed command in DB10.DBD4, against a DB10 snap7 holds. The same verdict applies, and
-a client that sends DB 0 instead fails it.
+it), so the editor flags `db10.dbw4` and `DB10.DBW4` as two spellings of one address.
+The mapping requires standard byte offsets. For error codes 0x05 and 0x0A, check the DB number,
+offset and access mode. `npm run s7-loop -- --db` uses DB10.DBD0 for the laser and DB10.DBD4
+for the speed command and applies the same conveyor checks.
 
 ## By address: SLMP to a MELSEC CPU
 
-The dock's "SLMP" mode reads and writes a MELSEC CPU's X, Y, M and D devices over SLMP (the 3E frame, TCP port
-5000 unless something forwards it), which every Q, L, iQ-R and iQ-F CPU answers on its Ethernet settings. No
-license and no OPC UA server: a part's tag is the CPU's own device address (`M10`, `Y10`, `D100`, `B1A`, `W10`,
-`TN5`), and `core/io/slmpIo.ts` decides direction and type: every device goes the way the parts use it (a part
-writes it: to the PLC), and X is the CPU's inputs, so on a CPU with input modules at that address the input
-refresh overwrites what the simulator wrote every scan (the S7 I rule).
+The **SLMP** client uses 3E frames over TCP (default port 5000). Part tags are device addresses
+such as `M10`, `Y10`, `D100`, `B1A`, `W10` and `TN5`. [Address mapping](../core/io/slmpIo.ts)
+derives direction and type from the wiring. In normal operation a part's output goes to the PLC.
+An input refresh can overwrite values sent to X addresses assigned to physical input modules.
 The device set is SH-080008's list minus the long devices (LTS/LTC/LTN, LSTS/LSTC/LSTN, LCS/LCC/LCN, LZ), which
 only the extended frame names. A bit device carries a BOOL; a register carries INT (one register) or DINT/REAL
 (two, low word first). X, Y, B, W, SB, SW, DX and DY count in hexadecimal, the rest in decimal. Settings: the
 CPU's address and its SLMP port.
 
-**The protocol is ours**, from the SLMP reference (SH-080956), in
-`src/plc/link/slmpClient.ts`, with no socket of its own: the desktop shell's plain TCP connection carries it, as it
-does the Modbus client and S7. Each 20 ms cycle: one batch write (1401) per run of consecutive points and one
-batch read (0401) per device run, cut to 960 word registers or 1024 bits per request. The device spec is the QnA
-form (a 24-bit number and a one-byte code), which every family accepts; the iQ-R's extended form is out of scope.
-SLMP answers in order and carries no request id, so `SlmpStream` matches answers to requests by their order, one
-request in flight. Bits pack two points per byte, the even point in the high nibble - not LSB-first. The session
-(`editor/links/slmpLink.ts`) and the protocol are a lazy chunk, loaded on Play. Retries and the watchdog are the
-Modbus client's; a REFUSED request (an end code) keeps the connection and is asked again once a second.
-`guides/slmp/` is the step-by-step page.
+The [shared Rust SLMP module](../../engine/slmp) plans and checks 3E frames for
+[Windows](../../apps/native/src/services/plc/poll/slmp.rs) and
+[WebAssembly](link/slmpClient.ts). Each 20 ms cycle batches consecutive supplied writes
+(1401) and device reads (0401). A request carries up to 960 register words or 1,024 bits.
+A missing sensor splits a write. Read batches can span small gaps. The QnA form uses
+a 24-bit device number and a one-byte code. For bit devices the first point occupies
+the high nibble and the second the low nibble.
 
-**What has proved it, and what has not.** The unit tests pin the bytes to the 3E frame layout of the SLMP
-reference and run the client against a strict fake CPU (`src/plc/link/slmpFakeCpu.ts`: the route, subcommand per
-device kind, the frame limits, the nibble packing).
-`src/plc/link/slmpLive.test.ts` runs the same against a live PLC when `OIP_SLMP_ENDPOINT` names one: registers and
-bits round-trip low word first, a span of 2001 words goes out as 3 frames and 2001 bits as 2, and a device number
-past the CPU's range answers an end code. Which end codes a CPU answers with is the manual's table
-(`slmpClient.ts` END_CODES, where to correct it), and the iQ-R device ranges are the manual's
-(`core/io/slmpIo.ts` MAX_NUMBER).
+Only one request can be in flight because the reply has no transaction number. A timeout
+closes the socket. A refused request keeps the connection and retries after one second.
+A short answer cannot replace the last complete image. The watchdog follows the Modbus
+client's rules. See [the SLMP guide](../../guides/slmp/).
 
-## The simulated PLC's own OPC UA server: a SCADA beside the program
+**Verification.** A [test CPU](link/slmpFakeCpu.ts) and [slmpClient.test.ts](link/slmpClient.test.ts) check the route,
+device-specific subcommands, frame limits and nibble packing. The protocol errors are decoded in
+[`engine/slmp`](../../engine/slmp) and the iQ-R device ranges are in
+[`core/io/slmpIo.ts`](../core/io/slmpIo.ts).
 
-Everything above hands the scene to a REAL PLC. This is the other half of a real cell: the program in the PLC
-panel keeps running here, and a SCADA or HMI (or a test client) connects to the simulator the
-way it connects to a real PLC's own OPC UA server, to watch the line and press its buttons. It is a switch of
-its own in Controller Properties ("OPC UA server"), a machine setting like the rest, and it does not change
-where the program runs.
+## Publishing simulated PLC variables over OPC UA
+
+The editor defines an optional `OpcUaServerHost` (`window.oipOpcUaServer`). Neither the native
+desktop app nor a browser tab supplies this server. The following rules describe the editor's
+variable mapping, which the MQTT publisher also uses.
 
 **What is published** ([`editor/links/opcUaServer.ts`](../editor/links/opcUaServer.ts) `publishedVariables`): every
 variable of the program's watch table, under Objects / PLC, one folder per dot, so `Main.Start` is
@@ -618,52 +569,23 @@ write to either reaches the program as a write to the element by its own name.
 An array longer than the watch table lists (512 elements) has only the one node, so a client reaches its
 elements by index range. Its values are not in a frame's keys: each update reads the whole array where the table
 keeps it (`readUnlistedArray`) and sends what changed by element name. That needs the table to be a copy of the
-program's memory, which the typed engine's is for one controller; under `?plcengine=walker`, or with several controllers,
-such an array reads `BadWaitingForInitialData` and refuses a write. Not published as one node: an array of
+program's memory. If that copy is unavailable, the array reads `BadWaitingForInitialData` and refuses a write.
+The server publishes individual fields for an array of
 structures or function blocks (its fields are variables), an array inside another array's element, a 64-bit one,
 and one of more than 65,536 elements.
 
-node-opcua hands a bound variable's setter the written elements without their index range, and merges them into
-the value it last read. So the shell takes a write to an array node itself, at the node's `writeAttribute`, and
-answers a range that is not one, or runs past the end, with the status OPC UA gives for each.
-
-**Out of service, not gone.** The server lives for as long as it is switched on, not for one run, because a
-SCADA stays connected across Stop and Play. While nothing runs the program here (stopped, faulted, or an
-external PLC running the scene) every variable reads `BadOutOfService` and a write is refused with
-`BadInvalidState`: a SCADA must not show a motor running on a line that is not. The nodes stay, and a node
-whose name and type are unchanged keeps its identity across a redefine, so a client's subscriptions survive
-Stop, Play and a program reload. While stopped it publishes the document's program as it compiles, so a
-SCADA can be built against it before the first Play; an edit made while stopped is published on the next Play.
-
-**Values** are read from the same 10 Hz watch mirror as the watch table, and only what changed crosses to the
-shell. The server serves them to a client's subscription at its sampling interval, 50 ms at the fastest.
-
-**Unsecured, like the client**: security policy None and anonymous sessions, on this machine only unless
-"Reachable from the network" is on. The default port is 4843, not 4840: on a machine with PLC software installed
-the OPC Foundation's discovery server may hold 4840, and a PLC's own server moved off it may take the next port up.
-
-node-opcua runs the server in the desktop shell's main process
-([`apps/desktop/opcUaServer.cjs`](../../apps/desktop/opcUaServer.cjs)); a browser tab cannot listen on a port, and
-Controller Properties says so. `e2e/verify-opcua-server-electron.mjs` plays the SCADA against the real desktop
-shell: it browses, subscribes to the eye, presses Start, and the belt has to run and stop the box at the eye; Stop
-and Play again must keep the same subscription. It writes an array's elements both ways, by the element's own node
-and by index range (the only way into its 600-element array), and the program has to read each one.
-`apps/desktop/opcUaServer.test.cjs` holds the nodes themselves, with the shell's own client.
-
-A SCADA or HMI connects as to any OPC UA server: add an OPC UA connection to this endpoint (security None,
-anonymous), browse PLC / Main, and subscribe.
+The [editor session](../editor/links/opcUaServer.ts) sends changed values from the watch table
+and tells the host when the controller stops. Clients must treat the last values of a stopped
+controller as stale.
 
 ## The simulated PLC's MQTT publisher: the same variables on a broker
 
-The same program, published the other way round: instead of waiting for clients, the simulator connects out to an
-MQTT broker and publishes the default controller's variables there, for a dashboard, a historian or a SCADA's MQTT
-client. It is a switch of its own in Controller Properties ("MQTT publisher"), beside the OPC UA server, and both
-can be on. It is not a way to run the scene from a PLC: MQTT has no cycle and no way to tell a stopped PLC from a
-quiet one, which every external-PLC link above depends on.
+In **Controller Properties**, enable **MQTT publisher** to send the default controller's variables
+to a broker. A dashboard or historian can subscribe to these topics. MQTT does not provide the
+polling cycle needed to run an external PLC link.
 
-**What is published** is what the OPC UA server publishes (`publishedVariables`), with the same read-only rule, up
-to 2000 variables (`MAX_MQTT_VARIABLES`: each is a retained message the broker keeps). MQTT fixes no layout, so
-this one is ours ([`core/io/mqtt.ts`](../core/io/mqtt.ts)), under a prefix the user chooses (`oip`):
+The publisher uses `publishedVariables` and its write rules, with a limit of 2,000 variables
+(`MAX_MQTT_VARIABLES`). [Topic names](../core/io/mqtt.ts) use a configurable prefix, here `oip`.
 
 | Topic | Payload |
 |---|---|
@@ -682,61 +604,60 @@ A refused write is shown in Controller Properties with the reason, since MQTT ha
 published retained is taken once, when it is published; the copy the broker hands every new subscription is
 ignored, or it would be written again on every reconnect.
 
-**The connection** ([`editor/links/mqttPublisher.ts`](../editor/links/mqttPublisher.ts)) is MQTT 3.1.1 at QoS 0,
-a clean session, written here ([`plc/link/mqttClient.ts`](link/mqttClient.ts)) and holding no socket, like the
-Modbus and S7 clients. Two transports carry it. `mqtt://host:1883` is plain TCP through the desktop shell's
-socket (`plcIo.cjs`), on a link number of its own (`MQTT_LINK`) so it never shares one with a controller's PLC.
-`ws://` and `wss://` are MQTT over WebSocket, which a browser tab can open too, so this is the one connection the
-web app makes by itself. A page served over https reaches only `wss://`, or `ws://` on the same computer. The second
-needs the browser's local-network permission: measured on the deployed site in Chromium, `ws://127.0.0.1` is
-refused (`ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS`) until the site is granted it, and works once it is. The
-page cannot tell that refusal from a port with no WebSocket listener, so the hint names both. A lost
-connection is tried again every 3 s and everything is published again; a refused login is not retried.
+The [publisher](../editor/links/mqttPublisher.ts) uses the [MQTT 3.1.1 client](link/mqttClient.ts)
+at QoS 0 with a clean session. `mqtt://host:1883` uses a [desktop TCP socket](../../apps/native/src/services/plc.rs)
+on a [dedicated link](../editor/links/linkHosts.ts) (`MQTT_LINK`). Browsers can use WebSocket
+(`ws://` or `wss://`). On an HTTPS page use `wss://`. A local `ws://` connection may require browser
+permission for local network access. If it fails, check both that permission and the broker's
+WebSocket listener. After a lost connection the client retries every three seconds and republishes
+all values. A refused login stops retries.
 
-**Unsecured unless `wss://`**: `mqtt://` and `ws://` carry the password in the clear. The user name is a machine
-setting; the password is typed per session and never saved. There is no `mqtts://` yet.
+`mqtt://` and `ws://` send the password in clear text. The app saves the username locally and
+requests the password each session. Use `wss://` for encrypted transport. The client does not
+support `mqtts://`.
 
 `src/editor/links/mqttLive.test.ts` runs the session against a real broker when `OIP_MQTT_BROKER` names one, with
-Mosquitto's own `mosquitto_sub` and `mosquitto_pub` as the other clients. `e2e/verify-mqtt-electron.mjs` does the
-same through the app, the desktop shell over `mqtt://` and a browser tab over `ws://`: a message on the set topic
-presses Start, and the belt has to run and stop the box at the eye. It starts a Mosquitto of its own and skips on
-a machine without one. `guides/mqtt/` is the step-by-step page, followed by `e2e/guide-mqtt.mjs` with the page's
-own Mosquitto commands and configuration file.
+Mosquitto's own `mosquitto_sub` and `mosquitto_pub` as the other clients. `guides/mqtt/` is the step-by-step page,
+followed by `e2e/guide-mqtt.mjs` with the page's own Mosquitto commands and configuration file.
 
 ## Watch only: a PLC that runs real equipment
 
 A controller set to Watch only (`ScenePlc.watch`) reads every point from its PLC, the tags parts write included, and
 writes none. Each point's direction becomes "read from the PLC" (`watchedPoints` in editor/links/externalPlc.ts), so a
 sensor's tag is driven by the PLC and a part that checks `ctx.tagDriven(tag)` shows the PLC's value instead of what it
-senses. It works by name (OPC UA, EtherNet/IP, ADS) and by address (S7, SLMP), and not over Modbus, where the simulator
-cannot read the PLC's inputs. [docs/live-share.md](../../docs/live-share.md) has the rest.
+senses. The native desktop supports this mode over S7 and SLMP. Modbus cannot supply the required
+input image. See [Live share and Watch only](../../docs/live-share.md#watch-only).
 
 ## When the PLC goes away: the link's watchdog
 
-A PLC that stops answering leaves its last outputs sitting in the image, and there is no packet that says
-"I have stopped". Holding those values runs the line forever on outputs nobody is driving. The usual case
-is ordinary: you stop the PLC to edit its program, and a real line's belt stops, so the simulated one must too.
+The watchdog tracks traffic. After the first Modbus server request, the [session](../editor/links/externalPlc.ts)
+holds the simulated outputs at false or zero if the last client disconnects or no request arrives for
+one second (`POLL_TIMEOUT_MS`). Before the first poll, the image is already zero and the dock says it
+is waiting for the PLC. In client mode, the timeout applies to a complete polling cycle.
 
-So the link watches the traffic, not the connection. **No request for `POLL_TIMEOUT_MS` (1 s), or no master
-connected, and every tag the PLC drives is handed to the scene in its OFF state** (a coil false, a
-register 0) until it polls again. 1 s is about 50 missed polls at the 20 ms cadence the loop measures:
-unambiguous, and far enough from a scan's jitter that a busy master is never called dead. Real remote I/O
-faults to its safe state for the same reason, and OpenPLC's own device configuration makes you choose it
-(`error_handling: keep-last-value` or `set-to-zero`).
+The simulation continues stepping. The controller retains ownership of the outputs (`ctx.tagDriven`)
+and its last process image remains available when polling resumes. This changes only the simulated
+outputs. It neither stops a physical PLC nor confirms its operating state.
 
-Three things it does not do. It does not stop the run: the scene keeps stepping and the line
-coasts to a halt, which is what you would watch happen. It does not clear the image, so the moment polling
-resumes the PLC's real values come back without it having to rewrite them. And it does not hand the devices
-back to hand control. The PLC still owns them (`ctx.tagDriven`), and they are de-energised.
+## Virtual PLCs for reusable machines
 
-It is also not armed until the PLC has polled at least once, because before that the image is zeros anyway and
-"waiting for a PLC" is what the dock already says. Calling that a fault would show one on every run before anything
-had gone wrong. The dock names the state either way ("The PLC stopped polling for 1.2 s: its outputs are held off
-until it polls again"), so the user can see that the outputs are held off and why.
+Machine I/O keeps its instance name, such as `Receiver.ReadyToReceive`, when the machine changes PLCs.
+At attach time [machineControllers.ts](machineControllers.ts) groups the program instances by PLC and
+splits the bindings and links between them. Each group runs in its own host with its own memory and
+scan schedule. All hosts advance on the simulation clock.
 
-`e2e/verify-external-plc-electron.mjs` proves it with the connection still OPEN (a stopped program announces
-nothing): the master drives the belt, stops polling, and the box has to stop, then run again the moment the master
-polls.
+A machine parameter can supply one or more of the attached program's `VAR_INPUT`s. The placement
+stores each configured value and the worker receives it with the wiring. The link writes these inputs
+before every scan, including after a cold restart or network disconnect. A held force overrides the
+setting until released. A configured input cannot also be driven by a part, link or machine port.
+Use milliseconds for `TIME`, whole numbers within the declared range for integers, and text for
+`STRING` or `WSTRING`. Text follows the same storage capacity rules as other device inputs.
+
+Links within one host read the preceding scan. For links between hosts,
+[machineNetwork.ts](../sim/machineNetwork.ts) samples the previous step's outputs before any host scans.
+It delivers changes after the connection's configured delay. A stop, fault, restart or disconnection
+clears the affected channels, including pending values. See [Virtual PLCs](../../docs/scene-composition.md#virtual-plcs)
+for the operating controls and timing rules.
 
 ## Several controllers: a tag names its PLC
 
@@ -785,7 +706,7 @@ spelled two ways. What the rule changes is who reads and drives each tag:
   force or a write goes to the controller that runs the instance it names. A controller with one instance answers
   to its variables by bare name too (`Cell2::Run`), as the default one does. A fault in one stops all of them and
   names the controller. Project tests run the same split
-  ([`editor/project/projectTestRunner.ts`](../editor/project/projectTestRunner.ts)), so a line of several PLCs is
+  ([`sim/projectTestRunner.ts`](../sim/projectTestRunner.ts)), so a line of several PLCs is
   built and proved here before one of them is real, and later handed to its PLC by changing what runs it, with no
   tag touched.
 - **What the parts read** has two layers in the worker (`sim/behaviorBus.ts`): the simulated controllers' outputs,
@@ -793,14 +714,12 @@ spelled two ways. What the rule changes is who reads and drives each tag:
   (`exchangeLinks`). Neither replaces the other, so the program's belts and a named PLC's belts both run.
 - **Ownership** is the union: every simulated controller's outputs and every named link's (`setDriven` + `setLinkDriven` in
   `controller/program.ts`). A named link whose port will not open gives its devices back, as the default one does.
-- **Each simulated controller has an OPC UA server of its own**, set under its "This simulator" choice in Controller
-  Properties, the default controller's like any other. It runs only while that controller runs in the simulator, since
-  a PLC outside the app has no program here to publish. Each PLC on a line has its own: on a port of its own, publishing its own program, with a
-  client's writes going to that controller ([`controller/plcLinks.ts`](../editor/controller/plcLinks.ts)
-  `syncNamedUaServers`). An HMI built against the simulation reaches one endpoint per PLC, so moving to the real PLCs
-  changes addresses, not the HMI's structure. The shell keys its servers by window and controller, as it keys links
-  (`apps/desktop/opcUaServer.cjs`).
-- **The desktop shell** keeps one link per controller in a window (`apps/desktop/linkKeys.cjs`): link 0 is the default
+- **Optional OPC UA servers.** In desktop builds with an `OpcUaServerHost`, a simulated
+  controller can publish its own program on a separate port. Configure it under **This simulator**
+  in Controller Properties. Each client's writes go to the corresponding controller.
+  [`syncNamedUaServers`](../editor/controller/plcLinks.ts) only publishes programs running in
+  the simulator. The native desktop build does not include this server.
+- **The desktop shell** keeps one link per controller in a window: link 0 is the default
   controller's, a named one is its place in the list. Every call and push carries the number, and the
   renderer's host for a link adds it and filters the pushes (`linkHosts.ts`).
 
@@ -841,7 +760,7 @@ Where a person meets it:
 - **Assign to Controller…** (the Edit menu, the palette and the Scene tree's right-click menu,
   `program/assignController.ts`) rewrites the name on every tag of the selection as one undo step, so a copied cell
   goes to another PLC in one step. A name the project does not list is added in the same step. An agent has
-  `assign_controller`, which does the same, `list_controllers`, `set_controller` (what runs one) and `run_instance_on`.
+  `get_controllers` and `configure_controller` (`assign_parts`, `set_runs_on`, `run_instance`).
 - **The PLC panel's organizer** has a node per controller, each owning its tasks and the instances on them, with "New
   Task on Cell2" ([plc/taskTree.ts](taskTree.ts) `groups`). The default controller's node also holds the code outside
   every POU and what concerns the whole table. The POUs follow, shared by every controller. A PLC outside the app is
@@ -865,14 +784,11 @@ Where a person meets it:
   and every TYPE and VAR_GLOBAL block. The default controller's file also holds the code outside every POU. A POU no
   instance of that controller reaches is left out, and the receipt names it. Each controller node's menu has "Export
   Cell2's Program" as text and as PLCopen XML. Once a table names a second controller, the File menu exports the
-  default controller's file and says where the others come from. Gated by `e2e/verify-st-export.mjs`.
+  default controller's file and says where the others come from.
 
-Proved three ways. `npm run openplc-loop:cells` ([scripts/openplc-cells-loop.mjs](../../scripts/openplc-cells-loop.mjs))
-runs a real OpenPLC as Cell2 beside the program here, one line each on the same addresses, through the link area, the
-session and the shell's `plcIo.cjs`, and both lines must behave as the in-process run (CI: job `openplc-loop`).
-`e2e/verify-named-plcs-electron.mjs` runs the whole desktop app with two named controllers beside the program, each
-a Modbus master on its own port, and then with Cell3 in the simulator running line C with no PLC connected.
-`editor/project/projectTestControllers.test.ts` proves two simulated controllers in a project test.
+Proved by `npm run openplc-loop:cells` ([scripts/openplc-cells-loop.mjs](../../scripts/openplc-cells-loop.mjs)), which
+runs a real OpenPLC as Cell2 beside the program here on the same addresses (CI: job `openplc-loop`), and
+`editor/project/projectTestRunner.test.ts` for two simulated controllers in a project test.
 
 ## Analog: a REAL over two registers
 

@@ -89,7 +89,7 @@ export class FakeSlmpCpu {
     if (subcommand !== (bits ? 1 : 0)) return answer(frame, 0xc050)
     if (points === 0 || points > (bits ? this.maxBits : this.maxWords)) return answer(frame, 0xc051)
     const memory = this.memory[device]
-    const end = number + points * (bits ? 1 : 2)
+    const end = number + points
     if (end > memory.length / (bits ? 1 : 2)) return answer(frame, 0xc056)
     if (command === 0x0401) {
       const data = bits ? pack(memory.subarray(number, end)) : Uint8Array.from({ length: points * 2 }, (_, i) => memory[number * 2 + i]!)

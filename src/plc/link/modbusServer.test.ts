@@ -73,6 +73,48 @@ describe('Modbus PDU handling', () => {
     expect(hex(handlePdu(img, pdu(0x04, 0xff, 0xff, 0, 1)))).toBe('04 02 00 07')
     expect(hex(handlePdu(img, pdu(0x04, 0xff, 0xff, 0, 2)))).toBe('84 02')
   })
+
+  it('keeps typed views live at the end of each area and isolates different images', () => {
+    const img = new ModbusImage()
+    const other = new ModbusImage()
+    const bits = img.bits('coil')
+    const words = img.words('holdingRegister')
+    img.discreteInputs[65535] = 1
+    img.inputRegisters[65535] = 0x5678
+    handlePdu(img, pdu(15, 255, 247, 0, 9, 2, 0, 1))
+    handlePdu(img, pdu(16, 255, 254, 0, 2, 4, 0x12, 0x34, 0xab, 0xcd))
+    expect(bits[65535]).toBe(1)
+    expect(words[65535]).toBe(0xabcd)
+    expect(hex(handlePdu(img, pdu(1, 255, 247, 0, 9)))).toBe('01 02 00 01')
+    expect(hex(handlePdu(img, pdu(3, 255, 254, 0, 2)))).toBe('03 04 12 34 ab cd')
+    expect(hex(handlePdu(img, pdu(4, 255, 255, 0, 1)))).toBe('04 02 56 78')
+    expect(hex(handlePdu(img, pdu(2, 255, 255, 0, 1)))).toBe('02 01 01')
+    expect(other.holdingRegisters[65535]).toBe(0)
+    expect(other.coils[65535]).toBe(0)
+  })
+
+  it('rejects every truncated or out-of-range block atomically and counts each refusal once', () => {
+    const img = new ModbusImage()
+    const stats = { requests: {}, exceptions: 0 }
+    img.coils.fill(1)
+    img.holdingRegisters.fill(42)
+    for (const valid of [pdu(15, 255, 247, 0, 9, 2, 0, 0), pdu(16, 255, 254, 0, 2, 4, 0, 1, 0, 2)]) {
+      const fc = valid[0]!
+      for (let end = 1; end < valid.length; end++) {
+        expect(handlePdu(img, valid.subarray(0, end), stats)).toEqual(pdu(fc | 128, 3))
+      }
+      valid[2]!++
+      expect(handlePdu(img, valid, stats)).toEqual(pdu(fc | 128, 2))
+    }
+    const huge = new Uint8Array(1_000_000)
+    huge.set([6, 255, 255, 0, 0])
+    expect(handlePdu(img, huge, stats)).toEqual(pdu(134, 3))
+    expect(handlePdu(img, pdu(), stats)).toEqual(pdu(128, 1))
+    expect(handlePdu(img, pdu(255), stats)).toEqual(pdu(255, 1))
+    expect(stats).toEqual({ requests: { 0: 1, 6: 1, 15: 8, 16: 10, 255: 1 }, exceptions: 21 })
+    expect(img.coils.every(n => n === 1)).toBe(true)
+    expect(img.holdingRegisters.every(n => n === 42)).toBe(true)
+  })
 })
 
 describe('Modbus TCP stream', () => {
@@ -111,6 +153,42 @@ describe('Modbus TCP stream', () => {
     expect(s.push(Uint8Array.of(0, 1, 0, 0, 0x40, 0, 1))).toEqual([])
     expect(s.error).toMatch(/16384 bytes/)
     expect(s.push(frame(1, 1, [0x01, 0, 0, 0, 1]))).toEqual([]) // stays dead
+  })
+
+  it('keeps partial requests and framing errors private while sharing committed writes', () => {
+    const io = new ModbusServerIo(table([]))
+    const a = io.connection(), b = io.connection()
+    const write = frame(91, 5, [6, 255, 255, 0xab, 0xcd])
+    for (const byte of write.subarray(0, -1)) expect(a.push(pdu(byte))).toEqual([])
+    const read = frame(3, 7, [3, 255, 255, 0, 1])
+    expect(b.push(read.subarray(0, 1))).toEqual([])
+    const first = b.push(read.subarray(1))
+    expect(a.push(pdu(0xcd, 1, 0, 0, 0, 0, 1, 7, ...read))).toEqual([write])
+    expect(a.error).toMatch(/1 bytes/)
+    expect(a.push(read)).toEqual([])
+    expect(b.push(read)).toEqual([frame(3, 7, [3, 2, 0xab, 0xcd])])
+    expect(first).toEqual([frame(3, 7, [3, 2, 0, 0])])
+    expect(io.stats).toEqual({ requests: { 3: 2, 6: 1 }, exceptions: 0 })
+  })
+
+  it('decodes joined requests across many input windows, retaining a maximum-size final frame', () => {
+    const image = new ModbusImage()
+    const stream = new ModbusStream(image)
+    const inputs: number[] = []
+    const expected: Uint8Array[] = []
+    for (let id = 0; id < 1000; id++) {
+      const write = frame(id, id % 256, [6, 255, 255, id >> 8, id & 255])
+      const read = frame(id, 2, [3, 255, 255, 0, 1])
+      inputs.push(...write, ...read)
+      expected.push(write, frame(id, 2, [3, 2, id >> 8, id & 255]))
+    }
+    const last = frame(3, 255, [16, ...new Array<number>(252).fill(0)])
+    inputs.push(...last.subarray(0, -1))
+    expect(stream.push(Uint8Array.from(inputs))).toEqual(expected)
+    expect(stream.push(pdu())).toEqual([])
+    expect(stream.push(last.subarray(-1))).toEqual([frame(3, 255, [0x90, 3])])
+    expect(image.holdingRegisters[65535]).toBe(999)
+    expect(stream.error).toBeNull()
   })
 })
 

@@ -12,7 +12,6 @@
 import { describe, expect, it } from 'vitest'
 import { importPlcopenXml, parseXml } from './importXml'
 import { toPlcopenXml } from './export'
-import { parseAndCheck } from '../checker'
 import { CONFORMANCE_CASES } from '../conformanceCases'
 import { compile } from '../compile'
 
@@ -91,17 +90,11 @@ describe('the XML reader', () => {
 describe('a program exported to XML and read back is the same program', () => {
   const valid = CONFORMANCE_CASES.filter((c) => !c.rejects)
 
-  it('gives every corpus program back, and it still compiles', () => {
+  it('checks every imported corpus program and keeps its source stable on a second trip', () => {
     for (const c of valid) {
       const back = roundTrip(c.src)
-      expect(() => parseAndCheck(back), `${c.name}\n${back}`).not.toThrow()
-    }
-  })
-
-  it('is a fixpoint: a second trip moves nothing', () => {
-    for (const c of valid) {
-      const once = roundTrip(c.src)
-      expect(roundTrip(once), c.name).toBe(once)
+      expect(() => compile(back), `${c.name}\n${back}`).not.toThrow()
+      expect(roundTrip(back), c.name).toBe(back)
     }
   })
 
@@ -118,14 +111,14 @@ describe('a program exported to XML and read back is the same program', () => {
     const back = roundTrip('TYPE Pt : STRUCT x : INT; y : INT; END_STRUCT; END_TYPE\nVAR p : Pt := (x := 1, y := 2); row : ARRAY [1..3] OF INT := [4, 5, 6]; END_VAR\np.x := 1;')
     expect(back).toContain('p : Pt := (x := 1, y := 2);')
     expect(back).toContain('row : ARRAY [1..3] OF INT := [4, 5, 6];')
-    expect(() => parseAndCheck(back)).not.toThrow()
+    expect(() => compile(back)).not.toThrow()
   })
 
   it('brings a named array type and a plain alias back as TYPE declarations', () => {
     const back = roundTrip('TYPE Row : ARRAY [1..3] OF INT; END_TYPE\nTYPE Count : INT; END_TYPE\nVAR a : Row; n : Count; END_VAR\na[1] := n;')
     expect(back).toContain('TYPE Row : ARRAY [1..3] OF INT; END_TYPE')
     expect(back).toContain('TYPE Count : INT; END_TYPE')
-    expect(() => parseAndCheck(back)).not.toThrow()
+    expect(() => compile(back)).not.toThrow()
   })
 })
 
@@ -166,7 +159,7 @@ out := Dbl(c.n) + a[1] + n;`)
   })
 
   it('compiles, which is the only check that covers all of the above at once', () => {
-    expect(() => parseAndCheck(back)).not.toThrow()
+    expect(() => compile(back)).not.toThrow()
   })
 })
 
@@ -242,7 +235,9 @@ describe('a file from a real toolchain', () => {
 
   it('names everything the subset has no place for, instead of swallowing it', () => {
     const all = result.notes.join('\n')
-    expect(all).toMatch(/FBD body/) // a POU drawn in a language nothing here reads
+    const il = importPlcopenXml(VENDOR.replace('<FBD/>', '<IL/>'))
+    expect(il.notes.join('\n')).toMatch(/IL body/)
+    expect(il.source).not.toContain('FUNCTION_BLOCK Drawn')
     expect(all).toMatch(/RETAIN/)
   })
 
@@ -259,12 +254,14 @@ describe('a file from a real toolchain', () => {
     expect(memory.notes.join('\n')).not.toMatch(/%MX0\.2/)
   })
 
-  it('leaves the drawn POU out rather than emitting an empty one', () => {
-    expect(result.source).not.toContain('FUNCTION_BLOCK Drawn')
+  it('preserves a deliberately empty FBD as an editable diagram', () => {
+    expect(result.source).toContain('FUNCTION_BLOCK Drawn')
+    expect(result.source).toMatch(/FBD\s+END_FBD/)
+    expect(result.notes.join('\n')).not.toMatch(/FBD body/)
   })
 
   it('still produces a program that compiles', () => {
-    expect(() => parseAndCheck(result.source)).not.toThrow()
+    expect(() => compile(result.source)).not.toThrow()
   })
 })
 
@@ -347,7 +344,7 @@ x := d.Speed(pct := 5);`
     expect(source).toContain('FUNCTION_BLOCK ABSTRACT Base')
     expect(source).toContain('METHOD PROTECTED Bump : INT')
     expect(source).toContain('FUNCTION_BLOCK FINAL Belt EXTENDS Base IMPLEMENTS IDrive')
-    expect(() => parseAndCheck(source)).not.toThrow()
+    expect(() => compile(source)).not.toThrow()
     expect(roundTrip(source)).toBe(source)
   })
 
@@ -411,7 +408,7 @@ x := d.Speed(pct := 5);`
     expect(source).toMatch(/INTERFACE ICount\nMETHOD Bump : INT/)
     expect(source).toContain('FUNCTION_BLOCK Counter IMPLEMENTS ICount')
     expect(source).toContain('METHOD PRIVATE Hidden')
-    expect(() => parseAndCheck(source)).not.toThrow()
+    expect(() => compile(source)).not.toThrow()
     // and written back out, it is in this project's form
     expect(toPlcopenXml(source)).not.toMatch(/3s-software/)
   })

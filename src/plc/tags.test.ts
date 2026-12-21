@@ -125,6 +125,34 @@ END_VAR`)
     const out = renameTag(`VAR_INPUT start : BOOL; END_VAR\n(* the Start button *)\nMotor := START;`, { kind: 'controller' }, 'Start', 'Go')
     expect(out).toEqual({ source: `VAR_INPUT Go : BOOL; END_VAR\n(* the Start button *)\nMotor := Go;`, error: null })
   })
+
+  it("leaves ladder lowering's edge memory out of listTags and reports ladder section declarations", async () => {
+    const { listTags, sectionDeclarations } = await import('./tags')
+    const ladderSrc = `PROGRAM Line
+VAR_INPUT
+  Start : BOOL; (* the green button *)
+  Stop : BOOL;
+END_VAR
+VAR
+  Speed : INT := 5;
+  a, b, c : BOOL;
+  Edge : BOOL;
+END_VAR
+LADDER
+  |Start| |P Edge| (a);
+  |/Stop| (b);
+END_LADDER
+END_PROGRAM
+
+VAR_OUTPUT Motor : BOOL; END_VAR
+`
+    expect(listTags(ladderSrc).some((r) => r.name.startsWith('LD_'))).toBe(false)
+    const sections = sectionDeclarations(ladderSrc)
+    expect(sections).toHaveLength(1)
+    expect(sections[0]!.pou).toBe('Line')
+    expect(sections[0]!.kind).toBe('program')
+    expect(sections[0]!.rows.map((r) => r.name)).toEqual(['Start', 'Stop', 'Speed', 'a', 'b', 'c', 'Edge'])
+  })
 })
 
 describe('tags: a rename follows the tag, not the spelling', () => {
@@ -434,6 +462,36 @@ END_PROGRAM
   it("takes a formal argument from the callee's declarations", async () => {
     expect(await goTo('A(Target')).toBe('Target : Pos; @Targ')
     expect(await goTo('Twice(N')).toBe('N : INT; @N : ')
+  })
+
+  it('uses the bound function for qualified and imported calls without taking over instance members', async () => {
+    const { definitionAt } = await import('./tags')
+    const source = `NAMESPACE Line.MathLib
+FUNCTION Twice : ANY_NUM
+VAR_INPUT x : ANY_NUM; END_VAR
+Twice := x + x;
+END_FUNCTION
+END_NAMESPACE
+FUNCTION_BLOCK Meter
+VAR_OUTPUT reading : INT; END_VAR
+METHOD Twice : INT
+VAR_INPUT amount : INT; END_VAR
+Twice := amount * 2;
+END_METHOD
+END_FUNCTION_BLOCK
+USING Line.MathLib;
+VAR m : Meter; result : INT; END_VAR
+result := line.MathLib.(* scale *)twice(x := 10) + Twice(3);
+result := m.Twice(amount := m.reading);`
+    const find = (word: string) => definitionAt(source, source.indexOf(word))
+    expect(find('twice(x')).toBe(source.indexOf('Twice : ANY_NUM'))
+    expect(find('Twice(3)')).toBe(source.indexOf('Twice : ANY_NUM'))
+    expect(find('Twice := x')).toBe(source.indexOf('Twice : ANY_NUM'))
+    expect(find('x + x')).toBe(source.indexOf('x : ANY_NUM'))
+    expect(find('x := 10')).toBe(source.indexOf('x : ANY_NUM'))
+    expect(find('Twice(amount')).toBe(source.indexOf('Twice : INT'))
+    expect(find('amount := m')).toBe(source.indexOf('amount : INT'))
+    expect(find('reading);')).toBe(source.indexOf('reading : INT'))
   })
 
   it('jumps from a type, a POU or an enumeration value to where it is defined', async () => {

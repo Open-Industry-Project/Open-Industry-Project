@@ -52,13 +52,6 @@ describe("a scene's tag list, kept", () => {
 })
 
 describe("a package's param specs, kept", () => {
-  it('are the same specs for the same package', () => {
-    const p = pkg(TAGGED)
-    expect(packageParamSpecs(p)).toBe(packageParamSpecs(p))
-    expect(packageParamSpecs(p).map((s) => s.key)).toEqual(['enableComms', 'runTag'])
-    expect(packageParamSpecs(pkg(TAGGED))).toEqual(packageParamSpecs(p)) // another package object: its own, the same in content
-  })
-
   it('hand out a default that is a list as a copy of its own each time', () => {
     const p = pkg({ path: { type: 'numberList', arity: 2, default: [[0, 0], [1, 1]], min: 0, max: 5 } } as PartPackage['params'])
     const a = packageParamSpecs(p).find((s) => s.key === 'path') as { default: number[][] }

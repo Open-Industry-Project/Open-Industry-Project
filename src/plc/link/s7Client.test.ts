@@ -8,8 +8,11 @@ import {
   encodeS7Value,
   MAX_ITEMS,
   maxReadBytes,
+  readReadAnswer,
   readRequest,
   readRuns,
+  readSetupAnswer,
+  readWriteAnswer,
   S7Error,
   S7Poller,
   S7Stream,
@@ -122,6 +125,19 @@ describe('the framing', () => {
     expect(s.push(Uint8Array.of(0x47, 0x45, 0x54, 0x20))).toEqual([])
     expect(s.error).toMatch(/not TPKT/)
   })
+  it('returns frames before a malformed unit and bounds unfinished fragments', () => {
+    const s = new S7Stream()
+    const data = s.frame(Uint8Array.of(1, 2))
+    expect(s.push(Uint8Array.of(...data, 3, 0, 0, 7, 9, 0xf0, 0x80))).toEqual([{ kind: 'pdu', pdu: Uint8Array.of(1, 2) }])
+    expect(s.error).toMatch(/COTP/)
+    expect(s.push(data)).toEqual([])
+    const fragmented = new S7Stream()
+    const bytes = fragmented.frame(new Uint8Array(32768))
+    bytes[6] = 0
+    expect(fragmented.push(bytes)).toEqual([])
+    expect(fragmented.push(bytes)).toEqual([])
+    expect(fragmented.error).toMatch(/limit/)
+  })
 })
 
 /** A poller connected straight to a fake CPU: `transact` frames, the CPU answers, the stream unframes. */
@@ -144,6 +160,104 @@ function onCpu(cpu: FakeS7Cpu, tags: readonly (string | S7TagSignal)[]) {
 }
 
 describe('polling a CPU', () => {
+  it('matches standalone request and answer helpers, including padded item boundaries and refused item names', async () => {
+    const cpu = new FakeS7Cpu()
+    const { transact } = onCpu(cpu, [])
+    expect(readSetupAnswer(await transact(setupRequest(1)), 1)).toBe(240)
+    const items = [{ area: 'M' as const, byte: 2, length: 1, bytes: Uint8Array.of(7) },
+      { area: 'M' as const, byte: 4, length: 2, bytes: Uint8Array.of(8, 9) }]
+    const label = (item: { byte: number }) => `entry ${item.byte}`
+    readWriteAnswer(await transact(writeRequest(2, items)), 2, items, label)
+    const res = await transact(readRequest(3, items))
+    expect(readReadAnswer(res, 3, items, label)).toEqual(items.map(it => it.bytes))
+    expect(() => readReadAnswer(res, 7, items, label)).toThrow(/another job's reference/)
+    const denied = [...items, { area: 'M' as const, byte: 999, length: 1 }]
+    const refusal = await transact(writeRequest(4, denied))
+    expect(() => readWriteAnswer(refusal, 4, denied, label)).toThrow(/refused a write of entry 999/)
+    expect(() => readRequest(5, [{ area: 'M', byte: 65536, length: 1 }])).toThrow(S7Error)
+  })
+
+  it('moves 10,000 inputs and 10,000 outputs, including double words split across replies', async () => {
+    const cpu = new FakeS7Cpu({ size: 40000 })
+    const inputs: Record<string, number> = {}
+    const expected: Record<string, number> = {}
+    const q = new DataView(cpu.memory.Q.buffer)
+    const tags: S7TagSignal[] = []
+    for (let i = 0; i < 10000; i++) {
+      const input = `%ID${i * 4}`
+      const output = `%QD${i * 4}`
+      tags.push({ name: input, type: 'DINT' }, { name: output, type: 'DINT' })
+      inputs[input] = 123456 + i
+      expected[output] = i - 123456
+      q.setInt32(i * 4, i - 123456)
+    }
+    const { poller, transact } = onCpu(cpu, tags)
+    await poller.handshake(transact)
+    poller.writeSimTags(inputs)
+    await poller.poll(transact)
+    expect(poller.plcTags()).toEqual(expected)
+    const memory = new DataView(cpu.memory.I.buffer)
+    expect(Array.from({ length: 10000 }, (_, i) => memory.getInt32(i * 4))).toEqual(Object.values(inputs))
+    // At 240 bytes a write fits 11 DINTs. A single read fits 222 bytes.
+    expect(poller.stats).toEqual({ reads: 181, writes: 910, refused: 0 })
+  })
+
+  it('keeps the complete previous image after a late refusal, bad reply or dropped connection, then retries', async () => {
+    const cpu = new FakeS7Cpu({ size: 240, dbs: { 65535: { size: 65536 } } })
+    const tags = Array.from({ length: 23 }, (_, i) => `%QB${i * 10}`)
+    const { poller, transact } = onCpu(cpu, [...tags, { name: 'DB65535.DBD65532', type: 'DINT' }])
+    await poller.handshake(transact)
+    const db = cpu.dbs.get(65535)!
+    db.bytes.fill(255)
+    cpu.memory.Q.fill(7)
+    await poller.poll(transact)
+    const before = poller.plcTags()
+    expect(before['DB65535.DBD65532']).toBe(-1)
+    cpu.memory.Q.fill(19)
+    db.optimized = true
+    await expect(poller.poll(transact)).rejects.toThrow(/refused a read of DB65535/)
+    expect(poller.plcTags()).toEqual(before)
+    db.optimized = false
+    db.bytes.fill(0)
+    for (const drop of [false, true]) {
+      let replies = 0
+      const failed = poller.poll(async pdu => {
+        const res = await transact(pdu)
+        if (++replies === 2) {
+          if (drop) throw new Error('disconnected')
+          res[9] = 0
+        }
+        return res
+      })
+      await expect(failed).rejects.toThrow(drop ? /disconnected/ : /inconsistent lengths/)
+      expect(poller.plcTags()).toEqual(before)
+    }
+    expect(poller.cycles).toBe(1)
+    expect(poller.stats.refused).toBe(2)
+    await poller.poll(transact)
+    expect(poller.cycles).toBe(2)
+    expect(poller.plcTags()).toMatchObject({ '%QB0': 19, '%QB220': 19, 'DB65535.DBD65532': 0 })
+  })
+
+  it('snapshots writes once, preserves unreported points and activates a new latch on the next cycle', async () => {
+    const cpu = new FakeS7Cpu()
+    const tags = Array.from({ length: 24 }, (_, i) => `%IB${i}`)
+    const { poller, transact } = onCpu(cpu, tags)
+    await poller.handshake(transact)
+    cpu.memory.I.fill(42)
+    poller.writeSimTags(Object.fromEntries(tags.slice(1).map(t => [t, 1])))
+    const inFlight = poller.poll(transact)
+    poller.writeSimTags({ '%IB0': 11, '%IB23': 2.5 })
+    expect(poller.writeItems().at(-1)).toEqual({ area: 'I', byte: 23, length: 1, bytes: Uint8Array.of(3) })
+    await inFlight
+    expect(cpu.memory.I[0]).toBe(42)
+    expect(cpu.memory.I[23]).toBe(1)
+    await poller.poll(transact)
+    expect(cpu.memory.I[0]).toBe(11)
+    expect(cpu.memory.I[22]).toBe(1)
+    expect(cpu.memory.I[23]).toBe(3)
+  })
+
   it("agrees the CPU's PDU, writes the sensors and reads the outputs", async () => {
     const cpu = new FakeS7Cpu()
     const { poller, transact } = onCpu(cpu, ['%IX80.4', { name: '%ID84', type: 'REAL' }, '%QX80.0', { name: '%QD84', type: 'REAL' }])

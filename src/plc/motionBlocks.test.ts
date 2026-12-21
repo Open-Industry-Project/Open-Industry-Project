@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { compile } from './compile'
-import { setScanEngine } from './walker'
-import { compareEngines } from './scanEngineOracle'
+import { LocalPlcLink } from './link/plcLink'
+import { installCompiler } from './rustCompiler'
+import { wasmCompiler } from './rustCompilerWasm'
 import { exportProgram } from './exchange/export'
 import { MOTION_ERROR } from './motionPrelude'
-import { AXIS_STATE_CODE, HOME_SCANS } from './motionChannel'
 import { axisHalt, axisMoveAbsolute, axisMoveVelocity, axisPower, createAxis, stepAxis, type Axis, type AxisConfig } from '../core/motionAxis'
 
-// The PLCopen motion blocks (plc/motionPrelude.ts over plc/motionChannel.ts), on both engines, against this engine's
+// The PLCopen motion blocks (engine/plc-compiler/src/motion.st), against this engine's
 // documented rules (docs/motion-control.md). The profile itself is the kernel's, which core/motionAxis.profile.test.ts
 // holds to closed-form kinematics; here the questions are the blocks' own: the Busy / Done / Active / CommandAborted /
 // Error handshake and when each output changes, the error ids, the axis's State, the scan timing, and that every
@@ -18,8 +18,9 @@ import { axisHalt, axisMoveAbsolute, axisMoveVelocity, axisPower, createAxis, st
 // k shows the profile k*DT in; a command in a later scan N shows its first motion in scan N itself.
 
 const DT = 0.004
-const S = AXIS_STATE_CODE
-const ENGINES = ['walker', 'typed'] as const
+// Expected PLC state codes and home timing from docs/motion-control.md.
+const S = { disabled: 0, standstill: 1, homing: 2, discrete: 3, continuous: 4, stopping: 6, errorStop: 7 }
+const HOME_SCANS = 1
 
 type Mem = Record<string, unknown>
 
@@ -37,20 +38,12 @@ ${calls}
 cyc := cyc + 1;`
 }
 
-/** Every scan's memory, on one engine. */
-function run(src: string, scans: number, engine: (typeof ENGINES)[number]): Mem[] {
-  const was = setScanEngine(engine)
-  try {
-    const p = compile(src)
-    const out: Mem[] = []
-    for (let k = 0; k < scans; k++) {
-      p.scan(DT)
-      out.push({ ...(p.deepMemory as Mem) })
-    }
-    return out
-  } finally {
-    setScanEngine(was)
-  }
+function run(src: string, scans: number): Mem[] {
+  const p = compile(src)
+  return Array.from({ length: scans }, () => {
+    p.scan(DT)
+    return p.deepMemory
+  })
 }
 
 /** The same commands on a bare kernel, on the channel's timing: scan k's commands, then (from scan 1) one step. */
@@ -81,9 +74,46 @@ const firstScan = (m: Mem[], pred: (r: Mem) => boolean, from = 0) => m.findIndex
 const MV = 'Velocity := 20, Acceleration := 100, Deceleration := 100'
 const MOVE = { velocity: 20, accel: 100, decel: 100 }
 
-describe.each(ENGINES)('PLCopen motion blocks (%s engine)', (engine) => {
+it('branches active motion with the queued move, forced input and scan clocks intact', () => {
+  const src = program(['mv : MC_MoveAbsolute', 'mv2 : MC_MoveRelative', 'runAxis : BOOL'],
+    `mv(Axis := AX, Execute := pwr.Status, Position := 5, ${MV});
+     mv2(Axis := AX, Execute := cyc >= 20, Distance := 3, ${MV}, BufferMode := MC_BUFFER_MODE.Buffered);
+     runAxis := FALSE;`, '', 'runAxis')
+  const restoreCompiler = installCompiler(wasmCompiler())
+  try {
+    const create = () => {
+      const controller = compile(src)
+      const link = new LocalPlcLink(controller)
+      return { controller, link }
+    }
+    const original = create()
+    original.link.setForces({ runAxis: true })
+    for (let k = 0; k < 30; k++) original.link.step({}, DT)
+    expect(original.controller.deepMemory['mv2.Busy']).toBe(true)
+    const restore = original.link.captureLocal()!
+    const branch = create()
+    restore(branch.link)
+    for (let k = 30; k < 240; k++) {
+      original.link.step({}, DT)
+      branch.link.step({}, DT)
+      if ([30, 90, 115, 176, 239].includes(k)) {
+        expect(branch.controller.scanClocks!()).toEqual(original.controller.scanClocks!())
+        expect(branch.controller.deepMemory).toEqual(original.controller.deepMemory)
+      }
+    }
+    expect(branch.controller.deepMemory['AX.SetPosition']).toBe(8)
+    const again = create()
+    restore(again.link)
+    expect(again.controller.deepMemory['mv2.Busy']).toBe(true)
+    expect(again.controller.deepMemory['cyc']).toBe(30)
+  } finally {
+    restoreCompiler()
+  }
+})
+
+describe('PLCopen motion blocks', () => {
   it('MC_Power: Status and Valid in the scan Enable is TRUE; the axis Standstill; Enable FALSE disables it', () => {
-    const m = run(program([], '', '', 'cyc < 5'), 8, engine)
+    const m = run(program([], '', '', 'cyc < 5'), 8)
     expect(on(m, 'pwr.Status')).toEqual([0, 1, 2, 3, 4])
     expect(on(m, 'pwr.Valid')).toEqual([0, 1, 2, 3, 4])
     expect(m.map((r) => r['AX.State'])).toEqual([1, 1, 1, 1, 1, 0, 0, 0].map((x) => (x ? S.standstill : S.disabled)))
@@ -91,13 +121,13 @@ describe.each(ENGINES)('PLCopen motion blocks (%s engine)', (engine) => {
   })
 
   it('MC_Power: a direction enable FALSE (direction-restricted power, not modelled) is an Error, and the axis stays unpowered', () => {
-    const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := TRUE, Position := 5, ${MV});`, '', 'TRUE, EnablePositive := FALSE'), 3, engine)
+    const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := TRUE, Position := 5, ${MV});`, '', 'TRUE, EnablePositive := FALSE'), 3)
     expect([m[2]!['pwr.Error'], m[2]!['pwr.ErrorID'], m[2]!['pwr.Status'], m[2]!['pwr.Valid']]).toEqual([true, MOTION_ERROR.directionEnableNotSupported, false, false])
     expect([m[2]!['mv.Error'], m[2]!['mv.ErrorID'], m[2]!['AX.State']]).toEqual([true, MOTION_ERROR.axisNotPowered, S.disabled])
   })
 
   it('MC_MoveAbsolute: the trapezoid, Busy and Active until Done, Done held while Execute is, the axis State along the way', () => {
-    const m = run(program(['mv : MC_MoveAbsolute', 'moving : BOOL'], `mv(Axis := AX, Execute := pwr.Status, Position := 10, ${MV});\nmoving := AX.State = AXIS_STATE.DiscreteMotion;`), 200, engine)
+    const m = run(program(['mv : MC_MoveAbsolute', 'moving : BOOL'], `mv(Axis := AX, Execute := pwr.Status, Position := 10, ${MV});\nmoving := AX.State = AXIS_STATE.DiscreteMotion;`), 200)
     // closed form: 0.2 s up at 100, 0.3 s at 20, 0.2 s down; scan k is k*DT in
     const x = (t: number) => (t <= 0.2 ? 50 * t * t : t <= 0.5 ? 2 + 20 * (t - 0.2) : t < 0.7 ? 10 - 50 * (0.7 - t) ** 2 : 10)
     for (let k = 0; k < m.length; k++) expect(m[k]!['AX.SetPosition'] as number, `scan ${k}`).toBeCloseTo(x(k * DT), 9)
@@ -112,7 +142,7 @@ describe.each(ENGINES)('PLCopen motion blocks (%s engine)', (engine) => {
   })
 
   it('a pulsed Execute: the move runs to the end, and Done shows for one scan', () => {
-    const m = run(program(['mv : MC_MoveAbsolute', 'pulsed : BOOL'], `mv(Axis := AX, Execute := pwr.Status AND NOT pulsed, Position := 1, ${MV});\npulsed := TRUE;`), 70, engine)
+    const m = run(program(['mv : MC_MoveAbsolute', 'pulsed : BOOL'], `mv(Axis := AX, Execute := pwr.Status AND NOT pulsed, Position := 1, ${MV});\npulsed := TRUE;`), 70)
     const done = on(m, 'mv.Done')
     expect(done).toHaveLength(1)
     expect([50, 51]).toContain(done[0]) // the 0.2 s triangle
@@ -120,13 +150,13 @@ describe.each(ENGINES)('PLCopen motion blocks (%s engine)', (engine) => {
   })
 
   it('MC_MoveRelative goes by the distance from where the axis is', () => {
-    const m = run(program(['mv : MC_MoveRelative'], `mv(Axis := AX, Execute := pwr.Status, Distance := 5, ${MV});`), 130, engine)
+    const m = run(program(['mv : MC_MoveRelative'], `mv(Axis := AX, Execute := pwr.Status, Distance := 5, ${MV});`), 130)
     expect(m[129]!['AX.SetPosition']).toBe(5)
     expect(m[129]!['mv.Done']).toBe(true)
   })
 
   it('an abort: the new block is Active in the scan it is called, the old one reads CommandAborted from the next', () => {
-    const m = run(program(['mv : MC_MoveAbsolute', 'mv2 : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 10, ${MV});\nmv2(Axis := AX, Execute := cyc >= 40, Position := 2, ${MV});`), 130, engine)
+    const m = run(program(['mv : MC_MoveAbsolute', 'mv2 : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 10, ${MV});\nmv2(Axis := AX, Execute := cyc >= 40, Position := 2, ${MV});`), 130)
     sameMotion(m, kernel(130, {}, (k, a) => {
       if (k === 0) axisMoveAbsolute(a, 10, MOVE)
       if (k === 40) axisMoveAbsolute(a, 2, MOVE)
@@ -140,7 +170,7 @@ describe.each(ENGINES)('PLCopen motion blocks (%s engine)', (engine) => {
   })
 
   it('MC_MoveVelocity: InVelocity once at speed and held, Busy stays; MC_Halt brakes it (Active, then Done) to Standstill', () => {
-    const m = run(program(['mv : MC_MoveVelocity', 'h : MC_Halt'], 'mv(Axis := AX, Execute := pwr.Status AND cyc < 100, Velocity := 15, Acceleration := 100, Deceleration := 100, Direction := MC_DIRECTION.positive);\nh(Axis := AX, Execute := cyc >= 100, Deceleration := 50);'), 200, engine)
+    const m = run(program(['mv : MC_MoveVelocity', 'h : MC_Halt'], 'mv(Axis := AX, Execute := pwr.Status AND cyc < 100, Velocity := 15, Acceleration := 100, Deceleration := 100, Direction := MC_DIRECTION.positive);\nh(Axis := AX, Execute := cyc >= 100, Deceleration := 50);'), 200)
     sameMotion(m, kernel(200, {}, (k, a) => {
       if (k === 0) axisMoveVelocity(a, 15, { accel: 100, decel: 100 })
       if (k === 100) axisHalt(a, 50)
@@ -169,7 +199,6 @@ during(Axis := AX, Execute := cyc >= 90, Position := 0, ${MV});
 after(Axis := AX, Execute := cyc >= 140, Position := 0, ${MV});`,
       ),
       260,
-      engine,
     )
     expect(m.slice(60, 120).every((r) => r['AX.State'] === S.stopping)).toBe(true)
     expect(on(m, 'mv.CommandAborted')[0]).toBe(61)
@@ -184,18 +213,18 @@ after(Axis := AX, Execute := cyc >= 140, Position := 0, ${MV});`,
   })
 
   it('a move on an unpowered axis is refused (ErrorID axisNotPowered)', () => {
-    const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := cyc >= 2, Position := 5, ${MV});`, '', 'FALSE'), 5, engine)
+    const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := cyc >= 2, Position := 5, ${MV});`, '', 'FALSE'), 5)
     expect([m[2]!['mv.Error'], m[2]!['mv.ErrorID'], m[2]!['mv.Busy'], m[4]!['AX.SetPosition'], m[4]!['AX.State']]).toEqual([true, MOTION_ERROR.axisNotPowered, false, 0, S.disabled])
   })
 
   it('powering off mid-move aborts the move', () => {
-    const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := TRUE, Position := 10, ${MV});`, '', 'cyc < 20'), 25, engine)
+    const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := TRUE, Position := 10, ${MV});`, '', 'cyc < 20'), 25)
     expect(on(m, 'mv.CommandAborted')).toEqual([20, 21, 22, 23, 24])
     expect(m[24]!['AX.State']).toBe(S.disabled)
   })
 
   it('MC_Home: Homing for a scan, then the position is set and Done; a move started off its Done moves from the next scan', () => {
-    const m = run(program(['hm : MC_Home', 'mv : MC_MoveAbsolute'], `hm(Axis := AX, Execute := pwr.Status AND cyc >= 1, Position := 7);\nmv(Axis := AX, Execute := hm.Done, Position := 9, ${MV});`), 90, engine)
+    const m = run(program(['hm : MC_Home', 'mv : MC_MoveAbsolute'], `hm(Axis := AX, Execute := pwr.Status AND cyc >= 1, Position := 7);\nmv(Axis := AX, Execute := hm.Done, Position := 9, ${MV});`), 90)
     expect([m[1]!['AX.State'], m[1]!['hm.Busy'], m[1]!['hm.Active'], m[1]!['AX.SetPosition']]).toEqual([S.homing, true, true, 0])
     expect([m[2]!['hm.Done'], m[2]!['AX.SetPosition'], m[2]!['AX.SetVelocity'], m[2]!['mv.Busy']]).toEqual([true, 7, 0, true])
     expect(m[3]!['AX.SetPosition'] as number).toBeCloseTo(7 + 50 * DT * DT, 12)
@@ -212,7 +241,6 @@ rp(Axis := AX, Enable := TRUE);
 rv(Axis := AX, Enable := TRUE);`,
       ),
       60,
-      engine,
     )
     const r = m[50]!
     expect([r['st.Valid'], r['st.DiscreteMotion'], r['st.Standstill'], r['st.ErrorStop'], r['st.Disabled']]).toEqual([true, true, false, false, false])
@@ -223,7 +251,7 @@ rv(Axis := AX, Enable := TRUE);`,
     const LIM = 'AX.LimitsEnabled := TRUE; AX.LimitPositive := 5; AX.LimitNegative := -5;'
 
     it('a target past the limit is accepted; the axis stops at or short of it in ErrorStop, and the block and the axis report SoftwareLimit', () => {
-      const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 8, ${MV});`, LIM), 120, engine)
+      const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 8, ${MV});`, LIM), 120)
       sameMotion(m, kernel(120, { min: -5, max: 5 }, (k, a) => k === 0 && axisMoveAbsolute(a, 8, MOVE)), 'limit, default deceleration')
       // the default: the deceleration of the move in motion (its Deceleration, 100)
       sameMotion(m, kernel(120, { min: -5, max: 5, limitDecel: MOVE.decel }, (k, a) => k === 0 && axisMoveAbsolute(a, 8, MOVE)), "limit, the move's deceleration")
@@ -233,7 +261,7 @@ rv(Axis := AX, Enable := TRUE);`,
     })
 
     it('LimitDeceleration sets how hard the limit stop brakes (not a positive number: the Deceleration of the move)', () => {
-      const m = run(program(['mv : MC_MoveVelocity'], 'mv(Axis := AX, Execute := pwr.Status, Velocity := 15, Acceleration := 100, Deceleration := 100);', `${LIM} AX.LimitDeceleration := 200;`), 150, engine)
+      const m = run(program(['mv : MC_MoveVelocity'], 'mv(Axis := AX, Execute := pwr.Status, Velocity := 15, Acceleration := 100, Deceleration := 100);', `${LIM} AX.LimitDeceleration := 200;`), 150)
       sameMotion(m, kernel(150, { min: -5, max: 5, limitDecel: 200 }, (k, a) => k === 0 && axisMoveVelocity(a, 15, { accel: 100, decel: 100 })), 'limit, decel 200')
       const dflt = kernel(150, { min: -5, max: 5 }, (k, a) => k === 0 && axisMoveVelocity(a, 15, { accel: 100, decel: 100 }))
       expect(m[149]!['AX.SetPosition']).not.toBeCloseTo(dflt[149]!.x, 3)
@@ -244,7 +272,6 @@ rv(Axis := AX, Enable := TRUE);`,
       const m = run(
         program(['mv : MC_MoveAbsolute', 'rs : MC_Reset', 'back : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 8, ${MV});\nrs(Axis := AX, Execute := cyc >= 150);\nback(Axis := AX, Execute := cyc >= 160, Position := 0, ${MV});`, LIM),
         300,
-        engine,
       )
       expect([m[150]!['rs.Done'], m[150]!['AX.State'], m[150]!['AX.Error'], m[150]!['AX.ErrorID']]).toEqual([true, S.standstill, false, 0])
       expect(m[299]!['back.Done']).toBe(true)
@@ -256,7 +283,7 @@ rv(Axis := AX, Enable := TRUE);`,
     const BUF = 'BufferMode := MC_BUFFER_MODE.Buffered'
 
     it('Buffered behind a move: Busy and not Active while it waits, its first motion the scan after the one ahead is Done', () => {
-      const m = run(program(['mv : MC_MoveAbsolute', 'mv2 : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 5, ${MV});\nmv2(Axis := AX, Execute := cyc >= 20, Position := 8, ${MV}, ${BUF});`), 230, engine)
+      const m = run(program(['mv : MC_MoveAbsolute', 'mv2 : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 5, ${MV});\nmv2(Axis := AX, Execute := cyc >= 20, Position := 8, ${MV}, ${BUF});`), 230)
       const done = firstScan(m, (r) => r['mv.Done'] === true)
       for (let k = 20; k < done; k++) expect([m[k]!['mv2.Busy'], m[k]!['mv2.Active']], `scan ${k}`).toEqual([true, false])
       expect([m[done]!['AX.SetPosition'], m[done]!['AX.SetVelocity']]).toEqual([5, 0])
@@ -267,7 +294,7 @@ rv(Axis := AX, Enable := TRUE);`,
     })
 
     it('Buffered on an idle axis starts at once', () => {
-      const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 3, ${MV}, ${BUF});`), 3, engine)
+      const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 3, ${MV}, ${BUF});`), 3)
       expect([m[0]!['mv.Active'], m[1]!['AX.SetPosition']]).toEqual([true, 50 * DT * DT])
     })
 
@@ -275,7 +302,6 @@ rv(Axis := AX, Enable := TRUE);`,
       const m = run(
         program(['mv : MC_MoveAbsolute', 'mv2 : MC_MoveAbsolute', 'mv3 : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 3, ${MV});\nmv2(Axis := AX, Execute := cyc >= 10, Position := 6, ${MV}, ${BUF});\nmv3(Axis := AX, Execute := cyc >= 15, Position := 1, ${MV}, ${BUF});`),
         320,
-        engine,
       )
       const d1 = firstScan(m, (r) => r['mv.Done'] === true)
       const d2 = firstScan(m, (r) => r['mv2.Done'] === true)
@@ -288,14 +314,13 @@ rv(Axis := AX, Enable := TRUE);`,
       const m = run(
         program(['mv : MC_MoveAbsolute', 'mv2 : MC_MoveAbsolute', 'mv3 : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 5, ${MV});\nmv2(Axis := AX, Execute := cyc >= 10, Position := 8, ${MV}, ${BUF});\nmv3(Axis := AX, Execute := cyc >= 30, Position := 2, ${MV});`),
         150,
-        engine,
       )
       expect([on(m, 'mv.CommandAborted')[0], on(m, 'mv2.CommandAborted')[0]]).toEqual([31, 31])
       expect([m[149]!['mv3.Done'], m[149]!['AX.SetPosition']]).toEqual([true, 2])
     })
 
     it('behind a velocity move: takes over the scan the velocity is reached; for that one scan the velocity block shows InVelocity and CommandAborted', () => {
-      const m = run(program(['mv : MC_MoveVelocity', 'mv2 : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Velocity := 15, Acceleration := 100, Deceleration := 100);\nmv2(Axis := AX, Execute := cyc >= 10, Position := 6, ${MV}, ${BUF});`), 150, engine)
+      const m = run(program(['mv : MC_MoveVelocity', 'mv2 : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Velocity := 15, Acceleration := 100, Deceleration := 100);\nmv2(Axis := AX, Execute := cyc >= 10, Position := 6, ${MV}, ${BUF});`), 150)
       const both = m.flatMap((r, k) => (r['mv.InVelocity'] === true && r['mv.CommandAborted'] === true ? [k] : []))
       expect(both).toHaveLength(1)
       expect([37, 38]).toContain(both[0])
@@ -308,7 +333,6 @@ rv(Axis := AX, Enable := TRUE);`,
       const m = run(
         program(['mv : MC_MoveAbsolute', 'vel : MC_MoveVelocity'], `mv(Axis := AX, Execute := pwr.Status, Position := 5, ${MV}, BufferMode := MC_BUFFER_MODE.BlendingLow);\nvel(Axis := AX, Execute := pwr.Status, Velocity := 5, Acceleration := 100, Deceleration := 100, BufferMode := MC_BUFFER_MODE.BlendingHigh);`),
         10,
-        engine,
       )
       const r = m[9]!
       expect([r['mv.Error'], r['mv.ErrorID'], r['mv.Busy']]).toEqual([true, MOTION_ERROR.blendingNotSupported, false])
@@ -319,31 +343,15 @@ rv(Axis := AX, Enable := TRUE);`,
 
   describe('dynamics', () => {
     it('Jerk is accepted and ignored: a move that sets it is the same trapezoid as one that does not', () => {
-      const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 10, ${MV}, Jerk := 1000);`), 200, engine)
+      const m = run(program(['mv : MC_MoveAbsolute'], `mv(Axis := AX, Execute := pwr.Status, Position := 10, ${MV}, Jerk := 1000);`), 200)
       sameMotion(m, kernel(200, {}, (k, a) => k === 0 && axisMoveAbsolute(a, 10, MOVE)), 'Jerk ignored')
       expect(m[199]!['mv.Done']).toBe(true)
     })
 
     it('a move with a velocity of 0 is refused (invalidDynamics)', () => {
-      const m = run(program(['mv : MC_MoveAbsolute'], 'mv(Axis := AX, Execute := pwr.Status, Position := 1, Velocity := 0, Acceleration := 100, Deceleration := 100);'), 2, engine)
+      const m = run(program(['mv : MC_MoveAbsolute'], 'mv(Axis := AX, Execute := pwr.Status, Position := 1, Velocity := 0, Acceleration := 100, Deceleration := 100);'), 2)
       expect([m[0]!['mv.Error'], m[0]!['mv.ErrorID']]).toEqual([true, MOTION_ERROR.invalidDynamics])
     })
-  })
-})
-
-describe('the two engines', () => {
-  it('agree on every variable, with random writes between scans (the engine oracle)', () => {
-    const src = program(
-      ['mv : MC_MoveVelocity', 's : MC_Stop', 'during : MC_MoveAbsolute', 'after : MC_MoveAbsolute'],
-      `mv(Axis := AX, Execute := pwr.Status, Velocity := 15, Acceleration := 100, Deceleration := 100);
-s(Axis := AX, Execute := cyc >= 60 AND cyc < 120, Deceleration := 100);
-during(Axis := AX, Execute := cyc >= 90, Position := 0, ${MV});
-after(Axis := AX, Execute := cyc >= 140, Position := 0, ${MV});`,
-    )
-    const r = compareEngines(src, Array.from({ length: 250 }, () => ({ dt: DT })))
-    expect(r.refused).toBeUndefined()
-    expect(r.diffs).toEqual([])
-    expect(r.scans).toBe(250)
   })
 })
 

@@ -120,6 +120,19 @@ describe('Modbus client PDUs', () => {
     expect(hex(writeRegistersPdu(50, [0x0109, 0xbeef]))).toBe('10 00 32 00 02 04 01 09 be ef')
     expect(hex(readInputRegistersPdu(200, 2))).toBe('04 00 c8 00 02')
   })
+
+  it('reaches the last register without wrapping invalid addresses or counts', () => {
+    expect(hex(writeRegistersPdu(65535, [0xabcd]))).toBe('10 ff ff 00 01 02 ab cd')
+    expect(hex(readInputRegistersPdu(65535, 1))).toBe('04 ff ff 00 01')
+    for (const address of [-1, 0.5, NaN, 65536, 2 ** 32]) {
+      expect(() => writeRegistersPdu(address, [1])).toThrow(ModbusClientError)
+      expect(() => readInputRegistersPdu(address, 1)).toThrow(ModbusClientError)
+    }
+    expect(() => writeRegistersPdu(0, new Uint16Array(124))).toThrow(ModbusClientError)
+    expect(() => writeRegistersPdu(65535, [1, 2])).toThrow(ModbusClientError)
+    for (const n of [0, 1.5, 126, 2 ** 32 + 1]) expect(() => readInputRegistersPdu(0, n)).toThrow(ModbusClientError)
+    expect(() => readInputRegistersPdu(65535, 2)).toThrow(ModbusClientError)
+  })
 })
 
 describe('ModbusPoller against this repo\'s own server', () => {
@@ -209,6 +222,84 @@ describe('ModbusPoller against this repo\'s own server', () => {
     expect(poller.offTags()).toEqual({ '%QX100.0': false, '%QD100': 0 })
   })
 
+  it('publishes only complete reads after a refusal, truncation or timeout on the last block', async () => {
+    const { image, transact } = loopback()
+    const poller = new ModbusPoller(table(['%QW65410', '%QW65535']))
+    image.inputRegisters[65410] = 11
+    image.inputRegisters[65535] = 22
+    await poller.poll(transact)
+    const prior = { '%QW65410': 11, '%QW65535': 22 }
+    image.inputRegisters[65410] = 111
+    image.inputRegisters[65535] = 222
+    for (const [last, why] of [
+      [Uint8Array.of(0x84, 6), 'server device busy'],
+      [Uint8Array.of(4, 2, 0), 'with 2 bytes'],
+      [new Uint8Array(0), 'function code none'],
+      [null, 'timeout'],
+    ] as const) {
+      let reads = 0
+      await expect(poller.poll(async pdu => {
+        if (++reads === 1) return transact(pdu)
+        expect(poller.plcTags()).toEqual(prior)
+        if (!last) throw new Error('timeout')
+        return last
+      })).rejects.toThrow(why)
+      expect(poller.plcTags()).toEqual(prior)
+      expect(poller.cycles).toBe(1)
+    }
+    expect(poller.stats.exceptions).toBe(3)
+    await poller.poll(transact)
+    expect(poller.plcTags()).toEqual({ '%QW65410': 111, '%QW65535': 222 })
+  })
+
+  it('holds one write image across 10,000 points and reads an independent bank through 65535', async () => {
+    const { image, transact } = loopback()
+    const io = table([])
+    const values: Record<string, number> = {}
+    const first = 65536 - 10_000
+    for (let i = 0; i < 10_000; i++) {
+      const register = first + i
+      io.points.push({ tag: 'W' + i, register, area: 'holdingRegister', words: 1, type: 'UINT' },
+        { tag: 'R' + i, register, area: 'inputRegister', words: 1, type: 'UINT' })
+      values['W' + i] = 20_000 + i
+      image.inputRegisters[register] = 65_535 - i
+    }
+    const poller = new ModbusPoller(io)
+    poller.writeSimTags(values)
+    await poller.poll(async pdu => {
+      if (poller.stats.requests[16] === 1) poller.writeSimTags({ W123: 0, W9999: 0 })
+      if (poller.stats.requests[16] === 2) poller.writeSimTags({ W9999: 9 })
+      return transact(pdu)
+    })
+    expect(poller.stats.requests).toEqual({ 16: 82, 4: 80 })
+    expect(image.holdingRegisters.subarray(first).every((v, i) => v === 20_000 + i)).toBe(true)
+    const tags = poller.plcTags()
+    expect(image.inputRegisters.subarray(first).every((v, i) => v === tags['R' + i])).toBe(true)
+    await poller.poll(transact)
+    expect(image.holdingRegisters[first + 123]).toBe(0)
+    expect(image.holdingRegisters[65535]).toBe(9)
+  })
+
+  it('keeps concurrent clients separate and prevents overlapping cycles on a single client', async () => {
+    const first = new ModbusPoller(table(['%QW3']))
+    const other = new ModbusPoller(table(['%QW4']))
+    const { image, transact } = loopback()
+    image.inputRegisters[3] = 3
+    image.inputRegisters[4] = 4
+    let release!: () => void
+    const ready = new Promise<void>(resolve => { release = resolve })
+    const waiting = first.poll(async pdu => {
+      await ready
+      return transact(pdu)
+    })
+    await expect(first.poll(transact)).rejects.toThrow('in progress')
+    await other.poll(transact)
+    release()
+    await waiting
+    expect(first.plcTags()).toEqual({ '%QW3': 3 })
+    expect(other.plcTags()).toEqual({ '%QW4': 4 })
+  })
+
   it('rejects on an exception, counts it, and keeps what it last read', async () => {
     const { image, transact } = loopback()
     const poller = new ModbusPoller(table(['%IX0.0', '%QX0.0']))
@@ -236,6 +327,27 @@ describe('ModbusPoller against this repo\'s own server', () => {
 })
 
 describe('ModbusClientStream', () => {
+  it('isolates incomplete replies and retains late transaction ids across several input windows', () => {
+    const a = new ModbusClientStream()
+    const b = new ModbusClientStream()
+    const body = new Uint8Array(253).fill(7)
+    const first = a.frame(body)
+    expect(a.push(first.bytes.subarray(0, 259))).toEqual([])
+    expect(() => b.frame(new Uint8Array(254))).toThrow(ModbusClientError)
+    expect(() => b.frame(new Uint8Array(0))).toThrow(ModbusClientError)
+    expect(b.push(Uint8Array.of(0, 1, 0, 0, 0, 0, 1))).toEqual([])
+    expect(b.error).toMatch(/0 bytes/)
+    const next = a.frame(Uint8Array.of(4, 2, 1, 0))
+    const data = new Uint8Array(1 + 800 * next.bytes.length)
+    data[0] = 7
+    for (let i = 1; i < data.length; i += next.bytes.length) data.set(next.bytes, i)
+    const got = a.push(data)
+    expect(got).toHaveLength(801)
+    expect(got[0]).toEqual({ tid: first.tid, pdu: body })
+    expect(got.slice(1).every(reply => reply.tid === next.tid && reply.pdu[2] === 1)).toBe(true)
+    expect(a.error).toBeNull()
+  })
+
   it('frames a request with a fresh transaction id and the unit id', () => {
     const s = new ModbusClientStream(7)
     const a = s.frame(readInputRegistersPdu(0, 1))

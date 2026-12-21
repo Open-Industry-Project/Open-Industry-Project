@@ -6,14 +6,13 @@
 // Each gate is a ratio taken in one process, so the machine's speed divides out: the same program at four times the
 // size may cost at most GROWTH times as much. Work in proportion reads about 4, and a scan per statement about 16.
 
-import { afterEach, describe, expect, it } from 'vitest'
-import { diagnostics } from './checker'
+import { describe, expect, it } from 'vitest'
+import { diagnostics } from './diagnostics'
 import { controllerDiagnostics } from './controller'
 import { compile } from './compile'
-import { setScanEngine } from './walker'
 import { LocalPlcLink } from './link/plcLink'
+import { readDiagrams } from './diagrams'
 import { surfaceOf } from './programSurface'
-import { parseStructure } from './structure'
 
 /** stations in the smaller program, and how many times as many the larger one has */
 const SMALL = 400
@@ -93,13 +92,9 @@ function growth(name: string, stage: (src: string) => void): number {
   return ratio
 }
 
-afterEach(() => {
-  setScanEngine('typed')
-})
-
 describe('a large program costs in proportion to its size', () => {
   it('to read: its structure, for the organizer and the ladder sheet', { timeout: 120_000 }, () => {
-    expect(growth('read', (src) => void parseStructure(src))).toBeLessThan(GROWTH)
+    expect(growth('read', (src) => void readDiagrams(src))).toBeLessThan(GROWTH)
   })
 
   it('to check: its problems, for the lint and the Problems panel', { timeout: 120_000 }, () => {
@@ -107,10 +102,8 @@ describe('a large program costs in proportion to its size', () => {
     expect(growth('check with its table', (src) => expect(controllerDiagnostics(src, null).source).toEqual([]))).toBeLessThan(GROWTH)
   })
 
-  it('to compile, on each engine', { timeout: 240_000 }, () => {
+  it('to compile', { timeout: 240_000 }, () => {
     expect(growth('compile (typed)', (src) => void compile(src))).toBeLessThan(GROWTH)
-    setScanEngine('walker')
-    expect(growth('compile (walker)', (src) => void compile(src))).toBeLessThan(GROWTH)
   })
 
   it('to attach: its link, what it offers a scene, and a first scan', { timeout: 240_000 }, () => {

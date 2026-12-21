@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { CONFORMANCE_CASES } from './conformanceCases'
 import { controllerFor, runnableSource } from './controller'
 import { compile } from './compile'
-import { setScanEngine } from './walker'
 import { boundNames, LocalPlcLink } from './link/plcLink'
 import { surfaceOf } from './programSurface'
 
@@ -55,25 +53,5 @@ describe('what a compiled program offers the scene, as data', () => {
     expect(bound.inputs).toEqual(link.inputs)
     expect(bound.outputs).toEqual(link.outputs)
     expect(bound.bindable).toEqual(link.bindable)
-  })
-
-  // the worker that compiles for the Inspector runs the walker (editor/program/program.worker.ts)
-  it('is the same from either scan engine, for every case of the conformance corpus', () => {
-    const differing: string[] = []
-    let compared = 0
-    for (const c of CONFORMANCE_CASES.filter((x) => !x.rejects)) {
-      const typed = surfaceOf(compile(c.src))
-      const was = setScanEngine('walker')
-      let walker
-      try {
-        walker = surfaceOf(compile(c.src))
-      } finally {
-        setScanEngine(was)
-      }
-      compared++
-      if (JSON.stringify(typed) !== JSON.stringify(walker)) differing.push(c.name)
-    }
-    expect(differing).toEqual([])
-    expect(compared).toBeGreaterThan(50)
   })
 })

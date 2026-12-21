@@ -205,10 +205,11 @@ describe('a box pin the file does not name, or a box the rung reaches twice, is 
   })
 })
 
-describe('what a rung cannot express is named, and the POU left out', () => {
+describe('named connections and networks in a ladder', () => {
+  const vars = ['a', 'b', 'c', 'd', 'e', 'q'].map(name => `<variable name="${name}"><type><BOOL/></type></variable>`).join('')
   const pou = (body: string): ReturnType<typeof importPlcopenXml> =>
     importPlcopenXml(
-      `<project xmlns="http://www.plcopen.org/xml/tc6_0201"><types><pous><pou name="P" pouType="program"><interface><localVars><variable name="a"><type><BOOL/></type></variable><variable name="b"><type><BOOL/></type></variable><variable name="c"><type><BOOL/></type></variable><variable name="d"><type><BOOL/></type></variable><variable name="q"><type><BOOL/></type></variable></localVars></interface><body><LD><leftPowerRail localId="1"><position x="0" y="0"/><connectionPointOut formalParameter=""/></leftPowerRail>${body}</LD></body></pou></pous></types></project>`,
+      `<project xmlns="http://www.plcopen.org/xml/tc6_0201"><types><pous><pou name="P" pouType="program"><interface><localVars>${vars}</localVars></interface><body><LD><leftPowerRail localId="1"><position x="0" y="0"/><connectionPointOut formalParameter=""/></leftPowerRail>${body}</LD></body></pou></pous></types></project>`,
     )
   const contact = (id: number, v: string, ...from: number[]): string =>
     `<contact localId="${id}"><position x="0" y="0"/><connectionPointIn>${from.map((f) => `<connection refLocalId="${f}"/>`).join('')}</connectionPointIn><connectionPointOut/><variable>${v}</variable></contact>`
@@ -233,15 +234,89 @@ describe('what a rung cannot express is named, and the POU left out', () => {
     expect(r.source).toContain('LADDER\n  |a| >>Past;\n  |b| (c);\n  Past: |d| RETURN;\n  |b| (q);\nEND_LADDER')
   })
 
-  it('a connector, which a rung has no word for', () => {
-    expect(pou('<connector localId="2" name="C1"><position x="0" y="0"/></connector>').notes.join(' ')).toMatch(/draws a connector in its ladder/)
+  const connector = (n: number, name: string, from: number) =>
+    `<connector localId="${n}" name="${name}"><position x="0" y="0"/><connectionPointIn><connection refLocalId="${from}"/></connectionPointIn></connector>`
+  const continuation = (n: number, name: string) =>
+    `<continuation localId="${n}" name="${name}"><position x="0" y="0"/><connectionPointOut/></continuation>`
+  const output = (n: number, variable: string, from: number) =>
+    `<coil localId="${n}"><position x="0" y="0"/><connectionPointIn><connection refLocalId="${from}"/></connectionPointIn><connectionPointOut/><variable>${variable}</variable></coil>`
+
+  it('connects branches by name across the page in either order, through another connector', () => {
+    const r = pou([contact(2, 'a', 1), continuation(3, 'Cold'), connector(4, 'Ready', 3),
+      continuation(5, 'READY'), output(6, 'b', 5), continuation(7, 'Ready'), output(8, 'q', 7),
+      connector(9, 'cold', 2)].join(''))
+    expect(r.notes).toEqual([])
+    expect(r.source).toContain('|a| [(b), (q)];')
+    const back = importPlcopenXml(toPlcopenXml(r.source))
+    expect(back.notes).toEqual([])
+    for (const source of [r.source, back.source]) {
+      const p = compile(source)
+      for (const value of [false, true, false]) {
+        p.setInput('a', value)
+        p.scan(0.01)
+        expect([p.watch.b, p.watch.q]).toEqual([value, value])
+      }
+    }
   })
 
-  it('a bridge, which has no series-parallel form', () => {
+  it('resolves operands and the original timer pin before reading a block on a rung', () => {
+    const delay = withBody([
+      contact(1, 'Eye', 0), connector(2, 'EyeLink', 1), continuation(3, 'EyeLink'),
+      inVar(4, 'T#50ms'), connector(5, 'Duration', 4), continuation(6, 'Duration'),
+      `<block localId="7" typeName="TON" instanceName="T1"><position x="0" y="0"/>
+        <inputVariables>${pinIn('IN', 3)}${pinIn('PT', 6)}</inputVariables><inOutVariables/>
+        <outputVariables>
+          <variable formalParameter="Q"><connectionPointOut/></variable>
+          <variable formalParameter="ET"><connectionPointOut><expression>Waited</expression></connectionPointOut></variable>
+        </outputVariables></block>`,
+      connector(8, 'Done', 7), continuation(9, 'Done'), output(10, 'Late', 9),
+    ].join(''))
+    for (const pin of ['', ' formalParameter="q"']) {
+      const r = importPlcopenXml(delay.replace('refLocalId="7"', `refLocalId="7"${pin}`))
+      expect(r.notes).toEqual([])
+      expect(r.source).toContain('|Eye| T1(IN, PT := T#50ms, ET => Waited, Q) (Late);')
+      expect(run(r.source, [{ in: { Eye: true }, dt: 0.05 }, { dt: 0.05 }], ['Late', 'Waited']))
+        .toEqual([{ Late: false, Waited: 0 }, { Late: true, Waited: 50 }])
+    }
+    const broken = importPlcopenXml(delay.replace('refLocalId="7"', 'refLocalId="7" formalParameter="Other"'))
+    expect(broken.notes.join(' ')).toContain('no matching block output')
+    expect(broken.source).not.toContain('LADDER')
+  })
+
+  it.each([
+    ['no driver', '<connector localId="2" name="Test"><position x="0" y="0"/></connector>'],
+    ['no matching connector', continuation(2, 'Missing') + output(3, 'q', 2)],
+    ['no source', connector(2, 'Broken', 99) + continuation(3, 'Broken')],
+    ['ambiguous drivers', connector(2, 'A', 1) + connector(3, 'a', 1) + continuation(4, 'a')],
+    ['ambiguous drivers', connector(2, 'A', 1).replace('</connectionPointIn>', '<connection refLocalId="1"/></connectionPointIn>')],
+    ['duplicate localId', contact(2, 'a', 1) + connector(2, 'A', 1)],
+    ['cycle of connectors', connector(2, 'One', 5) + continuation(3, 'One') + connector(4, 'Two', 3) + continuation(5, 'Two')],
+    ['cycle in its ladder wiring', contact(2, 'a', 4) + connector(3, 'Loop', 2) + continuation(4, 'Loop')],
+  ])('leaves out the POU with %s', (reason, body) => {
+    const r = pou(body + output(20, 'q', 1))
+    expect(r.notes.join(' ')).toContain(reason)
+    expect(r.notes.join(' ')).toContain("POU 'P'")
+    expect(r.source).not.toMatch(/PROGRAM P|LADDER/)
+  })
+
+  it('expands a plain contact bridge and refuses one that would duplicate edge memory', () => {
     // the Wheatstone shape: a and b from the rail, c across from a's output to b's, d after a, then one more contact
     // after b's output (which c joins) and d and it into the coil
-    const bridge = [contact(2, 'a', 1), contact(3, 'b', 1), contact(4, 'c', 2), contact(5, 'd', 2), contact(6, 'c', 3, 4), `<coil localId="7"><position x="0" y="0"/><connectionPointIn><connection refLocalId="5"/><connection refLocalId="6"/></connectionPointIn><connectionPointOut/><variable>q</variable></coil>`].join('')
-    const r = pou(bridge)
+    const bridge = [contact(2, 'a', 1), contact(3, 'b', 1), contact(4, 'c', 2), contact(5, 'd', 2), contact(6, 'e', 3, 4), `<coil localId="7"><position x="0" y="0"/><connectionPointIn><connection refLocalId="5"/><connection refLocalId="6"/></connectionPointIn><connectionPointOut/><variable>q</variable></coil>`].join('')
+    const plain = pou(bridge)
+    expect(plain.notes).toEqual([])
+    const back = importPlcopenXml(toPlcopenXml(plain.source))
+    expect(back.notes).toEqual([])
+    for (const source of [plain.source, back.source]) {
+      const p = compile(source)
+      for (let bits = 0; bits < 32; bits++) {
+        const [a, b, c, d, e] = [1, 2, 4, 8, 16].map(bit => !!(bits & bit))
+        for (const [key, value] of Object.entries({ a, b, c, d, e })) p.setInput(key, value!)
+        p.scan(0.01)
+        expect(p.watch.q, String(bits)).toBe((a && d) || ((b || (a && c)) && e))
+      }
+    }
+    const r = pou(bridge.replace('contact localId="2"', 'contact localId="2" edge="rising"'))
     expect(r.notes.join(' ')).toMatch(/not series-parallel \(a bridge\)/)
     expect(r.source).not.toMatch(/PROGRAM P|LADDER/)
   })

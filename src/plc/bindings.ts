@@ -10,6 +10,7 @@ import { packageParamSpecs, switchValue, visibleWhenHolds } from '../core/packag
 import type { VisibleWhen } from '../core/types'
 import { commsOn } from '../core/conveyor/conveyorDirection'
 import { getPackage, registryRevision } from '../core/parts/partRegistry'
+import { portContains, portTags } from '../core/parts/tagPort'
 import type { PlcLink } from './link/plcLink'
 
 /** A scene part with its params, for reading the per-part device-IO tag wiring. */
@@ -67,6 +68,8 @@ export function commsTags(parts: readonly TaggedPart[]): string[] {
 /** One tag field of a device: the part's own view, a field with a name in it (or not yet). */
 export interface DeviceTagField {
   key: string
+  /** One editable base name for the full array. */
+  length?: number
   label: string
   section: 'VAR_INPUT' | 'VAR_OUTPUT' | null
   type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
@@ -100,9 +103,10 @@ export function deviceTags(parts: readonly TaggedPart[]): DeviceTags[] {
     const fields: DeviceTagField[] = []
     for (const spec of liveSpecs(packageParamSpecs(pkg), params)) {
       if (spec.kind !== 'tagRef') continue
-      const v = params[spec.key]
+      const v = params[spec.key] ?? spec.default
       fields.push({
         key: spec.key,
+        ...(spec.length ? { length: spec.length } : {}),
         label: spec.label,
         section: spec.dir === 'in' ? 'VAR_OUTPUT' : spec.dir === 'out' ? 'VAR_INPUT' : null,
         type: spec.stType ?? null,
@@ -136,7 +140,7 @@ export function devicesForTag(devices: readonly DeviceTags[], name: string): Dev
   for (const device of devices) {
     if (!device.enabled) continue
     for (const f of device.fields) {
-      if (f.value.trim().toUpperCase() === want) out.push({ device, field: f.label, section: f.section })
+      if (portContains(f.value.trim().toUpperCase(), f.length, want)) out.push({ device, field: f.label, section: f.section })
     }
   }
   return out
@@ -168,20 +172,20 @@ function sceneTagsOf(parts: readonly TaggedPart[], opts: { includeDisabled?: boo
     if (!pkg) continue
     for (const spec of liveSpecs(packageParamSpecs(pkg), params)) {
       if (spec.kind !== 'tagRef') continue
-      const v = params[spec.key]
+      const v = params[spec.key] ?? spec.default
       if (typeof v !== 'string' || !v.trim()) continue
-      const name = v.trim()
-      const key = name.toUpperCase()
-      // an enabled part's word outranks a disabled one's
-      if (out.has(key) && (out.get(key)!.enabled || !enabled)) continue
-      out.set(key, {
-        name,
-        section: spec.dir === 'in' ? 'VAR_OUTPUT' : spec.dir === 'out' ? 'VAR_INPUT' : null,
-        type: spec.stType ?? null,
-        part: p.name ?? p.id,
-        field: spec.label,
-        enabled,
-      })
+      for (const name of portTags(v.trim(), spec.length)) {
+        const key = name.toUpperCase()
+        if (out.has(key) && (out.get(key)!.enabled || !enabled)) continue
+        out.set(key, {
+          name,
+          section: spec.dir === 'in' ? 'VAR_OUTPUT' : spec.dir === 'out' ? 'VAR_INPUT' : null,
+          type: spec.stType ?? null,
+          part: p.name ?? p.id,
+          field: spec.label,
+          enabled,
+        })
+      }
     }
   }
   return [...out.values()]
@@ -189,8 +193,7 @@ function sceneTagsOf(parts: readonly TaggedPart[], opts: { includeDisabled?: boo
 
 /**
  * The two authoring warnings a UI surfaces around the device-IO bridge:
- *  - `unbound`: a program tag (VAR_INPUT/OUTPUT) that no comms-enabled custom part reads/writes, and that no
- *    annotation displays. Detected by
+ *  - `unbound`: a program tag (VAR_INPUT/OUTPUT) that no enabled part, PLC link or annotation uses. Detected by
  *    over-approximation - a part's STRING param equal to the tag name marks it handled (a colour/label param
  *    won't collide with a legal tag name, so this never false-negates) - which works whether the tag
  *    rides a `tagRef` param or a plain text one (e.g. the robot's `commandTag`).
@@ -199,11 +202,16 @@ function sceneTagsOf(parts: readonly TaggedPart[], opts: { includeDisabled?: boo
  */
 export function unhandledProgramTags(
   parts: readonly TaggedPart[],
-  link: Pick<PlcLink, 'inputs' | 'outputs' | 'aliases'>,
+  link: Pick<PlcLink, 'inputs' | 'outputs' | 'aliases' | 'links'>,
+  parameters?: Readonly<Record<string, unknown>>,
 ): { unbound: string[]; unwired: string[] } {
   const wantIn = new Set(link.inputs)
   const wantOut = new Set(link.outputs)
-  const handled = new Set<string>()
+  const handled = new Set<string>(parameters && Object.keys(parameters))
+  for (const { from, to } of link.links ?? []) {
+    handled.add(from)
+    handled.add(to)
+  }
   for (const p of parts) {
     // A display is a consumer too. An annotation reading a tag onto the layout handles it as surely as a
     // device driving one - so without this, every scene carrying a readout note reports that note's tag as
@@ -227,7 +235,9 @@ export function unhandledProgramTags(
   // a bare alias and the variable it names (plcLink.ts soleInstanceAliases) are one tag: either spelling handles it,
   // and an unhandled one is reported once, by its own name
   const canon = (t: string): string => link.aliases?.get(t) ?? t
+  const named = commsTags(parts)
   const handledVars = new Set([...handled].map(canon))
+  for (const tag of named) handledVars.add(canon(tag))
   const reported = new Set<string>()
   const unbound = [...link.inputs, ...link.outputs].filter((t) => {
     const v = canon(t)
@@ -237,6 +247,6 @@ export function unhandledProgramTags(
   })
   const declared = new Set([...link.inputs, ...link.outputs])
   // a tag on another controller (`Cell2::Eye`, core/io/controllerTag.ts) is not this program's to declare
-  const unwired = commsTags(parts).filter((t) => !declared.has(t) && controllerOf(t) === null)
+  const unwired = named.filter((t) => !declared.has(t) && controllerOf(t) === null)
   return { unbound, unwired }
 }

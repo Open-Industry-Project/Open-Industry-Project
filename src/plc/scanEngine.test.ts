@@ -6,8 +6,10 @@ import {
   OVERRUN_SUSTAIN_FRAMES,
   type Scannable,
   ScanEngine,
+  TaskScheduler,
 } from './scanEngine'
 import { SimController } from './simController'
+import type { TaskInfo } from './types'
 
 /** Records the dt of every scan it is asked to run. */
 class RecordingScannable implements Scannable {
@@ -181,5 +183,100 @@ describe('ScanEngine + SimController (process image, fixed timing)', () => {
     eng.advance(0.01)
     expect(ctrl.processImage.inputs).toEqual({ Go: true }) // %I latched from the device
     expect(ctrl.processImage.outputs).toHaveProperty('Lamp') // %Q produced by the scan
+  })
+})
+
+describe('external inputs (custom-part tag writes folded into the scan)', () => {
+  it('feeds setExternalInputs tags to the program each scan', () => {
+    // Echo mirrors an INT input + a BOOL input - both supplied externally (the custom-part device-IO path).
+    const link = new LocalPlcLink('VAR_INPUT Cmd : INT; Done : BOOL; END_VAR VAR_OUTPUT EchoCmd : INT; EchoDone : BOOL; END_VAR\nEchoCmd := Cmd;\nEchoDone := Done;')
+    const ctrl = new SimController(link)
+    ctrl.setExternalInputs({ Cmd: 7, Done: true })
+    const piq = ctrl.tick(0.01)
+    expect(piq.EchoCmd).toBe(7)
+    expect(piq.EchoDone).toBe(true)
+    ctrl.setExternalInputs({ Cmd: 0, Done: false })
+    expect(ctrl.tick(0.01).EchoDone).toBe(false)
+  })
+})
+
+describe('SimController process image', () => {
+  it('latches %I from the external inputs and records the scanned %Q', () => {
+    const link = new LocalPlcLink('VAR_INPUT clear : BOOL; END_VAR VAR_OUTPUT run : BOOL; END_VAR\nrun := clear;')
+    const ctrl = new SimController(link)
+    ctrl.setExternalInputs({ clear: true })
+
+    const pii = ctrl.sampleInputs()
+    expect(pii).toEqual({ clear: true })
+
+    const piq = ctrl.scan(pii, 0.1)
+    expect(piq.run).toBe(true)
+    expect(ctrl.processImage).toEqual({ inputs: { clear: true }, outputs: { run: true } })
+  })
+
+  it('keeps an INT input un-coerced through the process image', () => {
+    const link = new LocalPlcLink('VAR_INPUT col : INT; END_VAR VAR_OUTPUT run : BOOL; END_VAR\nrun := col = 2;')
+    const ctrl = new SimController(link)
+    ctrl.setExternalInputs({ col: 1 })
+    expect(ctrl.tick(0.1).run).toBe(false)
+    ctrl.setExternalInputs({ col: 2 })
+    expect(ctrl.tick(0.1).run).toBe(true)
+    expect(ctrl.processImage.inputs).toEqual({ col: 2 })
+  })
+})
+
+describe('scheduler timing capture across online changes', () => {
+  it('preserves deadline order, edge samples and scan timestamps across an online change', () => {
+    const tasks: TaskInfo[] = [
+      { name: 'Slow', kind: 'periodic', periodSec: .02, priority: 0, programs: [] },
+      { name: 'Edge', kind: 'periodic', periodSec: .01, priority: 1, trigger: 'fire', programs: [] },
+      { name: 'Sense', kind: 'event', periodSec: 0, priority: 5, trigger: 'sense', programs: [] },
+      { name: 'Step', kind: 'step', periodSec: 0, priority: Infinity, programs: [] },
+    ]
+    const trace: unknown[] = []
+    const ms = (sec: number) => Math.round(sec * 1000)
+    let sense = false
+    const make = () => new TaskScheduler({
+      tasks,
+      tick() { throw Error('Unexpected untasked scan') },
+      tickTask(i, dt, release) { trace.push([tasks[i]!.name, ms(dt), release ?? '-']) },
+      taskRan(i) { return i === 3 || (i === 2 && sense) },
+    }, { onScan: behind => trace.push(ms(behind)) })
+
+    const initial = make()
+    expect(initial.advance(.004).scans).toBe(1)
+    expect(trace.splice(0)).toEqual([['Edge', 4, 'sample'], ['Sense', 4, '-'], ['Step', 4, '-']])
+    const restore = initial.captureTiming()
+    initial.reset()
+    const changed = make()
+    restore(changed)
+    sense = true
+    expect(changed.advance(.018).scans).toBe(5)
+    // Each periodic scan is followed by the number of ms remaining in this step.
+    expect(trace.splice(0)).toEqual([
+      ['Edge', 6, 'periodic'], 12, ['Slow', 20, '-'], 2, ['Edge', 10, 'periodic'], 2,
+      ['Edge', 2, 'sample'], ['Sense', 18, '-'], ['Step', 18, '-'],
+    ])
+    sense = false
+    expect(changed.advance(.008).scans).toBe(2)
+    expect(trace).toEqual([['Edge', 8, 'both'], 0, ['Sense', 8, '-'], ['Step', 8, '-']])
+    expect(changed.scansRun).toBe(8)
+  })
+
+  it('keeps the sustained overrun threshold across a timing transfer and retunes pending time', () => {
+    const make = () => new ScanEngine({ tick() {} }, { periodSec: .01, maxCatchUp: 2 })
+    const before = make()
+    before.advance(.04)
+    before.advance(.04)
+    const after = make()
+    before.captureTiming()(after)
+    expect(after.advance(.04)).toEqual({ scans: 2, overrun: true })
+    expect(after.overruns).toBe(1)
+    expect(after.scansRun).toBe(6)
+    after.advance(.008)
+    after.periodSec = .005
+    expect(after.advance(0)).toEqual({ scans: 1, overrun: false })
+    expect(after.advance(.002).scans).toBe(1)
+    expect(before.overruns).toBe(0)
   })
 })

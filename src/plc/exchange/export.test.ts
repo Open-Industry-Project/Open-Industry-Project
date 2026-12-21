@@ -200,6 +200,11 @@ describe('PLCopen XML export', () => {
     expect(text).toContain('w : WSTRING[20] := "STRING(5) (* no *)";')
   })
 
+  it('preserves named strings while dropping arguments without a value', () => {
+    expect(canonicalSyntax(`F(A := (* ' *) '', B := , C := "abc", D := 'x');`))
+      .toBe(`F(A := (* ' *) '', C := "abc", D := 'x');`)
+  })
+
   it('warns that a WSTRING program does not build on the open-source targets', () => {
     const warned = (src: string): boolean => exportProgram(src, 'iec-text').warnings.some((w) => w.startsWith('The program uses WSTRING.'))
     expect(warned('VAR w : WSTRING; END_VAR\n')).toBe(true)
@@ -323,6 +328,8 @@ describe('PLCopen XML export', () => {
   it('warns about a standard function called with named arguments out of order, which STruC++ binds by position', () => {
     const res = exportProgram('VAR x : INT; n : INT; END_VAR\nn := LIMIT(MX := 9, IN := x, MN := 0);', 'iec-text')
     expect(res.warnings.join(' ')).toMatch(/LIMIT: a standard function is called with its arguments named out of IEC's order/)
+    const omitted = exportProgram('VAR n : INT; END_VAR\nn := LIMIT(IN := 5, MX := 9);', 'iec-text')
+    expect(omitted.warnings.join(' ')).toMatch(/LIMIT: .*with an input omitted/)
     const inOrder = exportProgram('VAR x : INT; n : INT; END_VAR\nn := LIMIT(MN := 0, IN := x, MX := 9);', 'iec-text')
     expect(inOrder.warnings).toEqual([])
   })

@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { lazyTable, memoryTable, overlayTable, putWatchValue, watchElementKey, watchElementsUnder, watchHas, watchHoldsBits, watchKeysOf, watchReadOnly } from '../core/watchTable'
 import { compile } from './compile'
 import { FB_POSITIONAL } from './runtime'
-import { BLOCKS } from './typed/layout'
-import type { CompiledProgram, FbType, TagValue } from './types'
+import { FB_TYPES, type CompiledProgram, type FbType, type TagValue } from './types'
 
 // A function block keeps its inputs and its own variables in the program's memory, and the watch table answers them by
 // name without listing them (docs/plc-typed-storage.md, "The watch table"). A wrong place reads a neighbour and nothing
@@ -69,8 +68,13 @@ END_PROGRAM`)
 
   it('has a field for every input of every standard block', () => {
     // the motion kernel is the blocks' own, and keeps none
-    for (const type of Object.keys(BLOCKS).filter((k) => k !== 'AXIS_KERNEL') as FbType[]) {
-      const kept = BLOCKS[type].fields.flatMap((f) => (f.input !== undefined ? [f.input] : []))
+    const types = FB_TYPES.filter((k) => k !== 'AXIS_KERNEL') as FbType[]
+    const program = compile(`VAR\n${types.map((t, i) => `  b${i} : ${t};`).join('\n')}\nEND_VAR`)
+    const plan = program.watchPlan!()!
+    for (const [i, type] of types.entries()) {
+      const range = plan.layout.ranges?.find(r => r.key === `b${i}`)
+      const fields = range && 'fields' in range.shape ? range.shape.fields : []
+      const kept = fields.filter(f => 'kind' in f.shape && f.shape.given !== undefined).map(f => f.name)
       expect([...kept].sort(), type).toEqual([...FB_POSITIONAL[type]].sort())
     }
   })
@@ -196,5 +200,17 @@ END_PROGRAM`)
     }
     expect(watchHoldsBits({ n: 1 }, 'n')).toBe(true)
     expect([watchHas(table, 'b.w'), watchHas(table, 'b.k')]).toEqual([true, false])
+  })
+
+  it('keeps motion inputs in deep memory and reports the axis state as an enumeration', () => {
+    const text = `VAR axis1:AXIS_REF; power:MC_Power; END_VAR
+      power(Axis:=axis1, Enable:=TRUE);`
+    const program = compile(text)
+    program.scan(0.01)
+    expect(program.memoryTypes['axis1.State']).toBe('ENUM')
+    expect(program.deepMemory['power.Enable']).toBe(true)
+    expect(program.watch['power.Enable']).toBeUndefined()
+    program.port('power.Enable').set(false)
+    expect(program.deepMemory['power.Enable']).toBe(true)
   })
 })

@@ -3,7 +3,7 @@
 // check the result through the compiler rather than by eye.
 
 import { describe, expect, it } from 'vitest'
-import { diagnostics } from './checker'
+import { diagnostics } from './diagnostics'
 import { compile } from './compile'
 import { locateTags, parseIoList, planIoAssignment, planIoImport, type IoTagUse, type IoTarget } from './ioAssign'
 import { locatedVariables } from './locatedIndex'
@@ -31,6 +31,15 @@ describe('planIoAssignment: which address a tag gets', () => {
       { name: 'Run', address: '%QX0.0', type: 'BOOL' },
     ])
     expect(plan.skipped).toEqual([])
+  })
+
+  it('leaves signed and high indexed members in place and aligns the next DINT point', () => {
+    const uses: IoTagUse[] = ['Counts[-3]', 'Counts[9999]', 'counts', 'TotalCount']
+      .map(name => ({ name, dir: 'out', stType: 'DINT' }))
+    const plan = planIoAssignment('', uses, [], { kind: 'register-image', base: { input: 3, output: 0 } })
+    expect(plan.assignments).toEqual([{ name: 'TotalCount', address: '%ID2', type: 'DINT' }])
+    expect(plan.skipped.map(s => s.name)).toEqual(['Counts[-3]', 'Counts[9999]', 'counts'])
+    expect(locateTags('', plan.assignments)).toContain('TotalCount AT %ID2 : DINT')
   })
 
   it("starts where OpenPLC's Editor maps a remote device's first point, and counts bits on from there", () => {
@@ -70,6 +79,11 @@ END_VAR`
     expect(plan.assignments).toEqual([{ name: 'Eye', address: '%IX0.2', type: 'BOOL' }])
   })
 
+  it('reserves points used directly in code', () => {
+    const { plan } = assign('%QX0.0 := %i00.0;', [EYE, RUN])
+    expect(plan.assignments.map((a) => a.address)).toEqual(['%IX0.1', '%QX0.1'])
+  })
+
   it('keeps the address a tag is already declared at, and changes nothing in the program', () => {
     const source = `VAR
   Eye AT %IX7.1 : BOOL;
@@ -105,6 +119,10 @@ describe('planIoAssignment: what it refuses, and why', () => {
 
   it('refuses a PROGRAM instance tag, which IEC cannot locate', () => {
     expect(only('', [{ name: 'Main.Run', dir: 'in', stType: 'BOOL' }])).toMatch(/belongs to program Main/)
+  })
+
+  it('never inserts a malformed tag or keyword into a declaration', () => {
+    for (const name of ['bad name', 'END_VAR', 'Eye;Other']) expect(only('', [{ ...EYE, name }])).toMatch(/identifier/)
   })
 
   it('refuses a constant', () => {
@@ -161,9 +179,75 @@ describe('planIoAssignment: what it refuses, and why', () => {
   it('refuses a declared tag whose type does not fit the part', () => {
     expect(only('VAR\n  Run : INT;\nEND_VAR', [RUN])).toMatch(/does not travel in the word address/)
   })
+
+  it('checks located points against the selected link before rewiring', () => {
+    const source = 'VAR Eye AT %IX8192.0 : BOOL; END_VAR'
+    expect(only(source, [EYE])).toContain('past the last Modbus bit')
+    const target: IoTarget = { kind: 'register-image', base: { input: 4096, output: 0 } }
+    expect(planIoAssignment(source, [EYE], [], target).skipped).toEqual([])
+    expect(planIoAssignment('VAR Eye AT %IX0.0 : BOOL; END_VAR', [EYE], [], target).skipped[0]?.reason).toContain('below the server')
+  })
+
+  it('rejects incompatible double-word encodings in assignment and import', () => {
+    for (const [declared, stType] of [['REAL', 'DINT'], ['DINT', 'REAL'], ['DWORD', 'REAL'], ['REAL', 'INT']] as const) {
+      const use: IoTagUse = { name: 'Target', dir: 'in', stType }
+      for (const at of ['', ' AT %QD5']) {
+        const source = `VAR Target${at} : ${declared}; END_VAR`
+        for (const plan of [planIoAssignment(source, [use], []), planIoImport(source, [use], parseIoList('Target,%QD6').rows, [])]) {
+          expect(plan.assignments).toEqual([])
+          expect(plan.skipped[0]?.reason).toContain(`declared as ${declared} and the part carries ${stType}`)
+        }
+      }
+    }
+    const count: IoTagUse = { name: 'Count', dir: 'out', stType: 'DINT' }
+    expect(planIoAssignment('VAR Count : UDINT; END_VAR', [count], []).assignments)
+      .toEqual([{ name: 'Count', address: '%ID50', type: 'UDINT' }])
+  })
+
+  it('keeps conflicting signal types and one-element arrays out of the address list', () => {
+    const uses: IoTagUse[] = [
+      { name: 'Speed', dir: 'in', stType: 'DINT' }, { name: 'speed', dir: 'in', stType: 'REAL' },
+      { name: 'Ready', dir: 'out', stType: 'BOOL', length: 1 },
+    ]
+    for (const source of ['', 'VAR Speed : DINT; Ready : BOOL; END_VAR']) {
+      const rows = parseIoList('Tag,Address\nSpeed,%QD1\nReady,%IX0.0').rows
+      for (const plan of [planIoAssignment(source, uses, []), planIoImport(source, uses, rows, [])]) {
+        expect(plan.assignments).toEqual([])
+        expect(plan.skipped[0]?.reason).toContain('disagree on its type (DINT, REAL)')
+        expect(plan.skipped[1]?.reason).toContain('array binding')
+      }
+    }
+  })
 })
 
 describe('locateTags: what the program looks like afterwards', () => {
+  it('locates 10,000 scalar inputs and outputs in declaration order', () => {
+    const uses = Array.from({ length: 20_000 }, (_, i): IoTagUse =>
+      i % 2 ? { ...RUN, name: `Run${i >> 1}` } : { ...EYE, name: `Eye${i >> 1}` })
+    const source = `VAR\n${uses.map(u => `  ${u.name} : BOOL;`).join('\n')}\nEND_VAR`
+    const expected = `VAR\n${uses.map((u, i) =>
+      `  ${u.name} AT %${u.dir === 'out' ? 'I' : 'Q'}X${i >> 4}.${(i >> 1) % 8} : BOOL;`).join('\n')}\nEND_VAR`
+    const after = assign(source, uses.reverse())
+    expect(after.plan.skipped).toEqual([])
+    expect(after.plan.assignments).toHaveLength(20_000)
+    expect(after.source).toBe(expected)
+  })
+
+  it('appends inside inline located blocks, including one located by this edit', () => {
+    for (const block of ['VAR Eye AT %IX0.0 : BOOL; END_VAR', 'VAR Eye : BOOL;END_VAR']) {
+      const after = assign(`${block} Run := NOT Eye;`, [EYE, RUN]).source
+      expect(after).toBe('VAR Eye AT %IX0.0 : BOOL;\n  Run AT %QX0.0 : BOOL;\nEND_VAR Run := NOT Eye;')
+      expect(diagnostics(after)).toEqual([])
+      expect(assign(after, [EYE, RUN]).source).toBe(after)
+    }
+  })
+
+  it('keeps a new block outside a multiline comment ending beside the first statement', () => {
+    const after = assign('(* Nameplate\n   Motor *) Run := NOT Eye;', [EYE, RUN]).source
+    expect(after).toContain('Motor *) VAR\n  Eye AT %IX0.0')
+    expect(diagnostics(after)).toEqual([])
+  })
+
   it('locates a block that ends up all located, in place', () => {
     const { source } = assign(CONVEYOR, [EYE, RUN])
     expect(source).toBe(`VAR
@@ -385,6 +469,21 @@ Run := NOT Eye;`)
 })
 
 describe('parseIoList: the file a controls engineer hands over', () => {
+  it('uses the header separator and physical row numbers across quoted descriptions', () => {
+    const list = parseIoList('\uFEFF# line, 1\r\nTag;Description;Address\r\nEye;"entry,\r\n# photo ""eye""\t";%IX1.0\r\nRun;%QX1.7;%QX1.0\r\nBad;%QX1.2;')
+    expect(list.rows).toEqual([
+      { name: 'Eye', address: '%IX1.0', line: 3 },
+      { name: 'Run', address: '%QX1.0', line: 5 },
+    ])
+    expect(list.problems).toEqual(['line 6: no IEC address (like %IX100.0) on this row'])
+  })
+
+  it('reports an unterminated quoted cell without applying rows inside it', () => {
+    const list = parseIoList('Tag,Address,Device\nEye,%IX0.0,"Eye\nRun,%QX1.0,Motor')
+    expect(list.rows).toEqual([])
+    expect(list.problems).toEqual(['line 2: unterminated quoted cell'])
+  })
+
   it('reads tag and address columns under a header, in either order', () => {
     expect(parseIoList('Tag,Address\nEye,%IX100.0\nRun,%QX100.0\n').rows).toEqual([
       { name: 'Eye', address: '%IX100.0', line: 2 },
@@ -406,6 +505,13 @@ describe('parseIoList: the file a controls engineer hands over', () => {
     const list = parseIoList('Tag,Address\nEye,%IX100.0\nRun,\n,%QX100.1\n')
     expect(list.rows).toHaveLength(1)
     expect(list.problems).toEqual(['line 3: no IEC address (like %IX100.0) on this row', 'line 4: no tag name beside %QX100.1'])
+  })
+
+  it('keeps the indexed tag column separate from the type and device columns', () => {
+    const list = parseIoList('Device,Address,Tag,Type\nLoader,%IX0.0,Cells[-3].Done,BOOL\nLamp,%IX0.1,,BOOL')
+    expect(list.rows).toEqual([{ line: 2, name: 'Cells[-3].Done', address: '%IX0.0' }])
+    expect(list.problems).toEqual(['line 3: no tag name beside %IX0.1'])
+    expect(parseIoList('Cells[bad],%IX0.0,Eye').rows).toEqual([])
   })
 })
 

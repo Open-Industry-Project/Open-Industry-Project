@@ -1,7 +1,7 @@
 // The IEC front end of a scene's controller table (core/controller.ts): the CONFIGURATION a table
 // stands for, the source a scene actually runs, and a program's problems kept apart from its table's.
 //
-// The engine compiles one source string and reads tasks from a CONFIGURATION inside it (checker.ts),
+// The engine compiles one source string and reads tasks from a CONFIGURATION inside it,
 // so a table runs by appending the CONFIGURATION it stands for to the scene's program. That keeps one
 // parser, one checker and one set of messages for both spellings of a controller. The downside is that
 // a problem with the table surfaces in text nobody wrote, and a problem in the program can spill into
@@ -18,14 +18,14 @@
 // so its own text is what runs.
 
 import type { Controller, ControllerProgram, ControllerTask } from '../core/controller'
-import { diagnostics, parseAndCheck, syntaxDiagnostics } from './checker'
 import { parseDocument, unusedName } from './document'
-import { matchInCode, splitLibrary, triviaMask } from './exchange/exportText'
-import { KEYWORDS, lex } from './lexer'
-import { parse } from './parser'
-import { parseStructure } from './structure'
+import { localTable, projectTable } from './deviceInterface'
+import { matchInCode, splitLibrary, triviaMask } from './sourceSplit'
+import { KEYWORDS } from './keywords'
+import { sourceImage, sourceIssues } from './sourceProgram'
+import { controllerCompiler } from './controllerCompiler'
 import type { Diagnostic, SourcePos } from './types'
-import { StError } from './types'
+import { StError, TypedUnsupported } from './types'
 
 /** A new task's priority: IEC's 0 is the highest, so 10 leaves room for a faster task above it. */
 export const DEFAULT_TASK_PRIORITY = 10
@@ -53,6 +53,8 @@ export function configurationText(controller: Controller): string {
 
 /** The PROGRAM types a program declares, in source order. Tolerant of half-written code, like the POU strip. */
 export function programTypes(source: string): string[] {
+  const sec = controllerCompiler()?.sections(source)
+  if (sec && !sec.hasError) return sec.programTypes
   return parseDocument(source)
     .blocks.filter((b) => b.kind === 'programPou')
     .map((b) => b.name)
@@ -61,8 +63,9 @@ export function programTypes(source: string): string[] {
 /** Whether the code outside every PROGRAM has statements: those run only while an instance with no type runs
  *  them. True when the program cannot be read, the safe answer for a caller about to stop running them. */
 export function topLevelStatements(source: string): boolean {
-  const { ast } = parseStructure(source)
-  return ast ? ast.body.length > 0 : true
+  const sec = controllerCompiler()?.sections(source)
+  if (sec && !sec.hasError) return sec.hasTopLevelStatements
+  return true
 }
 
 /**
@@ -71,13 +74,7 @@ export function topLevelStatements(source: string): boolean {
  * none: the tags alone are no program. Null too when a block stands after that code, which no edit here writes.
  */
 export function mainProgramCode(source: string): { from: number; to: number } | null {
-  const { ast } = parseStructure(source)
-  if (!ast) return null
-  const from = ast.bodyStart
-  const to = configurationAt(source) ?? source.length
-  if (from >= to || source.slice(from, to).trim() === '') return null
-  const after = [...ast.typeDefs, ...ast.enumDefs, ...ast.subrangeDefs, ...ast.aliasDefs, ...ast.fbDefs, ...ast.funcDefs, ...ast.programDefs].some((d) => d.pos.offset > from && d.pos.offset < to)
-  return after ? null : { from, to }
+  return controllerCompiler()?.queryJson<{ from: number; to: number } | null>(2, source, { kind: 'mainProgramCode' }) ?? null
 }
 
 /** `source` without the controller's own program: its statements and routines go, the controller's tags stay. */
@@ -108,14 +105,14 @@ export function defaultController(source: string, scanMs: number): Controller {
  */
 export function defaultInterval(source: string, controller: Controller): number | null {
   const [task, extraTask] = controller.tasks
-  if (!task || extraTask) return null
+  if (!task || extraTask || controller.links?.length || controller.devices?.length) return null
   const d = defaultController(source, task.intervalMs)
   const dt = d.tasks[0]!
   const same =
     task.name === dt.name &&
     task.priority === dt.priority &&
     controller.programs.length === d.programs.length &&
-    controller.programs.every((p, i) => p.name === d.programs[i]!.name && p.type === d.programs[i]!.type && p.task === d.programs[i]!.task && p.plc === undefined) &&
+    controller.programs.every((p, i) => p.name === d.programs[i]!.name && p.type === d.programs[i]!.type && p.task === d.programs[i]!.task && p.plc === undefined && p.machineRoot === undefined) &&
     task.plc === undefined
   return same ? task.intervalMs : null
 }
@@ -193,7 +190,7 @@ export function controllerRuns(source: string, controller: Controller | null | u
     tasks: controller.tasks.filter((t) => on(plcOfTask(controller, t))).map(task),
     programs: controller.programs.filter((p) => on(plcOfProgram(controller, p))).map(program),
   })
-  const runs: ControllerRun[] = [{ controller: null, source, table: table(onDefault) }]
+  const runs: ControllerRun[] = [{ controller: null, source, table: { ...table(onDefault), ...(controller.links ? { links: controller.links } : {}), ...(controller.devices ? { devices: controller.devices } : {}) } }]
   const shared = withoutControllerTags(source)
   for (const name of opts.simulated) {
     const own = table((plc) => plc !== undefined && same(plc, name))
@@ -220,6 +217,7 @@ export function withoutControllerTags(source: string): string {
 }
 
 function declaresProgram(source: string): boolean {
+  if (!/program/i.test(source)) return false
   try {
     return splitLibrary(source).blocks.some((b) => b.kind === 'program')
   } catch {
@@ -229,7 +227,10 @@ function declaresProgram(source: string): boolean {
 
 /** Where a CONFIGURATION the program declares itself starts, or null. A tolerant parse, so half-typed code answers too. */
 function configurationAt(source: string): number | null {
-  return parseStructure(source).ast?.configuration?.pos.offset ?? null
+  if (!/configuration/i.test(source)) return null
+  const sec = controllerCompiler()?.sections(source)
+  if (sec && !sec.hasError) return sec.configurationOffset
+  return matchInCode(source, triviaMask(source), /\bCONFIGURATION\s+[A-Za-z_]\w*/i)?.start ?? null
 }
 
 /** Whether the program declares a CONFIGURATION of its own. */
@@ -255,8 +256,10 @@ function posAt(source: string, offset: number): SourcePos {
  */
 export function controllerSource(source: string, controller: Controller | null | undefined): string {
   if (!controller) return source
+  const table = projectTable(controller)
+  if (controller.devices?.length && !table.programs.length) return source
   const program = source.slice(0, programEnd(source))
-  return `${program}${program === '' ? '' : '\n\n'}${configurationText(controller)}\n`
+  return `${program}${program === '' ? '' : '\n\n'}${configurationText(table)}\n`
 }
 
 /** A CONFIGURATION the program declares itself, which a table-run scene cannot also have. */
@@ -308,11 +311,26 @@ export interface ControllerDiagnostics {
 }
 
 /**
- * Every problem a scene's program and table have, split by whose they are. The program is parsed on
- * its own first, so a syntax error in it is reported there instead of wherever the parser stopped
- * inside the generated CONFIGURATION; only a program that parses is checked together with its table.
+ * Check the running source and split program errors from task table errors.
+ * If the parser stops inside generated text, retry with the original end of file.
  */
 export function controllerDiagnostics(source: string, controller: Controller | null | undefined, opts: { defaultName?: string } = {}): ControllerDiagnostics {
+  if (controller?.devices?.length) {
+    const project = projectTable(controller)
+    const out = project.programs.length
+      ? controllerDiagnostics(source, project, opts)
+      : diagnosticsOfOne(source, null)
+    for (const device of controller.devices) {
+      const found = diagnosticsOfOne(device.source, localTable(device))
+      for (const d of found.source) {
+        if (d.severity !== 'warning' && d.origin !== 'configuration') {
+          out.controller.push(`${device.name}, line ${d.pos.line}: ${d.message}`)
+        }
+      }
+      for (const message of found.controller) out.controller.push(`${device.name}: ${message}`)
+    }
+    return out
+  }
   // a table across several controllers is checked as it runs, each controller's share on its own (controllerRuns): two
   // instances that locate the same address on two controllers are on two sets of I/O, not one. A task that spells the
   // default controller's own name is the default's, as it is when the program runs.
@@ -337,9 +355,37 @@ export function controllerDiagnostics(source: string, controller: Controller | n
   return out
 }
 
+// The Rust compiler owns syntax recovery as well as compilation.
+function imageDiagnostics(source: string): Diagnostic[] {
+  const backend = controllerCompiler()
+  if (!backend) throw Error('PLC compiler is not ready')
+  if (sourceImage(source)) return []
+  const issues = sourceIssues(source)
+  if (issues?.length) return issues
+  const error = new TypedUnsupported('this combination of source constructs')
+  return [{ unsupported: error.what, message: error.message, pos: posAt(source, 0), length: 1 }]
+}
+
+function tableDiagnostics(source: string, composed: string, end: number): ControllerDiagnostics {
+  const found = imageDiagnostics(composed)
+  if (!found.length) return { source: [], controller: [] }
+  const own = ownConfiguration(source)
+  if (own) return { source: [own], controller: [] }
+  // An unterminated statement can consume the generated CONFIGURATION.
+  // In that case use the original EOF and line numbering.
+  if (found.some(d => d.pos.offset >= end && !d.origin)) {
+    const alone = imageDiagnostics(source)
+    if (alone.length && !alone[0]!.unsupported) return { source: alone, controller: [] }
+  }
+  return {
+    source: found.filter(d => d.pos.offset < end),
+    controller: found.filter(d => d.pos.offset >= end || d.origin === 'configuration').map(d => d.message),
+  }
+}
+
 /** Every problem one controller's program and table have (controllerDiagnostics, for a table on one controller). */
 function diagnosticsOfOne(source: string, controller: Controller | null | undefined): ControllerDiagnostics {
-  if (!controller) return { source: diagnostics(source, undefined), controller: [] }
+  if (!controller) return { source: imageDiagnostics(source), controller: [] }
   // a name the generated CONFIGURATION cannot spell makes the rest unreadable, program included: it is fixed first
   const unwritable = unwritableNames(controller)
   if (unwritable.length > 0) return { source: [], controller: unwritable }
@@ -347,22 +393,8 @@ function diagnosticsOfOne(source: string, controller: Controller | null | undefi
   // PROGRAM only reads as the controller's once a CONFIGURATION is there. A program that runs on into the
   // generated text (a missing END_PROGRAM) is reported the way it reads alone, where its error is.
   const end = programEnd(source)
-  const syntax = syntaxDiagnostics(controllerSource(source, controller))
-  if (syntax.length > 0 && syntax.every((d) => d.pos.offset < end)) return { source: syntax, controller: [] }
-  if (syntax.length > 0) {
-    const alone = syntaxDiagnostics(source)
-    if (alone.length > 0) return { source: alone, controller: [] }
-  }
-  // a CONFIGURATION of the program's own collides with the generated one, which is not the program's error to find
-  const own = ownConfiguration(source)
-  if (own) return { source: [own], controller: [] }
-  if (syntax.length > 0) return { source: [], controller: syntax.map((d) => d.message) }
-  const found = diagnostics(controllerSource(source, controller), undefined)
-  return {
-    source: found.filter((d) => d.pos.offset < end),
-    // past the program, or raised by the CONFIGURATION check wherever it points: a row is what fixes either
-    controller: found.filter((d) => d.pos.offset >= end || d.origin === 'configuration').map((d) => d.message),
-  }
+  const composed = controllerSource(source, controller)
+  return tableDiagnostics(source, composed, end)
 }
 
 /**
@@ -378,73 +410,14 @@ export function runnableSource(source: string, controller: Controller | null | u
   if (own) throw new StError(own.message, own.pos, own.length)
   const composed = controllerSource(source, controller)
   const end = programEnd(source)
-  try {
-    parseAndCheck(composed)
-  } catch (e) {
-    // the program's own error stays where it is; one past it, or raised by the CONFIGURATION check, is the table's
-    if (!(e instanceof StError) || (e.pos.offset < end && e.origin !== 'configuration')) throw e
-    // past the program's end: a program that ran on into the generated CONFIGURATION throws where it reads alone
-    if (syntaxDiagnostics(composed).length > 0) {
-      const alone = syntaxDiagnostics(source)[0]
-      if (alone) throw new StError(alone.message, alone.pos, alone.length)
-    }
-    throw new ControllerError(e.message, posAt(source, end))
-  }
+  const checked = tableDiagnostics(source, composed, end)
+  const issue = checked.source.find(d => !d.origin && d.severity !== 'warning')
+  if (issue?.unsupported) throw new TypedUnsupported(issue.unsupported)
+  if (issue) throw new StError(issue.message, issue.pos, issue.length)
+  if (checked.controller.length) throw new ControllerError(checked.controller[0]!, posAt(source, end))
   return composed
 }
 
-/** Every `VAR_GLOBAL ... END_VAR` block in a span of source, as written. */
-function globalBlocks(text: string): string[] {
-  const mask = triviaMask(text)
-  const out: string[] = []
-  for (let at = 0; ; ) {
-    const open = matchInCode(text, mask, /\bVAR_GLOBAL\b/i, at)
-    if (!open) break
-    const close = matchInCode(text, mask, /\bEND_VAR\b/i, open.end)
-    if (!close) break
-    out.push(text.slice(open.start, close.end).trim())
-    at = close.end
-  }
-  return out
-}
-
-/**
- * Split a program that declares its own CONFIGURATION into the program without it and the table it
- * stands for, which is how a file arrives in a scene that keeps its tasks as data (Import .st). The
- * CONFIGURATION's globals stay in the program, at the top.
- *
- * Null when there is no CONFIGURATION, or when it says something a table does not hold: an event task,
- * an interval that is not a literal whole number of milliseconds, a priority that is not a literal, or
- * more than one RESOURCE. Such a file stays as written, and the engine still runs (or refuses) it from
- * the text, so nothing it said is lost on the way in.
- */
 export function extractController(source: string): { source: string; controller: Controller } | null {
-  let config
-  try {
-    config = parse(lex(source), null).configuration
-  } catch {
-    return null
-  }
-  if (!config || config.resources.length > 1) return null
-  const tasks: ControllerTask[] = []
-  for (const t of config.tasks) {
-    if (t.args.some((a) => a.name === 'SINGLE')) return null
-    const iv = t.args.find((a) => a.name === 'INTERVAL')?.value
-    const pr = t.args.find((a) => a.name === 'PRIORITY')?.value
-    if (iv?.node !== 'num' || iv.declared !== 'TIME' || !Number.isInteger(iv.value) || iv.value < 1) return null
-    if (pr?.node !== 'num' || pr.real || pr.declared !== undefined || pr.value < 0) return null
-    tasks.push({ name: t.name, intervalMs: iv.value, priority: pr.value })
-  }
-  const programs = config.programs.map((p) => ({ name: p.name, ...(p.type !== null ? { type: p.type } : {}), ...(p.task !== null ? { task: p.task } : {}) }))
-
-  // the CONFIGURATION's span, wherever it sits: after the PROGRAMs, or after code outside every POU
-  const mask = triviaMask(source)
-  const close = matchInCode(source, mask, /\bEND_CONFIGURATION\b/i, config.pos.offset)
-  if (!close) return null
-  const after = matchInCode(source, mask, /\S/, close.end)
-  const end = after && source[after.start] === ';' ? after.end : close.end
-  const text = source.slice(config.pos.offset, end)
-  const rest = `${source.slice(0, config.pos.offset).trimEnd()}\n\n${source.slice(end).trimStart()}`.trim()
-  const kept = [...globalBlocks(text), rest].filter((s) => s !== '')
-  return { source: kept.length > 0 ? `${kept.join('\n\n')}\n` : '', controller: { tasks, programs } }
+  return controllerCompiler()?.queryJson<{ source: string; controller: Controller } | null>(2, source, { kind: 'extractController' }) ?? null
 }

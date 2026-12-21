@@ -1,41 +1,22 @@
 // Input forms strict IEC (and MATIEC) does not have, tolerated here so code written elsewhere pastes: a block
 // statement or a data type without its closing `;`, STRUCT field defaults. Each is our own rule for reading; none is
 // ever written out. The exporters write each back in the form every compiler
-// reads (exportText.ts `canonicalSyntax`), which the last block here pins. Every program runs on both engines, and the
-// engines' oracle compares everything each holds after every scan.
+// reads (exportText.ts `canonicalSyntax`), which the last block here pins.
 
-import { afterEach, describe, expect, it } from 'vitest'
-import { diagnostics } from './checker'
+import { describe, expect, it } from 'vitest'
+import { diagnostics } from './diagnostics'
 import { exportProgram } from './exchange/export'
 import { canonicalSyntax } from './exchange/exportText'
 import { importPlcopenXml } from './exchange/importXml'
 import { compile } from './compile'
-import { setScanEngine, type ScanEngine } from './walker'
-import { compareEngines } from './scanEngineOracle'
-import type { CompiledProgram, TagValue } from './types'
-
-afterEach(() => {
-  setScanEngine('typed')
-})
-
-function build(src: string, on: ScanEngine): CompiledProgram {
-  const was = setScanEngine(on)
-  try {
-    return compile(src)
-  } finally {
-    setScanEngine(was)
-  }
-}
+import { checkScans } from './scanEngineOracle'
+import type { TagValue } from './types'
 
 function run(src: string, scans: number, want: Record<string, TagValue>): void {
-  for (const on of ['walker', 'typed'] as const) {
-    const p = build(src, on)
-    for (let i = 0; i < scans; i++) p.scan(0.1)
-    for (const [k, v] of Object.entries(want)) expect(p.get(k) ?? p.memory[k], `${on}: ${k}`).toBe(v)
-  }
-  const r = compareEngines(src, Array.from({ length: scans }, () => ({ in: {}, dt: 0.1 })))
-  expect(r.refused).toBeUndefined()
-  expect(r.diffs).toEqual([])
+  const steps = Array.from({ length: scans }, (_, i) => ({
+    dt: 0.1, expect: i === scans - 1 ? want : undefined,
+  }))
+  expect(checkScans(src, steps)).toMatchObject({ scans, diffs: [], fault: null })
 }
 
 function refusal(src: string): string {

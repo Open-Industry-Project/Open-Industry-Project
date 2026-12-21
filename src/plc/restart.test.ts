@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest'
 import { CONFORMANCE_CASES } from './conformanceCases'
 import { compile } from './compile'
 import { TaskScheduler } from './scanEngine'
-import { randomWrites, seeded, type OracleStep } from './scanEngineOracle'
+import { randomWrites, seeded, type ScanStep } from './scanEngineOracle'
 import type { CompiledProgram, TagValue } from './types'
 
 const hash = (s: string): number => [...s].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) | 0, 7)
@@ -32,7 +32,7 @@ function runner(p: CompiledProgram): (dt: number) => void {
 }
 
 /** What the program holds after each step, or the fault a step ended in (the run stops there). */
-function trace(p: CompiledProgram, steps: readonly OracleStep[], between?: ReturnType<typeof randomWrites>): string[] {
+function trace(p: CompiledProgram, steps: readonly ScanStep[], between?: ReturnType<typeof randomWrites>): string[] {
   const run = runner(p)
   const out: string[] = []
   for (let i = 0; i < steps.length; i++) {
@@ -53,7 +53,7 @@ function trace(p: CompiledProgram, steps: readonly OracleStep[], between?: Retur
 }
 
 /** Run `src`, disturb it, restart it, and hold it to a newly compiled program. The differences, worded. */
-function restartDiffs(name: string, src: string, steps: readonly OracleStep[]): string[] {
+function restartDiffs(name: string, src: string, steps: readonly ScanStep[]): string[] {
   const fresh = compile(src)
   const p = compile(src)
   if (!p.restart) return [`${name}: no restart (not on the typed engine)`]
@@ -88,7 +88,7 @@ describe('a restarted program is the program as compiled', () => {
 END_VAR
 T(IN := Go, PT := T#450MS);
 Done := T.Q;`
-    const steps: OracleStep[] = Array.from({ length: 8 }, () => ({ in: { Go: true }, dt: 0.1 }))
+    const steps: ScanStep[] = Array.from({ length: 8 }, () => ({ in: { Go: true }, dt: 0.1 }))
     expect(restartDiffs('timer', src, steps)).toEqual([])
     // and the time itself, not only agreement with a second program: 450 ms is five scans of 100 ms after the first
     const p = compile(src)
@@ -116,7 +116,7 @@ CONFIGURATION C
     PROGRAM B WITH Slow : Lane;
   END_RESOURCE
 END_CONFIGURATION`
-    const steps: OracleStep[] = Array.from({ length: 12 }, () => ({ in: { 'A.Go': true, 'B.Go': true }, dt: 0.05 }))
+    const steps: ScanStep[] = Array.from({ length: 12 }, () => ({ in: { 'A.Go': true, 'B.Go': true }, dt: 0.05 }))
     expect(restartDiffs('tasks', src, steps)).toEqual([])
   })
 
@@ -130,7 +130,7 @@ END_VAR
 pwr(Axis := AX, Enable := TRUE);
 mv(Axis := AX, Execute := pwr.Status, Position := 10, ${MV});
 cyc := cyc + 1;`
-    const steps: OracleStep[] = Array.from({ length: 40 }, () => ({ dt: 0.01 }))
+    const steps: ScanStep[] = Array.from({ length: 40 }, () => ({ dt: 0.01 }))
     expect(restartDiffs('motion', src, steps)).toEqual([])
   })
 
@@ -143,7 +143,7 @@ END_VAR
 N := N + 1;
 A[I] := 1;
 I := I + 1;`
-    const steps: OracleStep[] = Array.from({ length: 7 }, () => ({ dt: 0.1 }))
+    const steps: ScanStep[] = Array.from({ length: 7 }, () => ({ dt: 0.1 }))
     const p = compile(src)
     const first = trace(p, steps)
     expect(first.at(-1)).toMatch(/^fault: /)

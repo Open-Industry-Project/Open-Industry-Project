@@ -8,8 +8,7 @@
 // POU. A keyword is never an identifier, so these never collide with a POU's name. Identifiers are case-insensitive
 // and so are some file systems, so a second file whose name differs only in case takes a `-2` suffix.
 //
-// Extension. `.ld` for a block holding a LADDER section (our text form for IEC's LD, docs/ladder.md), `.st` for the
-// rest, so a `.st` file is plain Structured Text any ST tool can read.
+// The extension identifies the source language. The manifest holds the order.
 //
 // Order is the program's own, and the folder's manifest keeps it: PROGRAMs without a controller table run in the
 // order they are written, and a global CONSTANT can only size an array with a constant written above it.
@@ -18,10 +17,10 @@
 // Several are written trimmed, and read back joined by a blank line (core/project/projectFolder.ts `joinProgramFiles`), which
 // is the document model's normal form (plc/document.ts `flattenDocument`) with a closing newline.
 
-import { parseDocument } from './document'
+import { declaredTypeName, parseDocument } from './document'
 import type { StBlock } from './document'
-import { matchInCode, triviaMask } from './exchange/exportText'
-import { lex } from './lexer'
+import { controllerCompiler } from './controllerCompiler'
+import { matchInCode, triviaMask } from './sourceSplit'
 
 /** One file of a split program: a file name (no directory) and its text. */
 export interface ProgramFile {
@@ -39,29 +38,21 @@ const KEYWORD: Record<StBlock['kind'], string> = {
   configuration: 'configuration',
 }
 
-/** The name an INTERFACE block declares, or `''` (through the lexer, so a comment above it is never read as one). */
-function interfaceName(text: string): string {
-  try {
-    let atName = false
-    for (const t of lex(text)) {
-      if (atName) return t.kind === 'ident' ? t.value : ''
-      if (t.value.toUpperCase() === 'INTERFACE') atName = true
-      else if (t.value.toUpperCase() === 'TYPE') return ''
-    }
-  } catch {
-    // unlexable: no name yet
-  }
-  return ''
-}
-
 /** True when `text` holds a LADDER section: an `END_LADDER` in code, outside comments and strings. */
 export function holdsLadder(text: string): boolean {
   return /\bEND_LADDER\b/i.test(text) && matchInCode(text, triviaMask(text), /\bEND_LADDER\b/i) !== null
 }
 
+/** Reading even a half-written document must not require a full parse of its POUs. */
+function extension(text: string): string {
+  if (holdsLadder(text)) return 'ld'
+  if (!/\b(?:INITIAL_STEP|FBD)\b/i.test(text)) return 'st'
+  return controllerCompiler()?.queryJson<{ ext: string }>(2, text, { kind: 'programFileExtension' })?.ext ?? 'st'
+}
+
 function stem(block: StBlock): string {
   if (block.name !== '') return block.name
-  if (block.kind === 'type') return interfaceName(block.text) || KEYWORD.type
+  if (block.kind === 'type') return declaredTypeName(block.text) || KEYWORD.type
   return KEYWORD[block.kind]
 }
 
@@ -69,13 +60,13 @@ function stem(block: StBlock): string {
 export function programFiles(source: string): ProgramFile[] {
   if (source.trim() === '') return []
   const blocks = parseDocument(source).blocks
-  if (blocks.length <= 1) return [{ name: `${blocks[0] ? stem(blocks[0]) : KEYWORD.program}.${holdsLadder(source) ? 'ld' : 'st'}`, text: source }]
+  if (blocks.length <= 1) return [{ name: `${blocks[0] ? stem(blocks[0]) : KEYWORD.program}.${extension(source)}`, text: source }]
   const used = new Set<string>()
   return blocks.map((b) => {
     const base = stem(b)
     let name = base
     for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}-${n}`
     used.add(name.toLowerCase())
-    return { name: `${name}.${holdsLadder(b.text) ? 'ld' : 'st'}`, text: `${b.text}\n` }
+    return { name: `${name}.${extension(b.text)}`, text: `${b.text}\n` }
   })
 }

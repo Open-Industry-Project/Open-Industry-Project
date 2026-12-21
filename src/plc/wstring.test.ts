@@ -1,37 +1,17 @@
 // WSTRING: a character type of its own, written in double quotes. It takes the string library and the comparisons as
-// a STRING does, and never mixes with one. Every program runs on the walker and on the typed engine, which must agree
-// on every value. Expected values are worked out by hand.
+// a STRING does. A store may widen STRING to WSTRING. Expected values are worked out by hand.
 
 import { describe, expect, it } from 'vitest'
-import { diagnostics } from './index'
+import { diagnostics } from './diagnostics'
 import { compile } from './compile'
-import { setScanEngine, type ScanEngine } from './walker'
-import { lex } from './lexer'
-import { compareEngines } from './scanEngineOracle'
+import { checkScans } from './scanEngineOracle'
 import { listTags } from './tags'
-import type { CompiledProgram, TagValue } from './types'
+import type { TagValue } from './types'
 
-function build(engine: ScanEngine, src: string): CompiledProgram {
-  const was = setScanEngine(engine)
-  try {
-    return compile(src)
-  } finally {
-    setScanEngine(was)
-  }
-}
-
-/** Two scans of `src` on each engine, each held to `expected`, and the two held to each other after every scan. */
-function both(src: string, expected: Record<string, TagValue>): void {
-  for (const engine of ['walker', 'typed'] as const) {
-    const p = build(engine, src)
-    p.scan(0.01)
-    // (the watch table names an array element and a struct member; get answers a variable)
-    const watch = p.watch
-    for (const [k, v] of Object.entries(expected)) expect(k in watch ? watch[k] : p.get(k), `${engine}: ${k}`).toBe(v)
-  }
-  const r = compareEngines(src, [{ dt: 0.01 }, { dt: 0.01 }])
-  expect(r.refused, 'the typed engine runs it').toBeUndefined()
-  expect(r.diffs).toEqual([])
+/** Pin the first scan's values and check storage through a second scan. */
+function checkValues(src: string, expected: Record<string, TagValue>): void {
+  const r = checkScans(src, [{ dt: 0.01, expect: expected }, { dt: 0.01 }])
+  expect(r).toMatchObject({ scans: 2, diffs: [], fault: null })
 }
 
 const refused = (src: string): string => {
@@ -43,10 +23,12 @@ const refused = (src: string): string => {
   return ''
 }
 
-/** The one string token of `literal`. */
+/** Read the decoded value of a STRING or WSTRING literal through the compiler. */
 const str = (literal: string): { value: string; wide?: true } => {
-  const t = lex(literal).find((x) => x.kind === 'str')!
-  return { value: t.value, ...(t.wide ? { wide: true as const } : {}) }
+  const wide = literal.startsWith('"')
+  const p = compile(`VAR s : ${wide ? 'WSTRING' : 'STRING'}; END_VAR\ns := ${literal};`)
+  p.scan(0.01)
+  return { value: String(p.get('s')), ...(wide ? { wide: true as const } : {}) }
 }
 
 describe('a double-quoted literal', () => {
@@ -78,35 +60,35 @@ describe('a double-quoted literal', () => {
   it('keeps the two-digit code for a STRING literal and the four-digit one for a WSTRING literal', () => {
     expect(str("'$41$42'").value).toBe('AB')
     expect(str("'$0041'").value).toBe('\u000041')
-    expect(() => lex('"$41"')).toThrow(/a character code in a WSTRING literal is four hex digits/)
-    expect(() => lex('"$4G00"')).toThrow(/a character code in a WSTRING literal is four hex digits/)
+    expect(() => compile('VAR s : WSTRING; END_VAR\ns := "$41";')).toThrow(/a character code in a WSTRING literal is four hex digits/)
+    expect(() => compile('VAR s : WSTRING; END_VAR\ns := "$4G00";')).toThrow(/a character code in a WSTRING literal is four hex digits/)
   })
 
   it('never spans a line, and an unknown escape is refused', () => {
-    expect(() => lex('"open\nx')).toThrow(/unterminated string literal/)
-    expect(() => lex('"open')).toThrow(/unterminated string literal/)
-    expect(() => lex('"a$Zb"')).toThrow(/unknown string escape '\$Z'/)
+    expect(() => compile('VAR s : WSTRING; END_VAR\ns := "open\nx";')).toThrow(/unterminated string literal/)
+    expect(() => compile('VAR s : WSTRING; END_VAR\ns := "open')).toThrow(/unterminated string literal/)
+    expect(() => compile('VAR s : WSTRING; END_VAR\ns := "a$Zb";')).toThrow(/unknown string escape '\$Z'/)
     // a single quote does not close it
-    expect(() => lex('"open\'')).toThrow(/unterminated string literal/)
+    expect(() => compile("VAR s : WSTRING; END_VAR\ns := \"open';")).toThrow(/unterminated string literal/)
   })
 })
 
 describe('WSTRING variables', () => {
   it('declare, initialise, start empty and assign', () => {
-    both('VAR a : WSTRING := "hello"; b : WSTRING; c : WSTRING; END_VAR\nb := a;', { a: 'hello', b: 'hello', c: '' })
+    checkValues('VAR a : WSTRING := "hello"; b : WSTRING; c : WSTRING; END_VAR\nb := a;', { a: 'hello', b: 'hello', c: '' })
   })
 
   it('hold any UTF-16 code unit', () => {
-    both('VAR a : WSTRING; n : INT; END_VAR\na := "$00e9t$00e9 $20AC $D83D$DE00"; n := LEN(a);', { a: 'été € 😀', n: 8 })
+    checkValues('VAR a : WSTRING; n : INT; END_VAR\na := "$00e9t$00e9 $20AC $D83D$DE00"; n := LEN(a);', { a: 'été € 😀', n: 8 })
   })
 
   it('truncate a store to the declared capacity, in either spelling of it', () => {
-    both('VAR a : WSTRING[3]; b : WSTRING(4); c : WSTRING; n : INT; END_VAR\na := "abcdef"; b := "abcdef"; c := a; n := LEN(b);', { a: 'abc', b: 'abcd', c: 'abc', n: 4 })
+    checkValues('VAR a : WSTRING[3]; b : WSTRING(4); c : WSTRING; n : INT; END_VAR\na := "abcdef"; b := "abcdef"; c := a; n := LEN(b);', { a: 'abc', b: 'abcd', c: 'abc', n: 4 })
     expect(refused('VAR a : WSTRING[0]; END_VAR\n')).toMatch(/a STRING capacity must be a positive integer/)
   })
 
   it('take a capacity from a named type and from a constant', () => {
-    both(
+    checkValues(
       `VAR_GLOBAL CONSTANT CAP : INT := 2; END_VAR
 TYPE Short : WSTRING[3]; END_TYPE
 VAR a : Short; b : WSTRING[CAP]; END_VAR
@@ -116,7 +98,7 @@ a := "abcdef"; b := "abcdef";`,
   })
 
   it('are a struct field and an array element, copied whole with their aggregate', () => {
-    both(
+    checkValues(
       `TYPE Label : STRUCT name : WSTRING[8] := "none"; id : INT; END_STRUCT; END_TYPE
 VAR t : Label; u : Label; a : ARRAY [0..2] OF WSTRING[4]; b : ARRAY [0..2] OF WSTRING[4]; i : INT := 2; END_VAR
 VAR_OUTPUT x : WSTRING; y : WSTRING; z : WSTRING; first : WSTRING; n : INT; END_VAR
@@ -129,7 +111,7 @@ x := u.name; y := b[1]; z := b[2]; n := LEN(b[0]);`,
   })
 
   it('are a function result and input, a block input and output, and a VAR_IN_OUT', () => {
-    both(
+    checkValues(
       `FUNCTION Wrap : WSTRING
 VAR_INPUT s : WSTRING; END_VAR
 Wrap := CONCAT("[", s, "]");
@@ -148,7 +130,7 @@ st(mark := "!", text := w, last => l); out := Wrap(w); n := st.len;`,
   })
 
   it('are read through a REF_TO and returned by a METHOD', () => {
-    both(
+    checkValues(
       `FUNCTION_BLOCK Namer
 VAR base : WSTRING := "unit"; END_VAR
 METHOD Name : WSTRING
@@ -171,27 +153,27 @@ r := REF(w); r^ := "through"; via := r^; got := nm.Name(7);`,
 
 describe('the string functions on WSTRING', () => {
   it('LEN and FIND count, from 1', () => {
-    both('VAR w : WSTRING := "Conveyor"; n : INT; f : INT; g : INT; e : INT; END_VAR\nn := LEN(w); f := FIND(w, "vey"); g := FIND(w, "zz"); e := LEN("");', { n: 8, f: 4, g: 0, e: 0 })
+    checkValues('VAR w : WSTRING := "Conveyor"; n : INT; f : INT; g : INT; e : INT; END_VAR\nn := LEN(w); f := FIND(w, "vey"); g := FIND(w, "zz"); e := LEN("");', { n: 8, f: 4, g: 0, e: 0 })
   })
 
   it('LEFT, RIGHT and MID take a part', () => {
-    both('VAR w : WSTRING := "Conveyor"; l : WSTRING; r : WSTRING; m : WSTRING; END_VAR\nl := LEFT(w, 3); r := RIGHT(w, 3); m := MID(w, 2, 4);', { l: 'Con', r: 'yor', m: 've' })
+    checkValues('VAR w : WSTRING := "Conveyor"; l : WSTRING; r : WSTRING; m : WSTRING; END_VAR\nl := LEFT(w, 3); r := RIGHT(w, 3); m := MID(w, 2, 4);', { l: 'Con', r: 'yor', m: 've' })
   })
 
   it('CONCAT joins two or more', () => {
-    both('VAR a : WSTRING := "LINE"; c : WSTRING; d : WSTRING; END_VAR\nc := CONCAT(a, "-01"); d := CONCAT(a, "-", a, "!");', { c: 'LINE-01', d: 'LINE-LINE!' })
+    checkValues('VAR a : WSTRING := "LINE"; c : WSTRING; d : WSTRING; END_VAR\nc := CONCAT(a, "-01"); d := CONCAT(a, "-", a, "!");', { c: 'LINE-01', d: 'LINE-LINE!' })
   })
 
   it('INSERT, DELETE and REPLACE edit at a position', () => {
-    both('VAR s : WSTRING := "ABCDEF"; i : WSTRING; d : WSTRING; p : WSTRING; END_VAR\ni := INSERT("ABEF", "CD", 2); d := DELETE(s, 2, 3); p := REPLACE(s, "xy", 2, 3);', { i: 'ABCDEF', d: 'ABEF', p: 'ABxyEF' })
+    checkValues('VAR s : WSTRING := "ABCDEF"; i : WSTRING; d : WSTRING; p : WSTRING; END_VAR\ni := INSERT("ABEF", "CD", 2); d := DELETE(s, 2, 3); p := REPLACE(s, "xy", 2, 3);', { i: 'ABCDEF', d: 'ABEF', p: 'ABxyEF' })
   })
 
   it('take their arguments by name', () => {
-    both('VAR w : WSTRING := "Conveyor"; m : WSTRING; END_VAR\nm := MID(P := 4, IN := w, L := 2);', { m: 've' })
+    checkValues('VAR w : WSTRING := "Conveyor"; m : WSTRING; END_VAR\nm := MID(P := 4, IN := w, L := 2);', { m: 've' })
   })
 
   it('the comparisons order by code unit, as operators and as functions', () => {
-    both(
+    checkValues(
       `VAR a : WSTRING := "apple"; b : WSTRING := "banana"; c : WSTRING := "Apple"; END_VAR
 VAR lt, eq, ge, up, ne, gt, chain, le : BOOL; END_VAR
 lt := a < b; eq := a = "apple"; ge := a >= b; up := c < a; ne := a <> b; gt := GT(b, a); chain := LT(c, a, b); le := LE(a, a);`,
@@ -200,7 +182,7 @@ lt := a < b; eq := a = "apple"; ge := a >= b; up := c < a; ne := a <> b; gt := G
   })
 
   it('MIN, MAX, LIMIT, SEL, MUX and MOVE answer a WSTRING', () => {
-    both(
+    checkValues(
       `VAR pick : BOOL := TRUE; k : INT := 2; lo, hi, lim, s, m, mv : WSTRING; END_VAR
 lo := MIN("b", "a", "c"); hi := MAX("b", "a", "c"); lim := LIMIT("b", "a", "d"); s := SEL(pick, "off", "on"); m := MUX(k, "x", "y", "z"); mv := MOVE(lo);`,
       { lo: 'a', hi: 'c', lim: 'b', s: 'on', m: 'z', mv: 'a' },
@@ -215,15 +197,26 @@ lo := MIN("b", "a", "c"); hi := MAX("b", "a", "c"); lim := LIMIT("b", "a", "d");
   })
 })
 
-describe('STRING and WSTRING never mix', () => {
+describe('STRING widens to WSTRING at a store', () => {
   const VARS = 'VAR w : WSTRING; s : STRING; b : BOOL; n : INT; END_VAR\n'
 
-  it('in an assignment, either way, and the message names the conversion', () => {
-    expect(refused(`${VARS}w := s;`)).toBe("cannot assign STRING to 'w' of type WSTRING (write STRING_TO_WSTRING(...))")
+  it('widens characters, initializers and input arguments and keeps the destination capacity', () => {
+    checkValues(`FUNCTION WideCopy : WSTRING
+VAR_INPUT text : WSTRING; END_VAR
+WideCopy := text;
+END_FUNCTION
+VAR s : STRING := 'café'; w : WSTRING[3] := 'ok'; whole : WSTRING;
+    c : CHAR := CHAR#'$E9'; wc : WCHAR; END_VAR
+w := s;
+whole := WideCopy(s);
+wc := c;`, { w: 'caf', whole: 'café', wc: 'é' })
+  })
+
+  it('names the explicit conversion for a narrowing store', () => {
     expect(refused(`${VARS}s := w;`)).toBe("cannot assign WSTRING to 's' of type STRING (write WSTRING_TO_STRING(...))")
-    expect(refused(`${VARS}w := 'narrow';`)).toBe("cannot assign STRING to 'w' of type WSTRING (write STRING_TO_WSTRING(...))")
+    expect(refused('VAR a : CHAR; b : WCHAR; END_VAR a := b;')).toMatch(/WCHAR_TO_CHAR/)
     expect(refused(`${VARS}s := "wide";`)).toBe("cannot assign WSTRING to 's' of type STRING (write WSTRING_TO_STRING(...))")
-    expect(refused("VAR w : WSTRING := 'narrow'; END_VAR\n")).toMatch(/cannot assign STRING to .* of type WSTRING/)
+    expect(refused('VAR s : STRING := "wide"; END_VAR')).toMatch(/cannot assign WSTRING to .* of type STRING/)
   })
 
   it('in a comparison', () => {
@@ -244,9 +237,9 @@ describe('STRING and WSTRING never mix', () => {
   it('in a call: an input, an output, a VAR_IN_OUT and a result', () => {
     const fb = 'FUNCTION_BLOCK Take\nVAR_INPUT a : STRING; END_VAR\nVAR_OUTPUT o : STRING; END_VAR\nVAR_IN_OUT io : STRING; END_VAR\nEND_FUNCTION_BLOCK\nFUNCTION Give : STRING\nVAR_INPUT a : STRING; END_VAR\nGive := a;\nEND_FUNCTION\nVAR t : Take; w : WSTRING; s : STRING; END_VAR\n'
     expect(refused(`${fb}t(a := w, io := s);`)).toMatch(/cannot assign WSTRING to .* of type STRING/)
-    expect(refused(`${fb}t(io := s, o => w);`)).toMatch(/STRING .*WSTRING|WSTRING .*STRING/)
+    checkValues(`${fb}t(io := s, o => w);`, { w: '' })
     expect(refused(`${fb}t(io := w);`)).toMatch(/VAR_IN_OUT 'io' needs exactly STRING, got WSTRING/)
-    expect(refused(`${fb}w := Give(s);`)).toMatch(/cannot assign STRING to 'w' of type WSTRING/)
+    checkValues(`${fb}s := 'abc'; w := Give(s);`, { w: 'abc' })
     expect(refused(`${fb}s := Give(w);`)).toMatch(/cannot assign WSTRING to .* of type STRING/)
   })
 
@@ -260,15 +253,14 @@ describe('STRING and WSTRING never mix', () => {
     expect(refused('VAR a : WSTRING; n : INT; END_VAR\nn := a.Length;')).toMatch(/a WSTRING has no members in IEC 61131-3/)
     expect(refused('VAR a : WSTRING; n : INT; END_VAR\nn := a;')).toMatch(/cannot assign WSTRING to 'n' of type INT \(write WSTRING_TO_INT\(\.\.\.\)\)/)
     expect(refused('VAR a : WSTRING; n : INT; END_VAR\nn := LEN(n);')).toMatch(/'LEN' needs a STRING argument/)
-    // the character types are not part of this (docs/st-conformance.md, "Not supported")
-    expect(refused('VAR c : WCHAR; END_VAR\n')).toMatch(/unknown type 'WCHAR'/)
-    expect(refused('VAR c : CHAR; END_VAR\n')).toMatch(/unknown type 'CHAR'/)
+    expect(refused('VAR c : WCHAR; s : WSTRING; END_VAR c := s;')).toMatch(/cannot assign WSTRING/)
+    expect(refused('VAR c : CHAR; s : STRING; END_VAR c := s;')).toMatch(/cannot assign STRING/)
   })
 })
 
 describe('the WSTRING conversions', () => {
   it('WSTRING_TO_STRING and STRING_TO_WSTRING carry the text across unchanged', () => {
-    both(
+    checkValues(
       `VAR w : WSTRING := "wide $00e9"; s : STRING; v : WSTRING; x : WSTRING[3]; END_VAR
 s := WSTRING_TO_STRING(w); v := STRING_TO_WSTRING(CONCAT(s, '!')); x := STRING_TO_WSTRING('abcdef');`,
       { s: 'wide é', v: 'wide é!', x: 'abc' },
@@ -276,7 +268,7 @@ s := WSTRING_TO_STRING(w); v := STRING_TO_WSTRING(CONCAT(s, '!')); x := STRING_T
   })
 
   it('a number, a BOOL and a duration convert as they do with STRING', () => {
-    both(
+    checkValues(
       `VAR a, b, c : WSTRING; n : INT; r : REAL; q : BOOL; d : DINT; END_VAR
 a := INT_TO_WSTRING(-42); b := BOOL_TO_WSTRING(TRUE); c := TIME_TO_WSTRING(T#1s500ms);
 n := WSTRING_TO_INT("1234"); r := WSTRING_TO_REAL("2.5"); q := WSTRING_TO_BOOL("TRUE"); d := WSTRING_TO_DINT(a);`,
@@ -294,24 +286,22 @@ n := WSTRING_TO_INT("1234"); r := WSTRING_TO_REAL("2.5"); q := WSTRING_TO_BOOL("
   })
 })
 
-describe('a WSTRING program on both engines', () => {
+describe('WSTRING diagnostics and writes', () => {
   it('reports every mixing error in one pass', () => {
-    const ds = diagnostics('VAR w : WSTRING; s : STRING; b : BOOL; END_VAR\nw := s;\nb := w = s;\ns := CONCAT(s, w);')
+    const ds = diagnostics('VAR w : WSTRING; s : STRING; b : BOOL; END_VAR\ns := w;\nb := w = s;\ns := CONCAT(s, w);')
     expect(ds.map((d) => d.pos.line)).toEqual([2, 3, 4])
   })
 
   it('keeps its text across scans and takes a written value', () => {
     const src = 'VAR_INPUT cmd : WSTRING; END_VAR\nVAR log : WSTRING[12]; n : INT; END_VAR\nlog := CONCAT(log, cmd); n := LEN(log);'
-    for (const engine of ['walker', 'typed'] as const) {
-      const p = build(engine, src)
-      p.setInput('cmd', 'ab')
-      p.scan(0.01)
-      p.scan(0.01)
-      expect(p.get('log'), engine).toBe('abab')
-      p.setInput('cmd', '0123456789')
-      p.scan(0.01)
-      expect(p.get('log'), engine).toBe('abab01234567')
-      expect(p.get('n'), engine).toBe(12)
-    }
+    const p = compile(src)
+    p.setInput('cmd', 'ab')
+    p.scan(0.01)
+    p.scan(0.01)
+    expect(p.get('log')).toBe('abab')
+    p.setInput('cmd', '0123456789')
+    p.scan(0.01)
+    expect(p.get('log')).toBe('abab01234567')
+    expect(p.get('n')).toBe(12)
   })
 })

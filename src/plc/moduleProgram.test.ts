@@ -12,8 +12,13 @@ import { readFileSync } from 'node:fs'
 import { projectModule } from '../core/project/projectModule'
 import { sha256HexOfBytes } from '../core/sha256'
 
-const fixtureOf = (o: FixtureOptions = {}): Record<string, unknown> => fixtureManifest(sha256HexOfBytes(fixtureModule(o)))
-const plc = (o: FixtureOptions = {}): PlcModule => ({ hash: JSON.stringify(o), wasm: fixtureModule(o), manifest: readControllerManifest(fixtureOf(o)) })
+const defaultWasm = fixtureModule()
+const defaultHash = sha256HexOfBytes(defaultWasm)
+const fixtureOf = (o?: FixtureOptions): Record<string, unknown> => fixtureManifest(o ? sha256HexOfBytes(fixtureModule(o)) : defaultHash)
+const plc = (o?: FixtureOptions): PlcModule => {
+  const wasm = o ? fixtureModule(o) : defaultWasm
+  return { hash: JSON.stringify(o ?? {}), wasm, manifest: readControllerManifest(fixtureManifest(o ? sha256HexOfBytes(wasm) : defaultHash)) }
+}
 const manifest = (change: (s: Record<string, unknown>) => void) => () => {
   const s = fixtureOf()
   change(s)
@@ -207,14 +212,16 @@ describe('what a module may not do', () => {
   })
 
   it('be cut short, at any byte', () => {
-    const whole = fixtureModule()
+    const whole = defaultWasm
+    const base = plc()
+    const baseManifest = fixtureOf()
     const runs: number[] = []
     for (let n = 0; n < whole.length; n++) {
       const cut = whole.slice(0, n) as Uint8Array<ArrayBuffer>
       // what a project opens: the manifest says which bytes it is of
-      expect(() => moduleOf(projectModule('cut', cut, fixtureOf())), `cut at ${n}`).toThrow()
+      expect(() => moduleOf(projectModule('cut', cut, baseManifest)), `cut at ${n}`).toThrow()
       try {
-        moduleProgram({ ...plc(), wasm: cut })
+        moduleProgram({ ...base, wasm: cut })
         runs.push(n)
       } catch {
         // refused by what is in it
@@ -289,7 +296,7 @@ describe('what the page reads of a module', () => {
 })
 
 describe('arrays, text and times of a module', () => {
-  const plcWith = (...vars: object[]): PlcModule => ({ ...plc(), manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
+  const plcWith = (...vars: object[]): PlcModule => ({ hash: '{}', wasm: defaultWasm, manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
   /** every key the watch copy answers, long arrays' elements too, held to the program itself */
   const agrees = (m: PlcModule): void => {
     const p = moduleProgram(m)
@@ -425,7 +432,7 @@ describe('arrays, text and times of a module', () => {
 })
 
 describe('what is copied and found in one go', () => {
-  const plcWith = (...vars: object[]): PlcModule => ({ ...plc(), manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
+  const plcWith = (...vars: object[]): PlcModule => ({ hash: '{}', wasm: defaultWasm, manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
   const same = (p: ReturnType<typeof moduleProgram>): void => {
     const plan = p.watchPlan!()!
     plan.refresh!()
@@ -488,9 +495,12 @@ describe('what is copied and found in one go', () => {
     plan.refresh = () => (copies++, refresh())
     const link = new LocalPlcLink(p)
     const read = link.tagReader(['Count', 'L1.Eye', 'Nope', 'L1.Big[3]'])!
+    const selected = link.tagReader(['L1.Big[999]', 'Big[999]', 'Big[1000]'], 'trial')!
+    p.setInput('L1.Big[999]', 123)
     link.stepTask(0, {}, 0.01)
-    // (a project test's names are the listed ones, as they are in the view it would read otherwise)
+    // A table lists small arrays. An explicit test index can read a larger one.
     expect([...read()]).toEqual([1, false, undefined, undefined])
+    expect([...selected()]).toEqual([123, 123, undefined])
     expect(copies).toBe(0)
   })
 
@@ -585,7 +595,7 @@ describe('one bit of a word', () => {
 })
 
 describe('memory as a compiler lays it out', () => {
-  const plcWith = (...vars: object[]): PlcModule => ({ ...plc(), manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
+  const plcWith = (...vars: object[]): PlcModule => ({ hash: '{}', wasm: defaultWasm, manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
   // (the bytes under them are compared through what lies on them)
   const keys = new WeakMap<object, string[]>()
   /** the watch copy holds what the program does, and a write to any of it is read back and shown */
@@ -600,30 +610,33 @@ describe('memory as a compiler lays it out', () => {
   }
   const filled = (m: PlcModule, rand = seeded(4)): ReturnType<typeof moduleProgram> => {
     const p = moduleProgram(m)
-    const words = Array.from({ length: 6000 }, (_, i) => p.port(`rawWord[${i}]`))
-    for (const w of words) w.set(Math.floor(rand() * 4294967296))
+    const { cells, index } = p.port('rawStart').cell ?? p.port('rawWord[0]').cell!
+    for (let i = 0; i < 6000; i++) cells[index + i] = Math.floor(rand() * 4294967296)
     return p
   }
   const raw = { name: 'raw', type: 'BYTE', at: 4096, dims: [{ lo: 0, hi: 63 }] }
+  const rawFill = { name: 'rawStart', type: 'DWORD', at: 4096 }
   const words = { name: 'rawWord', type: 'DWORD', at: 4096, dims: [{ lo: 0, hi: 5999 }] }
 
   it('finds elements as far apart as they say, of every type, listed or long, in one dimension or two', () => {
     for (const type of CONTROLLER_TYPES) {
       const text = /STRING/.test(type)
       const size = text ? 12 : 8
+      const len = text ? { length: type === 'STRING' ? 5 : 4 } : {}
       for (const dims of [[{ lo: 0, hi: 5, stride: size * 3 }], [{ lo: 0, hi: 599, stride: size * 2 }], [{ lo: 1, hi: 2, stride: size * 40 }, { lo: 0, hi: 9, stride: size * 3 }], [{ lo: 0, hi: 1, stride: 10_000 }, { lo: 0, hi: 299, stride: size * 2 }], [{ lo: 0, hi: 2, stride: size * 301 }, { lo: 0, hi: 299 }]]) {
-        const p = filled(plcWith(words, { name: 'A', type, at: 4096, dims, ...(text ? { length: type === 'STRING' ? 5 : 4 } : {}) }))
-        same(p)
-        for (const index of dims.length === 1 ? [[dims[0]!.lo], [dims[0]!.hi]] : [[dims[0]!.lo, 0], [dims[0]!.hi, dims[1]!.hi]]) {
-          const inner = dims[dims.length - 1]! as { stride?: number }
-          const step = inner.stride ?? (type === 'STRING' ? 8 : type === 'WSTRING' ? 10 : 0)
-          if (step === 0) continue
+        const inner = dims[dims.length - 1]! as { stride?: number }
+        const step = inner.stride ?? (type === 'STRING' ? 8 : type === 'WSTRING' ? 10 : 0)
+        const indices = step === 0 ? [] : dims.length === 1 ? [[dims[0]!.lo], [dims[0]!.hi]] : [[dims[0]!.lo, 0], [dims[0]!.hi, dims[1]!.hi]]
+        const probes = indices.map((index, i) => {
           const at = dims.length === 1 ? (index[0]! - dims[0]!.lo) * step : (index[0]! - dims[0]!.lo) * (dims[0] as { stride: number }).stride + index[1]! * step
-          const one = filled(plcWith(words, { name: 'A', type, at: 4096, dims, ...(text ? { length: type === 'STRING' ? 5 : 4 } : {}) }, { name: 'B', type, at: 4096 + at, ...(text ? { length: type === 'STRING' ? 5 : 4 } : {}) }))
-          const name = `A[${index.join(',')}]`
-          one.setInput(name, type === 'BOOL' ? true : text || type.endsWith('CHAR') ? 'Z' : 7)
-          expect(one.get(name), `${type} ${JSON.stringify(dims)} ${name}`).toEqual(one.get('B'))
-          same(one)
+          return { probe: `B${i}`, name: `A[${index.join(',')}]`, decl: { name: `B${i}`, type, at: 4096 + at, ...len } }
+        })
+        const p = filled(plcWith(rawFill, { name: 'A', type, at: 4096, dims, ...len }, ...probes.map((x) => x.decl)))
+        same(p)
+        for (const { probe, name } of probes) {
+          p.setInput(name, type === 'BOOL' ? true : text || type.endsWith('CHAR') ? 'Z' : 7)
+          expect(p.get(name), `${type} ${JSON.stringify(dims)} ${name}`).toEqual(p.get(probe))
+          same(p)
         }
       }
     }
@@ -651,14 +664,14 @@ describe('memory as a compiler lays it out', () => {
 
   it('puts the index where the name has it, for a field of an array of structures', () => {
     const field = (name: string, type: string, off: number, hi = 2): object => ({ name: `L1.Pts[].${name}`, type, at: 4096 + off, dims: [{ lo: 1, hi: 2, stride: (hi + 1) * 12 }, { lo: 0, hi, stride: 12 }] })
-    const p = filled(plcWith(words, field('X', 'INT', 0), field('Y', 'REAL', 4), field('Z.On', 'BOOL', 10)))
+    const p = filled(plcWith(rawFill, field('X', 'INT', 0), field('Y', 'REAL', 4), field('Z.On', 'BOOL', 10)))
     same(p)
-    const q = filled(plcWith(words, field('X', 'INT', 0), field('Z.On', 'BOOL', 10), { name: 'Flat', type: 'INT', at: 4096 + 36 + 12 }))
+    const q = filled(plcWith(rawFill, field('X', 'INT', 0), field('Z.On', 'BOOL', 10), { name: 'Flat', type: 'INT', at: 4096 + 36 + 12 }))
     q.setInput('l1.pts[2,1].x', 77)
     expect([q.get('Flat'), q.get('L1.Pts[2,1].X')]).toEqual([77, 77])
     for (const bad of ['L1.Pts[].X', 'L1.Pts.X[2,1]', 'L1.Pts[3,0].X', 'L1.Pts[2].X']) expect(q.get(bad), bad).toBeUndefined()
     same(q)
-    const many = filled(plcWith(words, field('X', 'INT', 0, 599)))
+    const many = filled(plcWith(rawFill, field('X', 'INT', 0, 599)))
     expect(many.get('L1.Pts[2,599].X')).not.toBeUndefined()
     same(many)
     const over = manifest((s) => (s.variables = [{ name: 'A[].X', type: 'BYTE', at: 0, dims: [{ lo: 0, hi: 49_999 }] }, { name: 'B[].X', type: 'BYTE', at: 0, dims: [{ lo: 0, hi: 0 }] }]))()
@@ -679,10 +692,13 @@ describe('memory as a compiler lays it out', () => {
   })
 
   it('keeps a text in each form, whole, cut, empty and spoiled', () => {
+    const encoder = new TextEncoder()
     for (const type of ['STRING', 'WSTRING'] as const) for (const form of TEXT_FORMS) for (const length of [1, 4, 5, 12]) {
       const m = plcWith({ ...raw, dims: [{ lo: 0, hi: 63 }] }, { name: 'S', type, at: 4096, length, form }, { name: 'L', type, at: 8192, length, form, dims: [{ lo: 0, hi: 599 }] })
       const p = moduleProgram(m)
-      const room = type === 'STRING' ? new TextEncoder() : null
+      const plan = p.watchPlan!()!
+      const table = memoryTable(plan.layout, plan.memory)
+      const room = type === 'STRING' ? encoder : null
       for (const s of ['', 'a', 'abcd', 'abcde', 'twelve chars', 'thirteen char', '\u20ac', 'ab\u20ac', '\u{1f600}x']) for (const name of ['S', 'L[599]', 'L[3]']) {
         p.setInput(name, s)
         let fits = ''
@@ -691,14 +707,19 @@ describe('memory as a compiler lays it out', () => {
           fits += c
         }
         expect(p.get(name), `${type} ${form} ${length} ${s}`).toBe(fits)
-        same(p)
+        plan.refresh!()
+        expect(table[name], `${type} ${form} ${length} ${s} watch`).toBe(fits)
       }
+      same(p)
       const rand = seeded(length)
       for (let k = 0; k < 60; k++) {
         for (let i = 0; i < 30; i++) p.setInput(`raw[${i}]`, Math.floor(rand() * (k % 3 === 0 ? 256 : k % 3 === 1 ? 128 : 3)))
-        expect((p.get('S') as string).length).toBeLessThanOrEqual(length)
-        same(p)
+        const shown = p.get('S') as string
+        expect(shown.length).toBeLessThanOrEqual(length)
+        plan.refresh!()
+        expect(table['S']).toBe(shown)
       }
+      same(p)
     }
   })
 
@@ -755,7 +776,7 @@ describe('memory as a compiler lays it out', () => {
     for (const type of ['TIME', 'DATE', 'TOD']) {
       const p = filled(
         plcWith(
-          words,
+          rawFill,
           { name: 'T', type, at: 4100, unit: 'ms', size: 4 }, { name: 'W', type: 'DINT', at: 4100 }, { name: 'Next', type: 'DINT', at: 4104 },
           // each element 8 bytes apart, a DINT between them, and the run of them long enough to be found by name
           { name: 'A', type, at: 4200, unit: 's', size: 4, dims: [{ lo: 0, hi: 599, stride: 8 }] }, { name: 'A7', type: 'DINT', at: 4256 }, { name: 'Gap7', type: 'DINT', at: 4260 },

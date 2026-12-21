@@ -13,7 +13,8 @@
 import { describe, expect, it } from 'vitest'
 import { importIecText } from './importText'
 import { canonicalSyntax, controllerBody, renderIecText } from './exportText'
-import { parseAndCheck } from '../checker'
+import { compile } from '../compile'
+import { readConfiguration } from './export'
 import { CONFORMANCE_CASES } from '../conformanceCases'
 
 /** compare ST ignoring only whitespace runs, so a real change of meaning cannot hide */
@@ -38,7 +39,7 @@ describe('a program exported and imported again is the same program', () => {
     // mistaken for code on the way back in
     const { source } = importIecText(renderIecText('VAR a : INT; END_VAR\na := 1;'))
     expect(norm(source)).toContain('VAR a : INT; END_VAR a := 1;')
-    expect(() => parseAndCheck(source)).not.toThrow()
+    expect(() => compile(source)).not.toThrow()
   })
 
   it('recovers the task period, so the scan time can follow the file', () => {
@@ -112,7 +113,7 @@ END_CONFIGURATION`
     expect(result.notes.join(' ')).not.toMatch(/VAR_EXTERNAL/)
   })
 
-  it('reports a second resource rather than pretending it ran', () => {
+  it('preserves both resources', () => {
     const two = importIecText(`PROGRAM A
 VAR x : INT; END_VAR
 x := 1;
@@ -128,7 +129,8 @@ CONFIGURATION Plant
     PROGRAM P2 WITH T2 : A;
   END_RESOURCE
 END_CONFIGURATION`)
-    expect(two.notes.join(' ')).toMatch(/2 RESOURCEs/)
+    expect(two.notes).toEqual([])
+    expect(readConfiguration(two.source)?.resources.map(r => r.name)).toEqual(['CPU1', 'CPU2'])
   })
 
   it('is not fooled by a keyword inside a comment', () => {
@@ -163,9 +165,10 @@ describe('code outside every POU beside a CONFIGURATION crosses as the IEC it is
     for (const c of cases) {
       const { source, notes } = importIecText(renderIecText(c.src, { banner: false }))
       expect(notes, c.name).toEqual([])
-      const back = parseAndCheck(source).ast
-      expect(back.configuration?.tasks.map((t) => t.name), c.name).toEqual(parseAndCheck(c.src).ast.configuration?.tasks.map((t) => t.name))
-      expect(back.configuration?.programs.every((p) => p.type !== null), c.name).toBe(true)
+      expect(() => compile(source), c.name).not.toThrow()
+      const back = readConfiguration(source)
+      expect(back?.tasks.map((t) => t.name), c.name).toEqual(readConfiguration(c.src)?.tasks.map((t) => t.name))
+      expect(back?.programs.every((p) => p.type !== undefined), c.name).toBe(true)
     }
   })
 })
@@ -200,16 +203,16 @@ END_CONFIGURATION`
   })
 
   it('compiles into the tasks it declares', () => {
-    expect(parseAndCheck(result.source).ast.configuration?.tasks.map((t) => [t.name, t.periodMs])).toEqual([
+    expect(readConfiguration(result.source)?.tasks.map((t) => [t.name, t.periodMs])).toEqual([
       ['Fast', 10],
       ['Slow', 30],
     ])
   })
 
-  it('names what will not run as written, without dropping it', () => {
+  it('keeps event tasks intact', () => {
     const event = importIecText(CONTROLLER.replace('TASK Slow(INTERVAL := T#30ms, PRIORITY := 2);', 'TASK Slow(SINGLE := go, PRIORITY := 2);'))
     expect(event.source).toContain('SINGLE := go')
-    expect(event.notes.join(' ')).toMatch(/event task \(SINGLE\)/)
+    expect(event.notes).toEqual([])
   })
 })
 
@@ -235,7 +238,7 @@ p.x := Level;`
   })
 
   it('gives back the same program, and is stable on a second trip', () => {
-    expect(() => parseAndCheck(source)).not.toThrow() // ...but the program is intact,
+    expect(() => compile(source)).not.toThrow() // ...but the program is intact,
     const again = importIecText(renderIecText(source, { banner: false }))
     expect(norm(again.source)).toBe(norm(source)) // and the hoist is a fixpoint, not a drift
   })
@@ -260,7 +263,7 @@ END_CONFIGURATION`
     const once = importIecText(renderIecText(controller, { banner: false }))
     expect(once.notes).toEqual([])
     expect(once.source.indexOf('CONFIGURATION Cell')).toBeLessThan(once.source.indexOf('VAR_GLOBAL'))
-    expect(() => parseAndCheck(once.source)).not.toThrow()
+    expect(() => compile(once.source)).not.toThrow()
     const twice = importIecText(renderIecText(once.source, { banner: false }))
     expect(norm(twice.source)).toBe(norm(once.source))
   })

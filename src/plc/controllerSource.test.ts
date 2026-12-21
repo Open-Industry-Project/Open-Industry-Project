@@ -4,7 +4,6 @@
 
 import { describe, expect, it } from 'vitest'
 import type { Controller } from '../core/controller'
-import { parseAndCheck } from './checker'
 import {
   configurationText,
   ControllerError,
@@ -239,7 +238,7 @@ count := count + 1;`
     expect(text).toContain('PROGRAM MainProgram\nVAR_EXTERNAL\n  count : INT;\nEND_VAR\ncount := count + 1;\nEND_PROGRAM')
     expect(text).toMatch(/CONFIGURATION Config0\n {2}VAR_GLOBAL count : INT; END_VAR/)
     expect(text).toContain('PROGRAM Main WITH Fast : MainProgram;')
-    expect(() => parseAndCheck(text)).not.toThrow()
+    expect(() => compile(text)).not.toThrow()
     const xml = toPlcopenXml(runnableSource(SRC, table))
     expect(xml).toContain('<pou name="MainProgram" pouType="program">')
     expect(xml).toContain('<pouInstance name="Main" typeName="MainProgram"/>')
@@ -250,7 +249,7 @@ count := count + 1;`
     const lone = exportProgram(runnableSource('VAR n : INT; END_VAR\nn := n + 1;', defaultController('', 20)), 'iec-text').content
     expect(lone).toContain('PROGRAM MainProgram\nVAR n : INT; END_VAR\nn := n + 1;\nEND_PROGRAM')
     expect(lone).not.toContain('VAR_GLOBAL')
-    expect(() => parseAndCheck(lone)).not.toThrow()
+    expect(() => compile(lone)).not.toThrow()
   })
 })
 

@@ -14,6 +14,7 @@ import { compile } from '../compile'
 import { randomWrites, seeded } from '../scanEngineOracle'
 import type { CompiledProgram, TagValue } from '../types'
 import { LocalPlcLink, type WiredBindings } from './plcLink'
+import { bindPorts } from './portBindings'
 
 const hash = (s: string): number => [...s].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) | 0, 7)
 
@@ -191,6 +192,7 @@ Count := 0;
   it('hands back the same table until an output changes, a signed zero and a NaN told as before', () => {
     const link = new LocalPlcLink(LINE)
     const a = link.step({ Go: true, Speed: 0, Count: 1 }, 0.01, 1)
+    expect(Object.isFrozen(a)).toBe(true)
     expect(link.step({ Go: true, Speed: 0, Count: 1 }, 0.01, 2)).toBe(a)
     const b = link.step({ Go: true, Speed: -0, Count: 1 }, 0.01, 3)
     expect(b).not.toBe(a)
@@ -264,5 +266,141 @@ END_CONFIGURATION
     const out = link.stepTask(0, turned, 0.01, 2)
     expect(out['L.Run']).toBe(turned[later('L.Go', 'Go')])
     expect(out['L.Seen']).toBe(turned[later('L.N', 'N')])
+  })
+})
+
+describe('online change force transfers and checkpoints', () => {
+  const source = `VAR_OUTPUT Count, Other : DINT; LabelText : STRING; END_VAR
+  Count := Count + 1;
+  Other := Other + 1;
+  LabelText := 'running';`
+  const edited = source.replace('Count + 1', 'Count + 2')
+
+  it('applies feedback, fixed settings and held values on each release across a checkpoint', () => {
+    const program = `VAR_INPUT feedback, increment : DINT; END_VAR
+    VAR_OUTPUT total : DINT; statusText : STRING; END_VAR
+    total := feedback + increment;
+    statusText := 'running';`
+    const fresh = () => new LocalPlcLink(program, {
+      inputs: [], outputs: [], links: [{ from: 'total', to: 'feedback' }], parameters: { increment: 3 },
+    })
+    const link = fresh()
+    const scan = (p: LocalPlcLink) => p.step({ feedback: 100, increment: 200 }, 0.01)
+    expect(scan(link).total).toBe(3)
+    link.setForces({ increment: 5, statusText: 'held' })
+    expect(scan(link)).toMatchObject({ total: 8, statusText: 'held' })
+    const restore = link.captureLocal()!
+    const branch = fresh()
+    restore(branch)
+    for (const p of [link, branch]) {
+      expect(scan(p)).toMatchObject({ total: 13, statusText: 'held' })
+      p.setForces({})
+      expect(scan(p)).toMatchObject({ total: 16, statusText: 'running' })
+    }
+  })
+
+  describe.each([false, true])('force changes before transfer (warm %s)', warm => {
+    it('does not reapply numeric or text forces released after staging', () => {
+      const live = new LocalPlcLink(source)
+      live.setForces({ Count: 10, LabelText: 'locked' })
+      const commit = live.prepareChange(edited, warm)!
+      live.setForces({})
+      expect(live.step({}, 0.01)).toMatchObject({ Count: 11, LabelText: 'running' })
+      const next = commit()!
+      expect(next.step({}, 0.01)).toMatchObject({ Count: warm ? 2 : 13, LabelText: 'running' })
+    })
+
+    it('transfers the latest replacement without disturbing the live link', () => {
+      const live = new LocalPlcLink(source)
+      live.setForces({ Count: 10, LabelText: 'old' })
+      const commit = live.prepareChange(edited, warm)!
+      live.setForces({ Other: 77, LabelText: 'current' })
+      expect(live.step({}, 0.01)).toMatchObject({ Count: 11, Other: 77, LabelText: 'current' })
+      const next = commit()!
+      expect(live.step({}, 0.01)).toMatchObject({ Count: 12, Other: 77, LabelText: 'current' })
+      live.setForces({})
+      expect(next.step({}, 0.01)).toMatchObject({ Count: warm ? 2 : 13, Other: 77, LabelText: 'current' })
+    })
+
+    it('binds a force added after staging', () => {
+      const live = new LocalPlcLink(source)
+      const commit = live.prepareChange(edited, warm)!
+      live.setForces({ Count: 42 })
+      const next = commit()!
+      expect(next.step({}, 0.01).Count).toBe(42)
+      next.setForces({})
+      expect(next.step({}, 0.01).Count).toBe(44)
+      expect(live.step({}, 0.01).Count).toBe(42)
+    })
+  })
+})
+
+describe('port bindings for feedback links, USTRING and 64-bit subrange guards', () => {
+  it('binds feedback and fixed values once and keeps exact integers and text through scans', () => {
+    const source = `VAR_INPUT previous:ULINT; label:STRING[4]; gain:REAL; feedback:DINT; END_VAR
+    VAR_OUTPUT n:ULINT:=ULINT#18446744073709551610; shown:STRING[4]; scaled:REAL; count:DINT; END_VAR
+    count:=feedback+1; shown:=label; scaled:=gain;`
+    const p = compile(source)
+    const copy = bindPorts([{ source: p.port('n'), target: p.port('previous') }])
+    expect(copy).toBeTypeOf('function')
+    copy!()
+    expect(p.get('previous')).toBe('18446744073709551610')
+    const link = new LocalPlcLink(p, {
+      inputs: [], outputs: [], links: [{ from: 'count', to: 'feedback' }],
+      parameters: { label: 'ABCDE', gain: 1.5 },
+    })
+    expect(link.step({ gain: 0, label: '' }, .01)).toMatchObject({ count: 1, shown: 'ABCD', scaled: 1.5 })
+    expect(link.step({}, .01)).toMatchObject({ count: 2 })
+    link.bind({ inputs: [], outputs: [], parameters: { label: 'xyz' } })
+    expect(link.step({ feedback: 2 }, .01)).toMatchObject({ count: 3, shown: 'xyz' })
+  })
+
+  it('checks each link before copying and truncates USTRING by encoded bytes', () => {
+    const source = `TYPE Percent:INT(0..100); END_TYPE
+    VAR_INPUT fraction:Percent; short:STRING[2]; utf:USTRING[5]; END_VAR
+    VAR_OUTPUT drive:INT; raw:STRING[8]; wide:USTRING[12]; END_VAR`
+    const p = compile(source)
+    p.setInput('raw', 'abcdef')
+    p.setInput('wide', 'a📦b')
+    p.setInput('drive', 101)
+    const copy = bindPorts([['raw', 'short'], ['drive', 'fraction'], ['wide', 'utf']].map(([a, b]) => ({ source: p.port(a!), target: p.port(b!) })))!
+    expect(() => copy()).toThrow(/101 is outside Percent/)
+    expect(p.get('short')).toBe('ab')
+    expect(p.get('fraction')).toBe(0)
+    expect(p.get('utf')).toBe('')
+    p.setInput('drive', 51)
+    copy()
+    expect(p.get('fraction')).toBe(51)
+    expect(p.get('utf')).toBe('a📦')
+    const invalid = bindPorts([], [{ target: p.port('fraction'), value: -2 }])!
+    expect(() => invalid()).toThrow(/-2 is outside Percent/)
+    expect(p.get('fraction')).toBe(51)
+  })
+
+  it('guards signed and unsigned 64-bit links before storing an out-of-range value', () => {
+    const p = compile(`TYPE
+    High : ULINT(2..18446744073709551614);
+    Low : LINT(-9223372036854775807..2);
+    END_TYPE
+    VAR_INPUT accepted:High; limit:Low; END_VAR
+    VAR_OUTPUT request:ULINT; delta:LINT; END_VAR`)
+    const copy = bindPorts([
+      { source: p.port('request'), target: p.port('accepted') },
+      { source: p.port('delta'), target: p.port('limit') },
+    ])
+    expect(copy).toBeTypeOf('function')
+    p.setInput('request', '18446744073709551614')
+    p.setInput('delta', '-9223372036854775807')
+    copy!()
+    expect(p.get('accepted')).toBe('18446744073709551614')
+    expect(p.get('limit')).toBe('-9223372036854775807')
+    p.setInput('request', '18446744073709551615')
+    expect(() => copy!()).toThrow(/18446744073709551615 is outside High/)
+    expect(p.get('accepted')).toBe('18446744073709551614')
+    p.setInput('request', 2)
+    p.setInput('delta', '-9223372036854775808')
+    expect(() => copy!()).toThrow(/-9223372036854775808 is outside Low/)
+    expect(p.get('accepted')).toBe(2)
+    expect(p.get('limit')).toBe('-9223372036854775807')
   })
 })

@@ -2,8 +2,8 @@
 // formats) and a strict fake CPU (plc/link/slmpFakeCpu.ts).
 
 import { describe, expect, it } from 'vitest'
-import { slmpClientFromTags } from '../../core/io/slmpIo'
-import type { SlmpTagSignal } from '../../core/io/slmpIo'
+import { SLMP_DEVICES, slmpClientFromTags } from '../../core/io/slmpIo'
+import type { SlmpDevice, SlmpPoint, SlmpTagSignal } from '../../core/io/slmpIo'
 import { buildBatchRead, buildBatchWrite, decodeSlmpWords, describeSlmpItem, describeSlmpStats, encodeSlmpWords, packBits, parseResponse, readRuns, responseFrameSize, SlmpPoller, SlmpStream, unpackBits, writeRuns } from './slmpClient'
 import type { SlmpItem } from './slmpClient'
 import { FakeSlmpCpu } from './slmpFakeCpu'
@@ -36,6 +36,19 @@ describe('the bytes on the wire, per the 3E frame layout', () => {
     expect(describeSlmpItem({ device: 'X', number: 0x1a, bits: true, points: 1 })).toBe('X1A')
     expect(describeSlmpItem({ device: 'M', number: 10, bits: true, points: 1 })).toBe('M10')
   })
+
+  it('refuses invalid ranges and malformed writes before producing a request', () => {
+    for (const number of [-1, 0.5, NaN, 0x1000000, 2 ** 32]) {
+      expect(() => buildBatchRead(item({ number }))).toThrow(/24 bits|unsigned integer/)
+    }
+    expect(() => buildBatchRead(item({ number: 0xffffff, points: 2 }))).toThrow(/24 bits/)
+    expect(() => buildBatchRead(item({ points: 961 }))).toThrow(/960 words/)
+    expect(() => buildBatchRead(item({ device: 'M', bits: true, points: 1025 }))).toThrow(/1024 bits/)
+    expect(() => buildBatchWrite(item({ points: 0 }))).toThrow(/960 words/)
+    expect(() => buildBatchWrite(item({ bytes: Uint8Array.of(1) }))).toThrow(/byte count/)
+    expect(() => buildBatchWrite(item({ device: 'M', bits: true, bytes: Uint8Array.of(0xf0) }))).toThrow(/nibble/)
+    expect(() => buildBatchRead(item({ bits: true }))).toThrow(/mismatched/)
+  })
 })
 
 describe('bits and values', () => {
@@ -60,6 +73,17 @@ describe('bits and values', () => {
     expect(decodeSlmpWords('INT', 0xffff, 0)).toBe(-1)
     expect(decodeSlmpWords('DINT', 0x0000, 0x0001)).toBe(65536)
     expect(decodeSlmpWords('REAL', 0x0000, 0x3f40)).toBe(0.75)
+    expect(encodeSlmpWords('INT', -3.5)).toEqual([0xfffd])
+    expect(encodeSlmpWords('INT', 32768)).toEqual([32767])
+    expect(encodeSlmpWords('DINT', -2147483649)).toEqual([0, 0x8000])
+    expect(decodeSlmpWords('REAL', 0, 0x7f80)).toBe(0)
+  })
+
+  it('keeps bit packing across scratch windows and rejects a truncated bank', () => {
+    const bank = Array.from({ length: 10_001 }, (_, i) => i % 3 === 0)
+    const packed = packBits(bank)
+    expect(unpackBits(packed, bank.length)).toEqual(bank)
+    expect(() => unpackBits(packed.slice(0, -1), bank.length)).toThrow(/byte count/)
   })
 })
 
@@ -143,6 +167,23 @@ describe('the runs one poll reads and writes', () => {
     ])
   })
 
+  it('binds every editor device in order and rejects overlapping registers in either direction', () => {
+    const devices = Object.keys(SLMP_DEVICES) as SlmpDevice[]
+    const points = devices.map(d => point(d, d, 0, SLMP_DEVICES[d].kind === 'bit' ? 'BOOL' : 'INT'))
+    expect(readRuns(points.reverse()).map(p => p.device)).toEqual(devices)
+    expect(() => new SlmpPoller({
+      protocol: 'slmp', host: 'cpu', port: 5000,
+      points: [point('D101', 'D', 101), { ...point('D100', 'D', 100, 'DINT'), dir: 'toPlc' }],
+    })).toThrow(/overlap/)
+    expect(() => readRuns([point('D', 'D', 0xffffff, 'DINT')])).toThrow(/24 bits/)
+  })
+
+  it('ends a split read at its last requested address and resumes beyond the gap', () => {
+    const many = Array.from({ length: 955 }, (_, i) => point(`D${i}`, 'D', i))
+    many.push(point('D965', 'D', 965), point('D982', 'D', 982), point('D1000', 'D', 1000))
+    expect(readRuns(many).map(p => [p.number, p.points])).toEqual([[0, 955], [965, 18], [1000, 1]])
+  })
+
   it('writes runs of consecutive points as one request each', () => {
     const values = [
       { point: point('M10', 'M', 10), value: true },
@@ -175,6 +216,82 @@ function onCpu(cpu: FakeSlmpCpu, tags: readonly (string | SlmpTagSignal)[]) {
 }
 
 describe('polling a CPU', () => {
+  it('snapshots writes and never fills a gap or an unsupplied point', async () => {
+    const cpu = new FakeSlmpCpu()
+    for (const i of [11, 12, 13]) cpu.memory.M[i] = 1
+    const { io, transact } = onCpu(cpu, [10, 11, 12, 14].map(i => ({ name: `M${i}`, type: 'BOOL' as const, writers: 1 })))
+    const poller = new SlmpPoller({ ...io, points: io.points.reverse() })
+    poller.writeSimTags({ M10: true, M12: false, M14: true })
+    expect(poller.writeItems().map(p => [p.number, p.points])).toEqual([[10, 1], [12, 1], [14, 1]])
+    await poller.poll(async pdu => {
+      const reply = await transact(pdu)
+      if (cpu.jobs.length === 1) poller.writeSimTags({ M14: false, M11: false })
+      return reply
+    })
+    expect(cpu.jobs.map(j => [j.number, j.points])).toEqual([[10, 1], [12, 1], [14, 1]])
+    expect(Array.from(cpu.memory.M.slice(10, 15))).toEqual([1, 1, 0, 1, 1])
+    await poller.poll(transact)
+    expect(cpu.jobs.slice(3).map(j => [j.number, j.points])).toEqual([[10, 3], [14, 1]])
+    expect(Array.from(cpu.memory.M.slice(10, 15))).toEqual([1, 0, 0, 1, 0])
+  })
+
+  it('publishes only complete images after refusal, short payload, truncation or transport loss', async () => {
+    const cpu = new FakeSlmpCpu()
+    const { poller, transact } = onCpu(cpu, ['Y0', { name: 'D60', type: 'DINT' }])
+    cpu.setWord('D', 60, 3)
+    await poller.poll(transact)
+    cpu.memory.Y[0] = 1
+    cpu.setWord('D', 61, 2)
+    for (const failure of ['refusal', 'short', 'truncated', 'transport']) {
+      const attempt = poller.poll(async pdu => {
+        const frame = await transact(pdu)
+        if (cpu.jobs.at(-1)?.device !== 'D') return frame
+        if (failure === 'transport') throw new Error('link failed')
+        if (failure === 'truncated') return frame.slice(0, -1)
+        if (failure === 'short') {
+          frame[7] = 4
+          return frame.slice(0, -2)
+        }
+        frame[9] = 0x56
+        frame[10] = 0xc0
+        return frame
+      })
+      if (failure === 'refusal') {
+        await expect(attempt).rejects.toMatchObject({ code: 0xc056, message: expect.stringMatching(/refused a read of D60-D61.*0xC056/) })
+      } else {
+        await expect(attempt).rejects.toThrow(failure === 'transport' ? /link failed/ : /D60-D61.*(byte count|ends early)/)
+      }
+      expect(poller.plcTags()).toEqual({ Y0: false, D60: 3 })
+      expect(poller.cycles).toBe(1)
+    }
+    await poller.poll(transact)
+    expect(poller.plcTags()).toEqual({ Y0: true, D60: 131075 })
+    expect(poller.cycles).toBe(2)
+    expect(poller.stats).toEqual({ reads: 12, writes: 0, refused: 4 })
+  })
+
+  it('binds 10,000 shuffled inputs and outputs once and packs every slot into the correct frame', async () => {
+    const n = 10_000
+    const cpu = new FakeSlmpCpu({ size: n })
+    const points: SlmpPoint[] = []
+    const tags: Record<string, boolean> = {}
+    for (let i = n - 1; i >= 0; i--) {
+      tags[`Sense[${i}]`] = i % 7 === 0
+      cpu.memory.Y[i] = Number(i % 3 === 0)
+      points.push(
+        { tag: `Drive[${i}]`, device: 'Y', number: i, dir: 'fromPlc', type: 'BOOL' },
+        { tag: `Sense[${i}]`, device: 'M', number: i, dir: 'toPlc', type: 'BOOL' },
+      )
+    }
+    const poller = new SlmpPoller({ protocol: 'slmp', host: 'cpu', port: 5000, points })
+    poller.writeSimTags(tags)
+    await poller.poll(async pdu => cpu.push(pdu)[0]!)
+    expect(poller.stats).toEqual({ reads: 10, writes: 10, refused: 0 })
+    expect(cpu.memory.M.every((value, i) => value === Number(i % 7 === 0))).toBe(true)
+    const outputs = poller.plcTags()
+    expect(cpu.memory.Y.every((value, i) => outputs[`Drive[${i}]`] === Boolean(value))).toBe(true)
+  })
+
   it('writes the sensors and reads the outputs', async () => {
     const cpu = new FakeSlmpCpu({ size: 512 })
     const { poller, transact } = onCpu(cpu, [{ name: 'M10', type: 'BOOL', writers: 1 }, { name: 'D100', type: 'REAL', writers: 1 }, 'Y0', { name: 'D200', type: 'INT' }])
@@ -214,6 +331,20 @@ describe('polling a CPU', () => {
     await read.poller.poll(read.transact)
     expect(read.poller.stats).toEqual({ reads: 3, writes: 0, refused: 0 })
     expect(read.poller.plcTags()).toMatchObject({ D0: 0, D960: 960, D2000: 2000 })
+  })
+
+  it('keeps both words of a value split at the 960-word frame boundary', async () => {
+    const cpu = new FakeSlmpCpu({ size: 963 })
+    const bank: SlmpTagSignal[] = Array.from({ length: 959 }, (_, i) => ({ name: `D${i}`, type: 'INT' }))
+    bank.push({ name: 'D959', type: 'DINT' }, { name: 'D961', type: 'REAL' })
+    const write = onCpu(cpu, bank.map(p => ({ ...p, writers: 1 })))
+    write.poller.writeSimTags({ ...Object.fromEntries(bank.map(p => [p.name, 0])), D959: -65534, D961: 0.75 })
+    await write.poller.poll(write.transact)
+    expect(cpu.jobs.map(j => [j.number, j.points])).toEqual([[0, 960], [960, 3]])
+    expect([959, 960, 961, 962].map(i => cpu.word('D', i))).toEqual([2, 0xffff, 0, 0x3f40])
+    const read = onCpu(cpu, bank)
+    await read.poller.poll(read.transact)
+    expect(read.poller.plcTags()).toMatchObject({ D959: -65534, D961: 0.75 })
   })
 
   it('reports a device this CPU does not reach, and counts the refusal', async () => {

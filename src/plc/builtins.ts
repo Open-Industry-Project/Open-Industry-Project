@@ -1,22 +1,29 @@
-// IEC 61131-3 standard *functions* (the stateless library: ABS/MIN/MAX/LIMIT, the
-// selectors SEL/MUX, the REAL math set, the bit shifts/rotates, and the full
-// `<src>_TO_<dst>` conversion family). Function blocks (TON/CTUD/...) live in runtime.ts.
-//
-// Each builtin is wired into two surfaces, kept side by side here so they can't drift:
-//   - the type checker -> `builtinResultType` (validates args, returns the result type)
-//   - both scan engines -> `evalBuiltin`      (computes the value; a WebAssembly body calls it as an import,
-//     or works it out itself: scanWasmMath.ts)
-// The non-trivial semantics (width-correct shifts/rotates, rounding conversions) live as
-// helpers in runtime.ts.
+// Standard function names, signatures and type rules for PLC source tools.
+// The Rust compiler emits the operations that execute during a scan.
 
-import { bcdToInt, big, bool, calendarValue, conv, idiv, intToBcd, is64, isBitString, isCalendar, isInt, isInt32, isReal, isString, isTime, num, rol, ror, shift64, shl, shr, str, strDelete, strFind, strInsert, strLeft, strMid, strReplace, strRight, stringMixFix, widen, wrap, wrap64 } from './runtime'
-import { SCALAR_TYPES, StError } from './types'
-import type { Expr, ScalarType, SourcePos, Value } from './types'
+import { codeUnits, is64, isBitString, isCalendar, isInt, isReal, isString, isTime, stringMixFix, widen } from './runtime'
+import { isCharacter, isStringType, SCALAR_TYPES, StError } from './types'
+import type { Expr, ScalarType, SourcePos } from './types'
+import { isLongTime } from './longTime'
+import { UNARY_LIBRARY, unaryResult } from './libraryConversions'
+import { BYTE_DECODERS, BYTE_ENCODERS } from './stringBytes'
+import { SYNC_OPERATIONS } from './synchronization'
+import { compiler, scalarId, type RustCompiler } from './rustCompiler'
+
+const DAY_FIELDS = ['YEAR', 'MONTH', 'DAY']
+const CLOCK_FIELDS = ['HOUR', 'MINUTE', 'SECOND', 'MILLISECOND']
+const CALENDAR_BUILDERS: Readonly<Record<string, { inputs: string[]; ret: ScalarType }>> = {
+  CONCAT_DATE: { inputs: DAY_FIELDS, ret: 'DATE' },
+  CONCAT_LDATE: { inputs: DAY_FIELDS, ret: 'LDATE' },
+  CONCAT_TOD: { inputs: CLOCK_FIELDS, ret: 'TOD' },
+  CONCAT_LTOD: { inputs: CLOCK_FIELDS, ret: 'LTOD' },
+  CONCAT_DT: { inputs: [...DAY_FIELDS, ...CLOCK_FIELDS], ret: 'DT' },
+  CONCAT_LDT: { inputs: [...DAY_FIELDS, ...CLOCK_FIELDS], ret: 'LDT' },
+}
 
 /**
- * IEC's time and date functions: two operands of fixed types, one operator between them. The set is IEC
- * 61131-3's standard functions on durations and calendar values, 2nd edition, cross-checked against MATIEC (the
- * conformance oracle, which compiles each one); `MUL_TIME` and `DIV_TIME` are the 3rd edition's names for
+ * Time and date functions with two operands and one operator. The short forms from the 2nd edition
+ * are cross-checked against MATIEC. `MUL_TIME` and `DIV_TIME` are the 3rd edition's names for
  * `MULTIME` and `DIVTIME` (STruC++ accepts both spellings, MATIEC only the old one). `null` as the second
  * operand type means any number: a duration scales by an integer or a real.
  */
@@ -36,10 +43,25 @@ const TIME_FUNCTIONS: Readonly<Record<string, { args: [ScalarType, ScalarType | 
   SUB_DT_DT: { args: ['DT', 'DT'], ret: 'TIME', op: '-' },
   // a DATE and a TIME_OF_DAY are the two halves of a DATE_AND_TIME, so joining them is a sum
   CONCAT_DATE_TOD: { args: ['DATE', 'TOD'], ret: 'DT', op: '+' },
+  CONCAT_DATE_LTOD: { args: ['DATE', 'LTOD'], ret: 'LDT', op: '+' },
+  ADD_LTIME: { args: ['LTIME', 'LTIME'], ret: 'LTIME', op: '+' },
+  SUB_LTIME: { args: ['LTIME', 'LTIME'], ret: 'LTIME', op: '-' },
+  MUL_LTIME: { args: ['LTIME', null], ret: 'LTIME', op: '*' },
+  DIV_LTIME: { args: ['LTIME', null], ret: 'LTIME', op: '/' },
+  ADD_LTOD_LTIME: { args: ['LTOD', 'LTIME'], ret: 'LTOD', op: '+' },
+  ADD_LDT_LTIME: { args: ['LDT', 'LTIME'], ret: 'LDT', op: '+' },
+  SUB_LTOD_LTIME: { args: ['LTOD', 'LTIME'], ret: 'LTOD', op: '-' },
+  SUB_LDT_LTIME: { args: ['LDT', 'LTIME'], ret: 'LDT', op: '-' },
+  SUB_LDATE_LDATE: { args: ['LDATE', 'LDATE'], ret: 'LTIME', op: '-' },
+  SUB_LTOD_LTOD: { args: ['LTOD', 'LTOD'], ret: 'LTIME', op: '-' },
+  SUB_LDT_LDT: { args: ['LDT', 'LDT'], ret: 'LTIME', op: '-' },
+  CONCAT_LDATE_LTOD: { args: ['LDATE', 'LTOD'], ret: 'LDT', op: '+' },
 }
 
 /** The fixed-name builtins (the conversion family `X_TO_Y` is recognised separately). */
 const FN_NAMES = new Set<string>([
+  'LOWER_BOUND', 'UPPER_BOUND',
+  ...Object.keys(BYTE_DECODERS), ...Object.keys(BYTE_ENCODERS),
   'ABS', 'MIN', 'MAX', 'LIMIT', 'SEL', 'MUX',
   'SQRT', 'LN', 'LOG', 'EXP', 'EXPT', 'SIN', 'COS', 'TAN', 'ASIN', 'ACOS', 'ATAN',
   'TRUNC', 'SHL', 'SHR', 'ROL', 'ROR',
@@ -49,12 +71,14 @@ const FN_NAMES = new Set<string>([
   'GT', 'GE', 'EQ', 'LE', 'LT', 'NE',
   // the string library. Positions are 1-based (IEC), and the whole set is CONCAT-centric
   // because IEC has no string `+` - see runtime.ts for the clamping rules.
-  'LEN', 'LEFT', 'RIGHT', 'MID', 'CONCAT', 'INSERT', 'DELETE', 'REPLACE', 'FIND',
+  'LEN', 'LEN_MAX', 'LEN_CODE_UNIT', 'LEFT', 'RIGHT', 'MID', 'CONCAT', 'INSERT', 'DELETE', 'REPLACE', 'FIND',
   // BCD is an encoding carried in a bit string, not a scalar type, so these two cannot be
   // spelled by the generic `<src>_TO_<dst>` rule below and have to be named here.
   'BCD_TO_INT', 'INT_TO_BCD',
+  ...Object.keys(UNARY_LIBRARY),
   // the time and date library (IEC Table 30), each one an operator of the calendar table below
   ...Object.keys(TIME_FUNCTIONS),
+  ...Object.keys(CALENDAR_BUILDERS),
 ])
 
 
@@ -62,7 +86,7 @@ const FN_NAMES = new Set<string>([
  * The calendar operators: IEC's table of time functions written as `+` and `-`, and nothing beyond it.
  * Measured against MATIEC: it builds every pair below and refuses every other, TIME on the LEFT
  * of a `+` and a DATE plus a TIME included ("Data type mismatch for '+' expression"). A TOD or DT result
- * is checked against its range by the backends (runtime.ts `calendarValue`).
+ * is checked against its range by the generated scan body.
  */
 const CALENDAR_OPERATORS: Readonly<Record<string, ScalarType>> = {
   'TOD + TIME': 'TOD',
@@ -72,12 +96,20 @@ const CALENDAR_OPERATORS: Readonly<Record<string, ScalarType>> = {
   'DATE - DATE': 'TIME',
   'TOD - TOD': 'TIME',
   'DT - DT': 'TIME',
+  'LTOD + LTIME': 'LTOD',
+  'LDT + LTIME': 'LDT',
+  'LTOD - LTIME': 'LTOD',
+  'LDT - LTIME': 'LDT',
+  'LDATE - LDATE': 'LTIME',
+  'LTOD - LTOD': 'LTIME',
+  'LDT - LDT': 'LTIME',
 }
 
 /** The type of `lt op rt` where one side is a calendar type, or why it has none. */
 export function calendarOperatorType(op: string, lt: ScalarType, rt: ScalarType): { t: ScalarType } | { error: string } {
   const t = CALENDAR_OPERATORS[`${lt} ${op} ${rt}`]
   if (t) return { t }
+  if (isLongTime(lt) || isLongTime(rt)) return { error: `${lt} ${op} ${rt} is not defined. Add or subtract an LTIME from an LTOD or LDT, or subtract two calendar values of the same type` }
   if (op === '+' && lt === 'DATE' && rt === 'TIME') return { error: 'a DATE has no time of day to add a TIME to; make it a DT first: CONCAT_DATE_TOD(d, TOD#00:00:00) + t' }
   if (op === '+' && isTime(lt) && isCalendar(rt)) return { error: `write the ${rt} first: ${rt} + TIME` }
   if (op === '+' || op === '-') {
@@ -89,8 +121,20 @@ export function calendarOperatorType(op: string, lt: ScalarType, rt: ScalarType)
 /** A conversion into or out of a calendar type exists only where IEC and both reference compilers agree on
  *  what it means: to and from STRING (the literal), and a DT taken apart. Why any other one does not. */
 function calendarConversionError(src: ScalarType, dst: ScalarType): string | null {
+  if (isCharacter(src) || isCharacter(dst)) {
+    if (isString(src) && isString(dst)) return null
+    const other = isCharacter(src) ? dst : src
+    if (!['BYTE', 'WORD', 'DWORD', 'USINT', 'UINT', 'UDINT'].includes(other)) return `${src}_TO_${dst} needs an unsigned character code or text`
+    return null
+  }
   if (!isCalendar(src) && !isCalendar(dst)) return null
   if (src === dst || isString(src) || isString(dst)) return null
+  if (isLongTime(src) || isLongTime(dst)) {
+    const from = src.replace(/^L/, '')
+    const to = dst.replace(/^L/, '')
+    if (from === to || (from === 'DT' && (to === 'DATE' || to === 'TOD'))) return null
+    return `${src}_TO_${dst} does not exist. Convert between the same calendar types or take the date or time of day from a timestamp`
+  }
   if (src === 'DT' && (dst === 'DATE' || dst === 'TOD')) return null
   if (isTime(src) || isTime(dst)) return `${src}_TO_${dst} does not exist: a duration and a point in time are different things (tod - TOD#00:00:00 is a TOD's TIME since midnight)`
   if (dst === 'DT' && isCalendar(src)) return `${src}_TO_DT does not exist: join a DATE and a TOD with CONCAT_DATE_TOD`
@@ -104,7 +148,9 @@ function calendarConversionError(src: ScalarType, dst: ScalarType): string | nul
  * otherwise carry a WSTRING into a STRING with no conversion written. Why the argument is refused, or null.
  */
 function textKindError(src: ScalarType, dst: ScalarType, arg: ScalarType): string | null {
-  if (!isString(arg) || arg === src || (!isString(src) && arg !== 'WSTRING')) return null
+  if (isCharacter(src) && arg !== src) return `${src}_TO_${dst} needs ${src}, got ${arg}`
+  if (isCharacter(dst) && !isString(src) && !isInt(arg)) return `${src}_TO_${dst} needs a character code, got ${arg}`
+  if (!isString(arg) || arg === src || (!isString(src) && arg === 'STRING' && !isCharacter(dst))) return null
   return `${src}_TO_${dst} converts from ${src}, got ${arg}${isString(src) ? ` (write ${arg}_TO_${src}(...) first)` : ''}`
 }
 
@@ -132,9 +178,10 @@ const COMPARISONS: Record<string, string> = { GT: '>', GE: '>=', EQ: '===', LE: 
 
 /** Every builtin function name, for editor highlighting / autocomplete (conversions excluded - open-ended). */
 export const BUILTIN_FUNCTIONS: readonly string[] = [...FN_NAMES].sort()
+/** ST also accepts statements and calls that operate on block instances. */
+export const ST_FUNCTIONS: readonly string[] = [...BUILTIN_FUNCTIONS, 'ASSERT', ...SYNC_OPERATIONS].sort()
 
-/** Parse a `<src>_TO_<dst>` conversion name into its scalar endpoints, or null if not one. Memoized: the
- *  interpreter asks on every call of a conversion, and the answer is a pure function of the name. */
+/** Cache scalar conversion names and failed lookups for repeated source queries. */
 const convCache = new Map<string, { src: ScalarType; dst: ScalarType } | null>()
 function parseConv(name: string): { src: ScalarType; dst: ScalarType } | null {
   let r = convCache.get(name)
@@ -160,6 +207,7 @@ function parseConvUncached(name: string): { src: ScalarType; dst: ScalarType } |
  *  after its selector `K`). Every other one has the fixed parameters `STANDARD_PARAMS` lists, or just `IN`. */
 const EXTENSIBLE = new Set(['ADD', 'MUL', 'MAX', 'MIN', 'CONCAT', 'GT', 'GE', 'EQ', 'LE', 'LT'])
 const STANDARD_PARAMS: Readonly<Record<string, readonly string[]>> = {
+  LOWER_BOUND: ['ARR', 'DIM'], UPPER_BOUND: ['ARR', 'DIM'],
   LIMIT: ['MN', 'IN', 'MX'],
   SEL: ['G', 'IN0', 'IN1'],
   SHL: ['IN', 'N'], SHR: ['IN', 'N'], ROL: ['IN', 'N'], ROR: ['IN', 'N'],
@@ -170,6 +218,7 @@ const STANDARD_PARAMS: Readonly<Record<string, readonly string[]>> = {
   FIND: ['IN1', 'IN2'],
   SUB: ['IN1', 'IN2'], DIV: ['IN1', 'IN2'], NE: ['IN1', 'IN2'], EXPT: ['IN1', 'IN2'],
   ...Object.fromEntries(Object.keys(TIME_FUNCTIONS).map((n) => [n, ['IN1', 'IN2']])),
+  ...Object.fromEntries(Object.entries(CALENDAR_BUILDERS).map(([n, def]) => [n, def.inputs])),
 }
 
 /**
@@ -196,34 +245,152 @@ export function conversionNames(): string[] {
   return out
 }
 
+/** Intern formal names locally. A numbered extensible input keeps its ordinal so Rust
+ *  can distinguish a gap from an unknown pin without receiving the source text. */
+function orderedPins(rust: RustCompiler, name: string, inputs: readonly string[], extensible: boolean, names: readonly string[]): number[] | undefined {
+  const mode = name === 'MUX' ? 2 : extensible ? 1 : name === 'LOWER_BOUND' || name === 'UPPER_BOUND' ? 3 : 0
+  const symbols = new Map<string, number>()
+  const pin = (input: string): number => {
+    const key = input.toUpperCase()
+    if (extensible && /^IN(0|[1-9]\d*)$/.test(key)) return Math.min(0x7fffffff, Number(key.slice(2)) + 1)
+    if (!symbols.has(key)) symbols.set(key, 0x80000000 + symbols.size)
+    return symbols.get(key)!
+  }
+  const packet = new Uint32Array(4 + inputs.length + names.length)
+  packet.set([11, 0, mode, inputs.length])
+  inputs.forEach((input, i) => { packet[4 + i] = pin(input) })
+  names.forEach((input, i) => { packet[4 + inputs.length + i] = pin(input) })
+  const result = rust.plan(packet)
+  if (result.length) return Array.from(result, index => index - 1)
+}
+
+// Overload groups in engine/plc-compiler/src/standard.rs. Fixed input and result
+// signatures travel with the request so the catalog stays in one place.
+const STANDARD_GROUP: Readonly<Record<string, number>> = {
+  MOVE: 1, ABS: 2, MIN: 3, MAX: 3, LIMIT: 4, SEL: 5, MUX: 6,
+  SQRT: 7, LN: 7, LOG: 7, EXP: 7, SIN: 7, COS: 7, TAN: 7, ASIN: 7, ACOS: 7, ATAN: 7,
+  EXPT: 8, TRUNC: 9, SHL: 10, SHR: 10, ROL: 10, ROR: 10, BCD_TO_INT: 11, INT_TO_BCD: 12,
+  LEN: 13, LEN_MAX: 14, LEN_CODE_UNIT: 14, FIND: 15, LEFT: 16, RIGHT: 16, MID: 17, DELETE: 17,
+  INSERT: 18, REPLACE: 19, CONCAT: 20, ADD: 21, SUB: 22, MUL: 23, DIV: 24,
+  GT: 25, GE: 25, EQ: 25, LE: 25, LT: 25, NE: 25,
+}
+
+const OMITTED = 0xffffffff
+function standardTypes(rust: RustCompiler, name: string, types: readonly (ScalarType | null)[], defaults: boolean, first?: Expr): Uint32Array | undefined {
+  let group = STANDARD_GROUP[name]
+  let a = 0, b = 0, c = 0
+  if (group === 14) {
+    const capacity = first && 'maxLen' in first ? first.maxLen : undefined
+    a = first?.node === 'str' ? codeUnits(first.value, first.t) : capacity ?? 0
+    b = first && name === 'LEN_MAX' && capacity === undefined ? 1 : 0
+  } else if (!group) {
+    const builder = CALENDAR_BUILDERS[name]
+    const tf = TIME_FUNCTIONS[name]
+    const cv = parseConv(name)
+    const unary = UNARY_LIBRARY[name]
+    if (builder) {
+      group = 26
+      a = builder.inputs.length
+      b = scalarId[builder.ret]
+    } else if (tf) {
+      group = 27
+      a = scalarId[tf.args[0]]
+      b = tf.args[1] ? scalarId[tf.args[1]] : OMITTED
+      c = scalarId[tf.ret]
+    } else if (cv) {
+      group = 28
+      a = scalarId[cv.src]
+      b = scalarId[cv.dst]
+    } else if (unary) {
+      group = 29
+      a = unary.input ? scalarId[unary.input] : OMITTED
+      b = scalarId[unary.result]
+      c = unary.input ? 0 : unary.op === 'convert' ? 3 : unary.op === 'validBcd' || unary.op === 'unpack' ? 2 : 1
+    } else return
+  }
+  const packet = new Uint32Array(6 + types.length)
+  packet.set([11, defaults ? 1 : 2, group, a, b, c])
+  for (let i = 0; i < types.length; i++) {
+    const t = types[i]
+    if (t === undefined || (t !== null && scalarId[t] === undefined)) return
+    packet[6 + i] = t === null ? OMITTED : scalarId[t]
+  }
+  const result = rust.plan(packet)
+  if (result.length) return result
+}
+
 /**
  * A formal call of a standard function (`LIMIT(MN := 0, IN := x, MX := 10)`), as the positions of the
  * arguments given: `order[k]` is the index, among the arguments as written, of the one that goes in place
- * `k`. The names are IEC 61131-3's standard input names, cross-checked against MATIEC (the conformance oracle). A standard
- * function has no initial values to fall back on, so every input is given; an extensible one takes
- * `IN1`..`INn` with none missing.
+ * `k`, or -1 for an omitted input. Extensible inputs run through the highest named one, including gaps.
  */
-export function orderStandardArgs(name: string, names: readonly string[], pos: SourcePos): number[] {
-  const given = names.map((n) => n.toUpperCase())
-  const fail = (why: string): never => {
-    throw new StError(`'${name}' ${why}`, pos, name.length)
+export function orderStandardArgs(name: string, names: readonly string[], reject: (message: string) => never): number[] {
+  const { inputs, extensible } = standardInputs(name)
+  const rust = compiler()
+  const planned = rust && orderedPins(rust, name, inputs, extensible, names)
+  if (planned) return planned
+  const fail = (why: string): never => reject(`'${name}' ${why}`)
+  const given = new Map<number, number>()
+  let count = name === 'MUX' ? 2 : inputs.length
+  names.forEach((n, k) => {
+    const pin = n.toUpperCase()
+    const i = extensible && /^IN(0|[1-9]\d*)$/.test(pin)
+      ? Number(pin.slice(2)) + (name === 'MUX' ? 1 : -1)
+      : inputs.indexOf(pin)
+    if (i < 0) fail(`has no input '${pin}' (its inputs are ${inputs.join(', ')}${extensible ? ', ...' : ''})`)
+    if (given.has(i)) fail(`input '${pin}' is given twice`)
+    given.set(i, k)
+    count = Math.max(count, i + 1)
+  })
+  // Bound the number of synthetic expressions a short input like IN999999999 can request.
+  if (count - names.length > 256) fail('cannot omit more than 256 inputs')
+  if ((name === 'LOWER_BOUND' || name === 'UPPER_BOUND') && count !== names.length) fail('requires an array and a dimension')
+  return Array.from({ length: count }, (_, i) => given.get(i) ?? -1)
+}
+
+/** Fill holes after checking the supplied arguments. The resulting call goes through the same type
+ *  checks and execution paths as one with the defaults written out. */
+export function defaultStandardArgs(name: string, order: number[], args: Expr[], pos: SourcePos): Expr[] {
+  const rust = compiler()
+  const planned = rust && standardTypes(rust, name, order.map(k => k < 0 ? null : args[k]!.t!), true)
+  const pins = standardInputs(name).inputs
+  const selector = name === 'SEL' || name === 'MUX'
+  const values = planned ? [] : order.slice(selector ? 1 : 0).flatMap(k => k < 0 ? [] : [args[k]!.t!])
+  const common = values.length ? values.reduce(widen) : undefined
+  const first = args[order[0]!]?.t
+  const duration = values.some(isTime)
+  function omittedType(i: number): ScalarType | undefined {
+    const tf = TIME_FUNCTIONS[name]
+    if (tf) return tf.args[i] ?? 'INT'
+    if (CALENDAR_BUILDERS[name]) return 'INT'
+    if (selector && i === 0) return name === 'SEL' ? 'BOOL' : 'INT'
+    switch (name) {
+      case 'SHL': case 'SHR': case 'ROL': case 'ROR': case 'EXPT':
+        return i === 0 ? undefined : 'INT'
+      case 'LEFT': case 'RIGHT': case 'MID': case 'DELETE': case 'INSERT': case 'REPLACE': case 'FIND':
+        return pins[i] === 'L' || pins[i] === 'P' ? 'INT' : values.find(isString)
+      case 'MUL': case 'DIV':
+        if (duration) return 'INT'
+        break
+      case 'ADD': case 'SUB':
+        // A duration alone on the right doesn't distinguish a duration from a timestamp on the left.
+        if (i === 0 && duration) return undefined
+        if (first && isCalendar(first) && first !== 'DATE' && first !== 'LDATE') {
+          // A timestamp minus a duration and a difference of two timestamps have different result types.
+          return name === 'SUB' ? undefined : isLongTime(first) ? 'LTIME' : 'TIME'
+        }
+        break
+    }
+    return common
   }
-  const twice = given.find((n, i) => given.indexOf(n) !== i)
-  if (twice !== undefined) fail(`input '${twice}' is given twice`)
-  let params: readonly string[]
-  if (EXTENSIBLE.has(name) || name === 'MUX') {
-    const first = name === 'MUX' ? 0 : 1
-    // up to the highest one named, so a gap is reported as the input missing rather than as the one after it
-    const top = Math.max(first - 1, ...given.flatMap((n) => (/^IN\d+$/.test(n) ? [Number(n.slice(2))] : [])))
-    params = [...(name === 'MUX' ? ['K'] : []), ...Array.from({ length: top - first + 1 }, (_, i) => `IN${first + i}`)]
-  } else {
-    params = STANDARD_PARAMS[name] ?? ['IN']
-  }
-  const unknown = given.find((n) => !params.includes(n))
-  if (unknown !== undefined) fail(`has no input '${unknown}' (its inputs are ${params.join(', ')}${EXTENSIBLE.has(name) || name === 'MUX' ? ', ...' : ''})`)
-  const missing = params.find((p) => !given.includes(p))
-  if (missing !== undefined) fail(`input '${missing}' is not given; a standard function takes every input`)
-  return params.map((p) => given.indexOf(p))
+  return order.map((k, i): Expr => {
+    if (k >= 0) return args[k]!
+    const t = planned ? SCALAR_TYPES[planned[i]!] : omittedType(i)
+    if (!t) throw new StError(`'${name}' cannot infer the type of omitted input '${pins[i]}'`, pos, name.length)
+    if (t === 'BOOL') return { node: 'bool', value: false, t, pos }
+    if (isStringType(t)) return { node: 'str', value: isCharacter(t) ? '\0' : '', declared: t, t, pos }
+    return { node: 'num', value: 0, real: isReal(t), declared: t, t, pos, ...(is64(t) ? { big: '0' } : {}) }
+  })
 }
 
 /** True when `name` is a standard function (so the checker resolves it as a builtin, not a user FUNCTION). */
@@ -245,9 +412,8 @@ function needNum(name: string, t: ScalarType, pos: SourcePos): ScalarType {
 }
 
 /**
- * ADD, SUB, MUL and DIV over durations and dates: exactly the operators' rules (checkExpr.ts
- * `inferTimeBinary`, and `calendarOperatorType` above), so `ADD(tod, t)` and `tod + t` cannot disagree.
- * ADD chains left to right; a duration scales by a plain number, and nothing else mixes with one.
+ * ADD, SUB, MUL and DIV on durations and dates follow the corresponding operators.
+ * ADD chains left to right. A duration scales by a plain number.
  */
 function timeArithType(name: string, op: '+' | '-' | '*' | '/', types: ScalarType[], pos: SourcePos): ScalarType {
   const fail = (why: string): never => {
@@ -260,7 +426,8 @@ function timeArithType(name: string, op: '+' | '-' | '*' | '/', types: ScalarTyp
         const r = calendarOperatorType(op, acc, t)
         return 'error' in r ? fail(r.error) : r.t
       }
-      return isTime(acc) && isTime(t) ? 'TIME' : fail(`${op} on TIME needs both operands to be TIME (a duration plus a number is ambiguous)`)
+      const duration = isTime(acc) ? acc : t
+      return isTime(acc) && acc === t ? acc : fail(`${op} needs both operands to be ${duration}, got ${acc} and ${t}`)
     })
   }
   if (types.some(isCalendar)) fail(`${op} is not defined on ${types.find(isCalendar)}`)
@@ -268,7 +435,7 @@ function timeArithType(name: string, op: '+' | '-' | '*' | '/', types: ScalarTyp
   const numbers = types.filter((t) => (isInt(t) || isReal(t)) && !isBitString(t)).length
   const scales = op === '*' ? durations === 1 && numbers === types.length - 1 : types.length === 2 && isTime(types[0]!) && numbers === 1
   if (!scales) fail(op === '*' ? 'a duration is multiplied by plain numbers only, one duration at a time' : 'a duration is divided by a plain number only')
-  return 'TIME'
+  return types.find(isTime)!
 }
 
 /** Durations and dates are ordered, but each only against its own kind: `MAX(tod, t)` means nothing, and
@@ -287,6 +454,7 @@ function needOrdered(name: string, t: ScalarType, pos: SourcePos): ScalarType {
 }
 /** The string library takes STRING (or WSTRING) where it says STRING - no silent stringification. */
 function needString(name: string, t: ScalarType, pos: SourcePos): ScalarType {
+  if (isCharacter(t)) throw new StError(`'${name}' takes a string. Convert ${t} to ${t.replace('CHAR', 'STRING')} first`, pos, name.length)
   if (!isString(t)) throw new StError(`'${name}' needs a STRING argument (write ${t}_TO_STRING(...))`, pos, name.length)
   return t
 }
@@ -347,15 +515,46 @@ function combineSelectands(name: string, types: ScalarType[], pos: SourcePos): S
 }
 
 /** Validate a builtin call's arguments and return its result type. Assumes `isBuiltinFunc(name)`. */
-export function builtinResultType(name: string, argTypes: ScalarType[], pos: SourcePos): ScalarType {
+export function builtinResultType(name: string, argTypes: ScalarType[], pos: SourcePos, first?: Expr): ScalarType {
+  if (BYTE_ENCODERS[name]) throw new StError(`assign ${name} directly to a one-dimensional ARRAY OF BYTE`, pos)
+  if (BYTE_DECODERS[name]) throw new StError(`${name} needs a one-dimensional ARRAY OF BYTE`, pos)
+  if (name === 'LOWER_BOUND' || name === 'UPPER_BOUND') throw new StError(`${name} requires an array and a dimension`, pos)
+  // Rejections use the source-aware checks below for the original diagnostic and span.
+  const rust = compiler()
+  const planned = rust && standardTypes(rust, name, argTypes, false, first)
+  if (planned) return SCALAR_TYPES[planned[0]!]!
   const cv = parseConv(name)
   if (cv) {
     arity(name, argTypes.length, 1, 1, pos)
     const why = calendarConversionError(cv.src, cv.dst) ?? textKindError(cv.src, cv.dst, argTypes[0]!)
     if (why !== null) throw new StError(why, pos, name.length)
+    const arg = argTypes[0]!
+    if ((isLongTime(cv.src) || isLongTime(cv.dst) || isLongTime(arg)) && cv.src !== arg &&
+        (isCalendar(cv.src) || isTime(cv.src) || isString(cv.src) || isCalendar(arg) || isTime(arg) || isString(arg))) {
+      throw new StError(`${name} needs ${cv.src}, got ${arg}`, pos, name.length)
+    }
     return cv.dst
   }
   const n = argTypes.length
+  const unary = UNARY_LIBRARY[name]
+  if (unary) {
+    arity(name, n, 1, 1, pos)
+    const arg = argTypes[0]!
+    const t = unaryResult(name, unary, arg, pos)
+    if (unary.op === 'convert') {
+      const why = calendarConversionError(arg, t)
+      if (why) throw new StError(why, pos, name.length)
+    }
+    return t
+  }
+  const builder = CALENDAR_BUILDERS[name]
+  if (builder) {
+    arity(name, n, builder.inputs.length, builder.inputs.length, pos)
+    argTypes.forEach((t, i) => {
+      if (!isInt(t) || isBitString(t)) throw new StError(`'${name}' ${builder.inputs[i]} needs an integer, got ${t}`, pos, name.length)
+    })
+    return builder.ret
+  }
   const tf = TIME_FUNCTIONS[name]
   if (tf) {
     arity(name, n, 2, 2, pos)
@@ -426,6 +625,14 @@ export function builtinResultType(name: string, argTypes: ScalarType[], pos: Sou
       return argTypes[0]! // MOVE is the assignment operator as a function: type in, type out
     // ---- string library (IEC Table 26). Lengths/positions are ordinary integers. Each takes STRING or WSTRING,
     // never the two together, and answers the kind it was given. ----
+    case 'LEN_MAX': case 'LEN_CODE_UNIT': {
+      arity(name, n, 1, 1, pos)
+      needString(name, argTypes[0]!, pos)
+      const capacity = first && 'maxLen' in first ? first.maxLen : undefined
+      if (first && name === 'LEN_MAX' && capacity === undefined) throw new StError('LEN_MAX needs a string with a declared capacity', first.pos)
+      const length = first?.node === 'str' ? codeUnits(first.value, first.t) : capacity
+      return length !== undefined && length > 32767 ? 'DINT' : 'INT'
+    }
     case 'LEN':
       arity(name, n, 1, 1, pos)
       needString(name, argTypes[0]!, pos)
@@ -481,212 +688,4 @@ export function builtinResultType(name: string, argTypes: ScalarType[], pos: Sou
     return 'BOOL'
   }
   throw new StError(`unknown function '${name}'`, pos, name.length) // unreachable behind isBuiltinFunc
-}
-
-// ---- interpretation ----
-
-/** Coerce a computed number to its result type - integers wrap, REAL rounds to f32. */
-function coerceNum(rt: ScalarType, x: number): number {
-  return wrap(rt, x)
-}
-
-/**
- * A builtin's dispatch decided once, for a call site whose name, result type and argument count are fixed: a function
- * of exactly those positional arguments that computes what {@link evalBuiltin} computes, or null where none is
- * specialised (the caller keeps evalBuiltin). Only cases that cannot throw are specialised - numeric conversions, ABS,
- * two-argument MIN / MAX, LIMIT - so a call site needs no positioned-fault wrapper. evalBuiltin resolves the name on
- * every call (a conversion parse, a time-function lookup, a string switch) and MIN / MAX spread a fresh array; the
- * generated scan engine (scanCodegen.ts) calls these instead. builtins.test.ts holds every case to evalBuiltin.
- */
-export function builtinFor(name: string, rt: ScalarType, arity: number): ((a: Value, b: Value, c: Value) => Value) | null {
-  const cv = parseConv(name)
-  if (cv) {
-    const { src, dst } = cv
-    // a STRING or calendar conversion parses or formats, and may fault: it keeps evalBuiltin's positioned path
-    if (arity !== 1 || isString(src) || isString(dst) || isCalendar(src) || isCalendar(dst)) return null
-    return (a) => conv(src, dst, a)
-  }
-  // (a 64-bit result is computed in bigints, which is evalBuiltin's)
-  if (isString(rt) || is64(rt) || TIME_FUNCTIONS[name]) return null
-  switch (name) {
-    case 'ABS': return arity === 1 ? (a) => coerceNum(rt, Math.abs(num(a))) : null
-    case 'MIN': return arity === 2 ? (a, b) => coerceNum(rt, Math.min(num(a), num(b))) : null
-    case 'MAX': return arity === 2 ? (a, b) => coerceNum(rt, Math.max(num(a), num(b))) : null
-    case 'LIMIT': return arity === 3 ? (a, b, c) => coerceNum(rt, Math.min(Math.max(num(b), num(a)), num(c))) : null
-  }
-  return null
-}
-
-/**
- * How a comparison function compares its arguments when one is a 64-bit integer, by their static types (the
- * operators' rule, runtime.ts): 'big', every argument a whole number, compared exactly; 'num', a real or a duration
- * among them, so each is compared as a number. Null for any other call. A caller hands the arguments over in that
- * form ({@link comparisonArgs}), since a value alone does not say whether it was a whole number's or a real's.
- */
-export function comparisonMode(name: string, args: readonly Expr[]): 'big' | 'num' | null {
-  if (COMPARISONS[name] === undefined) return null
-  let wide = false
-  let whole = true
-  for (const a of args) {
-    if (is64(a.t)) wide = true
-    else if (a.t === undefined || !isInt(a.t)) whole = false
-  }
-  return wide ? (whole ? 'big' : 'num') : null
-}
-
-/** A comparison function's arguments in the form {@link comparisonMode} says it compares them in. */
-export function comparisonArgs(mode: 'big' | 'num', args: Value[]): Value[] {
-  return mode === 'big' ? args.map(big) : args.map((a) => (typeof a === 'bigint' ? Number(a) : a))
-}
-
-/** Evaluate a builtin call given its result type and already-evaluated scalar args. A 64-bit result is a bigint
- *  held to its type, and no other result is one, whatever the arguments were. */
-export function evalBuiltin(name: string, rt: ScalarType, args: Value[]): Value {
-  const r = evalRaw(name, rt, args)
-  if (is64(rt)) return wrap64(rt, big(r))
-  return typeof r === 'bigint' ? (rt === 'BOOL' ? r !== 0n : isString(rt) ? r.toString() : Number(r)) : r
-}
-
-/** A 64-bit builtin's arguments, each converted to the result type first (runtime.ts). */
-const wide = (rt: ScalarType, args: Value[]): bigint[] => args.map((a) => wrap64(rt, big(a)))
-
-function evalRaw(name: string, rt: ScalarType, args: Value[]): Value {
-  const cv = parseConv(name)
-  if (cv) return conv(cv.src, cv.dst, args[0]!)
-  const tf = TIME_FUNCTIONS[name]
-  if (tf) return timeResult(rt, tf.op, num(args[0]!), num(args[1]!))
-  if (is64(rt)) {
-    switch (name) {
-      case 'ABS': {
-        const v = big(args[0]!)
-        return v < 0n ? -v : v
-      }
-      case 'MIN': return wide(rt, args).reduce((a, b) => (b < a ? b : a))
-      case 'MAX': return wide(rt, args).reduce((a, b) => (b > a ? b : a))
-      case 'LIMIT': {
-        const [lo, v, hi] = wide(rt, args) as [bigint, bigint, bigint]
-        const floor = v > lo ? v : lo
-        return floor < hi ? floor : hi
-      }
-      case 'SHL': case 'SHR': case 'ROL': case 'ROR': return shift64(name, rt, big(args[0]!), num(args[1]!))
-      case 'ADD': return wide(rt, args).reduce((a, b) => wrap64(rt, a + b))
-      case 'MUL': return wide(rt, args).reduce((a, b) => wrap64(rt, a * b))
-      case 'SUB': case 'DIV': {
-        const [a, b] = wide(rt, args) as [bigint, bigint]
-        if (name === 'SUB') return a - b
-        if (b === 0n) throw new Error('division by zero')
-        return a / b
-      }
-    }
-  }
-  switch (name) {
-    case 'ABS': return coerceNum(rt, Math.abs(num(args[0]!)))
-    // MIN/MAX/LIMIT are generic over ordered values: on STRING they order lexicographically
-    // (by character code, the same order the comparison operators use)
-    case 'MIN':
-      if (isString(rt)) return args.map(str).reduce((a, b) => (b < a ? b : a))
-      return coerceNum(rt, Math.min(...args.map(num)))
-    case 'MAX':
-      if (isString(rt)) return args.map(str).reduce((a, b) => (b > a ? b : a))
-      return coerceNum(rt, Math.max(...args.map(num)))
-    case 'LIMIT': {
-      if (isString(rt)) {
-        const [lo, v, hi] = [str(args[0]!), str(args[1]!), str(args[2]!)]
-        return v < lo ? lo : v > hi ? hi : v
-      }
-      return coerceNum(rt, Math.min(Math.max(num(args[1]!), num(args[0]!)), num(args[2]!)))
-    }
-    case 'LEN': return wrap('INT', str(args[0]!).length)
-    case 'FIND': return wrap('INT', strFind(str(args[0]!), str(args[1]!)))
-    case 'LEFT': return strLeft(str(args[0]!), num(args[1]!))
-    case 'RIGHT': return strRight(str(args[0]!), num(args[1]!))
-    case 'MID': return strMid(str(args[0]!), num(args[1]!), num(args[2]!))
-    case 'INSERT': return strInsert(str(args[0]!), str(args[1]!), num(args[2]!))
-    case 'DELETE': return strDelete(str(args[0]!), num(args[1]!), num(args[2]!))
-    case 'REPLACE': return strReplace(str(args[0]!), str(args[1]!), num(args[2]!), num(args[3]!))
-    case 'CONCAT': return args.map(str).join('')
-    case 'SEL': return bool(args[0]!) ? args[2]! : args[1]!
-    case 'MUX': {
-      // a selector past the inputs, either way, answers 0
-      const k = num(args[0]!)
-      return k >= 0 && k < args.length - 1 ? args[1 + k]! : 0
-    }
-    // the real math set: computed in f64, and rounded to f32 when the result is a REAL,
-    // which is what a single-precision FPU produces
-    case 'SQRT': return coerceNum(rt, Math.sqrt(num(args[0]!)))
-    case 'LN': return coerceNum(rt, Math.log(num(args[0]!)))
-    case 'LOG': return coerceNum(rt, Math.log10(num(args[0]!)))
-    case 'EXP': return coerceNum(rt, Math.exp(num(args[0]!)))
-    case 'SIN': return coerceNum(rt, Math.sin(num(args[0]!)))
-    case 'COS': return coerceNum(rt, Math.cos(num(args[0]!)))
-    case 'TAN': return coerceNum(rt, Math.tan(num(args[0]!)))
-    case 'ASIN': return coerceNum(rt, Math.asin(num(args[0]!)))
-    case 'ACOS': return coerceNum(rt, Math.acos(num(args[0]!)))
-    case 'ATAN': return coerceNum(rt, Math.atan(num(args[0]!)))
-    case 'EXPT': return coerceNum(rt, Math.pow(num(args[0]!), num(args[1]!)))
-    case 'TRUNC': return wrap('DINT', Math.trunc(num(args[0]!)))
-    case 'SHL': return shl(rt, num(args[0]!), num(args[1]!))
-    case 'SHR': return shr(rt, num(args[0]!), num(args[1]!))
-    case 'ROL': return rol(rt, num(args[0]!), num(args[1]!))
-    case 'ROR': return ror(rt, num(args[0]!), num(args[1]!))
-    case 'BCD_TO_INT': return wrap('INT', bcdToInt(num(args[0]!)))
-    case 'INT_TO_BCD': return intToBcd('WORD', num(args[0]!))
-    case 'MOVE': return args[0]!
-  }
-  const va = VARIADIC_ARITH[name]
-  if (va) {
-    const vals = args.map(num)
-    // step by step, as `a + b + c` is: an integer wraps and a REAL rounds to f32 after each step, and a 32-bit
-    // product goes through Math.imul, as the `*` operator takes it (runtime.ts isInt32)
-    const step = isCalendar(rt) ? (x: number): number => x : (x: number): number => wrap(rt, x)
-    const x = va === '+' ? vals.reduce((a, b) => step(a + b)) : isInt32(rt) ? vals.reduce((a, b) => Math.imul(a | 0, b | 0)) : vals.reduce((a, b) => step(a * b))
-    return isCalendar(rt) ? calendarValue(rt, x) : coerceNum(rt, x)
-  }
-  if (BINARY_ARITH[name]) {
-    const [a, b] = [num(args[0]!), num(args[1]!)]
-    if (name === 'SUB') return isCalendar(rt) ? calendarValue(rt, a - b) : coerceNum(rt, a - b)
-    // DIV mirrors the `/` operator exactly: integers and durations truncate toward zero and
-    // fault on a zero divisor; reals stay IEEE
-    return isInt(rt) || isTime(rt) ? coerceNum(rt, idiv(a, b)) : coerceNum(rt, a / b)
-  }
-  const cmp = COMPARISONS[name]
-  if (cmp) {
-    // IEC comparison functions are chains: GT(a, b, c) is `a > b AND b > c`
-    for (let i = 0; i + 1 < args.length; i++) {
-      if (!compareOnce(cmp, args[i]!, args[i + 1]!)) return false
-    }
-    return true
-  }
-  throw new Error(`unknown builtin '${name}'`)
-}
-
-/** A time function's result: its operator, exactly as the `+ - * /` operators compute it on a duration or
- *  a date (a duration divides as an integer does, truncating), and a date checked against its range. */
-function timeResult(rt: ScalarType, op: '+' | '-' | '*' | '/', a: number, b: number): number {
-  const x = op === '+' ? a + b : op === '-' ? a - b : op === '*' ? a * b : idiv(a, b)
-  return isCalendar(rt) ? calendarValue(rt, x) : x
-}
-
-/** One link of a comparison chain, with the same BOOL/number/STRING handling as the operators. */
-function compareOnce(op: string, l: Value, r: Value): boolean {
-  if (typeof l === 'bigint' || typeof r === 'bigint') {
-    // two 64-bit whole numbers compare exactly; one beside anything else compares as a number (a caller that knows
-    // the arguments' types has already put them in one form: comparisonArgs)
-    if (typeof l === 'bigint' && typeof r === 'bigint') {
-      return op === '===' ? l === r : op === '!==' ? l !== r : op === '>' ? l > r : op === '>=' ? l >= r : op === '<' ? l < r : l <= r
-    }
-    l = num(l)
-    r = num(r)
-  }
-  if (op === '===' || op === '!==') {
-    const same = typeof l === 'boolean' || typeof r === 'boolean' ? bool(l) === bool(r) : l === r
-    return op === '===' ? same : !same
-  }
-  if (typeof l === 'string' || typeof r === 'string') {
-    const [a, b] = [str(l), str(r)]
-    return op === '>' ? a > b : op === '>=' ? a >= b : op === '<' ? a < b : a <= b
-  }
-  const a = num(l)
-  const b = num(r)
-  return op === '>' ? a > b : op === '>=' ? a >= b : op === '<' ? a < b : a <= b
 }

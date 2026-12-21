@@ -7,9 +7,9 @@ import { describe, expect, it } from 'vitest'
 // "Vendor boundary"). What adapts one to it lives outside this repository, so nothing of any one of them is in it.
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
-const DIRS = ['src', 'docs', 'scripts', 'e2e', 'examples', 'public', 'apps/desktop']
-const TEXT = /\.(ts|tsx|mjs|cjs|js|md|json|html|css|c|h|st|ld)$/
-const SKIP = /(^|[\\/])(node_modules|release|vendor|out|shots|dist)([\\/]|$)|[\\/](_dbg-|_tmp-|_probe-|_repro-|_diag)/
+const DIRS = ['src', 'docs', 'scripts', 'e2e', 'examples', 'public', 'apps/native']
+const TEXT = /\.(ts|tsx|mjs|cjs|js|md|json|html|css|c|h|rs|st|ld|sfc|fbd)$/
+const SKIP = /(^|[\\/])(node_modules|release|target|vendor|out|shots|dist)([\\/]|$)|[\\/](_dbg-|_tmp-|_probe-|_repro-|_diag)/
 
 // The names are put together here so this file does not hold them. A compiler's runtime contract shows as a prefix on
 // its exported names, which a word beside it would not be.

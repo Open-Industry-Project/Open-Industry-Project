@@ -1,24 +1,19 @@
-// The program model both halves of the engine share: the checker (checker.ts), which resolves
-// and type-checks a parsed program, and the interpreter (walker.ts), which runs the result.
-//
-// Neither half owns what is here. These are facts about a checked program (how names fold, what a
-// type is, what holds state) rather than about IEC's rules or about running one, which is the
-// line a second language layer on this engine (the ladder) has to meet: it produces a checked
-// program in these terms, and the runtime keeps consuming it unchanged.
+// Program model shared by the PLC source tools and the typed controller host.
+// Both use the same identifier rules, declaration order and task metadata.
 
 import { bigOf, wrap64 } from './runtime'
 import type { Ast, ConfigurationDef, DataType, Decl, DeclType, EnumDef, Expr, FbDef, FbType, FuncDef, InterfaceDef, MethodDef, ScalarType, StructDef, SubrangeDef, TaskInfo } from './types'
 import { FB_TYPES, isArray, isStruct, isUserFb } from './types'
 
-/**
- * IEC 61131-3 identifiers are case-insensitive, so every name-keyed map here is keyed by
- * this fold. The checker then rewrites each reference in the AST to its *declaration's*
- * spelling, which is what makes the fold invisible downstream: the engines, the
- * watch table and the scene tag bindings all keep seeing the one spelling the
- * author actually declared, never an upper-cased one.
- */
+/** Match IEC identifiers case-insensitively while keeping the declared
+ * spelling for the watch table and scene tag bindings. */
 export function identKey(s: string): string {
   return s.toUpperCase()
+}
+
+/** Distinct dispatch slots for the two accessors, outside the identifier alphabet. */
+export function memberKey(name: string, property?: 'get' | 'set'): string {
+  return property ? `#${property}:${identKey(name)}` : identKey(name)
 }
 
 /** A builtin function block (TON/CTU/...). User FBs are `UserFbRef` objects. */
@@ -53,8 +48,7 @@ export type EnumDefMap = Map<string, EnumDef>
 export type SubrangeDefMap = Map<string, SubrangeDef>
 export type InterfaceDefMap = Map<string, InterfaceDef>
 
-/** What checking hands back: the annotated AST, the main program's resolved scope, and the
- *  definition namespaces the runtime instantiates from. */
+/** The annotated syntax tree, resolved main scope and definition namespaces. */
 export interface CheckedProgram {
   ast: Ast
   env: Env
@@ -95,36 +89,58 @@ export function controllerTags(ast: Ast): Decl[] {
   return ast.configuration ? ast.decls.filter((d) => d.section !== 'VAR_EXTERNAL') : []
 }
 
-/**
- * A checked CONFIGURATION's tasks, as every backend schedules them: the periodic tasks in
- * declaration order, each listing the program instances assigned to it in the order their PROGRAM
- * lines were written, and then, when any instance names no task, the step task holding
- * those. Both engines build their task list here, so they cannot disagree
- * about which program runs when.
- */
+/** Keep named tasks and each task's program instances in declaration order.
+ * Instances without a named task share the final step task. */
 export function taskTable(config: ConfigurationDef): TaskInfo[] {
   const tasks: TaskInfo[] = config.tasks.map((t) => ({
-    name: t.name,
-    kind: 'periodic',
-    periodSec: t.periodMs! / 1000,
+    name: config.resources.length > 1 ? `${t.resource}.${t.name}` : t.name,
+    kind: t.periodMs ? 'periodic' : 'event',
+    periodSec: (t.periodMs ?? 0) / 1000,
+    ...(t.trigger ? { trigger: t.trigger } : {}),
     priority: t.priority!,
-    programs: config.programs.filter((p) => p.task !== null && identKey(p.task) === identKey(t.name)).map((p) => p.name),
+    programs: config.programs.filter((p) => p.resource === t.resource && p.task === t.name).map((p) => p.name),
   }))
+  // Keep program membership separate. Bare-name aliases depend on the number of program instances.
+  for (const p of config.programs) for (const b of p.blockTasks ?? []) {
+    const index = config.tasks.findIndex((t) => t.resource === p.resource && t.name === b.task)
+    if (index >= 0) (tasks[index]!.blocks ??= []).push(`${p.name}.${b.name}`)
+  }
   const untasked = config.programs.filter((p) => p.task === null).map((p) => p.name)
   if (untasked.length > 0) tasks.push({ name: '', kind: 'step', periodSec: 0, priority: Infinity, programs: untasked })
   return tasks
 }
 
 /** One pass over every task, in the order a step where all of them come due at once runs them: by
- *  priority, declaration order breaking ties, and the step task (priority Infinity) last. */
+ *  periodic releases, event samples, then the step task. Priority and declaration order break ties. */
 export function passOrder(tasks: readonly TaskInfo[]): number[] {
-  return tasks.map((_, i) => i).sort((a, b) => tasks[a]!.priority - tasks[b]!.priority || a - b)
+  const stage = { periodic: 0, event: 1, step: 2 }
+  return tasks.map((_, i) => i).sort((a, b) => stage[tasks[a]!.kind] - stage[tasks[b]!.kind] || tasks[a]!.priority - tasks[b]!.priority || a - b)
 }
 
 /** A function's body sees its inputs/locals plus an implicit return variable named after it. */
 export function funcDecls(def: FuncDef): Decl[] {
-  return [...def.decls, { name: def.name, type: def.ret, init: null, maxLen: def.retMaxLen, range: def.retRange, section: 'VAR_TEMP', pos: def.pos }]
+  // Keep inherited defaults on the same result declaration across source queries.
+  let result = functionResults.get(def)
+  if (!result) {
+    result = { name: def.name, type: def.ret, init: null, typeInit: def.retInit, maxLen: def.retMaxLen, range: def.retRange, section: 'VAR_TEMP', pos: def.pos }
+    functionResults.set(def, result)
+  }
+  return [...def.decls, result]
 }
+const functionResults = new WeakMap<FuncDef, Decl>()
+
+/** Positional calls supply the inputs and in-outs in declaration order. Optional named
+ *  output destinations follow them. */
+export function funcParams(def: FuncDef): Decl[] {
+  let params = functionParameters.get(def)
+  if (!params) {
+    params = def.decls.filter((d) => d.section === 'VAR_INPUT' || d.section === 'VAR_IN_OUT')
+    for (const d of def.decls) if (d.section === 'VAR_OUTPUT') params.push(d)
+    functionParameters.set(def, params)
+  }
+  return params
+}
+const functionParameters = new WeakMap<FuncDef, Decl[]>()
 
 /**
  * Every variable an instance of a function block holds: what it inherits through EXTENDS (the root class's first,
@@ -137,7 +153,7 @@ export function fbDecls(def: FbDef): Decl[] {
   if (!all || all.length !== def.inherited.length + def.decls.length) allDecls.set(def, (all = [...def.inherited, ...def.decls]))
   return all
 }
-// one array per definition, so everything keyed by a declaration list (the layouts, the walker's record shapes) sees one
+// Layout caches key on the declaration array, so keep it stable per definition.
 const allDecls = new WeakMap<FbDef, Decl[]>()
 
 /**
@@ -154,7 +170,7 @@ export function methodDecls(m: MethodDef): Decl[] {
   let all = withResult.get(m)
   if (!all) {
     const param = (d: Decl): boolean => d.section === 'VAR_INPUT' || d.section === 'VAR_OUTPUT' || d.section === 'VAR_IN_OUT'
-    const result: Decl[] = m.ret === null ? [] : [{ name: m.name, type: m.ret, init: null, maxLen: m.retMaxLen, range: m.retRange, section: 'VAR_TEMP', pos: m.pos }]
+    const result: Decl[] = m.ret === null ? [] : [{ name: m.name, type: m.ret, init: null, typeInit: m.retInit, maxLen: m.retMaxLen, range: m.retRange, section: 'VAR_TEMP', pos: m.pos }]
     withResult.set(m, (all = [...m.decls.filter(param), ...result, ...m.decls.filter((d) => !param(d))]))
   }
   return all
@@ -162,12 +178,9 @@ export function methodDecls(m: MethodDef): Decl[] {
 const withResult = new WeakMap<MethodDef, Decl[]>()
 
 /**
- * The class number of every function block that takes part in object orientation - one that derives, is derived from,
- * implements an interface or has a method or a property - by identKey: 1, 2, ... in definition order. Every instance of
- * such a block carries its class's number, which is what a method called through an interface or a reference is
- * dispatched on (the walker asks the instance instead). A whole hierarchy carries it or none of it does, so a derived
- * block's instance is laid out as its base's with more after it. Blocks that take no part are numbered nothing and laid
- * out exactly as before there was any of this.
+ * Number blocks that participate in method dispatch in definition order, starting at 1.
+ * The class number selects the implementation for an interface or reference call.
+ * Every member of a hierarchy carries one so base fields keep the same offsets.
  */
 export function classIds(fbDefs: FbDefMap): Map<string, number> {
   let ids = numbered.get(fbDefs)

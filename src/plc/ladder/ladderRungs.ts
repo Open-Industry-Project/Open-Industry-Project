@@ -8,11 +8,9 @@
 // A rung's comment is the comment written above it in the text, so it survives every tool that reads the program as
 // ST; operands are kept as the author's text, not as expressions.
 
-import { lex } from '../lexer'
-import type { LdCoilMode, LdContactMode, LdElement, LdSection } from './ladder'
+import { readDiagrams, type ParsedLdElement, type ParsedLdSection } from '../diagrams'
+import type { LdCoilMode, LdContactMode } from './ladder'
 import { builtinFbInfo, builtinFunctionInfo, printExit } from './ladder'
-import { parse } from '../parser'
-import { parseStructure } from '../structure'
 import type { RungElementOf, RungOf } from './ladderEdit'
 import type { Diagnostic } from '../types'
 
@@ -36,6 +34,7 @@ export interface RungPin {
   name: string
   value: string | null
   out: boolean
+  inout?: boolean
 }
 
 /** IEC's rungs: the shared rung core's (ladderEdit.ts), over IEC's leaf, a contact, a coil or a box. */
@@ -68,33 +67,33 @@ export interface LadderRoutine {
 
 /** The trail of the element that text offset `at` falls in: the last one, in reading order, that starts at or before
  *  it (an element's text runs up to the next one's, so that is the one holding the offset). */
-function trailAt(els: readonly LdElement[], at: number): number[] | null {
+function trailAt(els: readonly ParsedLdElement[], at: number): number[] | null {
   let found: { start: number; trail: number[] } | null = null
-  const walk = (list: readonly LdElement[], home: number[]): void => {
+  const walk = (list: readonly ParsedLdElement[], home: number[]): void => {
     list.forEach((el, i) => {
-      if (el.kind === 'branch') el.paths.forEach((p, k) => walk(p, [...home, i, k]))
-      else if (el.pos.offset <= at && (!found || el.pos.offset >= found.start)) found = { start: el.pos.offset, trail: [...home, i] }
+      if (el.type === 'branch') el.paths.forEach((p, k) => walk(p, [...home, i, k]))
+      else if (el.offset <= at && (!found || el.offset >= found.start)) found = { start: el.offset, trail: [...home, i] }
     })
   }
   walk(els, [])
   return (found as { start: number; trail: number[] } | null)?.trail ?? null
 }
 
-function elementsOf(els: readonly LdElement[]): RungElement[] {
+function elementsOf(els: readonly ParsedLdElement[]): RungElement[] {
   return els.map((el): RungElement => {
-    switch (el.kind) {
+    switch (el.type) {
       case 'branch':
         return { type: 'branch', paths: el.paths.map(elementsOf) }
       case 'contact':
-        return { type: 'contact', mode: el.mode, operand: el.operand.text, ...(el.edge ? { edge: el.edge } : {}) }
+        return { type: 'contact', mode: el.mode, operand: el.operand, ...(el.edge ? { edge: el.edge } : {}) }
       case 'coil':
-        return { type: 'coil', mode: el.mode, operand: el.operand.text }
+        return { type: 'coil', mode: el.mode, operand: el.operand }
       case 'box':
         return {
           type: 'box',
-          head: el.head.text,
+          head: el.head,
           func: el.func,
-          pins: el.pins.map((p) => ({ name: p.name, value: p.value === null ? null : p.value.text, out: p.out })),
+          pins: el.pins.map((p) => ({ name: p.name, value: p.value, out: p.out })),
           ...(el.resolved ? { resolved: el.resolved } : {}),
           ...(el.result ? { result: el.result } : {}),
         }
@@ -102,18 +101,18 @@ function elementsOf(els: readonly LdElement[]): RungElement[] {
   })
 }
 
-function routine(s: LdSection, all: readonly Diagnostic[]): LadderRoutine {
+function routine(s: ParsedLdSection, all: readonly Diagnostic[]): LadderRoutine {
   const problems = all.filter((d) => d.pos.offset >= s.start && d.pos.offset < s.end)
   const rungs = s.rungs.map((r) => {
     const rung: Rung = {
-      comment: r.comment ?? '',
+      comment: r.comment,
       elements: elementsOf(r.elements),
-      ...(r.label ? { label: r.label.name } : {}),
+      ...(r.label ? { label: r.label } : {}),
       ...(r.exit ? { exit: r.exit.kind === 'jump' ? { kind: 'jump' as const, label: r.exit.label } : { kind: 'return' as const } } : {}),
     }
     return rung
   })
-  const within = (d: Diagnostic, r: LdSection['rungs'][number]): boolean => d.pos.offset >= r.start && d.pos.offset < r.end
+  const within = (d: Diagnostic, r: ParsedLdSection['rungs'][number]): boolean => d.pos.offset >= r.start && d.pos.offset < r.end
   // a problem outside every rung that was read is text that did not read as one
   const unreadable = problems.filter((d) => !s.rungs.some((r) => within(d, r)))
   const rungProblems = s.rungs.map((r) => problems.filter((d) => within(d, r)))
@@ -124,22 +123,15 @@ function routine(s: LdSection, all: readonly Diagnostic[]): LadderRoutine {
 /**
  * Every ladder section of a program, in source order. Never throws: a program that does not lex, or whose section
  * has no END_LADDER yet, has no routine to show. `checked` is what a caller already knows is wrong with the program
- * (checker.ts `diagnostics`), since type errors are found there, not in a parse, and a view wants them on their rung.
+ * (diagnostics.ts). Match compiler errors to rungs alongside the parser's notes.
  */
 export function readLadder(source: string, checked: readonly Diagnostic[] = []): LadderRoutine[] {
-  try {
-    // (the parse is shared with every other reader of this text - structure.ts - so its notes are copied before the
-    // checker's are added to them)
-    const structure = parseStructure(source)
-    if (!structure.ast) return []
-    const sink: Diagnostic[] = [...structure.notes]
-    const sections = structure.ast.ladder
-    const seen = new Set(sink.map((d) => `${d.pos.offset}:${d.message}`))
-    for (const d of checked) if (!seen.has(`${d.pos.offset}:${d.message}`)) sink.push(d)
-    return sections.map((s) => routine(s, sink))
-  } catch {
-    return []
-  }
+  const diagrams = readDiagrams(source)
+  if (!diagrams.ok) return []
+  const sink: Diagnostic[] = [...diagrams.notes]
+  const seen = new Set(sink.map((d) => `${d.pos.offset}:${d.message}`))
+  for (const d of checked) if (!seen.has(`${d.pos.offset}:${d.message}`)) sink.push(d)
+  return diagrams.ladder.map((s) => routine(s, sink))
 }
 
 // ---------------------------------------------------------------------------
@@ -240,7 +232,7 @@ export type NewItem =
 
 /** The inputs a new block is drawn with: every one but the pin on the rung, blank; a timer's PT and a counter's PV
  *  are what the author has to give, and the reset pins are left off (they default FALSE). */
-const NEW_BLOCK_PINS: Record<string, string[]> = { TON: ['PT'], TOF: ['PT'], TP: ['PT'], CTU: ['PV'], CTD: ['PV'], CTUD: ['CD', 'PV'] }
+const NEW_BLOCK_PINS: Record<string, string[]> = { TON: ['PT'], TOF: ['PT'], TP: ['PT'], RTC: ['PDT'], CTU: ['PV'], CTD: ['PV'], CTUD: ['CD', 'PV'], SEMA: ['RELEASE'] }
 
 /** The element a palette button makes, with `head` as a block's instance name. */
 export function newItem(item: NewItem, head = '?'): RungItem {
@@ -282,7 +274,7 @@ export function freshInstanceName(source: string, type: string): string {
  * declared like any other variable of the POU.
  */
 export function declareInstance(source: string, index: number, name: string, type: string): string {
-  const s = parse(lex(source), []).ladder[index]
+  const s = readDiagrams(source).ladder[index]
   if (!s) return source
   const at = s.declEnd
   const before = source.slice(0, at)

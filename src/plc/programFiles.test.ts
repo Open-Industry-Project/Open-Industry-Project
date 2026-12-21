@@ -67,6 +67,15 @@ describe('a program as files', () => {
     expect(holdsLadder('LADDER\n  |A| (B);\nEND_LADDER')).toBe(true)
   })
 
+  it('recognises diagrams with comments and keeps diagram names usable in ST', () => {
+    expect(names('INITIAL_STEP (* start *) Idle : END_STEP')).toEqual(['program.sfc'])
+    expect(names('FBD (*blank*) END_FBD')).toEqual(['program.fbd'])
+    expect(names('PROGRAM FBD\nMotor := TRUE;\nEND_PROGRAM')).toEqual(['FBD.st'])
+    expect(names('PROGRAM FBD\nFBD Motor := TRUE; END_FBD\nEND_PROGRAM')).toEqual(['FBD.fbd'])
+    expect(names("VAR fbd, initial_step, end_fbd : INT; END_VAR fbd := initial_step + end_fbd;")).toEqual(['program.st'])
+    expect(names("(* FBD END_FBD *) x := 'INITIAL_STEP Idle : END_STEP';")).toEqual(['program.st'])
+  })
+
   it('reads back as the same program, in the document model normal form with a closing newline', () => {
     const back = roundTrip(PROGRAM)
     expect(back).toBe(`${flattenDocument(parseDocument(PROGRAM))}\n`)

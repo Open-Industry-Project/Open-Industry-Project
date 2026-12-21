@@ -10,16 +10,17 @@
 // inserts, compiles, runs and round-trips through PLCopen every entry, so the list cannot drift from what lowers.
 
 import { BUILTIN_FUNCTIONS, conversionNames, SUPERSEDED_FUNCTIONS } from '../builtins'
+import { ownCatalogEntries } from '../diagrams'
+import { GENERIC_FAMILIES } from '../genericTypes'
 import { builtinFbInfo, builtinFunctionInfo, OPERATOR_FUNCTIONS } from './ladder'
-import { insertItem, type LadderSel } from './ladderEdit'
-import { lex } from '../lexer'
+import { elementAt, insertItem, type LadderSel } from './ladderEdit'
+import { UNARY_LIBRARY } from '../libraryConversions'
 import { declareInstance, freshInstanceName, newItem, readLadder, writeLadder, type RungItem } from './ladderRungs'
-import { parse } from '../parser'
 import { FB_INPUT_TYPES, fbMemberType, typedCounter } from '../runtime'
-import { USER_FB_TYPES, isArray, type DataType, type Decl, type FbType } from '../types'
+import { USER_FB_TYPES, type FbType } from '../types'
 
 /** How a box stands on the rung: a function-block instance (state of its own, declared), a function that runs while
- *  the rung is on (EN / ENO), or a function whose BOOL result starts the rung (a condition, first on it). */
+ *  the rung is on (EN / ENO), or a function whose BOOL result carries the rung. */
 export type CatalogKind = 'block' | 'function' | 'condition'
 
 export interface CatalogPin {
@@ -69,6 +70,7 @@ export const STANDARD_SUMMARIES: Readonly<Record<string, Std>> = {
   TON: ['Timers', 'On-delay: Q goes TRUE once IN has been TRUE for PT'],
   TOF: ['Timers', 'Off-delay: Q stays TRUE for PT after IN goes FALSE'],
   TP: ['Timers', 'Pulse: Q is TRUE for PT from a rising IN'],
+  RTC: ['Timers', 'A rising IN sets CDT to PDT. The clock advances with simulation time while IN is TRUE.'],
   CTU: ['Counters', 'Counts up on each rising CU; Q once CV reaches PV'],
   CTD: ['Counters', 'Counts down on each rising CD; Q once CV reaches 0'],
   CTUD: ['Counters', 'Counts up on CU and down on CD; QU at PV, QD at 0'],
@@ -76,11 +78,14 @@ export const STANDARD_SUMMARIES: Readonly<Record<string, Std>> = {
   F_TRIG: ['Edges and bistables', 'Q is TRUE for one scan when CLK falls'],
   SR: ['Edges and bistables', 'Set-dominant latch: S1 sets Q1, R resets it, set wins'],
   RS: ['Edges and bistables', 'Reset-dominant latch: S sets Q1, R1 resets it, reset wins'],
+  SEMA: ['Edges and bistables', 'CLAIM sets BUSY until RELEASE. CLAIM takes priority.'],
 
   GT: ['Comparisons', 'TRUE while IN1 > IN2'],
   GE: ['Comparisons', 'TRUE while IN1 >= IN2'],
   EQ: ['Comparisons', 'TRUE while IN1 = IN2'],
   NE: ['Comparisons', 'TRUE while IN1 <> IN2'],
+  IS_VALID: ['Comparisons', 'TRUE for a finite REAL or LREAL'],
+  IS_VALID_BCD: ['Comparisons', 'TRUE when every packed decimal digit is in 0 to 9'],
   LE: ['Comparisons', 'TRUE while IN1 <= IN2'],
   LT: ['Comparisons', 'TRUE while IN1 < IN2'],
 
@@ -120,7 +125,17 @@ export const STANDARD_SUMMARIES: Readonly<Record<string, Std>> = {
   ROL: ['Bitwise', 'IN rotated left N bits'],
   ROR: ['Bitwise', 'IN rotated right N bits'],
 
+  LOWER_BOUND: ['Selection', 'The first index along a dimension of an array'],
+  UPPER_BOUND: ['Selection', 'The last index along a dimension of an array'],
   LEN: ['String', 'The length of a STRING'],
+  LEN_MAX: ['String', 'The declared capacity of a string'],
+  LEN_CODE_UNIT: ['String', 'The number of code units used by a string, in bytes for USTRING'],
+  STRING_TO_ARRAY_OF_BYTE: ['Conversion', 'Encode Latin-1 into an array of bytes'],
+  WSTRING_TO_ARRAY_OF_BYTE: ['Conversion', 'Encode UTF-16LE into an array of bytes'],
+  USTRING_TO_ARRAY_OF_BYTE: ['Conversion', 'Encode UTF-8 into an array of bytes'],
+  ARRAY_OF_BYTE_TO_STRING: ['Conversion', 'Read a Latin-1 string from an array of bytes'],
+  ARRAY_OF_BYTE_TO_WSTRING: ['Conversion', 'Read a UTF-16LE string from an array of bytes'],
+  ARRAY_OF_BYTE_TO_USTRING: ['Conversion', 'Read a UTF-8 string from an array of bytes'],
   LEFT: ['String', 'The first L characters of IN'],
   RIGHT: ['String', 'The last L characters of IN'],
   MID: ['String', 'L characters of IN from position P'],
@@ -142,6 +157,26 @@ export const STANDARD_SUMMARIES: Readonly<Record<string, Std>> = {
   SUB_TOD_TOD: ['Time and date', 'The TIME between two times of day'],
   SUB_DT_DT: ['Time and date', 'The TIME between two dates and times'],
   CONCAT_DATE_TOD: ['Time and date', 'A DATE and a time of day joined into a DT'],
+  CONCAT_DATE_LTOD: ['Time and date', 'A DATE and an LTOD joined into an LDT'],
+  DAY_OF_WEEK: ['Time and date', 'Weekday of a DATE from 0 for Sunday through 6 for Saturday'],
+  ADD_LTIME: ['Time and date', 'LTIME + LTIME'],
+  SUB_LTIME: ['Time and date', 'LTIME - LTIME'],
+  MUL_LTIME: ['Time and date', 'An LTIME times a number'],
+  DIV_LTIME: ['Time and date', 'An LTIME divided by a number'],
+  ADD_LTOD_LTIME: ['Time and date', 'LTOD + LTIME'],
+  ADD_LDT_LTIME: ['Time and date', 'LDT + LTIME'],
+  SUB_LTOD_LTIME: ['Time and date', 'LTOD - LTIME'],
+  SUB_LDT_LTIME: ['Time and date', 'LDT - LTIME'],
+  SUB_LDATE_LDATE: ['Time and date', 'The LTIME between two LDATEs'],
+  SUB_LTOD_LTOD: ['Time and date', 'The LTIME between two LTODs'],
+  SUB_LDT_LDT: ['Time and date', 'The LTIME between two LDTs'],
+  CONCAT_LDATE_LTOD: ['Time and date', 'An LDATE and an LTOD joined into an LDT'],
+  CONCAT_DATE: ['Time and date', 'A DATE from year, month and day'],
+  CONCAT_LDATE: ['Time and date', 'An LDATE from year, month and day'],
+  CONCAT_TOD: ['Time and date', 'A TOD from hour, minute, second and millisecond'],
+  CONCAT_LTOD: ['Time and date', 'An LTOD from hour, minute, second and millisecond'],
+  CONCAT_DT: ['Time and date', 'A DT from date and clock components'],
+  CONCAT_LDT: ['Time and date', 'An LDT from date and clock components'],
 
   BCD_TO_INT: ['Conversion', 'A packed-BCD bit string to an INT'],
   INT_TO_BCD: ['Conversion', 'An INT to a packed-BCD WORD'],
@@ -153,7 +188,13 @@ function standardFunction(name: string): CatalogEntry | null {
   const info = builtinFunctionInfo(name)
   if (!info) return null
   const conv = /^([A-Z]+)_TO_([A-Z]+)$/.exec(name)
-  const std: Std | undefined = STANDARD_SUMMARIES[name] ?? (conv ? ['Conversion', `A ${conv[1]} converted to ${conv[2]}`] : undefined)
+  const unary = UNARY_LIBRARY[name]
+  const std: Std | undefined = STANDARD_SUMMARIES[name]
+    ?? (unary?.op === 'truncate' ? ['Math', `Truncate toward zero to ${unary.result}`] : undefined)
+    ?? (unary?.op === 'pack' ? ['Conversion', `Encode ${unary.input} as packed decimal in a ${unary.result}`] : undefined)
+    ?? (unary?.op === 'unpack' ? ['Conversion', `Decode packed decimal into ${unary.result}`] : undefined)
+    ?? (unary?.op === 'convert' ? ['Conversion', `Convert the input to ${unary.result}`] : undefined)
+    ?? (conv ? ['Conversion', `A ${conv[1]} converted to ${conv[2]}`] : undefined)
   if (!std) return null
   const [group, summary] = std
   return {
@@ -194,7 +235,7 @@ function standardEntries(): readonly CatalogEntry[] {
     // a superseded spelling is still read but offered once, under its current name
     .filter((n) => !SUPERSEDED_FUNCTIONS.has(n))
   const seen = new Set<string>()
-  const out: CatalogEntry[] = USER_FB_TYPES.map(standardBlock)
+  const out: CatalogEntry[] = USER_FB_TYPES.filter(t => t !== 'MUTEX').map(standardBlock)
   for (const n of fns) {
     if (seen.has(n)) continue
     seen.add(n)
@@ -207,58 +248,13 @@ function standardEntries(): readonly CatalogEntry[] {
 
 /** Every standard name the catalogue leaves out because it has no group or summary: what the test holds at none. */
 export function unsummarised(): string[] {
-  return BUILTIN_FUNCTIONS.filter((n) => !SUPERSEDED_FUNCTIONS.has(n) && !STANDARD_SUMMARIES[n] && !/_TO_/.test(n))
+  return BUILTIN_FUNCTIONS.filter((n) => !SUPERSEDED_FUNCTIONS.has(n) && !standardFunction(n)?.summary)
 }
 
-function typeName(t: DataType): string {
-  if (typeof t === 'string') return t
-  if (isArray(t)) return `ARRAY OF ${typeName(t.elem)}`
-  if ('ref' in t) return `REF_TO ${typeName(t.ref)}`
-  return 'fb' in t ? t.fb : 'struct' in t ? t.struct : 'iface' in t ? t.iface : t.enum
-}
-
-const pinOf = (d: Decl): CatalogPin => ({ name: d.name, type: typeName(d.type), bool: d.type === 'BOOL' })
-
-/** The program's own FUNCTION_BLOCKs and FUNCTIONs, read as the parser reads a box's pins (parserLadder.ts `userBlockInfo`):
- *  VAR_INPUT and VAR_OUTPUT, in declaration order. `except` is the POU being edited, which cannot call itself. */
+/** The program's own FUNCTION_BLOCKs and FUNCTIONs: VAR_INPUT, VAR_IN_OUT and VAR_OUTPUT, in declaration order.
+ *  `except` is the POU being edited, which cannot call itself. */
 function ownEntries(source: string, except: string): CatalogEntry[] {
-  let ast
-  try {
-    ast = parse(lex(source), [])
-  } catch {
-    return [] // a program that does not read offers its standard library only
-  }
-  const skip = except.toUpperCase()
-  const out: CatalogEntry[] = []
-  for (const fb of ast.fbDefs) {
-    if (fb.name.toUpperCase() === skip) continue
-    out.push({
-      name: fb.name,
-      kind: 'block',
-      group: 'Function blocks in this program',
-      own: true,
-      inputs: fb.decls.filter((d) => d.section === 'VAR_INPUT').map(pinOf),
-      outputs: fb.decls.filter((d) => d.section === 'VAR_OUTPUT').map(pinOf),
-      extensible: false,
-      summary: `A ${fb.name} of its own on the rung, declared in this POU`,
-    })
-  }
-  for (const fn of ast.funcDefs) {
-    if (fn.name.toUpperCase() === skip) continue
-    const ret = typeName(fn.ret)
-    const bool = ret === 'BOOL'
-    out.push({
-      name: fn.name,
-      kind: bool ? 'condition' : 'function',
-      group: 'Functions in this program',
-      own: true,
-      inputs: fn.decls.filter((d) => d.section === 'VAR_INPUT').map(pinOf),
-      outputs: [{ name: 'OUT', type: ret, bool }],
-      extensible: false,
-      summary: bool ? `Starts the rung with what ${fn.name} returns` : `Runs while the rung is on; its ${ret} result goes where OUT points`,
-    })
-  }
-  return out
+  return ownCatalogEntries(source, except)
 }
 
 /** Everything a box in POU `pou` ('' for the code outside every POU) can be: the program's own blocks and functions,
@@ -268,10 +264,17 @@ export function ladderCatalog(source: string, pou = ''): CatalogEntry[] {
   return [...own, ...standardEntries()].sort((a, b) => CATALOG_GROUPS.indexOf(a.group) - CATALOG_GROUPS.indexOf(b.group))
 }
 
-/** One line of what an entry takes: `(IN, PT) -> Q, ET`. */
+/** Generic pins with the same family share one type within this call. Show the
+ * family on each pin so choosing a box does not require opening its definition. */
 export function catalogSignature(e: CatalogEntry): string {
-  const ins = e.inputs.map((p) => p.name).join(', ') + (e.extensible ? ', ...' : '')
-  return `(${ins}) -> ${e.outputs.map((p) => p.name).join(', ')}`
+  const label = (p: CatalogPin): string => {
+    if (!e.own) return p.name
+    const type = p.type.toUpperCase()
+    // The family can be an array element or the target of a reference.
+    return GENERIC_FAMILIES.includes(type.slice(type.lastIndexOf(' ') + 1)) ? `${p.name} : ${type}` : p.name
+  }
+  const ins = e.inputs.map(label).join(', ') + (e.extensible ? ', ...' : '')
+  return `(${ins}) -> ${e.outputs.map(label).join(', ')}`
 }
 
 /**
@@ -315,7 +318,7 @@ export function catalogItem(e: CatalogEntry, head: string): RungItem {
 
 /**
  * Entry `e` onto the rung at `at` of ladder section `routine`: after the selected element, or at the start of the
- * selected rung or level - and a condition at the front of the rung, the one place it can stand. A block gets an
+ * selected rung or level. A condition inserted on a coil goes first, so it can affect the coil. A block gets an
  * instance of its own, named after its type and declared in its POU in the same edit. `field` is the one to open next: the first that needs naming. Null when the section is gone.
  */
 export function insertCatalogEntry(source: string, routine: number, at: LadderSel, e: CatalogEntry): { source: string; sel: LadderSel | null; field: number | null } | null {
@@ -327,7 +330,7 @@ export function insertCatalogEntry(source: string, routine: number, at: LadderSe
   }
   const r = readLadder(base)[routine]
   if (!r) return null
-  const where = e.kind === 'condition' ? { ...at, trail: [] } : at
+  const where = e.kind === 'condition' && elementAt(r.rungs, at)?.type === 'coil' ? { ...at, trail: [] } : at
   const item = catalogItem(e, head)
   const made = insertItem(r.rungs, where, item)
   const blank = item.type === 'box' ? item.pins.filter((p) => p.value !== null).length : 0

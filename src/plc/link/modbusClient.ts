@@ -1,29 +1,12 @@
-// The simulator as a Modbus TCP client: the other topology of an external-PLC link (core/io/externalIo.ts).
-//
-// modbusServer.ts is the topology where the PLC polls the simulator. Here the PLC serves and the
-// simulator polls it, which is how a PLC is reached that exposes its process image as registers through a
-// Modbus server of its own (src/plc/DEVICE-IO.md). So the simulator, not the PLC, sets the pace of the link.
-//
-// One poll cycle is two requests, whatever the scene holds:
-//   1. FC16 writes the whole holding-register block: every PLC input the scene drives, bits and words
-//      together, since bits share registers and a single-bit write (FC5) would reach a coil, which a
-//      register-image server may alias onto the holding registers;
-//   2. FC4 reads the whole input-register block: every PLC output.
-// A block wider than one request allows (123 registers written, 125 read) is split, in address order.
-//
-// Like the server, this holds no socket. `poll` takes a `transact` function that sends one request PDU
-// and resolves with its response PDU; the host owns the connection (the app's ExternalPlcClientSession over
-// the desktop shell's socket, editor/links/externalPlc.ts) and ModbusClientStream frames the bytes for it. So everything that can be wrong about the
-// protocol is testable here, against this repo's own server, with no network.
-
+// Each poll writes the holding registers and reads the input registers in
+// address order. Rust builds the requests and checks their replies. The
+// transport supplies one transaction at a time and owns its deadline.
 import type { ClientIoPoint, ModbusClientIo } from '../../core/io/externalIo'
-import { readRegisterValue, truthy, writeRegisterValue } from './modbusServer'
-import type { ModbusStats } from './modbusServer'
 import type { TagValue } from '../types'
+import { readRegisterValue, truthy, writeRegisterValue, type ModbusStats } from './modbusIo'
+import { MAX_READ_REGISTERS, MAX_WRITE_REGISTERS, ModbusFrames, ModbusPort } from './modbusWire'
 
-/** FC16 carries at most 123 registers, FC4 at most 125 (Modbus Application Protocol v1.1b3). */
-export const MAX_WRITE_REGISTERS = 123
-export const MAX_READ_REGISTERS = 125
+export { MAX_READ_REGISTERS, MAX_WRITE_REGISTERS }
 
 /** A request the PLC answered with an exception, or with something that is not an answer to it. */
 export class ModbusClientError extends Error {
@@ -37,54 +20,62 @@ export class ModbusClientError extends Error {
   }
 }
 
-const EXCEPTION_NAMES: Record<number, string> = {
-  1: 'illegal function',
-  2: 'illegal data address',
-  3: 'illegal data value',
-  4: 'server device failure',
-  6: 'server device busy',
-  10: 'gateway path unavailable',
-  11: 'gateway target failed to respond',
+let scratch: ModbusPort | undefined
+const client = (): ModbusPort => scratch ??= new ModbusPort()
+const invalidBlock = () => new ModbusClientError('invalid Modbus register address or count')
+
+function request(address: number, count: number, values?: ArrayLike<number>, offset = 0): Uint8Array {
+  // Reject non-integers and avoid wrapping a JS number at the Wasm boundary.
+  if (!Number.isInteger(address) || address < 0 || address > 65535 || !Number.isInteger(count) || count < 1 || count > MAX_READ_REGISTERS) {
+    throw invalidBlock()
+  }
+  const io = client()
+  if (values) for (let i = 0; i < count; i++) io.words[i] = values[offset + i]!
+  const n = io.wasm.modbus_request(values ? 1 : 0, address, count, -1)
+  if (n < 0) throw invalidBlock()
+  return io.reply.slice(0, n)
 }
 
-/** An FC16 request: write `values` to the holding registers starting at `address`. */
+/** An FC16 request to write holding registers. */
 export function writeRegistersPdu(address: number, values: ArrayLike<number>): Uint8Array {
-  const n = values.length
-  const pdu = new Uint8Array(6 + n * 2)
-  pdu[0] = 0x10
-  pdu[1] = address >> 8
-  pdu[2] = address & 0xff
-  pdu[3] = n >> 8
-  pdu[4] = n & 0xff
-  pdu[5] = n * 2
-  for (let i = 0; i < n; i++) {
-    pdu[6 + i * 2] = (values[i]! >> 8) & 0xff
-    pdu[7 + i * 2] = values[i]! & 0xff
-  }
-  return pdu
+  return request(address, values.length, values)
 }
 
-/** An FC4 request: read `count` input registers starting at `address`. */
+/** An FC4 request to read input registers. */
 export function readInputRegistersPdu(address: number, count: number): Uint8Array {
-  return Uint8Array.of(0x04, address >> 8, address & 0xff, count >> 8, count & 0xff)
+  return request(address, count)
 }
 
-/** Throw unless `res` is the normal response to request `fc`. */
-function expectAnswer(fc: number, res: Uint8Array, what: string): void {
-  if (res[0] === (fc | 0x80)) {
-    const code = res[1] ?? 0
-    throw new ModbusClientError(`the PLC refused ${what}: exception ${code} (${EXCEPTION_NAMES[code] ?? 'unknown'})`, code)
+function replyError(write: boolean, address: number, count: number, status: number, io: ModbusPort): ModbusClientError {
+  const range = `${address}-${address + count - 1}`
+  const what = write ? `a write of holding registers ${range}` : `a read of input registers ${range}`
+  if (status === -1) return invalidBlock()
+  if (status === -2) return new ModbusClientError(`the PLC acknowledged ${what} with the wrong address or count`)
+  const detail = status & 0xff
+  switch (status & 0xff00) {
+    case 0x200:
+      return new ModbusClientError(`the PLC answered a read of ${count} input registers with ${detail} bytes`)
+    case 0x300: {
+      const reason = String.fromCharCode(...io.reply.subarray(0, status >>> 16))
+      return new ModbusClientError(`the PLC refused ${what}: exception ${detail} (${reason})`, detail)
+    }
+    default:
+      return new ModbusClientError(`the PLC answered ${what} with function code ${status === -3 ? 'none' : detail}`)
   }
-  if (res[0] !== fc) throw new ModbusClientError(`the PLC answered ${what} with function code ${res[0] ?? 'none'}`)
 }
 
-/** The span of registers a set of points occupies: first register and count, or null when there are none. */
 function span(points: readonly ClientIoPoint[]): { first: number; count: number } | null {
   if (points.length === 0) return null
-  const first = Math.min(...points.map((p) => p.register))
-  const end = Math.max(...points.map((p) => p.register + p.words))
+  let first = 65535, end = 0
+  for (const { register, words } of points) {
+    if (!Number.isInteger(register) || register < 0 || register + words > 65536 || (words !== 1 && words !== 2)) throw invalidBlock()
+    first = Math.min(first, register)
+    end = Math.max(end, register + words)
+  }
   return { first, count: end - first }
 }
+
+type Transact = (pdu: Uint8Array) => Promise<Uint8Array>
 
 /**
  * The table applied to a pair of register blocks: scene tags in, PLC-written tags out, with the same
@@ -100,8 +91,11 @@ export class ModbusPoller {
   readonly #read: { first: number; count: number } | null
   /** the holding registers as this client last set them, indexed from the block's first register */
   readonly #holding: Uint16Array
-  /** the input registers as last read, indexed from the block's first register */
-  readonly #input: Uint16Array
+  readonly #snapshot?: Uint16Array
+  #sending?: Uint16Array
+  #input: Uint16Array
+  #receiving: Uint16Array
+  #active = false
 
   constructor(readonly io: ModbusClientIo) {
     this.#toPlc = io.points.filter((p) => p.area === 'holdingRegister')
@@ -109,7 +103,9 @@ export class ModbusPoller {
     this.#write = span(this.#toPlc)
     this.#read = span(this.#fromPlc)
     this.#holding = new Uint16Array(this.#write?.count ?? 0)
+    if (this.#holding.length > MAX_WRITE_REGISTERS) this.#snapshot = new Uint16Array(this.#holding.length)
     this.#input = new Uint16Array(this.#read?.count ?? 0)
+    this.#receiving = new Uint16Array(this.#input.length)
   }
 
   /** The register blocks one cycle moves: what a server device's areas must be large enough to hold. */
@@ -127,6 +123,12 @@ export class ModbusPoller {
    * `tags` keeps its last value, as on the server side; a bit changes only its own bit of the register.
    */
   writeSimTags(tags: Readonly<Record<string, TagValue>>): void {
+    // Capture the original words once if the scene changes during a split
+    // write. Single requests already own all their bytes before awaiting I/O.
+    if (this.#sending === this.#holding && this.#snapshot) {
+      this.#snapshot.set(this.#holding)
+      this.#sending = this.#snapshot
+    }
     const base = this.#write?.first ?? 0
     for (const p of this.#toPlc) {
       const v = tags[p.tag]
@@ -159,101 +161,67 @@ export class ModbusPoller {
     return out
   }
 
-  /**
-   * One cycle: write the holding block, then read the input block. Rejects with a ModbusClientError when
-   * the PLC refuses a request, and with whatever `transact` rejects with when the connection fails; the
-   * blocks this side holds are left as they were, so the next cycle tries again.
-   */
-  async poll(transact: (pdu: Uint8Array) => Promise<Uint8Array>): Promise<void> {
-    const request = async (pdu: Uint8Array, what: string): Promise<Uint8Array> => {
-      const fc = pdu[0]!
-      this.stats.requests[fc] = (this.stats.requests[fc] ?? 0) + 1
-      const res = await transact(pdu)
-      try {
-        expectAnswer(fc, res, what)
-      } catch (e) {
-        this.stats.exceptions++
-        throw e
-      }
-      return res
+  async #block(transact: Transact, address: number, off: number, count: number, values?: Uint16Array): Promise<void> {
+    const pdu = request(address, count, values, off)
+    const fc = pdu[0]!
+    this.stats.requests[fc] = (this.stats.requests[fc] ?? 0) + 1
+    const answer = await transact(pdu)
+    const io = client()
+    const status = io.wasm.modbus_request(values ? 1 : 0, address, count, io.load(answer))
+    if (status !== 0) {
+      this.stats.exceptions++
+      throw replyError(!!values, address, count, status, io)
     }
+    if (!values) this.#receiving.set(io.words.subarray(0, count), off)
+  }
 
-    if (this.#write) {
-      for (let off = 0; off < this.#write.count; off += MAX_WRITE_REGISTERS) {
-        const n = Math.min(MAX_WRITE_REGISTERS, this.#write.count - off)
-        const address = this.#write.first + off
-        const res = await request(writeRegistersPdu(address, this.#holding.subarray(off, off + n)), `a write of holding registers ${address}-${address + n - 1}`)
-        if (res.length !== 5 || ((res[1]! << 8) | res[2]!) !== address || ((res[3]! << 8) | res[4]!) !== n) {
-          this.stats.exceptions++
-          throw new ModbusClientError(`the PLC acknowledged a write of holding registers ${address}-${address + n - 1} with the wrong address or count`)
+  /** Publish the new input image only after every reply in this cycle succeeds. */
+  async poll(transact: Transact): Promise<void> {
+    if (this.#active) throw new ModbusClientError('a Modbus poll is already in progress')
+    this.#active = true
+    try {
+      if (this.#write) {
+        this.#sending = this.#holding
+        for (let off = 0; off < this.#write.count; off += MAX_WRITE_REGISTERS) {
+          const n = Math.min(MAX_WRITE_REGISTERS, this.#write.count - off)
+          await this.#block(transact, this.#write.first + off, off, n, this.#sending)
         }
+        this.#sending = undefined
       }
-    }
-    if (this.#read) {
-      for (let off = 0; off < this.#read.count; off += MAX_READ_REGISTERS) {
-        const n = Math.min(MAX_READ_REGISTERS, this.#read.count - off)
-        const address = this.#read.first + off
-        const res = await request(readInputRegistersPdu(address, n), `a read of input registers ${address}-${address + n - 1}`)
-        if (res[1] !== n * 2 || res.length !== 2 + n * 2) {
-          this.stats.exceptions++
-          throw new ModbusClientError(`the PLC answered a read of ${n} input registers with ${res[1] ?? 0} bytes`)
+      if (this.#read) {
+        for (let off = 0; off < this.#read.count; off += MAX_READ_REGISTERS) {
+          const n = Math.min(MAX_READ_REGISTERS, this.#read.count - off)
+          await this.#block(transact, this.#read.first + off, off, n)
         }
-        for (let i = 0; i < n; i++) this.#input[off + i] = (res[2 + i * 2]! << 8) | res[3 + i * 2]!
+        const prior = this.#input
+        this.#input = this.#receiving
+        this.#receiving = prior
       }
+      this.cycles++
+    } finally {
+      this.#active = false
+      this.#sending = undefined
     }
-    this.cycles++
   }
 }
 
-/** The MBAP header: transaction id, protocol id (0), length (unit id + PDU), unit id. */
-const MBAP = 7
-const MAX_LENGTH = 254
-
-/**
- * One client connection's framing. `frame` wraps a request PDU with a fresh transaction id; `push` takes
- * received bytes, reassembles whole frames by the MBAP length field (TCP delivers bytes, not frames) and
- * returns the responses in them with the transaction id each answers, so the host can match them up.
- */
-export class ModbusClientStream {
+/** Answers retain their transaction id so the socket can discard a late reply. */
+export class ModbusClientStream extends ModbusFrames<{ tid: number; pdu: Uint8Array }> {
   #tid = 0
-  #pending = new Uint8Array(0)
-  /** set once the stream carried something that is not Modbus TCP; the host should close the connection */
-  error: string | null = null
 
-  constructor(readonly unitId = 1) {}
-
-  frame(pdu: Uint8Array): { tid: number; bytes: Uint8Array } {
-    const tid = (this.#tid = (this.#tid + 1) & 0xffff)
-    const bytes = new Uint8Array(MBAP + pdu.length)
-    bytes[0] = tid >> 8
-    bytes[1] = tid & 0xff
-    bytes[4] = (pdu.length + 1) >> 8
-    bytes[5] = (pdu.length + 1) & 0xff
-    bytes[6] = this.unitId
-    bytes.set(pdu, MBAP)
-    return { tid, bytes }
+  constructor(readonly unitId = 1) {
+    super(client(), 2)
   }
 
-  push(chunk: Uint8Array): { tid: number; pdu: Uint8Array }[] {
-    if (this.error) return []
-    const buf = new Uint8Array(this.#pending.length + chunk.length)
-    buf.set(this.#pending)
-    buf.set(chunk, this.#pending.length)
-    const out: { tid: number; pdu: Uint8Array }[] = []
-    let at = 0
-    while (buf.length - at >= MBAP) {
-      const length = (buf[at + 4]! << 8) | buf[at + 5]!
-      if (length < 2 || length > MAX_LENGTH) {
-        this.error = `a frame declared ${length} bytes after its header, outside Modbus TCP's 2-${MAX_LENGTH}`
-        return out
-      }
-      if (buf.length - at < 6 + length) break
-      const frame = buf.subarray(at, at + 6 + length)
-      at += 6 + length
-      if (((frame[2]! << 8) | frame[3]!) !== 0) continue // another protocol's frame: not an answer
-      out.push({ tid: (frame[0]! << 8) | frame[1]!, pdu: frame.slice(MBAP) })
-    }
-    this.#pending = buf.slice(at)
-    return out
+  frame(pdu: Uint8Array): { tid: number; bytes: Uint8Array } {
+    const tid = (this.#tid + 1) & 0xffff
+    const size = this.io.wasm.modbus_frame(tid, this.unitId, this.io.load(pdu))
+    if (!size) throw new ModbusClientError('a Modbus request must contain 1-253 bytes')
+    this.#tid = tid
+    return { tid, bytes: this.io.reply.slice(0, size) }
+  }
+
+  protected accept(pdu: Uint8Array): { tid: number; pdu: Uint8Array } {
+    return { tid: this.io.words[0]!, pdu }
   }
 }

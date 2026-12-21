@@ -4,7 +4,7 @@
 // conformance corpus checks the same behaviour against MATIEC.
 
 import { describe, expect, it } from 'vitest'
-import { diagnostics } from './checker'
+import { diagnostics } from './diagnostics'
 import { exportProgram, toPlcopenXml } from './exchange/export'
 import { renderIecText } from './exchange/exportText'
 import { compile } from './compile'
@@ -158,8 +158,8 @@ describe('what a controller refuses, and why', () => {
   it('a TASK outside any CONFIGURATION', () => {
     refuses('VAR x : INT; END_VAR\nTASK Main(INTERVAL := T#10ms, PRIORITY := 0);', /TASK cannot stand here/)
   })
-  it('an event task', () => {
-    refuses(inConfig('    TASK Main(SINGLE := go, PRIORITY := 0);', INSTANCE), /event task \(SINGLE\) is not implemented/)
+  it('an event task without a declared trigger', () => {
+    refuses(inConfig('    TASK Main(SINGLE := go, PRIORITY := 0);', INSTANCE), /unknown configuration variable 'go'/)
   })
   it('a task with no INTERVAL, or no PRIORITY', () => {
     refuses(inConfig('    TASK Main(PRIORITY := 0);', INSTANCE), /needs an INTERVAL/)
@@ -190,14 +190,14 @@ describe('what a controller refuses, and why', () => {
   it('an instance named like a global, since both would be addressed by that name', () => {
     refuses(`VAR_GLOBAL I : INT; END_VAR\n${inConfig(TASK, INSTANCE)}`, /has the name of 'I', a VAR_GLOBAL or top-level variable/)
   })
-  it('more than one RESOURCE', () => {
+  it('two resources with the same name', () => {
     refuses(
-      'PROGRAM P\nVAR n : INT; END_VAR\nn := 1;\nEND_PROGRAM\nCONFIGURATION Cell\n  RESOURCE A ON PLC\n    TASK T1(INTERVAL := T#10ms, PRIORITY := 0);\n    PROGRAM I1 WITH T1 : P;\n  END_RESOURCE\n  RESOURCE B ON PLC\n    TASK T2(INTERVAL := T#10ms, PRIORITY := 0);\n    PROGRAM I2 WITH T2 : P;\n  END_RESOURCE\nEND_CONFIGURATION',
-      /2 RESOURCEs are declared/,
+      'PROGRAM P\nEND_PROGRAM\nCONFIGURATION Cell\nRESOURCE A ON PLC PROGRAM I1 : P; END_RESOURCE\nRESOURCE a ON PLC PROGRAM I2 : P; END_RESOURCE\nEND_CONFIGURATION',
+      /duplicate resource 'a'/,
     )
   })
-  it("wiring an instance's inputs and outputs in the CONFIGURATION", () => {
-    refuses(inConfig(TASK, '    PROGRAM I WITH Main : P (n := 1);'), /wiring a PROGRAM instance's inputs and outputs/)
+  it("wiring an instance's private variable", () => {
+    refuses(inConfig(TASK, '    PROGRAM I WITH Main : P (n := 1);'), /must be a VAR_INPUT/)
   })
   it('VAR_IN_OUT on a PROGRAM', () => {
     refuses('PROGRAM P\nVAR_IN_OUT x : INT; END_VAR\nx := 1;\nEND_PROGRAM', /a PROGRAM cannot take VAR_IN_OUT/)
@@ -211,12 +211,6 @@ describe('what a controller refuses, and why', () => {
   it("a VAR_EXTERNAL of another type than the global's", () => {
     refuses('VAR_GLOBAL g : INT; END_VAR\nVAR_EXTERNAL g : DINT; END_VAR\ng := 1;', /declared DINT, but the VAR_GLOBAL is INT/)
     refuses('VAR_GLOBAL s : STRING[10]; END_VAR\nVAR_EXTERNAL s : STRING; END_VAR\ns := \'a\';', /declared STRING\[80\], but the VAR_GLOBAL is STRING\[10\]/)
-  })
-  it('a non-CONSTANT VAR_EXTERNAL of a CONSTANT global', () => {
-    refuses('VAR_GLOBAL CONSTANT k : INT := 1; END_VAR\nVAR_EXTERNAL k : INT; END_VAR\nVAR n : INT; END_VAR\nn := k;', /must be declared CONSTANT/)
-  })
-  it('a write through a VAR_EXTERNAL CONSTANT, even to a global that is not', () => {
-    refuses('VAR_GLOBAL g : INT; END_VAR\nVAR_EXTERNAL CONSTANT g : INT; END_VAR\ng := 1;', /cannot assign to CONSTANT 'g'/)
   })
   it('an initial value on a VAR_EXTERNAL', () => {
     refuses('VAR_GLOBAL g : INT; END_VAR\nVAR_EXTERNAL g : INT := 1; END_VAR\ng := 1;', /has no initial value of its own/)

@@ -1,10 +1,8 @@
 // A link's bare-name aliases, built on demand (plcLink.ts Aliases): every answer must be the one the whole table
 // gives (soleInstanceAliases), and a read that binding makes must not build that table.
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { compile } from '../compile'
-import { setScanEngine } from '../walker'
 import { surfaceOf } from '../programSurface'
-import type { CompiledProgram } from '../types'
 import { Aliases, aliasesOfProgram, boundNames, declaredAliases, LocalPlcLink, soleInstanceAliases, valueKinds } from './plcLink'
 
 const CONFIG = (programs: string): string => `
@@ -74,18 +72,101 @@ const PROGRAMS: [string, string][] = [
 /** names that are no alias, of each kind a reader may ask about */
 const NOT_ALIASES = ['Nothing', 'nothing.Q', 'Line.Run', 'RUN', 'Limit', 'Shared.Run', 'Zones[99].Run', 'Dwell.Nothing', '', '0', 'Zones', 'One']
 
-afterEach(() => {
-  setScanEngine('typed')
-})
+describe('bare-name aliases built on demand', () => {
+  it('checks wide block pins even when a pin has no public declaration', () => {
+    const link = new LocalPlcLink('VAR Counter : CTU_LINT; END_VAR')
+    const read = link.tagReader(['Counter.CV'], 'watch')!
+    link.force('counter.cv', '9007199254740993')
+    expect(() => link.force('Counter.CV', 3.5)).toThrow(RangeError)
+    expect(() => link.setForces({ 'Counter.PV': 2 ** 53 })).toThrow(RangeError)
+    expect(read()).toEqual(['9007199254740993'])
+  })
 
-describe.each(['typed', 'walker'] as const)('bare-name aliases built on demand (%s engine)', (engine) => {
-  const built = (src: string): CompiledProgram => {
-    setScanEngine(engine)
-    return compile(src)
-  }
+  it('resolves overlapping operator array names against the global cell first', () => {
+    const source = `VAR_GLOBAL TICKETS : ARRAY[1..800] OF DINT; END_VAR
+      PROGRAM Reader VAR Tickets : ARRAY[-2..9999] OF LINT; END_VAR END_PROGRAM
+      ${CONFIG('  PROGRAM Station WITH T : Reader;')}`
+    const link = new LocalPlcLink(source)
+    const read = link.tagReader(['TICKETS[600]', 'Station.Tickets[600]', 'Station.Tickets[9999]'], 'watch')!
+    expect(link.operatorInfo('tickets[600]')?.type).toBe('DINT')
+    expect(link.operatorInfo('tickets[9999]')?.type).toBe('LINT')
+    link.write({ 'tickets[600]': 123, 'tickets[9999]': '9007199254740993' })
+    expect(read()).toEqual([123, 0, '9007199254740993'])
+  })
+
+  it('resolves operator writes and holds on unlisted wide elements without widening scene aliases', () => {
+    const src = `PROGRAM Reader
+VAR Tickets : ARRAY[-2..9999] OF LINT; Seen : LINT; END_VAR
+Tickets[9999] := 0;
+Seen := Tickets[9999];
+END_PROGRAM
+${CONFIG('  PROGRAM Station WITH T : Reader;')}`
+    const link = new LocalPlcLink(src)
+    const read = link.tagReader(['Station.Tickets[9999]', 'Seen'], 'watch')!
+    const exact = '9007199254740993'
+    link.write({ 'tickets[9999]': exact })
+    expect(read()[0]).toBe(exact)
+    expect(link.aliases.get('tickets[9999]')).toBeUndefined()
+    expect(link.operatorInfo('TICKETS[9999]')?.type).toBe('LINT')
+    expect(link.operatorInfo('TICKETS[9999].63')?.type).toBe('BOOL')
+    expect(link.operatorInfo('TICKETS[9999].64')).toBeUndefined()
+    link.force('Tickets[9999].63', true)
+    expect(read()[0]).toBe('-9214364837600034815')
+    link.setForces({ 'TICKETS[9999]': exact })
+    for (const invalid of [3.5, 2 ** 53, '1.0', '9223372036854775808']) {
+      expect(() => link.write({ Seen: 7, 'Tickets[9999]': invalid })).toThrow(RangeError)
+      expect(() => link.force('tickets[9999]', invalid)).toThrow(RangeError)
+      expect(() => link.setForces({ 'tickets[9999]': invalid })).toThrow(RangeError)
+    }
+    expect(read()[1]).toBe(0)
+    link.step({}, 0.01)
+    expect(read()).toEqual([exact, exact])
+    link.setForces({})
+    link.step({}, 0.01)
+    expect(read()).toEqual([0, 0])
+  })
+
+  it('preflights exact subranges by alias and keeps them across compatible edits', () => {
+    const source = `TYPE Ticket : ULINT (18446744073709551614..18446744073709551615); END_TYPE
+      PROGRAM Reader VAR Serial : Ticket; Marker : DINT; END_VAR
+      Marker := Marker + 1; END_PROGRAM
+      ${CONFIG('  PROGRAM Station WITH T : Reader;')}`
+    const link = new LocalPlcLink(source)
+    const exact = '18446744073709551615'
+    const outside = '18446744073709551613'
+    link.setForces({ Serial: exact })
+    expect(() => link.write({ Marker: 7, serial: outside })).toThrow(/outside Ticket/)
+    expect(() => link.force('Station.Serial', outside)).toThrow(/outside Ticket/)
+    expect(() => link.setForces({ 'Station.Serial': outside })).toThrow(/outside Ticket/)
+    expect(link.prepareChange(source.replace(exact, '18446744073709551614'))).toBeNull()
+    const next = link.prepareChange(source.replace('+ 1', '+ 2'))!()!
+    next.step({}, 0.01)
+    expect(next.tagReader(['Marker', 'Serial'], 'watch')!()).toEqual([2, exact])
+    expect(() => next.write({ 'Station.Serial': outside })).toThrow(/outside Ticket/)
+  })
+
+  it('validates a located subrange by address before committing the batch', () => {
+    const link = new LocalPlcLink('TYPE Pct : INT (0..100); END_TYPE VAR Marker : DINT; Level AT %QW2 : Pct; END_VAR')
+    link.write({ Level: 70 })
+    expect(() => link.write({ Marker: 1, '%QW2': 101 })).toThrow(/outside Pct/)
+    expect(() => link.setForces({ '%QW2': -1 })).toThrow(/outside Pct/)
+    expect(link.tagReader(['Marker', 'Level'], 'watch')!()).toEqual([0, 70])
+  })
+
+  it('checks a force on a function block input with a declared subrange', () => {
+    const link = new LocalPlcLink(`TYPE Pct : INT (0..100); END_TYPE
+      FUNCTION_BLOCK Gauge VAR_INPUT Level : Pct; END_VAR VAR_OUTPUT Reading : INT; END_VAR
+      Reading := Level; END_FUNCTION_BLOCK
+      VAR Sensor : Gauge; END_VAR Sensor(Level := 2);`)
+    link.setForces({ 'Sensor.Level': 75 })
+    expect(() => link.force('Sensor.Level', 101)).toThrow(/outside Pct/)
+    expect(() => link.setForces({ 'Sensor.Level': -1 })).toThrow(/outside Pct/)
+    link.step({}, 0.01)
+    expect(link.watch['Sensor.Reading']).toBe(75)
+  })
 
   it.each(PROGRAMS)('%s: every alias is the one the whole table has', (_name, src) => {
-    const program = built(src)
+    const program = compile(src)
     const whole = soleInstanceAliases(program)
     for (const [bare, variable] of whole) expect(aliasesOfProgram(program).get(bare), bare).toBe(variable)
     for (const name of NOT_ALIASES) expect(aliasesOfProgram(program).get(name), name).toBe(whole.get(name))
@@ -97,7 +178,7 @@ describe.each(['typed', 'walker'] as const)('bare-name aliases built on demand (
   })
 
   it.each(PROGRAMS)('%s: the names a scene binds by have the aliases the whole table gives them', (_name, src) => {
-    const program = built(src)
+    const program = compile(src)
     const whole = soleInstanceAliases(program)
     const listed = new Set([...program.inputs, ...program.outputs, ...program.bindable])
     const lazy = aliasesOfProgram(program)
@@ -109,7 +190,7 @@ describe.each(['typed', 'walker'] as const)('bare-name aliases built on demand (
   })
 
   it('binding, and a name the instance has no variable for, do not build the whole table', () => {
-    const program = built(SOLE)
+    const program = compile(SOLE)
     const lazy = aliasesOfProgram(program)
     expect(lazy).toBeInstanceOf(Aliases)
     const table = lazy as Aliases
@@ -130,7 +211,7 @@ describe.each(['typed', 'walker'] as const)('bare-name aliases built on demand (
   })
 
   it('a link answers by bare name as it did', () => {
-    const program = built(SOLE)
+    const program = compile(SOLE)
     const link = new LocalPlcLink(program, { inputs: ['Eye'], outputs: ['Speed'] })
     link.write({ Eye: true, Count: 5 })
     link.step({}, 0.01)
@@ -144,12 +225,11 @@ describe.each(['typed', 'walker'] as const)('bare-name aliases built on demand (
   })
 
   it.each(PROGRAMS)('%s: a reader of some names answers as the whole tag view does, scan after scan', (_name, src) => {
-    const link = new LocalPlcLink(built(src))
+    const link = new LocalPlcLink(compile(src))
     // every name the view holds, and names it does not: no variable, a qualified name that is none, an index out of range
     const names = [...Object.keys(link.tagView), ...NOT_ALIASES, 'Line.Nothing']
     const read = link.tagReader(names)
-    // the walker keeps its variables apart, so its reader takes the view
-    expect(read === null).toBe(engine === 'walker')
+    expect(read).not.toBeNull()
     if (!read) return
     for (let scan = 0; scan < 3; scan++) {
       const view = link.tagView
@@ -159,9 +239,8 @@ describe.each(['typed', 'walker'] as const)('bare-name aliases built on demand (
   })
 })
 
-describe.each(['typed', 'walker'] as const)('the kind of value a tag holds, from its declaration (%s engine)', (engine) => {
+describe('the kind of value a tag holds, from its declaration', () => {
   it.each(PROGRAMS)('%s: is what the value table shows, for every name and spelling', (_name, src) => {
-    setScanEngine(engine)
     const link = new LocalPlcLink(compile(src))
     const table = link.watch
     const asked = [...link.inputs, ...link.outputs, ...link.bindable, ...Object.keys(table).slice(0, 400), ...NOT_ALIASES, 'eye', 'MOTOR', 'Line.Dwell.Q', 'Dwell.Q', 'Zones[1].Count', 'Name', 'Label']
@@ -173,7 +252,6 @@ describe.each(['typed', 'walker'] as const)('the kind of value a tag holds, from
   })
 
   it('answers a declared name without building the table', () => {
-    setScanEngine(engine)
     const program = compile(SOLE)
     let reads = 0
     const link = new LocalPlcLink(program)
@@ -186,7 +264,8 @@ describe.each(['typed', 'walker'] as const)('the kind of value a tag holds, from
     expect(kindOf('Speed')).toBe('number')
     expect(kindOf('Line.Count')).toBe('number')
     expect(reads).toBe(0)
-    expect(kindOf('Name')).toBe('string') // a STRING is no tag a part wires: the table answers
+    expect(kindOf('Name')).toBe('string')
+    expect(reads).toBe(0)
     expect(kindOf('Dwell.Q')).toBe('boolean')
     expect(kindOf('Nothing')).toBeUndefined()
     expect(reads).toBe(1)

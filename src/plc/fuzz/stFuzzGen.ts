@@ -1,12 +1,6 @@
-// A generator of random, well-typed Structured Text programs for the differential fuzzer (stFuzz.test.ts), which runs
-// each on both scan engines through the oracle (scanEngineOracle.ts). Every expression is generated at a known type,
-// so a program passes the checker: operands of a binary operator share one type, a store takes exactly the place's
-// type, and a type changes only through an explicit X_TO_Y. Division, MOD and subscripts are guarded most of the time
-// (SEL around a zero divisor, LIMIT around an index), and left raw now and then, so the faults are compared too.
-//
-// The same seed gives the same program (a small PRNG, never Math.random), so a failing seed replays.
-//
-// Test support, not app code: nothing outside the specs imports it.
+// Generate repeatable, well-typed Structured Text for scan invariant tests.
+// Operators and assignments use matching types or explicit conversions.
+// Occasional unguarded divisors and indices let a run end in a fault.
 
 /** mulberry32: small, fast and well mixed enough for picking program shapes. */
 export class Rng {
@@ -214,7 +208,7 @@ export class StFuzzGen {
     const t = r.pick(r.chance(0.6) ? (['DINT', 'INT'] as const) : lo < 0 ? SIGNED : INTS)
     const e = this.expr(t, Math.min(1, d - 1))
     if (p < 0.995) return `LIMIT(${lo}, ${e}, ${hi})`
-    return e // raw: out of range faults, and both engines must fault alike
+    return e // an out-of-range index faults the scan
   }
 
   private hasIx(): boolean {
@@ -294,7 +288,7 @@ export class StFuzzGen {
     return t === 'TIME' ? 'T#0ms' : isRealTy(t) ? `${t}#0.0` : `${t}#0`
   }
 
-  /** A divisor of type `t`: mostly never zero, sometimes anything (a zero faults the scan, on both engines alike). */
+  /** A divisor of type `t`: mostly never zero, sometimes anything (zero faults the scan). */
   private divisor(t: Ty, d: number): string {
     const r = this.r
     const p = r.next()
