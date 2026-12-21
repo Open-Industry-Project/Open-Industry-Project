@@ -210,11 +210,11 @@ ${ldJson}
     <meta property="og:title" content="${esc(title)}" />
     <meta property="og:description" content="${esc(description)}" />
     <meta property="og:url" content="${esc(m.language.page)}" />
-    <meta property="og:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261013" />
+    <meta property="og:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261221" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${esc(title)}" />
     <meta name="twitter:description" content="${esc(description)}" />
-    <meta name="twitter:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261013" />
+    <meta name="twitter:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261221" />
 
     <!-- THIS PAGE IS GENERATED. Edit scripts/lib/plc-page.mjs (the narrative) or the engine
          itself (everything else), then run: npm run capabilities -- --write -->

@@ -40,7 +40,7 @@ try {
     localStorage.setItem('oip-web/appearance', 'dark')
     localStorage.setItem('oip-web/plc-organizer', JSON.stringify({ open: false, width: 220 }))
   })
-  await page.goto(`${url}?scene=demo`, { timeout: 120000 })
+  await page.goto(`${url}?scene=demo&hook`, { timeout: 120000 })
   await page.waitForFunction(() => !!(window.__oip?.store && window.__oip.view && window.__oip.controller), undefined, { timeout: 120000 })
   await page.waitForFunction(() => !!window.__oip.assetsBusy && !window.__oip.assetsBusy(), undefined, { timeout: 180000, polling: 250 })
   await page.evaluate(() => window.__oip.controller.run())
