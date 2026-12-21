@@ -25,6 +25,7 @@ control logic is missing.
 | Read what feeds what | `get_scene({ line: true })` | `npm run check-layout -- <folder> --graph` |
 | Check | `get_problems` | `npm run check-wiring -- <folder> --strict`, `npm run check-layout -- <folder> --strict` |
 | Test | `run_test` (`listOnly: true` lists kept specs), `manage_test` (`save`, `delete`, `from_run`) | `npm run test-project -- <folder>` (exit 1 = a check failed, 3 = could not run) |
+| Try a fix on a failure | `control_sim` `rewind` to shortly before it, `set_program`, `control_sim` `apply_program`, `step`; then confirm with a whole run | Core API `restore` with `run` and `step`, `applyProgram` |
 | See what happened | `capture_view` (optional `time`), `control_sim` + `trace_tags` / `get_cargo` / `inspect_recording`; deterministic snapshots with `run_test` (`cargo`, `trace`) | `npm run check-flow`, `test-project --cargo --trace`, `npm run shot-project` |
 | Files written in the folder | `sync_folder` (loads them now, says what loaded and whether that stopped the run) | (none: the CLIs read the folder) |
 

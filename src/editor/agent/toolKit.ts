@@ -17,7 +17,7 @@ import { watchAliasesOf } from '../../plc/link/plcAliases'
 
 /** The slice of the controller the tools use, so a test can hand in a stand-in (null = no viewport mounted yet). */
 export type AgentController = Pick<EditorController, 'run' | 'stop' | 'plcWatch' | 'writePlcValue' | 'plcFault'> &
-  Partial<Pick<EditorController, 'sim' | 'view' | 'recording' | 'lastFrame' | 'plcScanTimes' | 'plcProgramWatch' | 'plcForces' | 'forcePlcValue' | 'forceHolds' | 'releasePlcForces' | 'plcAliases' | 'setPaused' | 'stepBy' | 'externalPlcAvailable'>>
+  Partial<Pick<EditorController, 'sim' | 'view' | 'recording' | 'lastFrame' | 'plcScanTimes' | 'plcProgramWatch' | 'plcForces' | 'forcePlcValue' | 'forceHolds' | 'releasePlcForces' | 'plcAliases' | 'setPaused' | 'stepBy' | 'rewindTo' | 'applyProgram' | 'programOutOfDate' | 'programReloadBlocker' | 'externalPlcAvailable'>>
 
 /**
  * The running program's key for a tag an agent names, found as every reader of a tag finds it (core/watchKeys.ts

@@ -86,7 +86,7 @@ The desktop MCP server exposes **37 tools** (35 editor tools + 2 native project 
 
 | Tool | RO | Does |
 |---|---|---|
-| `control_sim` | no | Live simulation control (never edits the document). Actions: `run` (Play or resume), `stop`, `pause`, `step` (`steps`, `seconds`, `until`, or `untilBreakpoint: true`), `machine_plc` (`name`, `plcAction`), `show_replay` (`time`, `cargo?`). |
+| `control_sim` | no | Live simulation control (never edits the document). Actions: `run` (Play or resume), `stop`, `pause`, `step` (`steps`, `seconds`, `until`, or `untilBreakpoint: true`), `rewind` (`time`: pauses and takes the run itself back, dropping its later recording), `apply_program` (puts the edited project program into the running PLC, keeping its variables), `machine_plc` (`name`, `plcAction`), `show_replay` (`time`, `cargo?`). Projects with JavaScript parts refuse `rewind`. |
 | `get_tags` | yes | Live PLC Watch values (`names?`, max 2,000 unnamed), task `scanTimes` and active `forces`. |
 | `write_tag` | no | Write once (`mode: "once"`), hold force (`mode: "force"`), or release forces (`mode: "release"`), single or batched via `writes[]`. |
 | `trace_tags` | yes | Scan-by-scan changes of up to 64 PLC variables over 0.1–30 s wall time. |

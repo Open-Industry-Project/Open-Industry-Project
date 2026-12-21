@@ -36,18 +36,30 @@ export function canResume(ec: EditorController): boolean {
 export async function resumeFromStep(ec: EditorController): Promise<boolean> {
   if (!canResume(ec)) return false
   const { state, check } = ec.recording.review
+  const problem = await rewindTo(ec, state!.step, check)
+  if (problem !== null) {
+    console.warn('[sim] rewind refused:', problem)
+    ec.store.showSaveNotice(t(M.failed), t(M.why))
+  }
+  return problem === null
+}
+
+/** Take the paused run back to `step`. The world compares itself with the recorded hashes on the way, and with `check`
+ *  at the step. Resolves to null, or to why the run stays where it was. */
+export async function rewindTo(ec: EditorController, step: number, check?: { world?: number; plc?: number | null }): Promise<string | null> {
+  const s = ec.store.getState()
+  if (!s.running || !s.paused) return 'Pause the simulation first'
+  if (s.liveFollowing) return 'The editor is following a shared run, which only its host can take back'
+  if (!rewindable(ec)) return 'A project with JavaScript parts or an external controller module cannot go back to an earlier step'
   if (ec.drag) dragOps.cancelActiveDrag(ec)
   if (ec.reposition) ec.cancelReposition()
   if (ec.store.getState().mode === 'placing') ec.store.cancelPlacing()
   dropCarried(ec.pilot, ec)
   saveProgram(ec.program, ec.sim)
   const run = ec.store.getState().scene.parts.filter(p => ownedByRun(ec, p)).map(p => p.id)
-  const done = await ec.sim.rewind(state!.step, check, run)
-  if (done?.accepted === false) {
-    console.warn('[sim] rewind refused:', done.reason)
-    ec.store.showSaveNotice(t(M.failed), t(M.why))
-  }
-  return done?.accepted === true
+  const done = await ec.sim.rewind(step, check, run)
+  if (!done) return 'The run ended first'
+  return done.accepted ? null : done.reason
 }
 
 /** The world is at the step. Called before its first frame. */

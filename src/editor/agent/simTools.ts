@@ -72,18 +72,18 @@ export const controlSim: AgentTool = {
   name: 'control_sim',
   description:
     'Operate the live simulation (never edits the document). Actions: run (Play, or resume if paused), stop, pause, ' +
-    'step (steps, seconds, until, or untilBreakpoint=true up to 120 s), machine_plc (name + plcAction), show_replay (pause and open replay at time, optional cargo).',
+    'step (steps, seconds, until, or untilBreakpoint=true up to 120 s), rewind (pause and take the run itself back to a sim time, dropping what came after), apply_program (put the edited project program into the running PLC, keeping its variables), machine_plc (name + plcAction), show_replay (pause and open replay at time, optional cargo).',
   inputSchema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['run', 'stop', 'pause', 'step', 'machine_plc', 'show_replay'] },
+      action: { type: 'string', enum: ['run', 'stop', 'pause', 'step', 'rewind', 'apply_program', 'machine_plc', 'show_replay'] },
       steps: { type: 'integer', minimum: 1, description: 'step: physics steps to advance' },
       seconds: { type: 'number', exclusiveMinimum: 0, description: 'step: sim seconds to advance' },
       until: { type: 'number', minimum: 0, description: 'step: sim time to stop at, s' },
       untilBreakpoint: { type: 'boolean', description: 'step: require active breakpoints (default 30 s limit)' },
       name: { type: 'string', description: 'machine_plc: virtual PLC name from get_machines.machinePlcs' },
       plcAction: { type: 'string', enum: [...MACHINE_PLC_ACTIONS], description: 'machine_plc: start, stop, restart, connect or disconnect' },
-      time: { type: 'number', description: 'show_replay: simulation time in seconds' },
+      time: { type: 'number', description: 'rewind, show_replay: simulation time in seconds' },
       cargo: { type: 'number', description: 'show_replay: optional cargo id to aim the camera at' },
     },
     required: ['action'],
@@ -121,6 +121,45 @@ export const controlSim: AgentTool = {
       const done = await stepRun(c, () => ctx.store.getState(), { steps: optNum(args, 'steps'), seconds: optNum(args, 'seconds'), until: optNum(args, 'until') })
       if (typeof done === 'string') throw new AgentToolError(done)
       return stepResult(ctx, done)
+    }
+    if (action === 'rewind') {
+      const c = needRunning(ctx)
+      const time = optNum(args, 'time')
+      if (time === undefined) throw new AgentToolError('missing time')
+      const { rewindTo, sim } = c
+      if (!rewindTo || !sim?.runHz) throw new AgentToolError('this editor cannot take the run back')
+      const from = await pauseAndSettle(c)
+      if (!from) throw new AgentToolError('the run ended before it could go back')
+      const step = Math.round(time * sim.runHz)
+      if (step < 1 || step / sim.runHz >= from.simTime) {
+        throw new AgentToolError(`time must be after 0 and before the present ${round(from.simTime)} s (now paused). To start over, stop and run again`)
+      }
+      const problem = await rewindTo.call(c, step)
+      if (problem !== null) {
+        const cut = sim.replayCut
+        throw new AgentToolError(`${problem}. The run is paused at ${round(from.simTime)} s.` +
+          (cut ? ` Its recording ended at ${round(cut.t)} s (${cut.message ?? cut.reason}).` : ''))
+      }
+      // Wait for the frame of the new present: get_cargo and capture_view read it.
+      const at = await c.stepBy({ steps: 0 })
+      if (!at) throw new AgentToolError('the run ended while it went back')
+      return { paused: ctx.store.getState().paused, simTime: round(at.simTime), rewoundFrom: round(from.simTime),
+        note: 'Forces and the running program are as they were at this time. Project edits stay, but a program edit made later runs only after apply_program.' }
+    }
+    if (action === 'apply_program') {
+      assertEditable(ctx.store)
+      const c = needRunning(ctx)
+      if (!c.applyProgram) throw new AgentToolError('this editor cannot change a running program')
+      if (c.programReloadBlocker) {
+        throw new AgentToolError(c.programReloadBlocker === 'external' ? 'an external PLC runs this line, so the project program is not running'
+          : 'a part is open on its own, without the project program')
+      }
+      if (!c.programOutOfDate) return { applied: false, note: 'the running PLC already has the project program' }
+      if (!await c.applyProgram()) {
+        throw new AgentToolError('the running PLC cannot take this edit, so it keeps its program. It has to compile (get_problems) and keep ' +
+          'the declared I/O, variables and tasks. For any other change, stop and run again')
+      }
+      return { applied: true, simTime: round(c.lastFrame?.simTime ?? 0) }
     }
     if (action === 'machine_plc') {
       assertEditable(ctx.store)

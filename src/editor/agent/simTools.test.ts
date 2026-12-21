@@ -214,6 +214,39 @@ describe('agent tools: holding the live sim', () => {
     expect(await refused(ctx, 'control_sim', { action: 'step', steps: 1.5 })).toMatch(/whole number/)
   })
 
+  it('rewind pauses, asks for the step of that time, and passes on why it was refused', async () => {
+    const { ctx } = running(10)
+    const steps: number[] = []
+    let answer: string | null = null
+    const { ctx: earlier } = running(4.5)
+    const stepBy = ctx.controller!.stepBy
+    Object.assign(ctx.controller!, { rewindTo: (step: number) => {
+      steps.push(step)
+      if (answer === null) ctx.controller!.stepBy = earlier.controller!.stepBy
+      return Promise.resolve(answer)
+    } })
+    expect(await ok(ctx, 'control_sim', { action: 'rewind', time: 4.5 })).toMatchObject({ paused: true, simTime: 4.5, rewoundFrom: 10 })
+    ctx.controller!.stepBy = stepBy
+    expect(ctx.store.getState().paused).toBe(true)
+    expect(steps).toEqual([270])
+    answer = 'The step is outside the recorded run'
+    Object.assign(ctx.controller!.sim!, { replayCut: { reason: 'fault', t: 3, message: 'division by zero (line 2, column 6)' } })
+    expect(await refused(ctx, 'control_sim', { action: 'rewind', time: 5 })).toMatch(/outside the recorded run.*paused at 10 s.*ended at 3 s \(division by zero/)
+    for (const time of [0, 10, 12]) expect(await refused(ctx, 'control_sim', { action: 'rewind', time })).toMatch(/before the present 10 s/)
+    expect(steps).toHaveLength(2)
+  })
+
+  it('apply_program sends an edit to the running PLC once, and says when it is declined', async () => {
+    const { ctx } = running(2)
+    let accept = false
+    Object.assign(ctx.controller!, { programReloadBlocker: null, programOutOfDate: true, applyProgram: () => Promise.resolve(accept) })
+    expect(await refused(ctx, 'control_sim', { action: 'apply_program' })).toMatch(/keeps its program/)
+    accept = true
+    expect(await ok(ctx, 'control_sim', { action: 'apply_program' })).toEqual({ applied: true, simTime: 2 })
+    Object.assign(ctx.controller!, { programOutOfDate: false })
+    expect(await ok(ctx, 'control_sim', { action: 'apply_program' })).toMatchObject({ applied: false })
+  })
+
   it('get_cargo adds velocity and contacts while paused, and not while running', async () => {
     const { ctx } = running(1)
     const live = await ok(ctx, 'get_cargo')

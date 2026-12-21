@@ -565,6 +565,11 @@ export class EditorController {
     return rewindOps.resumeFromStep(this)
   }
 
+  /** Take the paused run back to an earlier step. Resolves to null, or to why it stays where it was. */
+  rewindTo(step: number): Promise<string | null> {
+    return rewindOps.rewindTo(this, step)
+  }
+
   /** internal - for controller/ modules */
   resendLinks(): void {
     linkOps.resendLinks(this.links, this.program, this.sim)

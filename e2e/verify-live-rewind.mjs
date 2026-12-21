@@ -121,6 +121,59 @@ async function scenario({ program }) {
   return { ms: Math.round(ms), runtime, boxes: Object.keys(at8.pose).length }
 }
 
+/** An agent's loop through the app's own tools: see a fault, go back, fix the program, and carry on. Runs in the page. */
+async function agentLoop({ program }) {
+  const { controller, sim, store } = window.__oip
+  const { callAgentTool } = await import('/src/editor/agent/tools.ts')
+  const must = (ok, what, got) => { if (!ok) throw Error('agent: ' + what + ': ' + JSON.stringify(got)) }
+  const call = (name, args) => callAgentTool({ store, controller }, name, args)
+  const ok = async (name, args) => {
+    const r = await call(name, args)
+    must(r.ok, name + ' ' + JSON.stringify(args), r.error)
+    return r.value
+  }
+  const boxes = () => {
+    const f = controller.lastFrame
+    return JSON.stringify(Array.from(f.ids).slice(0, f.count).map((id, i) => [id, ...f.positions.slice(i * 3, i * 3 + 3)]).sort((a, b) => a[0] - b[0]))
+  }
+  const step = until => ok('control_sim', { action: 'step', until })
+  const broken = program.replace('Count := Count + 1;', 'Count := Count + 1;\nIF Count > 300 THEN Count := Count / (Count - Count); END_IF;')
+
+  // What the line does with the good program all along.
+  store.loadStProgram(program)
+  controller.run()
+  await ok('control_sim', { action: 'pause' })
+  await step(4)
+  await step(8)
+  const good = { boxes: boxes(), count: sim.plcState.watch.Count }
+  controller.stop()
+
+  store.loadStProgram(broken)
+  controller.run()
+  await ok('control_sim', { action: 'pause' })
+  await step(2)
+  await step(8)
+  must(controller.plcFault, 'the program faults', controller.plcFault)
+  const late = await call('control_sim', { action: 'rewind', time: 7.5 })
+  must(!late.ok && /division by zero/i.test(late.error), 'a time after the fault names the fault', late)
+  const back = await ok('control_sim', { action: 'rewind', time: 2 })
+  must(back.simTime === 2 && back.rewoundFrom === 8 && controller.lastFrame?.simTime === 2, 'back at 2 s', back)
+  must(store.getState().stProgram === broken, 'the document keeps its program')
+
+  // An edit that changes the variables is declined, and the run keeps its program.
+  store.setStProgram(program.replace('Count : DINT;', 'Count : DINT; Extra : DINT;'))
+  must(!(await call('control_sim', { action: 'apply_program' })).ok, 'a changed declaration is refused')
+  await ok('set_program', { source: program })
+  must((await ok('control_sim', { action: 'apply_program' })).applied === true, 'the fix is applied')
+  must((await ok('control_sim', { action: 'apply_program' })).applied === false, 'the second time there is nothing to apply')
+  await step(8)
+  must(!controller.plcFault, 'no fault after the fix', controller.plcFault)
+  must(sim.plcState.watch.Count === good.count, 'scan count', [sim.plcState.watch.Count, good.count])
+  must(boxes() === good.boxes, 'box positions', [boxes(), good.boxes])
+  controller.stop()
+  return good.count
+}
+
 async function check(page, name, kind) {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
@@ -156,6 +209,8 @@ async function check(page, name, kind) {
   await button.click()
   await page.waitForFunction(() => window.__oip.controller.lastFrame?.simTime === 2, null, { timeout: 30000 })
   await page.evaluate(() => window.__oip.controller.stop())
+  // The page can only load the tools' source from the dev server.
+  if (kind === 'wasm') console.log('agent tools: fixed a fault from an earlier step, scans', await page.evaluate(agentLoop, { program }))
   assert.deepEqual(errors, [])
   console.log('PASS', name, result)
 }
