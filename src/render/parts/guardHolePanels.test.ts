@@ -69,11 +69,18 @@ describe('sensor-beam hole panels in every sheet-guard conveyor', () => {
       expect(hasRim(verts, (v) => [v[0], v[1], v[2] - FACE], c.x), 'right (+Z) guard').toBe(true)
       expect(hasRim(verts, (v) => [v[0], v[1], -v[2] - FACE], c.x), 'left (-Z) guard').toBe(true)
       expect(hasRim(bake(plain), (v) => [v[0], v[1], v[2] - FACE], c.x)).toBe(false)
+      if (c.lip) {
+        const sheets = bake(plain.filter(p => p.finish === 'guard'))
+        expect(Math.min(...sheets.map(v => v[1]))).toBeCloseTo(0, 6)
+      }
       // the panels are appended after everything else, so every other part keeps its bank index
       expect(holed.slice(0, plain.length).map((p) => p.finish)).toEqual(plain.map((p) => p.finish))
       expect(holed.slice(plain.length).every((p) => p.finish === 'guard' && p.collision === undefined)).toBe(true)
       // the top return over the hole: a panel vertex out at the return's 25 mm reach, at the guard top
       const panelVerts = bake(holed.slice(plain.length))
+      // The insert sits on the flange. Its underside must not coincide
+      // with the underside of the rail.
+      expect(Math.min(...panelVerts.map(v => v[1]))).toBeCloseTo(0, 6)
       const hasReturn = panelVerts.some((v) => Math.abs(v[2] - (FACE + 0.025)) < 1e-4 && Math.abs(v[1] - 0.15) < 1e-4)
       expect(hasReturn, 'panel carries the top return').toBe(c.lip)
     })
@@ -93,11 +100,26 @@ describe('sensor-beam hole panels in every sheet-guard conveyor', () => {
         v[1],
         out * (v[0] * R[0] + v[2] * R[2] - rFace),
       ]
+      const sheets = bake(plain.filter(p => p.finish === 'guard'))
+      expect(Math.min(...sheets.map(v => v[1]))).toBeCloseTo(0, 6)
+      const inserts = bake(holed.slice(plain.length))
+      expect(Math.min(...inserts.map(v => v[1]))).toBeCloseTo(0, 6)
       expect(hasRim(verts, frame(rc + FACE, 1), 0), 'outer guard').toBe(true)
       expect(hasRim(verts, frame(rc - FACE, -1), 0), 'inner guard').toBe(true)
       expect(holed.slice(0, plain.length).map((p) => p.finish)).toEqual(plain.map((p) => p.finish))
     })
   }
+
+  it('keeps a continuous lower edge when the belt has no frame rails', () => {
+    const params = { segments: [[4, 0]], width: W, height: 0.17, frameRails: false }
+    const id = 'oip.belt-conveyor'
+    const holed = realize(id, { ...params, guardHoles: [[2, Y, 1]] })
+    const plain = realize(id, params)
+    const panel = bake(holed.slice(plain.length))
+    const sheets = bake(plain.filter(p => p.finish === 'guard'))
+    expect(Math.min(...sheets.map(v => v[1]))).toBeCloseTo(-0.005, 6)
+    expect(Math.min(...panel.map(v => v[1]))).toBeCloseTo(-0.005, 6)
+  })
 
   it('a hole that would straddle an end of the guard is not cut (the guard stays whole there)', () => {
     const params = { segments: [[4, 0]], width: W, height: 0.17 }

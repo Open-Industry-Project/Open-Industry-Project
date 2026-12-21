@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { Group, Quaternion, Vector3 } from 'three'
-import { beamAim } from './rigBeams'
+import { fromTRS, minus, mul, plus, unit } from '../../../core/geometry/affine'
+import { qApply, qFromEulerXYZ, qMul, type Vec3 } from '../../../core/rig/rigPose'
+import { beamAim } from '../../scene/beams'
 
-// beamAim reads a beam's origin and direction off its frame's world matrix. It must give what three's
-// getWorldPosition + getWorldQuaternion gave, including under a scaled or mirrored parent.
+// beamAim reads a beam's origin and direction off its frame's world matrix.
+// The direction must stay normalized even under a scaled or mirrored parent.
 
 function seeded(seed: number): () => number {
   let s = seed
@@ -14,34 +15,23 @@ function seeded(seed: number): () => number {
 }
 
 describe('beamAim', () => {
-  it('matches getWorldPosition and getWorldQuaternion', () => {
+  it('transforms the lens through three links and keeps the ray independent of lens scale', () => {
     const rnd = seeded(7)
     const r = (a: number, b: number): number => a + (b - a) * rnd()
     for (let n = 0; n < 200; n++) {
-      const root = new Group()
-      const mid = new Group()
-      const link = new Group()
-      root.add(mid)
-      mid.add(link)
-      for (const g of [root, mid, link]) {
-        g.position.set(r(-5, 5), r(-5, 5), r(-5, 5))
-        g.rotation.set(r(-3, 3), r(-3, 3), r(-3, 3))
-      }
-      // one node scaled per case; a negative factor mirrors
-      const scaled = [root, mid, link][n % 3]!
-      scaled.scale.set(r(0.2, 3) * (n % 4 === 0 ? -1 : 1), r(0.2, 3), r(0.2, 3))
-      root.updateWorldMatrix(true, true)
-
-      const axis = new Vector3(r(-1, 1), r(-1, 1), r(-1, 1)).normalize()
-      const offset = n % 2 === 0 ? new Vector3(r(-1, 1), r(-1, 1), r(-1, 1)) : null
-      const origin = new Vector3()
-      const dir = new Vector3()
-      beamAim(link.matrixWorld, axis, offset, origin, dir)
-
-      const wantOrigin = offset ? offset.clone().applyMatrix4(link.matrixWorld) : link.getWorldPosition(new Vector3())
-      const wantDir = axis.clone().applyQuaternion(link.getWorldQuaternion(new Quaternion()))
-      expect(origin.distanceTo(wantOrigin)).toBeLessThan(1e-9)
-      expect(dir.distanceTo(wantDir)).toBeLessThan(1e-6)
+      const random = (s: number): Vec3 => [r(-s, s), r(-s, s), r(-s, s)]
+      const a = random(5), b = random(5), c = random(5)
+      const u = qFromEulerXYZ(random(3)), v = qFromEulerXYZ(random(3)), w = qFromEulerXYZ(random(3))
+      const scale: Vec3 = [r(0.2, 3) * (n % 4 ? 1 : -1), r(0.2, 3), r(0.2, 3)]
+      const world = mul(mul(fromTRS(a, u), fromTRS(b, v)), fromTRS(c, w, scale))
+      const axis = unit(random(1))
+      const offset: Vec3 = n % 2 ? [0, 0, 0] : random(1)
+      const { start, dir } = beamAim(world, axis, offset)
+      const scaled: Vec3 = [offset[0] * scale[0], offset[1] * scale[1], offset[2] * scale[2]]
+      const lens = plus(c, qApply(w, scaled))
+      const at = plus(a, qApply(u, plus(b, qApply(v, lens))))
+      expect(Math.hypot(...minus(start, at))).toBeLessThan(1e-9)
+      expect(Math.hypot(...minus(dir, qApply(qMul(u, qMul(v, w)), axis)))).toBeLessThan(1e-9)
     }
   })
 })

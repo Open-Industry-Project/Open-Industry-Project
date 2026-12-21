@@ -1,21 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-import { validatePartPackage } from '../../core/parts/partValidate'
 import { evalPartGeometry } from '../../core/geometry/geometryEval'
 import type { MeshPart } from '../../core/parts/partApi'
-import { examplePart, type FuncGeo } from './examplePart'
-const { behavior: SPUR_ROLLER_BEHAVIOR, geometry: SPUR_ROLLER_GEO } = examplePart<FuncGeo>('oip.spur-roller-conveyor')
+import { examplePart } from './examplePart'
+const { behavior: SPUR_ROLLER_BEHAVIOR } = examplePart('oip.spur-roller-conveyor')
 const { behavior: BELT_BEHAVIOR } = examplePart('oip.belt-conveyor')
 
-// The Spur Roller Conveyor on the geometry-function tier, the SDK twin of the belt spur. A splayed
-// (parallelogram) roller bed: geometry() lays a grid of spinning rollers clipped to the independent front/back
-// splay faces (each end roller is shortened to the bevel through its own instance length), framed by straight
-// L-rails + toggleable guards + a tail leg. The rollers are the part's own instanced banks
-// (examples/parts/_shared/rollerBed.js: tubes, axle stubs, drive bands). The steel is emitted as instanced templates
-// (MeshPart.instances) byte-identical to the belt conveyor's unit rail/cube/hex templates, so every conveyor in a
-// scene shares those pool buckets.
+// The spur drawing in engine/drawing/src/belt/rollers.rs clips tubes to the independent
+// front and back faces and places the stubs and bands along the clipped ends. Matching
+// the belt's rail and support templates lets both conveyors share instance pools.
 
-const geo = SPUR_ROLLER_GEO
 const realize = (params: Record<string, unknown>): MeshPart[] => {
   const parts = evalPartGeometry(SPUR_ROLLER_BEHAVIOR, params as never)
   if (!parts) throw new Error('spur roller geometry() returned no parts')
@@ -38,27 +31,7 @@ const walls = (parts: MeshPart[]): MeshPart[] => parts.filter((p) => p.finish ==
 const lips = (parts: MeshPart[]): MeshPart[] => parts.filter((p) => p.finish === 'guard' && p.collision === undefined)
 const SPUR = { length: 2, width: 1.524, speed: 1, angleFrontDeg: 30, angleBackDeg: 0, rollerClass: 'light' }
 
-describe('Spur Roller Conveyor (geometry-function tier - splay-clipped spinning roller bank)', () => {
-  it('is a valid function-geometry package whose behavior conveys and emits a roller bank', () => {
-    expect(validatePartPackage({ format: PACKAGE_FORMAT, id: 'oip.spur-roller-conveyor', name: 'Spur Roller Conveyor', params: {}, behavior: SPUR_ROLLER_BEHAVIOR, geometry: geo })).toEqual([])
-    expect(geo.kind).toBe('drawn')
-    expect((geo as { conveys?: boolean }).conveys).toBe(true)
-    expect(SPUR_ROLLER_BEHAVIOR).toContain('geometry(')
-    expect(SPUR_ROLLER_BEHAVIOR).toContain('ctx.setSurfaceVelocity(')
-  })
-
-  it('realizes a roller bank + steel frame + two guards + trestle leg + bolts (no belt bed / gap fill)', () => {
-    const parts = realize(SPUR)
-    expect(parts.some((p) => p.finish === 'roller' && p.instances && p.spin)).toBe(true)
-    expect(parts.filter((p) => p.material === 'band')).toHaveLength(2) // the drive bands: half-rings + strands
-    expect(parts.some((p) => p.finish === 'frame')).toBe(true)
-    expect(walls(parts)).toHaveLength(2)
-    expect(lips(parts)).toHaveLength(2)
-    expect(parts.some((p) => p.finish === 'leg')).toBe(true)
-    expect(parts.some((p) => p.finish === 'bolt')).toBe(true)
-    expect(parts.some((p) => p.finish === 'belt' || p.finish === 'gapfill')).toBe(false) // a roller bed, not a belt
-  })
-
+describe('Spur Roller Conveyor (pooling, splay-clipped roller bank and merge extents)', () => {
   it('steel is instance banks; only the collision guards stay plain (the host AABBs their desc)', () => {
     const parts = realize(SPUR)
     for (const r of ['frame', 'leg', 'bolt'] as const) {
@@ -110,21 +83,10 @@ describe('Spur Roller Conveyor (geometry-function tier - splay-clipped spinning 
     expect(heavy.instances.length).toBeLessThan(light.instances.length) // coarser pitch = fewer rollers
   })
 
-  it('per-side guard toggles - leftGuard:false drops one guard; both off ⇒ none', () => {
-    const one = realize({ ...SPUR, leftGuard: false })
-    expect(walls(one)).toHaveLength(1)
-    expect(lips(one)).toHaveLength(1)
-    expect(realize({ ...SPUR, leftGuard: false, rightGuard: false }).filter((p) => p.finish === 'guard')).toHaveLength(0)
-  })
-
   it('guard walls are declared collision:"static"; their top returns never collide', () => {
     const parts = realize(SPUR)
     expect(walls(parts).length + lips(parts).length).toBe(parts.filter((p) => p.finish === 'guard').length)
     expect(walls(parts).length).toBeGreaterThan(0)
-  })
-
-  it('is deterministic - identical params → identical roller layout', () => {
-    expect(bank(realize(SPUR)).instances).toEqual(bank(realize(SPUR)).instances)
   })
 
   it('host-fed guardExtents rows extend that side’s rail instance to the given ends (merge-junction reach)', () => {

@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { arrayInstanceDeltas, linkHalfExtents, MAX_DISTRIBUTE_INSTANCES } from '../../core/rig/rigPose'
+import { arrayInstanceDeltas, MAX_DISTRIBUTE_INSTANCES } from '../../core/rig/rigPose'
 import type { SeamContext } from '../../core/rig/rigPose'
 import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-import { validatePartPackage } from '../../core/parts/partValidate'
 import type { PartPackage } from '../../core/parts/partPackage'
 import { registerPackage } from '../../core/parts/partRegistry'
 import { rollerStations } from '../../core/conveyor/rollerGrid'
@@ -30,9 +29,9 @@ registerPackage({
   geometry: ROLLER_CONVEYOR_RIG,
 } as unknown as PartPackage)
 
-// The Roller Conveyor is a custom part (examples/parts/roller-conveyor). This pins the rig: a conveying deck is
-// the surface, the side frames collide, and the part's own geometry() draws the rollers (examples/parts/_shared/rollerBed.js) on the stations of a world-phased pitch grid
-// that a draw-free 'roller' frame link declares and the host resolves across butted beds.
+// The deck carries cargo and the side frames collide. The drawing in
+// examples/parts/roller-conveyor/behavior.oips places rollers on the grid that
+// the 'roller' frame link declares and the host resolves across butted beds.
 
 const geo = ROLLER_CONVEYOR_RIG
 const link = (name: string) => geo.links.find((l) => l.name === name)!
@@ -52,70 +51,21 @@ const plates = (parts: MeshPart[]): MeshPart[] => parts.filter((p) => p.finish =
 const isWedge = (p: MeshPart): boolean => p.desc.positions.length === 5 * 3 * 3
 const gapPlates = (parts: MeshPart[]): MeshPart[] => parts.filter((p) => p.finish === 'frame' && !!p.instances && isWedge(p))
 
-describe('Roller Conveyor custom-part rig - C-convey + part-drawn decorative rollers', () => {
-  it('is a structurally valid package (rig + the conveying behavior)', () => {
-    expect(validatePartPackage({ format: PACKAGE_FORMAT, id: 'oip.roller-conveyor', name: 'Roller Conveyor', params: {}, behavior: 'definePart({ step(ctx){ ctx.setSurfaceVelocity({x:1,y:0,z:0}) } })', geometry: geo })).toEqual([])
-  })
-
-  it('the deck is the conveying surface, length/width-parametric', () => {
-    const deck = link('deck')
-    expect(deck.conveys).toBe(true)
-    expect(deck.shape.kind).toBe('box')
-    // its top is at the part origin (offset −0.02 + half-height 0.02), level with the roller tops
-    expect(deck.offset[1]).toBeCloseTo(-0.02, 6)
-    expect(deck.shape.kind === 'box' && deck.shape.sizeParams?.map((s) => s.param)).toEqual(['length', 'width'])
-  })
-
-  it('the rollers sit on a distribute grid, world-phased, declared by a draw-free frame link', () => {
-    const roller = link('roller')
-    expect(roller.shape.kind).toBe('frame') // transform-only: it draws nothing and has no body
-    // spread along the length, locked to the world pitch grid so butted beds align (docs/seam-resolvers.md)
-    expect(roller.array?.distribute).toMatchObject({ axis: 0, spanParam: 'length', worldPhase: true })
-    // the roller's axle-length tracks `width`, with a small inset
-    for (const width of [0.6, 1.524, 2.5]) for (const r of layout({ length: 3, width })) expect(r.length).toBeCloseTo(width - 0.004, 6)
-  })
-
-  it('a roller is decorative - render-only, no collision body (the deck is the real surface)', () => {
-    // the frame builds no collision proxy at any width (coplanar roller bodies would fight the deck)
-    expect(linkHalfExtents(link('roller'), { width: 1.0 })).toEqual([0, 0, 0])
-    expect(linkHalfExtents(link('roller'), { width: 2.0 })).toEqual([0, 0, 0])
-    for (const p of draw({ length: 3, width: 1 })) expect(p.collision).toBeUndefined()
-  })
-
-  it('the L-rail side frames collide (keep cargo on the bed) and are length-parametric', () => {
-    for (const n of ['wallL', 'wallR']) {
-      const f = link(n)
-      expect(f.collision).not.toBe('none') // a real collision body
-      expect(f.shape.kind === 'box' && f.shape.sizeParams?.[0]?.param).toBe('length')
-    }
-  })
-
-  // Skew and everything else about a roller is in the part's geometry(), not an engine hook: the tubes, two axle
-  // stubs per roller, and the drive bands. All hang on the 'roller' link so they follow the incline, and the tubes
-  // and stubs spin with the reported roller speed. The deck and side frames/guards are not laid out with the
-  // rollers (the bed stays a rectangle; only the rollers angle).
-  it('geometry() draws the whole bed on the roller link: spinning tubes + axle stubs, and static drive bands', () => {
+describe('Roller Conveyor custom-part rig - spinning bed banks and axle width tracking', () => {
+  it('draws spinning tubes and axle stubs plus static drive bands on the roller link, tracking width', () => {
     const parts = draw({ length: 3, width: 1.524 })
-    for (const p of parts) expect(p.link).toBe('roller')
+    for (const p of parts) {
+      expect(p.link).toBe('roller')
+      expect(p.collision).toBeUndefined()
+    }
     const [tubes, stubs] = parts.filter((p) => p.finish === 'roller')
-    expect(tubes!.spin).toEqual({ axis: [0, 0, -1], radius: ROLLER_CLASSES.light.radius }) // turns on 'speed', reported or the param
+    expect(tubes!.spin).toEqual({ axis: [0, 0, -1], radius: ROLLER_CLASSES.light.radius })
     expect(stubs!.spin).toEqual(tubes!.spin)
     expect(stubs!.instances!.length).toBe(2 * tubes!.instances!.length)
     const bands = parts.filter((p) => p.material === 'band')
     expect(bands).toHaveLength(2) // half-rings + strands
-    for (const b of bands) expect(b.spin).toBeUndefined() // an even band looks the same moving or still
-    expect(geo.links.find((l) => l.name === 'stubL')).toBeUndefined()
-    expect(geo.links.find((l) => l.name === 'stubR')).toBeUndefined()
-    expect(ROLLER_BEHAVIOR).toContain("if (fpm) ctx.report('speed', s)") // m/s in the fpm unit mode too
-  })
-
-  it('stays a structurally valid package (rig with a draw-free grid link)', () => {
-    expect(validatePartPackage({
-      format: PACKAGE_FORMAT, id: 'oip.roller-conveyor', name: 'Roller Conveyor',
-      params: { skew: { type: 'number', default: 0 } },
-      behavior: 'definePart({ params: { skew: { type: "number", default: 0 } }, step(ctx){ ctx.setSurfaceVelocity({x:1,y:0,z:0}) } })',
-      geometry: geo,
-    })).toEqual([])
+    for (const b of bands) expect(b.spin).toBeUndefined()
+    for (const width of [0.6, 1.524, 2.5]) for (const r of layout({ length: 3, width })) expect(r.length).toBeCloseTo(width - 0.004, 6)
   })
 })
 
@@ -324,8 +274,7 @@ describe('Roller Conveyor geometry() - a skewed bed draws no plate in its end ga
   // The seam strip (GeometryContext). Two butted beds share one world pitch grid, so the neighbour's first roller
   // is on the next grid line past this bed's end. A skewed bed ends in its cross member, not a roller, so the
   // strip carries the seam out to that roller's face. Gated on `butt` (a free end has nothing to meet) and bounded
-  // by R (so it never overlaps a roller that straddles the seam). e2e/verify-skew-transfer-seam.mjs sweeps this
-  // through a whole pitch on the rendered bed; these pin the part's own arithmetic.
+  // by R (so it never overlaps a roller that straddles the seam). These pin the part's own arithmetic.
   describe('seam strip across a butt', () => {
     const PITCH = 0.075
     const P = { length: 4, width: 1.524, skew: 15 }

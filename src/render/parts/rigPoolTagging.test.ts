@@ -1,17 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { Group, InstancedMesh, Matrix4, Mesh, Scene, Vector3 } from 'three'
-import type { Object3D } from 'three'
-import { clearPackages, registerPackage } from '../../core/parts/partRegistry'
-import type { PartPackage } from '../../core/parts/partPackage'
-import type { SdkPart } from '../../core/types'
-import { createCustomVisual } from './sdkPart'
-import { InstancePoolManager } from '../viewport/instancePool'
-import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-
-// Pool eligibility is decided per link (rig.ts mobileLink / poolableLink), not per rig. A jointed rig's
-// hardware that nothing moves (a turntable's legs, feet and base frame) pools; the jointed link and every
-// link parented under it (the turntable's deck-mounted motor) stays live, because the pool bakes world
-// matrices and a merged copy would sit at the last-baked angle while the deck turns.
+import { column, fromTRS, mul } from '../../core/geometry/affine'
+import { clearPackages } from '../../core/parts/partRegistry'
+import { PACKAGE_FORMAT, type PartPackage } from '../../core/parts/partPackage'
+import { mount, recordPort } from '../scene/fixture'
+import { GLOW } from '../scene/surface'
+import { rowOf } from '../scene/table'
 
 const pkg = (behavior = 'definePart({ step(){} })'): PartPackage =>
   ({
@@ -32,68 +25,40 @@ const pkg = (behavior = 'definePart({ step(){} })'): PartPackage =>
     },
   }) as PartPackage
 
-const part = (id: string, x = 0): SdkPart => ({ id, type: 'part', packageId: 'acme.table', position: [x, 0, 0], rotationY: 0, params: {} })
-const linkMesh = (root: Object3D, name: string): Mesh => {
-  let g: Object3D | undefined
-  root.traverse((o) => { if (o.userData.linkName === name) g = o })
-  const m = g!.children.find((c) => (c as Mesh).isMesh) as Mesh
-  return m
-}
-const mobileAncestor = (o: Object3D): boolean => {
-  for (let cur: Object3D | null = o; cur; cur = cur.parent) if (cur.userData.poolMobile === true) return true
-  return false
-}
+beforeEach(clearPackages)
 
-beforeEach(() => clearPackages())
-
-describe('rig pool eligibility is per link', () => {
-  it('tags the static links of a jointed rig and fences off the moving subtree', () => {
-    registerPackage(pkg())
-    const v = createCustomVisual(part('a'))
-    for (const name of ['leg', 'foot']) {
-      const m = linkMesh(v.object, name)
-      expect(m.userData.poolUnit, name).toBe(true)
-      expect(mobileAncestor(m), name).toBe(false)
-    }
-    // the jointed link and the static-by-itself link riding it are both under a poolMobile group
-    expect(mobileAncestor(linkMesh(v.object, 'deck'))).toBe(true)
-    expect(mobileAncestor(linkMesh(v.object, 'motor'))).toBe(true)
-    v.dispose()
+describe('articulated instance batches', () => {
+  it('combines both tables and sends only the moving deck and motor', () => {
+    const f = mount(pkg())
+    f.sync(f.part, { ...f.part, id: 'b', position: [3, 0, 0] })
+    const { events, port } = recordPort()
+    f.table.flush(port)
+    const slots = f.model.slots.map(m => m.slot)
+    expect(slots.map(s => s.owner.link)).toEqual(['leg', 'foot', 'deck', 'motor'])
+    expect(new Set(slots.map(s => s.batch)).size).toBe(2)
+    for (const [i, slot] of slots.entries()) expect(slot.batch).toBe(f.machine('b').slots[i]!.slot.batch)
+    events.length = 0
+    f.advance(0.05, { joints: { a: { rotate: Math.PI / 2 } } })
+    f.table.flush(port)
+    expect(events).toHaveLength(1)
+    expect((events[0] as unknown[]).slice(0, 2)).toEqual(['pose', slots.slice(2).map(rowOf).sort((a, b) => a - b)])
+    expect(slots[3]!.model[14]).toBeCloseTo(-0.6)
+    expect(f.machine('b').slots[3]!.slot.model[12]).toBeCloseTo(3.6)
+    f.dispose()
   })
 
-  it('the pool merges two tables\' legs and feet, and leaves the deck and its motor live', () => {
-    registerPackage(pkg())
-    const scene = new Scene()
-    const parts = new Group()
-    scene.add(parts)
-    const a = createCustomVisual(part('a'))
-    const b = createCustomVisual(part('b', 3))
-    for (const v of [a, b]) {
-      v.object.userData.partId = v === a ? 'a' : 'b'
-      parts.add(v.object)
-    }
-    scene.updateMatrixWorld(true)
-    new InstancePoolManager(scene, [parts]).rebuild(new Set())
-    for (const v of [a, b]) {
-      expect(linkMesh(v.object, 'leg').userData.poolHidden).toBe(true)
-      expect(linkMesh(v.object, 'foot').userData.poolHidden).toBe(true)
-      expect(linkMesh(v.object, 'deck').userData.poolHidden).toBeUndefined()
-      expect(linkMesh(v.object, 'motor').userData.poolHidden).toBeUndefined()
-    }
-    a.dispose()
-    b.dispose()
-  })
-
-  it('a setSubPose name still keeps that link out, as in a jointless rig', () => {
-    registerPackage(pkg("definePart({ step(ctx){ ctx.setSubPose('leg', { y: 0.1 }) } })"))
-    const v = createCustomVisual(part('a'))
-    expect(linkMesh(v.object, 'leg').userData.poolUnit).toBeUndefined()
-    expect(mobileAncestor(linkMesh(v.object, 'foot'))).toBe(true)
-    v.dispose()
+  it('moves a script-controlled leg with its foot inside a common batch', () => {
+    const f = mount(pkg("definePart({ step(ctx){ ctx.setSubPose('leg', { y: 0.1 }) } })"))
+    const [leg, foot, deck] = f.model.slots.map(m => m.slot)
+    const fixed = deck!.model
+    f.advance(0.1, { subPoses: { a: { leg: { position: [0.5, 0.1, 0] } } } })
+    expect(leg!.model[13]).toBe(0.1)
+    expect(foot!.model[13]).toBeCloseTo(-0.35)
+    expect(deck!.model).toBe(fixed)
+    f.dispose()
   })
 })
 
-// ...and what the pool can't take (decoration riding a moving link) banks under that link instead (linkBank.ts)
 const bankPkg = (): PartPackage =>
   ({
     format: PACKAGE_FORMAT,
@@ -117,71 +82,41 @@ const bankPkg = (): PartPackage =>
     },
   }) as PartPackage
 
-const group = (root: Object3D, name: string): Object3D => {
-  let g: Object3D | undefined
-  root.traverse((o) => { if (o.userData.linkName === name) g = o })
-  return g!
-}
-const bankOf = (root: Object3D): InstancedMesh => group(root, 'pivot').children.find((c) => (c as InstancedMesh).isInstancedMesh) as InstancedMesh
-
-describe('link banks: decoration riding a moving link', () => {
-  it('draws the same-look plain pieces as one instanced mesh under their moving parent', () => {
-    registerPackage(bankPkg())
-    const v = createCustomVisual(part('a'))
-    const bank = bankOf(v.object)
-    expect(bank).toBeTruthy()
-    expect(bank.count).toBe(3)
-    expect(bank.userData.bankLinks).toEqual(['finA', 'finB', 'finC'])
-    for (const name of ['finA', 'finB', 'finC']) {
-      expect(group(v.object, name).children.some((c) => (c as Mesh).isMesh)).toBe(false) // no own mesh drawn
-      expect(group(v.object, name).userData.drawnBy).toBe(bank)
-    }
-    // a lone look, a collider and a visibility-gated link all keep their own mesh
-    for (const name of ['cap', 'solid', 'gated']) expect(group(v.object, name).children.some((c) => (c as Mesh).isMesh), name).toBe(true)
-    v.dispose()
+describe('decoration riding a moving link', () => {
+  it('coalesces fins, cap and solid, keeping their own color and visibility', () => {
+    const f = mount(bankPkg(), { x: true })
+    const rows = f.model.slots.slice(1).map(m => m.slot)
+    expect(rows.map(s => s.owner.link)).toEqual(['finA', 'finB', 'finC', 'cap', 'solid', 'gated'])
+    expect(new Set(rows.map(s => s.batch)).size).toBe(1)
+    expect(rows[0]!.color).not.toEqual(rows[3]!.color)
+    f.sync({ ...f.part, params: { x: false } })
+    expect(f.machine().slots.map(m => m.piece.link)).toEqual(['deck', 'finA', 'finB', 'finC', 'cap', 'solid'])
+    f.dispose()
   })
 
-  it('each instance sits where the link mesh would, and rides the joint', () => {
-    registerPackage(bankPkg())
-    const v = createCustomVisual(part('a'))
-    const bank = bankOf(v.object)
-    const applyJoints = v.object.userData.applyJoints as (j: Record<string, number>) => void
-    const check = (): void => {
-      v.object.updateMatrixWorld(true)
-      const got = new Matrix4()
-      const want = new Matrix4()
-      bank.userData.bankLinks.forEach((name: string, i: number) => {
-        bank.getMatrixAt(i, got)
-        got.premultiply(bank.matrixWorld)
-        // the reference: the member's group world matrix times its unit mesh's size scale (all three are
-        // 0.1 x 0.01 x 0.01 at width 1)
-        want.copy(group(v.object, name).matrixWorld).multiply(new Matrix4().makeScale(0.1, 0.01, 0.01))
-        for (let k = 0; k < 16; k++) expect(got.elements[k]).toBeCloseTo(want.elements[k]!, 6)
-      })
+  it('poses each piece at the link transform before and after rotation', () => {
+    const f = mount(bankPkg())
+    for (const turn of [0, 1.2]) {
+      f.model.pose({ rotate: turn })
+      for (const { slot } of f.model.slots.slice(1, 4)) {
+        const expected = mul(f.model.world(slot.owner.link), fromTRS(undefined, undefined, [0.1, 0.01, 0.01]))
+        for (let i = 0; i < 16; i++) expect(slot.model[i]).toBeCloseTo(expected[i]!, 6)
+        expect(slot.model[14]).toBeCloseTo(-0.5 * Math.sin(turn), 6)
+      }
     }
-    check()
-    applyJoints({ rotate: 1.2 })
-    check() // the bank hangs off the pivot, so the deck's turn carries every instance with it
-    v.dispose()
+    f.dispose()
   })
 
-  it('a size param re-places its instance on refresh', () => {
-    registerPackage(bankPkg())
-    const p = part('a')
-    const v = createCustomVisual(p)
-    const bank = bankOf(v.object)
-    const m = new Matrix4()
-    const s = new Vector3()
-    bank.getMatrixAt(0, m)
-    expect(s.setFromMatrixScale(m).x).toBeCloseTo(0.1, 6) // width 1 → 0.1
-    v.update({ ...p, params: { width: 3 } })
-    bankOf(v.object).getMatrixAt(0, m)
-    expect(s.setFromMatrixScale(m).x).toBeCloseTo(0.3, 6)
-    v.dispose()
+  it('adjusts the scale with its size parameter', () => {
+    const f = mount(bankPkg())
+    const size = () => Math.hypot(...column(f.machine().slots[1]!.slot.model, 0))
+    expect(size()).toBeCloseTo(0.1, 6)
+    f.sync({ ...f.part, params: { width: 3 } })
+    expect(size()).toBeCloseTo(0.3, 6)
+    f.dispose()
   })
 })
 
-// ...and a rig's geometry() dressing (rigProcedural.ts procSlots): static submeshes pool, a lamp and one riding a moving link don't
 const dressPkg = (): PartPackage =>
   ({
     format: PACKAGE_FORMAT,
@@ -208,18 +143,16 @@ const dressPkg = (): PartPackage =>
     },
   }) as PartPackage
 
-describe('rig geometry() dressing joins the pool', () => {
-  it('tags the static dressing, not the lamp; dressing on a moving link sits under its poolMobile group', () => {
-    registerPackage(dressPkg())
-    const v = createCustomVisual({ id: 'd', type: 'part', packageId: 'acme.dressed', position: [0, 0, 0], rotationY: 0, params: {} })
-    const dressing = v.object.children.filter((c) => (c as Mesh).isMesh && typeof c.userData.linkName !== 'string') as Mesh[]
-    expect(dressing).toHaveLength(2) // the frame piece + the lamp, both on the root
-    const [frame, lamp] = [...dressing].sort((a, b) => Number(!!b.userData.poolUnit) - Number(!!a.userData.poolUnit))
-    expect(frame!.userData.poolUnit).toBe(true)
-    expect(lamp!.userData.poolUnit).toBeUndefined()
-    const onArm = group(v.object, 'arm').children.find((c) => (c as Mesh).isMesh && (c as Mesh).geometry.type === 'BufferGeometry') as Mesh
-    expect(onArm).toBeTruthy()
-    expect(mobileAncestor(onArm)).toBe(true)
-    v.dispose()
-  })
+it('keeps static dressing still while a lamp lights and dressing moves with the arm', () => {
+  const f = mount(dressPkg())
+  const [frame, lamp, attached] = f.model.slots.slice(2).map(m => m.slot)
+  expect(frame!.owner.link).toBeUndefined()
+  expect(lamp!.surface.flags & GLOW).toBe(0)
+  expect(attached!.owner.link).toBe('arm')
+  const fixed = frame!.model, before = attached!.model
+  f.advance(0.1, { lamps: { a: { led: true } }, joints: { a: { swing: 0.5 } } })
+  expect(frame!.model).toBe(fixed)
+  expect(lamp!.surface.flags & GLOW).toBe(GLOW)
+  expect(attached!.model).not.toEqual(before)
+  f.dispose()
 })

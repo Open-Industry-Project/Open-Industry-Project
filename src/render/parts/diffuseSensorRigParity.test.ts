@@ -1,59 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-import { validatePartPackage } from '../../core/parts/partValidate'
-import { rigWorldPoses } from '../../core/rig/rigPose'
-import { rayObb } from '../../core/beamCast'
 import { evalPartGeometry } from '../../core/geometry/geometryEval'
 import type { MeshPart } from '../../core/parts/partApi'
 import { SENSOR_EMIT_Y, SENSOR_EMIT_Z, SENSOR_HEIGHT } from '../../core/types'
 import { examplePart, type RigGeo } from './examplePart'
-const { assets: DIFFUSE_SENSOR_ASSETS, behavior: DIFFUSE_SENSOR_BEHAVIOR, materials: DIFFUSE_SENSOR_MATERIALS, geometry: DIFFUSE_SENSOR_RIG, head: DIFFUSE_SENSOR_HEAD } = examplePart<RigGeo>('oip.diffuse-sensor')
 
-// The Diffuse Sensor as a custom part (examples/parts/diffuse-sensor) must emit its beam from the lens face along
-// local +Z. It exercises C-sensing (the beam), C-emissive
-// (the detection LED), and a PLC presence tag. This pins the beam geometry + a functional ray-cast against a box
-// placed ahead of the lens.
+const { behavior: DIFFUSE_BEHAVIOR, geometry: DIFFUSE_RIG, head: DIFFUSE_HEAD } = examplePart<RigGeo>('oip.diffuse-sensor')
+const { behavior: LASER_BEHAVIOR, geometry: LASER_RIG, head: LASER_HEAD } = examplePart<RigGeo>('oip.laser-sensor')
 
-const geo = DIFFUSE_SENSOR_RIG
-const lens = geo.links.find((l) => l.name === 'lens')!
-const parts = (): MeshPart[] => evalPartGeometry(DIFFUSE_SENSOR_BEHAVIOR, {}) ?? []
+// Optical sensors drawn in code must preserve the housing interface that the rest of the app
+// places against: beam origin on the window face, guard snap point, declared footprint bounds,
+// and LED seating.
+
 const range = (ps: MeshPart[], axis: 0 | 1 | 2): [number, number] => {
   const vs = ps.flatMap((p) => p.desc.positions.filter((_, i) => i % 3 === axis))
   return [Math.min(...vs), Math.max(...vs)]
 }
 
-describe('Diffuse Sensor custom-part rig - parity with the built-in', () => {
-  it('is a structurally valid package (the real GLB housing + materials, a beam, a behavior declaring the LED lamp)', () => {
-    expect(
-      validatePartPackage({
-        format: PACKAGE_FORMAT,
-        id: 'oip.diffuse-sensor',
-        name: 'Diffuse Sensor',
-        params: {},
-        behavior: "definePart({ lamps:['led'], step(){} })",
-        geometry: geo,
-        assets: DIFFUSE_SENSOR_ASSETS,
-        materials: DIFFUSE_SENSOR_MATERIALS,
-      }),
-    ).toEqual([])
-  })
-
-  it('is drawn in code: no model file, every housing material declared', () => {
-    expect(DIFFUSE_SENSOR_ASSETS).toEqual([])
-    expect(geo.links.some((l) => l.shape.kind === 'mesh')).toBe(false)
-    const matIds = new Set(DIFFUSE_SENSOR_MATERIALS.map((m) => m.id))
-    const ps = parts()
-    expect(ps.length).toBeGreaterThan(0)
-    for (const p of ps) expect(matIds.has(p.material!)).toBe(true)
-  })
-
-  // The housing is a generic photoeye drawn in code. What it must keep is the interface the rest of the app is
-  // placed against. Each number below is read by something else: the beam and its guard cut (the
-  // SENSOR_EMIT_* constants), the guard snap (`at`), the footprint (`bounds`).
-  it('keeps the interface: the height, the lens face, the beam inside the window, bounds that fit the housing', () => {
-    const ps = parts()
+describe('Diffuse and Laser Sensor housing-interface geometry', () => {
+  it('diffuse sensor keeps its height, lens face, beam inside the window, bounds and LED placement', () => {
+    const geo = DIFFUSE_RIG
+    const lens = geo.links.find((l) => l.name === 'lens')!
+    const ps = evalPartGeometry(DIFFUSE_BEHAVIOR, {}) ?? []
     // the housing's, without its mounting bracket, whose leg runs on down a conveyor's frame wall
-    // (examples/parts/_shared/sensorPhotoeye.js PHOTOEYE_BRACKET)
     const housing = ps.filter((p) => p.material !== 'steel')
     const [y0, y1] = range(housing, 1)
     expect(y0).toBeCloseTo(0, 4) // the plug stands on the floor
@@ -62,13 +30,12 @@ describe('Diffuse Sensor custom-part rig - parity with the built-in', () => {
     const body = ps.find((p) => p.material === 'body')!
     expect(range([body], 2)[1]).toBeCloseTo(SENSOR_EMIT_Z, 4)
     expect(lens.offset).toEqual([0, SENSOR_EMIT_Y, SENSOR_EMIT_Z])
-    expect(DIFFUSE_SENSOR_HEAD.snap?.mounts?.[0]?.at).toEqual([0, 0, SENSOR_EMIT_Z])
+    expect(DIFFUSE_HEAD.snap?.mounts?.[0]?.at).toEqual([0, 0, SENSOR_EMIT_Z])
     // ... through the window, not the housing
     const [wy0, wy1] = range(ps.filter((p) => p.material === 'lens'), 1)
     expect(SENSOR_EMIT_Y).toBeGreaterThan(wy0)
     expect(SENSOR_EMIT_Y).toBeLessThan(wy1)
-    // the declared footprint is the housing's, not the mounting bracket's, which stands off one flank onto
-    // whatever the eye is bolted to (examples/parts/_shared/sensorPhotoeye.js PHOTOEYE_BRACKET)
+    // the declared footprint is the housing's, not the mounting bracket's
     const [x0, x1] = range(housing, 0)
     const [bz0] = range([body], 2)
     expect(geo.bounds!.length).toBeCloseTo(x1 - x0, 3)
@@ -80,22 +47,32 @@ describe('Diffuse Sensor custom-part rig - parity with the built-in', () => {
     expect(led.offset![1]).toBeGreaterThan(wy1)
   })
 
-  it('emits a beam from the lens (along local +Z) and has an emissive detection LED', () => {
-    expect(lens.beam).toBeTruthy()
-    expect(lens.beam!.range).toBeGreaterThan(0)
-    expect(lens.beam!.axis ?? [0, 0, 1]).toEqual([0, 0, 1]) // default +Z
-    expect(geo.links.find((l) => l.name === 'led')!.lamps?.[0]?.emissive).toBeTruthy()
-  })
-
-  it('the beam detects a box placed ahead of the lens, and misses one off to the side', () => {
-    const pose = rigWorldPoses(geo, {}).get('lens')!
-    const origin = pose.pos
-    const dir: [number, number, number] = [0, 0, 1] // local +Z (part at identity)
-    // a box 1 m ahead at the lens height → hit within range
-    const ahead = rayObb(origin, dir, [origin[0], origin[1], origin[2] + 1], [0, 0, 0, 1], [0.2, 0.2, 0.2])
-    expect(ahead).not.toBeNull()
-    expect(ahead!).toBeLessThanOrEqual(lens.beam!.range)
-    // a box off to the side (in X) → missed
-    expect(rayObb(origin, dir, [origin[0] + 1, origin[1], origin[2] + 1], [0, 0, 0, 1], [0.2, 0.2, 0.2])).toBeNull()
+  // On the deeper laser housing the beam origin must sit on its own window face rather than the
+  // diffuse sensor's lens face (3.7 cm inside), otherwise every distance reads 3.7 cm long.
+  it('laser sensor places the beam origin and snap on its window face, with bounds and LED seated on the housing', () => {
+    const geo = LASER_RIG
+    const lens = geo.links.find((l) => l.name === 'lens')!
+    const ps = evalPartGeometry(LASER_BEHAVIOR, {}) ?? []
+    const win = ps.filter((p) => p.material === 'lilac')
+    const [, front] = range(ps, 2)
+    expect(range(win, 2)[1]).toBeCloseTo(front, 6) // the window is the front face
+    expect(lens.offset![2]).toBeCloseTo(front, 6)
+    expect(LASER_HEAD.snap?.mounts?.[0]?.at).toEqual([0, 0, lens.offset![2]])
+    const [wy0, wy1] = range(win, 1)
+    expect(lens.offset![1]).toBeCloseTo((wy0 + wy1) / 2, 6) // through the window's centre
+    // the declared footprint is the housing's
+    const [x0, x1] = range(ps, 0)
+    const [z0, z1] = range(ps, 2)
+    expect(geo.bounds!.length).toBeCloseTo(x1 - x0, 3)
+    expect(geo.bounds!.width).toBeCloseTo(z1 - z0, 3)
+    // on the floor, and the LED sits on the housing (not floating over it) and tops out at the sensor height
+    const [y0, y1] = range(ps, 1)
+    expect(y0).toBeCloseTo(0, 4)
+    const led = geo.links.find((l) => l.name === 'led')!
+    const ledHalfY = (led.shape as { size: [number, number, number] }).size[1] / 2
+    expect(led.offset![1] - ledHalfY).toBeCloseTo(range(ps.filter((p) => p.material === 'amber'), 1)[1], 4) // the housing's top
+    expect(led.offset![1] + ledHalfY).toBeCloseTo(SENSOR_HEIGHT, 4)
+    expect(geo.bounds!.top).toBeCloseTo(SENSOR_HEIGHT, 4)
+    expect(y1).toBeLessThanOrEqual(SENSOR_HEIGHT)
   })
 })

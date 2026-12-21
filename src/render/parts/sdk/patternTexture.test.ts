@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PartPattern } from '../../../core/parts/partPackage'
-import { patternColourAt, patternKey, patternPixels } from './patternTexture'
+import { patternColourAt, patternKey, patternPixels } from '../../scene/pattern'
 
 // A pattern is right when its texels are exactly the declared linear colours (no colour-space conversion on the
 // way in), each colour covers the share it was given, and one repeat is exactly one tile at every angle, or the

@@ -15,8 +15,7 @@ interface NetworkInformation {
  *
  * There are two url shapes, because a catalog card comes from a built-in PART_DEFS type
  * (`/thumbnails/<type>.webp`) or a custom-part package (`/thumbnails/pkg/<id>.webp`). In practice the
- * package ids are required: the built-ins are authored on the part SDK, so PART_DEFS holds only
- * `building` plus two noCatalog entries, and warming it alone covers one card out of ~31.
+ * package ids are required because only `building` has a card from PART_DEFS.
  * `prefetch.test.ts` pins the coverage to the real card set, so a change that drops the package
  * thumbnails fails a test.
  *

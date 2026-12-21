@@ -9,7 +9,7 @@
  * Snap turn rather than smooth turn: a smooth yaw the inner ear doesn't feel is the
  * most reliable way to make a first-time headset user sick, and demo users are mostly first-timers.
  *
- * Pure (no three, no DOM, no WebXR types) so the mapping is unit-tested against plain objects;
+ * Pure (no DOM, no WebXR types) so the mapping is unit-tested against plain objects;
  * xr.ts adapts `XRInputSource.gamepad` into `XRPad` each frame. Layout is WebXR's `xr-standard`
  * gamepad mapping: buttons[0] trigger, axes[2..3] thumbstick (axes[0..1] only on a pad that has
  * no thumbstick, e.g. a touchpad-only controller).
@@ -31,7 +31,7 @@ export interface XRWalkIntent {
   /** walk input, each in [-1, 1]: forward (+ ahead) and strafe (+ right), deadzoned and rescaled */
   forward: number
   strafe: number
-  /** yaw to apply this frame, radians, + = turn left (counter-clockwise from above, three's +Y) */
+  /** yaw to apply this frame, radians, + = turn left (counter-clockwise from above, +Y) */
   turn: number
   /** the hand whose trigger went down this frame (the Use press + the laser to aim it by), else null */
   use: string | null

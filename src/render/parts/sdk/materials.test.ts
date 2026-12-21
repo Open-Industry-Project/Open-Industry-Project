@@ -1,53 +1,46 @@
 import { describe, expect, it } from 'vitest'
-import { BoxGeometry, Group, Mesh, MeshPhysicalMaterial, MeshStandardMaterial } from 'three'
-import { replaceTransmission } from './materials'
+import { fixtureGlb } from '../../scene/fixtureGlb'
+import { decodeGlb } from '../../scene/glb'
+import { modelMeshes } from '../../scene/model'
+import { modelSurface } from '../../scene/finishes'
+import { BLEND } from '../../scene/surface'
 
-// A transmission material inside the bundled parts group freezes the WebGPU viewport (see replaceTransmission), so
-// none may survive GLB adoption, and the swap must keep what the rest of the rig path keys by.
+function surface(name: string, transmission?: number, opacity = 1) {
+  return {
+    name, alphaMode: opacity < 1 ? 'BLEND' : 'OPAQUE',
+    pbrMetallicRoughness: { baseColorFactor: [0.8, 0.9, 1, opacity], roughnessFactor: 0.05, metallicFactor: 0 },
+    extensions: transmission === undefined ? {} : { KHR_materials_transmission: { transmissionFactor: transmission } },
+  }
+}
 
-describe('replaceTransmission', () => {
-  it('turns glass into a translucent standard material with the same name and finish', () => {
-    const glass = new MeshPhysicalMaterial({ name: 'Glass - Default', transmission: 1, roughness: 0.05, metalness: 0 })
-    glass.color.setRGB(0.8, 0.9, 1)
-    const g = new Group()
-    const a = new Mesh(new BoxGeometry(), glass)
-    const b = new Mesh(new BoxGeometry(), glass)
-    g.add(a, b)
-    replaceTransmission(g)
-    const out = a.material as MeshStandardMaterial
-    expect(out).not.toBe(glass)
-    expect((out as MeshPhysicalMaterial).isMeshPhysicalMaterial).toBeUndefined()
-    expect(out.name).toBe('Glass - Default')
-    expect(out.roughness).toBe(0.05)
-    expect(out.color.getHex()).toBe(glass.color.getHex())
-    expect(out.transparent).toBe(true)
-    expect(out.depthWrite).toBe(false)
-    expect(out.opacity).toBeCloseTo(0.25)
-    // one shared source material stays one shared material (pool/batch keys and draw counts depend on it)
-    expect(b.material).toBe(out)
+async function readSurfaces(materials: object[]) {
+  const primitives = materials.map((_, material) => ({ attributes: { POSITION: 0 }, material }))
+  const doc = { materials, nodes: [{ name: 'window', mesh: 0 }], meshes: [{ primitives }] }
+  const model = await decodeGlb(fixtureGlb(doc, [{ min: [-1, -1, 0], max: [1, 1, 0.1] }]))
+  const textures = { map: () => 0, embedded: () => 0, pattern: () => 0 }
+  return modelMeshes(model).map(p => ({ ...p.material, surface: modelSurface(textures, 'window', model, p) }))
+}
+
+describe('transmissive glTF materials', () => {
+  it('keeps the name and finish while drawing glass in the translucent pass', async () => {
+    const [glass] = await readSurfaces([surface('Glass - Default', 1)])
+    expect(glass!.name).toBe('Glass - Default')
+    expect(glass!.roughness).toBe(0.05)
+    expect(glass!.surface.color).toEqual([0.8, 0.9, 1, 0.25])
+    expect(glass!.surface.flags & BLEND).toBe(BLEND)
   })
 
-  it('leaves opaque, alpha-blended and zero-transmission physical materials alone', () => {
-    const metal = new MeshStandardMaterial({ name: 'Aluminium' })
-    const blend = new MeshStandardMaterial({ name: 'Tint', transparent: true, opacity: 0.4 })
-    const coat = new MeshPhysicalMaterial({ name: 'Paint', clearcoat: 1 })
-    const g = new Group()
-    const multi = new Mesh(new BoxGeometry(), [metal, blend])
-    const coated = new Mesh(new BoxGeometry(), coat)
-    g.add(multi, coated)
-    replaceTransmission(g)
-    expect(multi.material).toEqual([metal, blend])
-    expect(coated.material).toBe(coat)
+  it('leaves opaque, alpha-blended and zero-transmission materials alone', async () => {
+    const materials = await readSurfaces([surface('Metal'), surface('Tint', undefined, 0.4), surface('Coat', 0)])
+    expect(materials.map(m => [m.name, m.surface.color[3], m.surface.flags & BLEND]))
+      .toEqual([['Metal', 1, 0], ['Tint', 0.4, BLEND], ['Coat', 1, 0]])
   })
 
-  it('swaps glass inside a multi-material mesh and never makes a partial pane more opaque', () => {
-    const frame = new MeshStandardMaterial({ name: 'Frame' })
-    const pane = new MeshPhysicalMaterial({ name: 'Pane', transmission: 0.4, transparent: true, opacity: 0.5 })
-    const m = new Mesh(new BoxGeometry(), [frame, pane])
-    replaceTransmission(m)
-    const [f, p] = m.material as MeshStandardMaterial[]
-    expect(f).toBe(frame)
-    expect(p!.name).toBe('Pane')
-    expect(p!.opacity).toBe(0.5)
+  it('handles a pane and frame in one mesh and keeps the lower authored opacity', async () => {
+    const [frame, pane] = await readSurfaces([surface('Frame'), surface('Pane', 0.4, 0.5)])
+    expect(frame!.surface.flags & BLEND).toBe(0)
+    expect(pane!.name).toBe('Pane')
+    expect(pane!.surface.color[3]).toBe(0.5)
+    expect(pane!.surface.flags & BLEND).toBe(BLEND)
   })
 })

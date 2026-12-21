@@ -25,20 +25,9 @@ export function signalScenePainted(): void {
 }
 
 /**
- * Second first-load signal, one step later than {@link whenScenePainted}: the cover has finished
- * its 0.4 s opacity fade and is gone from the screen.
- *
- * "After the scene is painted" does not mean "after the cover is gone": the cover only starts fading
- * two rAF after the paint signal, so idle work scheduled from the paint signal runs inside the fade.
- * Measured (e2e/probes/cover-fade.mjs, demo, Edge + real GPU): the deferred interaction pre-warm
- * (viewWarm.ts warmInteractionExtras), if scheduled that way, is a 170-195 ms task 45-60 ms into the
- * fade that freezes the cover at ~0.9 opacity for ~200 ms and then snaps it to 0. Profiled to three's
- * NodeBuilder codegen plus the outline mask rebake (e2e/probes/cover-fade-profile.mjs); warming the
- * extras behind the cover instead (the mobile tier's path) removes it and the fade is smooth.
- *
- * So anything that is not needed to show the scene, and that uses main-thread time, waits on this
- * rather than on the paint. Capped: a surface that never mounts the cover component (the offscreen
- * thumbnail renderer, a unit/headless host, any future shell) must not strand its warm forever.
+ * The loading cover fades out after the scene is painted. Long tasks during
+ * the fade can freeze it. Defer optional work and cap the wait for offscreen
+ * and headless hosts that never mount the cover.
  */
 const COVER_HIDDEN_CAP_MS = 4000
 let resolveCoverHidden: () => void
@@ -66,8 +55,8 @@ export function signalCoverHidden(): void {
  * Which leg of the first load the cover should name. This is a text signal: the WebGPU
  * pipeline pre-warm stalls presentation, not just the main thread: while the GPU process compiles,
  * the browser paints no frame at all (measured 1.4-2.2 s of zero presented frames and zero rAF ticks
- * on a cold pipeline cache; a deliberate 1500 ms main-thread block, by contrast, drops none;
- * e2e/probes/spinner-hitch.mjs). An animated indicator stops dead in that window and looks like a
+ * on a cold pipeline cache; a deliberate 1500 ms main-thread block, by contrast, drops none). An
+ * animated indicator stops dead in that window and looks like a
  * hang. A label needs a frame only at the instant it changes, and one painted before a stall stays
  * on screen through it, saying correctly that this step is taking a moment.
  *

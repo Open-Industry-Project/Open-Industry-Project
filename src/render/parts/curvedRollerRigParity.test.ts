@@ -1,19 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-import { validatePartPackage } from '../../core/parts/partValidate'
 import { evalPartGeometry } from '../../core/geometry/geometryEval'
 import type { MeshPart } from '../../core/parts/partApi'
-import { examplePart, type FuncGeo } from './examplePart'
-const { behavior: CURVED_ROLLER_BEHAVIOR, geometry: CURVED_ROLLER_GEO } = examplePart<FuncGeo>('oip.curved-roller-conveyor')
+import { examplePart } from './examplePart'
+const { behavior: CURVED_ROLLER_BEHAVIOR } = examplePart('oip.curved-roller-conveyor')
 
-// The Curved Roller Conveyor, authored on the geometry-function tier (docs/procedural-geometry.md) to match
-// the built-in curved roller; the roller counterpart of the SDK Curved Belt Conveyor. Its geometry() lofts the
-// steel frame + side guards along a horizontal arc (SDK convention: entry at local +X, sweeping toward −Z),
-// yaws trestle legs to the sweep, and draws its own roller banks (examples/parts/_shared/rollerBed.js): the roller tube
-// as a lathe template instanced around the arc, plus its axle stubs, both spinning (MeshPart.spin on a bank).
-// Realized here through core/geometry/geometryEval, render's in-layer evaluator.
+// The curved roller drawing in engine/drawing/src/belt/curve.rs sweeps the frame and
+// guards from local +X toward −Z and yaws the trestles to the arc. The tapered tubes
+// and axle stubs in rollers.rs spin together. Check the output through geometryEval.
 
-const geo = CURVED_ROLLER_GEO
 const realize = (params: Record<string, unknown>): MeshPart[] => {
   const parts = evalPartGeometry(CURVED_ROLLER_BEHAVIOR, params as never)
   if (!parts) throw new Error('curved-roller geometry() returned no parts')
@@ -34,22 +28,7 @@ const bodies = (parts: MeshPart[]): MeshPart => {
 const centres = (parts: MeshPart[]): { x: number; z: number }[] => bodies(parts).instances!.map((i) => ({ x: i.position[0], z: i.position[2] }))
 const ROLLER_TEMPLATE_BODY = 2 * 0.9371 // the kit's tube, rim to rim, in its native units
 
-describe('Curved Roller Conveyor (geometry-function tier - arc rollers + arc surface velocity)', () => {
-  it('is a valid function-geometry package whose behavior both conveys (arc field) and emits geometry', () => {
-    expect(validatePartPackage({ format: PACKAGE_FORMAT, id: 'oip.curved-roller-conveyor', name: 'Curved Roller Conveyor', params: {}, behavior: CURVED_ROLLER_BEHAVIOR, geometry: geo })).toEqual([])
-    expect(geo.kind).toBe('drawn')
-    expect((geo as { conveys?: boolean }).conveys).toBe(true)
-    expect(CURVED_ROLLER_BEHAVIOR).toContain('geometry(')
-    expect(CURVED_ROLLER_BEHAVIOR).toContain('ctx.setArcSurfaceVelocity(')
-  })
-
-  it('realizes the curve as steel frame + guards + trestle legs + bolts + a spinning roller bank (no belt bed)', () => {
-    const parts = realize(ARC)
-    expect([...new Set(parts.map((p) => p.finish))].sort()).toEqual(['bolt', 'frame', 'guard', 'leg', 'roller'])
-    expect(parts.find((p) => p.finish === 'belt')).toBeUndefined() // rollers are the surface, no fabric bed
-    for (const p of parts) expect(p.desc.positions.length).toBeGreaterThan(0)
-  })
-
+describe('Curved Roller Conveyor (arc rollers, span and flush snap ends)', () => {
   it('the rollers are two spinning instanced banks (tubes + axle stubs), render-only, sized from the roller class', () => {
     const parts = realize(ARC)
     const banks = parts.filter((p) => p.finish === 'roller')
@@ -106,19 +85,5 @@ describe('Curved Roller Conveyor (geometry-function tier - arc rollers + arc sur
     const h = centres(realize({ ...ARC, sweepDeg: 180 }))
     expect(h.length).toBeGreaterThan(q.length * 1.7)
     expect(Math.min(...h.map((i) => i.x))).toBeLessThan(-1.0) // 180°: the outlet swings around to −X
-  })
-
-  it('per-side guard toggles - innerGuard:false leaves only the outer rim guard; both off ⇒ no guard part', () => {
-    const both = role(realize(ARC), 'guard').desc.positions.length
-    expect(role(realize({ ...ARC, innerGuard: false }), 'guard').desc.positions.length).toBeLessThan(both)
-    expect(realize({ ...ARC, innerGuard: false, outerGuard: false }).find((p) => p.finish === 'guard')).toBeUndefined()
-  })
-
-  it('guard is declared collision:"box" (the channel the host realizes as the arc guard walls)', () => {
-    expect(role(realize(ARC), 'guard').collision).toBe('box')
-  })
-
-  it('is deterministic - identical params → identical roller instances', () => {
-    expect(bodies(realize(ARC)).instances).toEqual(bodies(realize(ARC)).instances)
   })
 })

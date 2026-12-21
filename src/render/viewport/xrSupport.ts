@@ -2,15 +2,12 @@
  * Does this browser have an immersive-vr runtime: a headset's own browser, a PC headset behind
  * Chromium's OpenXR backend, or an emulator (IWER / the Immersive Web Emulator)?
  *
- * Asked twice. First at boot, before the renderer exists, because the answer picks the renderer.
- * WebXR presents through WebGL (xr.ts), and three can only hand a WebGPU device to a session through
- * `XRGPUBinding`, which a headset browser would have to ship. A headset that booted onto the default
- * WebGPU path would have no VR at all (createRenderer.ts). Then again from the toolbar, to show the button.
+ * WebXR presents via a WebGL 2 layer. Probe at startup so an immersive
+ * session can keep the same wgpu device, scene and canvas throughout Play.
  *
  * Bounded: a runtime that is slow to answer must not delay the first frame, so the probe
  * gives up after `timeoutMs` and reports false. Any rejection (a permissions policy that denies
- * `xr-spatial-tracking`, an embedder without XR) is false too. The boot probe runs alongside the
- * WebGPU adapter request, so on a machine that answers inside the budget it adds no wall time.
+ * `xr-spatial-tracking`, an embedder without XR) is false too.
  */
 export const XR_PROBE_TIMEOUT_MS = 500
 

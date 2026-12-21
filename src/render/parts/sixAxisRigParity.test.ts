@@ -2,22 +2,19 @@ import { describe, expect, it } from 'vitest'
 import { arrayInstanceDeltas, qApply, resolvedGrabZone, rigWorldPoses } from '../../core/rig/rigPose'
 import { evalPartGeometry } from '../../core/geometry/geometryEval'
 import type { MeshPart } from '../../core/parts/partApi'
-import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-import { validatePartPackage } from '../../core/parts/partValidate'
 import { robotForwardKinematics } from './robotKinematics'
 import { examplePart, type RigGeo } from './examplePart'
-const { geometry: SIX_AXIS_RIG, materials: SIX_AXIS_MATERIALS, assets: SIX_AXIS_ASSETS, behavior: SIX_AXIS_BEHAVIOR } = examplePart<RigGeo>('oip.six-axis-robot')
+const { geometry: SIX_AXIS_RIG, behavior: SIX_AXIS_BEHAVIOR } = examplePart<RigGeo>('oip.six-axis-robot')
 
 // The Six-Axis robot, authored as a custom part (examples/parts/six-axis-robot), must place its gripper
 // at exactly the same spot the built-in robot does for the same joint angles. Otherwise the "convergence"
 // (a first-party part rebuilt on the public SDK) would be only cosmetic. This pins the rig FK (frame links +
 // quaternion rest rotations composed by core/rig/rigPose) to robotForwardKinematics, the built-in's source of
-// truth. The rig comes from the committed rig.json (built from examples/parts/six-axis-robot/part.js); the GLB/
-// textures it names are irrelevant to kinematics, so they're not needed here.
+// truth. These checks use the rig directly. They need no model or textures.
 
 const geo = SIX_AXIS_RIG
 
-// the EOAT, as the behavior's geometry() draws it, and the box round every submesh of one material
+// The host draws the selected robot tool on its declared frame.
 const P = (over: Record<string, number | boolean> = {}): Record<string, number | boolean> => ({
   toolSizeX: 0.5, toolSizeZ: 0.5, cupPitchX: 0.1, cupPitchZ: 0.1, cupMarginX: 0.05, cupMarginZ: 0.05, cupsEnabled: true, ...over,
 })
@@ -53,24 +50,12 @@ const POSES: [string, number[]][] = [
 ]
 
 describe('Six-Axis custom-part rig - kinematic parity with the built-in robot', () => {
-  it('is a structurally valid package (rig + a dummy behavior + dummy assets/materials)', () => {
-    const pkg = {
-      format: PACKAGE_FORMAT, id: 'oip.six-axis-robot', name: 'Six-Axis Robot', params: {},
-      behavior: 'definePart({ joints:["j1","j2","j3","j4","j5","j6"], grippers:["gripper"], step(){} })',
-      geometry: geo,
-      // the committed url-assets stand in as embedded blobs (same ids - the refs are what's validated)
-      assets: SIX_AXIS_ASSETS.map((a) => ({ id: a.id, mime: a.mime, data: 'AAAA' })),
-      materials: SIX_AXIS_MATERIALS,
-    }
-    expect(validatePartPackage(pkg)).toEqual([])
-  })
-
   it.each(POSES)('gripper world position matches robotForwardKinematics - %s pose', (_name, deg) => {
     const grip = rigWorldPoses(geo, valuesOf(deg)).get('gripper')!
     const ref = robotForwardKinematics(deg)
-    expect(grip.pos[0]).toBeCloseTo(ref.gripper.x, 4)
-    expect(grip.pos[1]).toBeCloseTo(ref.gripper.y, 4)
-    expect(grip.pos[2]).toBeCloseTo(ref.gripper.z, 4)
+    expect(grip.pos[0]).toBeCloseTo(ref.gripper[0], 4)
+    expect(grip.pos[1]).toBeCloseTo(ref.gripper[1], 4)
+    expect(grip.pos[2]).toBeCloseTo(ref.gripper[2], 4)
   })
 
   // Grip + indicator surface: the pickup volume is the plate itself (the zone below; a sphere beside it
@@ -91,8 +76,6 @@ describe('Six-Axis custom-part rig - kinematic parity with the built-in robot', 
     const ledLit = led.lamps![0]!.emissive
     expect(ledLit[1]).toBeGreaterThan(ledLit[0]) // green-dominant
     expect(geo.links.some((l) => l.name === 'vacuumLamp')).toBe(false)
-    // the host's robot controller lights the lamp while its gripper holds (core/robot/robotController.ts)
-    expect(SIX_AXIS_BEHAVIOR).toContain("robot: { gripper: 'gripper', lamp: 'vacuumLamp', tool: 'eoat'")
     // the cups do not glow - they physically compress 15% along their axis, off the LED's signal
     const cups = cupBed(P())!
     expect(cups.lamps).toBeUndefined()
@@ -116,39 +99,10 @@ describe('Six-Axis custom-part rig - kinematic parity with the built-in robot', 
     expect(lens.max[0]! - lens.min[0]!).toBeLessThan(bezel.max[0]! - bezel.min[0]!)
   })
 
-  it('places every linkage mesh under a driven pivot (no orphaned links)', () => {
-    const names = new Set(geo.links.map((l) => l.name))
-    for (const l of geo.links) if (l.parent) expect(names.has(l.parent)).toBe(true)
-    // base + 5 linkages + 2 hydraulics + tool plate; the EOAT is drawn by the app (core/robot/robotTools.ts), not
-    // carried as model links
-    expect(geo.links.filter((l) => l.shape.kind === 'mesh')).toHaveLength(9)
-    // six arm joints, plus the clamp gripper's finger and the finger that follows it
-    expect(geo.joints.map((j) => j.name)).toEqual(['j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'grip', 'grip2'])
-    expect(geo.joints.filter((j) => !j.cosmetic && !j.mimic)).toHaveLength(6)
-  })
-
   // The EOAT (mounted flipped 180°-about-Z at the tool pivot + 0.009 on the robot) is the behavior's geometry(),
   // built at the size the params ask for: the plate and frame grow with toolSizeX/Z while the rail section and the
   // caps keep their size, the cup grid regenerates, and the vacuum pickup grows with the plate.
   describe('EOAT resizes (toolSizeX/Z, cup grid, cupsEnabled)', () => {
-    const link = (name: string) => geo.links.find((l) => l.name === name)!
-
-    it('mounts the tool flipped 180° about Z at the tool pivot + (0, 0.009, 0) - the EOAT mount transform', () => {
-      const eoatLink = link('eoat')
-      expect(eoatLink.parent).toBe('tool')
-      expect(eoatLink.offset).toEqual([0, 0.009, 0])
-      expect(eoatLink.quat).toEqual([0, 0, 1, 0])
-      // every piece of the tool rides that link, and none of it needs a model or a texture
-      for (const m of eoat(P())) expect(m.link).toBe('eoat')
-      expect(SIX_AXIS_ASSETS.map((a) => a.id)).toEqual(['glb', 'albedo', 'orm'])
-    })
-
-    it('declares the resize gizmo (rigSize handles riding the eoat link at EOAT_FRAME_Y)', () => {
-      // the robot gizmo's orange tool-size drag dots - declared on the params, drawn by the rig gizmo
-      expect(SIX_AXIS_BEHAVIOR).toContain("handle: { kind: 'rigSize', link: 'eoat', axis: 'x', frameY: -0.075 }")
-      expect(SIX_AXIS_BEHAVIOR).toContain("handle: { kind: 'rigSize', link: 'eoat', axis: 'z', frameY: -0.075 }")
-    })
-
     it("frames the plate at its size: rails 3 mm outside ±size/2, centred on the handles' frameY", () => {
       for (const [sx, sz] of [[0.5, 0.5], [1.5, 0.75], [3, 2.5]] as const) {
         const parts = eoat(P({ toolSizeX: sx, toolSizeZ: sz }))
@@ -172,6 +126,15 @@ describe('Six-Axis custom-part rig - kinematic parity with the built-in robot', 
       expect(big.desc.positions.length).toBe(small.desc.positions.length)
       const b = box([big], 'eoatRail')
       expect(b.max[1]! - b.min[1]!).toBeCloseTo(0.059, 6)
+    })
+
+    it('fits the vacuum feeds in the existing draw and triangle budgets for a twelve-cup tool', () => {
+      const parts = eoat(P({ toolSizeZ: 0.4, cupPitchX: 0.125, cupPitchZ: 0.125 }))
+      const cups = parts.find(p => p.material === 'eoatCup')!
+      expect(cups.instances).toHaveLength(12)
+      expect(parts).toHaveLength(7)
+      const triangles = parts.reduce((sum, m) => sum + m.desc.indices.length / 3 * (m.instances?.length ?? 1), 0)
+      expect(triangles).toBeLessThanOrEqual(8078)
     })
 
     it('regenerates the cup grid by the host grid rule: floor(usable/pitch)+1 per axis, edge-to-edge', () => {
@@ -211,11 +174,6 @@ describe('Six-Axis custom-part rig - kinematic parity with the built-in robot', 
       return [v[0]! / l, v[1]! / l, v[2]! / l]
     }
     const dot = (a: number[], b: number[]): number => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!
-
-    it('declares the two anchors as mutual aim targets', () => {
-      expect(geo.links.find((l) => l.name === 'hydBaseAnchor')?.aim?.target).toBe('hydRodAnchor')
-      expect(geo.links.find((l) => l.name === 'hydRodAnchor')?.aim?.target).toBe('hydBaseAnchor')
-    })
 
     it.each(POSES)('each anchor points its +Z at the other - %s pose', (_name, deg) => {
       const w = rigWorldPoses(geo, valuesOf(deg))

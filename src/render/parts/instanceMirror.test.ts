@@ -9,12 +9,9 @@ import { examplePart, examplePartIds } from './examplePart'
 // A MeshPart.instances bank is realized as one InstancedMesh (parts/instancedTemplate.ts), so placing the
 // −Z copy of a symmetric piece with a negative scale component ("side in a z-mirror scale") looks like an
 // easy way to get both sides from one template. It renders wrong. A negative-determinant instance matrix
-// reverses that instance's triangle winding, so its outward faces rasterize as back faces. The steel roles
-// are DoubleSide, so three then applies `normal *= faceDirection` (gl_FrontFacing) and the shading normal
-// points into the piece. The mirrored side is lit as if seen from its inner face: same wall, same light,
-// visibly different colour from its twin. three's fix for mirrored objects (WebGLRenderer's frontFaceCW,
-// from object.matrixWorld.determinant()) is per-object and ignores instanceMatrix, so it doesn't help a
-// bank. The failure is silent: no warning, no device error, just a differently shaded side.
+// reverses that instance's triangle winding, so its outward faces rasterize as back faces. The shader flips
+// back-face normals for double-sided steel. That leaves the mirrored copy lit from inside.
+// A shared draw cannot set its front face separately for each instance.
 //
 // The belt conveyor's guards + rails and the two spurs' rails are the parts this applies to. Place the
 // far-side copy as the same prism run backwards (anchor at the far end + a 180° yaw). For a constant

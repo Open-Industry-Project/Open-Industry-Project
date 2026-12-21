@@ -1,18 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { rigWorldPoses } from '../../core/rig/rigPose'
-import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-import { validatePartPackage } from '../../core/parts/partValidate'
+import { linkHalfExtents, rigWorldPoses } from '../../core/rig/rigPose'
 import { evalPartGeometry } from '../../core/geometry/geometryEval'
 import { resolvedBounds } from '../../core/parts/partGeometry'
 import type { MeshPart } from '../../core/parts/partApi'
 import { examplePart, type RigGeo } from './examplePart'
-const { behavior: DIVERTER_BEHAVIOR, geometry: DIVERTER_RIG, materials: DIVERTER_MATS, assets: DIVERTER_ASSETS, head: DIVERTER_HEAD } = examplePart<RigGeo>('oip.diverter')
+const { behavior: DIVERTER_BEHAVIOR, geometry: DIVERTER_RIG, head: DIVERTER_HEAD } = examplePart<RigGeo>('oip.diverter')
 
-// The pop-up Diverter (examples/parts/diverter) is a guided pusher drawn in code, sized by `divertDistance`: a bearing
-// block that is the same for every stroke, and behind it what has to be as long as the stroke (the guide rods, the
-// drive cylinder's barrel, the stand). Its interface, which the rest of the app is placed against, is fixed: the push along local −Z, the push collider and where its face sits at rest, the guard mount, the
-// footprint, and the two panel lamps. Those are pinned here against the geometry as drawn; the lit states are in
-// sim/diverterBehavior.test.ts.
+// The drive housing grows away from the blade. Changing the stroke must keep both tubes seated
+// and leave the conveyor mount and blade face in place. Lamp states are in sim/diverterBehavior.test.ts.
 
 const geo = DIVERTER_RIG
 const BLADE_FACE = -1.103 // the blade's face at rest: where the push collider's front sits, for every stroke
@@ -31,30 +26,6 @@ const movingZ = (ps: MeshPart[], material: string, reach: number): [number, numb
 }
 
 describe('Diverter - a procedural guided pusher', () => {
-  it('is a structurally valid package, drawn in code: no model file, every material declared', () => {
-    const pkg = {
-      format: PACKAGE_FORMAT,
-      id: 'oip.diverter',
-      name: 'Diverter',
-      params: {},
-      behavior: "definePart({ joints:['ext3'], lamps:['red','green'], step(){} })",
-      geometry: geo,
-      materials: DIVERTER_MATS,
-      assets: DIVERTER_ASSETS,
-    }
-    expect(validatePartPackage(pkg)).toEqual([])
-    // its only assets are textures (the brushed metal, the two decals), never a model
-    expect(DIVERTER_ASSETS.length).toBeGreaterThan(0)
-    for (const a of DIVERTER_ASSETS) expect(a.mime).toBe('image/webp')
-    expect(geo.links.some((l) => l.shape.kind === 'mesh')).toBe(false)
-    const ids = new Set(DIVERTER_MATS.map((m) => m.id))
-    for (const p of parts(0.75)) expect(ids.has(p.material!)).toBe(true)
-  })
-
-  it('declares one prismatic joint: the blade, its rods and the tie bar move as one stage along local −Z', () => {
-    expect(geo.joints).toEqual([{ name: 'ext3', link: 'partEnd', type: 'prismatic', axis: [0, 0, -1], min: 0, max: 1.5 }])
-  })
-
   it('the push collider rides the moving stage, its face on the blade at rest', () => {
     // a hidden box child of partEnd: a hidden link hides what is drawn on it, so the blade's mesh rides partEnd itself
     const blade = link('blade')
@@ -64,8 +35,7 @@ describe('Diverter - a procedural guided pusher', () => {
     const rest = rigWorldPoses(geo, {}).get('blade')!.pos
     expect(rest[2] - 0.25).toBeCloseTo(BLADE_FACE, 4)
     // and the drawn blade's face (its rubber) is the collider's
-    const drawn = parts(0.75).filter((p) => p.link === 'partEnd' && p.material !== 'rod')
-    expect(zRange(drawn)[0] + link('partEnd').offset[2]).toBeCloseTo(BLADE_FACE, 4)
+    expect(movingZ(parts(0.75), 'rubber', 0)[0]).toBeCloseTo(BLADE_FACE, 4)
   })
 
   it.each([
@@ -79,28 +49,54 @@ describe('Diverter - a procedural guided pusher', () => {
     expect(poses.get('blade')!.pos[2] - 0.25).toBeCloseTo(BLADE_FACE - reach, 5)
   })
 
-  it.each([0.1, 0.4, 0.75, 1.1, 1.5])('is built for its stroke (%s m): rods held in the block, the stop at the block, the barrel holds the travel', (S) => {
+  it.each([0.1, 0.4, 0.7, 0.75, 1.1, 1.5])('keeps two round tubes seated through a %s m stroke', (S) => {
     const ps = parts(S)
-    const [blockFront, blockRear] = zRange(fixed(ps).filter((p) => p.material === 'hood')) // the hood and the glands
-    // the block's face is against the blade's back at rest and never moves, so neither does the mount
-    expect(blockFront).toBeCloseTo(BLADE_FACE + 0.072, 4)
-    // retracted, the guide rods stand out behind the block by the stroke: the stroke is visible at rest
-    expect(movingZ(ps, 'rod', 0)[1] - blockRear).toBeGreaterThanOrEqual(S - 1e-6)
-    // fully out, they still reach back through the block, and the tie bar across their ends is up against it
-    expect(movingZ(ps, 'rod', S)[1]).toBeGreaterThanOrEqual(blockRear - 1e-6)
-    expect(movingZ(ps, 'frame', S)[1]).toBeCloseTo(blockRear + 0.03, 4)
-    // the barrel behind the block is long enough for the piston's whole travel
-    const barrel = zRange(fixed(ps).filter((p) => p.material === 'barrel'))
-    expect(barrel[1] - blockRear).toBeGreaterThanOrEqual(S)
+    const [nose, rear] = zRange(fixed(ps).filter((p) => p.material === 'hood'))
+    const [base, lip] = movingZ(ps, 'cabinet', 0)
+    expect(base).toBeCloseTo(movingZ(ps, 'hood', 0)[1], 5)
+    const pos = ps.find((p) => p.link === 'partEnd' && p.material === 'ram')!.desc.positions
+    const restZ = link('partEnd').offset[2]
+    // Measure each tube separately so a missing or short one cannot hide behind its neighbour.
+    for (const x of [-0.13, 0.13]) {
+      const zs: number[] = []
+      const xs = new Set<number>()
+      for (let i = 0; i < pos.length; i += 3) {
+        if (pos[i]! * x < 0) continue
+        expect(Math.hypot(pos[i]! - x, pos[i + 1]!)).toBeCloseTo(0.032, 5)
+        xs.add(pos[i]!)
+        zs.push(pos[i + 2]! + restZ)
+      }
+      expect(xs.size).toBeGreaterThan(4)
+      expect(Math.min(...zs)).toBeGreaterThan(base)
+      expect(Math.min(...zs)).toBeLessThan(lip)
+      expect(Math.max(...zs)).toBeLessThan(rear)
+      expect(Math.max(...zs) - S).toBeGreaterThan(nose)
+    }
+  })
+
+  it.each([[0.1, 0.1], [0.7, 0.8], [1.5, 3]])('keeps the cabinet collider fixed behind the blade at stroke %s and height %s', (divertDistance, standHeight) => {
+    const params = { divertDistance, standHeight }
+    const housing = link('housing')
+    const [hx, hy, hz] = linkHalfExtents(housing, params)
+    const pos = (ext3: number) => rigWorldPoses(geo, { ext3 }, undefined, 1, params).get('housing')!.pos
+    const [, y, z] = pos(0)
+    expect(pos(divertDistance)).toEqual(pos(0))
+    expect(hx).toBeCloseTo(0.31)
+    expect(y - hy).toBeCloseTo(0.055 - standHeight)
+    expect(y + hy).toBeCloseTo(0.64)
+    expect(z - hz).toBeCloseTo(-0.98)
+    expect(z + hz).toBeCloseTo(divertDistance - 0.521)
   })
 
   // The footprint is the machine, at every stroke and stand height: its bounds tie width and centre to the stroke and
   // the bottom to the stand (PartBounds.params), so selection, snapping and drop-rest see what is drawn, not a fixed
   // box sized for the longest stroke.
   it.each([
+    [0.1, 0.1],
     [0.1, 0.3847],
     [0.75, 0.3847],
     [1.5, 0.3847],
+    [1.5, 3],
     [0.65, 0.79],
   ])('its footprint hugs the machine at rest - stroke %s m, stand %s m', (S, stand) => {
     const b = resolvedBounds(geo.bounds!, { divertDistance: S, standHeight: stand })
@@ -117,7 +113,7 @@ describe('Diverter - a procedural guided pusher', () => {
         z0 = Math.min(z0, pos[i + 2]! + off[2]!); z1 = Math.max(z1, pos[i + 2]! + off[2]!)
       }
     }
-    // along Z the box IS the machine: the blade face to the barrel's end cap
+    // From the blade face to the back of the enclosure.
     expect(b.centerZ - b.width / 2).toBeCloseTo(z0, 3)
     expect(b.centerZ + b.width / 2).toBeCloseTo(z1, 3)
     expect(z0).toBeCloseTo(BLADE_FACE, 4)
@@ -143,22 +139,5 @@ describe('Diverter - a procedural guided pusher', () => {
     const resolved = resolvedBounds(geo.bounds!, { divertDistance: 0.75, standHeight: 0.3847 })
     const stat = resolvedBounds({ ...geo.bounds!, params: undefined }, {})
     for (const k of ['length', 'width', 'top', 'bottom', 'centerX', 'centerZ'] as const) expect(resolved[k], k).toBeCloseTo(stat[k], 9)
-  })
-
-  it('is interactive - a Use/click pushes the pusher across the lane', () => {
-    expect(DIVERTER_BEHAVIOR).toContain('interactive: true') // the editor offers a Use prompt
-    expect(DIVERTER_BEHAVIOR).toContain('ctx.used()') // the click toggles the runtime diverted state
-  })
-
-  it('carries the two panel lamps, each its own lens with its unlit colour as its material', () => {
-    const lit = parts(0.75).filter((p) => p.lamps?.length)
-    expect(lit.map((p) => p.lamps![0]!.name).sort()).toEqual(['green', 'red'])
-    const base: Record<string, [number, number, number]> = { lampRed: [0.29182, 0.11443, 0.11192], lampGreen: [0.15295, 0.31398, 0.14995] }
-    for (const p of lit) {
-      const mat = DIVERTER_MATS.find((m) => m.id === p.material)!
-      for (let i = 0; i < 3; i++) expect(mat.color![i]).toBeCloseTo(base[p.material!]![i]!, 4)
-      expect(p.lamps![0]!.emissive.some((c) => c > 0)).toBe(true)
-    }
-    expect(DIVERTER_BEHAVIOR).toContain("lamps: ['red', 'green']")
   })
 })

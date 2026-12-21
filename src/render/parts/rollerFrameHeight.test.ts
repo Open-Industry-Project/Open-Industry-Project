@@ -126,7 +126,7 @@ describe('roller bed frameHeight matches a belt of the same height', () => {
     }
     const spurLegTop = (h: number): number => {
       const legs = realize(SPUR, { length: 2, width: 1.524, angleFrontDeg: 30, angleBackDeg: 0, rollerClass: 'light', standHeight: 1, frameHeight: h }).find((p) => p.finish === 'leg')!
-      // unit-cube instances; skip the rotated knee braces, whose scale is not their vertical extent
+      // Only upright channels have their vertical extent in the Y scale.
       return Math.max(...legs.instances!.filter((i) => !i.quaternion).map((i) => i.position[1] + i.scale![1] / 2))
     }
     for (const h of HEIGHTS) {

@@ -1,123 +1,219 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Object3D } from 'three'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PoseStream } from '../../core/cargoChanges'
 import { clearPackages, registerPackage } from '../../core/parts/partRegistry'
 import { instantiatePartScript } from '../../core/parts/partScript'
 import { PACKAGE_FORMAT, type PartPackage } from '../../core/parts/partPackage'
 import type { SdkPart } from '../../core/types'
-import { BELT_TEX_PERIOD } from './common'
+import { pair, type Surface } from '../scene/surface'
 import { examplePart } from './examplePart'
-import { createCustomVisual } from './sdkPart'
+import { cargoFrame, fabricPhase, partOf, recordPort, testFactory } from '../scene/fixture'
 
-// The arrows weave points toward +u, the belt's authored travel. A belt running the other way samples it mirrored,
-// so the chevrons point where the cargo goes, and its scroll advance flips with the mirror so the fabric still moves
-// with the cargo (functionMesh.ts, the u-direction note). A curve reversed by the snap's hidden `reverse` flag is the
-// case that showed it: its chevrons pointed back at the entrance while the fabric ran to the exit.
-
+// Mirror both the pattern and the offset on reversal. A chevron should
+// point the way the next box will go, including on a reverse snap.
 const register = (id: string): void => {
   const { head, geometry, materials, assets, behavior } = examplePart(id)
   const { def } = instantiatePartScript(behavior)
   registerPackage({ format: PACKAGE_FORMAT, ...head, params: def?.params ?? {}, behavior, geometry, materials, assets } as PartPackage)
 }
 
-const visual = (packageId: string, params: Record<string, unknown>) =>
-  createCustomVisual({ id: 'cv_1', type: 'part', packageId, position: [0, 0, 0], rotationY: 0, params: { beltTexture: 'alternate', ...params } } as SdkPart)
-
-interface Ud { tick: (dt: number, running: boolean) => boolean; applyConveyorSpeed: (v: number) => void }
-
-/** the swept bed's own uv transform (createBeltSurface's material.userData.beltUv) */
-const sweptUv = (root: Object3D): { offset: { x: number }; repeat: { x: number } } => {
-  let uv: { offset: { x: number }; repeat: { x: number } } | null = null
-  root.traverse((o) => {
-    const m = (o as { material?: { userData?: { beltUv?: typeof uv } } }).material
-    if (!uv && m?.userData?.beltUv) uv = m.userData.beltUv
-  })
-  if (!uv) throw new Error('no swept belt surface')
-  return uv
+function visual(id: string, params: Record<string, unknown>) {
+  register(id)
+  const f = testFactory()
+  f.sync(partOf(id, { beltTexture: 'alternate', ...params } as SdkPart['params']))
+  const fabric = f.machine().slots.filter(m => !!m.piece.fabric)
+  expect(fabric.length).toBeGreaterThan(0)
+  const drive = (speed: number) => f.advance(0.01, { conveyorSpeeds: { a: speed } })
+  return { ...f, fabric, drive }
 }
 
-/** a fabric bank's first instance: [uMul, rate] */
-const bank = (root: Object3D): { uMul: number; rate: number } => {
-  let out: { uMul: number; rate: number } | null = null
-  root.traverse((o) => {
-    if (out || !(o.userData as { beltFabricBank?: boolean }).beltFabricBank) return
-    const g = (o as unknown as { geometry: { getAttribute(n: string): { array: ArrayLike<number> } } }).geometry
-    out = { uMul: g.getAttribute('fabricUv').array[0]!, rate: g.getAttribute('fabricScroll').array[1]! }
-  })
-  if (!out) throw new Error('no fabric bank')
-  return out
+function expectOffset(surface: Surface, time: number, x: number, y = 0) {
+  const delta = fabricPhase(surface, time) - x
+  expect(Math.abs(delta - Math.round(delta))).toBeLessThan(0.0004)
+  expect(surface.light >>> 16).toBe(pair(0, y) >>> 16)
 }
 
-beforeEach(() => {
-  clearPackages()
-  // the weave is an <img> the browser decodes; node has none, and nothing here needs its pixels
-  vi.stubGlobal('Image', class { src = ''; complete = false; addEventListener(): void {} })
+afterEach(() => clearPackages())
+
+it('scrolls the chain at the reported speed when the deck redirects cargo sideways', () => {
+  const id = 'oip.chain-transfer'
+  register(id)
+  const f = testFactory()
+  f.sync(partOf(id, { raised: true, speed: 2, fpmUnits: false }))
+  const chain = f.machine().slots.find(m => m.piece.scroll)!.slot
+  const show = (speed: number, through: number) => {
+    f.advance(1 / 64, {
+      conveyorSpeeds: { a: through },
+      conveyorMotion: { a: { time: 0, travel: 0, distance: 0, reverse: false } },
+      values: { a: { speed } },
+    })
+    expect(f.machine().speed).toBe(through)
+    return fabricPhase(chain.surface, f.factory.frame!.simTime)
+  }
+  // A 16-link metre advances a quarter tile per sample at 1 m/s.
+  expect(show(1, 0)).toBeCloseTo(-.25)
+  expect(show(0, 0)).toBeCloseTo(-.25)
+  expect(show(1, 1)).toBeCloseTo(-.5)
+  expect(show(-1, 0)).toBeCloseTo(-.25)
+  f.dispose()
 })
-afterEach(() => vi.unstubAllGlobals())
 
 describe('belt arrows point where the belt runs', () => {
-  it('a curve samples the weave mirrored when reversed by the snap or by a negative speed, and unmirrored when both cancel', () => {
-    register('oip.curved-conveyor')
-    const cases: [Record<string, unknown>, number][] = [
-      [{ speed: 1, fpmUnits: false }, 1],
-      [{ speed: 1, fpmUnits: false, reverse: true }, -1],
-      [{ speed: -1, fpmUnits: false }, -1],
-      [{ speed: -1, fpmUnits: false, reverse: true }, 1],
-    ]
-    for (const [params, sign] of cases) {
-      const v = visual('oip.curved-conveyor', params)
-      ;(v.object.userData as Ud).tick(1 / 60, false)
-      expect(sweptUv(v.object).repeat.x, JSON.stringify(params)).toBeCloseTo(sign / BELT_TEX_PERIOD, 12)
-      v.dispose()
+  it('mirrors a curve on reverse or negative speed and cancels two reversals', () => {
+    for (const speed of [1,-1]) for (const reverse of [false,true]) {
+      const f = visual('oip.curved-conveyor', { speed, fpmUnits: false, reverse })
+      const sign = reverse ? -speed : speed
+      expect(f.fabric[0]!.slot.surface.lightMap).toBe(pair(sign, 1))
+      f.dispose()
     }
   })
 
-  it('a curve whose speed a bound tag commands shows its stopped direction from reverse alone', () => {
-    register('oip.curved-conveyor')
-    // a run replaces the −394 with the tag's value, so the authored sign is not what runs
-    const v = visual('oip.curved-conveyor', { fpmUnits: true, speedFpm: -394, speed: -2, reverse: true, speedFpmTag: 'L2_TranSpd' })
-    ;(v.object.userData as Ud).tick(1 / 60, false)
-    expect(sweptUv(v.object).repeat.x).toBeLessThan(0)
-    v.dispose()
+  it('uses reverse alone for a stopped curve with a bound speed tag', () => {
+    const f = visual('oip.curved-conveyor', { fpmUnits: true, speedFpm: -394, speed: -2, reverse: true, speedFpmTag: 'L2_TranSpd' })
+    expect(f.fabric[0]!.slot.surface.lightMap).toBe(pair(-1, 1))
+    f.dispose()
   })
 
-  it("a reversed curve's fabric still moves with the cargo, and turns round with the live speed", () => {
-    register('oip.curved-conveyor')
-    const v = visual('oip.curved-conveyor', { speed: 1, fpmUnits: false, reverse: true })
-    const ud = v.object.userData as Ud
-    const uv = sweptUv(v.object)
-    // the sampled u of a fixed point of the image is (texU − offset)·period/uSign, so the image moves along u at
-    // −Δoffset·period/uSign: it must equal the belt's signed speed
-    const along = (omega: number): number => {
-      ud.applyConveyorSpeed(omega)
-      ud.tick(0, true)
-      const before = uv.offset.x
-      ud.tick(0.01, true)
-      return (-(uv.offset.x - before) * BELT_TEX_PERIOD) / Math.sign(uv.repeat.x) / 0.01
+  it('converts angular velocity to travel along the centre of a reversing curve', () => {
+    const f = visual('oip.curved-conveyor', { speed: 1, fpmUnits: false, reverse: true, innerRadius: 1, width: 1 })
+    const { slot } = f.fabric[0]!
+    f.drive(-1)
+    expect(slot.surface.lightMap).toBe(pair(-1, 1))
+    expect(slot.surface.uvRate).toBe(-1.5)
+    expectOffset(slot.surface, 0.01, -0.015)
+    f.drive(1)
+    expect(slot.surface.lightMap).toBe(pair(1, 1))
+    expectOffset(slot.surface, 0.02, -0.03)
+    f.dispose()
+  })
+
+  it('wakes a GPU strip on clock wrap and returns an unpackable speed to CPU updates', () => {
+    const f = visual('oip.belt-conveyor', { speed: 1, fpmUnits: false })
+    const stream = new PoseStream()
+    const send = (simTime: number, command: typeof running, change = false) => {
+      const frame = { ...cargoFrame(0), simTime, ...command }
+      stream.publish(frame, undefined, change ? { conveyorMotion: { set: command.conveyorMotion } } : {})
+      f.factory.apply(frame)
     }
-    expect(along(-1)).toBeLessThan(0) // the PLC drives it with the snap's reversal: runs toward −u, mirrored
-    expect(uv.repeat.x).toBeLessThan(0)
-    expect(along(1)).toBeGreaterThan(0) // driven the authored way: unmirrored, toward +u
-    expect(uv.repeat.x).toBeGreaterThan(0)
-    v.dispose()
+    const running = {
+      conveyorMotion: { a: { time: .2, travel: .05, distance: .05, reverse: false } },
+      conveyorSpeeds: { a: .85 },
+    }
+    send(1, running)
+    const tick = vi.spyOn(f.machine(), 'tick')
+    send(15.9, running)
+    expect(tick).not.toHaveBeenCalled()
+    send(16.1, running)
+    expect(tick).toHaveBeenCalledTimes(1)
+    for (const { piece, slot } of f.fabric) {
+      const [, x = 0, , y = 0] = piece.fabric!
+      expectOffset(slot.surface, 16.1, x - .05 - 15.9 * .85, y)
+    }
+    const slow = {
+      conveyorMotion: { a: { time: 16.1, travel: 13.565, distance: 13.565, reverse: false } },
+      conveyorSpeeds: { a: .00001 },
+    }
+    send(16.2, slow, true)
+    tick.mockClear()
+    send(16.3, slow)
+    expect(tick).toHaveBeenCalledTimes(1)
+    f.dispose()
   })
 
-  it('a straight belt bank mirrors its u terms and its scroll rate together', () => {
-    register('oip.belt-conveyor')
-    const v = visual('oip.belt-conveyor', { speed: -1, fpmUnits: false })
-    const ud = v.object.userData as Ud
-    ud.tick(1 / 60, false)
-    expect(bank(v.object).uMul).toBeLessThan(0) // stopped, it shows its authored (negative) direction
-    ud.applyConveyorSpeed(-1)
-    ud.tick(1 / 60, true)
-    // the shader samples u·uMul + base + rate·clock, so a point of the image moves along u at −rate/uMul
-    let { uMul, rate } = bank(v.object)
-    expect(uMul).toBeLessThan(0)
-    expect(-rate / uMul).toBeLessThan(0)
-    ud.applyConveyorSpeed(1)
-    ud.tick(1 / 60, true)
-    ;({ uMul, rate } = bank(v.object))
-    expect(uMul).toBeGreaterThan(0)
-    expect(-rate / uMul).toBeGreaterThan(0)
-    v.dispose()
+  it('renders the same start, stop, reverse and rewind with sparse frames', () => {
+    const f = visual('oip.belt-conveyor', { speed: 1, fpmUnits: false })
+    const first = { time: .2, travel: .05, distance: .05, reverse: false }
+    const moving = { conveyorSpeeds: { a: .85 }, conveyorMotion: { a: first } }
+    const show = (seconds: number, command = moving) => {
+      f.advance(seconds - (f.factory.frame?.simTime ?? 0), command)
+      const edge = command.conveyorMotion.a
+      const sign = edge.reverse ? -1 : 1
+      const distance = edge.distance + (seconds - edge.time) * Math.abs(command.conveyorSpeeds.a)
+      return f.fabric.map(({ piece, slot }) => {
+        const [u = 1, x = 0, v = 1, y = 0] = piece.fabric!
+        expect(slot.surface.lightMap).toBe(pair(sign * u, v))
+        expectOffset(slot.surface, seconds, sign * x - distance, y)
+        return slot.surface.light
+      })
+    }
+    show(.25)
+    const at3 = show(3)
+    const at17 = show(17)
+    f.factory.stop()
+    expect(show(17)).toEqual(at17)
+    expect(show(3)).toEqual(at3)
+    // A reverse interval between deliveries ended before the next sample.
+    const stop = { time: 4, travel: 1.68, distance: 3.18, reverse: true }
+    show(5, { conveyorSpeeds: { a: 0 }, conveyorMotion: { a: stop } })
+    expect(show(3)).toEqual(at3)
+    f.dispose()
+  })
+
+  it('shows the current belt phase immediately when revealed while paused', () => {
+    const f = visual('oip.belt-conveyor', { speed: 1, fpmUnits: false })
+    const part = f.machine().part
+    f.advance(.25, { conveyorSpeeds: { a: 1 },
+      conveyorMotion: { a: { time: 0, travel: 0, distance: 0, reverse: false } } })
+    f.sync({ ...part, visible: false })
+    f.advance(16.5, { conveyorSpeeds: { a: -.5 },
+      conveyorMotion: { a: { time: 1, travel: 1, distance: 1, reverse: true } } })
+    f.sync(part)
+    const fabric = f.machine().slots.filter(m => !!m.piece.fabric)
+    expect(fabric.length).toBeGreaterThan(0)
+    for (const { piece, slot } of fabric) {
+      const [u = 1, x = 0, v = 1, y = 0] = piece.fabric!
+      expect(slot.surface.lightMap).toBe(pair(-u, v))
+      expectOffset(slot.surface, 16.75, -x - 8.875, y)
+    }
+    f.dispose()
+  })
+
+  it('keeps a constant drive on the GPU and rebases at time wraps, speed changes and reset', () => {
+    const f = visual('oip.belt-conveyor', { speed: 1, fpmUnits: false })
+    const { events, port } = recordPort()
+    let distance = 0, sign = 1
+    const step = (dt: number, speed: number) => {
+      f.advance(dt, { conveyorSpeeds: { a: speed } })
+      f.table.flush(port)
+      distance += Math.abs(speed) * dt
+      sign = Math.sign(speed) || sign
+      for (const { piece, slot } of f.fabric) {
+        const [u = 1, x = 0, v = 1, y = 0] = piece.fabric!
+        expect(slot.surface.lightMap).toBe(pair(sign * u, v))
+        expectOffset(slot.surface, f.factory.frame!.simTime, sign * x - distance, y)
+      }
+    }
+    step(0.01, 1.12345)
+    events.length = 0
+    for (let i = 0; i < 100; i++) step(0.15, 1.12345)
+    expect(events).toEqual([])
+    step(1, 1.12345)
+    step(0.1, -1.25)
+    step(0.5, 0)
+    step(63, 0)
+    step(0.01, 131)
+    step(0.01, 131)
+    step(64, 0.00001)
+    step(128, 0.00001)
+    f.factory.stop()
+    expect(f.fabric.every(m => m.slot.surface.uvRate === 0)).toBe(true)
+    f.dispose()
+  })
+
+  it.each(['oip.belt-conveyor', 'oip.spur-conveyor'])('%s mirrors each strip and its scroll rate together', id => {
+    const f = visual(id, { speed: -1, fpmUnits: false })
+    const verify = (sign: number, travel: number) => {
+      for (const { slot, piece } of f.fabric) {
+        const [u = 1, x = 0, v = 1, y = 0] = piece.fabric!
+        expect(slot.surface.lightMap).toBe(pair(sign * u, v))
+        expectOffset(slot.surface, f.factory.frame?.simTime ?? 0, sign * x - travel, y)
+      }
+    }
+    expect(f.fabric.some(m => m.piece.fabric!.length >= 2)).toBe(true)
+    verify(-1, 0)
+    f.drive(-1)
+    verify(-1, 0.01)
+    f.drive(1)
+    verify(1, 0.02)
+    f.dispose()
   })
 })

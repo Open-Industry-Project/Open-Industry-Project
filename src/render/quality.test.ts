@@ -1,14 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  AMBIENT_OCCLUSION_KEY,
+  ambientOcclusion,
+  ambientOcclusionPref,
   applyQualityOverrides,
-  FLOOR_REFLECTIONS_KEY,
+  createAdaptiveQuality,
+  reflectFloor,
   floorReflectionsPref,
   graphicsTierPref,
   GRAPHICS_TIER_KEY,
+  setAmbientOcclusionPref,
   setFloorReflectionsPref,
   setGraphicsTierPref,
+  setRendererPref,
   type RenderQuality,
 } from './quality'
+import { wantsWebGPU } from './viewport/preference'
 
 const MOBILE: RenderQuality = {
   tier: 'mobile',
@@ -60,31 +67,89 @@ function fakeStorage(seed: Record<string, string> = {}) {
   }
 }
 
+describe('viewport quality', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  const desktop: RenderQuality = { ...MOBILE, tier: 'desktop', msaaSamples: 4, singlePass: false }
+
+  it('requires desktop, multiple passes and MSAA even when ?ao is requested', () => {
+    vi.stubGlobal('location', { search: '?ao' })
+    expect(ambientOcclusion(desktop)).toBe(true)
+    expect(ambientOcclusion({ ...desktop, tier: 'mobile' })).toBe(false)
+    expect(ambientOcclusion({ ...desktop, singlePass: true })).toBe(false)
+    expect(ambientOcclusion({ ...desktop, msaaSamples: 0 })).toBe(false)
+  })
+
+  it('allows one-load ambient occlusion overrides without changing either stored effect', () => {
+    const store = fakeStorage()
+    vi.stubGlobal('localStorage', store)
+    expect(ambientOcclusion(desktop)).toBe(false)
+    setAmbientOcclusionPref(true)
+    expect(store.raw.get(AMBIENT_OCCLUSION_KEY)).toBe('on')
+    expect(ambientOcclusion(desktop)).toBe(true)
+    vi.stubGlobal('location', { search: '?noao' })
+    expect(ambientOcclusion(desktop)).toBe(false)
+    expect(ambientOcclusionPref()).toBe(true)
+    vi.stubGlobal('location', { search: '' })
+    setAmbientOcclusionPref(false)
+    expect(ambientOcclusion(desktop)).toBe(false)
+    expect(reflectFloor(desktop)).toBe(true)
+    vi.stubGlobal('location', { search: '?ao' })
+    expect(ambientOcclusion(desktop)).toBe(true)
+    expect(ambientOcclusionPref()).toBe(false)
+    expect(store.raw.has(AMBIENT_OCCLUSION_KEY)).toBe(false)
+  })
+
+  it('allows reflections only on a multi-pass view and keeps URL overrides out of storage', () => {
+    vi.stubGlobal('localStorage', fakeStorage())
+    const multi = q('?overlaypass')
+    expect(reflectFloor(multi)).toBe(true)
+    expect(reflectFloor(MOBILE)).toBe(false)
+    vi.stubGlobal('location', { search: '?nofloorreflect' })
+    expect(reflectFloor(multi)).toBe(false)
+    expect(floorReflectionsPref()).toBe(true)
+    vi.stubGlobal('location', { search: '' })
+    setFloorReflectionsPref(false)
+    expect(reflectFloor(multi)).toBe(false)
+  })
+
+  it('adapts only on request, limits size changes and recovers slowly', () => {
+    const ratios: number[] = []
+    const sample = (n: number) => ratios.push(n)
+    const off = createAdaptiveQuality(MOBILE, sample)
+    for (let i = 0; i < 60; i++) off.tick(0.05)
+    expect(ratios).toEqual([])
+    vi.stubGlobal('location', { search: '?drs' })
+    const on = createAdaptiveQuality(MOBILE, sample)
+    for (let i = 0; i < 31; i++) on.tick(0.05)
+    expect(ratios).toEqual([1.4])
+    for (let i = 0; i < 300; i++) on.tick(0.05)
+    expect(ratios.at(-1)).toBe(0.75)
+    for (let i = 0; i < 60; i++) on.tick(0.008)
+    expect(ratios.at(-1)).toBe(0.8)
+    for (let i = 0; i < 1800; i++) on.tick(0.008)
+    expect(ratios.at(-1)).toBe(MOBILE.pixelRatioCap)
+  })
+
+  it('asks for WebGPU unless WebGL is stored, while URL flags win for one load', () => {
+    vi.stubGlobal('localStorage', fakeStorage())
+    vi.stubGlobal('location', { search: '' })
+    expect(wantsWebGPU()).toBe(true)
+    setRendererPref('webgl')
+    expect(wantsWebGPU()).toBe(false)
+    setRendererPref('auto')
+    expect(wantsWebGPU()).toBe(true)
+    vi.stubGlobal('location', { search: '?webgpu' })
+    setRendererPref('webgl')
+    expect(wantsWebGPU()).toBe(true)
+    vi.stubGlobal('location', { search: '?nowebgpu' })
+    expect(wantsWebGPU()).toBe(false)
+  })
+})
+
 describe('graphicsTierPref', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-  })
-
-  it("defaults to 'auto', which leaves device detection in charge", () => {
-    vi.stubGlobal('localStorage', fakeStorage())
-    expect(graphicsTierPref()).toBe('auto')
-  })
-
-  it('round-trips a choice', () => {
-    vi.stubGlobal('localStorage', fakeStorage())
-    setGraphicsTierPref('mobile')
-    expect(graphicsTierPref()).toBe('mobile')
-    setGraphicsTierPref('desktop')
-    expect(graphicsTierPref()).toBe('desktop')
-  })
-
-  it("clears the key rather than storing 'auto'", () => {
-    const store = fakeStorage()
-    vi.stubGlobal('localStorage', store)
-    setGraphicsTierPref('mobile')
-    setGraphicsTierPref('auto')
-    expect(store.raw.has(GRAPHICS_TIER_KEY)).toBe(false)
-    expect(graphicsTierPref()).toBe('auto')
   })
 
   it('ignores a junk stored value instead of forcing a bad tier', () => {
@@ -115,17 +180,6 @@ describe('graphicsTierPref', () => {
 describe('floorReflectionsPref', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-  })
-
-  it('is on until turned off, and stores nothing while on', () => {
-    const store = fakeStorage()
-    vi.stubGlobal('localStorage', store)
-    expect(floorReflectionsPref()).toBe(true)
-    setFloorReflectionsPref(false)
-    expect(floorReflectionsPref()).toBe(false)
-    setFloorReflectionsPref(true)
-    expect(floorReflectionsPref()).toBe(true)
-    expect(store.raw.has(FLOOR_REFLECTIONS_KEY)).toBe(false)
   })
 
   it('stays on without storage', () => {

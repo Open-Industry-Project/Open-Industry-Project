@@ -1,8 +1,7 @@
-import { Group } from 'three'
-import type { Object3D } from 'three'
 import { describe, expect, it } from 'vitest'
-import type { PartPackage, RigLink } from '../../../core/parts/partPackage'
-import { createRigPlacement } from './rigPlacement'
+import type { PartPackage } from '../../../core/parts/partPackage'
+import { column } from '../../../core/geometry/affine'
+import { mount, rigPackage } from '../../scene/fixture'
 
 type RigGeo = Extract<PartPackage['geometry'], { kind: 'rig' }>
 
@@ -25,74 +24,60 @@ const GEO = {
 } as unknown as RigGeo
 
 function gantry() {
-  const root = new Group()
-  const linkGroups = new Map<string, Group>()
-  for (const l of GEO.links) {
-    const g = new Group()
-    ;(l.parent ? linkGroups.get(l.parent)! : root).add(g)
-    linkGroups.set(l.name, g)
+  const f = mount(rigPackage(GEO))
+  const pose = (joints: Record<string, number>) => {
+    const before = GEO.links.map(l => f.model.world(l.name))
+    f.advance(0.01, { joints: { a: joints } })
+    return GEO.links.filter((l, i) => f.model.world(l.name) !== before[i]).map(l => l.name)
   }
-  const bumps: (string[] | 'all')[] = []
-  const nameOf = (o: Object3D): string => [...linkGroups].find(([, g]) => g === o)![0]
-  const placement = createRigPlacement({
-    geo: GEO,
-    root,
-    linkGroups,
-    linkByName: new Map(GEO.links.map((l) => [l.name, l as RigLink])),
-    hasLinkBanks: false,
-    replaceLinkBanks: () => {},
-    linkBankMeshes: () => [],
-    bumpPoseRev: (nodes) => bumps.push(nodes ? nodes.map(nameOf) : 'all'),
-  })
-  return { placement, linkGroups, bumps }
+  const at = (link: string) => column(f.model.world(link), 3)
+  return { ...f, pose, at }
 }
 
-describe('applyJoints names only the links whose joint value changed', () => {
-  it('places every jointed link on the first call, then only what changed', () => {
-    const { placement, linkGroups, bumps } = gantry()
-    placement.applyJoints({ jx: 0.5, jz: 0.25 })
-    expect(bumps).toEqual([['x', 'z', 'fingerA', 'fingerB']])
-    expect(linkGroups.get('x')!.position.x).toBeCloseTo(0.5, 9)
-    expect(linkGroups.get('z')!.position.z).toBeCloseTo(0.25, 9)
-
-    placement.applyJoints({ jx: 0.75, jz: 0.25 })
-    expect(bumps[1]).toEqual(['x'])
-    expect(linkGroups.get('x')!.position.x).toBeCloseTo(0.75, 9)
-    expect(linkGroups.get('z')!.position.z).toBeCloseTo(0.25, 9)
+describe('articulated placement', () => {
+  it('places each changed joint and its descendants without touching its ancestors', () => {
+    const f = gantry()
+    expect(f.pose({ jx: 0.5, jz: 0.25 })).toEqual(['x', 'z', 'fingerA', 'fingerB'])
+    expect(f.at('x')).toEqual([0.5, 1, 0])
+    expect(f.at('z')).toEqual([0.5, 1, 0.25])
+    expect(f.pose({ jx: 0.5, jz: 0.75 })).toEqual(['z', 'fingerA', 'fingerB'])
+    expect(f.at('fingerA')).toEqual([0.5, 0.8, 0.75])
+    f.dispose()
   })
 
-  it('does not bump when no value changed', () => {
-    const { placement, bumps } = gantry()
-    placement.applyJoints({ jx: 0.5 })
-    placement.applyJoints({ jx: 0.5 })
-    expect(bumps).toHaveLength(1)
+  it('keeps all matrices when no value changed', () => {
+    const f = gantry()
+    f.pose({ jx: 0.5 })
+    expect(f.pose({ jx: 0.5 })).toEqual([])
+    expect(f.pose({ jx: 0.5, jz: 0 })).toEqual([])
+    f.dispose()
   })
 
   it('moves a mimic joint with its leader', () => {
-    const { placement, linkGroups, bumps } = gantry()
-    placement.applyJoints({})
-    placement.applyJoints({ grip: 0.05 })
-    expect(bumps[1]).toEqual(['fingerA', 'fingerB'])
-    expect(linkGroups.get('fingerB')!.position.x).toBeCloseTo(-0.05, 9)
+    const f = gantry()
+    expect(f.pose({ grip: 0.05 })).toEqual(['fingerA', 'fingerB'])
+    expect(f.at('fingerB')[0]).toBeCloseTo(-0.05, 9)
+    f.dispose()
   })
 
   it('returns a joint left out of a call to rest', () => {
-    const { placement, linkGroups, bumps } = gantry()
-    placement.applyJoints({ jx: 0.5, jz: 0.25 })
-    placement.applyJoints({ jz: 0.25 })
-    expect(bumps[1]).toEqual(['x'])
-    expect(linkGroups.get('x')!.position.x).toBeCloseTo(0, 9)
+    const f = gantry()
+    f.pose({ jx: 0.5, jz: 0.25 })
+    expect(f.pose({ jz: 0.25 })).toEqual(['x', 'z', 'fingerA', 'fingerB'])
+    expect(f.at('x')[0]).toBe(0)
+    expect(f.at('z')[2]).toBe(0.25)
+    f.dispose()
   })
 
-  it('places every jointed link again after a refresh or a run reset placed them by another path', () => {
-    const { placement, bumps } = gantry()
-    placement.applyJoints({ jx: 0.5 })
-    placement.place({})
-    placement.applyJoints({ jx: 0.5 })
-    expect(bumps[1]).toEqual(['x', 'z', 'fingerA', 'fingerB'])
-    placement.resetRunPose()
-    expect(bumps[2]).toBe('all')
-    placement.applyJoints({ jx: 0.5 })
-    expect(bumps[3]).toEqual(['x', 'z', 'fingerA', 'fingerB'])
+  it('places the whole rig after a live move or reset', () => {
+    const f = gantry()
+    f.pose({ jx: 0.5 })
+    f.sync({ ...f.part, position: [5, 0, 2] })
+    expect(f.at('fingerA')).toEqual([5.5, 0.8, 2])
+    f.factory.stop()
+    expect(f.at('fingerA')).toEqual([5, 0.8, 2])
+    expect(f.pose({ jx: 0.5 })).toEqual(['x', 'z', 'fingerA', 'fingerB'])
+    expect(f.at('fingerA')).toEqual([5.5, 0.8, 2])
+    f.dispose()
   })
 })

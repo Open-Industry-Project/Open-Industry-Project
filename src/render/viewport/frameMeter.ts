@@ -1,18 +1,4 @@
-/**
- * The two frame facts the stats window needs beside the main thread's time: what the GPU spent on each frame, and
- * how fast the display can show frames. The view owns one of each and feeds them from tick().
- */
-
-/**
- * GPU time per frame, from WebGPU timestamp queries (`trackTimestamp`, createRenderer.ts).
- *
- * three resolves its queries a frame or two late, in batches, and `resolveTimestampsAsync()` returns only the newest
- * frame of a batch. Taking that return value as "this frame" mixes frames: a batch that lands after a long frame
- * reads as one huge frame, and frames in between are never counted. So this reads the resolved batch itself, the
- * render pool's `timestamps` map (uid to pass ms, each uid ending `:f<frameId>`), and adds every frame once, the way
- * three's own Inspector attributes passes to frames (examples/jsm/inspector/RendererInspector.js). The coupling is in
- * docs/three-coupling.md.
- */
+/** Accumulated GPU timings from the Rust renderer, including culling and shadows. */
 export class GpuFrameTimes {
   /** GPU ms summed over every counted frame; window-diffed by the overlay the way cpuTotalMs is */
   totalMs = 0
@@ -22,35 +8,23 @@ export class GpuFrameTimes {
   ema = 0
   private lastFrame = -1
 
-  /**
-   * Count the frames of one resolved batch. A batch can be handed over twice (three returns the pending resolve to
-   * a second caller, and an early return leaves the last batch in the map), so a frame at or below the last one
-   * counted is skipped. three inserts a frame's passes together and frames in order, so a frame is complete when the
-   * next one starts.
-   */
-  collect(timestamps: ReadonlyMap<string, number>): void {
-    let frame = -1
-    let sum = 0
-    for (const [uid, ms] of timestamps) {
-      const at = uid.lastIndexOf(':f')
-      if (at < 0) continue
-      const f = Number(uid.slice(at + 2))
-      if (!Number.isFinite(f) || f <= this.lastFrame) continue
-      if (f !== frame) {
-        if (frame >= 0) this.add(frame, sum)
-        frame = f
-        sum = 0
-      }
-      if (Number.isFinite(ms) && ms >= 0) sum += ms
-    }
-    if (frame >= 0) this.add(frame, sum)
+  /** The first word is the triangle count. Each following word is one complete frame in ms. */
+  collect(frame: number, results: Float64Array): void {
+    if (frame <= this.lastFrame) return
+    const start = Math.max(1, results.length - (frame - this.lastFrame))
+    this.lastFrame = frame
+    this.collectBatch(results, start)
   }
 
-  private add(frame: number, ms: number): void {
-    this.totalMs += ms
-    this.frames++
-    this.ema = this.ema === 0 ? ms : this.ema + 0.1 * (ms - this.ema)
-    this.lastFrame = frame
+  /** The native renderer drains the timestamp buffer on each readback. */
+  collectBatch(results: Float64Array, start = 1): void {
+    for (let i = start; i < results.length; i++) {
+      const ms = results[i]!
+      if (!Number.isFinite(ms) || ms < 0) continue
+      this.totalMs += ms
+      this.ema = this.frames === 0 ? ms : this.ema + 0.1 * (ms - this.ema)
+      this.frames++
+    }
   }
 }
 
@@ -107,5 +81,18 @@ export class RefreshEstimate {
 /** the view's frame facts beyond its main-thread time, held as one field on RenderView */
 export class FrameMeter {
   readonly gpu = new GpuFrameTimes()
-  readonly refresh = new RefreshEstimate()
+  private readonly estimate?: RefreshEstimate
+
+  constructor(private readonly display?: { readonly refreshMs?: number }) {
+    if (!display) this.estimate = new RefreshEstimate()
+  }
+
+  /** CEF callbacks can arrive closer together than the monitor's refresh interval. */
+  get refreshMs(): number {
+    return this.display?.refreshMs ?? this.estimate?.intervalMs ?? ASSUMED_INTERVAL_MS
+  }
+
+  sampleInterval(ms: number) {
+    this.estimate?.push(ms)
+  }
 }

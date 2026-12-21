@@ -1,190 +1,163 @@
-import { describe, expect, it, afterEach } from 'vitest'
-import { Color, Group, Matrix4, Object3D, Quaternion, Scene, Vector3 } from 'three'
-import type { InstancedMesh, Material } from 'three'
-import { addSensorBeam, removeSensorBeam, sensorBeamGroup, syncSensorBeams } from './sensorBeamOverlay'
-import type { SensorBeam } from './sensorBeamOverlay'
-import { BEAM_RADIUS } from './parts/sensor'
+import { afterEach, describe, expect, it } from 'vitest'
+import { column } from '../core/geometry/affine'
+import { clearPackages, registerPackage } from '../core/parts/partRegistry'
+import { cargoFrame, partOf, recordPort, rigPackage, testFactory } from './scene/fixture'
+import { BLEND, INDICATOR, rgb, UNLIT } from './scene/surface'
+import { rowOf } from './scene/table'
+import { Machine } from './scene/machine'
 
-// The beam bank draws every sensor's beam in one instanced call. The two things that vary per
-// beam (the length it stops at, and the clear/blocked tint) are therefore per-instance data
-// (instanceMatrix / instanceColor), not a per-beam material. These specs pin that, plus the
-// visibility rule: the beam is not a child of its part, so the bank follows the part's visibility itself.
-
-// the bank re-mints on growth, so always read it fresh
-const bank = (): InstancedMesh => sensorBeamGroup.children[0] as InstancedMesh
-
-const scene = new Scene()
-const live: SensorBeam[] = []
-function beamFor(root: Object3D): SensorBeam {
-  if (root.parent === null) scene.add(root)
-  const b = addSensorBeam(root)
-  live.push(b)
-  return b
-}
-afterEach(() => {
-  for (const b of live) removeSensorBeam(b)
-  live.length = 0
-  scene.clear()
-  syncSensorBeams()
-})
-
-/** decompose instance `i`'s matrix */
-function instance(i: number): { position: Vector3; quaternion: Quaternion; scale: Vector3 } {
-  const m = new Matrix4()
-  bank().getMatrixAt(i, m)
-  const position = new Vector3()
-  const quaternion = new Quaternion()
-  const scale = new Vector3()
-  m.decompose(position, quaternion, scale)
-  return { position, quaternion, scale }
+function setup(n: number) {
+  const pkg = rigPackage({ kind: 'rig', joints: [], links: [{
+    name: 'eye', offset: [0, 1, 0], shape: { kind: 'box', size: [.01, .02, .01] },
+    beam: { range: 2, showParam: 'showBeam' },
+  }] }, { showBeam: { type: 'boolean', default: true } })
+  registerPackage(pkg)
+  const f = testFactory()
+  const { table, factory } = f
+  const { events, port } = recordPort()
+  const parts = Array.from({ length: n }, (_, i) => {
+    const part = partOf(pkg.id, {}, String(i))
+    part.position[0] = i * 5
+    return part
+  })
+  const beams = () => [...table.visible()].filter(i => i.owner.ignorePick && (i.surface.flags & UNLIT))
+  const flush = () => { table.flush(port); return events.splice(0) }
+  const block = () => factory.apply({ ...cargoFrame(0), beamHits: { '0': { eye: { hit: true, distance: .75, color: [1, 1, 1] } } } })
+  f.sync(...parts)
+  flush()
+  return { ...f, pkg, parts, beams, block, flush }
 }
 
-function instanceColor(i: number): [number, number, number] {
-  const a = bank().instanceColor!
-  return [a.getX(i), a.getY(i), a.getZ(i)]
-}
-
-const shown = (root: Object3D, beam: SensorBeam): void => {
-  beam.setShow(true)
-  root.visible = true
-}
-
-describe('sensor beam bank', () => {
-  it('draws nothing until a probe shows the beam (an unprobed thumbnail rig stays out)', () => {
-    const root = new Group()
-    const beam = beamFor(root)
-    beam.aim(new Vector3(0, 1, 0), new Vector3(0, 0, 1), 2)
-    syncSensorBeams()
-    expect(bank().count).toBe(0)
-    expect(bank().visible).toBe(false) // empty-bank invariant: not a count-0 no-op draw
+afterEach(clearPackages)
+describe('sensor beam instances', () => {
+  it('leaves unprobed thumbnail rigs out of the draw', () => {
+    const f = setup(0)
+    const part = partOf(f.pkg.id)
+    const rig = new Machine(f.table, part, f.pkg, f.factory.templates.get(part, f.pkg), () => {})
+    expect(f.beams()).toEqual([])
+    rig.dispose()
+    f.dispose()
   })
 
-  it('is opaque and writes depth, so bundled hardware drawn after it cannot paint over it', () => {
-    const m = bank().material as Material
-    expect(m.transparent).toBe(false)
-    expect(m.depthWrite).toBe(true)
-    expect(m.depthTest).toBe(true)
+  it('uses the opaque, depth-tested pass', () => {
+    const f = setup(1)
+    const beam = f.beams()[0]!
+    expect(beam.surface.flags & (BLEND | INDICATOR)).toBe(0)
+    expect(beam.color[3]).toBe(1)
+    f.dispose()
   })
 
-  it('a shown beam becomes one instance spanning origin → hit point', () => {
-    const root = new Group()
-    const beam = beamFor(root)
-    shown(root, beam)
-    beam.aim(new Vector3(0, 1, -1), new Vector3(0, 0, 1), 2)
-    syncSensorBeams()
-    expect(bank().count).toBe(1)
-    expect(bank().visible).toBe(true)
-    const { position, scale } = instance(0)
-    // beamGeo is a unit cylinder on +Z, so the instance is centred on the span and scaled to it
-    expect(position.toArray()).toEqual([0, 1, 0])
-    expect(scale.x).toBeCloseTo(BEAM_RADIUS, 6)
-    expect(scale.z).toBeCloseTo(2, 6)
+  it('positions a clear instance with the full sensor range and constant radius', () => {
+    const f = setup(1)
+    f.sync({ ...f.parts[0]!, position: [0, 0, -1] })
+    expect(f.beams()).toHaveLength(1)
+    const beam = f.beams()[0]!
+    expect(column(beam.model, 3)).toEqual([0, 1, 0])
+    expect(Math.hypot(...column(beam.model, 0))).toBeCloseTo(.006, 6)
+    expect(Math.hypot(...column(beam.model, 1))).toBeCloseTo(2, 6)
+    f.dispose()
   })
 
-  it('blocking shortens that instance - the length is per-instance, not shared', () => {
-    const root = new Group()
-    const a = beamFor(root)
-    const b = beamFor(root)
-    shown(root, a)
-    shown(root, b)
-    a.aim(new Vector3(0, 1, 0), new Vector3(0, 0, 1), 2)
-    b.aim(new Vector3(5, 1, 0), new Vector3(0, 0, 1), 2)
-    syncSensorBeams()
-    expect(instance(0).scale.z).toBeCloseTo(2, 6)
-    expect(instance(1).scale.z).toBeCloseTo(2, 6)
-    a.aim(new Vector3(0, 1, 0), new Vector3(0, 0, 1), 0.75) // cargo crosses beam a only
-    syncSensorBeams()
-    expect(instance(0).scale.z).toBeCloseTo(0.75, 6)
-    expect(instance(0).position.z).toBeCloseTo(0.375, 6) // re-centred on the shorter span
-    expect(instance(1).scale.z).toBeCloseTo(2, 6) // b is untouched
+  it('clips only the blocked beam and keeps both in the same draw', () => {
+    const f = setup(2)
+    const [a, b] = f.beams()
+    expect(a!.batch).toBe(b!.batch)
+    expect(a!.model[6]).toBe(2)
+    expect(b!.model[6]).toBe(2)
+    f.block()
+    expect(a!.model[6]).toBe(.75)
+    expect(a!.model[14]).toBe(.375)
+    expect(b!.model[6]).toBe(2)
+    expect(f.factory.audit().ok).toBe(true)
+    f.dispose()
   })
 
-  it('the blocked tint rides instanceColor, so one beam reddening leaves the others green', () => {
-    const root = new Group()
-    const a = beamFor(root)
-    const b = beamFor(root)
-    shown(root, a)
-    shown(root, b)
-    a.aim(new Vector3(0, 1, 0), new Vector3(0, 0, 1), 2)
-    b.aim(new Vector3(5, 1, 0), new Vector3(0, 0, 1), 2)
-    const red = new Color(0xff3322)
-    expect(a.tint(red)).toBe(true) // a real change - the caller's bundle activity mark
-    expect(a.tint(red)).toBe(false) // steady beam: no re-mark, no buffer rewrite
-    syncSensorBeams()
-    // float32 buffer, so compare per channel rather than deep-equalling the f64 source
-    for (const [i, want] of [red, b.color].entries()) {
-      const got = instanceColor(i)
-      expect(got[0]).toBeCloseTo(want.r, 6)
-      expect(got[1]).toBeCloseTo(want.g, 6)
-      expect(got[2]).toBeCloseTo(want.b, 6)
+  it('tints and uploads just the changed instance and leaves a steady beam alone', () => {
+    const f = setup(2)
+    const [a, b] = f.beams()
+    f.block()
+    expect(a!.color).toEqual([...rgb(0xff3322), 1])
+    expect(b!.color).toEqual([0, 1, 0, 1])
+    expect(f.flush()).toEqual([['pose', [rowOf(a!)], 0, 1]])
+    f.block()
+    expect(f.flush()).toEqual([])
+    f.dispose()
+  })
+
+  it('drops the beam while its part or parent is hidden and restores the same instance', () => {
+    const f = setup(2)
+    const root = f.parts[0]!
+    const child = { ...f.parts[1]!, parent: root.id }
+    const [a, b] = f.beams()
+    f.sync({ ...root, visible: false }, child)
+    expect(f.beams()).toHaveLength(0)
+    f.sync(root, child)
+    expect(f.beams()[0]).toBe(a)
+    expect(f.beams()[1]).toBe(b)
+    expect(b!.model[6]).toBe(2)
+    f.dispose()
+  })
+
+  it('parks the hardware and the beam on a detached part and reattaches both on Back', () => {
+    const f = setup(1)
+    const [beam] = f.beams()
+    const sensor = f.machine('0')
+    f.factory.hold(true)
+    f.sync()
+    expect(f.beams()).toHaveLength(0)
+    expect(sensor.visible).toBe(false)
+    expect([...f.table.visible()]).toHaveLength(0)
+    f.factory.hold(false)
+    f.sync(...f.parts)
+    expect(f.machine('0')).toBe(sensor)
+    expect(f.beams()[0]).toBe(beam)
+    f.block()
+    expect(beam!.model[6]).toBe(.75)
+    f.dispose()
+  })
+
+  it('hides the beam without removing the part when the show parameter is false', () => {
+    const f = setup(1)
+    f.sync({ ...f.parts[0]!, params: { showBeam: false } })
+    expect(f.beams()).toHaveLength(0)
+    expect(f.machine('0').visible).toBe(true)
+    f.sync(...f.parts)
+    expect(f.beams()).toHaveLength(1)
+    f.dispose()
+  })
+
+  it('keeps the existing rows through growth and releases a missing sensor', () => {
+    const f = setup(12)
+    const first = f.beams()[0]!
+    f.sync(f.parts[0]!)
+    f.flush()
+    f.table.releaseUnused()
+    f.flush()
+    f.sync(...f.parts)
+    f.flush()
+    expect(f.beams()).toHaveLength(12)
+    expect(first.batch.capacity).toBeGreaterThanOrEqual(12)
+    for (const beam of f.beams()) {
+      expect(beam.batch).toBe(first.batch)
+      expect(beam.color).toEqual([0, 1, 0, 1])
     }
-    expect(instanceColor(1)[1]).toBeGreaterThan(instanceColor(1)[0]) // still the clear/green beam
+    f.sync(...f.parts.slice(1))
+    expect(f.beams()).toHaveLength(11)
+    expect(f.table.instance(rowOf(first))).toBeNull()
+    expect(f.factory.audit().ok).toBe(true)
+    f.dispose()
   })
 
-  it('hiding the part drops its beam from the draw, and revealing brings it back', () => {
-    const root = new Group()
-    const beam = beamFor(root)
-    shown(root, beam)
-    beam.aim(new Vector3(0, 1, 0), new Vector3(0, 0, 1), 2)
-    syncSensorBeams()
-    expect(bank().count).toBe(1)
-    root.visible = false // a hide outside any probe seam (WebGPU's staged compile does this)
-    syncSensorBeams()
-    expect(bank().count).toBe(0)
-    expect(bank().visible).toBe(false)
-    root.visible = true // ...and the reveal is not a probe seam either
-    syncSensorBeams()
-    expect(bank().count).toBe(1)
-    expect(instance(0).scale.z).toBeCloseTo(2, 6) // re-armed from the state it kept while hidden
-  })
-
-  it('a part detached from the scene (held by a definition session) drops its beam; reattaching restores it', () => {
-    const holder = new Group()
-    scene.add(holder)
-    const root = new Group()
-    holder.add(root)
-    const beam = beamFor(root)
-    shown(root, beam)
-    beam.aim(new Vector3(0, 1, 0), new Vector3(0, 0, 1), 2)
-    syncSensorBeams()
-    expect(bank().count).toBe(1)
-    holder.removeFromParent() // New Part: viewSync detaches the held part without disposing it
-    syncSensorBeams()
-    expect(bank().count).toBe(0)
-    scene.add(holder) // Back
-    syncSensorBeams()
-    expect(bank().count).toBe(1)
-    holder.visible = false // a hidden ancestor hides it too
-    syncSensorBeams()
-    expect(bank().count).toBe(0)
-  })
-
-  it('showBeam:false hides the beam without touching the part', () => {
-    const root = new Group()
-    const beam = beamFor(root)
-    shown(root, beam)
-    beam.aim(new Vector3(0, 1, 0), new Vector3(0, 0, 1), 2)
-    syncSensorBeams()
-    expect(bank().count).toBe(1)
-    beam.setShow(false)
-    syncSensorBeams()
-    expect(bank().count).toBe(0)
-  })
-
-  it('grows past its initial capacity and repacks when a beam is released', () => {
-    const root = new Group()
-    const beams = Array.from({ length: 12 }, () => beamFor(root))
-    for (const b of beams) {
-      shown(root, b)
-      b.aim(new Vector3(0, 1, 0), new Vector3(0, 0, 1), 1)
-    }
-    syncSensorBeams()
-    expect(bank().count).toBe(12)
-    expect(bank().instanceMatrix.count).toBeGreaterThanOrEqual(12)
-    expect(bank().instanceColor!.count).toBeGreaterThanOrEqual(12) // colour path must grow with it
-    removeSensorBeam(beams[0]!) // part disposed mid-scene
-    live.splice(live.indexOf(beams[0]!), 1)
-    syncSensorBeams()
-    expect(bank().count).toBe(11)
+  it('skips unrelated edits and catches stale sensor rows without repairing them', () => {
+    const f = setup(1)
+    const extra = partOf('other', {}, 'other')
+    f.sync(...f.parts, extra)
+    const stats = f.factory.consumers.counts.get('sensorBeams')!
+    expect(stats.skipped).toBe(1)
+    const beam = f.beams()[0]!
+    f.table.move(beam, Array(16).fill(0))
+    expect(f.factory.audit().reason).toContain('eye')
+    expect(f.factory.audit().ok).toBe(false)
+    f.dispose()
   })
 })

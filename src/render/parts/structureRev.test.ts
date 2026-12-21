@@ -1,61 +1,100 @@
-import { describe, expect, it } from 'vitest'
-import { Object3D } from 'three'
-import { runSpeculativeWarm } from '../gltf'
-import { bumpStructureVersion, clearWarmOnlyVisual, markWarmOnlyVisual, visualStructureEpoch } from './structureRev'
+import { afterEach, describe, expect, it } from 'vitest'
+import { clearPackages, registerPackage } from '../../core/parts/partRegistry'
+import { assetsBusy, onModelLoadProgress } from '../assetActivity'
+import { partOf, recordPort, rigPackage, testFactory } from '../scene/fixture'
+import { fixtureGlb } from '../scene/fixtureGlb'
 
-/**
- * The epoch is global; every consumer of it is scene-scoped (the bundle re-record poll, the tick
- * registries, the frozen-matrix walk gate, the pool's settle trigger). So a visual built for warming
- * only (the idle catalog sweep, the offscreen thumbnail passes) must move its own counter and
- * nothing else. The per-root counter still has to move either way: consumers that poll it per part
- * (ensureFreshPose's re-bake) keep a warm visual that is later adopted correct.
- */
-describe('structureRev warm-only visuals', () => {
-  it('bumps the epoch for an ordinary visual', () => {
-    const root = new Object3D()
-    const before = visualStructureEpoch()
-    bumpStructureVersion(root)
-    expect(visualStructureEpoch()).toBe(before + 1)
-    expect(root.userData.structureVersion).toBe(1)
+function fixture() {
+  const bytes = fixtureGlb({
+    nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+  }, [{ min: [0, 0, 0], max: [1, 1, 1] }])
+  const pkg = rigPackage({ kind: 'rig', joints: [], links: [
+    { name: 'post', offset: [0, 0, 0], shape: { kind: 'box', size: [1, 1, 1] } },
+    { name: 'arm', offset: [1, 0, 0], shape: { kind: 'mesh', asset: 'arm' } },
+  ] })
+  pkg.assets = [{ id: 'arm', mime: 'model/gltf-binary', data: Buffer.from(bytes).toString('base64') }]
+  registerPackage(pkg)
+  const f = testFactory()
+  const a = partOf(pkg.id)
+  const b = partOf(pkg.id, {}, 'b')
+  const warm = () => f.factory.warm(a)
+  const prepared = () => f.factory.templates.get(a, pkg)
+  return { ...f, a, b, warm, prepared }
+}
+
+afterEach(clearPackages)
+
+describe('scene revision during speculative loading', () => {
+  it('tracks both the initial primitive and the asynchronous model in a live scene', async () => {
+    const f = fixture()
+    const start = f.table.revision
+    f.sync(f.a)
+    const pending = f.table.revision
+    expect(assetsBusy()).toBe(true)
+    expect(pending).toBeGreaterThan(start)
+    expect(f.machine().slots).toHaveLength(1)
+    await Promise.all(f.machine().template.models)
+    expect(f.table.revision).toBeGreaterThan(pending)
+    expect(f.machine().slots).toHaveLength(2)
+    f.dispose()
   })
 
-  it('holds the epoch for a bump raised inside a speculative warm', () => {
-    const root = new Object3D()
-    const before = visualStructureEpoch()
-    runSpeculativeWarm(() => bumpStructureVersion(root))
-    expect(visualStructureEpoch()).toBe(before)
-    expect(root.userData.structureVersion).toBe(1) // the per-root counter still moves
+  it('reserves no live rows during warm or after its asynchronous completion', async () => {
+    const f = fixture()
+    const { port, events } = recordPort()
+    const start = f.table.revision
+    const progress: number[] = []
+    const off = onModelLoadProgress(n => progress.push(n))
+    f.warm()
+    off()
+    expect(progress).toEqual([0])
+    expect(assetsBusy()).toBe(false)
+    expect(f.table.revision).toBe(start)
+    expect(f.prepared().models).toHaveLength(1)
+    expect((await Promise.all(f.prepared().models))[0]).toHaveLength(1)
+    f.table.flush(port)
+    expect(events).toEqual([])
+    expect(f.table.revision).toBe(start)
+    expect(f.table.stats.instances).toBe(0)
+    f.dispose()
   })
 
-  it('holds the epoch for the async bumps that follow, outside the warm bracket', () => {
-    // covers a rig's GLB link attaching seconds after the build: the bracket has long closed, so
-    // the tag on the root is the only record that this visual is warm-only
-    const root = new Object3D()
-    runSpeculativeWarm(() => bumpStructureVersion(root))
-    const before = visualStructureEpoch()
-    bumpStructureVersion(root)
-    bumpStructureVersion(root)
-    expect(visualStructureEpoch()).toBe(before)
-    expect(root.userData.structureVersion).toBe(3)
+  it('adopts a prepared model and invalidates the live layout', async () => {
+    const f = fixture()
+    f.warm()
+    const prepared = f.prepared()
+    await Promise.all(prepared.models)
+    const start = f.table.revision
+    f.sync(f.a)
+    await Promise.all(f.machine().template.models)
+    expect(f.machine().template).toBe(prepared)
+    expect(f.table.revision).toBeGreaterThan(start)
+    expect([...f.table.visible()].map(s => s.owner.link)).toEqual(['post', 'arm'])
+    f.dispose()
   })
 
-  it('resumes bumping once the view adopts the visual', () => {
-    const root = new Object3D()
-    markWarmOnlyVisual(root)
-    clearWarmOnlyVisual(root)
-    const before = visualStructureEpoch()
-    bumpStructureVersion(root)
-    expect(visualStructureEpoch()).toBe(before + 1)
+  it('keeps the other user of a pending model live when one part disappears', async () => {
+    const f = fixture()
+    f.warm()
+    f.sync(f.a, f.b)
+    const loading = f.machine().template.models
+    f.sync(f.b)
+    const rev = f.table.revision
+    await Promise.all(loading)
+    expect(f.table.revision).toBe(rev + 1)
+    expect([...f.table.visible()].map(s => s.owner.partId)).toEqual(['b', 'b'])
+    f.dispose()
   })
 
-  it('leaves an untagged root alone when a warm runs elsewhere', () => {
-    // the guard is per root, not a global mode: a real part rebuilding while a warm happens to be
-    // open on another visual must still invalidate the scene
-    const warm = new Object3D()
-    const real = new Object3D()
-    const before = visualStructureEpoch()
-    runSpeculativeWarm(() => bumpStructureVersion(warm))
-    bumpStructureVersion(real)
-    expect(visualStructureEpoch()).toBe(before + 1)
+  it('never restores removed geometry when a pending model finishes', async () => {
+    const f = fixture()
+    f.sync(f.a)
+    const loading = f.machine().template.models
+    f.sync()
+    const rev = f.table.revision
+    await Promise.all(loading)
+    expect(f.table.revision).toBe(rev)
+    expect(f.table.stats.instances).toBe(0)
+    f.dispose()
   })
 })

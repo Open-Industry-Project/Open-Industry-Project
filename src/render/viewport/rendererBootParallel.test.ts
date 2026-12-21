@@ -1,51 +1,72 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { cancelPreparation, moduleFor, prepareView } from '../wgpu/load'
 
-/**
- * Canary: createWebGPURenderer must load its thirteen WebGPU-only modules (three/webgpu, the four
- * renderer patches, the outline factory, three/tsl and the node-material factories) in one parallel
- * round. Awaited in sequence, each request waits on the previous response, ~5 s of pure round-trip
- * latency for ~15 KB of code on a real link, with the view mount and the loading cover waiting.
- * Only their install order matters.
- *
- * This is a source-shape test rather than a runtime one because the failure is invisible in every
- * environment a unit test could run in: it only shows up with network latency, and the e2e gate
- * that measures it for real (e2e/verify-first-load.mjs) needs a prod build. A source check runs on
- * every `npm test`, which is where a re-serialisation would actually get caught.
- *
- * If you need a new WebGPU-only chunk: add it to the existing Promise.all and destructure it -
- * don't await it separately.
- */
-describe('createWebGPURenderer keeps its chunk loads parallel', () => {
-  // `?raw` glob, not node:fs - src/ is browser code and its tsconfig carries no node types
-  // (same trick as parts/nodeRigOptimizerGuard.test.ts)
-  const src =
-    Object.values(
-      import.meta.glob('./createRenderer.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>,
-    )[0] ?? ''
-  // comments stripped first: this file's own comments quote the pattern they warn about
-  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+// Hold both responses until the browser has requested the bindings and the binary.
+// A sequential load adds a full network round trip on the first visit.
+const modules = vi.hoisted(() => {
+  function target() {
+    let release!: () => void
+    const wait = new Promise<void>(resolve => { release = resolve })
+    const bindings = { default: vi.fn(), Viewer: class {}, gpu_errors: vi.fn() }
+    return { bind: vi.fn(async () => { await wait; return bindings }), release, bindings }
+  }
+  return { WebGPU: target(), WebGL: target() }
+})
+vi.mock('../../../engine/renderer/web/oip_renderer.js', modules.WebGPU.bind)
+vi.mock('../../../engine/renderer/web/oip_webgl.js', modules.WebGL.bind)
 
-  it('issues every dynamic import from one Promise.all, never a serial await import()', () => {
-    const serialAwaits = [...code.matchAll(/await\s+import\(/g)]
-    expect(
-      serialAwaits.length,
-      'a serial `await import()` in createRenderer.ts costs a full round trip before the view can ' +
-        'mount - add the module to the existing Promise.all instead',
-    ).toBe(0)
-    expect(code, 'the parallel chunk load is gone - see this test for why it exists').toContain('await Promise.all([')
-  })
+afterEach(() => {
+  cancelPreparation()
+  vi.unstubAllGlobals()
+})
 
-  it('still loads the modules the WebGPU path needs', () => {
-    // A guard on the guard: if someone "fixes" the test above by deleting the imports, the WebGPU
-    // path would silently lose its factories, so assert the set is still requested somewhere.
-    for (const mod of [
-      'three/webgpu',
-      './projectionStats',
-      '../parts/metalNodeMaterial',
-      '../parts/beltNodeMaterial',
-      '../parts/scrollNodeMaterial',
-    ]) {
-      expect(code, `createRenderer.ts no longer imports ${mod}`).toContain(`import('${mod}')`)
-    }
-  })
+it.each(['WebGPU', 'WebGL'] as const)('loads %s bindings and Wasm together and retries an interrupted preload', async backend => {
+  const target = modules[backend]
+  const other = modules[backend === 'WebGPU' ? 'WebGL' : 'WebGPU']
+  const otherRequests = other.bind.mock.calls.length
+  const response = new Response()
+  let send!: () => void
+  const binary = new Promise<Response>(resolve => { send = () => resolve(response) })
+  const fetch = vi.fn((_url: URL) => binary)
+  vi.stubGlobal('fetch', fetch)
+  const pending = moduleFor(backend)
+  try {
+    expect(moduleFor(backend)).toBe(pending)
+    await vi.waitFor(() => {
+      expect(target.bind).toHaveBeenCalledOnce()
+      expect(fetch).toHaveBeenCalledOnce()
+    })
+    expect(target.bindings.default).not.toHaveBeenCalled()
+    const file = backend === 'WebGPU' ? 'oip_renderer_bg.wasm' : 'oip_webgl_bg.wasm'
+    expect(fetch.mock.calls[0]![0].pathname.endsWith('/' + file)).toBe(true)
+  } finally {
+    send()
+    target.release()
+  }
+  expect(await pending).toBe(target.bindings.Viewer)
+  expect(moduleFor(backend)).toBe(pending)
+  expect(target.bindings.default).toHaveBeenCalledExactlyOnceWith({ module_or_path: response })
+  expect(other.bind).toHaveBeenCalledTimes(otherRequests)
+
+  cancelPreparation()
+  fetch.mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response())
+  await expect(moduleFor(backend)).rejects.toThrow('503')
+  expect(await moduleFor(backend)).toBe(target.bindings.Viewer)
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it('delivers a failed speculative fetch to the first mount and retries on the next attempt', async () => {
+  modules.WebGPU.release()
+  vi.stubGlobal('location', { search: '?webgpu' })
+  vi.stubGlobal('navigator', { gpu: {} })
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response())
+  vi.stubGlobal('fetch', fetch)
+
+  await expect(prepareView()).rejects.toThrow('503')
+  await expect(moduleFor('WebGPU')).rejects.toThrow('503')
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(await moduleFor('WebGPU')).toBe(modules.WebGPU.bindings.Viewer)
+  expect(fetch).toHaveBeenCalledTimes(2)
 })

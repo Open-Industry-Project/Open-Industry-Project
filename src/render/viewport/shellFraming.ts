@@ -6,6 +6,7 @@
 
 import { ROOF_HIDE_PITCH_DEG, buildingEaveHeight } from '../../core/types'
 import type { PartInstance } from '../../core/types'
+import { rustDistanceUnderRoof } from '../scene/sceneMeshKernel'
 
 /** a building's footprint and eave, in the scene's frame */
 export interface Shell {
@@ -56,20 +57,5 @@ export function distanceUnderRoof(
   shells: readonly Shell[],
   minDist: number,
 ): number {
-  if (dir.y <= 0 || dir.y >= ROOF_HIDE_SIN) return dist
-  let out = dist
-  for (const s of shells) {
-    const dx = center.x - s.x
-    const dz = center.z - s.z
-    const c = Math.cos(s.rotationY)
-    const n = Math.sin(s.rotationY)
-    // into the building's own frame (the inverse of three's rotation about Y)
-    const lx = c * dx - n * dz
-    const lz = n * dx + c * dz
-    if (Math.abs(lx) > s.hx || Math.abs(lz) > s.hz) continue
-    const ceiling = s.y + s.eave - CEILING_CLEARANCE
-    if (center.y >= ceiling) continue
-    out = Math.min(out, Math.max((ceiling - center.y) / dir.y, minDist))
-  }
-  return out
+  return rustDistanceUnderRoof(center, dir, dist, shells, minDist, ROOF_HIDE_SIN, CEILING_CLEARANCE)
 }

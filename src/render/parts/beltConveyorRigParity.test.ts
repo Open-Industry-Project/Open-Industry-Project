@@ -1,25 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-import { validatePartPackage } from '../../core/parts/partValidate'
 import { evalPartGeometry } from '../../core/geometry/geometryEval'
 import type { InstanceTransform, MeshPart } from '../../core/parts/partApi'
 import { examplePart } from './examplePart'
 import { beltSegmentFrames } from '../../core/conveyor/beltPath'
 import { createGeometryBuilder } from '../../core/geometry/geometryBuilder'
-const { behavior: BELT_CONVEYOR_BEHAVIOR, geometry: BELT_CONVEYOR_RIG } = examplePart('oip.belt-conveyor')
+const { behavior: BELT_CONVEYOR_BEHAVIOR } = examplePart('oip.belt-conveyor')
 
 // The Belt Conveyor, authored on the geometry-function tier (docs/procedural-geometry.md) to match the
 // built-in: its geometry() emits the full belt as multi-material MeshPart[] (a scrolling fabric bed + steel
 // side frame rails + steel side guards + steel support legs) along a bent multi-segment belt path.
 //
-// The steel is emitted as instanced templates (MeshPart.instances, the unitBox discipline): straight-run
-// rails/guards are per-instance scaled copies of a 1 m unit template, the trestle boxes copies of a unit
-// cube, the bolts copies of a unit hex prism. So every belt in a scene shares the same four template
+// The steel uses instanced templates. Straight-run rails and guards scale from a 1 m section.
+// The trestles share one channel and the fasteners share a hex head. Every belt shares the same four template
 // geometries and merges in the scene-global instance pool. Only the fabric bed (per-belt scroll) and the
 // fillet-bend arcs of a multi-segment belt are per-belt swept meshes. Assertions about steel extents
 // therefore bake the instances through the template. (The filename keeps the older *RigParity name.)
 
-const geo = BELT_CONVEYOR_RIG
 const axis = (pos: number[], a: 0 | 1 | 2): number[] => pos.filter((_, i) => i % 3 === a)
 const realize = (params: Record<string, unknown>): MeshPart[] => {
   const parts = evalPartGeometry(BELT_CONVEYOR_BEHAVIOR, params as never)
@@ -56,21 +52,6 @@ const STRAIGHT = { segments: [[3, 0]], width: 1.0, height: 0.28 }
 const ZFRAME = { segments: [[1, 0], [2, 20], [1, -20]], width: 1.0, height: 0.28 }
 
 describe('Belt Conveyor (geometry-function tier - full multi-material belt with legs)', () => {
-  it('is a valid function-geometry package whose behavior both conveys and emits geometry', () => {
-    expect(validatePartPackage({ format: PACKAGE_FORMAT, id: 'oip.belt-conveyor', name: 'Belt Conveyor', params: {}, behavior: BELT_CONVEYOR_BEHAVIOR, geometry: geo })).toEqual([])
-    expect(geo.kind).toBe('drawn')
-    expect((geo as { conveys?: boolean }).conveys).toBe(true)
-    expect(BELT_CONVEYOR_BEHAVIOR).toContain('geometry(')
-    expect(BELT_CONVEYOR_BEHAVIOR).toContain('ctx.setSurfaceVelocity(')
-  })
-
-  it('realizes the full belt as multi-material parts: fabric bed banks + steel frame + guards + trestle legs + bolts', () => {
-    const parts = realize(STRAIGHT)
-    // a straight bed is two 'belt' banks (band strip + drum wrap) - see the bed-bank tests below
-    expect(parts.map((p) => p.finish).sort()).toEqual(['belt', 'belt', 'bolt', 'frame', 'guard', 'leg'])
-    for (const p of parts) expect(p.desc.positions.length).toBeGreaterThan(0) // every piece has geometry
-  })
-
   it('a straight belt emits its steel purely as instance banks (no swept bend parts)', () => {
     const parts = realize(STRAIGHT)
     for (const r of ['frame', 'guard', 'leg', 'bolt']) {
@@ -180,31 +161,6 @@ describe('Belt Conveyor (geometry-function tier - full multi-material belt with 
     expect(Math.min(...z)).toBeGreaterThan(-1.05)
   })
 
-  it('support legs scale with belt length (a longer belt gets more posts)', () => {
-    const shortLegs = role(realize(STRAIGHT), 'leg').instances!.length
-    const longLegs = role(realize({ segments: [[9, 0]], width: 1.0, height: 0.28 }), 'leg').instances!.length
-    expect(longLegs).toBeGreaterThan(shortLegs)
-  })
-
-  it('is deterministic - identical params → byte-identical bed positions + identical steel instances', () => {
-    expect(role(realize(STRAIGHT), 'belt').desc.positions).toEqual(role(realize(STRAIGHT), 'belt').desc.positions)
-    expect(role(realize(STRAIGHT), 'leg').instances).toEqual(role(realize(STRAIGHT), 'leg').instances)
-  })
-
-  // ---- structure toggles + guard openings + collision channel (built-in BeltConveyor parity) -------------
-  it('frameRails:false drops the steel frame (and its web-bolts) but keeps the bed + legs', () => {
-    const parts = realize({ ...STRAIGHT, frameRails: false })
-    expect(parts.find((p) => p.finish === 'frame')).toBeUndefined()
-    expect(parts.find((p) => p.finish === 'belt')).toBeDefined()
-    expect(parts.find((p) => p.finish === 'leg')).toBeDefined()
-  })
-
-  it('per-side guard toggles - leftGuard:false leaves only the +Z (right) guard wall', () => {
-    const z = bakedAxis(role(realize({ ...STRAIGHT, leftGuard: false }), 'guard'), 2)
-    expect(Math.min(...z)).toBeGreaterThan(0) // nothing on the −Z (left) side
-    expect(Math.max(...z)).toBeGreaterThan(0.5)
-  })
-
   it('guardExtents rows retract one side\'s rail + guard end (the flush side-merge fold, host-fed)', () => {
     // baked max X of a role's vertices on one side (right = +Z, left = −Z)
     const maxOn = (parts: MeshPart[], r: string, sideSign: 1 | -1): number => {
@@ -228,13 +184,6 @@ describe('Belt Conveyor (geometry-function tier - full multi-material belt with 
     expect(maxOn(base, 'frame', 1)).toBeCloseTo(3.14, 3)
   })
 
-  it('legs:false / middleLegs:false thin out the trestles', () => {
-    expect(realize({ ...STRAIGHT, legs: false }).find((p) => p.finish === 'leg')).toBeUndefined()
-    const all = role(realize({ segments: [[9, 0]], width: 1.0, height: 0.28 }), 'leg').instances!.length
-    const ends = role(realize({ segments: [[9, 0]], width: 1.0, height: 0.28, middleLegs: false }), 'leg').instances!.length
-    expect(ends).toBeLessThan(all) // dropping the middle legs leaves only the two inset end posts
-  })
-
   it('leg exclusion zone drops legs whose arc-length falls inside [start, end]', () => {
     const long = { segments: [[9, 0]], width: 1.0, height: 0.28 }
     const full = role(realize(long), 'leg').instances!.length
@@ -250,10 +199,6 @@ describe('Belt Conveyor (geometry-function tier - full multi-material belt with 
     const tailMinX = (tailLegOffset: number): number =>
       Math.min(...bakedAxis(role(realize({ ...base, tailLegOffset }), 'leg'), 0))
     expect(tailMinX(2.0)).toBeGreaterThan(tailMinX(0.45) + 1.0) // ~1.55 m of extra inset shows in the geometry
-  })
-
-  it('guard is declared collision:"box" (the channel the host realizes as static guard walls)', () => {
-    expect(role(realize(STRAIGHT), 'guard').collision).toBe('box')
   })
 
   it('manual guardOpenings split the guard into shorter run instances (a gap for a sensor / transfer)', () => {

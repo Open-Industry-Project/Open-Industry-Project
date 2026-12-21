@@ -66,4 +66,14 @@ describe('cargoBoxMesh', () => {
         expect(overlap, `faces ${a} and ${b}`).toBe(false)
       }
   })
+
+  it('exchanges opposite face islands with one half-width UV offset', () => {
+    const stride = m.uvs.length / 6
+    for (let face = 0; face < 6; face += 2) {
+      for (let i = stride * face; i < stride * (face + 1); i += 2) {
+        expect(m.uvs[i + stride]).toBeCloseTo(m.uvs[i]! + .5, 6)
+        expect(m.uvs[i + stride + 1]).toBe(m.uvs[i + 1])
+      }
+    }
+  })
 })

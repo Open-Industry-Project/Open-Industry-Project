@@ -1,0 +1,324 @@
+import { dot, minus, plus, times } from '../../core/geometry/affine'
+import { activeNav, middleDragAction } from '../../core/navigation'
+import type { Vec3 } from '../../core/rig/rigPose'
+import type { PartInstance } from '../../core/types'
+import { DEFAULT_CAMERA_POSE, type FocusOptions, type IRenderView, type ProjectionMode, type ViewDirection } from '../api'
+import { angles, axisViewDir, clickedAxis, ease, frame, maxDistance, maxPolar, spherical } from '../scene/framing'
+import { poseOf, Projection, rayPlane, type Pose, type Rect } from '../scene/projection'
+import { centre, type Queries } from '../scene/queries'
+import { WHEEL_ZOOM, wheelZoomLog, zoomAt } from '../scene/wheel'
+import { Freelook } from '../viewport/freelook'
+import { snapOrbitAngles } from '../viewport/orbitSnap'
+
+type XY = { x: number; y: number }
+type Orbit = { start: Projection; auto: boolean; pivot: Vec3; theta: number; phi: number; action: 'orbit' | 'pan'; finish?: () => void }
+type Follow = { ids: readonly string[]; center: Vec3 }
+type Transition = { from: Projection; to: Projection; t: number; axis: boolean }
+
+function moved(camera: Projection, by: Vec3) { return poseOf(plus(camera.eye, by), plus(camera.target, by)) }
+function perspective(p: Projection) { return p.ortho ? 'orthographic' : 'perspective' }
+
+export class Navigation {
+  private readonly flight: Freelook
+  private readonly pointers = new Map<number, XY>()
+  private readonly detach = new AbortController()
+  private orbit?: Orbit
+  private following?: Follow
+  private pivot: Vec3 = [0, 0, 0]
+  private zoom = 0
+  private transition?: Transition
+  private autoView?: Projection
+  private settle = 0
+  private readonly canvas: HTMLCanvasElement
+  private readonly wake: () => void
+  private readonly queries: Queries
+  camera: Projection
+  pilot = false
+  selection: readonly string[] = []
+  onProjectionChanged: IRenderView['onProjectionChanged'] = null
+  onRightClick: IRenderView['onRightClick'] = null
+  onCameraSettled: IRenderView['onCameraSettled'] = null
+
+  constructor(canvas: HTMLCanvasElement, queries: Queries, wake: () => void, speedChanged: (speed: number) => void) {
+    this.canvas = canvas
+    this.queries = queries
+    this.wake = wake
+    this.camera = new Projection(DEFAULT_CAMERA_POSE, 'perspective', this.bounds())
+    const { signal } = this.detach
+    canvas.style.touchAction = 'none'
+    canvas.addEventListener('pointerdown', this.down, { signal, capture: true })
+    canvas.addEventListener('pointermove', this.move, { signal })
+    canvas.addEventListener('lostpointercapture', this.up, { signal })
+    window.addEventListener('pointerup', this.up, { signal })
+    window.addEventListener('pointercancel', this.up, { signal })
+    window.addEventListener('blur', this.release, { signal })
+    window.addEventListener('keydown', this.key, { signal, capture: true })
+    canvas.addEventListener('wheel', this.wheel, { signal, passive: false })
+    this.flight = new Freelook(canvas, {
+      forward: () => this.camera.forward,
+      translate: by => this.change(moved(this.camera, by)),
+      orient: (pitch, yaw) => {
+        const dir = spherical(yaw + Math.PI, Math.PI / 2 - pitch)
+        this.change(poseOf(this.camera.eye, plus(this.camera.eye, times(dir, this.camera.distance))))
+      },
+    }, {
+      isOrthographic: () => this.camera.ortho,
+      panBy: (x, y) => this.pan(x, y),
+      onStart: () => { this.interrupt(); this.stopFollow() },
+      onPanStart: () => this.interrupt(),
+      onSpeedChange: speedChanged,
+      onRightClick: (x, y) => this.onRightClick?.(x, y),
+    })
+  }
+
+  private bounds(): Rect {
+    const { left, top, width, height } = this.canvas.getBoundingClientRect()
+    return { left, top, width: width || 1, height: height || 1 }
+  }
+
+  layout() {
+    const b = this.bounds(), a = this.camera.rect
+    if (b.width !== a.width || b.height !== a.height || b.left !== a.left || b.top !== a.top) {
+      this.camera = new Projection(this.camera.pose, this.mode, b)
+      this.wake()
+    }
+  }
+
+  get mode(): ProjectionMode { return perspective(this.camera) }
+  get auto() { return !!this.autoView }
+  get navigating() { return this.pilot || this.flight.active }
+  get ownsFlightControls() { return this.flight.active || this.flight.pendingFlight }
+  get resting() { return this.transition?.to.pose ?? this.camera.pose }
+
+  setPilot(active: boolean) {
+    this.pilot = active
+    this.flight.setSuspended(active)
+    this.interrupt()
+    this.release()
+    this.stopFollow()
+  }
+
+  private interrupt() {
+    this.transition = undefined
+    this.zoom = 0
+    this.wake()
+  }
+
+  change(pose: Pose) {
+    this.camera = new Projection(pose, this.mode, this.camera.rect)
+    this.settle = 0.18
+    this.wake()
+  }
+
+  projection(mode: ProjectionMode, auto = false, notify = true) {
+    const changed = this.mode !== mode || this.auto !== auto
+    this.autoView = auto && mode === 'orthographic' ? this.camera : undefined
+    if (!changed) return
+    this.camera = new Projection(this.camera.pose, mode, this.camera.rect)
+    this.settle = 0.18
+    if (notify) this.onProjectionChanged?.(mode)
+    this.wake()
+  }
+
+  setPose(pose: Pose, instant = false, axis = false) {
+    this.interrupt()
+    if (instant) this.change(pose)
+    else this.transition = { from: this.camera, to: new Projection(pose, this.mode, this.camera.rect), t: 0, axis }
+  }
+
+  clickAxis(dir: Vec3) { this.snap(clickedAxis(this.camera, dir, !!this.transition)) }
+
+  snap(dir: ViewDirection) {
+    const axis = axisViewDir(dir)
+    if (!axis) return
+    const at = this.camera.target
+    const eye = plus(at, times(axis, Math.max(1.5, this.camera.distance)))
+    this.setPose(poseOf(eye, at), false, true)
+  }
+
+  focus(parts: Iterable<PartInstance>, ids: readonly string[], opts?: FocusOptions) {
+    const { pose, sight } = frame(this.queries, parts, this.camera, ids, opts)
+    this.setPose(pose, opts?.instant)
+    return sight
+  }
+
+  private anchor(ids: readonly string[]) {
+    let sum: Vec3 = [0, 0, 0], count = 0
+    for (const id of ids) {
+      const at = this.queries.partWorldPosition(id)
+      if (at) { sum = plus(sum, at); count++ }
+    }
+    return count ? times(sum, 1 / count) : null
+  }
+
+  follow(ids: readonly string[]) {
+    const center = this.anchor(ids)
+    this.following = center ? { ids: [...ids], center } : undefined
+  }
+
+  get follows() { return !!this.following }
+  /** the ids the camera follows, or undefined */
+  get followed(): readonly string[] | undefined { return this.following?.ids }
+  stopFollow() { this.following = undefined }
+
+  private updateFollow(f: Follow) {
+    const next = this.anchor(f.ids)
+    if (!next) return this.stopFollow()
+    const delta = minus(next, f.center)
+    if (!dot(delta, delta)) return
+    f.center = next
+    const a = this.transition
+    if (a) a.to = new Projection(moved(a.to, delta), this.mode, this.camera.rect)
+    else this.change(moved(this.camera, delta))
+  }
+
+  private pan(x: number, y: number) {
+    const p = this.camera
+    this.change(moved(p, plus(times(p.right, -p.metres(x)), times(p.up, p.metres(y)))))
+  }
+
+  begin(action: 'orbit' | 'pan' = 'orbit', finish?: () => void) {
+    if (this.orbit) this.end()
+    this.interrupt()
+    const p = this.camera
+    const box = action === 'orbit' && this.selection.length && activeNav().orbitSelection ? this.queries.bounds(this.selection) : null
+    const selected = box && centre(box)
+    const pivot = selected && p.project(selected).visible ? selected : p.target
+    this.orbit = { action, finish, start: p, auto: this.auto, pivot, ...angles(times(p.forward, -1)) }
+  }
+
+  drag(dx: number, dy: number, alt: boolean) {
+    const o = this.orbit
+    if (!o) return
+    if (o.action === 'pan') return this.pan(dx, dy)
+    const k = 2 * Math.PI / this.camera.rect.height
+    o.theta -= dx * k
+    o.phi = Math.max(1e-6, Math.min(maxPolar, o.phi - dy * k))
+    const stop = alt ? snapOrbitAngles(o.theta, o.phi, 1e-6, maxPolar) : null
+    const axis = spherical(stop?.theta ?? o.theta, stop?.phi ?? o.phi)
+    const p = o.start
+    const offset = minus(o.pivot, p.target)
+    const next = new Projection(poseOf(plus(p.target, times(axis, p.distance)), p.target), this.mode, p.rect)
+    const shift = plus(plus(times(next.right, dot(offset, p.right)), times(next.up, dot(offset, p.up))), times(next.forward, dot(offset, p.forward)))
+    this.change(moved(next, minus(offset, shift)))
+    if (stop?.axis && (!this.camera.ortho || this.auto)) this.projection('orthographic', true)
+  }
+
+  end(cancel = false) {
+    if (cancel && this.orbit) {
+      this.change(this.orbit.start.pose)
+      this.projection(perspective(this.orbit.start), this.orbit.auto)
+    }
+    const finish = this.orbit?.finish
+    this.orbit = undefined
+    for (const id of this.pointers.keys()) {
+      if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id)
+    }
+    this.pointers.clear()
+    finish?.()
+  }
+
+  private readonly release = () => this.end()
+
+  private readonly key = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || !this.orbit) return
+    this.end(true)
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+
+  private readonly down = (e: PointerEvent) => {
+    if (this.navigating) return
+    if (e.button === 2 && this.orbit) {
+      this.end(true)
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
+    if (e.pointerType !== 'touch' && e.button !== 1) return
+    if (e.pointerType === 'touch' && e.defaultPrevented) return
+    e.preventDefault()
+    if (this.canvas.hasPointerCapture(e.pointerId) || e.buttons) {
+      try { this.canvas.setPointerCapture(e.pointerId) } catch { /* a synthetic press has no native pointer */ }
+    }
+    if (!this.pointers.size) this.begin(e.pointerType === 'touch' ? 'orbit' : middleDragAction(e.shiftKey))
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  }
+
+  private readonly move = (e: PointerEvent) => {
+    const last = this.pointers.get(e.pointerId)
+    if (!last || !this.orbit) return
+    // A native menu or another window can consume the release.
+    if (e.pointerType !== 'touch' && !(e.buttons & 4)) return this.end((e.buttons & 2) !== 0)
+    const x = e.clientX, y = e.clientY
+    if (this.pointers.size === 1) this.drag(x - last.x, y - last.y, e.altKey)
+    else {
+      const other = [...this.pointers.values()].find(p => p !== last)!
+      const a = Math.hypot(other.x - last.x, other.y - last.y), b = Math.hypot(other.x - x, other.y - y)
+      this.pan((x - last.x) / 2, (y - last.y) / 2)
+      if (a && b) this.dolly(Math.log(a / b), this.camera.target)
+    }
+    last.x = x
+    last.y = y
+  }
+
+  private readonly up = (e: PointerEvent) => {
+    if (this.pointers.delete(e.pointerId) && !this.pointers.size) this.end()
+  }
+
+  private dolly(amount: number, pivot: Vec3) {
+    const { eye, target, ortho } = this.camera
+    const at = zoomAt(eye, target, pivot, amount, { orthographic: ortho, maxDistance, floorY: 0 })
+    this.change(poseOf(at.eye, at.target))
+  }
+
+  readonly wheel = (e: WheelEvent) => {
+    if (this.pilot || this.ownsFlightControls) return
+    e.preventDefault()
+    const amount = activeNav().invertZoom && !e.ctrlKey ? -wheelZoomLog(e) : wheelZoomLog(e)
+    if (!amount) return
+    this.transition = undefined
+    const ray = this.camera.ray(e.clientX, e.clientY)
+    this.pivot = this.queries.cast(ray, this.camera.far)[0]?.point ?? rayPlane(ray, [0, 0, 0], [0, 1, 0])
+      ?? rayPlane(ray, this.camera.target, this.camera.forward) ?? this.camera.target
+    this.zoom += amount
+    this.wake()
+  }
+
+  tick(dt: number) {
+    if (this.pilot) return
+    if (this.flight.active) return this.flight.update(dt)
+    if (this.following) this.updateFollow(this.following)
+    const a = this.transition
+    if (a) {
+      a.t = Math.min(1, a.t + dt / 0.25)
+      this.change(ease(a.from, a.to, a.t))
+      if (a.t === 1) {
+        this.transition = undefined
+        if (a.axis && (!this.camera.ortho || this.auto)) this.projection('orthographic', true)
+      }
+    }
+    if (this.zoom) {
+      let delta = this.zoom * (1 - Math.exp(-dt / WHEEL_ZOOM.smoothTau))
+      if (Math.abs(this.zoom - delta) < 0.0001) delta = this.zoom
+      this.zoom -= delta
+      this.dolly(delta, this.pivot)
+    }
+    if (!this.transition && this.autoView) {
+      // At the top pole, an orbit can rotate the screen without changing the forward vector.
+      const { right, up, forward } = this.autoView
+      const p = this.camera
+      if (dot(right, p.right) + dot(up, p.up) + dot(forward, p.forward) < 1 + 2 * Math.cos(0.01)) this.projection('perspective')
+    }
+    if (this.settle && !this.orbit && !this.zoom && !this.transition && !this.following) {
+      this.settle = Math.max(0, this.settle - dt)
+      if (!this.settle) this.onCameraSettled?.(this.camera.pose, this.mode)
+    }
+  }
+
+  dispose() {
+    this.end()
+    this.detach.abort()
+    this.flight.dispose()
+  }
+}

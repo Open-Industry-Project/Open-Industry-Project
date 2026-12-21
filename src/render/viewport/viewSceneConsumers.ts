@@ -7,7 +7,6 @@ import type { SceneDelta } from '../../core/scene/sceneDelta'
 import { getPackage } from '../../core/parts/partRegistry'
 import type { PartPackage } from '../../core/parts/partPackage'
 import type { PartInstance } from '../../core/types'
-import type { MergeCoherenceCheck } from './viewTypes'
 
 export interface SceneConsumer {
   readonly name: string
@@ -34,7 +33,7 @@ export class SceneConsumers {
   lastDelta: SceneDelta | null = null
   /** the package registry revision the last sync saw: a package edit changes parts under unchanged references */
   syncedRegistryRev = -1
-  /** syncs that ran / skipped each consumer (viewSceneConsumers.test.ts and diagnostics read it) */
+  /** syncs that ran / skipped each consumer (sensorBeamOverlay.test.ts and diagnostics read it) */
   readonly counts = new Map<string, { ran: number; skipped: number }>()
 
   register(c: SceneConsumer): void {
@@ -55,7 +54,7 @@ export class SceneConsumers {
     }
   }
 
-  audit(): MergeCoherenceCheck[] {
+  audit() {
     return this.list.map((c) => ({ name: `sceneConsumer:${c.name}`, ...c.audit() }))
   }
 }

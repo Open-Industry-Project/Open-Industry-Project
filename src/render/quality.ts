@@ -1,30 +1,18 @@
-/**
- * Render-quality tiers for the editor viewport.
- *
- * Static tier (active): picked once at startup. Phones are fill-rate bound, and both
- * native devicePixelRatio (often ~3x) and the triplanar/guard-beam fragment shaders add to the
- * fill cost. The mobile tier reduces both: a lower pixel-ratio cap, MSAA off, a single scene pass on
- * WebGPU (the editor overlays drawn inline instead of in their own sub-pass; WebGL always draws one
- * pass), and a clamped shadow map.
- *
- * Dynamic resolution (gated, off): createAdaptiveQuality, a closed-loop dynamic-resolution controller
- * keyed off the per-frame delta. It is wired but disabled behind ?drs, because its thresholds
- * must be tuned against real-device frame traces before it ships. See the notes on the function.
- *
- * Detect-and-configure (this file) only sets the initial tier. The plan is for the adaptive loop
- * to take over the resolution setting once tuned. Capability hints are a starting guess, never
- * the controller.
- */
+import type { RenderStats } from './api'
 
+/**
+ * The mobile tier limits pixel ratio, disables MSAA, reflections and ambient occlusion,
+ * and clamps shadow resolution. Tune its defaults on physical devices.
+ * Dynamic resolution is opt-in with ?drs.
+ */
 export interface RenderQuality {
   /** label for debugging / the stats overlay */
   readonly tier: 'mobile' | 'desktop'
-  /** cap passed to renderer.setPixelRatio - phones over-render badly at native DPR */
+  /** maximum render pixels per CSS pixel */
   readonly pixelRatioCap: number
-  /** MSAA sample count for the WebGL composer target (0 = off) */
+  /** requested MSAA samples (0 = off) */
   readonly msaaSamples: number
-  /** WebGPU: draw the editor overlays inline instead of in their own sub-pass (consolidatedOutlineNode.ts).
-   *  WebGL always draws one scene pass, so it ignores this */
+  /** Skip reflections and ambient occlusion. */
   readonly singlePass: boolean
   /** upper bound on the main shadow-map resolution; the user's shadowQuality pref is clamped to it */
   readonly maxShadowMapSize: number
@@ -77,12 +65,7 @@ export function setGraphicsTierPref(p: GraphicsTierPref): void {
   }
 }
 
-/**
- * Which renderer the user allows: 'auto' tries WebGPU and falls back to WebGL by itself, 'webgl' never tries it.
- * It is for a driver that misbehaves under WebGPU without failing outright, which no automatic guard can
- * detect. It is a stored preference because the installed desktop app has no address bar for `?nowebgpu`.
- * Read once, by `wantsWebGPU` (createRenderer.ts). `?webgpu` and `?nowebgpu` still override it for one load.
- */
+/** A legacy WebGL override for faulty drivers. The renderer still uses wgpu on both APIs. */
 export type RendererPref = 'auto' | 'webgl'
 export const RENDERER_KEY = 'oip-web/renderer'
 
@@ -105,40 +88,50 @@ export function setRendererPref(p: RendererPref): void {
   }
 }
 
-/**
- * Whether the hall floor mirrors what stands on it (viewport/floorReflection.ts) and the building round it
- * (floorProbe.ts). On unless the user turns it
- * off: it is the one part of the floor's look with a frame cost, about 2.3 ms of GPU time on an integrated GPU
- * of 2023, and a slower machine may want that back. The reflections exist only on WebGPU and off the mobile
- * tier, whatever this says. `?nofloorreflect` turns them off for one load.
- */
-export const FLOOR_REFLECTIONS_KEY = 'oip-web/floor-reflections'
-
-export function floorReflectionsPref(): boolean {
+function effectPref(key: string, defaultOn: boolean): boolean {
   try {
-    if (typeof localStorage === 'undefined') return true
-    return localStorage.getItem(FLOOR_REFLECTIONS_KEY) !== 'off'
+    const stored = typeof localStorage === 'undefined' ? null : localStorage.getItem(key)
+    return defaultOn ? stored !== 'off' : stored === 'on'
   } catch {
-    return true // private mode / storage disabled
+    return defaultOn // private mode / storage disabled
   }
 }
 
-/** Persist the choice; it applies on the next load, since the composite that adds them is built once at boot. */
-export function setFloorReflectionsPref(on: boolean): void {
+/** The viewer allocates effect resources at startup. Changes apply on reload. */
+function setEffectPref(key: string, on: boolean, defaultOn: boolean): void {
   try {
-    if (on) localStorage.removeItem(FLOOR_REFLECTIONS_KEY)
-    else localStorage.setItem(FLOOR_REFLECTIONS_KEY, 'off')
+    if (on === defaultOn) localStorage.removeItem(key)
+    else localStorage.setItem(key, on ? 'on' : 'off')
   } catch {
     /* private mode / storage disabled */
   }
 }
 
+export const FLOOR_REFLECTIONS_KEY = 'oip-web/floor-reflections'
+export const floorReflectionsPref = () => effectPref(FLOOR_REFLECTIONS_KEY, true)
+export const setFloorReflectionsPref = (on: boolean) => setEffectPref(FLOOR_REFLECTIONS_KEY, on, true)
+
+export function reflectFloor(q: RenderQuality): boolean {
+  return !q.singlePass && searchParam('nofloorreflect') === null && floorReflectionsPref()
+}
+
+export const AMBIENT_OCCLUSION_KEY = 'oip-web/ambient-occlusion'
+export const ambientOcclusionPref = () => effectPref(AMBIENT_OCCLUSION_KEY, false)
+export const setAmbientOcclusionPref = (on: boolean) => setEffectPref(AMBIENT_OCCLUSION_KEY, on, false)
+
+/** The WebGPU pass reads multisampled depth. Every enabled MSAA setting uses four samples. */
+export function ambientOcclusion(q: RenderQuality): boolean {
+  if (q.tier !== 'desktop' || q.singlePass || !q.msaaSamples) return false
+  const params = urlParams()
+  return !params.has('noao') && (params.has('ao') || ambientOcclusionPref())
+}
+
 /** the renderer this page actually runs, once App has mounted one (null before), for Settings to report */
-let activeRenderer: 'webgpu' | 'webgl' | null = null
-export function noteActiveRenderer(kind: 'webgpu' | 'webgl'): void {
+let activeRenderer: RenderStats['backend'] | null = null
+export function noteActiveRenderer(kind: RenderStats['backend']): void {
   activeRenderer = kind
 }
-export function activeRendererKind(): 'webgpu' | 'webgl' | null {
+export function activeRendererKind() {
   return activeRenderer
 }
 
@@ -181,8 +174,7 @@ const MSAA_VALUES = new Set([0, 2, 4, 8])
  * Per-field overrides on top of the chosen tier. `?gfx` swaps the whole preset at once, which is
  * useless for measuring one setting: a mobile-vs-desktop frame-time delta mixes the pixel ratio,
  * MSAA, the shadow clamp and the pass count. These let one field be A/B'd on a fixed
- * tier: `?overlaypass` gives the editor overlays their own WebGPU sub-pass, `?nooverlaypass` forces
- * the single-pass collapse. Bare (`?overlaypass`) or valued (`?overlaypass=1`) both work.
+ * tier: `?overlaypass` allows the extra reflection pass, `?nooverlaypass` disables it. Bare (`?overlaypass`) or valued (`?overlaypass=1`) both work.
  *
  * `?dpr=<n>` and `?msaa=<0|2|4|8>` do the same for the two mobile fields we have the least
  * evidence for. They are the arms of the device benchmark (editor/bench.ts). The preset's
@@ -192,7 +184,7 @@ const MSAA_VALUES = new Set([0, 2, 4, 8])
  * Tested together they hide each other: raising DPR costs memory and thermal headroom, while
  * raising MSAA may cost almost nothing.
  *
- * `dpr` is a cap, not a request: view.ts takes `min(devicePixelRatio, cap)`, so `?dpr=4` on a
+ * `dpr` is a cap, not a request: the viewport takes `min(devicePixelRatio, cap)`, so `?dpr=4` on a
  * DPR-3 phone means native, not 4x. Out-of-range values are ignored rather than clamped, so a typo
  * shows up as the unchanged value in the benchmark's config block instead of silently becoming a
  * third arm.
@@ -222,6 +214,9 @@ function urlParams(): URLSearchParams {
 
 /** the active tier, resolved once at startup (see detectTier) */
 export const renderQuality: RenderQuality = applyQualityOverrides(detectTier() === 'mobile' ? MOBILE : DESKTOP, urlParams())
+
+/** The shared browser and native scene format supports one or four samples. */
+export const sceneSamples = renderQuality.msaaSamples ? 4 : 1
 
 /** shadow-map resolution presets for the main key light */
 export type ShadowQuality = 'low' | 'medium' | 'high' | 'veryHigh'
@@ -279,16 +274,7 @@ export function setShadowQualityPref(q: ShadowQuality): void {
   }
 }
 
-/**
- * The key light's shadow-map resolution, resolved once per session and never changed after.
- *
- * three's ShadowNode.renderShadow calls `shadowMap.setSize(shadow.mapSize…)` on every shadow
- * render, and RenderTarget.setSize disposes on a size change. That destroys the
- * ShadowDepthTexture that recorded WebGPU render bundles hold by handle, which blacks out the
- * whole bundled main pass with no throw. gpuRetire can't prevent it (the free happens inside
- * three), so a live shadow map is never resized. Changing the preference takes effect on the
- * next load, and the editor says so. Ledger: docs/three-coupling.md.
- */
+/** The renderer allocates the shadow texture at startup. Changing the preference applies on reload. */
 export const shadowMapSize = Math.min(SHADOW_MAP_SIZE[shadowQualityPref()], renderQuality.maxShadowMapSize)
 
 export interface AdaptiveQuality {

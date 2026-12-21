@@ -1,5 +1,5 @@
 // Test fixture loader for the committed first-party parts: the parity tests read the same committed source
-// the app loads (examples/parts/<dir>/{rig.json, behavior.ts}), keyed by package id. This is the render-layer
+// the app loads (rig.json and behavior.oips), keyed by package id. This is the render-layer
 // counterpart of editor/parts/bundledPackageData.ts (the app's loader): a separate small glob, because the enforced
 // import boundary forbids render importing the editor layer.
 // examples/ is not a source layer, so globbing it crosses nothing; core types only.
@@ -24,7 +24,7 @@ interface Manifest {
 }
 
 const RIGS = import.meta.glob('../../../examples/parts/*/rig.json', { eager: true, import: 'default' }) as Record<string, Manifest>
-const BEHAVIORS = import.meta.glob('../../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
+const BEHAVIORS = import.meta.glob('../../../examples/parts/*/behavior.oips', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 
 const dirOf = (modulePath: string): string => modulePath.replace(/.*\/examples\/parts\/([^/]+)\/[^/]+$/, '$1')
 

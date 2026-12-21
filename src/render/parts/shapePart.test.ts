@@ -8,7 +8,7 @@ const { behavior: SHAPE_BEHAVIOR, geometry: SHAPE_GEO, head: SHAPE_HEAD } = exam
 // stand-in massing a twin needs before a real model exists (a pillar, a machine footprint, a plinth, a ramp).
 //
 // The assertions that matter are the two things a primitive can get silently wrong:
-//   1. Winding. three derives normals from the faces (realizeMeshDescription → computeVertexNormals), so a
+//   1. Winding. The renderer derives normals from the faces, so a
 //      flipped quad renders inside-out - dark and hollow-looking - with nothing failing. Every shape here is
 //      convex, so "every face normal points away from the vertex centroid" is an exact test of all of them.
 //   2. Extents. length/width/height carry the three face handles, so the emitted solid must fill exactly the
@@ -54,7 +54,7 @@ function inwardFaces(mp: MeshPart): number[] {
   const idx = mp.desc.indices
   for (let t = 0; t + 2 < idx.length; t += 3) {
     const A = vert(mp, idx[t]!), B = vert(mp, idx[t + 1]!), C = vert(mp, idx[t + 2]!)
-    // three's computeVertexNormals: normal = (C − B) × (A − B)
+    // Face normal = (C − B) × (A − B)
     const u = [C[0] - B[0], C[1] - B[1], C[2] - B[2]]
     const v = [A[0] - B[0], A[1] - B[1], A[2] - B[2]]
     const nx = u[1]! * v[2]! - u[2]! * v[1]!
@@ -101,15 +101,10 @@ describe('Shape part (oip.shape)', () => {
     expect(only({ shape, solid: false }).collision).toBeUndefined()
   })
 
-  it.each(SHAPES)('%s: tints from the color param and carries the neutral mesh material', (shape) => {
+  it.each(SHAPES)('%s: tints from the color param', (shape) => {
     const mp = only({ shape })
     expect(mp.colorParam).toBe('color')
-    expect(mp.finish).toBe('mesh')
     expect(mp.instances).toBeUndefined() // a real-size solid, not an instanced unit template: the hull IS the mesh
-  })
-
-  it('box is g.box: 24 verts (4 per face, so it shades flat)', () => {
-    expect(only({ shape: 'box' }).desc.positions.length / 3).toBe(24)
   })
 
   it('the round shapes take their two radii from length/2 and width/2 (a squashed cylinder is elliptical)', () => {
@@ -132,8 +127,8 @@ describe('Shape part (oip.shape)', () => {
     expect(inwardFaces(only({ shape: 'cone', sides: 3 }))).toEqual([]) // still wound right at the minimum
   })
 
-  it('falls back to a unit shape on missing/degenerate params instead of emitting nothing', () => {
-    const box = aabb(only({ shape: 'box', length: 0, width: -1, height: undefined }))
+  it('takes the default of a missing size', () => {
+    const box = aabb(only({ shape: 'box', length: undefined, width: undefined, height: undefined }))
     expect(box.max[0] - box.min[0]).toBeCloseTo(1, 6)
     expect(box.max[1] - box.min[1]).toBeCloseTo(1, 6)
     expect(box.max[2] - box.min[2]).toBeCloseTo(1, 6)

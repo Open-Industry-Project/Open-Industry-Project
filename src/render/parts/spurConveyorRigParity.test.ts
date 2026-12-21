@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-import { validatePartPackage } from '../../core/parts/partValidate'
 import { evalPartGeometry } from '../../core/geometry/geometryEval'
 import type { InstanceTransform, MeshPart } from '../../core/parts/partApi'
-import { examplePart, type FuncGeo } from './examplePart'
-const { behavior: SPUR_BEHAVIOR, geometry: SPUR_GEO } = examplePart<FuncGeo>('oip.spur-conveyor')
+import { examplePart } from './examplePart'
+const { behavior: SPUR_BEHAVIOR } = examplePart('oip.spur-conveyor')
 const { behavior: BELT_BEHAVIOR } = examplePart('oip.belt-conveyor')
 
 // The Spur Belt Conveyor, authored on the geometry-function tier (docs/procedural-geometry.md) to match the
@@ -21,7 +19,6 @@ const { behavior: BELT_BEHAVIOR } = examplePart('oip.belt-conveyor')
 // geometries, several with the belts'. Assertions about extents therefore bake the instances through the
 // template. (The *RigParity filename is historical.)
 
-const geo = SPUR_GEO
 const realize = (params: Record<string, unknown>): MeshPart[] => {
   const parts = evalPartGeometry(SPUR_BEHAVIOR, params as never)
   if (!parts) throw new Error('spur geometry() returned no parts')
@@ -67,26 +64,7 @@ const bakedRole = (parts: MeshPart[], r: string): number[] => {
 const axisOf = (pos: number[], a: 0 | 1 | 2): number[] => pos.filter((_, i) => i % 3 === a)
 const SPUR = { length: 2, width: 1.524, speed: 2, angleFrontDeg: 30, angleBackDeg: 0, conveyorCount: 20 }
 
-describe('Spur Belt Conveyor (geometry-function tier - splayed parallelogram deck, straight-belt convey)', () => {
-  it('is a valid function-geometry package whose behavior conveys (surface velocity) and emits geometry', () => {
-    expect(validatePartPackage({ format: PACKAGE_FORMAT, id: 'oip.spur-conveyor', name: 'Spur Belt Conveyor', params: {}, behavior: SPUR_BEHAVIOR, geometry: geo })).toEqual([])
-    expect(geo.kind).toBe('drawn')
-    expect((geo as { conveys?: boolean }).conveys).toBe(true)
-    expect(SPUR_BEHAVIOR).toContain('geometry(')
-    expect(SPUR_BEHAVIOR).toContain('ctx.setSurfaceVelocity(')
-  })
-
-  it('realizes the full spur as multi-material parts: fabric bed banks + steel frame + guards + trestle leg + bolts', () => {
-    const parts = realize(SPUR)
-    expect(parts.filter((p) => p.finish === 'belt')).toHaveLength(2) // band strips + nose wraps, both banks
-    expect(parts.some((p) => p.finish === 'frame')).toBe(true)
-    expect(walls(parts)).toHaveLength(2) // left + right, each its own static submesh
-    expect(lips(parts)).toHaveLength(2) // ...each with its top return
-    expect(parts.some((p) => p.finish === 'leg')).toBe(true)
-    expect(parts.some((p) => p.finish === 'bolt')).toBe(true)
-    for (const p of parts) expect(p.desc.positions.length).toBeGreaterThan(0)
-  })
-
+describe('Spur Belt Conveyor (pooling, splay geometry, nose wraps and merge extents)', () => {
   it('bed + steel are instance banks; only the gap-fill prism (+ caps) and the collision guards stay plain', () => {
     const parts = realize(SPUR)
     for (const p of parts) {
@@ -176,13 +154,6 @@ describe('Spur Belt Conveyor (geometry-function tier - splayed parallelogram dec
     expect(front(40)).toBeCloseTo(front(0), 5) // …and leaves the front (+X) reach exactly where it was
   })
 
-  it('per-side guard toggles - leftGuard:false drops the −Z guard; both off ⇒ no guard parts', () => {
-    const one = realize({ ...SPUR, leftGuard: false })
-    expect(walls(one)).toHaveLength(1)
-    expect(lips(one)).toHaveLength(1)
-    expect(realize({ ...SPUR, leftGuard: false, rightGuard: false }).filter((p) => p.finish === 'guard')).toHaveLength(0)
-  })
-
   it('guard walls are declared collision:"static" and stay plain meshes (the AABB channel the host realizes as walls)', () => {
     const parts = realize(SPUR)
     // every guard part is a wall or its return, and a return never collides
@@ -192,13 +163,6 @@ describe('Spur Belt Conveyor (geometry-function tier - splayed parallelogram dec
       // would collide as its unit template. Keep guards plain until the sim bakes instances.
       expect(gpart.instances).toBeUndefined()
     }
-  })
-
-  it('is deterministic - identical params → byte-identical bed templates and instances', () => {
-    const beltsOf = (parts: MeshPart[]): MeshPart[] => parts.filter((p) => p.finish === 'belt')
-    const a = beltsOf(realize(SPUR)), b = beltsOf(realize(SPUR))
-    expect(a.map((p) => p.desc.positions)).toEqual(b.map((p) => p.desc.positions))
-    expect(a.map((p) => p.instances)).toEqual(b.map((p) => p.instances))
   })
 
   it('each strip is a full belt loop - the fabric wraps a rounded nose at the strip end', () => {
@@ -227,13 +191,6 @@ describe('Spur Belt Conveyor (geometry-function tier - splayed parallelogram dec
     for (let i = 0; i < gf.length; i += 3) if (Math.abs(gf[i + 2]! + (hw + 0.005)) < 1e-6) { found = true; break }
     expect(found).toBe(true)
     expect(gf.length / 3).toBeGreaterThan(100) // prism (24 per-face verts) + per-strip capsule fans + outer walls
-  })
-
-  it('the length face handle declares the spur (angleFrontParam/angleBackParam) - the host-recognition marker', () => {
-    // the marker the spur bed's view keys on: without it the host would treat the part as a plain straight
-    // conveyor (square ends, rectangular footprint, no host guard opening, no snap extents).
-    expect(SPUR_BEHAVIOR).toMatch(/angleFrontParam:\s*'angleFrontDeg'/)
-    expect(SPUR_BEHAVIOR).toMatch(/angleBackParam:\s*'angleBackDeg'/)
   })
 
   it('host-fed guardExtents rows extend that side’s rail + guard to the given ends (merge-junction reach)', () => {

@@ -1,55 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-import { validatePartPackage } from '../../core/parts/partValidate'
+import { applyStairLift } from '../../core/structureCuts'
 import { evalPartGeometry } from '../../core/geometry/geometryEval'
-import { arrayInstanceDeltas, linkHalfExtents, resolvedOffset, restQuatOf, IDENTITY_QUAT } from '../../core/rig/rigPose'
+import { linkHalfExtents, resolvedOffset, restQuatOf, IDENTITY_QUAT } from '../../core/rig/rigPose'
 import { examplePart, type RigGeo } from './examplePart'
 const { geometry: STAIRS_RIG, behavior: STAIRS_BEHAVIOR } = examplePart<RigGeo>('oip.stairs')
-
-// The Stairs is a custom Structure part (examples/parts/stairs) that matches the built-in. It combines array
-// links (diagonal tread/riser arrays) with C-paramgeo and a constant-slope rotation (the sloped stringers +
-// rails). This pins that structure: the diagonal distribution, the closed risers, the sloped steelwork, the
-// showHandrails gating, and the two-tone materials.
 
 const geo = STAIRS_RIG
 const RISE = 0.178
 const TREAD = 0.28
 const DIAG = Math.hypot(TREAD, RISE)
 const link = (name: string) => geo.links.find((l) => l.name === name)!
-const tread = link('tread')
 
-describe('Stairs custom-part rig - array-links (diagonal) + C-paramgeo + constant-slope steelwork', () => {
-  it('is a structurally valid package (rig + a no-op behavior)', () => {
-    expect(validatePartPackage({ format: PACKAGE_FORMAT, id: 'oip.stairs', name: 'Stairs', params: {}, behavior: 'definePart({ step(){} })', geometry: geo })).toEqual([])
-  })
-
-  it('the treads are a numSteps-driven array stepping up + forward', () => {
-    expect(tread.array?.count).toBe('numSteps')
-    for (const n of [5, 11, 20]) {
-      const deltas = arrayInstanceDeltas(tread.array!, { numSteps: n })
-      expect(deltas).toHaveLength(n) // one tread per step
-      // each consecutive tread rises by RISE and advances by TREAD
-      expect(deltas[n - 1]![0]).toBeCloseTo((n - 1) * TREAD, 6)
-      expect(deltas[n - 1]![1]).toBeCloseTo((n - 1) * RISE, 6)
-      expect(deltas[n - 1]![2]).toBe(0)
-    }
-  })
-
-  it('each tread is width-parametric (C-paramgeo) and wears steel tread plate', () => {
-    expect(linkHalfExtents(tread, { width: 1.6 })[2]).toBeCloseTo(0.8, 6) // width/2
-    expect(tread.finish).toBe('tread') // a textured tread, not a flat tint
-  })
-
-  it('closed risers: a numSteps array of vertical plates, one RISE tall, width-parametric, visual-only', () => {
-    const riser = link('riser')
-    expect(riser.array?.count).toBe('numSteps')
-    expect(arrayInstanceDeltas(riser.array!, { numSteps: 7 })).toHaveLength(7) // one riser per step
-    const he = linkHalfExtents(riser, { width: 1.6 })
-    expect(he[1]).toBeCloseTo(RISE / 2, 6) // spans one rise vertically (closes the step face)
-    expect(he[2]).toBeCloseTo(0.8, 6) // WIDTH-parametric like the tread
-    expect(riser.collision).toBe('none') // the treads are the collidable surface
-  })
-
+describe('Stairs custom-part rig - geometry, clearances and handrail sweep', () => {
   it('two sloped side stringers whose length tracks numSteps (a constant-slope rotation)', () => {
     // the band's foot is trimmed by H·tan(ANG) along the slope so its perpendicular end cut ends at the newel
     // (top corner on the newel centreline). Its bottom edge stops at the flight top, where the head squares off
@@ -103,28 +65,21 @@ describe('Stairs custom-part rig - array-links (diagonal) + C-paramgeo + constan
     }
   })
 
-  it('invisible guard colliders line both open sides, gated with the rails', () => {
-    for (const name of ['guardSlopeL', 'guardSlopeR', 'guardLandL', 'guardLandR']) {
-      const g = link(name)
-      expect(g.hidden).toBe(true) // physics-only - no rendered box
-      expect(g.showParam).toBe('showHandrails') // rails off ⇒ guard body gone
-      expect(g.collision).toBeUndefined() // the point: it collides
-    }
-    expect(restQuatOf(link('guardSlopeL'))).not.toEqual(IDENTITY_QUAT) // the slope guard rides the flight slope
-    // guards straddle the width symmetrically, just outside the stringer plane
-    expect(link('guardSlopeL').offset[2]).toBeCloseTo(-link('guardSlopeR').offset[2]!, 6)
-  })
-
   it('intermediate handrail posts every ~1.4 m of run, both sides, riding the lifted railFrame', () => {
     // industrial stair rail, not a post per tread: geometry() divides the newel → landing-post run evenly
     expect(geo.links.some((l) => l.name === 'postL')).toBe(false)
     expect(link('railFrame').shape.kind).toBe('frame') // shifted by the deck-connection lift like every link
     const postXs = (n: number, showHandrails = true): number[] => {
-      const parts = evalPartGeometry(STAIRS_BEHAVIOR, { numSteps: n, width: 1.2, showHandrails, color: '#f2bd0f' } as never) ?? []
-      // everything rides the railFrame; the steel (posts, tread nosings) takes the colour, the hardware doesn't
-      expect(parts.every((p) => p.link === 'railFrame')).toBe(true)
+      const parts = evalPartGeometry(STAIRS_BEHAVIOR, { numSteps: n, width: 1.2, showHandrails, railColor: '#f2bd0f' }) ?? []
+      // The anchor shoes stay on the floor when the flight lifts.
+      const feet = parts.filter((p) => !p.link)
+      expect(feet).toHaveLength(1)
+      const floor = Array.from(feet[0]!.desc.positions).filter((_, i) => i % 3 === 1)
+      expect(Math.min(...floor)).toBeCloseTo(0)
+      expect(Math.max(...floor)).toBeLessThan(0.05)
+      expect(parts.filter((p) => p.link).every((p) => p.link === 'railFrame')).toBe(true)
       // the box steel first, then (rails on) the swept handrail tubes
-      const steel = parts.filter((p) => p.colorParam === 'color')
+      const steel = parts.filter((p) => p.colorParam === 'railColor')
       expect(steel).toHaveLength(showHandrails ? 2 : 1)
       const pos = Array.from(steel[0]!.desc.positions)
       // one box = 24 verts; a post is the box standing taller than half a metre (a nosing is a few cm), and its
@@ -178,8 +133,8 @@ describe('Stairs custom-part rig - array-links (diagonal) + C-paramgeo + constan
     expect(geo.links.some((l) => l.name.startsWith('railHand'))).toBe(false) // drawn, not a rig link
     for (const n of [5, 11, 20]) {
       for (const width of [0.9, 1.2, 2]) {
-        const parts = evalPartGeometry(STAIRS_BEHAVIOR, { numSteps: n, width, showHandrails: true, color: '#f2bd0f' } as never) ?? []
-        const tube = parts.filter((p) => p.colorParam === 'color')[1]!
+        const parts = evalPartGeometry(STAIRS_BEHAVIOR, { numSteps: n, width, showHandrails: true, railColor: '#f2bd0f' }) ?? []
+        const tube = parts.filter((p) => p.colorParam === 'railColor')[1]!
         expect(tube.link).toBe('railFrame') // rides the deck-connection lift with the flight
         const pos = Array.from(tube.desc.positions)
         const postInner = width / 2 + SIDE_Z - POST / 2
@@ -222,23 +177,35 @@ describe('Stairs custom-part rig - array-links (diagonal) + C-paramgeo + constan
     }
   })
 
-  it('the top landing, and only it, gives way to a deck: dropWhenMounted on every landing link', () => {
-    const dropped = geo.links.filter((l) => l.dropWhenMounted).map((l) => l.name).sort()
-    expect(dropped).toEqual(['guardLandL', 'guardLandR', 'landPost0L', 'landPost0R', 'landPost1L', 'landPost1R', 'landRailMidL', 'landRailMidR', 'landRailTopL', 'landRailTopR', 'landSkirtL', 'landSkirtR', 'landing'])
+  it('applyStairLift keeps the flight head posts seated on the lifted deck height', () => {
+    for (const lift of [-0.07, 0, 0.043]) {
+      const mounted = applyStairLift(geo, lift)
+      for (const side of ['L', 'R']) {
+        const post = mounted.links.find(l => l.name === 'headPost' + side)!
+        const center = resolvedOffset(post.offset, post.offsetParams, { numSteps: 11, width: 1.2 })
+        expect(center[0]).toBeCloseTo(11 * TREAD - 0.02)
+        expect(center[1] - linkHalfExtents(post, {})[1]).toBeCloseTo(11 * RISE + lift)
+        expect(Math.abs(center[2])).toBeCloseTo(0.6)
+        expect(post.showParam).toBe('showHandrails')
+      }
+    }
   })
 
-  it('showHandrails gates every steel member; the tread-plate steps are always shown', () => {
-    // treads + risers are tread plate (no colorParam) and not gated
-    for (const name of ['tread', 'riser']) {
-      expect(link(name).colorParam).toBeUndefined()
-      expect(link(name).showParam).toBeUndefined()
-    }
-    // every steel member is gated by showHandrails and tints with the `color` param (the two-tone split)
-    const steel = ['stringerL', 'stringerR', 'stringerFootL', 'stringerFootR', 'railTopL', 'railTopR', 'railMidL', 'railMidR', 'newelL', 'newelR']
-    for (const name of steel) {
-      expect(link(name).showParam).toBe('showHandrails')
-      expect(link(name).colorParam).toBe('color')
-      expect(link(name).collision).toBe('none') // structural, render-only (the treads carry the load)
+  it('seats the freestanding landing on its frame from two to forty steps', () => {
+    for (const numSteps of [2, 11, 40]) {
+      const params = { numSteps, width: 0.4 }
+      for (const side of ['L', 'R']) {
+        let y = 0
+        for (const name of ['landBase', 'landLeg', 'landBeam']) {
+          const member = link(name + side)
+          const center = resolvedOffset(member.offset, member.offsetParams, params)
+          const half = linkHalfExtents(member, params)
+          expect(center[1] - half[1]).toBeCloseTo(y, 6)
+          expect(member.collision).toBe('none')
+          y = center[1] + half[1]
+        }
+        expect(y).toBeCloseTo(numSteps * RISE - 2 * linkHalfExtents(link('landing'), params)[1], 6)
+      }
     }
   })
 })

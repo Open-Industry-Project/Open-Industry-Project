@@ -1,324 +1,217 @@
-import { describe, it, expect } from 'vitest'
-import { BoxGeometry, BufferAttribute, Group, Mesh, MeshStandardMaterial, Texture } from 'three'
-import { auditStaticFold, foldStaticGroup, staticFoldSignature } from './staticFold'
+import { describe, expect, it } from 'vitest'
+import { fromTRS, ident } from '../core/geometry/affine'
+import { qFromAxisAngle } from '../core/rig/rigPose'
+import { defaultBuilding, emptyScene } from '../core/scene/scene'
+import { Assets } from './scene/assets'
+import { recordPort, testFactory } from './scene/fixture'
+import { CUBE, mesh, VERTEX_WORDS } from './scene/mesh'
+import type { Model } from './scene/model'
+import type { Piece } from './scene/piece'
+import { combine, product } from './scene/product'
+import { CAST, finish, FRONT, physical, RECEIVE, SHELL, TINT, TRIPLANAR, WORLD } from './scene/surface'
+import type { Template } from './scene/templates'
+import { Warehouse } from './scene/warehouse'
 
-// Headless coverage of the static fold's eligibility walk: which sources make it into a merged
-// bucket. Pixel identity and the draw-call savings are checked in the building e2e; this pins the tree rules,
-// in particular the renderer-parity prune: a hidden subtree must stay out of the fold, or the
-// merged copy draws content the renderer would have skipped.
+const white = finish(0xffffff)
+const part = (x: number, surface = white): Piece => ({ mesh: CUBE, surface, local: fromTRS([x, 0, 0]), link: 'case' })
+const sku = (...pieces: Piece[]): Template => ({ pieces, models: [], params: {}, indices: new Map(), scale: 1, incline: 0, idle: {} })
 
-// building modules are GLB-derived: no geometry groups (a grouped geometry is fold-ineligible;
-// BoxGeometry has per-face groups, so strip them to model the real sources)
-const geo = new BoxGeometry(1, 1, 1)
-geo.clearGroups()
-const TRIS_PER_BOX = 12
-
-function box(mat: MeshStandardMaterial): Mesh {
-  return new Mesh(geo, mat)
-}
-
-/**
- * Triangles in a merged result. These tests use it to pin the eligibility walk (how many sources
- * reached the merge), so count triangles, not vertices: the fold keeps its sources' index buffers
- * (see bakedGeometry), which makes the vertex count depend on how the source shares vertices while
- * the triangle count does not. Asserting vertices here would bake in a `toNonIndexed()` the
- * fold does not do.
- */
-function trisOf(mesh: Mesh): number {
-  const g = mesh.geometry
-  return (g.index ? g.index.count : g.getAttribute('position').count) / 3
-}
-
-function foldedMeshes(root: Group): Mesh[] {
-  return root.children.filter((o): o is Mesh => o.userData.staticFold === true)
-}
-
-describe('foldStaticGroup - eligibility walk', () => {
-  it('folds ≥2 same-material meshes into one merged mesh and hides the sources', () => {
-    const root = new Group()
-    const mat = new MeshStandardMaterial()
-    const a = box(mat)
-    const b = box(mat)
-    b.position.x = 3
-    root.add(a, b)
-
-    foldStaticGroup(root)
-
-    const merged = foldedMeshes(root)
-    expect(merged).toHaveLength(1)
-    // the merge bakes placement into the buffer, so both boxes' vertices are present. This is a
-    // plain Mesh: a BatchedMesh here would be one draw on WebGL but one draw per
-    // instance on WebGPU (no multi-draw primitive), which is worse for the default
-    // backend (see the module header).
-    expect((merged[0] as unknown as { isBatchedMesh?: boolean }).isBatchedMesh).toBeUndefined()
-    expect(trisOf(merged[0]!)).toBe(2 * TRIS_PER_BOX)
-    expect(a.visible).toBe(false)
-    expect(a.userData.staticFoldSource).toBe(true)
-    expect(b.visible).toBe(false)
+describe('rigid product geometry', () => {
+  it('retains all triangles, indexes and transformed bounds in a shared mesh', () => {
+    const pieces = [part(1), part(-1), part(3)]
+    const compiled = product(sku(...pieces), 'paint')
+    expect(compiled.parts).toHaveLength(1)
+    const shape = compiled.parts[0]!.mesh
+    expect(shape.min).toEqual([-1.5, -0.5, -0.5])
+    expect(shape.max).toEqual([3.5, 0.5, 0.5])
+    expect(shape.indices).toHaveLength(3 * CUBE.indices.length)
+    for (let i = 0; i < pieces.length; i++) {
+      expect([...shape.indices.slice(i * 36, i * 36 + 36)]).toEqual([...CUBE.indices].map(j => j + 24 * i))
+    }
+    expect(compiled.parts[0]!.link).toBe('case')
+    expect(CUBE.min).toEqual([-0.5, -0.5, -0.5])
   })
 
-  it('keeps the index when its sources are indexed (vertex layout must match unfolded geometry)', () => {
-    // Two reasons this matters, both measured: de-indexing carries every shared vertex once per
-    // referencing triangle (a box: 24 -> 36), and three folds the vertex attribute layout into the
-    // render-pipeline cache key, so a non-indexed fold output compiles a second pipeline for every
-    // material it touches even though the shader is identical (e2e/probes/pipeline-census.mjs).
-    const root = new Group()
-    const mat = new MeshStandardMaterial()
-    root.add(box(mat), box(mat))
-
-    foldStaticGroup(root)
-
-    const merged = foldedMeshes(root)[0]!
-    expect(merged.geometry.index).not.toBeNull()
-    expect(trisOf(merged)).toBe(2 * TRIS_PER_BOX) // same triangles…
-    expect(merged.geometry.getAttribute('position').count).toBe(2 * 24) // …from 48 verts, not 72
+  it('retains both UV sets, vertex alpha and linear colours across mixed indexed inputs', () => {
+    const detail = mesh({
+      positions: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+      uvs: [0.2, 0.25, 0.3, 0.5, 0.8, 0.5],
+      lightUvs: [0.75, 0.4, 0.25, 0.1, 0.4, 0.2],
+      colors: [1, 0.4, 0.7, 0.5, 0.2, 0.1, 0, 1, 0.1, 0.6, 0.8, 0.2],
+    })
+    const joined = combine([part(0), { mesh: detail, local: fromTRS([0, 2, 0]) }])
+    expect([...joined.indices.slice(-3)]).toEqual([24, 25, 26])
+    const input = new Uint32Array(detail.vertices.buffer)
+    const words = new Uint32Array(joined.vertices.buffer, CUBE.vertices.byteLength)
+    for (let i = 0; i < input.length; i += VERTEX_WORDS) expect(words.slice(i + 6, i + 11)).toEqual(input.slice(i + 6, i + 11))
+    expect(words[10]! >>> 24).toBe(128)
   })
 
-  it('falls back to non-indexed when a bucket mixes indexed and non-indexed sources', () => {
-    // mergeGeometries returns null on mixed input; a null there would silently un-fold the bucket
-    // (a draw-budget regression nothing type-checks), so the merge site normalizes instead.
-    const root = new Group()
-    const mat = new MeshStandardMaterial()
-    const flat = new Mesh(geo.toNonIndexed(), mat)
-    flat.position.x = 3
-    root.add(box(mat), flat)
-
-    foldStaticGroup(root)
-
-    const merged = foldedMeshes(root)
-    expect(merged).toHaveLength(1) // still folded
-    expect(trisOf(merged[0]!)).toBe(2 * TRIS_PER_BOX)
+  it('transforms normals by the cofactor for nonuniform scales and rotations', () => {
+    const wedge = mesh({ positions: [0, 0, 0, 1, 0, 0, 0, 1, 1] })
+    const rotation = qFromAxisAngle([0, 1, 0], Math.PI / 2)
+    const shape = combine([{ mesh: wedge, local: fromTRS([1, 2, 3], rotation, [3, 4, 2]) }])
+    const [, , , nx, ny, nz] = shape.vertices
+    expect(nx).toBeCloseTo(2 / Math.sqrt(5), 6)
+    expect(ny).toBeCloseTo(-1 / Math.sqrt(5), 6)
+    expect(nz).toBeCloseTo(0, 6)
   })
 
-  it('prunes a hidden container subtree - its visible leaves never reach the merged mesh', () => {
-    const root = new Group()
-    const mat = new MeshStandardMaterial()
-    root.add(box(mat), box(mat))
-    const hiddenGroup = new Group()
-    hiddenGroup.visible = false // the renderer skips this whole subtree; so must the fold
-    const inside = box(mat) // itself visible, but inside the hidden container
-    hiddenGroup.add(inside)
-    root.add(hiddenGroup)
-
-    foldStaticGroup(root)
-
-    const merged = foldedMeshes(root)
-    expect(merged).toHaveLength(1)
-    expect(trisOf(merged[0]!)).toBe(2 * TRIS_PER_BOX) // only the two visible boxes
-    expect(inside.visible).toBe(true) // never made a source - untouched
-    expect(inside.userData.staticFoldSource).toBeUndefined()
+  it.each([
+    ['cast', finish(0xffffff, FRONT | RECEIVE)],
+    ['shading', finish(0xffffff, FRONT | CAST)],
+    ['colours', finish(0xffffff, FRONT | CAST | RECEIVE | TINT)],
+    ['transparent', finish(0xffffff, undefined, 0.5)],
+    ['paint channel', { ...white, tintParam: 'paint' }],
+    ['light map', { ...white, lightMap: 1 }],
+    ['texture', { ...white, map: { id: 1 } }],
+  ] as const)('separates a distinct %s without splitting copies with the same finish', (_, surface) => {
+    const result = product(sku(part(0), part(1, surface), part(2, { ...surface })), 'paint')
+    expect(result.parts).toHaveLength(2)
+    expect(result.parts[0]!.mesh).toBe(CUBE)
+    expect(result.parts[1]!.mesh.indices).toHaveLength(72)
   })
 
-  it('still folds when the root itself is hidden (its visibility is a live seam, e.g. roof auto-hide)', () => {
-    const root = new Group()
-    root.visible = false // e.g. tiledRoof auto-hidden at rebuild time; re-shown later without a re-fold
-    const mat = new MeshStandardMaterial()
-    root.add(box(mat), box(mat))
-
-    foldStaticGroup(root)
-
-    expect(foldedMeshes(root)).toHaveLength(1) // the fold is ready for when the seam re-shows the root
+  it('distinguishes every packed map and the authored physical parameters', () => {
+    const base = { ...white, map: { id: 1 } }
+    const a = { id: 2 }, b = { id: 3 }, c = { id: 4 }
+    const layers = [
+      physical(base, 0.2, 0.4, a, b, c), physical(base, 0.2, 0.4, b, b, c),
+      physical(base, 0.2, 0.4, a, a, c), physical(base, 0.2, 0.4, a, b, a),
+      physical(base, 0.2, 0.7, a, b, c), physical(base, 0.9, 0.4, a, b, c),
+    ]
+    expect(product(sku(...layers.map((s, i) => part(i, s))), '').parts).toHaveLength(layers.length)
   })
 
-  it('leaves an excluded (animated) subtree alone', () => {
-    const root = new Group()
-    const mat = new MeshStandardMaterial()
-    root.add(box(mat), box(mat))
-    const door = box(mat)
-    door.userData.staticFoldExclude = true // dock-door slide / leveler pivot
-    root.add(door)
+  it('keeps object-space texture coordinates local and can combine world-space finishes', () => {
+    for (const world of [true, false]) {
+      const surface = finish(0xffffff, TRIPLANAR | (world ? WORLD : 0), 1, 1)
+      const pieces = product(sku(part(1, surface), part(2, surface)), '').parts
+      expect(pieces).toHaveLength(world ? 1 : 2)
+      if (!world) expect(pieces.map(p => p.local![12])).toEqual([1, 2])
+    }
+  })
 
-    foldStaticGroup(root)
-
-    expect(trisOf(foldedMeshes(root)[0]!)).toBe(2 * TRIS_PER_BOX) // not the door
-    expect(door.visible).toBe(true)
+  it('skips collision volumes and preserves the model after an asynchronous decode', async () => {
+    const source = sku({ ...part(0), volume: 'solid' })
+    source.models.push(Promise.resolve([part(-1), part(3)]))
+    const result = product(source, '')
+    expect(result.parts).toEqual([])
+    const pieces = await result.models[0]!
+    expect(pieces).toHaveLength(1)
+    expect(pieces[0]!.mesh.min[0]).toBe(-1.5)
+    expect(pieces[0]!.mesh.max[0]).toBe(3.5)
   })
 })
 
-describe('foldStaticGroup - dropped-attribute guard', () => {
-  // The bake carries only position/normal/uv, so a source whose geometry holds more than that
-  // would lose the extra attribute in the merged copy. Used extras (vertex colours the
-  // material samples, aoMap/lightMap UV sets, unknown channels) keep the mesh live. `tangent`
-  // is the deliberate exception: every building module carries one and the fold drops it
-  // (three's derivative-tangent fallback covers it), so treating it as used would
-  // un-fold the whole building.
-
-  function boxWithAttr(mat: MeshStandardMaterial, name: string, itemSize: number): Mesh {
-    const g = new BoxGeometry(1, 1, 1)
-    g.clearGroups()
-    const count = g.getAttribute('position').count
-    g.setAttribute(name, new BufferAttribute(new Float32Array(count * itemSize), itemSize))
-    return new Mesh(g, mat)
+class Modules extends Assets {
+  transform = ident()
+  override async model(file: string): Promise<Model> {
+    const name = file.includes('Roof') ? 'Roof_01' : 'Wall_01'
+    return {
+      nodes: [{ name, matrix: this.transform, children: [], mesh: 0 }], roots: [0], images: [],
+      meshes: [[{ mesh: CUBE, tint: false, material: { name, color: [1, 1, 1], alpha: 1,
+        metalness: 0, roughness: 1, doubleSided: false, unlit: false, blend: false } }]],
+    }
   }
+}
 
-  it('still folds tangent-carrying meshes (the building-module shape), dropping the tangents', () => {
-    const root = new Group()
-    const mat = new MeshStandardMaterial()
-    root.add(boxWithAttr(mat, 'tangent', 4), boxWithAttr(mat, 'tangent', 4))
+async function warehouse(modules = new Modules()) {
+  const f = testFactory(modules)
+  const { assets, textures } = f.factory.templates
+  const hall = new Warehouse(f.table, assets, textures, () => {})
+  const scene = emptyScene()
+  const b = defaultBuilding('b')
+  b.params = { ...b.params, lengthSections: 3, widthSections: 2, rules: [], roofVisible: true }
+  hall.sync({ ...scene, parts: [b] }, new Set())
+  await hall.loading
+  const { events, port } = recordPort()
+  f.table.flush(port)
+  events.length = 0
+  return { ...f, hall, scene, b, port, events }
+}
 
-    foldStaticGroup(root)
-
-    const merged = foldedMeshes(root)
-    expect(merged).toHaveLength(1)
-    expect(merged[0]!.geometry.getAttribute('tangent')).toBeUndefined()
+describe('static warehouse draws', () => {
+  it('keeps dark flashing separate from the coated face in one wall draw', async () => {
+    const modules = new Modules()
+    modules.transform = fromTRS([5, 0.28, 0], undefined, [10, 0.13, 0.25])
+    const f = await warehouse(modules)
+    const wall = [...f.hall.instances()].find(s => s.surface.lightMap && (s.surface.flags & SHELL))!
+    const v = wall.batch.mesh.vertices
+    let flashing = 0
+    for (let i = 0; i < v.length; i += VERTEX_WORDS) {
+      if (v[i + 6] === 0 && v[i + 7] === 0) flashing++
+    }
+    expect(flashing).toBeGreaterThan(0)
+    expect(flashing).toBeLessThan(v.length / VERTEX_WORDS)
+    f.hall.dispose()
+    f.dispose()
   })
 
-  it('keeps a vertex-coloured mesh live (the fold does not carry colours)', () => {
-    // folding drops the color attribute, so a mesh whose material samples vertex colours would
-    // flatten to grey in the merged copy. It stays live instead: correct pixels, one extra draw.
-    const root = new Group()
-    const mat = new MeshStandardMaterial({ vertexColors: true })
-    const a = boxWithAttr(mat, 'color', 3)
-    const b = boxWithAttr(mat, 'color', 3)
-    root.add(a, b)
-
-    foldStaticGroup(root)
-
-    expect(foldedMeshes(root)).toHaveLength(0)
-    expect(a.visible).toBe(true)
-    expect(b.visible).toBe(true)
+  it('projects panel courses in decoded metres and leaves baked UVs intact', async () => {
+    const modules = new Modules()
+    modules.transform = fromTRS([5, 6, 0], undefined, [10, 12, 0.25])
+    const f = await warehouse(modules)
+    const wall = [...f.hall.instances()].find(s => s.surface.lightMap && (s.surface.flags & SHELL))!
+    const v = wall.batch.mesh.vertices
+    for (let i = 0; i < v.length; i += VERTEX_WORDS) {
+      expect(v[i + 6]).toBeCloseTo((5 + 10 * v[i]!) / 2.5)
+      expect(v[i + 7]).toBeCloseTo(12 * v[i + 1]! / 1.5625)
+      expect(v.slice(i + 8, i + 10)).toEqual(CUBE.vertices.slice(i + 8, i + 10))
+    }
+    f.hall.dispose()
+    f.dispose()
   })
 
-  it('folds a mesh whose color attribute is dead weight (material does not sample it)', () => {
-    const root = new Group()
-    const mat = new MeshStandardMaterial() // vertexColors: false
-    root.add(boxWithAttr(mat, 'color', 3), boxWithAttr(mat, 'color', 3))
-
-    foldStaticGroup(root)
-
-    expect(foldedMeshes(root)).toHaveLength(1)
+  it('retains independent roof visibility after joining repeated shapes', async () => {
+    const f = await warehouse()
+    const all = [...f.hall.instances()]
+    const before = all.filter(s => s.visible)
+    expect(before.length).toBeGreaterThan(10)
+    expect(new Set(before.map(s => s.batch)).size).toBeLessThan(before.length)
+    f.hall.update([0, 100, 0], [0, -1, 0], false, 0)
+    const hidden = all.filter(s => !s.visible)
+    expect(hidden.length).toBeGreaterThan(0)
+    expect(hidden.length).toBeLessThan(before.length)
+    f.hall.update([0, 0, 0], [0, 0, 1], false, 0)
+    expect(all.every(s => s.visible)).toBe(true)
+    f.table.flush(f.port)
+    expect(f.events.map(e => (e as string[])[0])).toEqual(['pose'])
+    f.hall.dispose()
+    f.dispose()
   })
 
-  it('folds lightmapped uv1 meshes and carries their uv1 (the baked building walls)', () => {
-    const root = new Group()
-    const mat = new MeshStandardMaterial()
-    mat.lightMap = new Texture()
-    root.add(boxWithAttr(mat, 'uv1', 2), boxWithAttr(mat, 'uv1', 2))
-    foldStaticGroup(root)
-    const folded = foldedMeshes(root)
-    expect(folded).toHaveLength(1)
-    expect(folded[0]!.geometry.getAttribute('uv1')?.itemSize).toBe(2)
+  it('moves a whole building without resending meshes or changing membership', async () => {
+    const f = await warehouse()
+    const slots = [...f.hall.instances()]
+    const x = slots.map(s => s.model[12]!)
+    f.hall.sync({ ...f.scene, parts: [{ ...f.b, position: [2, 0, 0] }] }, new Set())
+    f.table.flush(f.port)
+    expect(f.events.map(e => (e as string[])[0])).toEqual(['pose'])
+    for (const [i, s] of [...f.hall.instances()].entries()) {
+      expect(s).toBe(slots[i])
+      expect(s.model[12]).toBeCloseTo(x[i]! + 2)
+    }
+    f.hall.sync({ ...f.scene, parts: [f.b] }, new Set(['b']))
+    expect([...f.table.visible()]).toHaveLength(0)
+    f.hall.dispose()
+    f.dispose()
   })
 
-  it('keeps a mesh live when an aoMap/lightMap reads an extra UV set the fold does not carry', () => {
-    const withAo = new Group()
-    const aoMat = new MeshStandardMaterial()
-    aoMat.aoMap = new Texture()
-    withAo.add(boxWithAttr(aoMat, 'uv2', 2), boxWithAttr(aoMat, 'uv2', 2))
-    foldStaticGroup(withAo)
-    expect(foldedMeshes(withAo)).toHaveLength(0)
-
-    const withoutAo = new Group() // an extra UV set nothing samples: dead weight, folds
-    const plainMat = new MeshStandardMaterial()
-    withoutAo.add(boxWithAttr(plainMat, 'uv2', 2), boxWithAttr(plainMat, 'uv2', 2))
-    foldStaticGroup(withoutAo)
-    expect(foldedMeshes(withoutAo)).toHaveLength(1)
-  })
-
-  it('keeps a mesh with an unknown attribute live (assumed to be sampled)', () => {
-    const root = new Group()
-    const mat = new MeshStandardMaterial()
-    root.add(boxWithAttr(mat, 'fabricUv', 2), boxWithAttr(mat, 'fabricUv', 2))
-
-    foldStaticGroup(root)
-
-    expect(foldedMeshes(root)).toHaveLength(0)
-  })
-})
-
-// The fold's staleness protocol. `foldStaticGroup` stamps the signature its merged output was
-// baked from; `auditStaticFold` recomputes it. These pin the invariant: any source change that the
-// fold's output depends on must move the signature, or a stale merged copy renders silently
-// ("data moved, pixels didn't").
-describe('staticFold - coherence signature', () => {
-  function folded(): { root: Group; a: Mesh; b: Mesh; mat: MeshStandardMaterial } {
-    const root = new Group()
-    const mat = new MeshStandardMaterial()
-    const a = box(mat)
-    const b = box(mat)
-    b.position.x = 3
-    root.add(a, b)
-    foldStaticGroup(root)
-    return { root, a, b, mat }
-  }
-
-  it('a fresh audit right after folding is coherent', () => {
-    const { root } = folded()
-    expect(auditStaticFold(root).ok).toBe(true)
-  })
-
-  it('reports ok for a root that was never folded (nothing can be stale)', () => {
-    expect(auditStaticFold(new Group()).ok).toBe(true)
-  })
-
-  it('the signature is stable across recomputes (no per-call churn)', () => {
-    const { root } = folded()
-    expect(staticFoldSignature(root)).toBe(staticFoldSignature(root))
-  })
-
-  it('catches a folded source moving with no re-fold', () => {
-    const { root, a } = folded()
-    a.position.z = 5
-    a.updateMatrixWorld(true)
-    expect(auditStaticFold(root).ok).toBe(false)
-    foldStaticGroup(root)
-    expect(auditStaticFold(root).ok).toBe(true)
-  })
-
-  it('catches a folded source swapping material (same pose, same geometry)', () => {
-    const { root, a } = folded()
-    a.material = new MeshStandardMaterial()
-    expect(auditStaticFold(root).ok).toBe(false)
-  })
-
-  it('catches a shadow-flag flip (it is part of the bucket key)', () => {
-    const { root, a } = folded()
-    a.castShadow = !a.castShadow
-    expect(auditStaticFold(root).ok).toBe(false)
-  })
-
-  it('catches a new eligible sibling appearing under the root', () => {
-    const { root, mat } = folded()
-    const c = box(mat)
-    c.position.x = 6
-    root.add(c)
-    expect(auditStaticFold(root).ok).toBe(false)
-  })
-
-  it('catches a folded source being removed', () => {
-    const { root, a } = folded()
-    root.remove(a)
-    expect(auditStaticFold(root).ok).toBe(false)
-  })
-
-  it('catches a source subtree being hidden after the fold (renderer-parity prune)', () => {
-    const root = new Group()
-    const mat = new MeshStandardMaterial()
-    const holder = new Group()
-    const a = box(mat)
-    const b = box(mat)
-    b.position.x = 3
-    holder.add(a, b)
-    root.add(holder)
-    foldStaticGroup(root)
-    expect(auditStaticFold(root).ok).toBe(true)
-    holder.visible = false // its leaves must leave the fold; nothing re-folds ⇒ stale
-    expect(auditStaticFold(root).ok).toBe(false)
-  })
-
-  it('does not fire on the root\'s own visibility toggle (roof auto-hide is a live seam)', () => {
-    const { root } = folded()
-    root.visible = false
-    expect(auditStaticFold(root).ok).toBe(true)
-    root.visible = true
-    expect(auditStaticFold(root).ok).toBe(true)
-  })
-
-  it('does not fire when root and sources move together (the bake is root-relative)', () => {
-    const { root } = folded()
-    root.position.set(10, 0, -4)
-    root.updateMatrixWorld(true)
-    expect(auditStaticFold(root).ok).toBe(true)
+  it('replaces the old layout on resize, with no orphan rows or removed owners', async () => {
+    const f = await warehouse()
+    const before = [...f.hall.instances()]
+    const b = { ...f.b, params: { ...f.b.params, lengthSections: 7 } }
+    f.hall.sync({ ...f.scene, parts: [b] }, new Set())
+    await f.hall.loading
+    f.table.flush(f.port)
+    const after = new Set(f.hall.instances())
+    expect(after.size).toBeGreaterThan(before.length)
+    expect(before.every(item => !after.has(item))).toBe(true)
+    expect(f.table.stats.instances).toBe(after.size)
+    expect(f.table.audit()).toBeUndefined()
+    f.hall.dispose()
+    expect(f.table.stats.instances).toBe(0)
+    f.dispose()
   })
 })
-

@@ -31,7 +31,7 @@ describe('uncaptured GPU error watch', () => {
     expect(r.count).toBe(51) // the repeats are the signal that a frame is wedged, not noise to drop
     expect(r.distinct).toHaveLength(2)
     expect(r.distinct[0]).toEqual({ message: msg, count: 50 })
-    // logged once per distinct message - three already repeats the raw line every frame
+    // logged once per distinct message - a persistent fault can repeat every frame
     expect(console.error).toHaveBeenCalledTimes(2)
   })
 

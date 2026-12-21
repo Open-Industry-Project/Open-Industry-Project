@@ -1,22 +1,24 @@
-import type { Vector3 } from 'three'
 import type { BoxFrame, CargoKindName, CargoShapeRef } from '../core/frame'
 import type { PartInstance, SceneJSON } from '../core/types'
 import type { DisplayUnits } from '../core/units'
 import type { SubPose } from '../core/rig/rigPose'
 import type { SweepResizeHandle } from '../core/conveyor/sweepGizmo'
-import type { CameraFeeds } from './viewport/cameraFeeds'
+import type { CameraSpec } from '../core/parts/partCamera'
+import type { PartPackage } from '../core/parts/partPackage'
 
 export interface RenderStats {
   drawCalls: number
-  /**
-   * How `drawCalls` was tallied. Under WebGPU render bundles the number means two different things.
-   * A replayed frame counts one draw per bundle execute (~26 on the demo). A frame that re-recorded, or
-   * that the live-edit hold rendered unbundled, counts every draw in the list (~620), for the same scene
-   * and pixels. This field tells the overlay which case a spike in `draws` is. null where bundles are
-   * not in play (WebGL, `?nobundle`); there the count is the frame's draws.
-   */
-  drawPath: 'replay' | 'record' | null
+  /** wgpu counts submitted draws. The other labels describe historical benchmark data. */
+  drawPath: 'replay' | 'record' | 'wgpu' | null
+  /** Main color pass triangles. On indirect paths this is the last completed sample. */
   triangles: number
+  /** Main pass batches, independent of shadows, selection and postprocessing. */
+  sceneDraws?: number
+  /** Resident GPU buffers and texture estimates. Excludes driver overhead and swap chain. */
+  gpuBufferBytes?: number
+  gpuTextureBytes?: number
+  /** Current render pixels per CSS pixel, including dynamic resolution. */
+  pixelRatio?: number
   /**
    * EMA of the main-thread cost of a view frame, ms (JS + draw submission, not the GPU's async
    * execution). It shows headroom: at vsync the frame interval reads ~16.7 ms whether a frame took
@@ -26,13 +28,19 @@ export interface RenderStats {
   /**
    * Cumulative main-thread ms over every view frame since the view mounted (the sum `cpuMs` smooths),
    * and how many frames that covers. Window-diff two reads against the real time between them for a
-   * time-weighted reading: frames / real time is the true frame rate, and ms / real time the main
+   * time-weighted reading: frames / real time is the editor tick rate, and ms / real time the main
    * thread's load. The per-frame EMAs can't give either under hitches, because the frame interval the
    * view advances by is clamped to 100 ms while the work is not: one 1.5 s frame in ten counts as
    * 0.1 s, so the averaged interval says ~34 fps while the main thread reads 161 ms a frame.
    */
   cpuTotalMs: number
   frames: number
+  /** Image submissions, including native stream changes between editor ticks. */
+  submittedFrames: number
+  /** Latest acknowledged native present count, including frames drawn between editor requests. */
+  presentedFrames?: number
+  /** View frames skipped because the native host was still busy with the previous submission. */
+  skippedFrames?: number
   /**
    * EMA of one frame's GPU render-pass time, ms: the part of the frame cost that cpuMs excludes. Measured with
    * WebGPU timestamp queries, each frame counted once (frameMeter.ts). null on WebGL, on a WebGPU device without
@@ -41,14 +49,14 @@ export interface RenderStats {
   gpuMs: number | null
   /**
    * GPU ms summed over every resolved frame, and how many frames that is: window-diff two reads the way
-   * cpuTotalMs is. gpuTotalMs is null whenever gpuMs is. The frames resolve a frame or two late, so gpuFrames
-   * trails `frames` by that much and a window divides by its own count.
+   * cpuTotalMs is. gpuTotalMs is null whenever gpuMs is. Timestamps arrive in batches, so a window divides by
+   * its own count.
    */
   gpuTotalMs: number | null
   gpuFrames: number
   /**
-   * The display's refresh interval in ms: 60 Hz, or faster once the frames show it (frameMeter.ts
-   * RefreshEstimate). null only before there is a view.
+   * Display refresh interval in ms, reported by the desktop window or estimated
+   * from browser frame intervals. Null only before there is a view.
    */
   refreshMs: number | null
   /**
@@ -62,17 +70,12 @@ export interface RenderStats {
    * this one if they disagree.
    */
   missedFrames: number
-  /** which three.js renderer is live - surfaced in the stats overlay so screenshots reveal the backend */
-  backend: 'WebGPU' | 'WebGL'
-  /**
-   * part visuals the owned per-frame world-matrix walk updated last frame (matrixAutoUpdate
-   * still true - drag-unfrozen, non-freezable kinds, buildings). The idle-scaling invariant
-   * the walk exists for: this stays O(few) no matter how many parts the scene holds, so the
-   * e2e regression gate asserts on it (a growing number means the freeze regressed).
-   */
+  /** graphics API used by the active Rust renderer, shown in the stats overlay */
+  backend: 'WebGPU' | 'WebGL' | 'Native'
+  /** Machines with changed instance transforms in the last rendered frame. */
   matrixLiveParts: number
   /**
-   * Live GPU resource counts (`renderer.info.memory`): how much the device is asked to hold, as
+   * Live GPU resource counts describe how much the device is asked to hold, as
    * opposed to how fast it draws. Frame counters cannot see residency, and on a phone residency fails
    * first. An iPhone dropped its WebGL context inside a minute on the demo scene while holding ~60 fps
    * at under 5 ms of main-thread work, and every texture came back black. The device benchmark
@@ -181,6 +184,8 @@ export interface GizmoState {
   lockMove?: [boolean, boolean, boolean]
   /** leave out every rotate handle (rings, view ring, trackball): a rotation the part sets itself (an aim) */
   lockRotate?: boolean
+  /** selected part ids whose live cargo bodies advance this gizmo's center between editor frames */
+  trackIds?: readonly string[]
 }
 
 /** "Use Snap" increments applied to a gizmo drag delta; null on a field disables that snap */
@@ -252,6 +257,8 @@ export interface PilotHandlers {
   onExit: () => void
   /** the user pressed interact (E / F / click) - pick up or drop carried cargo */
   onInteract: () => void
+  /** Update the hold target after the camera moves. Only a live carry needs interpolation. */
+  onCarry?: () => { frameId: number; timeScale: number } | null
 }
 
 /**
@@ -261,71 +268,18 @@ export interface PilotHandlers {
  */
 export type RobotHandle = `j${number}` | 'ee' | `size:${string}`
 
-/** one gizmo joint (J1-J8) as the overlay draws it; world space, directions unit length. A revolute joint draws as a
- *  ring about its axis, a prismatic one as a track along it with the handle on the moving link. */
-export interface RobotGizmoJoint {
-  /** 'J1'... - the readout's name for it */
-  label: string
-  /** a revolute joint's ring centre, on the axis: the pivot, or slid along the axis off the part origin (rigGizmo.ts).
-   *  A prismatic joint's handle: its link's origin, where the slide has put it. */
-  center: Vector3
-  axis: Vector3
-  /** perpendicular to the axis, turning with the joint: where the handle sits on the ring */
-  handleDir: Vector3
-  /** perpendicular to the axis, fixed: where the handle sits at angle 0 (limits are measured from it) */
-  zeroDir: Vector3
-  /** the held value: rad for a revolute joint, the joint's metres for a prismatic one */
-  angle: number
-  min: number
-  max: number
-  revolute: boolean
-  /** world metres one unit of a prismatic joint's value moves its link (the part's scale) */
-  unit: number
+/** A camera a client may ask for. */
+export interface CameraFeedInfo extends CameraSpec {
+  /** `<part id>/<link>` */
+  id: string
+  partId: string
+  link: string
 }
 
-/** where everything the robot gizmo draws sits right now, in world space */
-export interface RobotGizmoLayout {
-  joints: RobotGizmoJoint[]
-  /** the end-effector handle; null when the IK chain is a single joint, whose own handle already moves the tool */
-  ee: Vector3 | null
-  sizes: { handle: `size:${string}`; pos: Vector3 }[]
-  /** each tool outline's four corners, a closed loop */
-  toolOutlines: Vector3[][]
-}
-
-/**
- * The robot visual's gizmo surface, read by the view to draw/pick/drag the joint
- * + IK handles. World-space; the view does the drawing, camera projection and IK targeting.
- */
-export interface RobotGizmoApi {
-  /** where the rings and handles go (recomputed per call from the posed rig) */
-  layout(): RobotGizmoLayout
-  /** a `size:<param>` handle's drag line: the tool-frame origin + its world axis direction, and the world
-   *  length of one link-local unit along it (so the dragged distance converts back to the param's local
-   *  metres under a scaled rig). Null when the param has no rigSize handle. */
-  sizeInfo?(param: string): { origin: Vector3; dir: Vector3; unit: number } | null
-  /** an end-effector drag starts: take the tool orientation the drag will hold */
-  beginIK?(): void
-  /** CCD IK toward a world target for the tool, keeping the orientation taken by beginIK unless `free`; returns the
-   *  resulting gizmo joints' values (deg, or metres for a prismatic joint) */
-  solveIK(target: Vector3, free?: boolean): number[]
-  /** true for a custom-rig gizmo that poses its own visual (vs the built-in robot, whose pose is written to
-   *  the part's j1..j6 params). When set, the editor routes drags through setJointAngle / solveIK rather than
-   *  editing params, and the visual holds the gizmo pose at idle. */
-  rig?: boolean
-  /** set joint i to an absolute value (deg for a revolute joint, metres for a prismatic one), posing + holding the
-   *  visual - the rig-gizmo joint-drag path */
-  setJointAngle?(i: number, value: number): void
-  /** the current held value of joint i (deg, or metres for a prismatic joint) - the drag's start reference */
-  jointAngle?(i: number): number
-  /** the full held authoring pose (joint name → radians / metres) - the teach-pendant capture source */
-  rigPose?(): Record<string, number>
-  /** hold a whole authoring pose (joint name → radians / metres), the inverse of rigPose: showing a taught waypoint */
-  setRigPose?(pose: Record<string, number>): void
-  /** true while the held pose is not the saved idle pose (dragged, or a waypoint shown): session state, never saved */
-  jogged?(): boolean
-  /** drop the held pose and go back to the saved idle pose */
-  resetJog?(): void
+/** One picture: RGBA, 8 bits a channel, rows top to bottom, with the camera that took it. */
+export interface CameraFrame {
+  camera: CameraFeedInfo
+  rgba: Uint8Array<ArrayBuffer>
 }
 
 /** a live sim box hit by a pointer ray: its stable body id, owning part (if any), and live pose/size */
@@ -390,6 +344,8 @@ export interface IRenderView {
   readonly gripAreaShown: boolean
   /** re-apply every placed instance of a package after its geometry changed in the registry (edit/hot-reload) */
   refreshPackage(id: string): void
+  /** Keep the mounted geometry when only the behavior changed. */
+  replaceBehavior(previous: PartPackage, next: PartPackage): void
   /** author-mode gizmo placement for a rig node: its world position + its parent's world matrix; null if absent */
   rigLinkGizmo(partId: string, linkName: string): { worldPos: [number, number, number]; parentWorld: number[] } | null
   /**
@@ -402,28 +358,13 @@ export interface IRenderView {
    * Placement staging (docs/placement-staging.md): tag one scene part id as the live placement
    * preview. The editor stages the part into the scene (a transient scene per pointer-move) and it
    * renders as a normal part, with real shadows and wall occlusion, so the preview is pixel-identical
-   * to what the drop commits. The tag only excludes it from picking, rest-surface raycasts, the
-   * instance pool and the idle cargo batch, and forces its flow arrow on. null clears the tag (the
+   * to what the drop commits. The tag only excludes it from picking and rest-surface
+   * raycasts, and forces its flow arrow on. null clears the tag (the
    * drop commits the same id, so nothing rebuilds).
    */
   setStaging(partId: string | null): void
-  /**
-   * The parts a live pointer drag is moving (null when idle). Push at pointer-down/drag-begin.
-   * `structural` (resize/guard-opening, where the drag regenerates hardware) ejects them from
-   * the instance pool immediately, so the one-time re-bake happens while the hand is still
-   * stationary. A pure move drag (structural=false: gizmo/rotate/reposition) keeps
-   * them pooled and writes their poses into the pool buffers in place (writeThrough), so merged
-   * draws and the aSel outline path keep working through the drag. Clearing is lazy: the next
-   * rebuild after the commit syncs the pool to the final poses.
-   */
-  setPoolDragEject(ids: readonly string[] | null, structural?: boolean): void
-  /**
-   * Hover-preload: warm the durable GLB/texture/geometry caches this part
-   * will need, so a later placement resolves them warm instead of blocking on a cold fetch/decode on the
-   * drop. Fire-and-forget and deduped per (type, packageId) for the session; fired on palette hover.
-   * `opts.pipeline` (WebGPU) additionally compiles the part's render pipeline off the draw path, so a heavy
-   * first-of-its-kind drop doesn't flash invisible while its shader compiles at drop time (see view.warmPart).
-   */
+  /** Start loading shared surfaces and reusable part geometry ahead of placement. */
+  warmConveyorTextures?(): void
   warmPart(part: PartInstance, opts?: { pipeline?: boolean }): void
   /**
    * Parts the last syncs added that the view is still keeping off the screen: first-of-their-kind parts
@@ -509,6 +450,10 @@ export interface IRenderView {
     part: PartInstance,
     excludeIds: ReadonlySet<string>,
   ): { point: [number, number, number]; normal: [number, number, number] } | null
+  /** One surfaceBelow result per part, in request order, including misses. */
+  surfacesBelow?(parts: readonly PartInstance[], excludeIds: ReadonlySet<string>): ReturnType<IRenderView['surfaceBelow']>[]
+  /** Start a speculative surface query for a placement preview. A drop can still resolve immediately. */
+  prepareSurface?(clientX: number, clientY: number): Promise<boolean> | undefined
   /**
    * raycast the pointer against placed part meshes for drop-placement /
    * collision reposition: the world hit point + outward surface normal of the
@@ -599,7 +544,7 @@ export interface IRenderView {
    * animate the camera to look down `dir` (a unit world axis) at the orbit target, in auto-ortho: the
    * orbit gizmo's axis-ball click, and Numpad 1 / 3 / 7
    */
-  snapToAxis(dir: Vector3): void
+  snapToAxis(dir: ViewDirection): void
 
   /** animate the camera to frame these parts (F key). Inside a building the camera stays under the roof. Returns
    *  what it saw of `opts.see`, or null when nothing was asked. */
@@ -614,12 +559,10 @@ export interface IRenderView {
   /** whether the camera is currently following a node */
   isFollowing(): boolean
 
-  /**
-   * true while a camera-navigation gesture owns the keyboard (freelook:
-   * RMB held, WASD/QE fly - or pilot mode). The editor must not process
-   * shortcuts or scene-pointer interactions then.
-   */
+  /** True during flight or pilot mode. A stationary right press leaves the camera idle. */
   isNavigating(): boolean
+  /** Flight reserves boost and speed controls from the initial right press. */
+  ownsFlightControls(): boolean
 
   /** current camera position + orbit target, for detecting whether the view has moved */
   cameraPose(): { px: number; py: number; pz: number; tx: number; ty: number; tz: number }
@@ -668,6 +611,8 @@ export interface IRenderView {
    * these into its state.
    */
   onProjectionChanged: ((mode: ProjectionMode) => void) | null
+  /** A stationary secondary click on the viewport, distinguished from a flight or pan. */
+  onRightClick: ((x: number, y: number) => void) | null
 
   /**
    * Fires once the camera comes to rest after a move: orbit, dolly, pan, a freelook or pilot flight,
@@ -681,21 +626,21 @@ export interface IRenderView {
     | null
 
   // Immersive VR (WebXR) is walk mode in a headset: the editor camera rides a floor rig the pilot
-  // walks, the headset drives the eyes on it, the controllers walk / turn / Use (render/viewport/
-  // xr.ts). Emulatable without hardware via IWER (e2e/webxr-smoke.mjs, e2e/verify-vr-walk.mjs).
+  // walks, the headset drives the eyes on it, the controllers walk / turn / Use (render/wgpu/
+  // headset.ts). Emulatable without hardware via IWER.
   /** whether an immersive-vr session is available (false under WebGPU, which a headset boots away from) */
-  vrSupported(): Promise<boolean>
+  vrSupported?(): Promise<boolean>
   /**
    * enter VR on the floor under the camera; resolves false when unsupported or denied.
    * `onChange` fires with true once presenting and false when the session ends -
    * whether via exitVR or the headset/system UI - so UI state can't drift. The editor enters
    * walk mode on true and leaves it on false; leaving walk mode ends the session.
    */
-  enterVR(onChange?: (presenting: boolean) => void): Promise<boolean>
+  enterVR?(onChange?: (presenting: boolean) => void): Promise<boolean>
   /** end the active VR session (no-op when not presenting) */
-  exitVR(): void
+  exitVR?(): void
   /** true while an immersive VR session is presenting */
-  isVRPresenting(): boolean
+  isVRPresenting?(): boolean
 
   /**
    * Animate the camera back to a previously captured pose (restore the factory view on exiting
@@ -759,6 +704,6 @@ export interface IRenderView {
 
   getStats(): RenderStats
   /** the parts' camera links: list them, and take a picture from one (cameraFeeds.ts, docs/live-link.md "Cameras") */
-  readonly cameraFeeds: Pick<CameraFeeds, 'list' | 'capture'>
+  readonly cameraFeeds: { list(): CameraFeedInfo[]; capture(id: string): Promise<CameraFrame | null> }
   dispose(): void
 }

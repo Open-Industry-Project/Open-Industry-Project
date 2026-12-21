@@ -1,99 +1,152 @@
-import { Group, Mesh, Object3D, Quaternion, Vector3 } from 'three'
-import { describe, expect, it } from 'vitest'
-import { advanceNodeSpins, collectNodeSlides, collectNodeSpins, restNodeSpins } from './nodeSpin'
+import { afterEach, describe, expect, it } from 'vitest'
+import { apply, column, fromTRS, ident, mul } from '../../../core/geometry/affine'
+import { qFromAxisAngle } from '../../../core/rig/rigPose'
+import { clearPackages } from '../../../core/parts/partRegistry'
+import { PACKAGE_FORMAT, type MeshNodeSlide, type MeshNodeSpin, type PartPackage } from '../../../core/parts/partPackage'
+import { Assets } from '../../scene/assets'
+import { mount } from '../../scene/fixture'
+import { CUBE } from '../../scene/mesh'
+import type { Model } from '../../scene/model'
 
-/** a model instance with two rollers (one turned a quarter turn about Y as modelled) and a frame */
-function model(): { inst: Group; a: Object3D; b: Object3D; frame: Mesh } {
-  const inst = new Group()
-  const a = new Group()
-  a.name = 'Roller_01'
-  const skin = new Mesh()
-  skin.userData.poolUnit = true
-  a.add(skin)
-  const b = new Group()
-  b.name = 'Roller_02'
-  b.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2)
-  const frame = new Mesh()
-  frame.name = 'Frame'
-  frame.userData.poolUnit = true
-  inst.add(a, b, frame)
-  return { inst, a, b, frame }
+const quarter = Math.PI / 2
+const z = fromTRS(undefined, qFromAxisAngle([0, 0, 1], quarter))
+const y = qFromAxisAngle([0, 1, 0], quarter)
+const skin = fromTRS([0.25, 0, 0])
+const rest = fromTRS([1, 2, 3])
+const roller = fromTRS(undefined, y, [2, 3, 4])
+
+class Rollers extends Assets {
+  async model(): Promise<Model> {
+    return {
+      roots: [0, 1, 2],
+      nodes: [
+        { name: 'Roller.01', children: [3], matrix: rest },
+        { name: 'Roller_02', children: [], matrix: roller, mesh: 0 },
+        { name: 'Frame', children: [], matrix: ident(), mesh: 0 },
+        { name: 'Sleeve', children: [], matrix: skin, mesh: 0 },
+      ],
+      meshes: [[{ mesh: CUBE, tint: false, material: { name: 'metal', color: [1, 1, 1], alpha: 1,
+        metalness: 0.5, roughness: 0.3, doubleSided: false, unlit: false, blend: false } }]],
+      images: [],
+    }
+  }
 }
 
-describe('spinNodes: model nodes that turn with a drive', () => {
-  it('collects the named nodes the instance holds, takes their meshes out of the static pool, and leaves the rest', () => {
-    const { inst, a, frame } = model()
-    const spins = collectNodeSpins(inst, [{ nodes: ['Roller_01', 'Roller_02', 'Gone'], axis: [0, 0, -2], radius: 0.025 }], 'speed')
-    expect(spins.map((s) => s.node.name)).toEqual(['Roller_01', 'Roller_02'])
-    expect(spins[0]!.speed).toBe('speed')
-    expect(spins[0]!.axis.toArray()).toEqual([0, 0, -1])
-    expect((a.children[0] as Mesh).userData.poolUnit).toBeUndefined()
-    expect(frame.userData.poolUnit).toBe(true)
+const names = ['Roller.01', 'Roller_02', 'Gone']
+const spin: MeshNodeSpin = { nodes: names, axis: [0, 0, 2], radius: 0.5 }
+const slide: MeshNodeSlide = { nodes: names, axis: [2, 0, 0], pitch: 0.025 }
+async function run(spinNodes?: MeshNodeSpin[], slideNodes?: MeshNodeSlide[], drive = true) {
+  const pkg = {
+    format: PACKAGE_FORMAT, id: 'test.node-motion', name: 'Rollers', behavior: 'definePart({ step() {} })',
+    params: { speed: { type: 'number', default: 0.5 } },
+    assets: [{ id: 'body', data: '', mime: 'model/gltf-binary' }],
+    geometry: { kind: 'rig', joints: [], links: [{ name: 'deck', offset: [0, 0, 0],
+      shape: { kind: 'mesh', asset: 'body', spinNodes, slideNodes } }] },
+    conveyor: drive ? { speedParam: 'speed' } : undefined,
+  } as PartPackage
+  const f = mount(pkg, {}, new Rollers())
+  await Promise.all(f.model.template.models)
+  const [a, b, frame] = f.model.slots
+  return { ...f, a: a!, b: b!, frame: frame! }
+}
+
+function close(actual: readonly number[], expected: readonly number[]) {
+  expect(actual).toEqual(expected.map(v => expect.closeTo(v, 9)))
+}
+
+afterEach(() => clearPackages())
+
+describe('spinNodes', () => {
+  it('finds exact file names including dots and affects only the named subtrees', async () => {
+    const f = await run([spin])
+    expect(f.a.slot.owner.node).toBe('Sleeve')
+    expect(f.a.node?.drive).toBe('speed')
+    expect(f.b.node?.drive).toBe('speed')
+    expect(f.frame.node).toBeUndefined()
+    expect(f.model.slots).toHaveLength(3)
+    const fixed = f.frame.slot.model
+    f.advance(quarter)
+    close(f.a.slot.model, mul(mul(rest, z), skin))
+    expect(f.frame.slot.model).toBe(fixed)
+    f.dispose()
   })
 
-  it('turns each node about its own axle at speed over radius, on top of the rotation it was modelled with', () => {
-    const { inst, a, b } = model()
-    const spins = collectNodeSpins(inst, [{ nodes: ['Roller_01', 'Roller_02'], axis: [0, 0, 1], radius: 0.5, speed: 'line' }], undefined)
-    // 0.5 m/s at r 0.5 is 1 rad/s: a quarter turn in pi/2 s
-    expect(advanceNodeSpins(spins, (k) => (k === 'line' ? 0.5 : 0), Math.PI / 2)).toBe(true)
-    const quarterZ = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 2)
-    expect(a.quaternion.angleTo(quarterZ)).toBeLessThan(1e-9)
-    const rest = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2)
-    expect(b.quaternion.angleTo(rest.multiply(quarterZ))).toBeLessThan(1e-9)
-    // a stopped drive moves nothing
-    const before = a.quaternion.clone()
-    expect(advanceNodeSpins(spins, () => 0, 1)).toBe(false)
-    expect(a.quaternion.equals(before)).toBe(true)
+  it('restores a stopped axle after skipping its entire move', async () => {
+    const f = await run([spin])
+    const stopped = {
+      conveyorSpeeds: { a: 0 },
+      conveyorMotion: { a: { time: 2, travel: .5 * quarter, distance: .5 * quarter, reverse: false } },
+    }
+    f.advance(3, stopped)
+    close(f.a.slot.model, mul(mul(rest, z), skin))
+    const held = f.a.slot.model
+    f.advance(2, stopped)
+    expect(f.a.slot.model).toBe(held)
+    f.dispose()
   })
 
-  it('finds a node by the name its file gives it', () => {
-    const { inst, a } = model()
-    a.name = 'Roller01' // as the loader cleans "Roller.01"
-    a.userData.name = 'Roller.01'
-    const spins = collectNodeSpins(inst, [{ nodes: ['Roller.01'], axis: [0, 0, 1], radius: 0.1 }], 'speed')
-    expect(spins.map((s) => s.node)).toEqual([a])
+  it('turns each axle on top of its modelled rotation, before a nonuniform scale', async () => {
+    const f = await run([{ ...spin, speed: 'line' }])
+    f.advance(quarter, {
+      values: { a: { speed: 0, line: 0.5 } },
+      conveyorSpeeds: { a: 0 },
+      conveyorMotion: { a: { time: 1, travel: 0, distance: 1, reverse: false } },
+    })
+    close(f.a.slot.model, mul(mul(rest, z), skin))
+    close(f.b.slot.model, mul(mul(fromTRS(undefined, y), z), fromTRS(undefined, undefined, [2, 3, 4])))
+    const before = f.b.slot.model
+    f.advance(1, { values: { a: { line: 0 } } })
+    expect(f.b.slot.model).toBe(before)
+    f.dispose()
   })
 
-  it('puts a turned node back as modelled, once', () => {
-    const { inst, a, b } = model()
-    const spins = collectNodeSpins(inst, [{ nodes: ['Roller_01', 'Roller_02'], axis: [0, 0, 1], radius: 0.5, speed: 'line' }], undefined)
-    expect(restNodeSpins(spins)).toBe(false) // nothing turned yet
-    advanceNodeSpins(spins, () => 0.5, 1)
-    expect(restNodeSpins(spins)).toBe(true)
-    expect(a.quaternion.angleTo(new Quaternion())).toBeLessThan(1e-9)
-    expect(b.quaternion.angleTo(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2))).toBeLessThan(1e-9)
-    expect(restNodeSpins(spins)).toBe(false)
+  it('puts a turned node back as modelled once', async () => {
+    const f = await run([spin])
+    f.advance(1)
+    expect(f.a.slot.model).not.toEqual(mul(rest, skin))
+    f.factory.stop()
+    close(f.a.slot.model, mul(rest, skin))
+    close(f.b.slot.model, roller)
+    const held = f.b.slot.model
+    f.factory.stop()
+    expect(f.b.slot.model).toBe(held)
+    f.dispose()
   })
 
-  it('names no drive when the entry and the part name none, so it holds still', () => {
-    const { inst } = model()
-    expect(collectNodeSpins(inst, [{ nodes: ['Roller_01'], axis: [0, 0, 1], radius: 0.1 }], undefined)[0]!.speed).toBe('')
+  it('holds a spin when neither the node nor the part names a drive', async () => {
+    const f = await run([spin], undefined, false)
+    expect(f.a.node?.drive).toBeUndefined()
+    const held = f.a.slot.model
+    f.advance(1)
+    expect(f.a.slot.model).toBe(held)
+    f.dispose()
+  })
+
+  it('composes two nested axes driven by different signals', async () => {
+    const f = await run([spin], [{ ...slide, nodes: ['Sleeve'], speed: 'slide' }])
+    f.advance(quarter, { values: { a: { slide: 0.02 / quarter } } })
+    close(column(f.a.slot.model, 3), [1, 2.27, 3])
+    f.advance(quarter, { values: { a: { slide: 0 } } })
+    close(column(f.a.slot.model, 3), [1 - 0.27, 2, 3])
+    f.dispose()
   })
 })
 
-describe('slideNodes: model nodes that slide with a drive and wrap every pitch', () => {
-  it('slides each node along its own axis, wraps it every pitch, either way, and puts it back at rest', () => {
-    const { inst, a, b } = model()
-    a.position.set(1, 2, 3)
-    const slides = collectNodeSlides(inst, [{ nodes: ['Roller_01', 'Roller_02', 'Gone'], axis: [1, 0, 0], pitch: 0.025 }], 'speed')
-    expect(slides.map((s) => s.node.name)).toEqual(['Roller_01', 'Roller_02'])
-    expect((a.children[0] as Mesh).userData.poolUnit).toBeUndefined()
-    // 0.4 m/s for 0.05 s is 20 mm, inside one pitch
-    expect(advanceNodeSpins(slides, () => 0.4, 0.05)).toBe(true)
-    expect(a.position.x).toBeCloseTo(1.02, 9)
-    expect([a.position.y, a.position.z]).toEqual([2, 3])
-    // Roller_02 is turned a quarter about Y as modelled, so its own +X is the parent's -Z
-    expect(b.position.z).toBeCloseTo(-0.02, 9)
-    expect(b.position.x).toBeCloseTo(0, 9)
-    // 10 mm more is 30 mm, one pitch and 5 mm: it wraps to 5 mm
-    advanceNodeSpins(slides, () => 0.4, 0.025)
-    expect(a.position.x).toBeCloseTo(1.005, 9)
-    // backwards past its rest it wraps to the far end of the pitch
-    advanceNodeSpins(slides, () => -0.4, 0.025)
-    expect(a.position.x).toBeCloseTo(1.02, 9)
-    expect(a.quaternion.angleTo(new Quaternion())).toBe(0)
-    expect(restNodeSpins(slides)).toBe(true)
-    expect(a.position.toArray()).toEqual([1, 2, 3])
-    expect(b.position.toArray()).toEqual([0, 0, 0])
+describe('slideNodes', () => {
+  it('slides along each local axis in metres, wraps both ways and returns to rest', async () => {
+    const f = await run(undefined, [slide])
+    const step = (dt: number, speed: number, offset: number) => {
+      f.advance(dt, { values: { a: { speed } } })
+      close(column(f.a.slot.model, 3), [1.25 + offset, 2, 3])
+      close(column(f.b.slot.model, 3), [0, 0, -offset])
+      close(apply(f.a.slot.model, [1, 0, 0]), [2.25 + offset, 2, 3])
+    }
+    step(0.05, 0.4, 0.02)
+    step(0.025, 0.4, 0.005)
+    step(0.025, -0.4, 0.02)
+    f.factory.stop()
+    close(f.a.slot.model, mul(rest, skin))
+    close(f.b.slot.model, roller)
+    f.dispose()
   })
 })

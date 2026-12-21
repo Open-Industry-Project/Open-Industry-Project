@@ -1,4 +1,5 @@
 import { hasUrlFlag } from '../urlFlags'
+import { rustWallAutoHide } from '../scene/sceneMeshKernel'
 
 /**
  * Near-wall auto-hide: which perimeter walls of a building shell to drop so they stop standing
@@ -59,22 +60,9 @@ export function wantsWallAutoHide(): boolean {
  * @param ortho  the camera is orthographic: no distance band (see above)
  */
 export function wallAutoHide(lx: number, lz: number, hx: number, hz: number, wasHidden: boolean, ortho = false): WallSidesHidden {
-  const ox = Math.abs(lx) - hx
-  const oz = Math.abs(lz) - hz
-  // inside the footprint: the enclosure is the view, and no wall is between camera and contents
-  if (ox <= 0 && oz <= 0) return NONE
-  if (!ortho) {
-    // distance from the camera to the footprint rectangle, in the XZ plane
-    const outside = Math.hypot(Math.max(ox, 0), Math.max(oz, 0))
-    const band = Math.max(hx, hz)
-    if (outside >= band + (wasHidden ? WALL_SHOW_HYSTERESIS : 0)) return NONE
-  }
-  return {
-    nz: lz < -hz,
-    pz: lz > hz,
-    nx: lx < -hx,
-    px: lx > hx,
-  }
+  const mask = rustWallAutoHide(lx, lz, hx, hz, wasHidden, ortho)
+  if (!mask) return NONE
+  return { nz: (mask & 1) !== 0, pz: (mask & 2) !== 0, nx: (mask & 4) !== 0, px: (mask & 8) !== 0 }
 }
 
 /** did any side change state between two decisions - the edge trigger the viewTick acts on */

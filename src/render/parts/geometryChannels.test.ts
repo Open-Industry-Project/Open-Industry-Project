@@ -1,16 +1,11 @@
+import * as geometryEval from '../../core/geometry/geometryEval'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Matrix4, Mesh, Quaternion, Vector3 } from 'three'
-import type { InstancedMesh } from 'three'
-import type { MeshStandardMaterial, Texture } from 'three'
+import { PoseStream } from '../../core/cargoChanges'
+import { apply, column } from '../../core/geometry/affine'
 import { clearPackages, registerPackage } from '../../core/parts/partRegistry'
-import type { PartPackage } from '../../core/parts/partPackage'
-import { createCustomVisual } from './sdkPart'
-import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-
-// The geometry() animation channels (MeshPart.scroll / MeshPart.spin): a part's own texture moves along its U, and a
-// submesh turns about an axis, at a speed the behavior reports while the sim runs (the same live value the
-// Inspector shows, so a program-commanded speed drives them), falling back to the param of that name. Stopped,
-// nothing moves. Animated submeshes stay out of the cross-part instance pool.
+import { PACKAGE_FORMAT, type PartPackage } from '../../core/parts/partPackage'
+import { cargoFrame, mount, partOf, recordPort, testFactory } from '../scene/fixture'
+import { pair } from '../scene/surface'
 
 const behavior = `definePart({
   params: { speed: { type: 'number', default: 1 }, fan: { type: 'number', default: 0.5 } },
@@ -36,86 +31,84 @@ const pkg = (): PartPackage =>
     geometry: { kind: 'rig', links: [{ name: 'base', shape: { kind: 'frame' }, offset: [0, 0, 0] }], joints: [] },
   }) as PartPackage
 
-type Hooks = { tick: (dt: number, running: boolean) => boolean; applyValues: (v: Record<string, number | boolean>) => void }
-const build = () => {
-  const v = createCustomVisual({ id: 'a', type: 'part', packageId: 'acme.animated', position: [0, 0, 0], rotationY: 0, params: {} })
-  const dressing = v.object.children.filter((c) => (c as Mesh).isMesh && typeof c.userData.linkName !== 'string') as Mesh[]
-  const scroller = dressing.find((m) => !!(m.material as MeshStandardMaterial).map)!
-  const spinner = dressing.find((m) => m !== scroller && m.geometry.boundingBox === null ? m.position.length() === 0 && Math.abs(m.geometry.getAttribute('position').getY(0) - 1) < 0.2 : Math.abs(m.geometry.getAttribute('position').getY(0) - 1) < 0.2)!
-  const still = dressing.find((m) => m !== scroller && m !== spinner)!
-  const hooks = v.object.userData as unknown as Hooks
-  return { v, scroller, spinner, still, hooks, tex: (scroller.material as MeshStandardMaterial).map as Texture }
-}
+
+afterEach(() => {
+  clearPackages()
+  vi.restoreAllMocks()
+})
 
 describe('geometry() animation channels', () => {
-  beforeEach(() => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {}) // node has no image decoder: the albedo falls back, harmlessly
+  it.each(['rig', 'drawn'])('skips %s mesh emission for unread wiring but observes dependent parameters', kind => {
+    const source = pkg()
+    const emit = vi.spyOn(geometryEval, 'evalPartGeometry')
+    const { sync, machine, part, model, dispose } = mount({
+      ...source, geometry: kind === 'rig' ? source.geometry : { kind: 'drawn' },
+      behavior: behavior.replace('geometry(g)', 'geometry(g, p)').replace('g.box([1,', 'g.box([p.length,'),
+    } as PartPackage, { tag: 'Up', length: 1 })
+    const first = model.slots[0]!.slot.batch
+    const calls = emit.mock.calls.length
+    expect(calls).toBeGreaterThan(0)
+    sync({ ...part, params: { tag: 'Changed', length: 1 } })
+    expect(emit).toHaveBeenCalledTimes(calls)
+    expect(machine().slots[0]!.slot.batch).toBe(first)
+    expect(machine().slots[0]!.slot.batch.mesh).toBe(first.mesh)
+    sync({ ...part, params: { tag: 'Changed', length: 2 } })
+    expect(emit).toHaveBeenCalledTimes(calls + 1)
+    expect(machine().slots[0]!.piece.mesh.max[0]).toBe(1)
+    dispose()
+  })
+
+  it('shares a texture and its batch while keeping independent offsets, pivots and fixed rows', () => {
+    const f = testFactory()
     registerPackage(pkg())
-  })
-  afterEach(() => {
-    clearPackages()
-    vi.restoreAllMocks()
-  })
-
-  it('builds the hooks, gives the scroll its own texture copy, and keeps both animated submeshes out of the pool', () => {
-    const { v, scroller, spinner, still, hooks, tex } = build()
-    expect(typeof hooks.tick).toBe('function')
-    expect(typeof hooks.applyValues).toBe('function')
-    expect(tex).toBeTruthy()
-    expect(scroller.userData.poolUnit).toBeUndefined()
-    expect(spinner.userData.poolUnit).toBeUndefined()
-    expect(still.userData.poolUnit).toBe(true)
-    v.dispose()
+    f.sync(partOf(pkg().id), partOf(pkg().id, {}, 'b'))
+    const [scroller, spinner, still] = f.machine().slots.map(s => s.slot)
+    const [other, wheel] = f.machine('b').slots.map(s => s.slot)
+    expect(other!.batch).toBe(scroller!.batch)
+    expect(scroller!.surface.map).toBeGreaterThan(0)
+    expect(other!.surface.map).toEqual(scroller!.surface.map)
+    const pose = still!.model
+    f.advance(0.1, { values: { b: { speed: 0, fan: 0 } } })
+    expect(scroller!.surface.light).toBe(pair(-0.6, 0))
+    expect(other!.surface.light).toBe(0)
+    expect(wheel!.model).not.toEqual(spinner!.model)
+    expect(still!.model).toBe(pose)
+    f.dispose()
   })
 
-  it('scrolls toward +U at speed × tilesPerMeter, from the reported speed while running, else the param', () => {
-    const { v, hooks, tex } = build()
-    hooks.tick(0.1, true) // no report yet: the param, 1 m/s → 1.6 tiles in 0.1 s
-    expect(tex.offset.x).toBeCloseTo(-0.6, 9) // offset is kept % 1
-    hooks.applyValues({ speed: 0.25 }) // a program slows it: 0.25 m/s × 16 = 4 tiles/s
-    tex.offset.x = 0
-    hooks.tick(0.05, true)
-    expect(tex.offset.x).toBeCloseTo(-0.2, 9)
-    tex.offset.x = 0
-    hooks.tick(1, false) // stopped: frozen, and the stale report is dropped
-    expect(tex.offset.x).toBe(0)
-    v.dispose()
+  it('scrolls toward +U at speed times tilesPerMeter, then freezes and drops stale reports', () => {
+    const f = mount(pkg())
+    const s = f.model.slots[0]!.slot
+    f.advance(0.1)
+    expect(s.surface.light).toBe(pair(-0.6, 0))
+    f.advance(0.05, { values: { a: { speed: 0.25 } } })
+    expect(s.surface.light).toBe(pair(-0.8, 0))
+    f.advance(0)
+    expect(s.surface.light).toBe(pair(-0.8, 0))
+    f.factory.stop()
+    expect(s.surface.light).toBe(0)
+    f.advance(0.1)
+    expect(s.surface.light).toBe(pair(-0.6, 0))
+    f.dispose()
   })
 
-  it('spins about its axis through its centre at speed ÷ radius, right-handed', () => {
-    const { v, spinner, hooks } = build()
-    hooks.applyValues({ fan: Math.PI / 4 }) // π/4 m/s at r 0.25 → π rad/s
-    hooks.tick(0.5, true) // → a quarter turn about +z
-    const q = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 2)
-    expect(spinner.quaternion.angleTo(q)).toBeCloseTo(0, 6)
-    // the centre (0, 1, 0) stays put: position = c − q·c
-    const c = new Vector3(0, 1, 0)
-    const moved = c.clone().applyQuaternion(spinner.quaternion).add(spinner.position)
-    expect(moved.distanceTo(c)).toBeCloseTo(0, 9)
-    const before = spinner.quaternion.clone()
-    hooks.tick(1, false) // stopped: holds its pose
-    expect(spinner.quaternion.angleTo(before)).toBeCloseTo(0, 9)
-    v.dispose()
-  })
-
-  it('turns a drawn part\'s spinning submesh the same way, its mesh and not its grain, and keeps it out of the pool', () => {
-    registerPackage({ ...pkg(), id: 'acme.animated-drawn', geometry: { kind: 'drawn' } } as PartPackage)
-    const v = createCustomVisual({ id: 'd', type: 'part', packageId: 'acme.animated-drawn', position: [0, 0, 0], rotationY: 0, params: {} })
-    const meshes = v.object.children.filter((c) => (c as Mesh).isMesh) as Mesh[]
-    const spinner = meshes.find((m) => Math.abs(m.geometry.getAttribute('position').getY(0) - 1) < 0.2)!
-    expect(spinner.userData.poolUnit).toBeUndefined()
-    const hooks = v.object.userData as unknown as Hooks
-    hooks.tick(0.5, true) // the fan param, 0.5 m/s at r 0.25 → 2 rad/s → 1 rad
-    expect(spinner.quaternion.angleTo(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 1))).toBeCloseTo(0, 6)
-    const c = new Vector3(0, 1, 0)
-    expect(c.clone().applyQuaternion(spinner.quaternion).add(spinner.position).distanceTo(c)).toBeCloseTo(0, 9)
-    v.dispose()
+  it.each(['rig','drawn'])('%s spins its geometry, right handed about the declared centre', kind => {
+    const f = mount(kind === 'rig' ? pkg() : { ...pkg(), geometry: { kind: 'drawn' } } as PartPackage)
+    const spinner = f.model.slots[1]!.slot
+    const rest = spinner.model
+    const angle = kind === 'rig' ? Math.PI / 2 : 1
+    f.advance(0.5, kind === 'rig' ? { values: { a: { fan: Math.PI / 4 } } } : {})
+    const rotated = spinner.model
+    expect(column(rotated, 0)).toEqual([expect.closeTo(Math.cos(angle), 6), expect.closeTo(Math.sin(angle), 6), 0])
+    expect(apply(rotated, [0, 1, 0])).toEqual([expect.closeTo(0, 9), expect.closeTo(1, 9), 0])
+    f.advance(0)
+    expect(spinner.model).toBe(rotated)
+    f.factory.stop()
+    expect(spinner.model).toEqual(rest)
+    f.dispose()
   })
 })
 
-// MeshPart.instances + MeshPart.spin: a spinning bank (a roller bed) turns every instance about its own local Z by
-// turning its material's object-space grain (sdk/bankSpin.ts) - the engine roller's mechanism, so an SDK-drawn
-// roller spins like one. Both tiers: a rig's geometry() hangs the bank on a link; a function part on its root.
 const bankBehavior = `definePart({
   params: { speed: { type: 'number', default: 0.5 } },
   geometry(g) {
@@ -141,65 +134,104 @@ const bankPkg = (kind: 'rig' | 'drawn'): PartPackage =>
     geometry: kind === 'rig' ? { kind: 'rig', links: [{ name: 'bed', shape: { kind: 'frame' }, offset: [0, 0.3, 0] }], joints: [] } : { kind: 'drawn' },
   }) as PartPackage
 
-describe('geometry() instanced banks + bank spin', () => {
-  beforeEach(() => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    registerPackage(bankPkg('rig'))
-    registerPackage(bankPkg('drawn'))
-  })
-  afterEach(() => {
-    clearPackages()
-    vi.restoreAllMocks()
-  })
-  type BankHooks = { tick: (dt: number, running: boolean) => boolean; applyValues?: (v: Record<string, number | boolean>) => void; applyConveyorSpeed?: (v: number) => void }
-  const banks = (kind: 'rig' | 'drawn') => {
-    const v = createCustomVisual({ id: kind, type: 'part', packageId: `acme.bank-${kind}`, position: [0, 0, 0], rotationY: 0, params: {} })
-    const found: InstancedMesh[] = []
-    v.object.traverse((o) => { if ((o as InstancedMesh).isInstancedMesh && (o as InstancedMesh).count > 0) found.push(o as InstancedMesh) })
-    const roller = found.find((m) => spinOf(m) !== null)!
-    const bolt = found.find((m) => m !== roller)!
-    return { v, roller, bolt, hooks: v.object.userData as unknown as BankHooks }
-  }
-  const spinOf = (m: InstancedMesh): { value: number } | null => ((m.material as MeshStandardMaterial).userData.spinUniform as { value: number } | undefined) ?? null
 
+describe('geometry() instanced banks and spin', () => {
   for (const kind of ['rig', 'drawn'] as const) {
-    it(`${kind}: draws each bank as one InstancedMesh at its transforms${kind === 'rig' ? ', on its link' : ''}`, () => {
-      const { v, roller, bolt } = banks(kind)
-      expect(roller.count).toBe(4)
-      expect(bolt.count).toBe(4)
-      const m = new Matrix4(), p = new Vector3(), q = new Quaternion(), s = new Vector3()
-      roller.getMatrixAt(2, m); m.decompose(p, q, s)
-      expect(p.x).toBeCloseTo(0.2, 6)
-      expect(s.toArray()).toEqual([0.02, 0.02, 0.5].map((x) => expect.closeTo(x, 6)))
-      if (kind === 'rig') expect(roller.parent?.userData.linkName ?? roller.parent?.parent?.userData.linkName).toBe('bed')
-      v.dispose()
+    it(kind + ' shares each bank at its own transforms on the link', () => {
+      const f = mount(bankPkg(kind))
+      const bank = f.model.slots[2]!.slot
+      const bolts = f.model.slots[6]!.slot
+      expect(bank.batch.slots).toHaveLength(4)
+      expect(bolts.batch.slots).toHaveLength(4)
+      expect(bank.batch).not.toBe(bolts.batch)
+      expect(column(bank.model, 3)).toEqual([0.2, kind === 'rig' ? 0.3 : 0, 0])
+      expect(bank.owner.link).toBe('bed')
+      expect([0, 1, 2].map(k => Math.hypot(...column(bank.model, k)))).toEqual([0.02, 0.02, 0.5])
+      f.dispose()
     })
-
-    it(`${kind}: a spinning bank turns its grain at speed ÷ radius, in the engine roller's sense; stopped, it holds`, () => {
-      const { v, roller, bolt, hooks } = banks(kind)
-      const u = spinOf(roller)!
-      expect(spinOf(bolt)).toBeNull() // the static bank keeps an ordinary material
-      hooks.tick(0.01, true) // the param: 0.5 m/s at r 0.02 → 25 rad/s → 0.25 rad
-      // axis -Z: the uniform runs +angle, which is what the engine roller (rollerSpinTick) writes for a +speed
-      expect(u.value).toBeCloseTo(0.25, 9)
-      const held = u.value
-      hooks.tick(1, false)
-      expect(u.value).toBe(held)
-      v.dispose()
+    it(kind + ' moves only the grain at speed divided by radius and holds when paused', () => {
+      const f = mount(bankPkg(kind))
+      const poses = f.model.slots.map(m => m.slot.model)
+      const bank = f.model.slots[0]!
+      f.advance(0.01)
+      expect(f.table.rollers.angle(bank.bank!)).toBeCloseTo(0.25, 9)
+      const turn = pair(Math.cos(0.25) - 1, Math.sin(0.25))
+      f.model.slots.forEach((m, i) => {
+        expect(m.slot.surface.roller === undefined ? m.slot.surface.light : f.table.rollers.get(m.slot.surface.roller)).toBe(i < 4 ? turn : 0)
+        expect(m.slot.model).toBe(poses[i])
+      })
+      f.advance(0)
+      expect(f.table.rollers.get(bank.slot.surface.roller!)).toBe(turn)
+      f.factory.stop()
+      expect(f.table.rollers.get(bank.slot.surface.roller!)).toBe(0)
+      f.dispose()
     })
   }
 
-  it('rig: a reported speed drives the bank (applyValues), like any channel', () => {
-    const { v, roller, hooks } = banks('rig')
-    hooks.applyValues!({ speed: 0.2 })
-    hooks.tick(0.01, true) // 0.2 / 0.02 × 0.01 = 0.1 rad
-    expect(spinOf(roller)!.value).toBeCloseTo(0.1, 9)
-    v.dispose()
+  it('publishes a single phase for every roller on a drive, including a stop and a reused row', () => {
+    const f = mount(bankPkg('rig'))
+    const { events, port } = recordPort()
+    const drives = () => f.machine().slots.filter(m => m.piece.grain).map(m => m.slot.surface.roller)
+    expect(drives()).toEqual([0, 0, 0, 0])
+    f.table.flush(port)
+    events.length = 0
+    for (let i = 0; i < 4; i++) f.advance(0.01)
+    f.table.flush(port)
+    expect(events).toEqual([['rollers', pair(Math.cos(1) - 1, Math.sin(1))]])
+    events.length = 0
+    f.advance(1, { values: { a: { speed: 0 } } })
+    f.table.flush(port)
+    expect(events).toEqual([])
+    f.sync()
+    f.sync(f.part)
+    expect(drives()).toEqual([0, 0, 0, 0])
+    f.table.flush(port)
+    expect(events).toContainEqual(['rollers', 0])
+    f.dispose()
+  })
+
+  it('advances both banks while dispatching just a patched command and resyncs after a skipped frame', () => {
+    const f = mount(bankPkg('rig'))
+    f.sync(f.part, { ...f.part, id: 'b' })
+    const stream = new PoseStream()
+    const a = f.machine().slots[0]!.bank!, b = f.machine('b').slots[0]!.bank!
+    const unchanged = { a: { speed: 0.2 }, b: { speed: 0.4 } }
+    const send = (simTime: number, values: typeof unchanged, changed?: Partial<typeof unchanged>, skip = false) => {
+      const frame = { ...cargoFrame(0), simTime, values }
+      stream.publish(frame, undefined, changed ? { values: { set: changed } } : {})
+      if (!skip) f.factory.apply(frame)
+    }
+    send(.01, unchanged)
+    const first = vi.spyOn(f.machine(), 'frame')
+    const second = vi.spyOn(f.machine('b'), 'frame')
+    send(.02, unchanged)
+    const stop = { ...unchanged, a: { speed: 0 } }
+    send(.03, stop, { a: stop.a })
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).not.toHaveBeenCalled()
+    expect(f.table.rollers.angle(a)).toBeCloseTo(.2, 9)
+    expect(f.table.rollers.angle(b)).toBeCloseTo(.6, 9)
+    send(.04, unchanged, { a: unchanged.a }, true)
+    send(.05, unchanged)
+    expect(f.table.rollers.angle(a)).toBeCloseTo(.4, 9)
+    expect(f.table.rollers.angle(b)).toBeCloseTo(1, 9)
+    send(.01, stop)
+    expect(f.table.rollers.angle(a)).toBe(0)
+    expect(f.table.rollers.angle(b)).toBe(0)
+    f.dispose()
+  })
+
+  it('uses the reported speed and responds to a reversal', () => {
+    const f = mount(bankPkg('rig'))
+    const roller = f.model.slots[0]!
+    f.advance(0.01, { values: { a: { speed: 0.2 } } })
+    expect(f.table.rollers.angle(roller.bank!)).toBeCloseTo(0.1, 9)
+    f.advance(0.02, { values: { a: { speed: -0.2 } } })
+    expect(f.table.rollers.angle(roller.bank!)).toBeCloseTo(-0.1, 9)
+    f.dispose()
   })
 })
 
-// MeshPart.squash: a geometry() submesh compresses along its link's Y off a lamp, anchored at its lowest point (a bank
-// of suction cups collapsing as the vacuum grips, the lips staying on the load), and relaxes when the sim stops.
 const squashBehavior = `definePart({
   lamps: ['vac'],
   geometry(g) {
@@ -224,22 +256,100 @@ describe('geometry() squash', () => {
   })
   afterEach(() => clearPackages())
 
-  it('compresses toward the lamp about its lowest point while running, relaxes when stopped, and stays out of the pool', () => {
-    const v = createCustomVisual({ id: 's', type: 'part', packageId: 'acme.squash', position: [0, 0, 0], rotationY: 0, params: {} })
-    let bank: InstancedMesh | undefined
-    v.object.traverse((o) => { if ((o as InstancedMesh).isInstancedMesh) bank = o as InstancedMesh })
-    const hooks = v.object.userData as unknown as { tick: (dt: number, running: boolean) => boolean; applyLamps: (l: Record<string, boolean>) => void }
-    expect(bank!.userData.poolMobile).toBe(true)
-    // the rim: the lowest point of every cup, which must not move as they compress
-    const rim = -0.15
-    const rimNow = (): number => bank!.position.y + rim * bank!.scale.y
-    hooks.applyLamps({ vac: true })
-    expect(hooks.tick(10, true)).toBe(true)
-    expect(bank!.scale.y).toBeCloseTo(0.8, 6)
-    expect(rimNow()).toBeCloseTo(rim, 9)
-    hooks.tick(10, false) // stopped: relaxes, whatever the lamp last said
-    expect(bank!.scale.y).toBe(1)
-    expect(rimNow()).toBeCloseTo(rim, 9)
-    v.dispose()
+  it('shares a moving cup bank, keeping the rim fixed as the wrist turns, pauses and rewinds', () => {
+    const f = mount({
+      id: 'acme.wrist', name: 'Wrist', format: PACKAGE_FORMAT, params: {}, behavior: squashBehavior,
+      materials: [{ id: 'plain', color: [0.5, 0.5, 0.5] }],
+      geometry: { kind: 'rig', links: [{ name: 'tool', shape: { kind: 'frame' }, offset: [0, 1, 0] }],
+        joints: [{ name: 'turn', link: 'tool', axis: [0, 0, 1], type: 'revolute', min: -Math.PI, max: Math.PI }] },
+    } as PartPackage)
+    const { port } = recordPort()
+    const slots = f.model.slots
+    expect(slots[0]!.attached).toBeDefined()
+    for (const m of slots) expect(m.attached).toBe(slots[0]!.attached)
+    const send = vi.spyOn(port, 'link_poses')
+    f.table.flush(port)
+    const poses = new PoseStream()
+    const turn = Math.PI / 2
+    const base = { ...cargoFrame(0), simTime: 0, joints: { a: { turn: 0 } } }
+    poses.publish(base)
+    f.factory.apply(base)
+    const rotated = { ...base, simTime: 1, joints: { a: { turn } }, lamps: { a: { vac: true } } }
+    const block = { poses: Float64Array.of(7, 0, 1, 0, 0, 0, Math.sin(turn / 2), Math.cos(turn / 2)), offsets: { a: 0 } }
+    poses.publish(rotated, undefined, { joints: { set: rotated.joints } }, block)
+    f.factory.apply(rotated)
+    f.table.flush(port)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.lastCall![1]).toEqual(block.poses.subarray(1))
+    expect(send.mock.lastCall![2]).toHaveLength(4)
+    const rim = () => slots.map(({ slot }) => apply(slot.model, [0, -0.05, 0]))
+    const expected = slots.map((_, i) => [expect.closeTo(.15, 7), expect.closeTo(1 + i * .1, 7), expect.closeTo(0, 7)])
+    expect(rim()).toEqual(expected)
+    f.factory.apply(rotated)
+    f.table.flush(port)
+    expect(send).toHaveBeenCalledTimes(1)
+    const release = { ...rotated, simTime: 1.2, lamps: { a: { vac: false } } }
+    f.factory.apply(release)
+    f.table.flush(port)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(rim()).toEqual(expected)
+    f.factory.apply(base)
+    f.table.flush(port)
+    expect(slots[0]!.slot.model[5]).toBe(1)
+    expect(rim()[0]![1]).toBeCloseTo(.85, 7)
+    expect(block.poses[0]).toBe(7)
+    f.dispose()
+  })
+
+  it('samples vacuum compression at the frame time after skipped frames and seeks', () => {
+    const f = testFactory()
+    f.sync(partOf('acme.squash'))
+    const height = () => f.machine().slots[0]!.slot.model[5]
+    const pressed = { lamps: { a: { vac: true } }, squash: { a: { vac: { time: 1, from: 0, target: 1 as const } } } }
+    const released = { lamps: { a: { vac: false } }, squash: { a: { vac: { time: 2, from: 1, target: 0 as const } } } }
+    f.advance(2.05, released)
+    expect(height()).toBeCloseTo(1 - 0.2 * Math.exp(-1), 8)
+    f.advance(-1, pressed)
+    expect(height()).toBeCloseTo(0.8 + 0.2 * Math.exp(-1), 8)
+    f.advance(1, released)
+    expect(height()).toBeCloseTo(1 - 0.2 * Math.exp(-1), 8)
+    f.dispose()
+  })
+
+  it('compresses around the common lowest point, eases with the lamp and relaxes on stop', () => {
+    const f = testFactory()
+    f.sync(partOf('acme.squash'))
+    const slots = f.machine().slots
+    expect(slots).toHaveLength(3)
+    const rim = () => slots.map(({ slot }) => apply(slot.model, [0, -0.05, 0])[1])
+    const seated = Array(3).fill(expect.closeTo(0.85, 8))
+    expect(slots[0]!.piece.squash).toEqual({ amount: 0.2, lamp: 'vac', anchor: expect.closeTo(-0.15, 6) })
+    const held = { lamps: { a: { vac: true } } }
+    f.advance(0.05, held)
+    expect(slots[0]!.slot.model[5]).toBeCloseTo(0.8 + 0.2 * Math.exp(-1), 8)
+    expect(rim()).toEqual(seated)
+    f.advance(10, held)
+    expect(slots[0]!.slot.model[5]).toBeCloseTo(0.8, 6)
+    expect(rim()).toEqual(seated)
+    f.advance(0.05, { lamps: { a: { vac: false } } })
+    expect(slots[0]!.slot.model[5]).toBeCloseTo(1 - 0.2 * Math.exp(-1), 8)
+    f.factory.stop()
+    f.factory.relax(10)
+    expect(slots[0]!.slot.model[5]).toBe(1)
+    expect(rim()).toEqual(seated)
+    f.dispose()
+  })
+
+  it('releases the cups when a replacement script stops reporting the vacuum lamp', () => {
+    const f = testFactory()
+    f.sync(partOf('acme.squash'))
+    const cup = f.machine().slots[0]!.slot
+    f.advance(10, { lamps: { a: { vac: true } } })
+    expect(cup.model[5]).toBeCloseTo(0.8, 6)
+    f.advance(0.05)
+    expect(cup.model[5]).toBeCloseTo(1 - 0.2 * Math.exp(-1), 8)
+    f.advance(10)
+    expect(cup.model[5]).toBe(1)
+    f.dispose()
   })
 })

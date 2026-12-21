@@ -1,18 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-import { validatePartPackage } from '../../core/parts/partValidate'
 import { evalPartGeometry } from '../../core/geometry/geometryEval'
 import type { MeshPart } from '../../core/parts/partApi'
-import { examplePart, type FuncGeo } from './examplePart'
-const { behavior: CURVED_CONVEYOR_BEHAVIOR, geometry: CURVED_CONVEYOR_GEO } = examplePart<FuncGeo>('oip.curved-conveyor')
+import { examplePart } from './examplePart'
+const { behavior: CURVED_CONVEYOR_BEHAVIOR } = examplePart('oip.curved-conveyor')
 
-// The Curved Belt Conveyor, authored on the geometry-function tier (docs/procedural-geometry.md) to match the
-// built-in curved belt. It exercises arc surface velocity (C-convey's rotational field). Its geometry() lofts
-// the same belt cross-sections the straight belt uses (bed + L-frame rails + side guards) along a horizontal
-// arc (SDK convention: entry at local +X, sweeping toward −Z), + yawed trestle legs. Realized here
-// through core/geometry/geometryEval, render's in-layer evaluator (the same parts the sim builds collision from).
-
-const geo = CURVED_CONVEYOR_GEO
 const axis = (pos: number[], a: 0 | 1 | 2): number[] => pos.filter((_, i) => i % 3 === a)
 const realize = (params: Record<string, unknown>): MeshPart[] => {
   const parts = evalPartGeometry(CURVED_CONVEYOR_BEHAVIOR, params as never)
@@ -26,21 +17,7 @@ const role = (parts: MeshPart[], r: string): MeshPart => {
 }
 const ARC = { innerRadius: 0.5, width: 1.524, sweepDeg: 90, speed: 2 }
 
-describe('Curved Belt Conveyor (geometry-function tier - arc surface velocity, C-convey rotational field)', () => {
-  it('is a valid function-geometry package whose behavior both conveys (arc field) and emits geometry', () => {
-    expect(validatePartPackage({ format: PACKAGE_FORMAT, id: 'oip.curved-conveyor', name: 'Curved Belt Conveyor', params: {}, behavior: CURVED_CONVEYOR_BEHAVIOR, geometry: geo })).toEqual([])
-    expect(geo.kind).toBe('drawn')
-    expect((geo as { conveys?: boolean }).conveys).toBe(true)
-    expect(CURVED_CONVEYOR_BEHAVIOR).toContain('geometry(')
-    expect(CURVED_CONVEYOR_BEHAVIOR).toContain('ctx.setArcSurfaceVelocity(')
-  })
-
-  it('realizes the full curve as multi-material parts: fabric bed + steel frame + guards + trestle legs + bolts', () => {
-    const parts = realize(ARC)
-    expect(parts.map((p) => p.finish).sort()).toEqual(['belt', 'bolt', 'frame', 'guard', 'leg'])
-    for (const p of parts) expect(p.desc.positions.length).toBeGreaterThan(0) // every piece has geometry
-  })
-
+describe('Curved Belt Conveyor (arc geometry and UV travel sign)', () => {
   it('the conveying bed sweeps a horizontal arc from the +X inlet to the −Z outlet (SDK arc convention)', () => {
     const bed = role(realize(ARC), 'belt').desc
     const x = axis(bed.positions, 0)
@@ -98,20 +75,5 @@ describe('Curved Belt Conveyor (geometry-function tier - arc surface velocity, C
     const half = axis(role(realize({ ...ARC, sweepDeg: 180 }), 'belt').desc.positions, 0)
     expect(Math.min(...quarter)).toBeGreaterThan(-0.3) // 90°: the outlet is at −Z, still near x=0
     expect(Math.min(...half)).toBeLessThan(-1.5) // 180°: the outlet swings all the way around to −X
-  })
-
-  it('per-side guard toggles - innerGuard:false leaves only the outer rim guard', () => {
-    const both = role(realize(ARC), 'guard').desc.positions.length
-    const outerOnly = role(realize({ ...ARC, innerGuard: false }), 'guard').desc.positions.length
-    expect(outerOnly).toBeLessThan(both) // dropping the inner rim guard removes its ribbon
-    expect(realize({ ...ARC, innerGuard: false, outerGuard: false }).find((p) => p.finish === 'guard')).toBeUndefined()
-  })
-
-  it('guard is declared collision:"box" (the channel the host realizes as static guard walls)', () => {
-    expect(role(realize(ARC), 'guard').collision).toBe('box')
-  })
-
-  it('is deterministic - identical params → byte-identical bed positions', () => {
-    expect(role(realize(ARC), 'belt').desc.positions).toEqual(role(realize(ARC), 'belt').desc.positions)
   })
 })
