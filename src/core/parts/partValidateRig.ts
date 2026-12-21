@@ -4,7 +4,7 @@ import type { Finish } from './partApi'
 import { RETIRED_SHAPE_KINDS } from './partUpgrade'
 import type { PackageProblem, RigSurfaceShape, Vec3Tuple, Vec4Tuple } from './partPackage'
 import { rigSurface } from '../geometry/rigSurface'
-import { CAMERA_FAR_MAX, CAMERA_LIMITS, CAMERA_NEAR, CAMERA_PARAMS } from './partCamera'
+import { CAMERA_FAR_MAX, CAMERA_LIMITS, CAMERA_NEAR, CAMERA_NOISE_MAX, CAMERA_PARAM_TYPES } from './partCamera'
 import { turnsAPitch } from '../rig/rigPose'
 
 export function isFiniteNum(v: unknown): v is number {
@@ -625,7 +625,7 @@ export function validateRig(g: { links?: unknown; joints?: unknown; posable?: un
   if (tool !== undefined && (typeof tool !== 'string' || !names.has(tool))) add('geometry.tool', `tool must name a link of this rig (got ${JSON.stringify(tool)})`)
 }
 
-/** A link's `camera` block (RigLink.camera): each value a finite number inside its limits, each param name non-empty. */
+/** A link's `camera` block (RigLink.camera): each value inside its limits, each param name non-empty. */
 function validateCamera(camera: unknown, at: string, add: (field: string, message: string) => void): void {
   if (typeof camera !== 'object' || camera === null || Array.isArray(camera)) return add(at, 'camera must be an object: { fovDeg, width, height, fps }')
   const c = camera as Record<string, unknown>
@@ -636,7 +636,9 @@ function validateCamera(camera: unknown, at: string, add: (field: string, messag
   }
   if (c.near !== undefined && (!isFiniteNum(c.near) || c.near <= 0)) add(`${at}.near`, 'camera.near must be > 0 (metres)')
   if (c.far !== undefined && (!isFiniteNum(c.far) || c.far <= (isFiniteNum(c.near) ? c.near : CAMERA_NEAR) || c.far > CAMERA_FAR_MAX)) add(`${at}.far`, `camera.far must be further than camera.near, and at most ${CAMERA_FAR_MAX} m`)
-  for (const key of Object.values(CAMERA_PARAMS)) {
+  if (c.depth !== undefined && typeof c.depth !== 'boolean') add(`${at}.depth`, 'camera.depth must be true or false')
+  if (c.noise !== undefined && (!isFiniteNum(c.noise) || c.noise < 0 || c.noise > CAMERA_NOISE_MAX)) add(`${at}.noise`, `camera.noise must be a number from 0 to ${CAMERA_NOISE_MAX}`)
+  for (const key of Object.keys(CAMERA_PARAM_TYPES)) {
     const v = c[key]
     if (v !== undefined && (typeof v !== 'string' || v === '')) add(`${at}.${key}`, `camera.${key} must be a non-empty param name`)
   }

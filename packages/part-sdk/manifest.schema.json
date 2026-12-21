@@ -373,7 +373,7 @@
           ]
         },
         "camera": {
-          "description": "A camera looking from this link's origin along its local +Z (the beam convention), with local +Y up in the\npicture. The host renders the scene from there, with the editor's overlays left out, and hands the frames to a\nprogram outside the app through the live link (docs/live-link.md, \"Cameras\"): a vision system in the loop. The\npicture is `width` x `height` pixels with a vertical field of view of `fovDeg`, taken at most `fps` times a\nsecond, seeing from `near` to `far` metres. Each `*Param` names a `number` param that sets the value instead,\nso the Inspector reaches it; the declared value is the fallback when the param is not a usable number. Nothing\nis rendered while no client asks for frames. Render-only: the sim has no camera.",
+          "description": "A camera looking from this link's origin along its local +Z (the beam convention), with local +Y up in the\npicture. The host renders the scene from there, with the editor's overlays left out, and hands the frames to a\nprogram outside the app through the live link (docs/live-link.md, \"Cameras\"): a vision system in the loop. The\npicture is `width` x `height` pixels with a vertical field of view of `fovDeg`, taken at most `fps` times a\nsecond, seeing from `near` to `far` metres. With `depth` enabled, each pixel is the view-axis distance in whole\nmillimetres with optional `noise`. Each `*Param` names a `number` param (`depthParam` names a `boolean` param)\nthat overrides the declared value. Nothing is rendered while no client asks for frames. Render-only: the sim has\nno camera.",
           "$ref": "#/$defs/RigCamera"
         },
         "zone": {
@@ -1509,6 +1509,14 @@
         "far": {
           "type": "number"
         },
+        "depth": {
+          "description": "Depth camera mode: each pixel holds the distance along the view axis in whole millimetres, or 0 for no return.",
+          "type": "boolean"
+        },
+        "noise": {
+          "description": "Depth only: relative standard deviation of measured distance (0 to 0.1; 0.001 is 1 mm at 1 m). Defaults to 0.",
+          "type": "number"
+        },
         "fovParam": {
           "type": "string"
         },
@@ -1519,6 +1527,14 @@
           "type": "string"
         },
         "fpsParam": {
+          "type": "string"
+        },
+        "depthParam": {
+          "description": "Boolean param that overrides `depth`.",
+          "type": "string"
+        },
+        "noiseParam": {
+          "description": "Number param that overrides `noise`.",
           "type": "string"
         }
       },

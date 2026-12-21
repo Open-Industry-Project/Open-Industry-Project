@@ -575,10 +575,18 @@ export interface RigCamera {
     /** what it sees, from `near` to `far` metres (defaults 0.05 and 50) */
     near?: number;
     far?: number;
+    /** Depth camera mode: each pixel holds the distance along the view axis in whole millimetres, or 0 for no return. */
+    depth?: boolean;
+    /** Depth only: relative standard deviation of measured distance (0 to 0.1; 0.001 is 1 mm at 1 m). Defaults to 0. */
+    noise?: number;
     fovParam?: string;
     widthParam?: string;
     heightParam?: string;
     fpsParam?: string;
+    /** Boolean param that overrides `depth`. */
+    depthParam?: string;
+    /** Number param that overrides `noise`. */
+    noiseParam?: string;
 }
 
 /** One sub-part of a multi-body rig: a shape at a local transform under an optional parent link. */
@@ -718,9 +726,10 @@ export interface RigLink {
      *  picture. The host renders the scene from there, with the editor's overlays left out, and hands the frames to a
      *  program outside the app through the live link (docs/live-link.md, "Cameras"): a vision system in the loop. The
      *  picture is `width` x `height` pixels with a vertical field of view of `fovDeg`, taken at most `fps` times a
-     *  second, seeing from `near` to `far` metres. Each `*Param` names a `number` param that sets the value instead,
-     *  so the Inspector reaches it; the declared value is the fallback when the param is not a usable number. Nothing
-     *  is rendered while no client asks for frames. Render-only: the sim has no camera. */
+     *  second, seeing from `near` to `far` metres. With `depth` enabled, each pixel is the view-axis distance in whole
+     *  millimetres with optional `noise`. Each `*Param` names a `number` param (`depthParam` names a `boolean` param)
+     *  that overrides the declared value. Nothing is rendered while no client asks for frames. Render-only: the sim has
+     *  no camera. */
     camera?: RigCamera;
     /** A box detection and removal zone (`size` = [w, h, d]) centred on this link's origin. The host
      *  counts cargo inside it each tick (`ctx.zone(linkName)`) and removes that cargo when the behavior calls
