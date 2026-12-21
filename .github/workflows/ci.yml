@@ -24,9 +24,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # 24, not 22: src/plc/scanSpeed.test.ts gates the generated scan engine's speed, which rests on V8
-          # optimising big generated functions. Node 22's older V8 reads 4.2x / 4.9x on the long and wide
-          # cases (floors 4.6 / 7), Node 24 clears them, and the browser and Electron ship newer V8 than either.
+          # The CLI and oracle scripts import TypeScript with Node's built-in type stripping.
           node-version: 24
           cache: npm
       - name: Install dependencies
@@ -39,6 +37,8 @@ jobs:
         run: npm run health
       - name: Unit tests
         run: npm test
+      - name: CLI tests
+        run: npm run test:cli
       - name: MQTT publisher against a real broker
         # The unit suite holds the publisher (src/editor/links/mqttPublisher.ts) to a stand-in broker written beside it.
         # This runs the same session against Mosquitto, over plain TCP and then over WebSocket, with Mosquitto's own
@@ -79,9 +79,8 @@ jobs:
         # agents read INSTEAD of src/, so a stale one documents a part format that no longer exists.
         run: npm run build-part-sdk -- --check
       - name: Generated parts are current
-        # Rebuilds every examples/parts/<dir>/part.js in check mode and fails if a committed
-        # examples/parts/<dir>/{behavior.ts,rig.json} differs from what its source produces.
-        # Without it a change made to the OUTPUT is silently reverted by the next build.
+        # Compiles every examples/parts/<dir>/behavior.oips in check mode and fails if
+        # src/core/parts/oipBuiltins.generated.ts holds an older result.
         run: npm run build-parts -- --check
       - name: Baked wall lighting is current
         # The building walls draw light baked by scripts/bake-wall-lighting.mjs, which is also where the
@@ -149,14 +148,6 @@ jobs:
         # covered in CI by the unit canary instead: src/render/viewport/rendererBootParallel.test.ts.
         run: npm run verify-first-load
       - name: Prod asset parity gate
-        # dist (Draco) vs a RECORDED dev baseline (raw GLBs) — mesh names, triangle counts, local
-        # bboxes and every rig link's rendered world position. The node-driven rigs are compressed
-        # ONLY in prod, so this is the only place a bad compression setting can be caught before
-        # users see distorted robots.
-        #
-        # The dev half is committed as e2e/prod-draco-rigs.baseline.json rather than re-derived
-        # here: booting the editor twice cost ~4 min on this runner (no GPU -> software WebGL), and
-        # the baseline only moves when a source GLB does. The baseline is fingerprinted by the sha
-        # of those GLBs, so a model change fails as "baseline stale, regen it" (in under a second,
-        # before any browser starts) instead of as a parity failure that never happened.
+        # The same production viewport draws both the original GLBs and the shipped Draco files.
+        # Match each mounted rig link to its source geometry and compare the two poses.
         run: node e2e/verify-prod-draco-rigs.mjs

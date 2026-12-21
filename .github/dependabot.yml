@@ -36,22 +36,6 @@ updates:
         update-types: ['version-update:semver-major']
 
   - package-ecosystem: npm
-    directory: /apps/desktop
-    schedule:
-      interval: monthly
-    open-pull-requests-limit: 2
-    groups:
-      minor-and-patch:
-        update-types:
-          - minor
-          - patch
-    ignore:
-      # Electron majors are planned upgrades (packaged-app smoke run, the agent MCP gate, the protocol loops).
-      # Electron supports only its latest three majors, so take one at least every other release.
-      - dependency-name: electron
-        update-types: ['version-update:semver-major']
-
-  - package-ecosystem: npm
     directory: /server
     schedule:
       interval: monthly

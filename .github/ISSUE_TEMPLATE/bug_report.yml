@@ -5,8 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for filing. Some bugs look the same from the outside but have different
-        causes. The graphics backend and where you ran the app usually tell them apart.
+        This report is public. Remove room links, tokens, private file paths and customer
+        data from screenshots, logs and examples. Report security problems privately
+        through [GitHub Security](https://github.com/Open-Industry-Project/Open-Industry-Project/security/advisories/new).
 
   - type: textarea
     id: what-happened
@@ -21,8 +22,7 @@ body:
     attributes:
       label: Screenshot or video
       description: >
-        If you can see the bug, show it. Drag an image or a short video in here. A video helps
-        most for anything that moves.
+        Attach a screenshot for a visual problem or a short video for a problem with motion.
 
   - type: textarea
     id: repro
@@ -38,12 +38,12 @@ body:
   - type: dropdown
     id: where
     attributes:
-      label: Where did you hit this?
+      label: Where did you see the problem?
       options:
         - The deployed site (openindustryproject.org)
         - Local dev server (npm run dev)
         - Local production preview (npm run preview:prod)
-        - The desktop app (Windows / Linux)
+        - The desktop app
         - Other / not sure
     validations:
       required: true
@@ -53,9 +53,8 @@ body:
     attributes:
       label: Build
       description: >
-        Shown at the end of the tab row in Settings. Click it to copy. If the date is older
-        than a few days, clear site data and reload first. An old service worker can keep
-        serving a stale build.
+        Click the build label in Settings > About to copy it. If you suspect a cached build,
+        try a private browser window. Clearing site data can delete local projects.
       placeholder: Build 7b3f5a0 · 2026-10-06
     validations:
       required: true
@@ -65,13 +64,13 @@ body:
     attributes:
       label: Graphics backend
       description: >
-        WebGPU is the default on desktop. To check the other path, set Settings > Graphics >
-        Renderer to WebGL (in a browser you can also add ?nowebgpu to the URL). If the bug
-        disappears, say so. It helps us reproduce it.
+        In a browser, check Settings > Graphics > Renderer. To compare with WebGL 2,
+        add ?nowebgpu to the URL (or &nowebgpu after existing parameters).
       options:
-        - WebGPU (default on desktop)
-        - WebGL (?nowebgpu)
-        - Happens on both
+        - WebGPU
+        - WebGL 2
+        - Both WebGPU and WebGL 2
+        - Native desktop renderer
         - Not sure
     validations:
       required: true
@@ -79,7 +78,7 @@ body:
   - type: input
     id: browser
     attributes:
-      label: OS, and browser if you used one
+      label: Operating system and browser version, if applicable
       placeholder: Chrome 141 on Windows 11, Safari 26 on macOS 15
     validations:
       required: true
@@ -103,8 +102,8 @@ body:
     attributes:
       label: Scene or program
       description: >
-        If it depends on a particular setup, attach the exported project or paste the
-        Structured Text. A scene that reproduces the bug helps us find it much faster.
+        Share the smallest example that reproduces the problem. Use a sample project or
+        a short Structured Text program you have permission to publish.
 
   - type: checkboxes
     id: reproduced

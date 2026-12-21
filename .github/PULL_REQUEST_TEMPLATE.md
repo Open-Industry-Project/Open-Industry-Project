@@ -27,8 +27,8 @@ Test change: <reason> -->
      behaviour. Show before and after in the same scene: screenshots, or a short video or GIF
      for anything that moves. Take scene shots with cleanShot() (see CONTRIBUTING.md). For a project,
      npm run shot-project -- <folder> --test <name> --clip 0-10 makes the video, and --beside puts
-     the one made before the change next to it. Name the
-     scene or attach the project so a reviewer can reproduce it.
+     the earlier recording next to it. Name the scene or attach a minimal sample project.
+     Check screenshots, recordings and logs for private paths, room links, tokens and customer data.
      For a headless change (ST engine, CLI, core), paste the command and its output instead.
      Write "N/A: <reason>" only for docs, CI, or a refactor with no change in behaviour. -->
 
@@ -39,8 +39,8 @@ Test change: <reason> -->
 
 ---
 
-- [ ] No `dispose()` on a geometry, mesh, or texture in `src/render/` (use `retire*` instead).
-- [ ] No inline `e.key` comparison (new bindings go in `src/core/keymap.ts`).
+- [ ] Viewport changes use SceneTable row operations and keep GPU resources under Rust ownership.
+- [ ] New app shortcuts go in `src/core/keymap.ts`.
 - [ ] Docs under `docs/` or `AGENTS.md` are updated if this changes a documented area or adds a trap.
 
 <!-- PRs that leave these sections empty may be closed. -->

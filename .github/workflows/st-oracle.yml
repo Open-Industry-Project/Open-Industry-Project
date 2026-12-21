@@ -1,34 +1,23 @@
 name: ST external oracle
 
-# Replays the ST conformance corpus (src/plc/conformanceCases.ts) through MATIEC, a real
-# IEC 61131-3 compiler. The in-repo suite proves our interpreter and emitter agree with
-# each other; this proves the corpus GOLDENS are right, which is the thing internal
-# consistency can never establish. See docs/st-conformance.md.
-#
-# A SEPARATE workflow from ci.yml because it builds a third-party toolchain from source and
-# only matters to src/plc changes, which the paths filter below already scopes it to. It runs
-# on the same pushes and PRs as ci.yml and fails just as visibly; making it a REQUIRED check
-# is a branch-protection setting rather than anything in this file, and moving the job into
-# ci.yml would duplicate the MATIEC build into every run for no extra signal.
-#
-# STATUS (2026-08-11). BOTH TIERS ARE GREEN AND BLOCKING. Tier 1: 60 cases compile with a
-# real IEC compiler, 10 withheld with their reasons recorded in the corpus. Tier 2: the
-# generated C is built and stepped, and all 60 agree with MATIEC scan for scan, with one
-# documented divergence (the FOR bound, see docs/st-conformance.md) reported rather than
-# failed. Between them they have found six defects in this engine, including every timer
-# running one scan early — a bug three hand-derived goldens had agreed with since they were
-# written, which is exactly what an external oracle is for.
+# Check the Structured Text corpus against independent IEC toolchains.
+# Scope their builds to changes in the compiler, runtime and controller links.
+# See docs/st-conformance.md for the cases and documented differences.
 
 on:
   push:
     branches: [main]
     paths:
       - 'src/plc/**'
+      - 'engine/plc-compiler/**'
+      - 'engine/plc-text/**'
+      - 'engine/plc-host/src/math.rs'
       - 'scripts/oracle-matiec.mjs'
       - 'scripts/lib/engine-image.mjs'
       # the other jobs' scripts: without these, a change to one alone never triggers its gate
       - 'scripts/oracle-strucpp.mjs'
       - 'scripts/oracle-plcopen.mjs'
+      - 'public/st-capabilities.json'
       - 'scripts/oracle-import.mjs'
       - 'scripts/oracle-openplc.mjs'
       - 'scripts/lib/openplc-editor.mjs'
@@ -38,7 +27,7 @@ on:
       - 'scripts/lib/desktop-plcio.mjs'
       - 'scripts/lib/conveyor-loop.mjs'
       - 'scripts/lib/openplc-deploy.mjs'
-      - 'apps/desktop/plcIo.cjs'
+      - 'scripts/lib/plcIo.cjs'
       - 'src/core/io/controllerTag.ts'
       - 'src/editor/controller/plcLinks.ts'
       - 'src/editor/links/**'
@@ -51,11 +40,15 @@ on:
     branches: [main]
     paths:
       - 'src/plc/**'
+      - 'engine/plc-compiler/**'
+      - 'engine/plc-text/**'
+      - 'engine/plc-host/src/math.rs'
       - 'scripts/oracle-matiec.mjs'
       - 'scripts/lib/engine-image.mjs'
       # the other jobs' scripts: without these, a change to one alone never triggers its gate
       - 'scripts/oracle-strucpp.mjs'
       - 'scripts/oracle-plcopen.mjs'
+      - 'public/st-capabilities.json'
       - 'scripts/oracle-import.mjs'
       - 'scripts/oracle-openplc.mjs'
       - 'scripts/lib/openplc-editor.mjs'
@@ -65,7 +58,7 @@ on:
       - 'scripts/lib/desktop-plcio.mjs'
       - 'scripts/lib/conveyor-loop.mjs'
       - 'scripts/lib/openplc-deploy.mjs'
-      - 'apps/desktop/plcIo.cjs'
+      - 'scripts/lib/plcIo.cjs'
       - 'src/core/io/controllerTag.ts'
       - 'src/editor/controller/plcLinks.ts'
       - 'src/editor/links/**'

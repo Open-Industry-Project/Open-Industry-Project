@@ -7,8 +7,8 @@ body:
     attributes:
       label: What are you trying to do?
       description: >
-        Describe the problem, not the solution. What are you building, and where does the
-        tool get in your way today?
+        Describe what you are building and where you get stuck. Leave out private project
+        details, customer names and room links.
     validations:
       required: true
 
@@ -30,7 +30,7 @@ body:
         - Part SDK and custom parts
         - Rendering
         - Collaboration
-        - Desktop (Electron) shell
+        - Desktop shell
         - Other / not sure
     validations:
       required: true
@@ -40,17 +40,14 @@ body:
     attributes:
       label: How does this fit the project's purpose?
       description: >
-        Open Industry Project is for designing, programming, simulating, and validating
-        industrial automation systems. Requests that strengthen one of those four are
-        easier to accept. A sentence here helps.
+        How would this help someone design, program, simulate or validate an automation system?
 
   - type: textarea
     id: alternatives
     attributes:
       label: Alternatives you have considered
       description: >
-        Including a workaround you are using today, or a way to do this with a custom part
-        rather than an engine change.
+        Describe any workarounds you have tried, including custom parts.
 
   - type: checkboxes
     id: sdk
