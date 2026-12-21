@@ -1,0 +1,17 @@
+[workspace]
+members = ["kernel", "guided", "replay", "contact", "rigid", "motion", "renderer", "runtime"]
+default-members = ["kernel", "guided", "replay", "contact", "rigid", "motion", "runtime"]
+resolver = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.release.package.libm]
+opt-level = "z"
+
+[profile.web]
+inherits = "release"
+opt-level = "s"

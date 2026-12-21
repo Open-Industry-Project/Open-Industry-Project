@@ -1,0 +1,35 @@
+[package]
+name = "oip-renderer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "render-factory"
+path = "src/main.rs"
+
+[features]
+default = ["webgpu"]
+webgpu = ["wgpu/webgpu"]
+webgl = ["wgpu/webgl"]
+
+[dependencies]
+oip-motion = { path = "../motion", features = ["embedded"] }
+futures-channel = "0.3"
+bytemuck = { version = "1.25", features = ["derive"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "dx12", "vulkan", "metal"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.127"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "0.4"
+png = "0.17"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+oip-contact = { path = "../contact" }
