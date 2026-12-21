@@ -276,11 +276,11 @@ export interface CameraFeedInfo extends CameraSpec {
   link: string
 }
 
-/** One picture: RGBA, 8 bits a channel, rows top to bottom, with the camera that took it. */
-export interface CameraFrame {
-  camera: CameraFeedInfo
-  rgba: Uint8Array<ArrayBuffer>
-}
+/** One picture, rows top to bottom, with the camera that took it: 8-bit RGBA from a colour camera, or 16-bit
+ *  view-axis distances in millimetres from a depth camera (0: no return). */
+export type CameraFrame =
+  | { camera: CameraFeedInfo; rgba: Uint8Array<ArrayBuffer> }
+  | { camera: CameraFeedInfo; mm: Uint16Array<ArrayBuffer> }
 
 /** a live sim box hit by a pointer ray: its stable body id, owning part (if any), and live pose/size */
 export interface BoxPick {

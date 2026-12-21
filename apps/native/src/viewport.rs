@@ -1060,7 +1060,7 @@ impl Viewport {
                 continue;
             }
             // The ring is only borrowed while applying the preceding edits.
-            if matches!(op, 23 | 24 | 37 | 47) {
+            if matches!(op, 23 | 24 | 37 | 47 | 50) {
                 drop(publication.take());
             }
             match op {
@@ -1143,6 +1143,25 @@ impl Viewport {
                     let pending = self.renderer()?.preview(vp, width, height, &rows)?;
                     self.check()?;
                     return Ok(Outcome::Deferred(Box::new(move || block_on(pending))));
+                }
+                50 => {
+                    let width = batch.word()?;
+                    let height = batch.word()?;
+                    let far = batch.float()?;
+                    let noise = batch.float()?;
+                    let seed = batch.word()?;
+                    let vp = batch.fixed()?;
+                    if !batch.0.is_empty() {
+                        return Err("Trailing commands after native depth capture".into());
+                    }
+                    let pending = self
+                        .renderer()?
+                        .capture_depth(vp, width, height, far, noise, seed)?;
+                    self.check()?;
+                    return Ok(Outcome::Deferred(Box::new(move || {
+                        block_on(pending)
+                            .map(|mm| mm.into_iter().flat_map(u16::to_le_bytes).collect())
+                    })));
                 }
                 26 => {
                     self.renderer()?;

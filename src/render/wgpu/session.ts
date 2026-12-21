@@ -167,6 +167,11 @@ export class Session {
       if (this.closed || this.released || !('capture' in this.viewer)) throw Error('Camera unavailable')
       this.flush()
       return this.viewer.capture(matrix, w, h)
+    }, async (matrix, w, h, far, noise, seed) => {
+      if (this.released) await this.reveal()
+      if (this.closed || this.released || !('capture_depth' in this.viewer)) throw Error('Camera unavailable')
+      this.flush()
+      return this.viewer.capture_depth(matrix, w, h, far, noise, seed)
     })
     this.navigation = new Navigation(canvas, this.queries, wake, v => this.tools.flySpeed(v))
     this.tools = new Annotations(container, this.navigation, this.factory, table, callbacks.presenting)

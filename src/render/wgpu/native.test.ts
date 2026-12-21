@@ -153,6 +153,8 @@ it('sends the follow anchor with every draw while following, and once to stop', 
   camera[12] = 0
 })
 
+const f32Bits = (v: number) => new Uint32Array(Float32Array.of(v).buffer)[0]!
+
 it('sends the gizmo anchor while tracking live rows, retains when still, and clears once', async () => {
   const { viewer, requests } = await start()
   const draw = async () => {
@@ -161,7 +163,6 @@ it('sends the gizmo anchor while tracking live rows, retains when still, and cle
     await new Promise<void>(show => viewer.afterPresent(show))
     return requests.slice(count).map(r => [...r.words.subarray(0, -19)])
   }
-  const f32Bits = (v: number) => new Uint32Array(Float32Array.of(v).buffer)[0]!
   viewer.resize(900, 600, { left: 0, top: 0, width: 600, height: 400 })
   await draw()
   viewer.gizmo(0, 0, [0, 0, 0], new Uint32Array(0), 0)
@@ -806,6 +807,12 @@ it('renders offscreen captures and row-filtered previews over HTTP and retries s
   const preview = await viewer.preview(camera, 2, 2, new Uint32Array([3, 7]))
   expect([...preview]).toEqual([...thumb])
   expect([...requests.at(-1)!.words]).toEqual([47, 2, 2, 64, ...camera, 8, 3, 7])
+
+  const depth = new Uint16Array([0, 800, 1200, 65535])
+  replyOnce(new Response(new Uint8Array(depth.buffer)))
+  const depthShot = await viewer.capture_depth(camera, 2, 2, 50, 0.001, 42)
+  expect([...depthShot]).toEqual([...depth])
+  expect([...requests.at(-1)!.words]).toEqual([50, 2, 2, f32Bits(50), f32Bits(0.001), 42, 64, ...camera])
 
   const stream = new PoseStream()
   const frame = cargoFrame(1)

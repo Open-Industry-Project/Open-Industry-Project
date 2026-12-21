@@ -1186,9 +1186,11 @@ mod tests {
                     json!({"error":"no such camera"})
                 } else {
                     count += 1;
+                    // Depth cameras answer PNG even when the client asked for JPEG.
+                    let out_fmt = if cam == "depth1" { "png" } else { fmt };
                     json!({
                         "bytes": BASE64_STANDARD.encode([0x89, 0x50, 0x4e, 0x47]),
-                        "format": fmt,
+                        "format": out_fmt,
                         "time": 1.5,
                         "fps": 30.0,
                     })
@@ -1196,7 +1198,7 @@ mod tests {
                 if let Some(tx) = responder.calls.lock().unwrap().remove(&id) {
                     let _ = tx.send(answer);
                 }
-                if count >= 2 {
+                if count >= 3 {
                     responder.live_command("rotate", &Value::Null);
                 }
             }
@@ -1221,11 +1223,23 @@ mod tests {
         assert!(frame.starts_with("HTTP/1.1 200"));
         assert!(frame.contains("Content-Type: image/png"));
         assert!(frame.contains("X-OIP-Time: 1.5"));
+        // Depth camera ignores default JPEG format and answers image/png.
+        let depth_frame = raw("/v1/cameras/depth1/frame");
+        assert!(depth_frame.starts_with("HTTP/1.1 200"));
+        assert!(depth_frame.contains("Content-Type: image/png"));
         // MJPEG feed -> 200 multipart/x-mixed-replace, ends cleanly when token rotates
         let feed = raw("/v1/cameras/cam1/feed?fps=60&format=jpeg");
         assert!(feed.starts_with("HTTP/1.1 200"));
         assert!(feed.contains("multipart/x-mixed-replace; boundary=oipframe"));
         assert!(feed.contains("--oipframe\r\nContent-Type: image/jpeg"));
+        // Wait: token rotated after feed closed above; restore token and test depth feed.
+        {
+            let mut link = page.live.lock().unwrap();
+            link.token = "tok".into();
+        }
+        let depth_feed = raw("/v1/cameras/depth1/feed?fps=60&format=jpeg");
+        assert!(depth_feed.starts_with("HTTP/1.1 200"));
+        assert!(depth_feed.contains("--oipframe\r\nContent-Type: image/png"));
         page.close();
         let _ = worker.join();
     }

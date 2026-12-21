@@ -2,6 +2,7 @@
 // one, encoded for the shell to send. The view draws the picture (render/api.ts); nothing is drawn
 // while no client asks.
 
+import { focalPx } from '../../core/parts/partCamera'
 import type { CameraFeedInfo, CameraFrame } from '../../render/api'
 
 export type CameraFormat = 'jpeg' | 'png'
@@ -15,17 +16,20 @@ export interface LiveFrame {
   bytes: Uint8Array
 }
 
+/** A camera as listed by GET /v1/cameras: includes pinhole intrinsics in pixels (top-left pixel centre at 0, 0). */
+export type LiveCameraInfo = CameraFeedInfo & { fx: number; fy: number; cx: number; cy: number }
+
 /** What the live link asks of the cameras. */
 export interface LiveCameras {
-  list(): CameraFeedInfo[]
+  list(): LiveCameraInfo[]
   frame(id: string, format: CameraFormat, quality: number): Promise<LiveFrame | null>
 }
 
 /** the canvas pictures are encoded on, kept while their size holds */
 let canvas: OffscreenCanvas | null = null
 
-/** A frame as the image file a client is sent. */
-async function encodeFrame({ camera: { width, height }, rgba }: CameraFrame, format: CameraFormat, quality: number): Promise<Uint8Array> {
+/** A colour picture as the image file a client is sent. */
+async function encodeColor(rgba: Uint8Array<ArrayBuffer>, width: number, height: number, format: CameraFormat, quality: number): Promise<Uint8Array> {
   if (canvas?.width !== width || canvas.height !== height) canvas = new OffscreenCanvas(width, height)
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('no 2D canvas to encode a camera frame')
@@ -34,14 +38,25 @@ async function encodeFrame({ camera: { width, height }, rgba }: CameraFrame, for
   return new Uint8Array(await blob.arrayBuffer())
 }
 
-/** The cameras of the parts `feeds` draws. `time`: the simulated seconds now. */
+function withIntrinsics(c: CameraFeedInfo): LiveCameraInfo {
+  const f = focalPx(c)
+  return { ...c, fx: f, fy: f, cx: c.width / 2 - 0.5, cy: c.height / 2 - 0.5 }
+}
+
+/** The cameras of the parts `feeds` draws. `time`: the simulated seconds now. Depth cameras always emit 16-bit PNG. */
 export function liveCameras(feeds: { list(): CameraFeedInfo[]; capture(id: string): Promise<CameraFrame | null> }, time: () => number): LiveCameras {
   return {
-    list: () => feeds.list(),
+    list: () => feeds.list().map(withIntrinsics),
     async frame(id, format, quality) {
       const at = time()
       const frame = await feeds.capture(id)
-      return frame && { fps: frame.camera.fps, time: at, format, bytes: await encodeFrame(frame, format, quality) }
+      if (!frame) return null
+      const { width, height, fps } = frame.camera
+      if ('mm' in frame) {
+        const { encodePng16 } = await import('./png16')
+        return { fps, time: at, format: 'png', bytes: encodePng16(frame.mm, width, height) }
+      }
+      return { fps, time: at, format, bytes: await encodeColor(frame.rgba, width, height, format, quality) }
     },
   }
 }

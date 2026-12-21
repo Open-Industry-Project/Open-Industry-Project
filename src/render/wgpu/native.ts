@@ -800,6 +800,15 @@ export class NativeViewer implements ScenePort {
   capture(camera: Float32Array, width: number, height: number): Promise<Uint8Array<ArrayBuffer>> {
     return this.preview(camera, width, height, noPages)
   }
+  capture_depth(camera: Float32Array, width: number, height: number, far: number, noise: number, seed: number): Promise<Uint16Array<ArrayBuffer>> {
+    if (this.error) return Promise.reject(this.error)
+    this.lastPick = undefined
+    this.dirty ||= this.batch.bytes > 0 || this.driving
+    this.driving = false
+    this.batch.add(50, width, height, f32(far), f32(noise), seed >>> 0, camera)
+    const packet = this.batch.take(true)
+    return this.postOffscreen(packet, width * height * 2).then(bytes => new Uint16Array(bytes.buffer, bytes.byteOffset, width * height))
+  }
   preview(camera: Float32Array, width: number, height: number, rows: Uint32Array): Promise<Uint8Array<ArrayBuffer>> {
     if (this.error) return Promise.reject(this.error)
     this.lastPick = undefined

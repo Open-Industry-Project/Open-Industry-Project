@@ -5,7 +5,7 @@ import { memoryTable, type WatchValue } from '../../core/watchTable'
 import { compile } from '../../plc/compile'
 import { liveChanges } from '../controller/liveChanges'
 import { LiveSourceState } from '../controller/liveSource'
-import { LiveLinkSession, type LiveLinkApi, type LiveSource, type LiveWant } from './liveLink'
+import { LiveLinkSession, liveCameras, type LiveLinkApi, type LiveSource, type LiveWant } from './liveLink'
 
 type Table = Record<string, WatchValue>
 
@@ -470,5 +470,30 @@ describe('what a client of the live link changes', () => {
     expect([c.control('reload'), did]).toEqual([null, ['reload']])
     expect(c.control('load')).toBe('not an action')
     expect([c.control('stop'), s.running]).toEqual([null, false])
+  })
+
+  it('lists camera intrinsics and encodes depth camera frames as 16-bit PNG regardless of requested format', async () => {
+    const cam = {
+      id: 'p1/eye', partId: 'p1', link: 'eye',
+      fovDeg: 60, width: 640, height: 480, fps: 15, near: 0.05, far: 50, depth: true, noise: 0.001,
+    }
+    const cams = liveCameras({
+      list: () => [cam],
+      capture: async (id) => (id === 'p1/eye' ? { camera: { ...cam, width: 2, height: 1 }, mm: new Uint16Array([800, 1200]) } : null),
+    }, () => 4.25)
+
+    const [listed] = cams.list()
+    expect(listed).toMatchObject({ id: 'p1/eye', depth: true, noise: 0.001, cx: 319.5, cy: 239.5 })
+    expect(listed!.fx).toBeCloseTo(240 / Math.tan(Math.PI / 6), 6)
+    expect(listed!.fy).toBeCloseTo(listed!.fx, 6)
+
+    const frame = await cams.frame('p1/eye', 'jpeg', 0.85)
+    expect(frame).not.toBeNull()
+    expect(frame!.format).toBe('png')
+    expect(frame!.time).toBe(4.25)
+    expect(frame!.fps).toBe(15)
+    expect(frame!.bytes[24]).toBe(16)
+    expect(frame!.bytes[25]).toBe(0)
+    expect(await cams.frame('missing', 'jpeg', 0.85)).toBeNull()
   })
 })
