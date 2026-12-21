@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Palletizing line · Open Industry Project</title>
+  <link rel="icon" href="data:,">
+  <style>/* styles */</style>
+</head>
+<body>
+  <header>
+    <img alt="Open Industry Project" id="mark" width="30" height="28">
+    <h1>Palletizing line</h1>
+    <span class="badge">3D replay</span>
+    <span class="space"></span>
+    <button id="top" title="Top view" aria-label="Top view" aria-pressed="false">
+      <svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v10h12M9 10H3M15 14v6"/></svg>
+      <span>Top view</span>
+    </button>
+    <button id="reset" title="Reset camera" aria-label="Reset camera">
+      <svg viewBox="0 0 24 24"><path d="M3 10V4m0 6h6M3.5 10a9 9 0 1 1 1.4 7"/><circle cx="12" cy="12" r="2.5"/></svg>
+      <span>Reset</span>
+    </button>
+    <button id="guide" title="Viewer controls" aria-label="Viewer controls" popovertarget="controls">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.8 2.8 0 1 1 4.4 2.3c-1 .7-1.6 1.1-1.6 2.4M12 17h.01"/></svg>
+    </button>
+  </header>
+  <main>
+    <canvas tabindex="0" id="scene" aria-label="Interactive 3D palletizing line" aria-describedby="controls"></canvas>
+    <div id="status" role="status"><div class="spinner"></div><span>Loading the palletizing line…</span></div>
+    <aside id="selection" hidden>
+      <div><strong id="part-name"></strong><code id="part-id"></code></div>
+      <button id="clear" aria-label="Clear selection" title="Clear selection">
+        <svg viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></svg>
+      </button>
+    </aside>
+    <div id="controls" popover>
+      <h2>Viewer controls</h2>
+      <dl>
+        <dt>Orbit</dt><dd>Drag</dd>
+        <dt>Pan</dt><dd>Right-drag or Shift + drag</dd>
+        <dt>Zoom</dt><dd>Scroll or pinch</dd>
+        <dt>Inspect</dt><dd>Click a part</dd>
+        <dt>Play or pause</dt><dd>Space</dd>
+        <dt>Step a frame</dt><dd>← or →</dd>
+      </dl>
+      <p id="recording"></p>
+    </div>
+  </main>
+  <footer>
+    <div id="transport">
+      <button id="play" aria-label="Play" title="Play">
+        <svg class="play" viewBox="0 0 24 24"><path d="M6 4v16l14-8z"/></svg>
+        <svg class="pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+      </button>
+      <button id="back" title="Previous frame" aria-label="Previous frame">
+        <svg viewBox="0 0 24 24"><path d="M5 5v14M19 5 8 12l11 7z"/></svg>
+      </button>
+      <button id="forward" title="Next frame" aria-label="Next frame">
+        <svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l11 7-11 7z"/></svg>
+      </button>
+    </div>
+    <div class="time"><span id="time">0:00.0</span><span class="total"> / <span id="end"></span></span></div>
+    <input type="range" id="timeline" min="0" step="0.001" value="0" aria-label="Replay time">
+    <label id="jump" title="Jump to a robot command">
+      <svg viewBox="0 0 24 24"><path d="M5 21V4m0 1c5-5 9 4 15-1v10c-6 5-10-4-15 1"/></svg>
+      <span>Events</span>
+      <select aria-label="Jump to a robot command" id="events">
+        <option value="" disabled selected>Robot commands</option>
+        <option value="pick">First pick</option>
+        <option value="place">First place</option>
+      </select>
+    </label>
+    <label id="rate" title="Playback speed">
+      <span>1×</span>
+      <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      <select id="speed" aria-label="Playback speed">
+        <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+        <option selected value="1">1×</option><option value="2">2×</option>
+      </select>
+    </label>
+    <button id="fullscreen" title="Enter fullscreen" aria-label="Enter fullscreen">
+      <svg viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg>
+    </button>
+  </footer>
+  <script type="application/octet-stream" id="data"><!-- recording --></script>
+  <script type="text/plain" id="licenses"><!-- notices --></script>
+  <script type="module">/* module */</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "outDir": "../../.types/viewer-mcp"
+  },
+  "references": [
+    { "path": ".." },
+    { "path": "../../src/core" },
+    { "path": "../../src/render" }
+  ],
+  "include": ["*.ts"]
+}

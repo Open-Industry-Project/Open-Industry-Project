@@ -1,0 +1,18 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "..",
+    "outDir": "../.types/viewer",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "webxr"]
+  },
+  "references": [
+    { "path": "../src/core" },
+    { "path": "../src/plc" },
+    { "path": "../src/sim" },
+    { "path": "../src/render" },
+    { "path": "../src/editor" }
+  ],
+  "include": ["*.ts", "../scripts/lib/capturePalletizer.ts", "../scripts/lib/embeddedDemo.ts"]
+}

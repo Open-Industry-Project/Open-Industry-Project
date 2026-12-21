@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Palletizer replay · Embed example</title>
+  <link rel="icon" href="data:,">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 5vh 4vw; color: #172330; background: #edf1f5; font: 15px/1.5 system-ui,sans-serif; }
+    main { margin: auto; max-width: 1080px; }
+    h1 { font-size: clamp(20px, 3vw, 30px); font-weight: 600; margin: 0 0 .65em; letter-spacing: -.03em; }
+    iframe { display: block; width: 100%; height: clamp(340px, 67vw, 72vh); border: 0; border-radius: 12px; box-shadow: 0 6px 28px #132f451c; }
+    p { color: #556675; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Inspect the palletizing line</h1>
+    <iframe src="./palletizer.html#selection" title="Palletizer replay" allowfullscreen sandbox="allow-scripts"></iframe>
+    <p id="selection" role="status">Select a machine to see its name, identifier and simulation time here.</p>
+  </main>
+  <script>
+    const frame = document.querySelector('iframe')
+    const output = document.querySelector('#selection')
+    const hint = output.textContent
+    window.addEventListener('message', e => {
+      if (e.source !== frame.contentWindow || e.data?.type !== 'oip:selection') return
+      const { id, name, time } = e.data
+      output.textContent = id ? [name, id, 'Simulation time ' + time.toFixed(2) + ' s'].join(' · ') : hint
+    })
+  </script>
+</body>
+</html>
