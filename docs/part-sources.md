@@ -181,7 +181,7 @@ parts/<slug>/assets/<sha256>.glb     (or .webp, ...)
 ```
 
 The [Windows installer](native-services.md#windows-x64-packages) registers `.oip`
-and `.oippart`. Opening a project archive imports a new project and leaves the
+and `.oippart`. The macOS app bundle declares both types. Opening a project archive imports a new project and leaves the
 archive unchanged. The reader also accepts legacy `.part.json` and flat `.oip` files.
 
 The reader restores file contents to base64 `data` in memory. A shipped asset can

@@ -77,7 +77,7 @@ and building a part from a model.
 
 ## Desktop, collaboration and agents
 
-- [Windows desktop editor](native-desktop.md) - the Rust + CEF desktop app with DirectX 12 and native physics
+- [Desktop editor](native-desktop.md) - the Rust + CEF app for Windows, Linux and macOS with native rendering and physics
 - [Standalone Rust simulation](native-world.md) - run projects and saved tests without the editor
 - [Factory scene preparation](native-loading.md) - prepare and upload repeated stations
 - [Desktop services](native-services.md) - local MCP, Live Link, folder grants, and TCP PLC sockets

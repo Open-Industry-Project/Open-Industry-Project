@@ -17,7 +17,7 @@ run on a separate thread in this host.
   tick, starting at the world's current step. A restored checkpoint can
   continue without a live timer. Tests use the same automatic plan as browser
   Play. [Replay](physics-migration.md#compatibility) uses the recorded layout.
-- **[Windows desktop Play](native-desktop.md#simulation-and-plc-execution)**
+- **[Desktop Play](native-desktop.md#simulation-and-plc-execution)**
   uses the [Rust factory world](factory-world.md) for supported plans, including
   headless execution. The [script worker](../src/sim/worker.ts)
   runs the shared worker logic and part SDK in Chromium when required.
@@ -63,9 +63,9 @@ flowchart LR
 
 | Host | World commands and snapshots | PLC scan modules |
 | --- | --- | --- |
-| Windows | Desktop worker and native process | Wasmtime |
+| Desktop | Desktop worker and native process | Wasmtime |
 | Browser | Web Worker and linked Wasm world | WebAssembly instances in the worker |
-| Headless | Project files, CLI and worker pipe | Wasmtime on Windows or WebAssembly in Node |
+| Headless | Project files, CLI and worker pipe | Wasmtime in `oip-headless` or WebAssembly in Node |
 
 The [step contract](#one-fixed-step) defines how the PLC, parts and physics
 use the [signal bus](#signal-ownership). The [OIP runtime](oip-runtime.md)
@@ -171,7 +171,7 @@ previous values for each placement. The script worker uses
 [BehaviorBus](../src/sim/behaviorBus.ts) with the same two directional images.
 A name can exist in both directions with different values.
 
-The [Windows service](native-services.md#desktop-polling) connects the external
+The [desktop service](native-services.md#desktop-polling) connects the external
 PLC clients. The [Modbus](../engine/modbus), [S7](../engine/s7) and
 [SLMP](../engine/slmp) modules share packet validation and encoding across
 the native service and WebAssembly. The network runs on wall time. The
@@ -395,7 +395,7 @@ Short time values carry the bits of a double in milliseconds. Long times
 carry signed integer nanoseconds. Calendar construction errors keep their
 source positions. Invalid input text converts to zero.
 
-The [Windows linker](../engine/plc-host/src/math.rs) calls these routines
+The [native linker](../engine/plc-host/src/math.rs) calls these routines
 directly. [The browser adapter](../src/plc/scanText.ts) instantiates the
 same code in a separate Wasm memory on first use. It copies the bounded
 UTF-16 field and returns formatted text in four packed 64-bit words per

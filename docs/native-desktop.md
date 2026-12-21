@@ -1,13 +1,13 @@
-# Windows native editor
+# Native desktop editor
 
-The [Windows desktop app](../apps/native) opens the palletizer in the
+The [desktop app](../apps/native) opens the palletizer in the
 React editor. Rust owns the window and draws the viewport
-through [oip-renderer](../engine/renderer) on DirectX 12. The
+through [oip-renderer](../engine/renderer). The
 [Chromium Embedded Framework](https://github.com/chromiumembedded/cef) (CEF)
 draws the editor interface as a transparent layer above the viewport.
 For the palletizer and supported OIP Script scenes, the editor runs Play,
 Replay and PLC checks in a [standalone Rust worker](native-world.md)
-(`oip-headless.exe`). It handles commands, scheduling, world updates,
+(`oip-headless`). It handles commands, scheduling, world updates,
 contacts, component execution and PLC compilation.
 The [Wasmtime host](../engine/plc-host) executes the compiled scan modules.
 Projects using JavaScript `behavior.js` parts or external controller
@@ -17,19 +17,44 @@ The desktop app also supports project folders, file watching, TCP PLC
 connections, MCP and Live link. See [native services](native-services.md)
 for supported transports and permissions.
 
+## Platforms
+
+| | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Architecture | x64 | x64 | arm64, x64 |
+| Graphics | DirectX 12 | Vulkan, on X11 or Wayland | Metal |
+| Editor and viewport | Two DirectComposition layers | One wgpu surface | One wgpu surface |
+| Chromium frames | Shared GPU texture | CPU buffer | CPU buffer |
+| Title bar | Drawn by the editor | Drawn by the system | Drawn by the system |
+| Dialogs and folder picker | Win32 | `zenity` or `kdialog` | `osascript` |
+| 3D mouse through the host | Raw Input | No | No |
+| Staged release | `oip-native.exe` | `oip-native` | `Open Industry Project.app` |
+| Packaging | [MSIX](native-services.md#windows-x64-packages) | None | None |
+
+[desktop.yml](../.github/workflows/desktop.yml) builds all three platforms, with macOS on arm64.
+It runs the Rust and headless tests and compares native results with Wasm on each. It opens no
+editor window. `npm run native:verify` covers the window.
+
 ## Run it
 
-Use Windows 11 x64 with a DirectX 12 driver, the MSVC
-Rust toolchain, Visual Studio C++ build tools, a Windows SDK and Node 24 or later.
-The build script requires Windows `tar` with bzip2 support to unpack the Chromium SDK.
+Every platform needs a Rust toolchain, Node 24 or later and a driver for its graphics API.
+
+- **Windows:** Windows 11, the MSVC Rust toolchain, Visual Studio C++ build tools and a Windows SDK.
+  The build script requires Windows `tar` with bzip2 support to unpack the Chromium SDK.
+- **Linux:** the libraries Chromium loads. The Linux job in
+  [desktop.yml](../.github/workflows/desktop.yml) lists the Ubuntu 24.04 packages. Install `zenity`
+  or `kdialog` for the folder picker and the approval dialogs.
+- **macOS:** the Xcode command line tools.
+
 Install the web dependencies with `npm ci`. Run these commands in the repository root.
+On Linux and macOS, leave `.exe` off the program names below.
 
 | Command | Result |
 | --- | --- |
 | `npm run native` | Build and launch from `apps/native/target/desktop-dev/`. Reuses the optimized web editor when it is up to date. |
 | `npm run native:dev` | Launch from `apps/native/target/desktop-dev/` with Vite HMR proxied through the native loopback host (add `-- --no-rust` to reuse an existing native binary; set `OIP_DEV_URL` to attach to an existing Vite server). |
 | `npm run native:build` | Build the production editor, compile Rust in release mode and stage the application. |
-| `npm run native:package` | Package the staged release with the Windows SDK. See [native services](native-services.md) for signing and updates. |
+| `npm run native:package` | Package the staged Windows release as MSIX with the Windows SDK. See [native services](native-services.md) for signing and updates. |
 | `npm run native:headless` | Compile the palletizer and run 90 simulated seconds in the standalone Rust executable. |
 | `npm run native:headless:build` | Embed the compiled palletizer in `apps/native/target/release/oip-headless.exe`. |
 | `npm run native:headless:verify` | Compare world and PLC checkpoints against the Wasm engine and operate six controls. |
@@ -41,14 +66,17 @@ Install the web dependencies with `npm ci`. Run these commands in the repository
 | `npm run native:verify` | After a release build, test the solver, compiler service, PLC diagnostics and live edits, window composition, input, crash recovery, outside connections and the browser comparison. The editor checks require Playwright and a GPU. |
 | `cargo test --release --locked --manifest-path apps/native/Cargo.toml` | Check the command reader and asset boundary. |
 
-The first Windows build downloads the matching [CEF SDK](#chromium)
+The first build downloads the matching [CEF SDK](#chromium)
 and builds Wasmtime. Compiling Cranelift for the first time can take
-several minutes. Launch the staged application from Explorer or PowerShell.
+several minutes. On Windows, launch the staged application from Explorer or PowerShell.
 
 ```powershell
 npm.cmd run native:build
 .\apps\native\target\desktop\oip-native.exe
 ```
+
+On Linux run `apps/native/target/desktop/oip-native`. On macOS open
+`apps/native/target/desktop/Open Industry Project.app`.
 
 ### Load a project or run headlessly
 
@@ -98,17 +126,22 @@ script worker for comparison.
 `OIP_NATIVE_EXE` overrides the test executable path.
 
 Keep the whole folder together. The [build script](../scripts/native.mjs)
-puts the optimized editor in `dist` and stages `oip-headless.exe` and
-Chromium beside `oip-native.exe`. Node is a build and test dependency.
+puts the optimized editor in `dist` and stages `oip-headless` and
+Chromium beside `oip-native`. On macOS they go inside the app bundle. Node is a build and test dependency.
 The [desktop workspace](../apps/native/Cargo.toml) keeps winit and CEF
 dependencies out of the engine workspace. After changing shared Rust code,
 [rebuild the corresponding browser modules](unified-engine.md#rebuilding-the-engine)
-before running `npm run native:build` for a comparison. This shell selects
-DX12 to use DirectComposition. The headless renderer can still use Vulkan.
+before running `npm run native:build` for a comparison. On Windows
+this shell selects DX12 to use DirectComposition. The headless renderer can still use Vulkan.
 
 The default launch opens a fresh demo. Save a project to keep edits.
-The editor stores local projects in the Chromium profile under
-`%LOCALAPPDATA%\OpenIndustryProject\NativeCEF`. The regular launch
+The editor stores local projects in the Chromium profile, `NativeCEF` in the app data folder:
+
+- **Windows:** `%LOCALAPPDATA%\OpenIndustryProject`
+- **Linux:** `$XDG_CONFIG_HOME/OpenIndustryProject`, or `~/.config/OpenIndustryProject`
+- **macOS:** `~/Library/Application Support/OpenIndustryProject`
+
+The regular launch
 reserves `127.0.0.1:28173` for a stable storage origin and fails if another
 process owns the port. Only one process can use the profile at a time.
 A second launch brings the first window forward and exits. With `--project`,
@@ -119,18 +152,21 @@ ephemeral port and a fresh profile.
 
 The [cef crate](https://github.com/tauri-apps/cef-rs) supplies the bindings. Its
 version in [Cargo.lock](../apps/native/Cargo.lock) names the SDK that belongs to
-it. [nativeCef.mjs](../scripts/lib/nativeCef.mjs) downloads that SDK once
-(181 MB), checks its SHA-256 and unpacks it into
+it. [nativeCef.mjs](../scripts/lib/nativeCef.mjs) downloads the platform's SDK once
+(181 MB on Windows), checks its checksum and unpacks it into
 `apps/native/target/cef-<version>`. To move to a new version, change the crate's
-version, run `cargo update -p cef` and put the new archive's name and checksum into the script.
+version, run `cargo update -p cef` and put the new archive names and each platform's checksum
+into the script.
 
 The Windows sandbox requires CEF's launcher. The build stages the SDK's
 `bootstrap.exe` as `oip-native.exe` with the project's name and icon.
 The launcher loads `oip-native.dll` and supplies the sandbox.
+Linux and macOS run the `oip-native` binary directly. The macOS bundle also holds the helper
+apps that Chromium starts.
 
-The staged application omits the WebGPU and software WebGL files because
+The staged Windows application omits the WebGPU and software WebGL files because
 Rust draws the viewport. It includes the full `locales` directory (53 MB).
-Chromium follows the Windows display language and needs the corresponding
+Chromium follows the system display language and needs the corresponding
 locale file to start.
 
 The app turns off Chromium's background services: component and trial updates,
@@ -143,18 +179,24 @@ connection outside this computer.
 ## Window and input
 
 The main window starts maximized on first launch. On close, the app saves its
-normal size, position and maximized state in
-`%LOCALAPPDATA%\OpenIndustryProject\Native\window-state.json`. If the saved
+normal size, position and maximized state in `Native/window-state.json` in the
+[app data folder](#build-and-runtime-files). If the saved
 title bar is off screen, the system chooses a new position. Launches with
 `--bench`, `--width` or `--height` ignore the saved state and leave it unchanged.
 
-[winit](../apps/native/src/chromium.rs) owns every window and its messages. Windows
-allows [two DirectComposition targets](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-createtargetforhwnd)
+[winit](../apps/native/src/chromium.rs) owns every window and its messages.
+
+On Windows, the system allows [two DirectComposition targets](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-createtargetforhwnd)
 in one window, one above the other. The lower one holds the [viewport](../apps/native/src/viewport.rs)'s
 DX12 swapchain. The upper one holds the [editor's picture](../apps/native/src/chromium/overlay.rs)
 and covers the whole client area. Either side presents without waking the other. The
 scene keeps moving while the page is busy, and a still scene is not drawn again while
 the page animates.
+
+On Linux and macOS, one wgpu surface covers the window. The
+[compositor](../apps/native/src/viewport/composite.rs) draws the scene into its rectangle, then
+blends the editor's picture on top in the same pass. A change to the page alone reuses the last
+scene.
 
 The editor's root, body and viewport backgrounds are transparent.
 The editor keeps a transparent HTML canvas as its input element. It creates no
@@ -162,6 +204,7 @@ graphics context there. The page draws the editor's dock panels, toolbar,
 drop-downs, tooltips, loading cover, menus and dialogs above the scene. The native renderer
 draws selection, gizmos and scene annotations. One DOM owns focus and hit testing.
 
+Linux and macOS keep the system title bar. On Windows,
 [frame.rs](../apps/native/src/chromium/frame.rs) drops the OS caption bar with
 `WM_NCCALCSIZE` while keeping `WS_CAPTION` and `WS_THICKFRAME` for Windows 11
 rounded corners, drop shadow, resize borders, Aero Snap and the Snap Layouts
@@ -174,7 +217,7 @@ returns `HTCAPTION` over empty toolbar space and `HTMINBUTTON` / `HTMAXBUTTON` /
 
 ### The editor's picture
 
-Chromium draws the page into a shared GPU texture. The texture is
+On Windows, Chromium draws the page into a shared GPU texture. The texture is
 available only during the paint callback on the UI thread, which also
 processes input and picks. The app copies it into one of two textures
 on the compute queue. The graphics queue can then copy the result into
@@ -184,13 +227,18 @@ app skips the paint and requests another.
 In a busy scene, the callback waited 0.5 ms on the compute queue,
 1.2 ms on the copy queue and up to 22 ms on the graphics queue.
 
+On Linux and macOS, Chromium paints into a CPU buffer. The
+[overlay store](../apps/native/src/chromium/overlay_unix.rs) keeps the latest picture for the
+compositor to upload.
+
 The page paints only when something in it changes. A dedicated VSync thread in
-[vsync.rs](../apps/native/src/chromium/vsync.rs) waits on DWM VBlank (`DwmFlush`)
+[vsync.rs](../apps/native/src/chromium/vsync.rs) waits on DWM VBlank (`DwmFlush`) on Windows, or
+on a timer at the monitor's refresh rate elsewhere,
 and drives Chromium's external `BeginFrame` so `requestAnimationFrame` stays in
 phase with the display, including fractional refresh rates. The native viewport
 prefers `PresentMode::Mailbox` when available (falling back to `Fifo`) so the
-newest camera frame replaces an unpresented frame on the next DWM scanout.
-Chromium and the viewport can use different graphics adapters. The app
+newest camera frame replaces an unpresented frame on the next scanout.
+On Windows, Chromium and the viewport can use different graphics adapters. The app
 identifies the adapter by opening the shared texture. If Chromium cannot
 use the GPU, the app copies pixels through an upload buffer.
 
@@ -202,7 +250,8 @@ wheel navigation and dragging use the browser editor's input handlers.
 The native host supplies the window functions that CEF needs in windowless mode.
 
 - **Cursors and dragging.** The host displays Chromium's cursor and drag
-  image. External files arrive through an OLE drop target.
+  image. External files arrive through an OLE drop target on Windows and winit's
+  file events elsewhere.
 - **Pointer lock.** Freelook and walk mode confine the pointer to the window
   and use relative hardware movement (`DeviceEvent::MouseMotion`). Absolute
   pointers and synthetic test messages use cursor deltas.
@@ -214,10 +263,10 @@ The native host supplies the window functions that CEF needs in windowless mode.
 - **Text input methods.** The candidate window follows the caret. A click
   or loss of keyboard focus preserves unfinished text. Password fields
   receive typed characters directly.
-- **Pens.** The host uses Windows mouse events for pen input because winit
+- **Pens.** On Windows, the host uses mouse events for pen input because winit
   reports the pen as a finger.
-- **3D mice.** [mouse3d.rs](../apps/native/src/chromium/mouse3d.rs) registers for
-  Windows Raw Input multi-axis controllers (`0x01:0x08`) while focused and forwards
+- **3D mice.** On Windows, [mouse3d.rs](../apps/native/src/chromium/mouse3d.rs) registers for
+  Raw Input multi-axis controllers (`0x01:0x08`) while focused and forwards
   HID reports and hot-plug events over CEF IPC (`window.__oipNative.mouse3d`). See
   [3D mouse](mouse3d.md).
 - **Shortcuts.** The page handles New, Open and the simulation keys
@@ -257,9 +306,11 @@ its first frame is ready. Resizing in place would clear its contents.
 - The Windows tests covered a Radeon 780M at 100% and 125% display scale
   on Windows 11 x64. Other GPUs, dual-GPU systems and multi-monitor setups
   remain unverified.
+- The measurements on this page are from Windows. CI does not open the editor
+  window on any platform.
 - Screen readers see an empty window because the app does not forward
-  Chromium's accessibility tree to Windows.
-- The eyedropper samples only its own window. The page follows Windows
+  Chromium's accessibility tree to the system.
+- The eyedropper samples only its own window. The page follows system
   scaling and has no independent zoom.
 - H.264 clips in [tutorials](project-tutorials.md) appear blank because this
   CEF build lacks a decoder. Use VP9 in `.webm` or AV1 in `.mp4`.
@@ -386,7 +437,7 @@ a program follows the run through a [Live link](live-link.md) stream, the page s
 [SimClient](../src/sim/client.ts) starts a [proxy worker](../src/sim/native.worker.ts)
 on first use in the native editor. It opens a stream through the authenticated
 loopback host. The [Rust supervisor](../apps/native/src/simulation.rs) puts
-each child in a Windows job. Closing the stream, replacing the session or
+each child in a job on Windows. On Linux the kernel ends the child if the shell dies. Closing the stream, replacing the session or
 exiting the shell ends the child. Stop freezes the run for recording review.
 
 ### Starting a scene
@@ -394,7 +445,7 @@ exiting the shell ends the child. Stop freezes the run for recording review.
 The [session](../src/sim/nativeWorldSession.ts) collects the initial controls
 and PLC attachment. It sends live placements, package signatures, OIP Script
 sources for parts outside the catalog and controller bindings to
-[oip-headless.exe --worker](../apps/native/headless/src/worker.rs).
+[oip-headless --worker](../apps/native/headless/src/worker.rs).
 The [scene compiler](native-world.md#ownership) checks the signatures and
 rebuilds guided lines, contact bodies, seams, sensors and supported custom rigs
 at the requested frequency. The executable compiles the live PLC source.
@@ -503,7 +554,7 @@ The Rust compiler and the editor import the same
 [motion block declarations](../engine/plc-compiler/src/motion.st).
 The [Rust motion channel](../engine/axis/src/channel.rs) samples each
 axis at the task time. The [native host](../engine/plc-host/src/motion.rs)
-and [browser Wasm binding](../src/plc/typed/blocks.ts) share each controller's
+and [browser Wasm binding](../src/plc/motionChannels.ts) share each controller's
 command queues between ordinary and forced entries. A local checkpoint
 preserves the active plans and queued commands. A restart clears them.
 

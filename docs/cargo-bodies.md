@@ -12,7 +12,7 @@ A project archive carries its own manifest, rig and OIP Script for each product.
 The [Rust scene compiler](../engine/world/src/contact_scene/stock/products.rs)
 resolves a passive product's parameters, mass, attributes and collision pieces at
 placement. Two drums can use the same script and have different diameters and masses.
-Both the Windows and Wasm project readers build the contact shape from the resolved
+Both the native and Wasm project readers build the contact shape from the resolved
 rig pose. Beams use the same pieces. The renderer groups equal shapes by their local
 geometry, independently of the placement and mass.
 

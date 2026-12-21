@@ -107,6 +107,8 @@ struct Shell {
     main: Option<Arc<Window>>,
     windows: HashMap<i32, WindowState>,
     pending_chrome: HashSet<String>,
+    /// Files to open that arrived before the editor's browser did.
+    pending_open: Vec<PathBuf>,
     failure: Option<String>,
     crashed: Option<Instant>,
     serial: i32,
@@ -306,6 +308,7 @@ impl Shell {
                 hidden: false,
             },
         );
+        self.open_pending();
         if self.quitting {
             host.close_browser(1);
         } else {
@@ -322,6 +325,19 @@ impl Shell {
 
     fn editor(&self) -> Option<&WindowState> {
         self.windows.values().find(|state| state.view.panel.is_none())
+    }
+
+    fn open_pending(&mut self) {
+        if self.pending_open.is_empty() || self.editor().is_none() { return; }
+        let paths = std::mem::take(&mut self.pending_open);
+        let Some(state) = self.editor() else { return };
+        let mut queued = false;
+        for path in paths {
+            queued |= state.view.host.queue_open(&path);
+        }
+        if queued {
+            client::run(&state.browser, "window.dispatchEvent(new Event('oip-open-pending'))");
+        }
     }
 
     fn ask(&self, window: &Window, text: &str, choice: bool, warning: bool) -> bool {
@@ -436,18 +452,13 @@ impl ApplicationHandler<Notice> for Shell {
                 if saved || self.failure.is_some() || self.confirm_exit() { self.quit(); }
             }
             Notice::Flushed { .. } => {}
-            Notice::Relaunched(paths) => if let Some(window) = &self.main && !self.quitting {
-                window.set_minimized(false);
-                window.focus_window();
-                if let Some(state) = self.editor() {
-                    let mut queued = false;
-                    for path in paths {
-                        queued |= state.view.host.queue_open(&path);
-                    }
-                    if queued {
-                        client::run(&state.browser, "window.dispatchEvent(new Event('oip-open-pending'))");
-                    }
+            Notice::Relaunched(paths) => if !self.quitting {
+                if let Some(window) = &self.main {
+                    window.set_minimized(false);
+                    window.focus_window();
                 }
+                self.pending_open.extend(paths);
+                self.open_pending();
             },
             Notice::Followed | Notice::DisplayChanged => {
                 if let Some(error) = self.windows.values_mut().find_map(|state| state.place(&self.vsync).err()) {
@@ -654,7 +665,11 @@ fn run(sandbox: *mut u8) -> Result<i32> {
     unsafe { OleInitialize(None) }.map_err(|e| e.to_string())?;
     let events = EventLoop::<Notice>::with_user_event().build().map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
-    mac::install_cr_app_protocol();
+    {
+        mac::install_cr_app_protocol();
+        let proxy = events.create_proxy();
+        mac::on_open_files(move |paths| { let _ = proxy.send_event(Notice::Relaunched(paths)); });
+    }
     let mut application = client::Application::new(Some(events.create_proxy()));
     let languages = languages(bench);
     let settings = cef::Settings {
@@ -684,7 +699,7 @@ fn run(sandbox: *mut u8) -> Result<i32> {
     }
     let mut shell = Shell {
         options, vsync: vsync::Vsync::new(), main_frame: None, main: None, events: events.create_proxy(), windows: HashMap::new(),
-        pending_chrome: HashSet::new(),
+        pending_chrome: HashSet::new(), pending_open: Vec::new(),
         failure: None, crashed: None, serial: 0, flushing: false, flush_deadline: None,
         #[cfg(target_os = "macos")]
         pump_at: None,

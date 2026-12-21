@@ -1,7 +1,7 @@
 # Simulation clock
 
 The [Rust runtime](../engine/runtime/src/lib.rs) schedules Play independently of drawing.
-The browser runs it as Wasm in a Web Worker. The [Windows desktop app](native-desktop.md)
+The browser runs it as Wasm in a Web Worker. The [desktop app](native-desktop.md)
 uses native Rust in the simulation process. The runtime reads elapsed monotonic
 time and chooses how many fixed steps are due.
 
@@ -60,7 +60,7 @@ In the browser, a single default controller can run on a
 Once parts finish writing tags, the simulation worker can request the next
 scans while physics advances. It waits for the result before the next step.
 This is why nothing later in a step may change a part's tags. Multiple
-controllers and the native Windows simulation run the built-in PLC on the
+controllers and the native desktop simulation run the built-in PLC on the
 simulation thread. The [I/O rules](../src/plc/DEVICE-IO.md) are the same.
 
 The [project test runner](../src/sim/projectTestRunner.ts) and input replay

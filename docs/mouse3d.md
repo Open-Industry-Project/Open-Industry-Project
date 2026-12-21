@@ -21,6 +21,8 @@ Three transports feed the same pipeline (`toMotion` with the stored settings, th
 
 ### Windows desktop Raw Input
 
+The Linux and macOS desktop apps do not read a 3D mouse through the host.
+
 The desktop shell uses windowless CEF rendering, which has no WebHID chooser dialog. Instead, `apps/native/src/chromium/mouse3d.rs` registers for Win32 Raw Input multi-axis controllers (`0x01:0x08`) with `RIDEV_DEVNOTIFY` on the main editor window. It omits `RIDEV_INPUTSINK`, so reports arrive only while the window is focused.
 
 - Existing devices are enumerated at startup and on page reload via `GetRawInputDeviceList`. Hot-plug arrival and removal come from `WM_INPUT_DEVICE_CHANGE`.

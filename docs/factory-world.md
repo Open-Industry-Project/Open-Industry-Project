@@ -73,11 +73,11 @@ cargo test --manifest-path apps/native/Cargo.toml --release --locked -p oip-head
 ## From a step to a present
 
 1. The [writer](../apps/native/src/ring.rs) stamps each completed slot with the
-   Windows performance counter, releases the slot, publishes its ID and signals
-   an auto-reset event. Events can coalesce. The reader validates the generation
+   system's monotonic clock, releases the slot, publishes its ID and signals
+   the reader. Events can coalesce. The reader validates the generation
    under the slot lock. The solver skips a busy slot.
-2. [Windows waits](../apps/native/src/wake.rs) combine commands, motion and a
-   high-resolution deadline. Commands have priority. The simulation clock
+2. [Waits](../apps/native/src/wake.rs) combine commands, motion and a
+   deadline. Commands have priority. The simulation clock
    continues to issue fixed steps. The render deadline follows the current
    monitor, checked once a second while presenting, with a 60 Hz fallback.
    A motion update from the editor with an unchanged camera shares the next

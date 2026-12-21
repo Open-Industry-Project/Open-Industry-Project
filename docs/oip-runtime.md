@@ -27,7 +27,7 @@ includes a test sequence.
    It schedules whole steps, emits UI snapshots and records inputs and
    checkpoint hashes. [Replay](../engine/world/src/review.rs) runs in an
    isolated world. A backward seek can recompile from the recorded source.
-   Both targets use this code. Windows runs the PLC modules with Wasmtime.
+   Both targets use this code. Native builds run the PLC modules with Wasmtime.
    The browser's [controller imports](../src/plc/worldController.ts) use
    WebAssembly instances, each with isolated memory. Both call [the same
    Rust text and calendar routines](unified-engine.md#plc-text-and-calendar-conversions).
@@ -409,7 +409,7 @@ own source, type layout, task and memory budgets also apply.
   counts allocations around complete warmed numeric PLC and part steps.
 - `npm run native:headless:build` then `npm run verify-oip`
   checks both 10,000 scalar pairs and two 10,000-element arrays through
-  the Windows CLI and linked Wasm. The verifier decodes the editor's
+  the native CLI and linked Wasm. The verifier decodes the editor's
   compact PLC images and checks every input and output on two successive
   steps, first low and then high. It compares the scan counts and both
   hashes across representations, seeks backward and forward through a
@@ -451,11 +451,11 @@ own source, type layout, task and memory budgets also apply.
   with the script worker's engine and replays source and plan fixtures.
   It also runs the six [container projects](cargo-bodies.md#loading-passive-products).
 - `npm run audit-plc-compiler -- --wasmtime` compares the compiler images,
-  diagnostics, forced values and controller memory from the Windows and
+  diagnostics, forced values and controller memory from the native and
   Wasm hosts. Add `--generated` for the seeded expression tests.
 - `node e2e/verify-linked-world.mjs` runs a real editor and worker in Chromium.
   Add `--production` after `npm run build` to use the production host rules.
-  The [shared editor test](../e2e/probes/world-bus.mjs) also runs on Windows.
+  The [shared editor test](../e2e/probes/world-bus.mjs) also runs in the desktop app.
   It checks both wide I/O layouts, exact 64-bit Watch writes, numeric text,
   overflow diagnostics and a force across Stop and restart. Two controllers
   exchange 10,000-cell arrays through a part. Forcing the final element of

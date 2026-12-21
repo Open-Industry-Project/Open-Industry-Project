@@ -88,7 +88,7 @@ npm run check-part -- path/to/relay --test relay.json --json
 
 After converting the last placed JavaScript part, start a fresh run. Use
 **Show Performance Read-out** to check the engine. Supported projects use
-**Native** on Windows desktop and **WebAssembly** in the browser. If you see
+**Native** in the desktop app and **WebAssembly** in the browser. If you see
 **Compatibility**, hover over the engine name to check the reason.
 [Other requirements](unified-engine.md#browser-worker-selection), such as an
 external controller module, can still select compatibility mode.

@@ -1,7 +1,7 @@
 # PLC typed storage
 
 The built-in PLC compiles each program into WebAssembly bodies that share one
-[typed memory arena](../src/plc/typed/). The [Rust compiler](#shared-rust-compiler-passes)
+[typed memory arena](#layout). The [Rust compiler](#shared-rust-compiler-passes)
 builds the controller from source in the editor and simulation workers.
 It also supplies tokens and declarations to TypeScript for source tools.
 The [simulation clock](sim-clock.md) determines when
@@ -10,7 +10,7 @@ its tasks run.
 The compiler itself and the program it produces are separate. Browser
 workers load [checked-in compiler Wasm](../src/plc/oipCompiler.generated.ts).
 They compile the user's program in memory and run its bodies in the browser's
-WebAssembly runtime. The Windows editor uses a native Rust compiler.
+WebAssembly runtime. The desktop editor uses a native Rust compiler.
 The native simulation gives the resulting bytes directly to
 [Wasmtime](native-desktop.md#running-compiled-plc-programs-in-rust).
 Scenes that need JavaScript part callbacks run on the script worker.
@@ -36,7 +36,7 @@ checks the same source through its program worker. No host evaluates the user's 
 |---|---|
 | [Native Rust](../engine/plc-host/src/lib.rs) | Wasmtime runs the bodies alongside the Rust simulation. |
 | [Browser Rust world](../engine/plc-host/src/web.rs) | The linked world schedules scans and [the browser bridge](../src/plc/worldController.ts) calls the generated WebAssembly modules. |
-| [General worker](../src/sim/plcHost.ts) | The [typed host](../src/plc/typed/compile.ts) binds the same compiler output to the browser WebAssembly runtime. A [shared worker connection](../src/sim/plcThread.ts) can overlap scans with physics. |
+| [General worker](../src/sim/plcHost.ts) | The [typed host](../src/plc/hostedProgram.ts) binds the same compiler output to the browser WebAssembly runtime. A [shared worker connection](../src/sim/plcThread.ts) can overlap scans with physics. |
 
 Use `npm run bench-sim -- <project> --engine linked` to measure the linked world and
 `--engine worker` for the script worker. Compare the run fingerprint before comparing timings.
@@ -215,7 +215,7 @@ fails the command. Validation and saved tests do not take `--watch`.
 ## Shared Rust compiler passes
 
 The [compiler crate](../engine/plc-compiler/src/lib.rs) builds a complete
-[controller image](#building-a-controller-from-source) from ST. Windows
+[controller image](#building-a-controller-from-source) from ST. The desktop build
 links it into `oip-headless` for program queries and live simulation.
 The browser loads its Wasm build in the program and simulation workers.
 The page prepares a compiler when an editor or controller first needs
@@ -371,7 +371,7 @@ the first fault and compares the two controllers at that boundary.
 | --- | --- |
 | `npm run audit-plc-compiler` | Require a diagnostic for every rejected literal. Run up to four 10 ms steps on each image and an extra step with an eligible variable held. |
 | `npm run audit-plc-compiler -- --generated` | Run eight steps on 500 expressions and 500 structured programs, including loops and seeded writes. Check the expression results against the generator's independent arithmetic. |
-| `npm run native:headless:build` | Build the Windows executable used for native checks. |
+| `npm run native:headless:build` | Build the native executable used for native checks. |
 | `npm run audit-plc-compiler -- --native` | Compare the entire incremental image, raw diagnostic records and instrumented force modules with native Rust. |
 | `npm run audit-plc-compiler -- --wasmtime --generated` | Include native compilation and compare the controller arena after each step in Wasmtime and V8. Omit `--generated` for the literals. |
 
@@ -398,7 +398,7 @@ cannot install a partial controller.
 
 An ordinary online change in an exclusively owned simulation can retain
 the live memory, scheduler clocks and unchanged Wasm instances. The
-[binding](../src/plc/typed/online.ts) compares every declaration, including
+[controller host](../engine/plc-host/src/controller.rs) compares every declaration, including
 private offsets, flags and initial values. It prepares changed modules
 without publishing them. At the boundary between scans, it replaces their
 table entries, refreshes fault positions and
@@ -414,7 +414,7 @@ scan boundary, including any releases made while the edit was pending.
 The [compiler adapter](../src/plc/compilerHost.ts) transfers source edits as
 UTF-16 code units. Token spans and columns use the same unit as editor
 selections, including after a supplementary character or CRLF. The
-[lexer](../src/plc/lexer.ts) reads token records for source tools. The
+same adapter reads token records for source tools. The
 [image binder](../src/plc/sourceProgram.ts) reads the typed layout, initial
 bytes, compiled modules and source positions. Each controller provides its
 own memory, clock, function table and runtime imports.
@@ -481,12 +481,6 @@ keeps one successful revision per worker, up to 2,048 modules and 64 MiB
 of inputs and compiled images. A failed attachment leaves the previous
 cache available.
 
-The [layout cache](../src/plc/typed/layout.ts) keeps one revision per compiler,
-up to 4,096 records or 65,536 fields. Names and ordinals select candidates.
-Field count, size and alignment must match to reuse offsets. Reusing a
-complete field descriptor also requires the same field names, visibility
-and scalar representation or identical block layout. References, nested
-definitions and arrays get fresh descriptors even when offsets match.
 Each new controller gets a fresh arena and imports. The online change
 protocol below owns state transfer and validation. Declarations and
 checks that span the program still run on every revision.
@@ -523,11 +517,11 @@ with a persistent compiler. `--blocks` also measures a fresh compiler
 per revision and checks the body bytes. Check includes editor diagnostics
 in the browser. Apply includes the next scheduled step and verifies a
 release took place. `--image` limits the comparison to compilation.
-`--native` measures only Windows.
+`--native` measures only the native build.
 
-The Windows [online change](../engine/world/src/plc/watch.rs) prepares a
+The native [online change](../engine/world/src/plc/watch.rs) prepares a
 compatible replacement, settles pending scans and commits at a step
-boundary. The [worker binding](../src/plc/typed/online.ts) can replace
+boundary. The [controller host](../engine/plc-host/src/controller.rs) can replace
 individual block entries in a live browser table. Both paths retain
 the original controller when a replacement fails.
 
@@ -616,7 +610,7 @@ take longer.
 A [complete image](#building-a-controller-from-source) contains WebAssembly modules for the controller.
 [The compiler](../engine/plc-compiler/src/emit.rs) writes loads and stores against a shared arena.
 A user block call uses the program's table. The host supplies memory, the scan clock, faults and motion
-services. [The typed browser host](../src/plc/scanCodegen.ts) binds the modules to their imports.
+services. [The browser host](../src/plc/worldController.ts) binds the modules to their imports.
 
 - **Scan time** is a whole number of nanoseconds. The host sets the clock before entering the body.
 - **Timers, edges, counters and latches** update the block's record through
@@ -674,7 +668,7 @@ exactly that kind, planted on purpose, passes silently.
 
 ## Layout
 
-Computed once per definition ([typed/layout.ts](../src/plc/typed/layout.ts)), from the checked program:
+Computed once per definition ([layout.rs](../engine/plc-compiler/src/layout.rs)), from the checked program:
 
 - **A struct**: its fields in declaration order, each at the next offset aligned to its own alignment; the struct's
   alignment is its largest field's, and its size is rounded up to it (so an array of them strides cleanly).
@@ -686,7 +680,7 @@ Computed once per definition ([typed/layout.ts](../src/plc/typed/layout.ts)), fr
 - **The globals**: one region, first after the guard. **A CONFIGURATION**: each program instance a region.
 - **A standard block** stores outputs, private state and retained inputs in its record. A TON
   holds Q and ET, the active flag and start time, then IN and PT. The Watch table uses each input's
-  declared name. A trigger uses its previous CLK value directly. [The motion kernel](../src/plc/typed/blocks.ts)
+  declared name. A trigger uses its previous CLK value directly. [The motion kernel](../src/plc/motionChannels.ts)
   runs in the host.
 - **A FUNCTION** is lowered to a block for each concrete signature. Every call gets its own temporary
   result, so both arguments of `Total(MakePt(1), MakePt(2))` survive until the outer call.
@@ -716,7 +710,7 @@ and the compiler rejects references that would outlive a temporary. For recursiv
 the live values in private slots and enforces a depth limit of 64.
 
 The browser loads [the controller host](../src/plc/compilerHost.ts) with the selected compiler.
-[Instantiation](../src/plc/typed/compile.ts) binds the image to one arena and reserves the compiler's
+[Instantiation](../engine/plc-host/src/controller.rs) binds the image to one arena and reserves the compiler's
 call-table slots before the first scan. An online edit can reuse an arena after an exact declaration
 check. The browser does not build method frames or evaluate a source expression during attachment.
 
@@ -740,7 +734,7 @@ The editor reads a running program's values from a copy of the arena, not from a
 - **Function blocks.** The table lists outputs of top-level instances. It uses ranges for inputs,
   internal variables, nested blocks and blocks inside arrays or structures. Read these by name,
   for example `table['Fill.PT']` or `table['Zones[3].Timer.Q']`.
-  A block's shape is `readOnly` for `setInput`. Between scans, [operator writes](../src/plc/typed/hold.ts)
+  A block's shape is `readOnly` for `setInput`. Between scans, [operator writes](../engine/plc-host/src/controller.rs)
   can reach stored block members, including text, array elements and individual bits. A later store by the program
   can overwrite them. An input kept only as the previous edge value, such as a counter's `CU` or a trigger's `CLK`,
   refuses a one-time write because that would invent or hide an edge. A held force can override the call input.
@@ -788,7 +782,7 @@ function block. IEC does not say what a force is, so this rule is ours.
   a call gives it and is not stored by itself: a block may keep an input as an edge's previous value, so a stored one
   would hide the edge, and a block that is not called has been given nothing.
 - **It costs a scan nothing until there is one.** The typed engine has two sets of bodies over one memory
-  ([typed/hold.ts](../src/plc/typed/hold.ts)). The plain ones have no trace of forces. The first force generates the
+  ([controller.rs](../engine/plc-host/src/controller.rs)). The plain ones have no trace of forces. The first force generates the
   others, which call through the program's table after every store (about 5 ms for a program of 1,000 blocks, 70 ms for
   one of 20,000 statements), and releasing the last one puts the plain ones back. No state moves either way.
 - **The held values are a module of their own**, made again when a force changes (about 0.1 ms). A scan with one force
@@ -849,13 +843,11 @@ from their initial state. Task clocks,
 edge samples for event tasks and forces reset on both kinds of restart. Nothing is saved on disk.
 Ordinary Play and Stop use cold starts so replay stays deterministic.
 
-The arena holds nearly everything a program remembers, so a restart is mostly one copy. `finish()` keeps the arena's
-bytes as they stand once every POU has started (`TypedProgram.built`), and `rewind()`
-([typed/pou.ts](../src/plc/typed/pou.ts)) copies them back. Three things live outside the arena and are put back by
-hand: each motion kernel's plan (`TypedProgram.motion`), the method stack's top, and the clocks the program builders
-keep ([pou.ts](../src/plc/pou.ts)).
+The arena holds nearly everything a program remembers, so a restart is mostly one copy. The compiled image keeps the arena's
+initial bytes, and `HostedController::restart` ([controller.rs](../engine/plc-host/src/controller.rs)) copies them back. Forces, task
+clocks and motion plans live outside the arena, and the same function clears them.
 
-**Anything new a program remembers between scans goes in the arena, or is put back in `rewind()`.** State kept
+**Anything new a program remembers between scans goes in the arena, or is put back in `restart`.** State kept
 elsewhere and left out survives a restart, and nothing fails until a run after one differs from a first run.
 [restart.test.ts](../src/plc/restart.test.ts) is the check: every corpus program is run, written to at random,
 restarted and run again, and the second run must match a newly compiled program's.
@@ -868,7 +860,7 @@ the simulator can [reuse the compiled controller](../src/plc/DEVICE-IO.md).
 
 1. [Scan invariants](../src/plc/scanEngines.test.ts) exercise the conformance corpus, the demo
    and targeted programs. Each stored value must be in its declared type's form.
-2. [Layout tests](../src/plc/typed/typedEngine.test.ts) check alignment, bounds and disjoint fields.
+2. [Layout tests](../engine/plc-compiler/src/layout.rs) check alignment, bounds and disjoint fields.
 3. `npm run bench-sim -- <project>` reports a fingerprint for comparison on a real line.
 4. [Watch plan tests](../src/plc/watchPlan.test.ts) compare the values and key order read from a
    copy of the arena with the controller's Watch table.

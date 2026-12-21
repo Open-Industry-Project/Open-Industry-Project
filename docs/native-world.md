@@ -1,9 +1,9 @@
 # Standalone Rust simulation
 
 Build the palletizer with `npm run native:headless:build`. The resulting
-`apps/native/target/release/oip-headless.exe` runs by itself. It writes
+`apps/native/target/release/oip-headless` (`oip-headless.exe` on Windows) runs by itself. It writes
 a JSON summary to standard output and exits. The desktop release also places
-a copy next to `oip-native.exe`. The [Windows editor](native-desktop.md)
+a copy next to `oip-native`. The [desktop editor](native-desktop.md)
 launches that same binary with `--worker` for supported Play sessions.
 
 ```powershell
@@ -401,7 +401,7 @@ checks the load’s clearance, lateral offset, heading and tilt as it leaves
 the staging lane.
 
 [Live scene edits](../engine/world/src/contact_scene/edit.rs) use the same
-placement compiler on Windows and in the browser. Moving a supported OIP
+placement compiler in the desktop app and in the browser. Moving a supported OIP
 device with unchanged parameters rebuilds its collision bodies and rebinds
 its sensors. The device keeps its running code, including a compatible source
 reload, its registers, local feedback and manual controls. A blade stop

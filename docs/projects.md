@@ -444,21 +444,21 @@ How a round works:
 Gated in the desktop app by `e2e/verify-native-folders.mjs` and in Chromium by `e2e/verify-browser-folder-sync.mjs` (drives a real OPFS directory handle round by round);
 `verify-browser-save.mjs` covers Save.
 
-### Native Windows folder access
+### Native folder access
 
-The [Windows editor](native-desktop.md) uses the same folder codec, merge rules and conflict UI through
+The [desktop editor](native-desktop.md) uses the same folder codec, merge rules and conflict UI through
 [nativeFiles.ts](../src/editor/desktop/nativeFiles.ts). **Open Project Folder**
-and **Save Project to Folder** use the Windows picker. Ctrl+S writes to the linked
+and **Save Project to Folder** use the system folder picker. Ctrl+S writes to the linked
 folder or creates a new one under Documents/Open Industry Project. Set
 `OIP_PROJECTS_DIR` to change that default. A project passed with `--project`
 opens as a copy. To edit the original in place, open its folder from the menu.
 
 [The Rust host](../apps/native/src/project_files.rs) grants access only to folders
-picked in Windows, created by the app, or remembered in the native profile.
+picked in that dialog, created by the app, or remembered in the native profile.
 Unlink revokes the remembered grant. Writes reject paths outside the codec's
-file set, links and Windows path aliases. A sibling temporary file is renamed
-into place after checking the editor's content guard. A Windows change
-notification wakes the ordinary sync during script edits, alongside the
+file set, links and, on Windows, path aliases. A sibling temporary file is renamed
+into place after checking the editor's content guard. A folder
+watch wakes the ordinary sync during script edits, alongside the
 once-a-second signature check. Window close waits for pending folder saves and
 registry writes. With `--bench`, newly created projects stay under the bench
 directory and the registry lasts for one process. Run

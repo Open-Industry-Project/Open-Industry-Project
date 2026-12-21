@@ -6,7 +6,7 @@ to ordinary statements. The [typed PLC runtime](plc-typed-storage.md) executes t
 compiled program on the simulation clock.
 
 The editor keeps the [rung model](../src/plc/ladder/ladder.ts) and
-[parser](../src/plc/parserLadder.ts) for editing and
+[parser](../src/plc/ladder/ladderRungs.ts) for editing and
 [PLCopen XML exchange](../src/plc/ladder/ladderXml.ts). A contact reads a BOOL
 and a coil writes a BOOL. [Ladder tests](../src/plc/ladder/ladder.test.ts) check
 that type diagnostics identify the element and point to its operand.

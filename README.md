@@ -28,6 +28,9 @@ To connect an external PLC, use the desktop app. Check the
 - Linux: [.deb](https://downloads.openindustryproject.org/desktop/open-industry-project_amd64.deb) (Ubuntu, Debian)
   or [AppImage](https://downloads.openindustryproject.org/desktop/Open-Industry-Project.AppImage) (needs libfuse2)
 
+These downloads are the last release before the desktop app moved to Rust.
+[Build from source](#running-locally) to run the current one.
+
 ## Project Status
 
 OIP ships continuously from `main` with date-based build identities (`YYYY.M.D`) and independent format
@@ -67,7 +70,7 @@ or tell us on [Discord](https://discord.gg/ACRPr6sBpH).
 ## How the simulation works
 
 The [simulation engine](docs/unified-engine.md) runs locally as WebAssembly in the browser
-and native Rust on Windows. The machines, cargo and PLC scans share one simulation clock.
+and as native Rust in the desktop app. The machines, cargo and PLC scans share one simulation clock.
 Pause when a carton blocks a sensor, then step through the PLC response and the resulting
 motion. The [3D view](docs/renderer-parity.md) renders independently of the simulation step.
 
@@ -90,8 +93,8 @@ npm run test-project -- examples/projects/start-stop-motor
 
 For [Rust changes](CONTRIBUTING.md#rebuilding-the-engine), use `npm run build-engine` for
 simulation and PLC compilation and `npm run build-renderer` for the viewport.
-On Windows, `npm run native` builds and launches the [desktop app](docs/native-desktop.md)
-(`apps/native/`, Rust + CEF with native simulation and a DirectX 12 viewport).
+On Windows, Linux and macOS, `npm run native` builds and launches the
+[desktop app](docs/native-desktop.md) (`apps/native/`, Rust + CEF with native simulation and viewport).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks to run before opening a PR and the
 conventions used in the code. [docs/technical-overview.md](docs/technical-overview.md) covers the

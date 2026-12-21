@@ -2,7 +2,7 @@
 
 OIP stores a production line as a scene of placed parts. The [simulation engine](unified-engine.md)
 moves products and runs the controllers. The [viewport](renderer-parity.md) draws the resulting poses.
-See [architecture](architecture.md) for the layers shared by the browser and Windows app.
+See [architecture](architecture.md) for the layers shared by the browser and desktop app.
 
 ## Scene format
 

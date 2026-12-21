@@ -1,7 +1,7 @@
 name: Desktop
 
-# Windows native desktop build, verification, and MSIX packaging (Rust + CEF + DirectX 12).
-# A push builds and validates an unsigned MSIX artifact. A manual dispatch on main with `upload`
+# Native desktop build and verification on Windows, Linux and macOS (Rust + CEF), and MSIX packaging.
+# A push builds and tests each platform and uploads an unsigned MSIX, a Linux archive and a macOS app bundle. A manual dispatch on main with `upload`
 # signs the MSIX with the configured certificate and publishes both the MSIX and `.appinstaller`
 # update descriptor to Cloudflare R2 (`oip-downloads/desktop/`).
 on:

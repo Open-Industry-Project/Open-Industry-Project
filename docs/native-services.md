@@ -1,8 +1,9 @@
-# Windows services and packaging
+# Native services and packaging
 
 Open **Settings > Connections** in the [native editor](native-desktop.md)
 to enable local services. Agent connections and Live link both start disabled.
-The Windows confirmation dialog defaults to Cancel. Closing or reloading
+The system confirmation dialog defaults to Cancel. Linux needs `zenity` or `kdialog` to show it.
+Without either, every request is refused. Closing or reloading
 the editor ends the grants, with one exception for an agent switching
 projects. The benchmark page has no service API.
 
@@ -20,7 +21,7 @@ projects. The benchmark page has no service API.
 * **Live link** serves the [v1 protocol](live-link.md) on
   `http://127.0.0.1:5190`. Use the token from Settings or request a session
   token with a JSON POST to `/v1/pair`. Check the requesting page, reported name
-  and requested permissions in the Windows dialog before accepting. Up to
+  and requested permissions in the system dialog before accepting. Up to
   three additional requests with the same origin, name and permissions can
   share a pending decision. Other pairing requests receive HTTP 503 and
   can retry. Each paired program has its own permissions. Operations that
@@ -37,7 +38,7 @@ projects. The benchmark page has no service API.
   [polling service](../apps/native/src/services/plc/poll.rs) runs all three clients.
   The Modbus server uses the Rust WebAssembly module for frame processing and
   the register image. MQTT uses a separate outgoing connection. Each endpoint
-  needs Windows approval, including loopback addresses. The approval covers
+  needs approval in a system dialog, including loopback addresses. The approval covers
   reconnects to that address and port until the page closes or reloads.
   After Cancel, the client waits until the next Play or the publisher's next
   start before retrying. Verify the address and port on an isolated test network.
@@ -95,6 +96,13 @@ the session and its sockets. Queued socket writes expire with that session.
 Connection prompts appear one at a time. Closing a queued link cancels its
 prompt. Slow Live link subscribers have bounded queues and
 must reconnect if they fall behind.
+
+## Linux and macOS builds
+
+`npm run native:build` stages a folder on Linux and an app bundle on macOS. CI uploads them as
+`oip-native-linux-x64` and `oip-native-macos-arm64` artifacts. `npm run native:package` does not
+support either platform. The macOS bundle declares the `.oip` and `.oippart` file types. The Linux
+folder registers no file types.
 
 ## Windows x64 packages
 

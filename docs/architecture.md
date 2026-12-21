@@ -1,6 +1,6 @@
 # Architecture: one engine, two shells
 
-The **browser tab** and **Windows desktop shell** (`apps/native/`) run the same simulation.
+The **browser tab** and **desktop shell** (`apps/native/`) run the same simulation.
 The [Rust runtime](../engine/runtime/src/lib.rs) owns the fixed clock and
 phase order. The [Rust component compiler](../engine/components/src/lib.rs)
 binds OIP Script and SDK component declarations to each placement. The
@@ -13,9 +13,10 @@ and [compatibility planner](../src/sim/projectPhysics.ts) select [compiled conve
 [general contacts](physics-migration.md) with the same clock and motion reader.
 Each run has one authoritative set of poses.
 
-The [Windows desktop app](native-desktop.md) links the runtime, kernel,
-contacts, PLC compiler/runtime (Wasmtime), and DirectX 12 renderer as native
-Rust (`oip-native.exe` and `oip-headless.exe`). The Chromium Embedded Framework
+The [desktop app](native-desktop.md) runs on Windows, Linux and macOS. It links the
+runtime, kernel, contacts, PLC compiler/runtime (Wasmtime) and renderer as native
+Rust (`oip-native` and `oip-headless`). The renderer uses DirectX 12 on Windows,
+Vulkan on Linux and Metal on macOS. The Chromium Embedded Framework
 draws the editor's interface above the native viewport. Its Web Workers
 host JavaScript SDK callbacks and external controller modules.
 
@@ -69,7 +70,7 @@ or editor can take longer on one machine without changing their order.
 [Randomized feeds](../engine/signals/src/builtin_feed.rs) keep a seed
 per placement. The [SDK generator](../src/core/rng.ts) uses the same
 Mulberry32 algorithm. [Replay](#recording) compares world and PLC
-fingerprints at the same simulation steps on Windows and in Wasm.
+fingerprints at the same simulation steps in native builds and in Wasm.
 
 ## One simulation run
 

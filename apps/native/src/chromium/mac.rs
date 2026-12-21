@@ -1,5 +1,6 @@
 //! Attach Chromium's CrAppControlProtocol methods to winit's NSApplication class
 //! so CEF's macOS initialization check passes without replacing winit's delegate.
+//! Finder's open requests reach that delegate through a method added to its class.
 use objc2::{
     ffi::{self, objc_getProtocol},
     msg_send,
@@ -7,7 +8,10 @@ use objc2::{
     sel,
 };
 use std::{
-    ffi::{CStr, c_char},
+    cell::RefCell,
+    ffi::{CStr, OsStr, c_char},
+    os::unix::ffi::OsStrExt,
+    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -58,6 +62,77 @@ pub(super) fn install_cr_app_protocol() {
         for name in [c"CrAppProtocol", c"CrAppControlProtocol", c"CefAppProtocol"] {
             attach_protocol(cls, name);
         }
+    }
+}
+
+type OpenFiles = Box<dyn Fn(Vec<PathBuf>)>;
+
+thread_local! {
+    // AppKit calls the delegate on the main thread only.
+    static OPEN_FILES: RefCell<Option<OpenFiles>> = const { RefCell::new(None) };
+}
+
+unsafe extern "C-unwind" fn open_urls(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject, urls: *mut AnyObject) {
+    let mut paths = Vec::new();
+    // SAFETY: AppKit passes an NSArray of NSURL that lives through the call.
+    unsafe {
+        let count: usize = msg_send![urls, count];
+        for at in 0..count {
+            let url: *mut AnyObject = msg_send![urls, objectAtIndex: at];
+            let file: bool = msg_send![url, isFileURL];
+            if !file {
+                continue;
+            }
+            let path: *const c_char = msg_send![url, fileSystemRepresentation];
+            if !path.is_null() {
+                paths.push(PathBuf::from(OsStr::from_bytes(CStr::from_ptr(path).to_bytes())));
+            }
+        }
+    }
+    if !paths.is_empty() {
+        OPEN_FILES.with_borrow(|open| {
+            if let Some(open) = open {
+                open(paths);
+            }
+        });
+    }
+}
+
+/// Report the files and folders that Finder asks the app to open.
+/// Call after the event loop is built and before it runs, since the request that
+/// started the app arrives while AppKit finishes launching.
+pub(super) fn on_open_files(open: impl Fn(Vec<PathBuf>) + 'static) {
+    OPEN_FILES.set(Some(Box::new(open)));
+    let (Some(app_class), Some(defaults_class), Some(string_class), Some(dictionary_class)) = (
+        AnyClass::get(c"NSApplication"),
+        AnyClass::get(c"NSUserDefaults"),
+        AnyClass::get(c"NSString"),
+        AnyClass::get(c"NSDictionary"),
+    ) else {
+        return;
+    };
+    // SAFETY: Objective-C runtime calls on the main thread after winit set its delegate.
+    unsafe {
+        let app: *mut AnyObject = msg_send![app_class, sharedApplication];
+        let delegate: *mut AnyObject = msg_send![app, delegate];
+        if delegate.is_null() {
+            return;
+        }
+        // Options::read already opens the paths on the command line. AppKit would report them again.
+        let key: *mut AnyObject = msg_send![string_class, stringWithUTF8String: c"NSTreatUnknownArgumentsAsOpen".as_ptr()];
+        let no: *mut AnyObject = msg_send![string_class, stringWithUTF8String: c"NO".as_ptr()];
+        let values: *mut AnyObject = msg_send![dictionary_class, dictionaryWithObject: no, forKey: key];
+        let defaults: *mut AnyObject = msg_send![defaults_class, standardUserDefaults];
+        let _: () = msg_send![defaults, registerDefaults: values];
+        let _ = ffi::class_addMethod(
+            ffi::object_getClass(delegate.cast()) as *mut AnyClass,
+            sel!(application:openURLs:),
+            std::mem::transmute::<
+                unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject),
+                unsafe extern "C-unwind" fn(),
+            >(open_urls),
+            c"v@:@@".as_ptr() as *const c_char,
+        );
     }
 }
 

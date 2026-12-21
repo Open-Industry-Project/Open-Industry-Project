@@ -17,7 +17,7 @@ An MCP client can inspect the open editor, apply atomic batches of layout and pr
 
 ## Connecting a client
 
-Open **Settings > Connections > Agent connections** in the desktop app, enable the service and confirm the Windows prompt. **Help > Agent Connections...** opens the same setting.
+Open **Settings > Connections > Agent connections** in the desktop app, enable the service and confirm the system prompt. **Help > Agent Connections...** opens the same setting.
 **Any local program can read and edit projects and operate the simulation while the service is enabled.**
 Turn it off when finished. Access lasts for this editor session and survives a project switch made through `open_project`. Set `OIP_MCP=0` to prevent enabling it.
 

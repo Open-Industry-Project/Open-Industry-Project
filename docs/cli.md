@@ -591,12 +591,12 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   the fault location for an invalid calendar value
   and replay of the converted values. The SDK comparison checks each tag
   change through a 200-step, 10,000-channel loop in the script worker,
-  Wasm and Windows.
+  Wasm and native Rust.
 - **`npm run bench-oip-world`** compares complete native and Wasm steps for a
   sensor and six workloads with 10,000 input and output pairs. A settled array
   runs with the PLC at 100 Hz and at 10 Hz. A third case uses the previous
   sensor sample on the same part. Other cases change just element 9,999,
-  the entire array or all 10,000 separate scalar signals. Build the Windows executable
+  the entire array or all 10,000 separate scalar signals. Build the native executable
   first with `npm run native:headless:build`. Each batch compares both
   checkpoint hashes. Use `-- --quick` for three short batches and `-- --json`
   for machine-readable results. For your own project run
@@ -804,7 +804,7 @@ Never hand-edit scene.json; these go through the same checks the editor does.
     PUT/GET setting, rack/slot or protection level. `-- --db` puts the two REALs in a data block, DB10.DBD0 /
     DB10.DBD4.
   - `node e2e/guide-s7.mjs --check` checks the [S7 guide](../guides/s7/index.html) wiring, program listings and
-    Windows approval prompt against the Rust desktop source without opening a socket. Omit `--check` to follow
+    approval prompt against the Rust desktop source without opening a socket. Omit `--check` to follow
     the guide in the staged desktop app with a local test CPU. That run requires two manual
     [connection approvals](native-services.md). Verify each loopback address and port against the terminal.
   - No script here drives commercial vendor software (a vendor IDE, runtime or SCADA): the PLC links to those are the

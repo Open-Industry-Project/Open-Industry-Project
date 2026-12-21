@@ -18,11 +18,11 @@ If WebGPU initialization fails, the [view](../src/render/wgpu/view.ts)
 tries WebGL 2. If neither loads, Retry preserves the open editor store.
 Device recovery restores the table, texture pages and camera.
 
-The [Windows desktop app](native-desktop.md#window-and-input)
+The [desktop app](native-desktop.md#window-and-input)
 links the renderer directly. The page handles input on a transparent canvas.
 The [native port](../src/render/wgpu/native.ts) sends the same geometry packets,
-texture layers and row edits to a Rust render thread. It presents the DirectX 12
-viewport beneath the editor. The [motion reader](world-motion.md) can follow
+texture layers and row edits to a Rust render thread. It presents the viewport
+beneath the editor with DirectX 12, Vulkan or Metal. The [motion reader](world-motion.md) can follow
 live simulation poses between editor updates.
 
 ## Building the viewport
@@ -36,7 +36,7 @@ shader and renderer edits. Include the updated modules, bindings and digests in
 [`engine/renderer/web`](../engine/renderer/web/) with the source change.
 `npm run build-renderer -- --verify-source` verifies both checked-in modules
 against the source and bindings without compiling. Normal TypeScript edits
-require no Rust tools. Rebuild the Windows executable separately with
+require no Rust tools. Rebuild the desktop executable separately with
 `npm run native:build` when testing that host.
 The [desktop comparison](../e2e/verify-native-editor.mjs) checks the staged
 renderer against the browser on the same scenes.

@@ -18,7 +18,7 @@ another pass or texture page needs a new slot in the appropriate batch.
 
 The [OIR2 writer](../src/render/scene/packet.ts) includes each mesh once per
 packet, even when several batches use it. The [Rust renderer](renderer-parity.md)
-owns the buffers. WebGPU and the [native Windows viewport](native-desktop.md)
+owns the buffers. WebGPU and the [native desktop viewport](native-desktop.md)
 can compact visible instances for indirect draws. WebGL 2 submits direct
 ranges trimmed at both ends. Hidden rows inside a range stay in that draw.
 

@@ -12,9 +12,9 @@ free", "earns its place"), no code cast as a character, no chains of semicolons 
 system as it is: no "Status: shipped" banners or build logs, and a finished plan becomes a description or is deleted.
 
 oip-web is an industrial-automation simulator (conveyors, sensors,
-PLCs) with a TypeScript editor, a Windows Rust + CEF desktop app (`apps/native/`), and Rust simulation and
+PLCs) with a TypeScript editor, a Rust + CEF desktop app for Windows, Linux and macOS (`apps/native/`), and Rust simulation and
 rendering modules compiled to both native code and WebAssembly. See [physics migration](docs/physics-migration.md),
-[engine architecture](docs/unified-engine.md) and [Windows desktop](docs/native-desktop.md). Rebuild WebAssembly
+[engine architecture](docs/unified-engine.md) and [desktop app](docs/native-desktop.md). Rebuild WebAssembly
 with `npm run build-engine` or `npm run build-renderer` when changing the corresponding Rust source.
 
 ## Commands
@@ -31,8 +31,8 @@ with `npm run build-engine` or `npm run build-renderer` when changing the corres
 | Prod preview | `npm run preview:prod` (dist + the real host config) · `npm run preview:slow` (same, throttled) |
 | E2E gates | `npm run build && npm run gates` (curated must-pass list) · `npm run gates -- --all` (triage the whole fleet) |
 | Live smoke | `npm run smoke-prod` (the deployed site's headers + brotli wasm; runs in deploy-pages.yml) |
-| Desktop dev | `npm run native:dev` (Vite HMR inside the Windows Rust + CEF window; `-- --no-rust` skips Cargo rebuild) |
-| Desktop build & package | `npm run native:build` (→ `apps/native/target/desktop/`) · `npm run native:package` (MSIX installer) · `npm run native:verify` (native parity and live window gates). See [docs/native-desktop.md](docs/native-desktop.md) and [desktop.yml](.github/workflows/desktop.yml) |
+| Desktop dev | `npm run native:dev` (Vite HMR inside the Rust + CEF window; `-- --no-rust` skips Cargo rebuild) |
+| Desktop build & package | `npm run native:build` (→ `apps/native/target/desktop/`) · `npm run native:package` (MSIX installer, Windows only) · `npm run native:verify` (native parity and live window gates). See [docs/native-desktop.md](docs/native-desktop.md) and [desktop.yml](.github/workflows/desktop.yml) |
 | Edge speed | `npm run edge-bench` ([docs/cdn-runbook.md](docs/cdn-runbook.md)) |
 | Eager-JS census | `npm run eager-census` (the first-frame JS graph by source module; `-- --no-build`, `-- --top 40`) |
 | Step profile | `npm run profile` (where the time goes on reload, after the cover lifts, opening the PLC dock, the ladder face, Problems, Play and Stop, on an 800-part reference line; `-- play dock`, `-- --stations 1000`, `-- --project line.oip`, `-- --no-build`) |
@@ -126,7 +126,7 @@ means you crossed a layer, not that you used the wrong path:
   or downstream (`sim`/`render`/`editor`) imports. Must stay portable & deterministic;
   this is the code shared with the native surface.
 - **`src/sim/`** - commands, snapshots and the script worker. May import only `core`, the Rust simulation modules
-  and `plc`. The [Rust world](engine/world/src/lib.rs) runs linked projects on Windows and in Wasm.
+  and `plc`. The [Rust world](engine/world/src/lib.rs) runs linked projects natively and in Wasm.
 - **`src/render/`** - scene compilation, camera and input. Uses `core`, asset decoders and the Rust renderer. No React or simulation imports.
 - **`src/editor/`** - React UI; may use every other layer.
 - **`src/plc/`** - Structured-Text PLC engine.
@@ -175,8 +175,8 @@ eslint enforces both.
   grants, network consent), `ladder.md`, `motion-control.md`, `plc-typed-storage.md`, `renderer-parity.md`
   (scene updates, rendering and GPU verification), `cdn-runbook.md`
   (hosting measurements and texture-residency numbers; read before spending effort on load performance).
-- **`apps/native/`** - the Windows Rust + CEF desktop shell (`oip-native.exe` for DirectX 12 viewport composition and
-  Chromium UI, `oip-headless.exe` for native simulation, replay, and PLC program analysis). Projects with `behavior.js` parts
+- **`apps/native/`** - the Rust + CEF desktop shell for Windows, Linux and macOS (`oip-native` for the DirectX 12, Vulkan or
+  Metal viewport and Chromium UI, `oip-headless` for native simulation, replay, and PLC program analysis). Projects with `behavior.js` parts
   or external controller modules run in a script worker inside CEF.
 - **Agent tools** in [src/editor/agent/tools.ts](src/editor/agent/tools.ts) are available through the desktop
   [MCP server](apps/native/src/services/mcp.rs) at `http://127.0.0.1:5189/mcp`. The server starts disabled.
@@ -246,7 +246,7 @@ eslint enforces both.
   Program text from a room is never evaluated: a name or a literal reaches a body through the constants its imports
   read by index (`wk`), never as code. Measure with `npm run bench-sim -- <project>`
   (fingerprint must not move), A/B in one process for anything under ~20%. Anything a program remembers between scans
-  goes in the arena, or is put back in `rewind()` ([typed/pou.ts](src/plc/typed/pou.ts)): a second run of a program
+  goes in the arena, or is put back in `HostedController::restart` ([controller.rs](engine/plc-host/src/controller.rs)): a second run of a program
   restarts the controller it had, and state left out carries into that run. Gated by `restart.test.ts`.
 - **A reader of the open program asks the program worker; it does not check or compile on the page.** Checking costs
   about 19 ms per thousand lines and compiling about 30, and readers run at every pause in typing and every scene

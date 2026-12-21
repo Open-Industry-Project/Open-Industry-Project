@@ -159,7 +159,7 @@ The [channel](../engine/axis/src/channel.rs) applies these timing rules.
 ### How it is built
 
 - **`AXIS_KERNEL`** accepts a command, motion parameters and software limits. It writes command ids, state,
-  position and velocity into the arena. The browser [Wasm binding](../src/plc/typed/blocks.ts) and
+  position and velocity into the arena. The browser [Wasm binding](../src/plc/motionChannels.ts) and
   [native host](../engine/plc-host/src/motion.rs) key each plan by its block address. All tasks and forced
   versions of a controller share the same channels.
 - **Local checkpoints** save the Rust channels alongside the PLC arena, forces and task clocks.
@@ -167,10 +167,9 @@ The [channel](../engine/axis/src/channel.rs) applies these timing rules.
   A branch restores these into a fresh controller running the same code. Both cold and warm restarts clear the plans.
 - **The blocks and `AXIS_REF` are Structured Text** ([plc/motionPrelude.ts](../src/plc/motionPrelude.ts)): ordinary
   user function blocks taking `Axis : AXIS_REF` as VAR_IN_OUT.
-- **Merged when named.** `parse` ([parser.ts](../src/plc/parser.ts)) merges the library into an IEC program that names
-  any of it, a fresh parse for every program (the checker rewrites the nodes it checks), each definition marked
-  `library`. A program that defines its own `MC_Power` keeps it.
-- **Exports** write the calls and never the library: `programOnly` (export.ts) drops the `library` definitions after
+- **Merged when named.** The compiler ([motion_source.rs](../engine/plc-compiler/src/motion_source.rs)) binds the
+  library to an IEC program that names any of it. A program that defines its own `MC_Power` keeps it.
+- **Exports** write the calls and never the library: [export_ast.rs](../engine/plc-exchange/src/export_ast.rs) drops the `library` definitions after
   checking, and one warning says that the target supplies the PLCopen motion blocks and its axes from its own motion
   library. `AXIS_REF`'s fields are this engine's; a program that reads them needs the target's equivalents.
 

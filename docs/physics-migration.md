@@ -1,6 +1,6 @@
 # Rust physics and compatibility
 
-The browser, Windows desktop app and project tests share the [same fixed step](unified-engine.md#one-fixed-step)
+The browser, desktop app and project tests share the [same fixed step](unified-engine.md#one-fixed-step)
 and [automatic physics plan](unified-engine.md#project-physics). Compatible
 conveyor layouts start with [guided motion](guided-physics.md). When a
 machine, edit or interaction needs general contacts, the worker transfers
@@ -23,7 +23,7 @@ with quality 11 Brotli. The archived Rapier module measured 2,351,909
 and 662,008 bytes respectively. These are artifact sizes. The runtime heap depends on the project and its
 highest simultaneous body and contact counts.
 
-The [Windows desktop app](native-desktop.md#simulation-and-plc-execution) links
+The [desktop app](native-desktop.md#simulation-and-plc-execution) links
 the [conveyor solver](../engine/guided/),
 [layout compiler](../engine/guided-layout/), [cargo operations](../engine/world/src/)
 and [contact world](../engine/contact/) directly into the Rust worker.

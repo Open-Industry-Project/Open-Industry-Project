@@ -26,7 +26,7 @@ npm run dev                       # landing page at /, editor at /app/
 ```
 
 The browser and headless project runner use the checked-in WebAssembly modules. Node is enough for normal web
-development, part authoring and project tests. The [Windows desktop app](docs/native-desktop.md) builds native Rust
+development, part authoring and project tests. The [desktop app](docs/native-desktop.md) builds native Rust
 libraries and has separate prerequisites.
 
 The ST oracles, WSL and the PLC-in-the-loop scripts in [docs/cli.md](docs/cli.md) are optional.
@@ -117,7 +117,7 @@ desktop versions share the same core.
 Outside `src/`: `index.html` (the landing page), `app/` (the editor), `plc/` (the generated PLC
 language page) and `guides/` are the website's pages. Vite builds each one at the URL its folder
 names, which is why they sit at the repo root. [`engine/`](engine/) holds the Rust sources.
-`apps/native/` is the Windows desktop app and `server/` is the live-collaboration server.
+`apps/native/` is the desktop app and `server/` is the live-collaboration server.
 
 ## Rules to Know
 
