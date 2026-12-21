@@ -1,0 +1,13 @@
+[package]
+name = "oip-sorter-edits"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+oip-script = { path = "../../../engine/script", features = ["embedded"] }
+oip-components = { path = "../../../engine/components", features = ["embedded"] }
+oip-signals = { path = "../../../engine/signals" }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
