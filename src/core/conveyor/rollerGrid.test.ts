@@ -254,7 +254,7 @@ describe('resolveRollerGrids (neighbour-aware grid)', () => {
 // all-pairs scan finds, across cell boundaries and at scale, and stay order-deterministic.
 describe('resolveRollerGrids - spatial bucketing (large scene equivalence)', () => {
   // a long collinear chain of butted conveyors spans many hash cells; interior seams must all suppress
-  const CHAIN = 60 // length-3 beds butt every 3m; cell is 8m → ~15 cells, lots of cross-cell seams
+  const CHAIN = 60
   // centre-origin: bed i is centred at x = 3 + 3i, so bed i spans [1.5 + 3i, 4.5 + 3i] and butts its neighbours
   const chain = (): SdkPart[] => Array.from({ length: CHAIN }, (_, i) => sdkRoller(`c${i}`, 3 + i * 3, 0, 0, 3))
 
@@ -267,6 +267,16 @@ describe('resolveRollerGrids - spatial bucketing (large scene equivalence)', () 
       expect(g.nudgeLo).toBe(i === 0) // only the first bed's back is a free end
       expect(g.nudgeHi).toBe(i === CHAIN - 1) // only the last bed's front is free
     }
+  })
+
+  it('detects an end just across a negative cell boundary and drops it as the gap grows', () => {
+    registerPackage(rollerPkg())
+    const a = sdkRoller('a', -1.51, 0, 0, 3)
+    const b = sdkRoller('b', 1.62, 0, 0, 3)
+    expect(resolveRollerGrids([a, b]).get('a')?.nudgeHi).toBe(false)
+    const moved = { ...b, position: [1.65, 0, 0] } as SdkPart
+    expect(resolveRollerGrids([a, moved]).get('a')?.nudgeHi).toBe(true)
+    expect(resolveRollerGrids([a, b]).get('a')?.nudgeHi).toBe(false)
   })
 
   it('is order-invariant: shuffling the parts array yields identical grids', () => {
@@ -303,16 +313,7 @@ describe('resolveRollerGrids - spatial bucketing (large scene equivalence)', () 
   })
 })
 
-// Seam resolver (docs/seam-resolvers.md, step 3): an SDK custom straight roller bed (a rig with a world-phase
-// array grid) is recognized as a straight node, so its grid phase inherits a butted curve's anchor and propagates
-// down a collinear chain.
-describe('resolveRollerGrids - SDK custom roller bed recognition', () => {
-  it('is recognized as a straight roller node (gets a default grid entry)', () => {
-    registerPackage(rollerPkg())
-    const grids = resolveRollerGrids([sdkRoller('s1', 0, 0)])
-    expect(grids.get('s1')).toEqual({ anchor: null, nudgeLo: true, nudgeHi: true })
-  })
-
+describe('resolveRollerGrids - SDK roller bed recognition', () => {
   it('a custom part without a world-phase grid is not treated as a roller bed', () => {
     const beltish = rollerPkg()
     beltish.geometry = { ...beltish.geometry, links: [(beltish.geometry as { links: unknown[] }).links[0]] } as PartPackage['geometry'] // deck only, no roller grid
@@ -320,57 +321,10 @@ describe('resolveRollerGrids - SDK custom roller bed recognition', () => {
     expect(resolveRollerGrids([sdkRoller('s1', 0, 0)]).get('s1')).toBeUndefined()
   })
 
-  it("inherits a butted curve's anchor (curve-phased grid on the SDK bed)", () => {
-    registerPackage(rollerPkg())
-    registerPackage(curvePkg(CURVE_PKG, CURVED_ROLLER_END_EXT))
-    // the SDK curve back end is (0.9, 0.002). A centre-origin bed whose back butts it sits half a length past
-    // it (bed runs -Z), rotationY = π/2.
-    const c = sdkCurve('c', CURVE_PKG)
-    const s = sdkRoller('s', 0.9, CURVED_ROLLER_END_EXT - 1.5, Math.PI / 2, 3)
-    const grid = resolveRollerGrids([c, s]).get('s')!
-    expect(grid.anchor).not.toBeNull()
-    expect(grid.anchor![0]).toBeCloseTo(0.9, 6)
-    expect(grid.anchor![2]).toBeCloseTo(CURVED_ROLLER_END_EXT, 6)
-  })
-
-  it('propagates the curve anchor to a second collinear SDK bed down the chain', () => {
-    registerPackage(rollerPkg())
-    registerPackage(curvePkg(CURVE_PKG, CURVED_ROLLER_END_EXT))
-    const c = sdkCurve('c', CURVE_PKG)
-    const a = sdkRoller('a', 0.9, CURVED_ROLLER_END_EXT - 1.5, Math.PI / 2, 3) // back butts the curve back end
-    const b = sdkRoller('b', 0.9, CURVED_ROLLER_END_EXT - 4.5, Math.PI / 2, 3) // back butts a's far end, collinear
-    const grids = resolveRollerGrids([c, a, b])
-    const ga = grids.get('a')!
-    const gb = grids.get('b')!
-    expect(ga.anchor).not.toBeNull()
-    expect(gb.anchor).not.toBeNull()
-    expect(gb.anchor![0]).toBeCloseTo(ga.anchor![0], 6) // b inherits a's anchor - one phase down the run
-    expect(gb.anchor![2]).toBeCloseTo(ga.anchor![2], 6)
-    expect(ga.nudgeHi).toBe(false) // a's far end abuts b (collinear straight-straight seam)
-    expect(gb.nudgeLo).toBe(false)
-  })
-})
-
-// An SDK curved roller (a `function`-geometry arc part whose handle declares endGap = CURVED_ROLLER_END_EXT) is
-// a roller-grid anchor source too, so a straight butting it phases its rollers onto the curve seam, like the
-// built-in curved roller. A curved belt (default belt endGap) has no rollers and stays excluded.
-describe('resolveRollerGrids - SDK curved roller as anchor source', () => {
-  it('a straight butted to an SDK curved roller inherits its end as the grid anchor', () => {
-    registerPackage(rollerPkg())
-    registerPackage(curvePkg(CURVE_PKG, CURVED_ROLLER_END_EXT))
-    // curve back end world (0.9, 0.75, 0.002); the SDK straight's back end (local -length/2) sits exactly there
-    const straight = sdkRoller('s', 0.9, CURVED_ROLLER_END_EXT - 1.5, Math.PI / 2, 3)
-    const grid = resolveRollerGrids([sdkCurve('cv', CURVE_PKG), straight]).get('s')!
-    expect(grid.anchor).not.toBeNull()
-    expect(grid.anchor![0]).toBeCloseTo(0.9, 6)
-    expect(grid.anchor![2]).toBeCloseTo(CURVED_ROLLER_END_EXT, 6)
-  })
-
   it('an SDK curved belt (belt end gap, no rollers) is not an anchor source', () => {
     registerPackage(rollerPkg())
     registerPackage(curvePkg(BELT_PKG)) // no endGap → belt half-pulley (ARC_END_EXT)
-    // the straight's back end sits on the belt curve's real back end (0.9, ARC_END_EXT) - genuine contact, yet no
-    // anchor, because a curved belt is excluded from the roller grid (only the roller curve above anchors).
+    // The straight touches the curved belt at its snap end, so only the lack of rollers excludes it.
     const straight = sdkRoller('s', 0.9, ARC_END_EXT - 1.5, Math.PI / 2, 3)
     const grid = resolveRollerGrids([sdkCurve('cv', BELT_PKG), straight]).get('s')!
     expect(grid.anchor).toBeNull()

@@ -1,9 +1,7 @@
-// Forward kinematics for a custom-part rig, shared by render (three.js) and sim (Jolt) so a link's
-// collision body sits exactly where its visual is drawn. Pure plain-number
-// math (no three.js / Jolt), deterministic, headless-testable. Quaternions are (x, y, z, w); the
-// formulas match three.js (multiplyQuaternions / applyQuaternion / setFromEuler 'XYZ') so the render
-// hierarchy and these world poses agree.
+// Physics, picking and drawing use the same hierarchy and link order.
+// The motion kernel and scene store quaternions as (x, y, z, w).
 
+import { motionKernel, motionTrig } from '../motionTrig'
 import { clamp, forwardXZ } from '../math'
 import type { PartPackageGeometry, RigJoint, RigLegShape, RigLink, RigShape, SizeParamRef, Vec3Tuple } from '../parts/partPackage'
 import { showParamShows } from './rigLinkBody'
@@ -37,12 +35,12 @@ export interface InstancePose {
 
 /** Euler XYZ (radians, the setSubPose convention) as a quaternion, written into `out` at `o`. */
 export function eulerXYZQuatInto(e: ArrayLike<number>, out: Float64Array | number[], o = 0): void {
-  const c1 = Math.cos(e[0]! / 2)
-  const c2 = Math.cos(e[1]! / 2)
-  const c3 = Math.cos(e[2]! / 2)
-  const s1 = Math.sin(e[0]! / 2)
-  const s2 = Math.sin(e[1]! / 2)
-  const s3 = Math.sin(e[2]! / 2)
+  const c1 = motionTrig.cos(e[0]! / 2)
+  const c2 = motionTrig.cos(e[1]! / 2)
+  const c3 = motionTrig.cos(e[2]! / 2)
+  const s1 = motionTrig.sin(e[0]! / 2)
+  const s2 = motionTrig.sin(e[1]! / 2)
+  const s3 = motionTrig.sin(e[2]! / 2)
   out[o] = s1 * c2 * c3 + c1 * s2 * s3
   out[o + 1] = c1 * s2 * c3 - s1 * c2 * s3
   out[o + 2] = c1 * c2 * s3 + s1 * s2 * c3
@@ -145,18 +143,18 @@ export function qConjugate(q: Quat): Quat {
 export function qFromAxisAngle(axis: Vec3, angle: number): Quat {
   const len = Math.hypot(axis[0], axis[1], axis[2]) || 1
   const h = angle / 2
-  const s = Math.sin(h) / len
-  return [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(h)]
+  const s = motionTrig.sin(h) / len
+  return [axis[0] * s, axis[1] * s, axis[2] * s, motionTrig.cos(h)]
 }
 
 /** Euler (x, y, z) in three.js default 'XYZ' order → quaternion (matches buildRig's g.rotation.set). */
 export function qFromEulerXYZ(e: Vec3): Quat {
-  const c1 = Math.cos(e[0] / 2)
-  const c2 = Math.cos(e[1] / 2)
-  const c3 = Math.cos(e[2] / 2)
-  const s1 = Math.sin(e[0] / 2)
-  const s2 = Math.sin(e[1] / 2)
-  const s3 = Math.sin(e[2] / 2)
+  const c1 = motionTrig.cos(e[0] / 2)
+  const c2 = motionTrig.cos(e[1] / 2)
+  const c3 = motionTrig.cos(e[2] / 2)
+  const s1 = motionTrig.sin(e[0] / 2)
+  const s2 = motionTrig.sin(e[1] / 2)
+  const s3 = motionTrig.sin(e[2] / 2)
   return [
     s1 * c2 * c3 + c1 * s2 * s3,
     c1 * s2 * c3 - s1 * c2 * s3,
@@ -168,21 +166,32 @@ export function qFromEulerXYZ(e: Vec3): Quat {
 /**
  * World rotation that aims a link's local +Z (the glTF model-front axis) from `eye` at `target`, with `up`
  * fixing the roll. Returns a copy of `fallback` when the aim is degenerate (eye ≈ target, or `up` parallel
- * to the forward axis). Thin wrapper over the flat `lookAtInto` the FK uses, so there is one implementation.
+ * to the forward axis).
  */
 export function lookAtQuat(eye: Vec3, target: Vec3, up: Vec3, fallback: Quat = IDENTITY_QUAT): Quat {
-  lookAtInto(LOOK, 0, eye[0], eye[1], eye[2], target[0], target[1], target[2], up[0], up[1], up[2], fallback[0], fallback[1], fallback[2], fallback[3])
-  return [LOOK[0]!, LOOK[1]!, LOOK[2]!, LOOK[3]!]
+  const rows = workspace()
+  writeVec(rows, 0, eye)
+  writeVec(rows, 3, target)
+  writeVec(rows, 6, up)
+  writeQuat(rows, 9, fallback)
+  if (!motionKernel().rig_aim()) throw new Error('Invalid rig aim')
+  return [rows[0]!, rows[1]!, rows[2]!, rows[3]!]
 }
 
 /** Rotate v by quaternion q (matches three.js Vector3.applyQuaternion). */
 export function qApply(q: Quat, v: Vec3): Vec3 {
-  const [qx, qy, qz, qw] = q
-  const [x, y, z] = v
+  return qApplyInto([0, 0, 0], q, v[0], v[1], v[2])
+}
+
+export function qApplyInto(out: Vec3, q: Quat, x: number, y: number, z: number): Vec3 {
+  const qx = q[0], qy = q[1], qz = q[2], qw = q[3]
   const tx = 2 * (qy * z - qz * y)
   const ty = 2 * (qz * x - qx * z)
   const tz = 2 * (qx * y - qy * x)
-  return [x + qw * tx + (qy * tz - qz * ty), y + qw * ty + (qz * tx - qx * tz), z + qw * tz + (qx * ty - qy * tx)]
+  out[0] = x + qw * tx + (qy * tz - qz * ty)
+  out[1] = y + qw * ty + (qz * tx - qx * tz)
+  out[2] = z + qw * tz + (qx * ty - qy * tx)
+  return out
 }
 
 /**
@@ -229,12 +238,17 @@ export function jointTurnsWithoutEnd(joint: RigJoint): boolean {
   return joint.type === 'revolute' && typeof joint.servo?.modulo === 'number' && joint.servo.modulo > 0
 }
 
+function clampJoint(joint: RigJoint, value: number, params?: RigParams) {
+  if (!joint.minParam && !joint.maxParam && joint.min <= joint.max) return clamp(value, joint.min, joint.max)
+  const [lo, hi] = jointLimits(joint, params)
+  return clamp(value, lo, hi)
+}
+
 /** What `ctx.measured.joints` reports for a joint the behavior commanded with `value`: the value held to the joint's
  *  limits, or for a joint that turns without end its position wrapped into [0, modulo), as its servo reports it. */
 export function measuredJointValue(joint: RigJoint, value: number, params?: RigParams): number {
   if (jointTurnsWithoutEnd(joint)) return fposmod(value, joint.servo!.modulo!)
-  const [lo, hi] = jointLimits(joint, params)
-  return clamp(value, lo, hi)
+  return clampJoint(joint, value, params)
 }
 
 /** A joint's own pose rule, given the value it is posed at: a joint that turns without end takes it as it is, a
@@ -249,8 +263,7 @@ function heldValue(t: RigTables, joint: RigJoint, value: number, params: RigPara
       return hi > lo ? lo + fposmod(value - lo, hi - lo) : lo
     }
   }
-  const [lo, hi] = jointLimits(joint, params)
-  return clamp(value, lo, hi)
+  return clampJoint(joint, value, params)
 }
 
 export function rigLocalPose(link: RigLink, joint: RigJoint | undefined, value: number, params?: RigParams): LinkPose {
@@ -259,13 +272,13 @@ export function rigLocalPose(link: RigLink, joint: RigJoint | undefined, value: 
   if (!joint) return { pos: restPos, quat: restQuat }
   const [lo, hi] = jointLimits(joint, params)
   const v = jointTurnsWithoutEnd(joint) ? value : clamp(value, lo, hi)
-  if (joint.type === 'revolute') {
-    return { pos: restPos, quat: qMul(restQuat, qFromAxisAngle(joint.axis, v)) }
-  }
-  // prismatic: slide along the axis expressed in the rest frame
-  const dir = qApply(restQuat, joint.axis)
-  const len = Math.hypot(dir[0], dir[1], dir[2]) || 1
-  return { pos: [restPos[0] + (dir[0] / len) * v, restPos[1] + (dir[1] / len) * v, restPos[2] + (dir[2] / len) * v], quat: restQuat }
+  const rows = workspace()
+  writeVec(rows, 0, restPos)
+  writeQuat(rows, 3, restQuat)
+  writeAxis(rows, 0, joint)
+  rows[VALUE] = v
+  if (!motionKernel().rig_local(0)) throw new Error('Invalid local rig pose')
+  return { pos: [rows[0]!, rows[1]!, rows[2]!], quat: [rows[3]!, rows[4]!, rows[5]!, rows[6]!] }
 }
 
 /** A link's local pose with a setSubPose override taking precedence over its rest+joint transform. */
@@ -278,11 +291,6 @@ export function rigLinkLocalPose(link: RigLink, joint: RigJoint | undefined, val
 }
 
 /**
- * Per-`geo` lookup tables + shape flags, memoized. `composeTree` runs once (twice for an aim rig) per
- * rig per physics step; a RigGeometry is derivation-memoized and shared-immutable (see partGeometry's
- * memoByParams/memoByPkg), so `linkByName`/`jointByLink` are constant for its whole life and rebuilding
- * them per call would cost the 60-link six-axis robot ~240 Map inserts per step.
- *
  * Keyed on `geo` identity and re-derived if either source array is swapped, so a regenerated geometry
  * never gets a stale table. In-place mutation of `geo.links` would go undetected; the derivation memos
  * rely on the same shared-immutable invariant.
@@ -315,8 +323,7 @@ interface RigTables {
   aimOrder: Int32Array
   /** 1 per link that is a `leg` (excluded from the incline tilt); null ⇒ the rig has none */
   legs: Uint8Array | null
-  /** prepass scratch for the two-pass aim resolve, allocated on first use for an aim rig only */
-  aimScratch: Float64Array | null
+  plan?: PosePlan
   /** backing buffer for the `Map` form, so cold callers don't allocate one per call */
   mapScratch: Float64Array | null
   /** each `mimic` joint's leader, by the follower's name; null ⇒ the rig has none */
@@ -440,7 +447,6 @@ function rigTables(geo: RigGeometry): RigTables {
     hasAim,
     aimOrder,
     legs: legCount > 0 ? legs : null,
-    aimScratch: null,
     mapScratch: null,
     leaders: null,
     endless: null,
@@ -506,7 +512,7 @@ export function turnsAPitch(j: Pick<RigJoint, 'type' | 'min' | 'max'>): boolean 
 // object per link, a Map to hold them, and a `{...link}` spread per param-driven offset, ~500 short-lived
 // objects per rig per step. The composition below writes into a caller-owned Float64Array instead and
 // allocates nothing per step. The arithmetic is the helpers above inlined expression for expression, so
-// poses are bit-identical; rigPose.test.ts / rigAim.test.ts check that.
+// poses are bit-identical; rigPose.test.ts checks that.
 //
 // Layout: POSE_STRIDE floats per link - position xyz then quaternion xyzw - with link `i` at `i *
 // POSE_STRIDE`, `i` being `rigLinkIndex(geo).get(name)`. Cold callers keep the Map form below.
@@ -524,14 +530,84 @@ export function rigLinkIndex(geo: RigGeometry): ReadonlyMap<string, number> {
   return rigTables(geo).index
 }
 
-// One link's local pose (pos xyz + quat xyzw) and one param-resolved offset. Module-level and reused:
-// composition is synchronous and non-reentrant, and neither ever escapes the call that fills it.
-const LOCAL = new Float64Array(7)
+// The layout matches engine/motion/src/rig.rs. The header holds one local
+// query or the root placement. It never overwrites a resident hierarchy.
+const LINK_WORDS = 17
+const AXIS_LENGTH = 10
+const VALUE = 11
 const OFF = new Float64Array(3)
-const EQ = new Float64Array(4)
-const LOOK = new Float64Array(4)
+const ZERO: Vec3 = [0, 0, 0]
+let scratch: Float64Array | undefined
+let resident: Float64Array | undefined
 
-/** {@link resolvedOffset} into a scratch triple instead of a fresh array. */
+function workspace(words = LINK_WORDS): Float64Array {
+  if (scratch && scratch.length >= words) return scratch
+  resident = undefined
+  return scratch = motionKernel().workspace(words)
+}
+
+interface PosePlan {
+  template: Float64Array
+  offsets: Uint32Array
+  parameters: { link: RigLink; at: number }[]
+  drives: { joint: RigJoint; at: number }[]
+  output?: Float64Array
+}
+
+// An authored tuple can contain extra entries. A write must stay within
+// its own field, including when the next row holds cached link indices.
+function writeVec(row: Float64Array, at: number, v: ArrayLike<number>) {
+  row[at] = v[0]!
+  row[at + 1] = v[1]!
+  row[at + 2] = v[2]!
+}
+
+function writeQuat(row: Float64Array, at: number, q: ArrayLike<number>) {
+  writeVec(row, at, q)
+  row[at + 3] = q[3]!
+}
+
+function writeAxis(row: Float64Array, at: number, joint: RigJoint) {
+  const [x, y, z] = joint.axis
+  row[at + 7] = x
+  row[at + 8] = y
+  row[at + 9] = z
+  row[at + AXIS_LENGTH] = joint.type === 'revolute' ? Math.hypot(x, y, z) || 1 : -1
+}
+
+function compilePose(t: RigTables): PosePlan {
+  const n = t.order.length
+  const template = new Float64Array(n * LINK_WORDS)
+  const indices = new Int32Array(template.buffer)
+  const offsets = new Uint32Array(n)
+  const parameters: PosePlan['parameters'] = []
+  const drives: PosePlan['drives'] = []
+  let aim = 0
+  for (let k = 0; k < n; k++) {
+    const i = t.order[k]!
+    const o = k * LINK_WORDS
+    const at = offsets[i] = LINK_WORDS + o
+    const link = t.links[i]!
+    writeVec(template, o, link.offset)
+    template.set(t.restQuats.subarray(4 * i, 4 * i + 4), o + 3)
+    if (link.offsetParams || (link.rotationParams && !link.quat)) parameters.push({ link, at })
+    const joint = t.jointOf[i]
+    if (joint) {
+      writeAxis(template, o, joint)
+      drives.push({ joint, at })
+    }
+    const ix = 2 * (o + 12)
+    indices[ix] = i
+    indices[ix + 1] = t.parentIdx[i]!
+    indices[ix + 2] = t.aimTargetIdx[i]!
+    const aimed = t.aimOrder[aim] === i
+    if (aimed) aim++
+    indices[ix + 3] = (aimed ? 1 : 0) | (t.legs?.[i] ? 2 : 0)
+    if (t.aimUp[i]) writeVec(template, o + 14, t.aimUp[i]!)
+  }
+  return { template, offsets, parameters, drives }
+}
+
 function resolvedOffsetInto(offset: Vec3, offsetParams: readonly SizeParamRef[], params: RigParams, out: Float64Array): void {
   out[0] = offset[0]
   out[1] = offset[1]
@@ -542,349 +618,124 @@ function resolvedOffsetInto(offset: Vec3, offsetParams: readonly SizeParamRef[],
   }
 }
 
-/** {@link matrixToQuat} into `out[o..o+3]`. Columns must be orthonormal and right-handed. */
-function matrixToQuatInto(out: Float64Array, o: number, m00: number, m10: number, m20: number, m01: number, m11: number, m21: number, m02: number, m12: number, m22: number): void {
-  const trace = m00 + m11 + m22
-  if (trace > 0) {
-    const s = 0.5 / Math.sqrt(trace + 1)
-    out[o] = (m21 - m12) * s
-    out[o + 1] = (m02 - m20) * s
-    out[o + 2] = (m10 - m01) * s
-    out[o + 3] = 0.25 / s
-  } else if (m00 > m11 && m00 > m22) {
-    const s = 2 * Math.sqrt(1 + m00 - m11 - m22)
-    out[o] = 0.25 * s
-    out[o + 1] = (m01 + m10) / s
-    out[o + 2] = (m02 + m20) / s
-    out[o + 3] = (m21 - m12) / s
-  } else if (m11 > m22) {
-    const s = 2 * Math.sqrt(1 + m11 - m00 - m22)
-    out[o] = (m01 + m10) / s
-    out[o + 1] = 0.25 * s
-    out[o + 2] = (m12 + m21) / s
-    out[o + 3] = (m02 - m20) / s
-  } else {
-    const s = 2 * Math.sqrt(1 + m22 - m00 - m11)
-    out[o] = (m02 + m20) / s
-    out[o + 1] = (m12 + m21) / s
-    out[o + 2] = 0.25 * s
-    out[o + 3] = (m10 - m01) / s
-  }
-}
-
-/** {@link lookAtQuat} into `out[o..o+3]` from loose scalars - the allocation-free core of both. */
-function lookAtInto(out: Float64Array, o: number, ex: number, ey: number, ez: number, tx: number, ty: number, tz: number, ux: number, uy: number, uz: number, fx: number, fy: number, fz: number, fw: number): void {
-  const dx = tx - ex
-  const dy = ty - ey
-  const dz = tz - ez
-  const fl = Math.hypot(dx, dy, dz)
-  if (fl >= 1e-3) {
-    // degenerate when distance² < 1e-6 (≈ 1e-3 m)
-    const vzx = dx / fl // +Z (model front) toward the target
-    const vzy = dy / fl
-    const vzz = dz / fl
-    const ax = uy * vzz - uz * vzy // cross(up, vz)
-    const ay = uz * vzx - ux * vzz
-    const az = ux * vzy - uy * vzx
-    const xl = Math.hypot(ax, ay, az)
-    if (xl >= 1e-6) {
-      // up parallel to forward ⇒ roll undefined ⇒ fall through to the fallback
-      const vxx = ax / xl
-      const vxy = ay / xl
-      const vxz = az / xl
-      matrixToQuatInto(out, o, vxx, vxy, vxz, vzy * vxz - vzz * vxy, vzz * vxx - vzx * vxz, vzx * vxy - vzy * vxx, vzx, vzy, vzz) // vy = cross(vz, vx), unit
-      return
-    }
-  }
-  out[o] = fx
-  out[o + 1] = fy
-  out[o + 2] = fz
-  out[o + 3] = fw
-}
-
-/** Link `i`'s local pose (relative to its parent) into {@link LOCAL} - the flat form of
- *  {@link rigLinkLocalPose}, reading the rest rotation from the memoized table. Same maths. */
-function writeLocalPose(t: RigTables, i: number, values: Record<string, number>, subPose: SubPose | undefined, params: RigParams): void {
-  const link = t.links[i]!
-  const rq = 4 * i
-  let qx = t.restQuats[rq]!
-  let qy = t.restQuats[rq + 1]!
-  let qz = t.restQuats[rq + 2]!
-  let qw = t.restQuats[rq + 3]!
-  // a param-driven rest rotation (rotationParams; validation keeps it off a quat link) resolves per call
-  if (link.rotationParams && !link.quat) {
-    resolvedOffsetInto(link.rotation ?? [0, 0, 0], link.rotationParams, params, OFF)
-    eulerXYZQuatInto(OFF, EQ)
-    qx = EQ[0]!
-    qy = EQ[1]!
-    qz = EQ[2]!
-    qw = EQ[3]!
-  }
-  // C-paramgeo: resolve a param-driven offset (e.g. a hinge at -length/2) before composing.
-  let px: number
-  let py: number
-  let pz: number
+function applyParams(rows: Float64Array, at: number, link: RigLink, params: RigParams) {
   if (link.offsetParams) {
     resolvedOffsetInto(link.offset, link.offsetParams, params, OFF)
-    px = OFF[0]!
-    py = OFF[1]!
-    pz = OFF[2]!
-  } else {
-    px = link.offset[0]
-    py = link.offset[1]
-    pz = link.offset[2]
+    writeVec(rows, at, OFF)
   }
-  if (subPose) {
-    // a setSubPose override takes precedence over the rest+joint transform; an omitted field keeps rest
-    const q = subPose.quat
-    const e = subPose.rotation
-    if (q) {
-      qx = q[0]
-      qy = q[1]
-      qz = q[2]
-      qw = q[3]
-    } else if (e) {
-      eulerXYZQuatInto(e, EQ)
-      qx = EQ[0]!
-      qy = EQ[1]!
-      qz = EQ[2]!
-      qw = EQ[3]!
-    }
-    const sp = subPose.position
-    if (sp) {
-      px = sp[0]
-      py = sp[1]
-      pz = sp[2]
-    }
-  } else {
-    const joint = t.jointOf[i]
-    if (joint) {
-      const axis = joint.axis
-      // the per-step FK path: a joint that follows none reads its own value with no call
-      const raw = joint.mimic ? valueIn(t, joint, values, params) : (values[joint.name] ?? 0)
-      let v: number
-      if (t.endless === null) {
-        const [lo, hi] = jointLimits(joint, params)
-        v = clamp(raw, lo, hi)
-      } else v = heldValue(t, joint, raw, params)
-      if (joint.type === 'revolute') {
-        const len = Math.hypot(axis[0], axis[1], axis[2]) || 1
-        const h = v / 2
-        const s = Math.sin(h) / len
-        const bx = axis[0] * s // qFromAxisAngle(joint.axis, v)
-        const by = axis[1] * s
-        const bz = axis[2] * s
-        const bw = Math.cos(h)
-        const nx = qx * bw + qw * bx + qy * bz - qz * by // qMul(restQuat, …)
-        const ny = qy * bw + qw * by + qz * bx - qx * bz
-        const nz = qz * bw + qw * bz + qx * by - qy * bx
-        qw = qw * bw - qx * bx - qy * by - qz * bz
-        qx = nx
-        qy = ny
-        qz = nz
-      } else {
-        // prismatic: slide along the axis expressed in the rest frame
-        const vx = axis[0]
-        const vy = axis[1]
-        const vz = axis[2]
-        const ttx = 2 * (qy * vz - qz * vy) // qApply(restQuat, joint.axis)
-        const tty = 2 * (qz * vx - qx * vz)
-        const ttz = 2 * (qx * vy - qy * vx)
-        const dx = vx + qw * ttx + (qy * ttz - qz * tty)
-        const dy = vy + qw * tty + (qz * ttx - qx * ttz)
-        const dz = vz + qw * ttz + (qx * tty - qy * ttx)
-        const len = Math.hypot(dx, dy, dz) || 1
-        px += (dx / len) * v
-        py += (dy / len) * v
-        pz += (dz / len) * v
-      }
-    }
+  if (link.rotationParams && !link.quat) {
+    resolvedOffsetInto(link.rotation ?? ZERO, link.rotationParams, params, OFF)
+    eulerXYZQuatInto(OFF, rows, at + 3)
   }
-  LOCAL[0] = px
-  LOCAL[1] = py
-  LOCAL[2] = pz
-  LOCAL[3] = qx
-  LOCAL[4] = qy
-  LOCAL[5] = qz
-  LOCAL[6] = qw
 }
 
-/**
- * One link's local pose (relative to its parent link, or to the rig root for a top-level link) into `out` (7
- * numbers: x y z qx qy qz qw), by the very rule {@link rigWorldPosesInto} composes the tree from: the rest pose,
- * a param-driven offset, the joint, a setSubPose override - and, on a top-level non-leg link, the whole-bed
- * incline (the outer tilt the composition applies to every world pose, which leaves a child's local unchanged).
- * Not aim: an aim link's rotation depends on another link's world position, so compose the tree for that.
- *
- * For a host that re-poses only the links a change can move - a joint tick moves only jointed links' local
- * transforms, and a scene graph carries their children - without composing the whole tree each frame (the
- * renderer's per-frame joint path: a 57-link turntable with one joint). Allocation-free.
- */
+function overrideLink(rows: Float64Array, at: number, pose: InstancePose) {
+  rows[at + AXIS_LENGTH] = 0
+  if (pose.position) writeVec(rows, at, pose.position)
+  if (pose.quat) writeQuat(rows, at + 3, pose.quat)
+  else if (pose.rotation) eulerXYZQuatInto(pose.rotation, rows, at + 3)
+}
+
+function command(t: RigTables, joint: RigJoint, values: Record<string, number>, params: RigParams) {
+  const raw = joint.mimic ? valueIn(t, joint, values, params) : values[joint.name] ?? 0
+  return heldValue(t, joint, raw, params)
+}
+
+/** The IK solver needs many evaluations of one pose plan. Send its links
+ * and leader-ordered commands once, including the non-controller joints
+ * from each seed. See engine/robot/src/rig.rs. */
+export function rigIterationPlan(geo: RigGeometry, joints: readonly RigJoint[], params: RigParams,
+  seeds: readonly Readonly<Record<string, number>>[]): Float64Array {
+  const t = rigTables(geo)
+  const plan = t.plan ??= compilePose(t)
+  const sources = new Map(joints.map((j, i) => [j.name, i]))
+  const targets = new Map(plan.drives.map(({ joint, at }) => [joint, at / LINK_WORDS - 1]))
+  const indices = new Map<RigJoint, number>()
+  const commands: number[] = []
+  function drive(joint: RigJoint): number {
+    const known = indices.get(joint)
+    if (known !== undefined) return known
+    const leader = joint.mimic && t.leaders?.get(joint.name)
+    const source = leader ? -1 - drive(leader) : sources.get(joint.name) ?? NaN
+    const [lo, hi] = jointLimits(joint, params)
+    const endless = t.endless?.get(joint)
+    const index = indices.size
+    indices.set(joint, index)
+    commands.push(targets.get(joint) ?? -1, source, joint.mimic?.multiplier ?? 1, joint.mimic?.offset ?? 0,
+      lo, hi, endless === 'turns' ? 1 : endless === 'slides' ? 2 : 0)
+    if (!seeds.length) commands.push(0)
+    for (const seed of seeds) commands.push(seed[joint.name] ?? 0)
+    return index
+  }
+  for (const { joint } of plan.drives) drive(joint)
+  const rows = new Float64Array(plan.template.length + commands.length)
+  rows.set(plan.template)
+  for (const { at, link } of plan.parameters) applyParams(rows, at - LINK_WORDS, link, params)
+  rows.set(commands, plan.template.length)
+  return rows
+}
+
+/** Resolve one link relative to its parent. Incline only tilts a root. */
 export function rigLinkLocalPoseInto(out: Float64Array, geo: RigGeometry, i: number, values: Record<string, number>, subPoses: Record<string, SubPose> | undefined, params: RigParams, inclineRad = 0): Float64Array {
   return linkLocalPoseInto(out, geo, i, values, subPoses?.[geo.links[i]!.name], params, inclineRad)
 }
 
-/** {@link rigLinkLocalPoseInto} with the link's sub-pose handed in directly */
 function linkLocalPoseInto(out: Float64Array, geo: RigGeometry, i: number, values: Record<string, number>, subPose: SubPose | InstancePose | undefined, params: RigParams, inclineRad: number): Float64Array {
   const t = rigTables(geo)
-  writeLocalPose(t, i, values, subPose, params)
-  out.set(LOCAL.subarray(0, POSE_STRIDE))
-  if (inclineRad !== 0 && t.parentIdx[i]! < 0 && !t.legs?.[i]) {
-    const zq = qFromAxisAngle([0, 0, 1], inclineRad)
-    const p = qApply(zq, [out[0]!, out[1]!, out[2]!])
-    const q = qMul(zq, [out[3]!, out[4]!, out[5]!, out[6]!])
-    out[0] = p[0]
-    out[1] = p[1]
-    out[2] = p[2]
-    out[3] = q[0]
-    out[4] = q[1]
-    out[5] = q[2]
-    out[6] = q[3]
-  }
+  const plan = t.plan ??= compilePose(t)
+  const src = plan.offsets[i]! - LINK_WORDS
+  const rows = workspace()
+  rows.set(plan.template.subarray(src, src + LINK_WORDS))
+  applyParams(rows, 0, t.links[i]!, params)
+  const joint = t.jointOf[i]
+  if (subPose) overrideLink(rows, 0, subPose)
+  else if (joint) rows[VALUE] = command(t, joint, values, params)
+  if (!motionKernel().rig_local(inclineRad)) throw new Error('Invalid local rig pose')
+  out.set(rows.subarray(0, POSE_STRIDE))
   return out
 }
 
-/**
- * World pose (relative to the part origin) of every link into `out`, composing the tree from the joint
- * command values (and any setSubPose overrides); an absent joint value is rest (0). One forward pass in
- * the memoized topological order - no recursion, no memo map (validation guarantees acyclic + resolved
- * parents; `rigTables` degrades a bad edge to a root rather than looping).
- *
- * `prepass` non-null ⇒ this is the aim pass: `out` has already been seeded with the prepass poses, so
- * only the aim-affected links are recomputed, and each aim target's position is read from `prepass`
- * (never from the half-updated `out`).
- */
-function composeInto(out: Float64Array, t: RigTables, values: Record<string, number>, subPoses: Record<string, SubPose> | undefined, params: RigParams, prepass: Float64Array | null): void {
-  const order = prepass ? t.aimOrder : t.order
-  for (let k = 0; k < order.length; k++) {
-    const i = order[k]!
-    writeLocalPose(t, i, values, subPoses ? subPoses[t.links[i]!.name] : undefined, params)
-    let ppx = 0
-    let ppy = 0
-    let ppz = 0
-    let pqx = 0
-    let pqy = 0
-    let pqz = 0
-    let pqw = 1
-    const p = t.parentIdx[i]!
-    if (p >= 0) {
-      const po = p * POSE_STRIDE
-      ppx = out[po]!
-      ppy = out[po + 1]!
-      ppz = out[po + 2]!
-      pqx = out[po + 3]!
-      pqy = out[po + 4]!
-      pqz = out[po + 5]!
-      pqw = out[po + 6]!
-    }
-    const lx = LOCAL[0]!
-    const ly = LOCAL[1]!
-    const lz = LOCAL[2]!
-    const tx = 2 * (pqy * lz - pqz * ly) // qApply(parent.quat, local.pos)
-    const ty = 2 * (pqz * lx - pqx * lz)
-    const tz = 2 * (pqx * ly - pqy * lx)
-    const x = ppx + (lx + pqw * tx + (pqy * tz - pqz * ty))
-    const y = ppy + (ly + pqw * ty + (pqz * tx - pqx * tz))
-    const z = ppz + (lz + pqw * tz + (pqx * ty - pqy * tx))
-    const lqx = LOCAL[3]!
-    const lqy = LOCAL[4]!
-    const lqz = LOCAL[5]!
-    const lqw = LOCAL[6]!
-    const rx = pqx * lqw + pqw * lqx + pqy * lqz - pqz * lqy // qMul(parent.quat, local.quat)
-    const ry = pqy * lqw + pqw * lqy + pqz * lqx - pqx * lqz
-    const rz = pqz * lqw + pqw * lqz + pqx * lqy - pqy * lqx
-    const rw = pqw * lqw - pqx * lqx - pqy * lqy - pqz * lqz
-    const o = i * POSE_STRIDE
-    out[o] = x
-    out[o + 1] = y
-    out[o + 2] = z
-    // C-aim: override the rotation to aim local +Z at the target link's (prepass) world position, parent's
-    // world +Y as up (default). Falls back to the composed rest.
-    const ti = prepass ? t.aimTargetIdx[i]! : -1
-    if (ti >= 0) {
-      const up = t.aimUp[i]!
-      const ux = up[0]
-      const uy = up[1]
-      const uz = up[2]
-      const utx = 2 * (pqy * uz - pqz * uy) // qApply(parent.quat, aim.up)
-      const uty = 2 * (pqz * ux - pqx * uz)
-      const utz = 2 * (pqx * uy - pqy * ux)
-      const to = ti * POSE_STRIDE
-      lookAtInto(out, o + 3, x, y, z, prepass![to]!, prepass![to + 1]!, prepass![to + 2]!, ux + pqw * utx + (pqy * utz - pqz * uty), uy + pqw * uty + (pqz * utx - pqx * utz), uz + pqw * utz + (pqx * uty - pqy * utx), rx, ry, rz, rw)
-    } else {
-      out[o + 3] = rx
-      out[o + 4] = ry
-      out[o + 5] = rz
-      out[o + 6] = rw
-    }
-  }
-}
-
-/**
- * {@link rigWorldPoses} into a caller-owned buffer from {@link rigPoseBuffer} - the allocation-free form
- * for the per-step sim path. Returns `out`.
- */
-export function rigWorldPosesInto(out: Float64Array, geo: RigGeometry, values: Record<string, number>, subPoses?: Record<string, SubPose>, scale = 1, params: RigParams = {}, inclineRad = 0): Float64Array {
+/** Resolve in part space or apply the supplied world placement. The rig
+ * workspace is synchronous. Only the caller's independent poses survive. */
+export function rigWorldPosesInto(out: Float64Array, geo: RigGeometry, values: Record<string, number>, subPoses?: Record<string, SubPose>, scale = 1, params: RigParams = {}, inclineRad = 0, origin?: Vec3, orientation?: Quat): Float64Array {
   const t = rigTables(geo)
-  const need = t.links.length * POSE_STRIDE
+  const n = t.links.length
+  const need = n * POSE_STRIDE
   if (out.length < need) throw new Error(`rig pose buffer too small: ${out.length} < ${need} (rebuild it with rigPoseBuffer)`)
-  if (t.hasAim) {
-    // C-aim links (two-point look-at) need their target's world position. Aim changes only a link's own
-    // rotation, so a first pass that ignores aim gives the correct target positions (valid as long as no aim
-    // link is an ancestor of another aim link's target - the robot's hydraulics are leaves, so it holds). The
-    // second pass then resolves each aim link's rotation toward those positions.
-    const pre = (t.aimScratch ??= new Float64Array(need))
-    composeInto(pre, t, values, subPoses, params, null)
-    out.set(pre) // every link an aim rotation can't move is final already; pass 2 rewrites only the rest
-    composeInto(out, t, values, subPoses, params, pre)
-  } else {
-    composeInto(out, t, values, subPoses, params, null)
+  if (!n) return out
+  const plan = t.plan ??= compilePose(t)
+  const { template, parameters, drives } = plan
+  const end = LINK_WORDS + template.length + need
+  const rows = workspace(end + (t.hasAim ? 3 * n : 0))
+  if (resident !== template) {
+    rows.set(template, LINK_WORDS)
+    resident = template
   }
-  // a uniform scale about the rig root (the part origin) - scales every link's position relative to the base.
-  // Rotations are unaffected (uniform scale commutes with rotation); collision box sizes are not scaled here
-  // (the scale convention targets visual-mesh rigs like the robot), so a scaled rig should use visual links.
-  if (scale !== 1) {
-    for (let o = 0; o < need; o += POSE_STRIDE) {
-      out[o] = out[o]! * scale
-      out[o + 1] = out[o + 1]! * scale
-      out[o + 2] = out[o + 2]! * scale
-    }
+  for (let i = 0; i < parameters.length; i++) {
+    const { link, at } = parameters[i]!
+    applyParams(rows, at, link, params)
   }
-  // C-incline: a whole-bed tilt about the rig root, around local +Z (cross-bed), so a conveyor's +X head lifts
-  // by run·sin while the origin stays put (the `inclineParam` marker; docs/conveyor-incline.md). Applied as an
-  // outer rotation on every link's world pose, so render (sdkPart FK), the kinematic wall/guard bodies
-  // (buildRigBodies), and the static deck (attachRigConveyors) all tilt from one source. `leg` links are
-  // excluded: the trestle pool builds them with its own tilt math (staying vertical + regrowing to the
-  // floor), so tilting their FK pose would double-count. Opt-in (default 0); a non-conveying rig skips it.
-  if (inclineRad !== 0) {
-    const zq = qFromAxisAngle([0, 0, 1], inclineRad)
-    const zx = zq[0]
-    const zy = zq[1]
-    const zz = zq[2]
-    const zw = zq[3]
-    const legs = t.legs // memoized; null when the rig has no leg links
-    for (let i = 0; i < t.links.length; i++) {
-      if (legs?.[i]) continue
-      const o = i * POSE_STRIDE
-      const x = out[o]!
-      const y = out[o + 1]!
-      const z = out[o + 2]!
-      const tx = 2 * (zy * z - zz * y) // qApply(zq, pose.pos)
-      const ty = 2 * (zz * x - zx * z)
-      const tz = 2 * (zx * y - zy * x)
-      out[o] = x + zw * tx + (zy * tz - zz * ty)
-      out[o + 1] = y + zw * ty + (zz * tx - zx * tz)
-      out[o + 2] = z + zw * tz + (zx * ty - zy * tx)
-      const qx = out[o + 3]!
-      const qy = out[o + 4]!
-      const qz = out[o + 5]!
-      const qw = out[o + 6]!
-      out[o + 3] = zx * qw + zw * qx + zy * qz - zz * qy // qMul(zq, pose.quat)
-      out[o + 4] = zy * qw + zw * qy + zz * qx - zx * qz
-      out[o + 5] = zz * qw + zw * qz + zx * qy - zy * qx
-      out[o + 6] = zw * qw - zx * qx - zy * qy - zz * qz
-    }
+  for (let i = 0; i < drives.length; i++) {
+    const { joint, at } = drives[i]!
+    rows[at + VALUE] = command(t, joint, values, params)
   }
+  if (subPoses) for (const name in subPoses) {
+    const i = t.index.get(name)
+    const pose = subPoses[name]
+    if (i === undefined || !pose) continue
+    // Restore the template next time, including any joint a script replaced.
+    resident = undefined
+    overrideLink(rows, plan.offsets[i]!, pose)
+  }
+  let flags = t.hasAim ? 1 : 0
+  if (origin && orientation) {
+    flags |= 2
+    writeVec(rows, 0, origin)
+    writeQuat(rows, 3, orientation)
+  }
+  if (!motionKernel().rig_solve(n, scale, inclineRad, flags)) throw new Error('Invalid rig pose buffer')
+  if (plan.output?.buffer !== rows.buffer) plan.output = rows.subarray(end - need, end)
+  out.set(plan.output)
   return out
 }
 
@@ -1104,38 +955,6 @@ export function resolvedGripTakes(link: RigLink): { part: string; at: Vec3; quat
 }
 
 /**
- * Whether a body turned `actual` is within `maxTurn` of `held` (both in one frame; `grip.takes.maxTurn`). One
- * number limits the whole turn. Three limit the turn about each of `held`'s own axes, and a turn about one axis does
- * not count against the others: the difference is taken apart one axis at a time, the freest first, each time taking
- * out the twist about that axis and leaving the rest for the next (swing-twist). So a can that is free about Y and
- * tilted one degree reads one degree of tilt however far round it stands.
- */
-export function withinTurn(maxTurn: number | Vec3, held: Quat, actual: Quat): boolean {
-  if (typeof maxTurn === 'number') return turnBetweenDeg(held, actual) <= maxTurn
-  // the difference in held's frame: held^-1 * actual
-  let d = qMul(qConjugate(held), actual)
-  const order = [0, 1, 2].sort((i, j) => maxTurn[j]! - maxTurn[i]! || i - j)
-  for (const k of order) {
-    // the twist about axis k: the part of the difference that is a turn about it. None when the rest is a half
-    // turn about an axis square to k.
-    const n = Math.hypot(d[k]!, d[3])
-    if (n < 1e-9) continue
-    const twist = (2 * Math.atan2(Math.abs(d[k]!), Math.abs(d[3])) * 180) / Math.PI
-    if (twist > maxTurn[k]! + 1e-6) return false
-    const undo: Quat = [0, 0, 0, d[3] / n]
-    undo[k] = -d[k]! / n
-    d = qMul(d, undo)
-  }
-  return true
-}
-
-/** the angle between two orientations, degrees (0 to 180) */
-export function turnBetweenDeg(a: Quat, b: Quat): number {
-  const w = Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3])
-  return (2 * Math.acos(Math.min(1, w)) * 180) / Math.PI
-}
-
-/**
  * Host-computed cross-part geometry input for a placed part - the SDK-visible half of the seam-resolver
  * model (docs/seam-resolvers.md). Carries the part's world placement (so world-phase array distribution
  * puts rollers on a shared grid) plus any host-resolved seam struct. Optional + deterministic; `core`-only.
@@ -1193,18 +1012,23 @@ export function pitchArrayWanted(pitch: NonNullable<NonNullable<RigLink['array']
   return pitch.pitch > 0 ? Math.max(1, Math.round(span / pitch.pitch + 1e-9)) : 1
 }
 
+/** Signed distance along the conveyor to the grid origin. Motion across
+ * the bed or vertically leaves every local roller position unchanged. */
+export function rollerGridOffset(seam: SeamContext): number {
+  const f = forwardXZ(seam.worldRotY)
+  const origin = seam.worldPos[0] * f.x + seam.worldPos[2] * f.z
+  const anchor = seam.anchor
+  return (anchor ? anchor[0] * f.x + anchor[2] * f.z : 0) - origin
+}
+
 /** World-phase distribution: copies are placed where `(W · flow axis)` is a multiple of `pitch` (offset by the
  *  anchor), so two collinear beds share grid lines with no snap-time communication - the SDK port of
  *  rollerStations' `anchor === null` path. Faithful to that function: phase from the part origin to the
  *  anchor, snap an FP-epsilon-short phase back to 0 so a grid-aligned seam keeps its edge copy. Placed along
  *  local +X (the conveyor flow axis); the perpendicular/vertical axes have no world-phase meaning. */
 function worldPhaseDeltas(span: number, pitch: number, seam: SeamContext): Vec3[] {
-  const f = forwardXZ(seam.worldRotY)
-  const sOrigin = seam.worldPos[0] * f.x + seam.worldPos[2] * f.z
-  const anchor = seam.anchor ?? null
-  const hasAnchor = anchor !== null
-  const anchorS = hasAnchor ? anchor[0] * f.x + anchor[2] * f.z : 0
-  const toAnchor = anchorS - sOrigin
+  const hasAnchor = seam.anchor != null
+  const toAnchor = rollerGridOffset(seam)
   let phase = fposmod(toAnchor, pitch)
   if (pitch - phase < 1e-6) phase = 0
   const lo = -span / 2
@@ -1414,6 +1238,7 @@ export function shapeHalfExtents(shape: RigShape, meshBox?: Vec3Tuple): Vec3 {
       return [shape.size[0] / 2, shape.size[1] / 2, shape.size[2] / 2]
     case 'cylinder':
       return [shape.radius, shape.height / 2, shape.radius]
+    case 'surface':
     case 'cone':
       return [0, 0, 0] // render-only schematic cue: no collision body (cargo passes through)
     case 'mesh':

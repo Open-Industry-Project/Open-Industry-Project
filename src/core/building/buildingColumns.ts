@@ -3,7 +3,7 @@
 // A real warehouse over ~30-40 m does not clear-span: the roof sits on a grid of interior steel columns, and
 // conveyor routes, spurs and rack aisles are laid out around that grid. The building's `columnSpacing` param
 // turns one on. Physics (sim/buildingColliders.ts buildingBoxes), the drawn columns (render/parts/building.ts) and the
-// layout check (checkLayout.ts) all read the stations from here, so the collider, the drawn column and the
+// layout check (checkLayout.ts) all use the Rust grid, so the collider, the drawn column and the
 // check-layout warning cannot drift apart.
 //
 // The grid sits on the building's 10 m section lines (the same grid the wall, roof and floor modules tile),
@@ -11,7 +11,8 @@
 // A column stands at every crossing of an X line and a Z line; a direction whose span is clear (fewer
 // sections than the spacing) has no lines, and so the building has no interior columns at all.
 
-import { BUILDING_SECTION_SIZE, buildingEaveHeight } from '../types'
+import { rustColumnLines as columnLines } from '../geometry/partGeometryKernel'
+import { buildingEaveHeight } from '../types'
 import type { BuildingPart } from '../types'
 
 /** a column's square footprint (m): a ~W14 steel section, flange width and depth alike */
@@ -22,17 +23,7 @@ export const INTERIOR_COLUMN_SIZE = 0.4
  * side's length in sections; `spacing` is the grid pitch in sections (0 or less = no grid). Lines on the
  * perimeter are never returned: the wall framing already carries a column there.
  */
-export function columnLines(sections: number, spacing: number): number[] {
-  const s = Math.floor(spacing)
-  const n = Math.floor(sections)
-  if (!(s >= 1) || n <= s) return [] // a side no longer than one bay is clear-spanned
-  const offset = Math.floor((n % s) / 2)
-  const out: number[] = []
-  for (let i = offset === 0 ? s : offset; i < n; i += s) {
-    if (i > 0) out.push((i - n / 2) * BUILDING_SECTION_SIZE)
-  }
-  return out
-}
+export { columnLines }
 
 /** every interior column's centre, in building-local XZ (x along lengthSections, z along widthSections) */
 export function interiorColumns(part: Pick<BuildingPart, 'params'>): { x: number; z: number }[] {

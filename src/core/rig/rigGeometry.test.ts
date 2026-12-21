@@ -395,6 +395,14 @@ describe('renameRigNameRefs (guarded behavior-source rewrite)', () => {
     expect(out.source).toBe(`c.setGrip('c', true); c.setGrip('axb', true)`)
   })
 
+  it('changes only the link in an OIP Script that gives other things the same name', () => {
+    const src = 'oip Button { draw { mesh cap { link: "cap", material: "cap", lamps: [{ name: "cap", emissive: [1, 0, 0] }] }; } }'
+    const out = renameRigNameRefs(src, 'cap', 'knob')
+    expect(out).toEqual({ source: src.replace('link: "cap"', 'link: "knob"'), count: 1 })
+    // JavaScript has no fixed options, so every whole name changes as before
+    expect(renameRigNameRefs(`definePart({ lamps: ['cap'], x: { material: 'cap' } })`, 'cap', 'knob').count).toBe(2)
+  })
+
   it('reports a zero count and returns the source unchanged when there are no references', () => {
     const src = `definePart({ step(){} })`
     expect(renameRigNameRefs(src, 'hand', 'gripper')).toEqual({ source: src, count: 0 })
@@ -456,11 +464,6 @@ describe('retired rig shapes', () => {
     { name: 'laneTilt', link: 'lane', type: 'revolute', axis: [0, 0, 1], min: -1, max: 1 },
   ]
 
-  it('refuses a chain link as an unknown kind (it has no retirement entry)', () => {
-    const problems = validatePartPackage(rigPackage({ links: laneLinks(), joints: joints() }))
-    expect(problems.map((p) => p.field)).toContain('geometry.links[2].shape.kind')
-  })
-
   it('drops the chain link, what hangs beneath it and the joints driving them, and the rest validates', () => {
     const { pkg, dropped } = dropRetiredRigLinks(rigPackage({ links: laneLinks(), joints: joints() }), RETIRED)
     expect(dropped.sort()).toEqual(['lane', 'laneCap'])
@@ -483,16 +486,6 @@ describe('retired rig shapes', () => {
     },
     { name: 'plate', parent: 'roller', shape: { kind: 'box', size: [0.1, 0.002, 1] }, offset: [0, 0, 0] },
   ]
-
-  it('refuses a roller link as an unknown kind (it has no retirement entry)', () => {
-    const problems = validatePartPackage(rigPackage({ links: rollerBed(), joints: [] }))
-    expect(problems.map((p) => p.field)).toContain('geometry.links[1].shape.kind')
-  })
-
-  it('refuses a turntable roller deck (the circular bed) the same way', () => {
-    const deck = [{ name: 'plate', shape: { kind: 'roller', bed: { kind: 'circular', widthParam: 'width', plateFactor: 1.4, pitch: 0.1, radius: 0.03, frames: true, bolts: true } }, offset: [0, 0, 0] }]
-    expect(validatePartPackage(rigPackage({ links: deck, joints: [] })).map((p) => p.field)).toContain('geometry.links[0].shape.kind')
-  })
 
   it('drops the roller link and what hangs beneath it, and the rest validates', () => {
     const { pkg, dropped } = dropRetiredRigLinks(rigPackage({ links: rollerBed(), joints: [] }), RETIRED)

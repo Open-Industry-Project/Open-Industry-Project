@@ -1,6 +1,6 @@
 // The dialect a scene's PLC program is written in: a forward-compatibility marker, nothing more.
 //
-// This build reads one language family, IEC 61131-3 (its Structured Text and the ladder that lowers onto it). A
+// This build reads one language family, IEC 61131-3 (ST, LD, SFC and FBD). A
 // program written for any other family is text in the same `stProgram` field, and a build that read it as IEC would
 // compile it into nonsense errors, run whatever happened to parse, and rewrite it on the next edit. So a document may
 // say which family its program is in, and a build that does not have that family refuses the program instead of

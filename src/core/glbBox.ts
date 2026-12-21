@@ -35,28 +35,33 @@ export function ident(): number[] {
   return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 }
 export function mul(a: readonly number[], b: readonly number[]): number[] {
-  const o = new Array<number>(16).fill(0)
-  for (let c = 0; c < 4; c++)
-    for (let r = 0; r < 4; r++) {
-      let s = 0
-      for (let k = 0; k < 4; k++) s += a[k * 4 + r]! * b[c * 4 + k]!
-      o[c * 4 + r] = s
-    }
+  // Evaluate one column at a time. Live cargo and rig links apply thousands of these per frame.
+  const o = ident()
+  for (let i = 0; i < 16; i += 4) {
+    const x = b[i]!, y = b[i + 1]!, z = b[i + 2]!, w = b[i + 3]!
+    o[i] = a[0]! * x + a[4]! * y + a[8]! * z + a[12]! * w
+    o[i + 1] = a[1]! * x + a[5]! * y + a[9]! * z + a[13]! * w
+    o[i + 2] = a[2]! * x + a[6]! * y + a[10]! * z + a[14]! * w
+    o[i + 3] = a[3]! * x + a[7]! * y + a[11]! * z + a[15]! * w
+  }
   return o
 }
+const origin = [0, 0, 0], noRotation = [0, 0, 0, 1], unscaled = [1, 1, 1]
 export function fromTRS(t?: readonly number[], r?: readonly number[], s?: readonly number[]): number[] {
-  const [x, y, z, w] = (r ?? [0, 0, 0, 1]) as number[]
-  const [sx, sy, sz] = (s ?? [1, 1, 1]) as number[]
-  const [tx, ty, tz] = (t ?? [0, 0, 0]) as number[]
-  const x2 = x! + x!, y2 = y! + y!, z2 = z! + z!
-  const xx = x! * x2, xy = x! * y2, xz = x! * z2
-  const yy = y! * y2, yz = y! * z2, zz = z! * z2
-  const wx = w! * x2, wy = w! * y2, wz = w! * z2
+  t ??= origin
+  r ??= noRotation
+  s ??= unscaled
+  const x = r[0]!, y = r[1]!, z = r[2]!, w = r[3]!
+  const sx = s[0]!, sy = s[1]!, sz = s[2]!
+  const x2 = x + x, y2 = y + y, z2 = z + z
+  const xx = x * x2, xy = x * y2, xz = x * z2
+  const yy = y * y2, yz = y * z2, zz = z * z2
+  const wx = w * x2, wy = w * y2, wz = w * z2
   return [
-    (1 - (yy + zz)) * sx!, (xy + wz) * sx!, (xz - wy) * sx!, 0,
-    (xy - wz) * sy!, (1 - (xx + zz)) * sy!, (yz + wx) * sy!, 0,
-    (xz + wy) * sz!, (yz - wx) * sz!, (1 - (xx + yy)) * sz!, 0,
-    tx!, ty!, tz!, 1,
+    (1 - (yy + zz)) * sx, (xy + wz) * sx, (xz - wy) * sx, 0,
+    (xy - wz) * sy, (1 - (xx + zz)) * sy, (yz + wx) * sy, 0,
+    (xz + wy) * sz, (yz - wx) * sz, (1 - (xx + yy)) * sz, 0,
+    t[0]!, t[1]!, t[2]!, 1,
   ]
 }
 export function nodeMatrix(n: GltfJson): number[] {
@@ -96,6 +101,33 @@ export interface MeshShapeLike {
 }
 
 /** A rig link as far as carving goes: its shape's asset and which of its nodes it draws. */
+// Older manifests can refer to punctuation-free, numbered node names. Literal file names take priority.
+export function glbNodeIndex(nodes: readonly { name?: string }[], name: string): number {
+  const literal = nodes.findIndex(n => n.name === name)
+  if (literal >= 0) return literal
+  const seen = new Map<string, number>()
+  return nodes.findIndex(n => {
+    if (!n.name) return false
+    const alias = n.name.replace(/\s/g, '_').replace(/[[\].:/]/g, '')
+    const count = seen.get(alias) ?? 0
+    seen.set(alias, count + 1)
+    return (count ? alias + '_' + count : alias) === name
+  })
+}
+
+export function glbNodeSet(nodes: readonly { name?: string }[], names: readonly string[] = []): Set<number> {
+  const indices = new Set<number>()
+  for (const name of names) {
+    const i = glbNodeIndex(nodes, name)
+    if (i < 0) continue
+    indices.add(i)
+    if (nodes[i]!.name === name) {
+      for (let j = i + 1; j < nodes.length; j++) if (nodes[j]!.name === name) indices.add(j)
+    }
+  }
+  return indices
+}
+
 interface CarvingLink {
   shape: { kind: string; asset?: string; node?: string; keepNode?: string }
 }
@@ -127,13 +159,13 @@ export function drawnElsewhere(links: readonly CarvingLink[], link: CarvingLink)
  */
 export function nodeRefExtras(json: GltfJson, shape: MeshShapeLike): string[] {
   const nodes: GltfJson[] = json.nodes ?? []
-  const root = nodes.find((x) => x.name === shape.node)
+  const root = shape.node !== undefined ? nodes[glbNodeIndex(nodes, shape.node)] : undefined
   if (shape.node === undefined || !root) return []
-  const skip = new Set([...(shape.hideNodes ?? []), ...(shape.drawnElsewhere ?? [])])
+  const skip = glbNodeSet(nodes, [...(shape.hideNodes ?? []), ...(shape.drawnElsewhere ?? [])])
   const out: string[] = []
   const visit = (i: number): void => {
     const n = nodes[i]
-    if (skip.has(n.name)) return
+    if (skip.has(i)) return
     if (n.mesh != null) out.push(typeof n.name === 'string' && n.name !== '' ? n.name : `node ${i}`)
     for (const c of n.children ?? []) visit(c)
   }
@@ -148,18 +180,19 @@ export function nodeRefExtras(json: GltfJson, shape: MeshShapeLike): string[] {
 export function meshLinkNodeNames(json: GltfJson, shape: MeshShapeLike): Set<string> {
   const nodes: GltfJson[] = json.nodes ?? []
   const out = new Set<string>()
-  const hide = new Set(shape.hideNodes ?? [])
-  const elsewhere = new Set(shape.drawnElsewhere ?? [])
-  const top = shape.node ?? shape.keepNode
+  const hide = glbNodeSet(nodes, shape.hideNodes)
+  const elsewhere = glbNodeSet(nodes, shape.drawnElsewhere)
+  const key = shape.node ?? shape.keepNode
+  const top = key === undefined ? undefined : glbNodeIndex(nodes, key)
   const visit = (i: number, kept: boolean): void => {
     const n = nodes[i]
-    const here = kept || n.name === top
-    if (n.name !== top && (hide.has(n.name) || (here && elsewhere.has(n.name)))) return
+    const here = kept || i === top
+    if (i !== top && (hide.has(i) || (here && elsewhere.has(i)))) return
     if (here && typeof n.name === 'string' && n.name !== '') out.add(n.name)
     for (const c of n.children ?? []) visit(c, here)
   }
   if (shape.node !== undefined) {
-    const root = nodes.findIndex((x) => x.name === shape.node)
+    const root = glbNodeIndex(nodes, shape.node)
     if (root >= 0) visit(root, true)
   } else {
     for (const r of json.scenes?.[json.scene ?? 0]?.nodes ?? []) visit(r, top === undefined)
@@ -175,15 +208,16 @@ export function meshLinkNodeNames(json: GltfJson, shape: MeshShapeLike): Set<str
 export function wholeSceneDoubles(json: GltfJson, shape: MeshShapeLike, named: readonly string[]): string[] {
   if (shape.node !== undefined || named.length === 0) return []
   const nodes: GltfJson[] = json.nodes ?? []
-  const hide = new Set(shape.hideNodes ?? [])
-  const elsewhere = new Set(shape.drawnElsewhere ?? [])
+  const hide = glbNodeSet(nodes, shape.hideNodes)
+  const elsewhere = glbNodeSet(nodes, shape.drawnElsewhere)
+  const keep = shape.keepNode === undefined ? -1 : glbNodeIndex(nodes, shape.keepNode)
   const want = new Set(named)
   const out: string[] = []
   const hasMesh = (i: number): boolean => nodes[i].mesh != null || (nodes[i].children ?? []).some(hasMesh)
   const visit = (i: number, keptAbove: boolean): void => {
     const n = nodes[i]
-    const kept = keptAbove || n.name === shape.keepNode
-    if (hide.has(n.name) || (kept && n.name !== shape.keepNode && elsewhere.has(n.name))) return
+    const kept = keptAbove || i === keep
+    if (hide.has(i) || (kept && i !== keep && elsewhere.has(i))) return
     if (kept && want.has(n.name) && hasMesh(i)) {
       if (!out.includes(n.name)) out.push(n.name)
       return
@@ -207,11 +241,11 @@ export function meshLinkBox(json: GltfJson, shape: MeshShapeLike): Box3Like | nu
   const box = emptyBox()
   const nodes: GltfJson[] = json.nodes ?? []
   if (shape.node !== undefined) {
-    const root = nodes.find((x) => x.name === shape.node)
-    const skip = new Set([...(shape.hideNodes ?? []), ...(shape.drawnElsewhere ?? [])])
+    const root = nodes[glbNodeIndex(nodes, shape.node)]
+    const skip = glbNodeSet(nodes, [...(shape.hideNodes ?? []), ...(shape.drawnElsewhere ?? [])])
     const under = (i: number, parent: readonly number[]): void => {
       const n = nodes[i]
-      if (skip.has(n.name)) return
+      if (skip.has(i)) return
       const world = mul(parent, nodeMatrix(n))
       if (n.mesh != null) growMesh(json, n.mesh, world, box)
       for (const c of n.children ?? []) under(c, world)
@@ -219,8 +253,9 @@ export function meshLinkBox(json: GltfJson, shape: MeshShapeLike): Box3Like | nu
     if (root?.mesh != null) growMesh(json, root.mesh, ident(), box)
     for (const c of root?.children ?? []) under(c, ident())
   } else {
-    const hide = new Set(shape.hideNodes ?? [])
-    const elsewhere = new Set(shape.drawnElsewhere ?? [])
+    const hide = glbNodeSet(nodes, shape.hideNodes)
+    const elsewhere = glbNodeSet(nodes, shape.drawnElsewhere)
+    const keep = shape.keepNode === undefined ? -1 : glbNodeIndex(nodes, shape.keepNode)
     const scene = json.scenes?.[json.scene ?? 0]
     const full = emptyBox()
     const carved = emptyBox()
@@ -228,8 +263,8 @@ export function meshLinkBox(json: GltfJson, shape: MeshShapeLike): Box3Like | nu
     const visit = (i: number, parent: readonly number[], keptAbove: boolean): void => {
       const n = nodes[i]
       const world = mul(parent, nodeMatrix(n))
-      const kept = keptAbove || n.name === shape.keepNode
-      const hidden = hide.has(n.name) || (kept && n.name !== shape.keepNode && elsewhere.has(n.name))
+      const kept = keptAbove || i === keep
+      const hidden = hide.has(i) || (kept && i !== keep && elsewhere.has(i))
       if (n.mesh != null) {
         growMesh(json, n.mesh, world, full)
         if (kept && !hidden) growMesh(json, n.mesh, world, carved)

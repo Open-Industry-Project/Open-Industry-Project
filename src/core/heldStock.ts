@@ -3,6 +3,7 @@
 // what a run starts with and the behavior grips what it finds there. This module is where those positions are, which
 // of them are filled, and the Fill / Empty edits the Inspector offers. Pure: scene in, scene out.
 
+import { motionTrig } from './motionTrig'
 import { isCargoPackage, magazineStockKey } from './parts/partPackage'
 import type { HoldsDecl, PartPackage, RigLink } from './parts/partPackage'
 import { getPackage } from './parts/partRegistry'
@@ -22,7 +23,7 @@ export interface HoldPosition {
   half: Vec3
 }
 
-const yawQuat = (rotationY: number): Quat => [0, Math.sin(rotationY / 2), 0, Math.cos(rotationY / 2)]
+const yawQuat = (rotationY: number): Quat => [0, motionTrig.sin(rotationY / 2), 0, motionTrig.cos(rotationY / 2)]
 
 /** the most positions a magazine link is given in the Inspector */
 const MAX_POSITIONS = 200

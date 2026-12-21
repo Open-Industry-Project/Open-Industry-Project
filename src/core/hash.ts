@@ -3,7 +3,7 @@
  * can never compare equal. Not cryptographic and not meant to be: it answers "did this file change?"
  * between two copies of the same project, where there is no adversary.
  *
- * The Electron shell carries an identical copy (apps/desktop/projectFolderIo.cjs) because it checks
+ * The CLI folder reader carries an identical copy (scripts/lib/projectFolderIo.cjs) because it checks
  * core/project/folderSync.ts `FolderWriteOp.expect` against the file on disk. Both are pinned to the same vectors by their
  * tests, so they cannot drift apart silently.
  */
@@ -24,7 +24,7 @@ export function hashText(text: string): string {
 
 /**
  * The same hash over raw BYTES, for a binary file in a project folder (a part's asset file, core/parts/partAssets.ts). A
- * `b` in front keeps it from ever equalling a text hash, so a file that changes kind reads as changed. The Electron
+ * `b` in front keeps it from ever equalling a text hash, so a file that changes kind reads as changed. The CLI folder reader
  * shell carries an identical copy, pinned by the same vectors, like {@link hashText}.
  */
 export function hashBytes(bytes: Uint8Array): string {

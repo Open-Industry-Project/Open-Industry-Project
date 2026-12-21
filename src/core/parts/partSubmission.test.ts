@@ -77,7 +77,7 @@ describe('asset limits', () => {
     const pkg = {
       id: 'u.jdoe.thing',
       name: 'Thing',
-      behavior: 'definePart({})',
+      behavior: 'oip Thing { passive; }',
       geometry: { kind: 'rig', links: [], joints: [] },
       assets: [
         { id: 'served', mime: 'model/gltf-binary', url: '/part-assets/x.glb' },
@@ -92,5 +92,20 @@ describe('asset limits', () => {
       expect.stringMatching(/1,000,000 triangles/),
     ])
     expect(submissionProblems({ ...pkg, assets: [] }, { partFileBytes: 30 * 1024 * 1024 })[0]?.message).toMatch(/at most 20 MB/)
+  })
+
+  it('refuses JavaScript behavior because the JS SDK is frozen', () => {
+    const base = {
+      id: 'u.jdoe.thing',
+      name: 'Thing',
+      geometry: { kind: 'rig', links: [], joints: [] },
+      assets: [],
+    }
+    const jsPkg = { ...base, behavior: 'definePart({})' } as unknown as PartPackage
+    expect(submissionProblems(jsPkg, { partFileBytes: 1000 })).toEqual([
+      { about: 'behavior', message: expect.stringMatching(/OIP Script.*frozen/) },
+    ])
+    const oipPkg = { ...base, behavior: 'oip Thing { passive; }' } as unknown as PartPackage
+    expect(submissionProblems(oipPkg, { partFileBytes: 1000 })).toEqual([])
   })
 })

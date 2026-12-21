@@ -37,6 +37,20 @@ function sampleProject(): ProjectJSON {
 }
 
 describe('.oip archive codec', () => {
+  it('carries OIP Script source as behavior.oips and rejects a second behavior in a hand-edited archive', async () => {
+    const { strToU8, unzipSync, zipSync } = await import('fflate')
+    const behavior = 'oip Cycle { output n: dint = "Cycles"; write n = 1; }\n'
+    const bytes = await projectToOipBytes({ ...sampleProject(), packages: [{ ...samplePackage(), behavior }] })
+    const entries = unzipSync(bytes)
+    expect(entries['parts/acme.widget/behavior.oips']).toEqual(strToU8(behavior))
+    expect(entries['parts/acme.widget/behavior.js']).toBeUndefined()
+    const back = await oipBytesToProject(bytes, { bakePart: testBaker })
+    if (!back.ok) throw new Error(back.errors.join('\n'))
+    expect(back.project.packages?.[0]?.behavior).toBe(behavior)
+    entries['parts/acme.widget/behavior.js'] = strToU8(samplePackage().behavior)
+    expect((await oipBytesToProject(zipSync(entries), { bakePart: testBaker })).ok).toBe(false)
+  })
+
   it('round-trips: zip → unzip → the same normalized document', async () => {
     const project = sampleProject()
     const bytes = await projectToOipBytes(project)

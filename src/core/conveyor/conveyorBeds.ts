@@ -13,7 +13,7 @@
 // Questions about two beds at once (snap mating, guard merges, the roller-grid seams) stay with their own engines,
 // which read these answers.
 import { ARC_END_EXT, BELT_MIN_RUN_LENGTH, FRAME_WALL_THICKNESS, MAX_SEGMENT_DEG, SPUR_SIDE_GAP, type BeltSegmentSpec, type ParamValue, type PartInstance } from '../types'
-import { beltEndPose, beltHorizontalExtent, beltPathFromParams, beltStartPose, beltXToS, buildBeltPath, sampleBeltPath } from './beltPath'
+import { beltEndPose, beltHorizontalExtent, beltPathFromParams, beltStartPose, beltXToS, sampleBeltPath, type BeltPath } from './beltPath'
 import type { ConveyingSurface, SurfaceVelocity } from './conveyorSurface'
 import type { SweepCandidate, SweepRow, SweepRowFrame } from './sweepPath'
 import { readSweepRows, sweepCandidatesAt, sweepFrames, sweepNormal, sweepPoseAt, sweepRowDrive, sweepStations } from './sweepPath'
@@ -761,14 +761,52 @@ function rectangleGuardHost(bedLo: number, bedHi: number, hw: number, slope: num
   return { bedLo, bedHi, hw, slope, sides: { left: [bedLo, bedHi], right: [bedLo, bedHi] } }
 }
 
+interface BeltProfile {
+  path: BeltPath
+  extent: number
+  ends: LocalEnd[]
+  faces: BedMergeFaces
+  host: BedGuardHost
+}
+
+// A pose change keeps the immutable bed view. Reuse the same path and drum
+// overhangs for every neighbour, including the host and mover of a junction.
+const profiles = new WeakMap<BeltLikeView, BeltProfile>()
+
+export function beltProfile(view: BeltLikeView): BeltProfile {
+  const hit = profiles.get(view)
+  if (hit) return hit
+  const { width } = view
+  const path = beltPathFromParams(view)
+  const extent = beltHorizontalExtent(view.segments)
+  const start = beltStartPose(path)
+  const end = beltEndPose(path)
+  const pulley = path.height / 2
+  const back = start.x - Math.cos(start.angle) * pulley
+  const front = end.x + Math.cos(end.angle) * pulley
+  const profile: BeltProfile = {
+    path, extent,
+    ends: [
+      { end: 'front', x: front, z: 0, outX: 1, outZ: 0, faceWidth: width, y: end.y + Math.sin(end.angle) * pulley },
+      { end: 'back', x: back, z: 0, outX: -1, outZ: 0, faceWidth: width, y: start.y - Math.sin(start.angle) * pulley },
+    ],
+    faces: { width, spur: false, faceX: (sign) => sign > 0 ? front : back, slope: 1 },
+    // Guard holes can also land on the sheet over an end drum.
+    host: { bedLo: 0, bedHi: Math.max(extent, 1e-3), hw: width / 2, slope: 1, sides: { left: [back, front], right: [back, front] } },
+  }
+  profiles.set(view, profile)
+  return profile
+}
+
 /** the footprint of a tail-origin belt: its plan extent plus the end-drum overhang, and its path's height range */
-function beltFootprintOf(segments: BeltSegmentSpec[], height: number, width: number): BedFootprint {
-  const path = beltPathFromParams({ segments, height })
-  const extent = Math.max(beltHorizontalExtent(segments), BELT_MIN_RUN_LENGTH)
+function beltFootprintOf(view: BeltLikeView): BedFootprint {
+  const profile = beltProfile(view)
+  const { path } = profile
+  const extent = Math.max(profile.extent, BELT_MIN_RUN_LENGTH)
   return {
     hx: extent / 2 + path.height / 2,
     cx: extent / 2,
-    hz: width / 2,
+    hz: view.width / 2,
     y0: path.bounds.minY - path.height,
     y1: path.bounds.maxY + 0.05,
   }
@@ -871,54 +909,24 @@ const spurBed: BedFamily<BedViews['spur']> = {
 /** A tail-origin bent belt: the surface follows its segment profile. */
 const pathBed: BedFamily<BeltLikeView> = {
   view: (part) => beltLikeView(part),
-  localEnds(v) {
-    // drum-wrap ends: half the belt height past each end of the path, along its end tangent
-    const path = buildBeltPath(v.segments, v.height)
-    const start = beltStartPose(path)
-    const end = beltEndPose(path)
-    const pulley = path.height / 2
-    return [
-      { end: 'front', x: end.x + Math.cos(end.angle) * pulley, z: 0, outX: 1, outZ: 0, faceWidth: v.width, y: end.y + Math.sin(end.angle) * pulley },
-      { end: 'back', x: start.x - Math.cos(start.angle) * pulley, z: 0, outX: -1, outZ: 0, faceWidth: v.width, y: start.y - Math.sin(start.angle) * pulley },
-    ]
-  },
+  localEnds: (v) => beltProfile(v).ends,
   surfaceAt(v, part, lx, lz) {
-    const extent = beltHorizontalExtent(v.segments)
+    const { path, extent } = beltProfile(v)
     if (Math.abs(lz) > v.width / 2 + 1e-6 || lx < -1e-6 || lx > extent + 1e-6) return null
-    const path = buildBeltPath(v.segments, v.height)
     const p = sampleBeltPath(path, beltXToS(path, lx))
     const ln = rotateXZ(-Math.sin(p.angle), 0, part.rotationY)
     return { y: part.position[1] + p.y, normal: [ln.x, Math.cos(p.angle), ln.z] }
   },
   surfaceVelocity: (_v, part, speed) => forwardCarry(part, speed),
-  reach: (v) => Math.hypot(beltHorizontalExtent(v.segments), v.width / 2),
-  footprint: (v) => beltFootprintOf(v.segments, v.height, v.width),
+  reach: (v) => Math.hypot(beltProfile(v).extent, v.width / 2),
+  footprint: beltFootprintOf,
   resizeOnDeck: true,
-  mergeFaces(v) {
-    // the drum-overhang faces localEnds puts the ends on; its frame and guards retract to a flush-merged host's wall
-    const path = buildBeltPath(v.segments, v.height)
-    const start = beltStartPose(path)
-    const end = beltEndPose(path)
-    const pulley = path.height / 2
-    const back = start.x - Math.cos(start.angle) * pulley
-    const front = end.x + Math.cos(end.angle) * pulley
-    return { width: v.width, spur: false, faceX: (sign) => (sign > 0 ? front : back), slope: 1 }
-  },
-  guardHost(v) {
-    // openings are plan X over the bed, which the belt's geometry maps onto its path. Its guards run on past the bed
-    // around each end drum, to the faces localEnds puts its ends on, so a beam can hole them there too.
-    const host = rectangleGuardHost(0, Math.max(beltHorizontalExtent(v.segments), 1e-3), v.width / 2, 1)
-    const path = buildBeltPath(v.segments, v.height)
-    const start = beltStartPose(path)
-    const end = beltEndPose(path)
-    const pulley = path.height / 2
-    const run: [number, number] = [start.x - Math.cos(start.angle) * pulley, end.x + Math.cos(end.angle) * pulley]
-    return { ...host, sides: { left: run, right: [run[0], run[1]] } }
-  },
+  mergeFaces: (v) => beltProfile(v).faces,
+  guardHost: (v) => beltProfile(v).host,
   sideMerge: () => ({ framedEnd: true }),
   flanks(v) {
     // tail-origin: the bed and its guards run local x 0..extent
-    const hl = Math.max(beltHorizontalExtent(v.segments), 1e-3) / 2
+    const hl = Math.max(beltProfile(v).extent, 1e-3) / 2
     return { x0: 0, x1: 2 * hl, hw: v.width / 2, frameOut: FRAME_WALL_THICKNESS }
   },
   endJoinsOnly: false,

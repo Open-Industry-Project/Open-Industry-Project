@@ -4,8 +4,9 @@ import { MAX_BOXES, PALLET_SIZE } from './types'
 import type { PartPackage } from './parts/partPackage'
 import { registerPackage } from './parts/partRegistry'
 import { createPart } from './scene/scene'
-import { CARGO_KIND_BOX, CARGO_KIND_PALLET, buildAuthoredCargoFrame, memoizeAuthoredCargoFrame } from './frame'
+import { CARGO_KIND_BOX, CARGO_KIND_PALLET, CARGO_KIND_TOTE, UNIT_CASE, UNIT_LAYER, buildAuthoredCargoFrame, kindSpawnRef, memoizeAuthoredCargoFrame, unitLayerFor } from './frame'
 import { hexToRgb } from './math'
+import { PALLET_STANDARDS } from './pallet'
 import { PACKAGE_FORMAT } from './parts/partPackage'
 
 // Cargo (box/pallet) is the C-cargo SDK part (a `custom` part whose package declares geometry.kind:'cargo';
@@ -127,6 +128,55 @@ describe('memoizeAuthoredCargoFrame', () => {
     expect(memo([a, robot(1.2)])).toBe(first)
   })
 
+  it('shares only the unchanged columns when dragging a box or tilting several parts', () => {
+    const memo = memoizeAuthoredCargoFrame()
+    const a = box('a', {}, [1, 0, 0]), b = pallet('b')
+    const first = memo([a, b])
+    const moved: PartInstance = { ...a, position: [2, -1, 3] }
+    const second = memo([moved, b])
+    const group = [{ ...moved, rotationX: 0.2 }, { ...b, rotationY: 0.4, rotationZ: 0.7 }]
+    const third = memo(group)
+    expect(third.ids).toBe(first.ids)
+    expect(third.colors).toBe(first.colors)
+    expect(third.quats).not.toBe(second.quats)
+    expect(second.positions).not.toBe(first.positions)
+    expect(first).toEqual(buildAuthoredCargoFrame([a, b]))
+    expect(second).toEqual(buildAuthoredCargoFrame([moved, b]))
+    expect(third).toEqual(buildAuthoredCargoFrame(group))
+    const reordered = group.slice().reverse()
+    expect(memo(reordered).ids).not.toBe(first.ids)
+    expect(memo(reordered)).toEqual(buildAuthoredCargoFrame(reordered))
+  })
+
+  it('refits only affected loads, including generated pieces and a change of anchor', () => {
+    registerPackage({
+      ...cargoPkg('test.load', 'Wrapped load', 'box', {}), geometry: { kind: 'rig', links: [], joints: [] },
+      unit: { pieces: { pallet: 'oip.pallet', case: 'oip.box' }, dress: [{ id: 'film', material: 'film' }] },
+    })
+    const memo = memoizeAuthoredCargoFrame()
+    const unit: PartInstance = { id: 'u', type: 'part', packageId: 'test.load', position: [0, 0, 0], rotationY: 0, params: { courses: 2 } }
+    const stack = { ...unit, id: 'stack' }
+    const a = { ...pallet('a', {}, [0, 1, 0]), parent: 'u' }
+    const b = { ...pallet('b'), parent: 'u' }
+    const loose = box('outside')
+    const first = memo([unit, a, b, stack, loose])
+    const lower = { ...a, position: [0, -1, 0] as [number, number, number] }
+    const parts = [unit, lower, b, stack, loose]
+    const second = memo(parts)
+    expect(first.dressings).toHaveLength(2)
+    expect(second.ids).toBe(first.ids)
+    expect(second.dressings![0]!.anchor).not.toEqual(first.dressings![0]!.anchor)
+    expect(second.dressings![1]).toBe(first.dressings![1])
+    expect(second).toEqual(buildAuthoredCargoFrame(parts))
+    const moved = [unit, lower, b, { ...stack, rotationX: 0.75, rotationY: 0.3 }, { ...loose, rotationZ: 1 }]
+    const tilted = memo(moved)
+    expect(tilted.ids).toBe(first.ids)
+    expect(tilted.dressings![0]).toBe(second.dressings![0])
+    expect(tilted.dressings![1]).not.toBe(second.dressings![1])
+    expect(tilted).toEqual(buildAuthoredCargoFrame(moved))
+    expect(first).toEqual(buildAuthoredCargoFrame([unit, a, b, stack, loose]))
+  })
+
   it('rebuilds on a cargo edit, a parent edge or a package change, and matches an uncached build', () => {
     const memo = memoizeAuthoredCargoFrame()
     const a = box('a', {}, [1, 0, 0])
@@ -140,5 +190,61 @@ describe('memoizeAuthoredCargoFrame', () => {
     const third = memo(parented)
     registerPackage(cargoPkg('test.extra', 'Extra', 'box', {}))
     expect(memo(parented)).not.toBe(third)
+  })
+})
+
+describe('unitLayerFor: the layer a unit load stacks on each pallet size', () => {
+  /** a case's footprint in the load's frame: [x0, x1, z0, z1] */
+  const caseBox = (c: { dx: number; dz: number; turned: boolean }, off: number): [number, number, number, number] => {
+    const hx = (c.turned ? UNIT_CASE[2] : UNIT_CASE[0]) / 2
+    const hz = (c.turned ? UNIT_CASE[0] : UNIT_CASE[2]) / 2
+    return [off + c.dx - hx, off + c.dx + hx, c.dz - hz, c.dz + hz]
+  }
+
+  // the standard layer has always stood 3 mm over one end of the default pallet
+  const OVER = 0.005
+
+  it('keeps the standard layer where it stood on the default pallet, and for a size it does not know', () => {
+    expect(unitLayerFor(undefined)).toEqual({ layer: UNIT_LAYER, dx: 0.013 })
+    expect(unitLayerFor('1219x1016')).toEqual({ layer: UNIT_LAYER, dx: 0.013 })
+    expect(unitLayerFor('900x900')).toEqual({ layer: UNIT_LAYER, dx: 0.013 })
+  })
+
+  it('fits every size: no case overhangs the pallet and none overlaps another', () => {
+    for (const s of PALLET_STANDARDS) {
+      const { layer, dx } = unitLayerFor(s.value)
+      const boxes = layer.map((c) => caseBox(c, dx))
+      for (const [x0, x1, z0, z1] of boxes) {
+        expect(x0, s.value).toBeGreaterThanOrEqual(-s.length / 2 - OVER)
+        expect(x1, s.value).toBeLessThanOrEqual(s.length / 2 + OVER)
+        expect(z0, s.value).toBeGreaterThanOrEqual(-s.width / 2 - OVER)
+        expect(z1, s.value).toBeLessThanOrEqual(s.width / 2 + OVER)
+      }
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const [a, b] = [boxes[i]!, boxes[j]!]
+          const apart = a[1] <= b[0] + 1e-9 || b[1] <= a[0] + 1e-9 || a[3] <= b[2] + 1e-9 || b[3] <= a[2] + 1e-9
+          expect(apart, `${s.value}: cases ${i} and ${j}`).toBe(true)
+        }
+      }
+    }
+  })
+
+  it('lays four cases on 1200 x 800 mm and on the square sizes, five on 1200 x 1000 mm', () => {
+    expect(unitLayerFor('1200x800').layer).toHaveLength(4)
+    expect(unitLayerFor('1100x1100').layer).toHaveLength(4)
+    expect(unitLayerFor('1200x1000')).toEqual({ layer: UNIT_LAYER, dx: 0 })
+  })
+})
+
+describe('kindSpawnRef (what a kind-only spawn is: ctx.spawn({ kind }), kept for stored part versions)', () => {
+  it('is a tote or a pallet at the standard its size snapped to', () => {
+    expect(kindSpawnRef(CARGO_KIND_TOTE, [0.4, 0.22, 0.3])).toEqual({ packageId: 'oip.tote', params: { size: '400x300x220' } })
+    expect(kindSpawnRef(CARGO_KIND_PALLET, [1.2, 0.135, 0.8])).toEqual({ packageId: 'oip.pallet', params: { size: '1200x800' } })
+  })
+
+  it('is a box of its own size, and a box when no standard has the size', () => {
+    expect(kindSpawnRef(CARGO_KIND_BOX, [0.6, 0.4, 0.4])).toEqual({ packageId: 'oip.box', params: { length: 0.6, height: 0.4, width: 0.4 } })
+    expect(kindSpawnRef(CARGO_KIND_TOTE, [0.6, 0.4, 0.4]).packageId).toBe('oip.box')
   })
 })

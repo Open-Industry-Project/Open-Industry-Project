@@ -2,11 +2,14 @@
 // bounds, and what moves a declared footprint with the params (partGeometry.ts partFootprint).
 
 import type { RigGeometry } from '../parts/partPackage'
+import { corners, fromTRS, plus } from '../geometry/affine'
+import { rigSurface } from '../geometry/rigSurface'
+import { growBox } from '../glbBox'
 import { showParamShows } from './rigLinkBody'
-import { linkHalfExtents, rigWorldPoses, type RigParams, type Vec3 } from './rigPose'
+import { arrayInstanceDeltas, linkHalfExtents, qApply, rigWorldPoses, type RigParams, type Vec3 } from './rigPose'
 
 /**
- * The part-local box a rig fills at rest, measured from its links: each box, cylinder and cone at its rest pose with
+ * The part-local box a rig fills at rest, measured from its links: each box, cylinder, cone and surface at rest with
  * the instance's params, rotated into the part frame. The footprint of a rig that declares no `bounds`
  * (partGeometry.ts partFootprint), so a part made in the app or written without bounds snaps and selects as the shape
  * it is. Null when core can't measure the rig: a mesh, label or leg link (their size is the model's or the host's),
@@ -19,7 +22,7 @@ export function rigRestExtent(geo: RigGeometry, params: RigParams): { min: Vec3;
 }
 
 /**
- * The part-local box of the links core can measure, at rest with the instance's params: each box, cylinder and cone.
+ * The part-local box of the links core can measure, at rest with the instance's params.
  * `whole` is false when the rig also has a link core can't measure (a mesh, a label, a leg, an array), so the box
  * may not cover the part. Null for an inclined rig and for one with nothing to measure.
  */
@@ -32,7 +35,7 @@ export function rigMeasuredExtent(geo: RigGeometry, params: RigParams): { min: V
   for (const link of geo.links) {
     const s = link.shape
     if (s.kind === 'frame') continue
-    if ((s.kind !== 'box' && s.kind !== 'cylinder' && s.kind !== 'cone') || link.array) {
+    if (s.kind !== 'surface' && ((s.kind !== 'box' && s.kind !== 'cylinder' && s.kind !== 'cone') || link.array)) {
       whole = false
       continue
     }
@@ -40,6 +43,18 @@ export function rigMeasuredExtent(geo: RigGeometry, params: RigParams): { min: V
     const pose = poses.get(link.name)
     if (!pose) {
       whole = false
+      continue
+    }
+    if (s.kind === 'surface') {
+      try {
+        const box = rigSurface(s, params)
+        const points = corners(fromTRS(pose.pos, pose.quat), box.min, box.max)
+        const deltas = link.array ? arrayInstanceDeltas(link.array, params, undefined, link.showParam) : [[0, 0, 0] as Vec3]
+        for (const delta of deltas) {
+          const move = qApply(pose.quat, delta)
+          for (const point of points) growBox({ min, max }, plus(point, move))
+        }
+      } catch { whole = false } // The renderer reports invalid placement dimensions.
       continue
     }
     const h = s.kind === 'cone' ? ([s.radius, s.height / 2, s.radius] as Vec3) : linkHalfExtents(link, params)

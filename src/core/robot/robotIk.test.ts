@@ -5,7 +5,8 @@ import { parseUrdf } from '../urdf'
 import { urdfToRig } from '../urdfRig'
 import { instantiatePartScript } from '../parts/partScript'
 import { qApply, rigWorldPoses } from '../rig/rigPose'
-import { rigPoseColumns, robotKinematicsOf, robotReadyPose } from './robotIk'
+import { rigPoseColumns, robotKinematicsOf, robotReadyPose, solveRobotIk, solveRobotIkFrom } from './robotIk'
+import type { RigGeometry } from '../parts/partPackage'
 import { robotBehavior } from './robotPart'
 
 // six revolute joints, every link reaching out along +X at zero: the arm lies flat
@@ -24,6 +25,31 @@ const flatArm = () => {
   const rig = urdfToRig(parseUrdf(FLAT_ARM), { drawn: new Set() })
   return { rig, kin: robotKinematicsOf(rig.geometry, rig.robot!)! }
 }
+
+it('evaluates seeded, geared and parameter-driven links exactly as the posed rig', () => {
+  const geometry: RigGeometry = {
+    kind: 'rig',
+    links: [
+      { name: 'tip', parent: 'slide', offset: [0, 0, 0], shape: { kind: 'frame' }, offsetParams: [{ axis: 2, param: 'depth', scale: 1 }] },
+      { name: 'slide', parent: 'base', offset: [0, 0, 0], shape: { kind: 'frame' } },
+      { name: 'base', offset: [0, 0, 0], shape: { kind: 'frame' } },
+      { name: 'drum', offset: [0, 0, 0], shape: { kind: 'frame' } },
+    ],
+    joints: [
+      { name: 'slide', link: 'slide', type: 'prismatic', axis: [1, 0, 0], min: 0, max: 0.1, mimic: { joint: 'drum', multiplier: -0.05 } },
+      { name: 'drum', link: 'drum', type: 'revolute', axis: [0, 1, 0], min: 0, max: 6, servo: { maxVelocity: 10, maxAccel: 10, modulo: 6 } },
+      { name: 'base', link: 'base', type: 'prismatic', axis: [0, 1, 0], min: 0, max: 1 },
+    ],
+  }
+  const seed = { base: 0.42, drum: 7.5 }
+  const params = { depth: 0.73 }
+  const target = rigWorldPoses(geometry, seed, undefined, 1.7, params).get('tip')!.pos
+  const goal = { geometry, joints: ['base'], end: 'tip', params, scale: 1.7, target }
+  expect(solveRobotIk({ ...goal, seed }).miss).toBe(0)
+  const solution = solveRobotIkFrom(goal, [{ base: 0, drum: 0 }, seed])
+  expect(solution.miss).toBe(0)
+  expect(solution.values).toEqual(seed)
+})
 
 describe('robotReadyPose', () => {
   it('puts the tool down in front of the base, elbow up', () => {

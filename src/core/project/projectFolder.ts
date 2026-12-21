@@ -1,14 +1,16 @@
 // The project folder codec: the on-disk, git/VS Code/agent-editable form of a ProjectJSON
-// (docs/projects.md "The project folder"). One canonical layout (format 7):
+// (docs/projects.md "The project folder").
 //
 //   project.json                  thin manifest: name + file refs + the program's small settings (no content)
 //   scene.json                    the project's SceneJSON (its parts)
-//   plc/<Name>.st | .ld           its PLC program as plain text, one file per POU, in the order the manifest's
+//   plc/<Name>.st | .ld | .sfc | .fbd           its PLC program as plain text, one file per POU, in the order the manifest's
 //                                 `program` lists them (plc/programFiles.ts names them; `.ld` holds ladder)
+//   plc/devices/<PLC>/controller.json  that PLC's task table, scan time and ordered list of program files
+//   plc/devices/<PLC>/<Name>.st | .ld | .sfc | .fbd  its own program, independent of names on other PLCs
 //   plc/assets/<sha256>.wasm      a program compiled outside the app, and its manifest in plc/module.json
 //                                 (core/project/projectModule.ts), in a project that runs one
 //   parts/<id>/manifest.json      each authored library part, in the same two-file layout the desktop
-//   parts/<id>/behavior.js        parts workspace reads (manifest sans baked fields + the raw script)
+//   parts/<id>/behavior.js or behavior.oips  raw script read by the desktop parts workspace
 //   parts/<id>/assets/<sha256>.*  the part's embedded assets as files named by their hash (core/parts/partAssets.ts, project
 //                                 format 6); joined back into base64 `data` before baking
 //   AGENTS.md                     generated context for an AI agent editing this folder (core/agentGuide.ts).
@@ -18,13 +20,13 @@
 //   tutorials/<id>.tutorial.json  each project tutorial (docs/project-tutorials.md), named by its id
 //   tutorials/images/<name>.png   the pictures their steps show, as files under their own names
 //
-// A part folder is exactly the parts-workspace format (apps/desktop/partsWorkspace.cjs): a real behavior .js, and a
+// A part folder uses the parts-workspace format (apps/native/src/project_files/parts.rs): a behavior script and a
 // manifest without the behavior-baked fields (`params`, `format`, `interactive`, `snap`;
 // core/parts/partPackage.manifestOfPackage), so the script is the source of truth. Reassembly therefore needs baking
 // (running the behavior), which core must not do, so hosts inject a {@link PartBaker} (sim/validatePart, which also
 // surfaces script errors).
 //
-// Pure (files are data: {path, contents}) and shared by the Electron shell (apps/desktop/projectFolderIo.cjs does
+// Pure (files are data: {path, contents}) and shared by the native shell (apps/native/src/project_files/) and CLIs (scripts/lib/projectFolderIo.cjs does
 // the fs I/O, and the CLIs read through it), the browser and tests. Reassembly funnels through validateProject, so an
 // edited folder gets every clamp/migration a .oip does. Loading is manifest-driven: unreferenced files are ignored.
 //
@@ -41,9 +43,12 @@ import { serializeProject, validateProject } from './project'
 import { moduleFolderFiles, moduleFromFolder, type ProjectModule } from './projectModule'
 import type { ProjectJSON, ProjectValidationResult } from './project'
 import { manifestOfPackage } from '../parts/partPackage'
+import { behaviorFileName, readBehaviorSource } from '../parts/oipSource'
+import { prepareScriptCompiler, scriptCompilerReady, uncachedOipScript } from '../parts/oipRuntime'
 import { agentGuideMarkdown } from '../agentGuide'
 import type { GuideDoor, GuideScene, PartExtent } from '../agentGuide'
-import type { Controller } from '../controller'
+import type { Controller, PlcDevice } from '../controller'
+import { isControllerName } from '../io/controllerTag'
 import { partFootprint } from '../parts/partGeometry'
 import { builtInPackage } from '../parts/partRegistry'
 import type { PartPackage } from '../parts/partPackage'
@@ -91,7 +96,7 @@ export interface ProjectFolderFile {
 /**
  * Is `path` a file the format keeps as bytes: a part's asset file, a compiled program, or a tutorial's picture? The
  * one test a host walking a project folder needs to read a file as bytes, not text. The desktop shell's walk keeps a
- * copy (apps/desktop/projectFolderIo.cjs), which projectFolder.test.ts pins.
+ * copy (scripts/lib/projectFolderIo.cjs), which projectFolder.test.ts pins.
  */
 export function isBinaryProjectFile(path: string): boolean {
   return isAssetFileInTree(path) || isTutorialImagePath(path)
@@ -103,7 +108,22 @@ export function isBinaryProjectFile(path: string): boolean {
  * workspace and the import flow use). Returns `error` (never throws) when the manifest is malformed
  * or the script fails to load/validate.
  */
-export type PartBaker = (manifestJson: string, behaviorJs: string) => { package?: unknown; error?: string }
+export type PartBaker = (manifestJson: string, behavior: string) => { package?: unknown; error?: string }
+
+/** Load the compiler before the synchronous folder codec starts baking parts. */
+export function prepareFolderScripts(files: readonly ProjectFolderFile[]): Promise<void> | undefined {
+  if (!scriptCompilerReady() && files.some(f => /^parts\/[^/]+\/behavior\.oips$/.test(f.path) &&
+    typeof f.contents === 'string' && uncachedOipScript(f.contents)))
+    return prepareScriptCompiler()
+}
+
+/** A live edit must pass the same file checks as opening the folder. */
+export function partFolderBehavior(dir: string, files: ReadonlyMap<string, string | Uint8Array>): { source: string } | { error: string } {
+  const js = files.get(`${dir}/behavior.js`)
+  const oips = files.get(`${dir}/behavior.oips`)
+  if (js instanceof Uint8Array || oips instanceof Uint8Array) return { error: 'The behavior is not a text file' }
+  return readBehaviorSource(js, oips)
+}
 
 /**
  * A placed part's local extent for the agent guide, or null when it cannot be measured: an
@@ -124,19 +144,98 @@ function measurePartExtent(part: unknown): PartExtent | null {
 }
 
 /** A file name a splitter may give a program file: no directory, nothing a file system refuses. */
-const PROGRAM_FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.(st|ld)$/
+const PROGRAM_FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.(st|ld|sfc|fbd)$/
+const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i
+const safeProgramName = (name: string): boolean => name.length <= 255 && PROGRAM_FILE_NAME.test(name) && !WINDOWS_RESERVED.test(name)
 
 /**
  * The program's files under {@link PROGRAM_DIR}. A program in a dialect this build cannot read stays one file holding
  * it byte for byte (core/dialect.ts: it is kept, never read), and so does any split whose names are unusable.
  */
-function programFolderFiles(program: string, dialect: string | undefined, split: ProgramSplitter | undefined): ProjectFolderFile[] {
-  const whole = [{ path: `${PROGRAM_DIR}/${PROGRAM_FILE}`, contents: program }]
+function programFolderFiles(program: string, dialect: string | undefined, split: ProgramSplitter | undefined, dir = PROGRAM_DIR): ProjectFolderFile[] {
+  const whole = [{ path: `${dir}/${PROGRAM_FILE}`, contents: program }]
   if (!split || dialect !== undefined) return whole
   const files = split(program)
   const names = new Set(files.map((f) => f.name.toLowerCase()))
-  const usable = files.length > 0 && names.size === files.length && files.every((f) => PROGRAM_FILE_NAME.test(f.name))
-  return usable ? files.map((f) => ({ path: `${PROGRAM_DIR}/${f.name}`, contents: f.text })) : whole
+  const usable = files.length > 0 && names.size === files.length && files.every((f) =>
+    dir === PROGRAM_DIR ? PROGRAM_FILE_NAME.test(f.name) : safeProgramName(f.name))
+  // A half-written device program can still yield some complete blocks. Keep the whole buffer if a split loses text.
+  if (!usable || (dir !== PROGRAM_DIR && joinProgramFiles(files.map((f) => f.text)) !== program)) return whole
+  return files.map((f) => ({ path: `${dir}/${f.name}`, contents: f.text }))
+}
+
+const DEVICE_DIR = `${PROGRAM_DIR}/devices`
+
+/** The suffix on a reserved Windows name cannot collide with a PLC identifier. */
+function deviceDir(name: string): string {
+  return `${DEVICE_DIR}/${name}${WINDOWS_RESERVED.test(name) ? '-' : ''}`
+}
+
+/** Device paths in project.json and the files they name. The folder-editing CLIs use this same layout. */
+export function deviceFolderFiles(devices: readonly PlcDevice[], split?: ProgramSplitter): { refs: string[]; files: ProjectFolderFile[] } {
+  const used = new Set<string>()
+  const files: ProjectFolderFile[] = []
+  const refs = devices.map(({ source, ...config }) => {
+    if (!isControllerName(config.name) || used.has(config.name.toLowerCase())) throw new Error(`Invalid or duplicate PLC name "${config.name}"`)
+    used.add(config.name.toLowerCase())
+    const dir = deviceDir(config.name)
+    const path = `${dir}/controller.json`
+    const program = programFolderFiles(source, undefined, split, dir)
+    files.push({ path, contents: JSON.stringify({ ...config, program: program.map((f) => f.path) }, null, 2) + '\n' }, ...program)
+    return path
+  })
+  return { refs, files }
+}
+
+/** Follow only device files named by the manifest. All paths are relative to the project root, including
+ *  those in controller.json. Check them here too because the folder sync and CLIs can remove obsolete files. */
+export function devicePrograms(controller: unknown, files: readonly ProjectFolderFile[], errors: string[] = []): {
+  path: string
+  program: string[]
+  device: Record<string, unknown>
+}[] {
+  const refs = (controller as { devices?: unknown } | undefined)?.devices
+  if (!Array.isArray(refs) || !refs.length) return []
+  const byPath = new Map(files.map((f) => [normalizePath(f.path), f.contents]))
+  const used = new Set<string>()
+  return refs.flatMap((path: unknown, i) => {
+    const at = `controller.devices[${i}]`
+    const invalid = (reason: string): never[] => {
+      errors.push(`${at}: ${reason}`)
+      return []
+    }
+    if (typeof path !== 'string' || !/^plc\/devices\/[A-Za-z_][A-Za-z0-9_]{0,31}-?\/controller\.json$/.test(path) ||
+        WINDOWS_RESERVED.test(path.split('/')[2]!)) return invalid('expected plc/devices/<PLC>/controller.json')
+    if (used.has(path.toLowerCase())) return invalid(`duplicate PLC file "${path}"`)
+    used.add(path.toLowerCase())
+    const text = byPath.get(path)
+    if (typeof text !== 'string') return invalid(`file "${path}" not found or not a text file`)
+    let raw: unknown
+    try {
+      raw = JSON.parse(withoutBom(text))
+    } catch {
+      return invalid(`file "${path}" is not valid JSON`)
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return invalid(`"${path}" must be a JSON object`)
+    const { program, ...config } = raw as Record<string, unknown>
+    const dir = path.slice(0, path.lastIndexOf('/'))
+    if (typeof config.name !== 'string' || !isControllerName(config.name) || deviceDir(config.name) !== dir) {
+      return invalid(`"${path}" must name the PLC of that directory`)
+    }
+    if ('source' in config || !Array.isArray(program) || !program.length) return invalid(`"${path}" must list program files instead of inline source`)
+    const texts: string[] = []
+    for (const ref of program) {
+      if (typeof ref !== 'string' || !ref.startsWith(`${dir}/`) || !safeProgramName(ref.slice(dir.length + 1))) {
+        return invalid(`"${path}" must list only .st, .ld, .sfc or .fbd files in its own directory`)
+      }
+      if (used.has(ref.toLowerCase())) return invalid(`duplicate program file "${ref}"`)
+      used.add(ref.toLowerCase())
+      const source = byPath.get(ref)
+      if (typeof source !== 'string') return invalid(`file "${ref}" not found or not a text file`)
+      texts.push(withoutBom(source))
+    }
+    return [{ path, program, device: { ...config, source: joinProgramFiles(texts) } }]
+  })
 }
 
 /**
@@ -228,19 +327,21 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
   const programFiles = hasProgram ? programFolderFiles(doc.stProgram!, doc.stDialect, opts?.splitProgram) : []
   files.push(...programFiles)
   const programPaths = programFiles.map((f) => f.path)
+  const devices = deviceFolderFiles(doc.controller?.devices ?? [], opts?.splitProgram)
+  files.push(...devices.files)
   // a program compiled outside the app: its bytes as a hash-named file, and its manifest
   const compiled = doc.module ? moduleFolderFiles(project.module!) : null
   if (compiled) files.push(...compiled.files)
 
   // Each authored part = a workspace-format folder: manifest.json (baked fields dropped, since the
-  // behavior re-derives them) + behavior.js verbatim + its embedded assets as hash-named files. Refs are the folder
+  // behavior re-derives them) + its verbatim script + its embedded assets as hash-named files. Refs are the folder
   // paths.
   const partDirs = partFolderPaths(doc.packages ?? [])
   const packagePaths = (doc.packages ?? []).map((pkg) => {
     const dir = partDirs.get(pkg.id)!
     const split = splitAssetFiles(manifestOfPackage(pkg), opts)
     files.push({ path: `${dir}/manifest.json`, contents: JSON.stringify(split.manifest, null, 2) + '\n' })
-    files.push({ path: `${dir}/behavior.js`, contents: pkg.behavior })
+    files.push({ path: `${dir}/${behaviorFileName(pkg.behavior)}`, contents: pkg.behavior })
     for (const a of split.files) files.push({ path: `${dir}/${a.path}`, contents: a.bytes })
     return dir
   })
@@ -276,13 +377,9 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
     name: doc.name,
     ...(packagePaths.length > 0 ? { packages: packagePaths } : {}),
     scene: SCENE_FILE,
-    ...(hasProgram
-      ? {
-          program: programPaths,
-          ...(typeof doc.stScanMs === 'number' ? { stScanMs: doc.stScanMs } : {}),
-          ...(doc.controller ? { controller: doc.controller } : {}),
-        }
-      : {}),
+    ...(hasProgram ? { program: programPaths } : {}),
+    ...(typeof doc.stScanMs === 'number' ? { stScanMs: doc.stScanMs } : {}),
+    ...(doc.controller ? { controller: { ...doc.controller, ...(devices.refs.length ? { devices: devices.refs } : {}) } } : {}),
     ...(doc.stDialect !== undefined ? { stDialect: doc.stDialect } : {}),
     ...(compiled ? { module: compiled.entry } : {}),
     ...(typeof doc.simHz === 'number' ? { simHz: doc.simHz } : {}),
@@ -295,7 +392,8 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
     scenePath: SCENE_FILE,
     ...(hasProgram ? { programPaths } : {}),
     scene: doc.scene,
-    ...(hasProgram && doc.controller ? { controller: doc.controller } : {}),
+    ...(doc.controller ? { controller: doc.controller } : {}),
+    ...(devices.refs.length ? { devicePaths: devices.refs } : {}),
     ...(doc.stDialect !== undefined ? { stDialect: doc.stDialect } : {}),
   }
 
@@ -329,7 +427,7 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
 
 /**
  * Is `path` (folder-relative) a part's build source rather than a file the app keeps? Under `parts/`, the app writes
- * and reads only a part folder's `manifest.json`, its `behavior.js` and its `assets/<sha256>.<ext>` files. Anything else
+ * and reads only a part folder's `manifest.json`, its `behavior.js` or `behavior.oips` and its asset files. Anything else
  * there is the author's: a `part.js` that `npm run build-parts` turns into those two files, a shared module in
  * `parts/_shared/`, notes. The folder sync never writes, takes or removes one (core/project/folderSync.ts), and the app never
  * runs a `part.js` (docs/part-authoring-guide.md "Writing a part as one `part.js`").
@@ -338,7 +436,7 @@ export function isPartSourceFile(path: string): boolean {
   const p = normalizePath(path)
   if (!p.startsWith('parts/')) return false
   const segments = p.split('/')
-  if (segments.length === 3 && (segments[2] === 'manifest.json' || segments[2] === 'behavior.js')) return false
+  if (segments.length === 3 && (segments[2] === 'manifest.json' || segments[2] === 'behavior.js' || segments[2] === 'behavior.oips')) return false
   return !(segments.length === 4 && segments[2] === PART_ASSETS_DIR && isAssetFileInTree(p))
 }
 
@@ -374,6 +472,10 @@ export function unreferencedProjectFiles(files: readonly ProjectFolderFile[]): s
   ref(m.scene)
   ref(m.stProgram)
   for (const p of Array.isArray(m.program) ? m.program : []) ref(p)
+  for (const device of devicePrograms(m.controller, files)) {
+    ref(device.path)
+    for (const path of device.program) ref(path)
+  }
   const compiled = m.module as { file?: unknown; manifest?: unknown } | null | undefined
   ref(compiled?.file)
   ref(compiled?.manifest)
@@ -390,6 +492,7 @@ export function unreferencedProjectFiles(files: readonly ProjectFolderFile[]): s
     // names, and joinAssetFiles checks)
     referenced.add(`${normalizePath(dir)}/manifest.json`)
     referenced.add(`${normalizePath(dir)}/behavior.js`)
+    referenced.add(`${normalizePath(dir)}/behavior.oips`)
     assetDirs.push(`${normalizePath(dir)}/${PART_ASSETS_DIR}/`)
   }
   for (const t of Array.isArray(m.tests) ? m.tests : []) ref(t)
@@ -415,7 +518,7 @@ export function unreferencedProjectFiles(files: readonly ProjectFolderFile[]): s
  * The subdirectories the format defines. `scenes` is only for a folder written before format 4, which still has to
  * be read (its scenes split off; the next save removes them), and `assemblies` only for a folder written while
  * projects kept saved assemblies (retired; the next save removes the files). The browser reader
- * (editor/project/projectFolderLink.ts) imports this list; the desktop shell's walk (apps/desktop/projectFolderIo.cjs, which
+ * (editor/project/projectFolderLink.ts) imports this list; the CLI folder walk (scripts/lib/projectFolderIo.cjs, which
  * every CLI reads through) keeps a copy, since plain Node cannot import it, and projectFolder.test.ts pins that copy:
  * a directory missing from it makes a manifest ref fail as "file not found".
  */
@@ -434,7 +537,7 @@ const SUBDIR_PREFIXES = PROJECT_SUBDIRS.map((d) => `${d}/`)
  * manifest's file refs, inlines them into a candidate document, and hands it to
  * {@link validateProject}, so an externally edited folder is validated exactly like an untrusted
  * .oip upload. Part folders are rebuilt through `opts.bakePart` (required when the project has any),
- * so an edited behavior.js is re-baked at load and its script errors reported. Structural
+ * so an edited behavior is re-baked at load and its script errors reported. Structural
  * problems (missing manifest, dangling ref, unparseable file) are reported with the offending path;
  * unreferenced files are ignored.
  */
@@ -522,13 +625,22 @@ export function folderFilesToProject(
     const stScanMs = typeof s.stScanMs === 'number' && Number.isFinite(s.stScanMs) ? s.stScanMs : undefined
     const compiled = s.module !== undefined ? moduleFromFolder(s.module, (path) => byPath.get(path)) : undefined
     if (compiled && 'error' in compiled) errors.push(compiled.error)
+    let controller = s.controller
+    if (controller && typeof controller === 'object' && 'devices' in controller && Array.isArray(controller.devices)) {
+      const devices = devicePrograms(controller, files, errors)
+      controller = { ...controller, devices: devices.map((d) => d.device) }
+      const refs = Array.isArray(s.program) ? s.program : [s.stProgram]
+      if (refs.some((p) => typeof p === 'string' && normalizePath(p).toLowerCase().startsWith(`${DEVICE_DIR}/`))) {
+        errors.push(`${at}program cannot reference a device's program file`)
+      }
+    }
     return {
       scene,
       ...(compiled && 'module' in compiled ? { module: compiled.module } : {}),
       ...(stProgram !== undefined ? { stProgram } : {}),
       ...(stScanMs !== undefined ? { stScanMs } : {}),
       // inline data, handed on as written: validateProject checks it and names what is wrong
-      ...(s.controller !== undefined ? { controller: s.controller } : {}),
+      ...(controller !== undefined ? { controller } : {}),
       ...(s.stDialect !== undefined ? { stDialect: s.stDialect } : {}),
       ...(s.simHz !== undefined ? { simHz: s.simHz } : {}),
     }
@@ -564,8 +676,13 @@ export function folderFilesToProject(
     }
     const dir = normalizePath(ref)
     const manifestJson = readText(`${dir}/manifest.json`, at)
-    const behaviorJs = readText(`${dir}/behavior.js`, at)
-    if (manifestJson === undefined || behaviorJs === undefined) return undefined
+    const script = byPath.has(`${dir}/behavior.oips`) ? `${dir}/behavior.oips` : `${dir}/behavior.js`
+    const behavior = partFolderBehavior(dir, byPath)
+    if ('error' in behavior) {
+      errors.push(`${at} ("${script}"): ${behavior.error}`)
+      return undefined
+    }
+    if (manifestJson === undefined) return undefined
     if (!opts?.bakePart) {
       errors.push(`${at} ("${dir}"): this host cannot build part folders (no part baker provided)`)
       return undefined
@@ -579,9 +696,9 @@ export function folderFilesToProject(
       errors.push(`${at} ("${dir}"): ${joined.error}`)
       return undefined
     }
-    const baked = opts.bakePart(joined.manifestJson, behaviorJs)
+    const baked = opts.bakePart(joined.manifestJson, behavior.source)
     if (baked.error !== undefined || baked.package === undefined) {
-      errors.push(`${at} ("${dir}"): ${baked.error ?? 'part baker returned nothing'}`)
+      errors.push(`${at} ("${script}"): ${baked.error ?? 'part baker returned nothing'}`)
       return undefined
     }
     return baked.package

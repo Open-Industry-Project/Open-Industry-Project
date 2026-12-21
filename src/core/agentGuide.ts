@@ -11,15 +11,15 @@
 // The prose that remains (conventions, the ST pointer, the test schema) is the part a human must keep
 // true, and it is kept short for that reason.
 //
-// Pure and core-safe: string building over plain data, no DOM/three/React/Jolt and no host imports,
-// so the browser save, the Electron save and the .oip zip all emit the same file from one call site
+// Pure and core-safe: string building over plain data, no DOM/three/React and no host imports,
+// so the browser save, the desktop save and the .oip zip all emit the same file from one call site
 // in projectFolder.ts.
 //
 // Written at the folder root, where the loader ignores it. Reassembly is manifest-driven
 // (folderFilesToProject) and the live sweep reads only project.json plus the format's own subfolders
 // (editor/project/projectFolderLink.ts), so this file has no effect on the app and cannot corrupt a round trip.
 
-import type { ParamSchema, ParamSpec } from './parts/partApi'
+import type { ParamSchema } from './parts/partApi'
 import type { Controller } from './controller'
 import { isKnownDialect } from './dialect'
 
@@ -32,9 +32,19 @@ const MAX_ROWS = 40
 /** How many of the program's files the Layout lists by name before it counts the rest. */
 const PROGRAM_FILES_LISTED = 12
 
+const SCRIPT_RELOAD = [
+  'Save only the existing behavior file for a live edit. Compatible changes keep the simulation running.',
+  'A compatible OIP Script edit retains state fields with matching names and types. Change expressions and keep',
+  'the component name, port and state declaration order, array lengths, edge kinds, timers and mode names intact.',
+  'An invalid save leaves the last working behavior in place. A scene rebuild stops a running sim.',
+  'Changes to the scene, PLC program, geometry, physical components or public part parameters can require a rebuild.',
+]
+
 /** What one program file is, by its name (plc/programFiles.ts names them). */
 function programFileRole(path: string): string {
   const file = path.slice(path.lastIndexOf('/') + 1).toLowerCase()
+  if (file.endsWith('.sfc')) return 'a sequential function chart'
+  if (file.endsWith('.fbd')) return 'a function block diagram'
   const ladder = file.endsWith('.ld')
   if (/^program(-\d+)?\.(st|ld)$/.test(file)) return ladder ? 'the code outside every POU, with ladder' : 'the code outside every POU (Structured Text)'
   if (/^type(-\d+)?\.st$/.test(file)) return 'data types'
@@ -60,6 +70,8 @@ export interface GuideScene {
   scenePath: string
   /** folder-relative paths of its program's files, in order, when it has a program (core/project/projectFolder.ts) */
   programPaths?: string[]
+  /** Each device's configuration names its own ordered program files. */
+  devicePaths?: string[]
   /** the program's controller table, when it runs several programs on tasks */
   controller?: Controller
   /** the program's dialect (core/dialect.ts), only when it is not IEC */
@@ -132,9 +144,12 @@ function cell(s: string): string {
   return s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
 }
 
-function truncate(rows: string[], what: string, door: GuideDoor): string[] {
-  if (rows.length <= MAX_ROWS) return rows
-  return [...rows.slice(0, MAX_ROWS), `\n_(+${rows.length - MAX_ROWS} more ${what} not listed. ${door === 'tools' ? '`get_scene` lists them all' : 'Read the scene file for the full set'}.)_`]
+function truncate(rows: string[], what: 'tags' | 'packages' | 'kinds', door: GuideDoor, total = rows.length): string[] {
+  if (total <= MAX_ROWS) return rows
+  const more = what === 'tags'
+    ? door === 'tools' ? 'Use `get_scene` with `id` and `names`, or page with `offset`' : 'Check placement overrides in the scene and defaults in the part definitions'
+    : door === 'tools' ? 'Filter `get_scene` by package' : 'Read the scene file for the full set'
+  return [...rows.slice(0, MAX_ROWS), `\n_(+${total - MAX_ROWS} more ${what} not listed. ${more}.)_`]
 }
 
 /** The packages a scene's parts use, as packageId → its param schema: what the scene embeds, then (a project scene
@@ -169,39 +184,47 @@ function partLabel(part: ScenePart): string {
   return typeof part.id === 'string' ? part.id : '(unnamed)'
 }
 
-/**
- * Every PLC tag this scene actually wires, read off the parts' `'tag'` params. This is the table an
- * ST author needs and cannot get anywhere else: the names are chosen by whoever placed the parts, so
- * no catalog, manifest or type definition knows them - only the document does.
- */
-function collectTagUses(scene: unknown, resolve?: ResolvePackage): TagUse[] {
+/** Keep the first page in tag order. A single placement can have thousands of scalar bindings. */
+function collectTagUses(scene: unknown, resolve?: ResolvePackage): { uses: TagUse[]; total: number } {
   const specs = sceneParamSpecs(scene, resolve)
   const uses: TagUse[] = []
+  let total = 0
   for (const part of sceneParts(scene)) {
     const pid = typeof part.packageId === 'string' ? part.packageId : undefined
     if (pid === undefined) continue
     const pkg = specs.get(pid)
     if (pkg === undefined) continue
     const params = isRecord(part.params) ? part.params : {}
-    for (const [key, spec] of Object.entries(pkg.params)) {
-      const s = spec as ParamSpec
+    const label = partLabel(part)
+    for (const key of Object.keys(pkg.params)) {
+      const s = pkg.params[key]!
       if (s.type !== 'tag') continue
-      const value = params[key]
+      const value = params[key] ?? s.default
       if (typeof value !== 'string' || value === '') continue
-      uses.push({
+      total++
+      let at = uses.length
+      while (at > 0) {
+        const prev = uses[at - 1]!
+        if ((value.localeCompare(prev.tag) || label.localeCompare(prev.partLabel)) >= 0) break
+        at--
+      }
+      if (at === MAX_ROWS) continue
+      if (uses.length === MAX_ROWS) uses.pop()
+      const stType = s.stType ?? 'BOOL'
+      uses.splice(at, 0, {
         tag: value,
         dir: s.dir === 'out' ? 'out' : 'in',
-        stType: s.stType ?? 'BOOL',
-        partLabel: partLabel(part),
+        stType: s.length ? `ARRAY[0..${s.length - 1}] OF ${stType}` : stType,
+        partLabel: label,
         packageId: pid,
         key,
       })
     }
   }
-  return uses.sort((a, b) => a.tag.localeCompare(b.tag) || a.partLabel.localeCompare(b.partLabel))
+  return { uses, total }
 }
 
-function tagTable(uses: readonly TagUse[], door: GuideDoor): string {
+function tagTable({ uses, total }: ReturnType<typeof collectTagUses>, door: GuideDoor): string {
   if (uses.length === 0) {
     return 'This scene wires no PLC tags yet. Set a part\'s tag parameter (any param of type `tag`) to a name, then drive that name from the ST program.\n'
   }
@@ -212,7 +235,7 @@ function tagTable(uses: readonly TagUse[], door: GuideDoor): string {
   return [
     '| Tag | Direction | ST type | Part | Parameter |',
     '|---|---|---|---|---|',
-    ...truncate(rows, 'tags', door),
+    ...truncate(rows, 'tags', door, total),
     '',
     'A wired tag can be an ordinary `VAR` of the program, whose direction the wiring gives',
     '(as a variable on a real PLC has none of its own); declaring it `VAR_OUTPUT` / `VAR_INPUT` states',
@@ -227,10 +250,16 @@ function tagTable(uses: readonly TagUse[], door: GuideDoor): string {
  * not a universal `length`. A belt conveyor has no `length` param at all; it is shaped by `segments`,
  * a list of [run, tilt] rows. An agent that edits a `length` param changes nothing and sees no error.
  */
-function sizedBy(params: ParamSchema): string {
+function parameterPreview(params: ParamSchema): { handles: string; editable: string } {
   const out: string[] = []
-  for (const [key, spec] of Object.entries(params)) {
-    const handle = (spec as ParamSpec).handle
+  const names: string[] = []
+  let count = 0
+  for (const key of Object.keys(params)) {
+    const { hidden, handle } = params[key]!
+    if (!hidden) {
+      count++
+      if (count <= MAX_ROWS) names.push(`\`${cell(key)}\``)
+    }
     if (!handle) continue
     if (handle.kind === 'path') {
       const len = handle.lengthCol ?? 0
@@ -245,7 +274,8 @@ function sizedBy(params: ParamSchema): string {
       out.push(`\`${cell(key)}\` (${along})`)
     }
   }
-  return out.length === 0 ? '—' : out.join(', ')
+  const more = count > MAX_ROWS ? ` (+${count - MAX_ROWS} more)` : ''
+  return { handles: out.join(', ') || '—', editable: names.join(', ') + more || '—' }
 }
 
 /** Round to millimetres - the extents come from float geometry and long decimals read as false precision. */
@@ -271,13 +301,14 @@ function extentSpan(e: PartExtent): string {
 function packageTable(scene: unknown, door: GuideDoor, measure?: MeasureExtent, resolve?: ResolvePackage): string {
   const specs = sceneParamSpecs(scene, resolve)
   if (specs.size === 0) return '_This scene uses no part packages yet._\n'
+  const shown = new Map([...specs].sort((a, b) => a[0].localeCompare(b[0])).slice(0, MAX_ROWS))
   // Measured from the first placed instance of each package, so the numbers describe parts that exist
   // in this scene at their real parameters rather than a hypothetical default.
   const sample = new Map<string, ScenePart>()
   if (measure) {
     for (const part of sceneParts(scene)) {
       const pid = typeof part.packageId === 'string' ? part.packageId : undefined
-      if (pid !== undefined && !sample.has(pid)) sample.set(pid, part)
+      if (pid !== undefined && shown.has(pid) && !sample.has(pid)) sample.set(pid, part)
     }
   }
   const extents = new Map<string, PartExtent>()
@@ -293,13 +324,11 @@ function packageTable(scene: unknown, door: GuideDoor, measure?: MeasureExtent, 
   const anyExtent = extents.size > 0
 
   const rows: string[] = []
-  for (const [id, pkg] of [...specs.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    const editable = Object.entries(pkg.params)
-      .filter(([, s]) => (s as ParamSpec).hidden !== true)
-      .map(([key]) => key)
+  for (const [id, pkg] of shown) {
+    const { handles, editable } = parameterPreview(pkg.params)
     const extentCell = anyExtent ? ` ${extents.has(id) ? cell(extentSpan(extents.get(id)!)) : '—'} |` : ''
     rows.push(
-      `| \`${cell(id)}\` | ${cell(pkg.name)} |${extentCell} ${cell(sizedBy(pkg.params))} | ${editable.length === 0 ? '—' : editable.map((k) => `\`${cell(k)}\``).join(', ')} |`,
+      `| \`${cell(id)}\` | ${cell(pkg.name)} |${extentCell} ${cell(handles)} | ${editable} |`,
     )
   }
   return [
@@ -307,7 +336,7 @@ function packageTable(scene: unknown, door: GuideDoor, measure?: MeasureExtent, 
       ? '| Package | Name | Extent about its position (m) | Shape handles | Parameters you may set |'
       : '| Package | Name | Shape handles | Parameters you may set |',
     anyExtent ? '|---|---|---|---|---|' : '|---|---|---|---|',
-    ...truncate(rows, 'packages', door),
+    ...truncate(rows, 'packages', door, specs.size),
     '',
     ...(anyExtent
       ? [
@@ -372,17 +401,18 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       '',
       '| Task | Tools |',
       '|---|---|',
-      '| Write or edit the ST program | `set_program` (the whole text), or `list_pous` / `get_pou` / `set_pou` one POU at a time; `check_program` without keeping it |',
-      '| Write, keep and run tests | `run_test` (a spec, or every kept test), `save_test`, `list_tests` |',
-      '| Write a lesson for a student | `list_tutorials` (the format, its places and conditions), `save_tutorial`, `delete_tutorial`; grade it with a kept test |',
-      '| Place, move and retune parts | `list_catalog`, `get_package`, `add_part`, `snap_part`, `update_part`, `duplicate_parts`, `delete_parts` |',
-      '| Wire parts to the program | a part\'s tag params (`update_part`), `rename_tag`, `assign_io` |',
-      '| A part type the catalog lacks | `get_part_sdk`, `check_part`, `create_part`, `edit_part_definition` |',
-      '| Bring in and teach a robot | `import_robot` (a .urdf or .xacro file), `solve_robot_pose` (the joint row that puts its grip point at a point, tool down), `get_robot_pose`; then `update_part` on its `waypoints`, `waypointNames`, `jobs` and `tool` |',
-      '| See and operate the line | `capture_view`, `run` / `stop`, `get_tags`, `set_tag`, `trace_tags`, `get_cargo` |',
-      '| Stop the live sim on a moment, look, step on | `pause`, `step` (`steps`, `seconds`, or `until` a sim time), `resume`; paused, `get_cargo` adds velocity and what each box touches |',
+      '| Write or edit the ST program | `set_program` (whole text or one `pou`), `get_program` (`pou="list"` or `checkSource` to dry-run check) |',
+      '| Write, keep and run tests | `run_test` (a spec, every kept test, or `listOnly=true`), `manage_test` (`save`, `delete`, `from_run`) |',
+      '| Write a lesson for a student | `list_tutorials` (the format, its places and conditions), `manage_tutorial`, `show_walkthrough`; grade it with a kept test |',
+      '| Place, move, snap and retune parts | `get_catalog`, `get_scene` (`id` or `line=true`), `apply_edits` (atomic batch `add` with `ref`/`onto`/`port`, `update` + snap, `duplicate`, `delete`, `set_program`, `rename_tag`) |',
+      '| Compose machines | `get_machines` (with `previewConnection`), `edit_machine` (`configure`, `attach`, `assign_plc`, `set_port`, `connect`, `disconnect`), `control_sim` (`action="machine_plc"`) |',
+      '| Wire parts to the program | part tag params (`apply_edits` `update`), `apply_edits` `rename_tag`, `configure_controller` (`action="assign_io"`) |',
+      '| A part type the catalog lacks | `get_part_sdk`, `check_part`, `save_part_definition`, `import_asset`, `manage_part_library` |',
+      '| Bring in and teach a robot | `import_asset` (.urdf or .xacro), `robot_pose` (IK with `target`, FK with `row`/`waypoint`); then `apply_edits` `update` on `waypoints`, `waypointNames`, `jobs` and `tool` |',
+      '| See and operate the line | `capture_view` (optional `time` for recorded frames), `control_sim` (`run`/`stop`/`pause`/`step`), `get_tags`, `write_tag`, `trace_tags`, `get_cargo` |',
+      '| Inspect recorded runs & events | `get_simulation_events`, `configure_events`, `inspect_recording` (bounds/inputs, `times`, `signal`, `trajectory`), `retest_run` |',
       '| See the cargo at a known sim time | `run_test` with `cargo` (position, tilt, velocity, what each box touches) and `trace`: the same run every time |',
-      '| Another project | `list_projects`, `open_project`, `new_project` |',
+      '| Another project | `list_projects`, `open_project` (pass `create=true` for a new empty project) |',
       '',
       '## How to work',
       '',
@@ -391,10 +421,10 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       '',
       '1. **Look first.** `get_context` says what the person has selected and whether they kept or reverted your last',
       '   edits. Before a change request, `run_test` with no spec, so you know the kept tests pass.',
-      '2. **Lay out.** Read `get_package` before placing a part. Parts that mate are seated with the snap: a conveyor',
-      '   onto a conveyor, a device onto its host (`add_part` with `onto`, or `snap_part` for a placed one). A part that',
-      '   mates with nothing (a robot, a spawner over a belt) is placed by coordinates. Then `get_problems`: it reports',
-      '   a device with no host and a conveyor end that stands just short of mating another.',
+      '2. **Lay out.** Read `get_catalog({ id })` before placing a part. Batch placements, snaps and wiring in one',
+      '   `apply_edits` call (use `ref` on an `add` op and `"$ref"` in later `onto`/`parent` fields so everything commits',
+      '   as one undo step). Parts that mate are seated with `onto` / `port`; standalone parts (robots, spawners) are',
+      '   placed by coordinates. Then `get_problems` and `get_scene({ line: true })`.',
       '3. **Wire and program.** Set each tag on the tag param of its part. Declare what the program reads as',
       '   `VAR_INPUT` and what it commands as `VAR_OUTPUT`, so `get_problems` catches a tag wired the wrong way round.',
       '4. **Test what happened physically,** not only the tags: `passed` and `count` probes, windows (`from` / `until`)',
@@ -402,8 +432,8 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       '5. **Prove the test can fail.** Withhold the stimulus your logic depends on (the Start press, a colour) or break',
       '   one rung, and confirm `run_test` fails. A test that passes either way proves nothing.',
       '6. **Look at it.** `capture_view` shows what a test cannot: a sensor on the wrong side, a model above its stand.',
-      '   The person watches the editor, and `run_test` runs a copy they do not see: `run` the line for them too.',
-      '7. **Keep the passing spec** with `save_test`. After a change, run every kept test again.',
+      '   The person watches the editor, and `run_test` runs a copy they do not see: start it with `control_sim({ action: "run" })` too.',
+      '7. **Keep the passing spec** with `manage_test({ action: "save", spec })`. After a change, run every kept test again.',
       '',
       'Flow facts (`get_problems`, `run_test`) are what physically happened, not errors: a row former stalls on',
       'purpose. Do not add workarounds to make them go away.',
@@ -413,19 +443,20 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       'On the desktop the project lives in a folder, kept in sync with the editor both ways: your tool edits are',
       'written to it a moment after, and a file written there loads into the editor. Both are the project, so use',
       'whichever suits the edit. If you also write files there, call `sync_folder` after writing and before the next',
-      'tool: it loads them at once and says what loaded. Loading a change to the scene, the program or a part',
-      'rebuilds the scene and stops a running sim (`stoppedRun`), so `run` again after it. Editing the same file both ways',
-      'between syncs is a conflict that waits for the person.',
+      'tool. Check `loaded`, `folderError` and `conflict`. If the same file changed both ways, let the person resolve it.',
       '',
-      'The live sim (`run`, `get_cargo`, `trace_tags`) runs on wall-clock time, so where it has got to depends on',
-      'when you look. To look closely at something you saw, `pause` it and `step` on. To see what happens at a known',
+      ...SCRIPT_RELOAD,
+      'If `sync_folder` reports `stoppedRun`, call `control_sim({ action: "run" })` again.',
+      '',
+      'The live sim (`control_sim`, `get_cargo`, `trace_tags`) runs on wall-clock time, so where it has got to depends on',
+      'when you look. To look closely at something you saw, pause and step with `control_sim`. To see what happens at a known',
       'time the same on every run, write a spec and use `run_test` with `cargo` and `trace`.',
       '',
       '## The program',
       '',
       'The program is one text, in POUs: every `TYPE`, `VAR_GLOBAL` and POU comes before the code outside every POU,',
-      '`program` in `list_pous`, which comes last (only a `CONFIGURATION` may follow it). Without a task table the',
-      "`PROGRAM`s run in that order on one task every scan. `set_pou` keeps the order; `set_task` retimes a task.",
+      '`program` in `get_program({ pou: "list" })`, which comes last (only a `CONFIGURATION` may follow it). With neither a table nor a `CONFIGURATION` the',
+      "`PROGRAM`s run in that order on one task every scan. `set_program` with `pou` keeps the order; `configure_controller` (`set_task`) retimes a task.",
       '',
     )
     if (s.controller) {
@@ -440,7 +471,7 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       'parts wired to `Motor`. Wire each variable by one name only.',
       '',
       'A tag the program reads from outside the scene (an operator panel, a SCADA) is a `VAR_INPUT`: that is what a',
-      "test's `inputs` and `set_tag` reach. `get_problems` warns that nothing in the scene drives it, which is expected.",
+      "test's `inputs` and `write_tag` reach. `get_problems` warns that nothing in the scene drives it, which is expected.",
       '',
     )
     if (s.stDialect !== undefined && !isKnownDialect(s.stDialect)) {
@@ -460,8 +491,9 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       '**The app keeps this folder in sync both ways.** What you write here loads into the app, and what the user',
       'changes in the app is written back here a moment later. A file changed in both places, differently, is a',
       'conflict: nothing moves until the user picks a version. So read a file again before you rewrite it.',
-      'Loading a change to the scene, the program or a part rebuilds the scene in the app and',
-      'stops a running sim. Through the app\'s MCP tools, `sync_folder` loads your file edits at once and says what loaded.',
+      '',
+      ...SCRIPT_RELOAD,
+      'Through the app\'s MCP tools, `sync_folder` reports what loaded and whether it stopped the run.',
       '',
       '## What you can and cannot do from these files',
       '',
@@ -469,9 +501,8 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       '|---|---|',
       '| Write or edit the ST control program | **Supported.** This is the strongest path: text, with a published grammar and a real test loop. |',
       '| Write or edit tests | **Supported.** Tests are declarative JSON and the user can run them in the app. |',
-      '| Retune an existing part (parameters, tag names) | **Supported.** Edit `params` on the part in the scene file. |',
-      '| Move or add a part of a type already in the scene | **Possible, but unverified.** Nothing checks geometry. See *Placement* below. |',
-      '| Add a part type this project does not already contain | **Not possible from files alone.** See *Placement*. |',
+      '| Edit a part\'s logic | **Supported.** Edit its source in `parts/<slug>/`. See *Part packages* below. |',
+      '| Place, move or retune a part | Use the app or the project tools in an oip-web checkout. See *Placement* below. |',
       '',
     )
 
@@ -496,6 +527,7 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       const [p, t] = [s.controller.programs.length, s.controller.tasks.length]
       w(`${''.padEnd(28)} runs ${p} program${p === 1 ? '' : 's'} on ${t} task${t === 1 ? '' : 's'}: its "controller" in project.json`)
     }
+    for (const path of s.devicePaths ?? []) w(`${path.padEnd(28)} PLC settings and the ordered "program" files for this device`)
     if (testCount > 0) w('tests/*.test.json            one declarative test per file')
     w('```', '')
     w(
@@ -513,7 +545,7 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       'without a `controller` the `PROGRAM`s run in the order listed. A file holds ONE block (a `FUNCTION_BLOCK`,',
       '`FUNCTION`, `PROGRAM`, `INTERFACE`, `CONFIGURATION`, `TYPE` or `VAR_GLOBAL` block), named for what it declares',
       '(`plc/Merge.st`), or for its keyword when it declares no name (`plc/type.st`, `plc/var_global.st`). A `.st` file is',
-      'Structured Text; a `.ld` file holds a `LADDER` section (below). Whenever the app has the folder open it lays the',
+      'Structured Text. Diagram files use `.ld`, `.sfc` or `.fbd`. Whenever the app has the folder open it lays the',
       'program out by these rules, so files you write in another shape are rewritten into them: that is expected.',
       'To add a function block, write `plc/Latch.st` and list it before `plc/program.st`:',
       '',
@@ -536,7 +568,7 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       'program with no `task` runs every physics step, after the periodic ones. The program with no `type` runs the code',
       'outside every `PROGRAM`: that code\'s variables are the controller\'s tags, every `PROGRAM` can use them, and they keep',
       'their bare names. A `PROGRAM` instance\'s own variables are addressed as `Instance.Name`, on part tags too: a part wires',
-      'to `Merge1.Motor`, not `Motor`. Without a `controller` it runs all of the file on one task every `stScanMs`:',
+      'to `Merge1.Motor`. With neither a `controller` nor a `CONFIGURATION`, one task runs every `stScanMs`, including',
       'the top-level code, and each `PROGRAM` as an instance named after it. One exception: when the controller runs',
       'exactly ONE program instance, its variables also answer to their bare names (`Motor` and `Main.Motor` are the same',
       'variable), so a file that is just one `PROGRAM Main ... END_PROGRAM` drives parts wired to `Motor`. Wire each',
@@ -590,33 +622,57 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
     "tags. Keep a cell's parts on one controller, and put the name on every one of",
     'their tags. A tag left without it goes to the default controller, and the program then reports it as wired but never',
     'declared.',
-    ...(door === 'tools' ? ['`list_controllers` lists them; `assign_controller` moves a set of parts onto one, after `duplicate_parts` for instance; `set_controller` runs one in the simulator; `run_instance_on` gives it a program instance.'] : []),
+    ...(door === 'tools' ? ['`get_controllers` lists them; `configure_controller` assigns parts, runs a controller in the simulator or on a PLC, and moves program instances between tasks.'] : []),
     '',
   )
   w(tagTable(collectTagUses(activeSceneJson, opts?.resolve), door))
 
   w('## Part packages available in this scene', '')
+  w(
+    'For new parts, start with **OIP Script** for PLC tag logic, edges, timers, counters and state machines.',
+    'Use `array-io` for typed array ports, bounded loops and feedback on 10,000 channels. Bind each array to one PLC base name.',
+    'See `accumulation-conveyor` for a sensor, drive and encoder, `diffuse-sensor` for a beam with a lamp and `blade-stop` for a two-position joint.',
+    'Use `checkweigher` for a load cell, a sampling window and a retained decision per case.',
+    'Use a `geometry` block for rig links, solids, frames, extrusions, sweeps and meshes. See `shelf-rack` and `profile-rail`.',
+    'Use a `draw` block for visual meshes built from parameters and the pitch grid. Check `draw.commands` and `draw.limits`.',
+    'See `belt-transfer` for swept rails, lofted covers and transformed plates with holes. Check `draw.paths` for fillets, arcs and rising curves.',
+    'See `roller-conveyor` for lathed rollers and repeated mesh instances. Its control logic uses typed functions, records, fixed arrays and loops to project a rotated case onto the direction of travel.',
+    'For a catalog controller or drawing, start with its rig. Check `controllers.kinds` and `drawings.kinds` for required parameters and ports.',
+    'Keep joints, beams, load cells and lamps in the manifest. Edit generated links in the script. Use the JavaScript Part SDK for custom callbacks.',
+    'Keep an existing part\'s source format.',
+    '',
+  )
   if (tools) {
     w(
-      "Every package the scene uses is this project's own copy. `list_catalog` lists what can be placed and",
-      '`get_package` one in full: each param, what a tag\'s values mean, and its frame (footprint, where the origin',
-      'sits, conveying ends, sensor zones and beams). To seat a device on a placed part (an eye on a guard, a lane',
-      'on a belt\'s side), give `add_part` its host as `onto`, or use `snap_part` on a placed one: both run the',
-      'editor\'s own snap and fit the params, so you never compute',
-      'guard offsets or beam ranges by hand. A part type the catalog lacks is `create_part` (`get_part_sdk` first).',
+      "Read `get_part_sdk({ capabilities: 'oip' })` and try `get_part_sdk({ example: 'cycle-counter' })`.",
+      'Pass the example’s `manifest`, `behavior` and `sequence` to `check_part`. Read `diagnostics` for compiler errors',
+      'and `test.failures` for checkpoint mismatches before `save_part_definition`. Read `get_catalog({ id, source: "outline" })` before editing an existing part.',
+      '',
+      "Every package the scene uses is this project's own copy. `get_catalog` lists what can be placed.",
+      'Read declarations with `get_catalog({ id })` and placed values with `get_scene({ id })`. Select parameters by `names` or pass',
+      'each `nextOffset` as `offset` until there are no more pages. The package frame gives the footprint, origin,',
+      'conveying ends, sensor zones and beams. To seat a device on a placed part (an eye on a guard, a lane',
+      "on a belt's side), pass `onto` on `add` or `update` in `apply_edits`: both run the",
+      "editor's own snap and fit the params, so you never compute",
+      'guard offsets or beam ranges by hand.',
       '',
     )
   } else {
     w(
       'A part names its package by `packageId`, and every package the scene uses is this project\'s own copy, kept',
-      'once in `parts/<slug>/` (`manifest.json` + `behavior.js`): the app\'s **built-in** parts too (`npm run catalog`',
-      'in an oip-web checkout lists their ids), each recording in `origin.app` which version of the built-in it is, so',
-      'the app can say when it updates one and never changes this project by itself. Don\'t edit `origin`. A part',
-      'naming a package that is neither in `parts/` nor a built-in is rejected at load. So you can freely place more',
-      'of anything listed here (copy an existing entry in the scene file and change its `id` and `position`), and any',
-      'built-in by its id: the app copies it into `parts/` on its next save. But a package of your own is',
-      'not something to write by hand: from an oip-web checkout, `npm run add-part -- <this folder> <part folder>`',
-      "adds a custom part to the project. Without a checkout, ask the user to place one in the app and save.",
+      'once in `parts/<slug>/`. Keep `manifest.json` and exactly one behavior file. Write OIP Script in `behavior.oips`',
+      'starting with `oip Name {`. Declare tag bindings with `input` and `output`, settings with `param` and private',
+      'memory with `state`. Each `write` sees the new state after `next`. JavaScript goes in `behavior.js`.',
+      'For a JavaScript part built from `part.js`, edit that source and rebuild. Its manifest and behavior are generated.',
+      '',
+      'The app copies built-ins into `parts/` on save. Each records its version in `origin.app` so the app can offer',
+      'updates without changing this project. Don\'t edit `origin`. A package missing from both `parts/` and the',
+      'built-ins is rejected at load. Use the app to place and retune parts, or the following tools from an',
+      'oip-web checkout. The scene entry is not something to write by hand.',
+      '',
+      'Run `npm run catalog` to list ids. Read all parameter declarations with `npm run catalog -- <id> --project <this folder> --json`.',
+      'Use `npm run add-part -- <this folder> <part folder>` for a custom part,',
+      'or give the package id in place of the part folder. Use `npm run edit-part` to move or retune an instance.',
       'To seat a device on a placed conveyor (an eye on its guard, a button on its frame), use `npm run snap-part --',
       '<part> --project <this folder> --host <placed id> --write`: it runs the editor\'s own snap and writes the pose',
       'and fitted params, so you never compute guard offsets or beam ranges by hand.',
@@ -669,13 +725,19 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
     '...), an SFC keyword (`STEP`, `ACTION`, ...) or a date type (`DT`, `TOD`, `DATE`) builds here and not',
     'on every target. `dt` for a time step is the common one: call it `stepTime`.',
     '',
+    'For event tasks, multiple resources or program connections, use a `CONFIGURATION` in the source and omit',
+    'the task table. `TASK Rising(SINGLE := Go, PRIORITY := 0);` samples the BOOL Go once per physics step after',
+    'periodic scans and runs on a rising edge. `PROGRAM A WITH Rising : Merge(Start := Go, Done => Ready);`',
+    'copies inputs before each run and outputs after it. Tasks belong to their `RESOURCE`. All resources share',
+    'a clock and a single namespace for global variables and program instances.',
+    '',
     'Logic can also be a ladder diagram, written where statements stand as a `LADDER ... END_LADDER` section,',
     'one rung per `;`. The text draws the IEC symbols: `|x|` a contact, `|/x|` a normally closed one, `|P x|`',
     '/ `|N x|` an edge; `(x)` a coil, `(/x)`, `(S x)`, `(R x)`; series is juxtaposition, a branch `[path, path]`;',
     'a block sits on the rung by the pin named bare (`T1(IN, PT := T#2s)`), a function by EN',
-    '(`ADD(IN1 := n, IN2 := 1, OUT => n)`). A function with a BOOL result STARTS a rung when its `OUT` is bare',
-    '(`EQ(IN1 := Step, IN2 := 10, OUT)`): nothing feeds it, so it stands at the left rail, which is how a rung',
-    'tests a number. A POU whose whole body is one section exports as a PLCopen `<LD>`',
+    '(`ADD(IN1 := n, IN2 := 1, OUT => n)`). A function with a bare `OUT` carries the rung by its BOOL result.',
+    'A comparison can start the rung or follow a contact. In `|Go| GT(IN1 := n, IN2 := 5, OUT) (Ready);`',
+    'Ready is on when Go is on and n exceeds 5. A POU whose whole body is one section exports as a PLCopen `<LD>`',
     'body. For a program bound for another tool, end each rung at its coils (nothing after a coil), use no',
     '`(P x)` / `(N x)` coils, keep a comparison off a branch and to two operands: some importers do not take',
     'those, and the export says so.',
@@ -689,8 +751,8 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
     '',
     'A rung may carry a label and may END in a jump or a RETURN, each acting on what reaches it. While',
     '`|Manual| >>Done;` has power, the rungs down to the one labelled `Done:` are not evaluated at all, so',
-    'their coils HOLD what they last wrote; `|Fault| RETURN;` skips the rest of the POU for that scan. Jumps go',
-    'DOWN a section only (a jump back up is a loop, and is refused), to a label in the same section, and a',
+    'their coils hold what they last wrote. `|Fault| RETURN;` skips the rest of the POU for that scan. Jumps go',
+    'to a label in the same section. A backward jump repeats in that scan, subject to the loop watchdog. A',
     'jump or RETURN never stands inside a branch. A `(* comment *)` above a rung is that rung\'s comment and',
     'travels with it into the PLCopen export.',
     '',
@@ -720,9 +782,11 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
     '',
     ...(tools
       ? [
-          'A test is a JSON spec. `run_test` runs it against the open scene, unsaved edits included; `save_test` keeps it',
+          'A test is a JSON spec. `run_test` runs it against the open scene, unsaved edits included; `manage_test` (`action="save"`) keeps it',
           'in the project, where the user runs it too (Run Project Tests). It runs the scene for `duration` simulated',
           'seconds against real physics and the real ST scan, pokes any `inputs`, and asserts every `checks` entry.',
+          'To compare cases, give `run_test` one `spec` and a `variants` array. Each case has a unique `name` and',
+          'may add `inputs`, `actions`, `uses` or `faults`. Include `{"name":"baseline"}` to run the original too.',
         ]
       : [
           'A test is one JSON file in `tests/`, **referenced from `project.json`** (see *Adding a file* above:',
@@ -754,7 +818,7 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
     '`always` + `max: 0`), one tag against another ("Sorted1 equals Lane1Out"), a window round the state you mean.',
     'An exact count at an exact time breaks the moment an unrelated change moves the boxes by a tenth of a second.',
     tools
-      ? '`run_test` with `cargo: [5, 10]` lists where every box is at those sim times, and how far it is tilted, the same on every run: use it to follow a box that tips or falls. `get_cargo` during a live `run` shows the boxes now, at wall-clock pace.'
+      ? '`run_test` with `cargo: [5, 10]` lists where every box is at those sim times, and how far it is tilted, the same on every run: use it to follow a box that tips or falls. `get_cargo` during a live run shows the boxes now, at wall-clock pace.'
       : '`npm run test-project -- <folder> --cargo 5,10` lists where every box is at those times, and how far it is tilted.',
     '',
     'Optional: `scanMs` (the PLC scan period).',
@@ -880,7 +944,7 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
     '  to have.** Sizing is per-package: a roller conveyor takes `length`, while a belt conveyor has no `length`',
     '  at all and is shaped by `segments`, a list of [run, tilt] rows. A parameter the package does not declare',
     ...(tools
-      ? ['  is refused by `add_part` and `update_part`, with the params the package does have: read `get_package` first.']
+      ? ['  is refused by `apply_edits`, with the params the package does have: read `get_catalog({ id })` first.']
       : [
           '  is dropped on load with no error in the app, so a wrong guess reads as "the edit did nothing". Run',
           '  `npm run validate-project -- <folder>` after editing: it lists every value loading dropped or clamped',

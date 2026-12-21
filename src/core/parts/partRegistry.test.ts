@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { PartPackage } from './partPackage'
 import { PACKAGE_FORMAT } from './partPackage'
+import { behaviorOnlyChange } from './partReload'
 import {
   clearPackages,
   getPackage,
@@ -8,7 +9,9 @@ import {
   packageRev,
   registerPackage,
   registerScenePackages,
+  registryRevision,
   unregisterPackage,
+  withProjectPackages,
 } from './partRegistry'
 
 // The registry's change-detection contract, which the hot-reload seam relies on.
@@ -21,6 +24,35 @@ const pkg = (id: string, behavior: string, extra?: Partial<PartPackage>): PartPa
 
 describe('partRegistry change detection (rev + no-op re-register)', () => {
   beforeEach(clearPackages)
+
+  it('restores nested library scopes and keeps host subscriptions and memo revisions isolated', () => {
+    const local = pkg('p.device', 'host')
+    registerPackage(local, true)
+    const before = registryRevision()
+    const a = { packages: Object.freeze([pkg(local.id, 'a')]) }
+    const b = { packages: Object.freeze([pkg(local.id, 'b')]) }
+    const events: string[] = []
+    const off = onPackagesChanged(id => events.push(id))
+    try {
+      const rev = withProjectPackages(a, () => {
+        const revision = registryRevision()
+        expect(getPackage(local.id)).toBe(a.packages[0])
+        expect(() => withProjectPackages(b, () => {
+          expect(registryRevision()).not.toBe(revision)
+          expect(getPackage(local.id)).toBe(b.packages[0])
+          throw Error('cancel')
+        })).toThrow('cancel')
+        expect(registryRevision()).toBe(revision)
+        return revision
+      })
+      expect(withProjectPackages(a, registryRevision)).toBe(rev)
+      withProjectPackages(a, () => unregisterPackage(local.id))
+      expect(withProjectPackages(a, () => getPackage(local.id))).toBe(a.packages[0])
+      expect(getPackage(local.id)).toBe(local)
+      expect(registryRevision()).toBe(before)
+      expect(events).toEqual([])
+    } finally { off() }
+  })
 
   it('a content-identical re-register is silent: no notify, no rev bump, original object kept', () => {
     const events: string[] = []
@@ -47,6 +79,19 @@ describe('partRegistry change detection (rev + no-op re-register)', () => {
     expect(events).toEqual(['p.a', 'p.a'])
     expect(packageRev('p.a')).toBeGreaterThan(rev)
     off()
+  })
+
+  it('only reuses geometry when both scripts use the same static rig and parameter schema', () => {
+    const before = pkg('p.a', 'definePart({ step() {} })')
+    const after = pkg('p.a', 'definePart({ react() {} })')
+    expect(behaviorOnlyChange(before, after)).toBe(true)
+    const procedural = pkg('p.a', 'const size = 1; definePart({ geometry(g) { return g.box(size) } })')
+    expect(behaviorOnlyChange(procedural, after)).toBe(false)
+    expect(behaviorOnlyChange(before, procedural)).toBe(false)
+    expect(behaviorOnlyChange(procedural, { ...procedural, behavior: procedural.behavior.replace('1', '2') })).toBe(false)
+    expect(behaviorOnlyChange(before, { ...after, params: { size: { type: 'number', default: 2 } } })).toBe(false)
+    expect(behaviorOnlyChange(before, { ...after, behavior: 'definePart({ robot: true })' })).toBe(false)
+    expect(behaviorOnlyChange(before, { ...after, behavior: 'definePart({' })).toBe(false)
   })
 
   it('re-registering after unregister gets a fresh, never-repeated rev', () => {

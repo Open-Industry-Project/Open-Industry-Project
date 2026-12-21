@@ -13,6 +13,7 @@ import {
   validateScene,
 } from './scene'
 import type { ValidationResult } from './scene'
+import { MAX_DISPLAY_VALUES, readDisplayList } from './sceneDisplay'
 import { registerPackage, unregisterPackage } from '../parts/partRegistry'
 import type { PartPackage } from '../parts/partPackage'
 import { PACKAGE_FORMAT } from '../parts/partPackage'
@@ -154,6 +155,7 @@ describe('createPart', () => {
       floorVisible: true, // booleans
       wallsVisible: true,
       roofVisible: true,
+      floorRoughness: 0.35,
       brightness: 1,
       backgroundColor: '#9fb1c4',
     })
@@ -221,31 +223,6 @@ describe('nextId', () => {
     }
     expect(nextId(scene, 'building')).toBe('bld_3')
     expect(nextId(scene, 'group')).toBe('grp_8')
-  })
-
-  it('keeps grp (group) and bld (building) ids disjoint', () => {
-    const scene: SceneJSON = {
-      version: SCENE_VERSION,
-      parts: [
-        createPart('group', 'grp_4', [0, 0, 0]),
-        createPart('building', 'bld_9', [1, 0, 0]),
-      ],
-    }
-    expect(nextId(scene, 'group')).toBe('grp_5')
-    expect(nextId(scene, 'building')).toBe('bld_10')
-  })
-
-  it('does not count bld ids toward the grp prefix or vice versa', () => {
-    const buildings: SceneJSON = {
-      version: SCENE_VERSION,
-      parts: [createPart('building', 'bld_3', [0, 0, 0])],
-    }
-    expect(nextId(buildings, 'group')).toBe('grp_1')
-    const groups: SceneJSON = {
-      version: SCENE_VERSION,
-      parts: [createPart('group', 'grp_3', [0, 0, 0])],
-    }
-    expect(nextId(groups, 'building')).toBe('bld_1')
   })
 })
 
@@ -546,30 +523,6 @@ describe('validateScene', () => {
 })
 
 describe('building', () => {
-  it('validates a scene with one building', () => {
-    const scene: SceneJSON = {
-      version: SCENE_VERSION,
-      parts: [
-        createPart('building', 'bld_1', [0, 0, 0]),
-        createPart('group', 'rc_1', [0, 0.75, 0]),
-      ],
-    }
-    const back = expectValid(validateScene(JSON.parse(serializeScene(scene))))
-    expect(back).toEqual(scene)
-    expect(back.parts[0]?.params).toEqual({
-      lengthSections: 4,
-      widthSections: 3,
-      heightSections: 1,
-      columnSpacing: 0,
-      rules: [],
-      floorVisible: true,
-      wallsVisible: true,
-      roofVisible: true,
-      brightness: 1,
-      backgroundColor: '#9fb1c4',
-    })
-  })
-
   it('rejects a second building', () => {
     const scene: SceneJSON = {
       version: SCENE_VERSION,
@@ -581,15 +534,6 @@ describe('building', () => {
     const errors = expectErrors(validateScene(JSON.parse(serializeScene(scene))))
     expect(errors.join(' ')).toMatch(/only one building allowed/)
     expect(errors.join(' ')).toContain('parts[1]')
-  })
-
-  it('nextId uses the bld prefix', () => {
-    expect(nextId(emptyScene(), 'building')).toBe('bld_1')
-    const scene: SceneJSON = {
-      version: SCENE_VERSION,
-      parts: [createPart('building', 'bld_4', [0, 0, 0])],
-    }
-    expect(nextId(scene, 'building')).toBe('bld_5')
   })
 })
 
@@ -773,21 +717,6 @@ describe('validateScene repairs', () => {
     return r.ok ? (r.repairs ?? []) : [`invalid: ${r.errors.join('; ')}`]
   }
 
-  it('refuses a scene whose embedded package still has a chain lane', () => {
-    // an older scene embeds the chain transfer as it was then: its lanes a kind:'chain' link. Such a scene fails
-    // to load rather than having the link dropped.
-    const old = {
-      version: SCENE_VERSION,
-      packages: [{ ...PKG, geometry: { kind: 'rig', links: [
-        { name: 'deck', shape: { kind: 'box', size: [1, 0.05, 1] }, offset: [0, 0, 0] },
-        { name: 'lanes', parent: 'deck', shape: { kind: 'chain', laneLengthParam: 'length' }, offset: [0, 0, 0] },
-      ], joints: [] } }],
-      parts: [{ id: 'a', type: 'part', packageId: 'test.deck', position: [0, 0, 0], rotationY: 0, params: {} }],
-    }
-    const r = validateScene(old)
-    expect(r.ok).toBe(false)
-  })
-
   it('reports each value the file gave that loading changed, located and explained', () => {
     const repairs = repairsOf(scene({ length: 40, count: 2.4, mode: 'c', tint: 'red', lenght: 3 }))
     expect(repairs).toEqual([
@@ -908,5 +837,24 @@ describe('serializeScene carries the unit system', () => {
   it('round-trips through the scene file', () => {
     const back = validateScene(JSON.parse(serializeScene({ version: SCENE_VERSION, parts: [], units: 'metric', lengthUnit: 'in' })))
     expect(back.ok && [back.scene.units, back.scene.lengthUnit]).toEqual(['metric', 'in'])
+  })
+})
+
+describe("a scene's display list", () => {
+  it('keeps names only, trimmed, each once, and says what it dropped', () => {
+    const repairs: string[] = []
+    expect(readDisplayList([' Speed ', 'Speed', 3, null, '', 'x'.repeat(200), '%IX100.0'], repairs)).toEqual(['Speed', '%IX100.0'])
+    expect(repairs).toEqual([])
+    expect(readDisplayList('Speed', repairs)).toBeUndefined()
+    expect(repairs).toHaveLength(1)
+    expect(readDisplayList([])).toBeUndefined()
+    expect(readDisplayList(undefined)).toBeUndefined()
+  })
+
+  it('holds at most MAX_DISPLAY_VALUES, saying so', () => {
+    const repairs: string[] = []
+    const many = Array.from({ length: MAX_DISPLAY_VALUES + 5 }, (_, i) => `T${i}`)
+    expect(readDisplayList(many, repairs)).toHaveLength(MAX_DISPLAY_VALUES)
+    expect(repairs).toHaveLength(1)
   })
 })

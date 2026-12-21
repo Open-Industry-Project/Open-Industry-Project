@@ -1,7 +1,11 @@
+import { isControllerName } from '../io/controllerTag'
+import { MACHINE_PLC_ACTIONS, PROJECT_PLC, type MachinePlcCommand } from '../machinePlc'
+
 // Unlike a test input overlay, these actions happen once between scans. The array order breaks ties.
 type Values = Record<string, boolean | number | string>
 type Position = [number, number, number]
 export type TestAction = { at: number } & (
+  | MachinePlcCommand
   | { type: 'writePlcVars'; values: Values }
   | { type: 'forceTag'; name: string; value: Values[string] }
   | { type: 'setForces'; forces: Values }
@@ -24,6 +28,8 @@ function valid(row: unknown, duration: number): row is TestAction {
   if (typeof a.at !== 'number' || !(a.at >= 0 && a.at < duration)) return false
   const keys = (...fields: string[]) => Object.keys(a).every(k => k === 'at' || k === 'type' || fields.includes(k))
   switch (a.type) {
+    case 'controlMachinePlc': return keys('name', 'action') && typeof a.name === 'string' && (a.name === PROJECT_PLC || isControllerName(a.name))
+      && MACHINE_PLC_ACTIONS.some(v => v === a.action)
     case 'writePlcVars': return keys('values') && table(a.values)
     case 'forceTag': return keys('name', 'value') && name(a.name) && value(a.value)
     case 'setForces': return keys('forces') && table(a.forces)

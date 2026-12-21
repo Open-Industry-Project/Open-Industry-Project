@@ -4,28 +4,26 @@
 // part's packageId → its geometry/behavior/param-schema, so the catalog, inspector, sim builder and
 // render factory all stay schema-driven against whatever packages are currently loaded.
 //
-// This is process-global module state (like a singleton): a scene's embedded packages are registered on
-// load, and the desktop authoring loop re-registers a package on every file save (then re-applies it to
-// live instances - see onPackagesChanged in src/editor/controller.ts). Subscribers are notified so the UI/sim
-// can react.
+// The editor owns the default registry. Headless sessions switch to the
+// library of the revision they run for the duration of a synchronous call.
 
 import type { PartPackage } from './partPackage'
 
-const packages = new Map<string, PartPackage>()
-// Ids whose local copy is authoritative: bundled first-party parts and the user's own library. A scene
-// embeds its packages so a shared scene is self-contained, but for these ids the locally-loaded copy is the
-// live one and the embedded copy is a stale snapshot to ignore. So a regenerated built-in (or an edited user
-// part) shows up on the next reload without clearing the saved scene from localStorage.
-const authoritativeIds = new Set<string>()
-// Monotonic per-id registration revision, bumped only when a register actually changed the package's
-// content. The sim folds this into partSignature, so a hot-reloaded package rebuilds its placed parts
-// through the ordinary scene reconcile, with no force-rebuild side-channel. A no-op re-register
-// (an unchanged bundled part in the dev-HMR sweep, a scene's embedded snapshot) rebuilds nothing.
-// The counter is process-global and never reset, so a rev can't repeat across clear/re-register.
+function registry() {
+  return {
+    packages: new Map<string, PartPackage>(),
+    // Local definitions take precedence over embedded snapshots during reload.
+    authoritativeIds: new Set<string>(),
+    revById: new Map<string, number>(),
+    listeners: new Set<Listener>(),
+    revision: 0,
+  }
+}
+let active = registry()
+// Revisions enter geometry memo keys and part signatures. Two libraries
+// can register different definitions of one ID, so they share a counter.
 let revCounter = 0
-const revById = new Map<string, number>()
-type Listener = (id: string, pkg: PartPackage | undefined) => void
-const listeners = new Set<Listener>()
+type Listener = (id: string, pkg: PartPackage | undefined, previous: PartPackage | undefined) => void
 
 // Content equality with a per-field reference shortcut: replace-flows built by spreading the previous
 // package (transient author-mode edits) keep most field references, so only the genuinely edited field
@@ -56,42 +54,43 @@ export function packagesEqual(a: PartPackage, b: PartPackage): boolean {
 /** Whether `id` is a package this build ships and keeps authoritative: a scene's embedded copy of it is a snapshot
  *  of some earlier build's, and is never what runs ({@link registerScenePackages}). */
 export function isAuthoritativePackage(id: string): boolean {
-  return authoritativeIds.has(id)
+  return active.authoritativeIds.has(id)
 }
 
 export function registerPackage(pkg: PartPackage, authoritative = false): boolean {
+  const { packages, authoritativeIds, revById, listeners } = active
   if (authoritative) authoritativeIds.add(pkg.id)
   const prev = packages.get(pkg.id)
   if (prev && packagesEqual(prev, pkg)) return false
   packages.set(pkg.id, pkg)
-  revById.set(pkg.id, ++revCounter)
-  for (const l of listeners) l(pkg.id, pkg)
+  active.revision = ++revCounter
+  revById.set(pkg.id, active.revision)
+  for (const l of listeners) l(pkg.id, pkg, prev)
   return true
 }
 
 /** The package's registration revision - bumped on every content-changing register, 0 if never registered.
  *  Folded into the sim's partSignature so a reloaded package rebuilds via the ordinary reconcile. */
 export function packageRev(id: string): number {
-  return revById.get(id) ?? 0
+  return active.revById.get(id) ?? 0
 }
 
-/** Process-global registry revision: moves on any content mutation (content-changing register,
- *  unregister, non-empty clear). Derived-scene caches keyed on part references (core/memoParts.ts)
- *  fold this in so a package edit under identical part refs still invalidates them. */
+/** Derived-scene caches include this revision so replacing a package
+ * invalidates the cached result even if every part reference is unchanged. */
 export function registryRevision(): number {
-  return revCounter
+  return active.revision
 }
 
 export function getPackage(id: string): PartPackage | undefined {
-  return packages.get(id)
+  return active.packages.get(id)
 }
 
 export function hasPackage(id: string): boolean {
-  return packages.has(id)
+  return active.packages.has(id)
 }
 
 export function listPackages(): PartPackage[] {
-  return [...packages.values()]
+  return [...active.packages.values()]
 }
 
 /** Remove a package. Notifies subscribers with `undefined` so they can drop dependent instances.
@@ -99,19 +98,22 @@ export function listPackages(): PartPackage[] {
  *  and keeping it would make {@link registerScenePackages} skip a scene's embedded snapshot of the id -
  *  stranding that scene's placed instances instead of letting the snapshot keep them self-contained. */
 export function unregisterPackage(id: string): boolean {
+  const { packages, authoritativeIds, revById, listeners } = active
+  const previous = packages.get(id)
   const had = packages.delete(id)
   revById.delete(id)
   authoritativeIds.delete(id)
   if (had) {
-    revCounter++ // a removal changes derived views too (see registryRevision)
-    for (const l of listeners) l(id, undefined)
+    active.revision = ++revCounter
+    for (const l of listeners) l(id, undefined, previous)
   }
   return had
 }
 
 /** Drop all packages (e.g. when switching scenes). Silent - no per-id notifications. */
 export function clearPackages(): void {
-  if (packages.size > 0) revCounter++ // see registryRevision
+  const { packages, authoritativeIds, revById } = active
+  if (packages.size > 0) active.revision = ++revCounter
   packages.clear()
   authoritativeIds.clear()
   revById.clear() // revCounter keeps counting - a re-registered id gets a fresh, never-repeated rev
@@ -119,6 +121,7 @@ export function clearPackages(): void {
 
 /** Subscribe to register/replace/unregister events. Returns an unsubscribe fn. */
 export function onPackagesChanged(listener: Listener): () => void {
+  const { listeners } = active
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
@@ -130,7 +133,7 @@ export function onPackagesChanged(listener: Listener): () => void {
  *  third-party parts stays self-contained. */
 export function registerScenePackages(pkgs: PartPackage[] | undefined): void {
   if (!pkgs) return
-  for (const pkg of pkgs) if (!authoritativeIds.has(pkg.id)) registerPackage(pkg)
+  for (const pkg of pkgs) if (!active.authoritativeIds.has(pkg.id)) registerPackage(pkg)
 }
 
 /** Register only a scene's embedded packages whose id is not already known: an id introduced after this
@@ -142,7 +145,7 @@ export function registerScenePackages(pkgs: PartPackage[] | undefined): void {
  *  the instanced batch is its only draw). */
 export function registerNewScenePackages(pkgs: PartPackage[] | undefined): void {
   if (!pkgs) return
-  for (const pkg of pkgs) if (!packages.has(pkg.id)) registerPackage(pkg)
+  for (const pkg of pkgs) if (!active.packages.has(pkg.id)) registerPackage(pkg)
 }
 
 // The app's own built-in parts, by id: what a project names without keeping a copy (project format 3 keeps each
@@ -151,9 +154,34 @@ export function registerNewScenePackages(pkgs: PartPackage[] | undefined): void 
 // is opened in, so "is this a built-in?" must not depend on which project was open before. Filled by the host that
 // ships the parts - the editor's bundle (bundledExamples.ts), a CLI from examples/parts (scripts/lib/builtIns.mjs).
 const builtIns = new Map<string, PartPackage>()
+let scopes = new WeakMap<readonly PartPackage[], ReturnType<typeof registry>>()
+
+/** The project's own definitions override the catalog, including products
+ * spawned by id. Never inherit the open editor's library. Await any module
+ * loads before entering this scope. A changed scope is never cached again. */
+export function withProjectPackages<T>(project: { packages?: readonly PartPackage[] }, run: () => T): T {
+  const library = project.packages
+  const previous = active
+  const cached = library && scopes.get(library)
+  active = cached ?? registry()
+  let revision = active.revision
+  try {
+    if (!cached) {
+      for (const pkg of builtIns.values()) registerPackage(pkg, true)
+      for (const pkg of library ?? []) registerPackage(pkg, true)
+      revision = active.revision
+      if (library && Object.isFrozen(library)) scopes.set(library, active)
+    }
+    return run()
+  } finally {
+    if (library && active.revision !== revision) scopes.delete(library)
+    active = previous
+  }
+}
 
 /** Declare this app's built-in parts (replacing the last set). Registers nothing: that stays the host's to do. */
 export function setBuiltInPackages(pkgs: readonly PartPackage[]): void {
+  scopes = new WeakMap()
   builtIns.clear()
   for (const pkg of pkgs) builtIns.set(pkg.id, pkg)
 }
@@ -177,6 +205,7 @@ let probeCount = 0
  * never used twice, so nothing cached under it is read again.
  */
 export function withProbePackage<T>(pkg: PartPackage, fn: (probe: PartPackage) => T): T {
+  const { packages } = active
   const probe: PartPackage = { ...pkg, id: `__probe.${++probeCount}` }
   packages.set(probe.id, probe)
   try {

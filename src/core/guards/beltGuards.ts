@@ -1,21 +1,11 @@
 import type { BeltGuardOpeningSpec, PartInstance } from '../types'
-import { FRAME_WALL_THICKNESS, GUARD_COLLISION_THICKNESS, GUARD_THICKNESS } from '../types'
 import { guardHeightOf } from './guardHeight'
 import type { PartPackage } from '../parts/partPackage'
 import { bedView } from '../parts/partGeometry'
-import { beltGuardChords, buildBeltPath, manualGuardOpenings, mergeCollinearChords } from '../conveyor/beltPath'
-import { rotateXZ } from '../transforms'
+import { manualGuardOpenings } from '../conveyor/beltPath'
+import { rustBeltGuardWalls } from '../geometry/partGeometryKernel'
 import type { GuardExtents } from './guardExtents'
-import type { GuardOpenings, Range } from './guardOpenings'
-
-/**
- * The single description of where a belt-like part's side-guard collision boxes go.
- *
- * Shared by the sim's guard builder (world.ts addCustomBeltGuards) and the cross-part merge resolver
- * (guardRuns.ts). They must agree exactly: the resolver decides which walls collapse into one body, and the
- * builder emits that decision. So both read the same walls in the same order from this function rather than
- * each deriving them. A second copy of the opening/extent fold would let the builder and resolver drift apart.
- */
+import type { GuardOpenings } from './guardOpenings'
 
 /** Quaternion for a belt run/guard: yaw about world +Y, then tilt about the body's local +Z (cross-belt). */
 export function yawTiltQuat(rotationY: number, angle: number): [number, number, number, number] {
@@ -55,7 +45,7 @@ export interface GuardWall {
 
 /**
  * Every side-guard collision box a belt-like part contributes, in world space, with neighbour openings and
- * snap extents already folded in. Empty for a non-belt part or one with both guards switched off.
+ * snap extents already folded in. Backed by `engine/part-geometry`.
  */
 export function beltGuardWalls(
   part: PartInstance,
@@ -64,54 +54,38 @@ export function beltGuardWalls(
   extents?: GuardExtents,
 ): GuardWall[] {
   const view = bedView(part, 'path')
-  if (!view) return []
-  if (!view.leftGuard && !view.rightGuard) return []
+  if (!view || (!view.leftGuard && !view.rightGuard)) return []
   const own = (part.params as Record<string, unknown>).guardOpenings
   const authored = own !== undefined ? own : pkg.params.guardOpenings?.default
-  // the part's own snap extents (a flush side-merge retracting this belt's steel to the host's outer wall
-  // plane) become synthetic end-trim ranges, so the guard collider retracts exactly like the rendered guard.
   const BIG = 1e3
-  const trims: GuardOpenings = { left: [...(neighbor?.left ?? [])], right: [...(neighbor?.right ?? [])] }
-  if (extents?.leftBack !== undefined) trims.left.push([-BIG, extents.leftBack])
-  if (extents?.leftFront !== undefined) trims.left.push([extents.leftFront, BIG])
-  if (extents?.rightBack !== undefined) trims.right.push([-BIG, extents.rightBack])
-  if (extents?.rightFront !== undefined) trims.right.push([extents.rightFront, BIG])
+  const leftTrims: [number, number][] = [...(neighbor?.left ?? [])]
+  const rightTrims: [number, number][] = [...(neighbor?.right ?? [])]
+  if (extents?.leftBack !== undefined) leftTrims.push([-BIG, extents.leftBack])
+  if (extents?.leftFront !== undefined) leftTrims.push([extents.leftFront, BIG])
+  if (extents?.rightBack !== undefined) rightTrims.push([-BIG, extents.rightBack])
+  if (extents?.rightFront !== undefined) rightTrims.push([extents.rightFront, BIG])
 
-  const path = buildBeltPath(view.segments, view.height)
-  const py = part.position[1]
-  const gh = guardHeightOf(part)
-  // the sheet-metal profile every guard family shares (guardRunMerge.test.ts pins it): a rail of the guard's height
-  // whose collider spans half a sheet past each edge, so its centre sits GUARD_THICKNESS/2 below the top.
-  // Named constants, not literals: a heterogeneous butt only merges while all four families agree here.
-  const hy = (gh + GUARD_THICKNESS) / 2
-  const guardN = (gh - GUARD_THICKNESS) / 2
-  const gz = view.width / 2 + FRAME_WALL_THICKNESS + GUARD_COLLISION_THICKNESS / 2
   const manual = manualGuardOpenings(parseGuardOpenings(authored))
-  const out: GuardWall[] = []
-  for (const side of [-1, 1] as const) {
-    if (!(side === -1 ? view.leftGuard : view.rightGuard)) continue
-    // the trims are plan X; the authored openings stay arc length
-    const ranges: Range[] = side === -1 ? trims.left : trims.right
-    const openingsS = side === -1 ? manual.left : manual.right
-    // collinear chords collapse first (a flat belt's run + its two pulley-wrap stubs are one straight line).
-    // One body per chord would ram cargo riding the wall at every chord boundary.
-    const chords = mergeCollinearChords(beltGuardChords(path, ranges, { extendEnds: true, bendSubdiv: 4, openingsS }))
-    let i = 0
-    for (const chord of chords) {
-      if (chord.len <= 1e-3) continue
-      const nx = -Math.sin(chord.angle)
-      const ny = Math.cos(chord.angle)
-      const r = rotateXZ(chord.midX + nx * guardN, side * gz, part.rotationY)
-      out.push({
-        key: `belt:${side}:${i++}`,
-        side,
-        pos: [part.position[0] + r.x, py + chord.midY + ny * guardN, part.position[2] + r.z],
-        quat: yawTiltQuat(part.rotationY, chord.angle),
-        halfLen: chord.len / 2,
-        hy,
-        hz: GUARD_COLLISION_THICKNESS / 2,
-      })
-    }
-  }
-  return out
+  return rustBeltGuardWalls(
+    view.segments,
+    view.height,
+    view.width,
+    guardHeightOf(part),
+    view.leftGuard,
+    view.rightGuard,
+    part.position,
+    part.rotationY,
+    leftTrims,
+    rightTrims,
+    manual.left,
+    manual.right,
+  ).map((w) => ({
+    key: `belt:${w.side}:${w.index}`,
+    side: w.side,
+    pos: w.pos,
+    quat: w.quat,
+    halfLen: w.halfLen,
+    hy: w.hy,
+    hz: w.hz,
+  }))
 }

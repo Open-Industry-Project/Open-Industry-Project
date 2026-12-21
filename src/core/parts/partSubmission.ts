@@ -5,6 +5,7 @@
 // What a person still checks (provenance, confidentiality, fit) is the review checklist's, not this file's.
 
 import { base64ToBytes } from './partAssets'
+import { isOipScript } from './oipSource'
 import type { PartPackage } from './partPackage'
 import { parseGlb } from '../glbBox'
 
@@ -148,6 +149,7 @@ export function submissionProblems(pkg: PartPackage, opts: { partFileBytes: numb
     out.push({ about, message })
   }
   if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*(?:\.[a-z0-9]+(?:[-_][a-z0-9]+)*)+$/.test(pkg.id)) bad('id', 'the id must be dotted lowercase words, e.g. u.yourlogin.lift-table')
+  if (!isOipScript(pkg.behavior)) bad('behavior', 'listed parts must use OIP Script (behavior.oips). The JavaScript SDK is frozen, so convert this part before submitting')
   if (new TextEncoder().encode(pkg.behavior).length > SUBMISSION_LIMITS.behaviorBytes) bad('behavior', `the behavior is over ${SUBMISSION_LIMITS.behaviorBytes / 1024} KB`)
   if (opts.partFileBytes > SUBMISSION_LIMITS.partFileBytes) bad('size', `the part file is ${(opts.partFileBytes / 1048576).toFixed(1)} MB; a listed part is at most ${SUBMISSION_LIMITS.partFileBytes / 1048576} MB`)
   if (opts.description !== undefined && opts.description.length > SUBMISSION_LIMITS.descriptionChars) bad('description', `the description is over ${SUBMISSION_LIMITS.descriptionChars} characters`)

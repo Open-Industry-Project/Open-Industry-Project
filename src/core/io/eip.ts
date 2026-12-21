@@ -9,7 +9,7 @@
 // what the parts carry, and how a scene value is written as that type. Logix names ignore case, and so does the
 // controller, so a tag is sent as the part spells it.
 //
-// This module is pure: libplctag speaks the protocol in the desktop shell (apps/desktop/eipIo.cjs), and the
+// This module is pure: libplctag speaks the protocol in the desktop host (`window.oipEip`), and the
 // session that joins it to the running scene is editor/links/externalPlc.ts.
 
 export { eipEndpoint, eipTarget, isEipFamily } from './eipTarget'
@@ -169,7 +169,7 @@ function routeText(path: string): string {
   return path ? `the path (${path}: the backplane, then the controller's slot)` : 'that the address is the controller itself (the path is empty)'
 }
 
-/** A tag as the controller lists it (apps/desktop/eipIo.cjs listTags): its name and its symbol type. */
+/** A tag as the controller lists it (`window.oipEip.tags`): its name and its symbol type. */
 export interface EipListedTag {
   name: string
   type: number

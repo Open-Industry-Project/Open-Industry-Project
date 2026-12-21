@@ -26,6 +26,46 @@ describe('live playback', () => {
     expect([...blendFrames(a, b, 0.5).positions]).toEqual([8, 0, 0, 4, 0, 0])
   })
 
+  it('keeps previous samples intact across blends and changes of playback direction', () => {
+    const a = frame(1, 2, { deformations: [{ id: 1, positions: Float32Array.of(0, 4, -2) }] })
+    const b = frame(2, 6, { deformations: [{ id: 1, positions: Float32Array.of(4, 0, 2) }],
+      quats: Float32Array.of(0, 0, 0, -1) })
+    const first = blendFrames(a, b, 0.25)
+    const second = blendFrames(a, b, 0.75)
+    const reverse = blendFrames(b, a, 0.25)
+    expect([...first.quats]).toEqual([0, 0, 0, -1])
+    expect(first.positions[0]).toBe(3)
+    expect([...first.deformations![0]!.positions]).toEqual([1, 3, -1])
+    expect(second.positions[0]).toBe(5)
+    expect([...second.deformations![0]!.positions]).toEqual([3, 1, 1])
+    expect(reverse.positions).toEqual(second.positions)
+    expect(reverse.deformations).toEqual(second.deformations)
+    expect(reverse.quats[3]).toBe(1)
+    expect(blendFrames(a, b, 0.25)).toEqual(first)
+  })
+
+  it('switches each belt at its command time in either sample order', () => {
+    const a = frame(1, 0, { conveyorSpeeds: { run: 1, start: 0, same: 2 }, conveyorMotion: {
+      run: { time: 0, travel: 0, distance: 0, reverse: false },
+      same: { time: 0, travel: 0, distance: 0, reverse: false },
+    } })
+    const b = frame(2, 1, { conveyorSpeeds: { run: -1, start: 1, same: 2 }, conveyorMotion: {
+      run: { time: 1.5, travel: 1.5, distance: 1.5, reverse: true },
+      start: { time: 1.75, travel: 0, distance: 0, reverse: false },
+      same: a.conveyorMotion!.same!,
+    } })
+    for (const t of [0, .25, .5, .75, 1]) {
+      for (const sample of [blendFrames(a, b, t), blendFrames(b, a, 1 - t)]) {
+        expect(sample.conveyorSpeeds).toEqual({ run: t < .5 ? 1 : -1, start: t < .75 ? 0 : 1, same: 2 })
+        expect(sample.conveyorMotion?.run).toBe((t < .5 ? a : b).conveyorMotion?.run)
+        expect(sample.conveyorMotion?.start).toBe(t < .75 ? undefined : b.conveyorMotion?.start)
+        expect(sample.conveyorMotion?.same).toBe(a.conveyorMotion?.same)
+      }
+    }
+    expect(a.conveyorSpeeds?.run).toBe(1)
+    expect(b.conveyorMotion?.start?.time).toBe(1.75)
+  })
+
   it('blends poses, joints and mobile bases between two frames', () => {
     const s = Math.SQRT1_2
     const a = frame(1, 0, { joints: { arm: { j: 0 } }, basePoses: { agv: { pos: [0, 0, 0], yaw: 3 } } })

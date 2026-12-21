@@ -4,7 +4,7 @@ import type { PartInstance } from '../types'
 // --- derivation memos --------------------------------------------------------
 // The scene resolvers (guard openings/extents/grids), the snap engine and the render diff all
 // re-derive the part views below many times per part per frame during a transient drag stream.
-// That is the measured dominant multi-part drag cost (e2e/probes/shiftdup-perf.mjs). Both memos are
+// That is the measured dominant multi-part drag cost. Both memos are
 // exact under the invariants memoParts.ts documents: parts/params are immutable snapshots (the
 // editor store deep-freezes them in dev), and registerPackage always replaces a package object
 // on a content change, never mutates one in place. Cached values are shared across calls, so

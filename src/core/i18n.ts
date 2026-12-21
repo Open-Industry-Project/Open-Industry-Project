@@ -1,8 +1,10 @@
 /**
  * The i18n seam: every user-facing string in the app resolves through one function.
  *
- * It ships no translations: one locale ('en'), `t()` returns the source string, no pixel changes. What it adds is
- * the split between prose and identifiers, which no automatic translator can make.
+ * This module owns extraction and lookup and holds no translations of its own: English (`en`) is the built-in
+ * source, and `setLocale()` accepts any dictionary — a lazily loaded locale pack (`editor/locales/index.ts`) or
+ * the browser's on-device translator (`editor/autoTranslate.ts`). What the seam adds is the split between prose
+ * and identifiers, which no automatic DOM translator can make.
  *
  * /app/ opts out of browser translation (`translate="no"`, app/index.html) for two reasons that outlive any
  * improvement in translation quality:
@@ -13,7 +15,7 @@
  * 2. **It white-screens React.** Chrome rewraps translated text nodes in <font>, React 19 updates a node whose
  *    parent moved, and the app crashes. `translate="no"` on identity spans fixes (1), not (2).
  *
- * The desktop shell's menubar is native (apps/desktop/main.cjs), with no DOM to translate at all.
+ * Command labels are localized dynamically as getters so locale updates take effect everywhere.
  *
  * Browsers are taking over producing translations (Chrome's on-device Translator API), not extraction (knowing
  * which strings are prose). So this module owns extraction and holds no translations: `setLocale()` accepts a
@@ -175,8 +177,7 @@ export function tParts<V>(id: MessageId, params: Readonly<Record<string, V>>): (
  *
  * Call it at boot, before React mounts: components resolve their strings while rendering, and a mounted
  * tree doesn't re-render on its own, so changing the language reloads the page. Callers that snapshot
- * resolved strings must also re-read after this, as `desktopMenuModel()` does, whose output is posted to
- * the Electron main process.
+ * any cached surface that holds a snapshot of resolved labels.
  */
 export function setLocale(tag: string, dict: ReadonlyMap<MessageId, string> | null): void {
   activeTag = tag

@@ -337,6 +337,29 @@ describe('validateTestSpec - world probes', () => {
   it('rejects an unknown count filter value', () => {
     expect(errorsOf(spec({ probe: { count: { kind: 'crate' } }, at: 1, min: 0 })).some((e) => e.includes('"box", "pallet" or "tote"'))).toBe(true)
   })
+
+  it('validates and describes a joint probe', () => {
+    const check: TestCheck = { at: 1, near: 0.3, tolerance: 0.01, probe: { joint: { part: 'stop', joint: 'lift' } } }
+    const ok = validateTestSpec({ scene: 'main', duration: 2, checks: [check] })
+    expect(ok.ok).toBe(true)
+    expect(describeProbe(check.probe!)).toBe('joint(stop.lift)')
+    const bad = validateTestSpec({ scene: 'main', duration: 2, checks: [{ at: 1, near: 0, probe: { joint: { part: 'stop' } } }] })
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.errors.join('\n')).toMatch(/joint\.joint must be the joint's name/)
+  })
+
+  it('validates and describes a lamp probe', () => {
+    const check: TestCheck = { at: 1, equals: true, probe: { lamp: { part: 'beacon', lamp: 'red' } } }
+    const ok = validateTestSpec({ scene: 'main', duration: 2, checks: [check] })
+    expect(ok.ok).toBe(true)
+    expect(describeProbe(check.probe!)).toBe('lamp(beacon.red)')
+    const bad = validateTestSpec({ scene: 'main', duration: 2, checks: [{ at: 1, equals: true, probe: { lamp: { part: 'beacon' } } }] })
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.errors.join('\n')).toMatch(/lamp\.lamp must be the lamp's name/)
+    const numeric = validateTestSpec({ scene: 'main', duration: 2, checks: [{ at: 1, min: 1, probe: { lamp: { part: 'beacon', lamp: 'red' } } }] })
+    expect(numeric.ok).toBe(false) // a lamp is lit or dark
+    if (!numeric.ok) expect(numeric.errors.join('\n')).toMatch(/must use equals: true or false/)
+  })
 })
 
 describe('TestEvaluator - probe checks reuse the whole temporal/predicate matrix', () => {
@@ -736,6 +759,16 @@ describe('TestEvaluator - a tag (or probe) on the right-hand side', () => {
     const bad = evalCheck({ at: 2, tag: 'Sorted1', equals: { tag: 'Lane1Out' } }, 3, [[2, { Sorted1: 8, Lane1Out: 7 }]])
     expect(bad.ok).toBe(false)
     expect(bad.detail).toBe('Sorted1 was 8 at t=2s, expected = Lane1Out (7)')
+  })
+
+  it('keeps the first matching time for playback, including zero and sub-frame scans', () => {
+    const check = { eventually: true, tag: 'Done', equals: true, until: 2 } as const
+    const samples: [number, Record<string, SampleValue>][] = [[0, { Done: true }], [1.0023, { Done: true }], [1.5, { Done: true }]]
+    expect(evalCheck(check, 2, samples).satisfiedAt).toBe(0)
+    expect(evalCheck({ ...check, from: 1 }, 2, samples).satisfiedAt).toBe(1.0023)
+    const failed = evalCheck({ ...check, equals: false }, 2, samples)
+    expect(failed.satisfiedAt).toBeUndefined()
+    expect(failed.failedAt).toBe(2)
   })
 
   it('always / eventually against a moving right-hand side', () => {

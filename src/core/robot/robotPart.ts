@@ -1,6 +1,5 @@
-// The behavior script of a robot part made by an import (a URDF arm): the params its controller reads, sized to the arm,
-// and a step() that runs the host's controller. The controller itself is host code (robotController.ts), so this
-// script is a declaration: a part made today runs tomorrow's controller.
+// An imported URDF arm declares its parameters and calls ctx.robot.step().
+// The host binds those parameters to the shared Rust controller.
 
 import type { ParamSchema } from '../parts/partApi'
 import { LINE_BLEND_MM, LINE_SPEED_MM, ROBOT_IO_COUNT, ROBOT_OP, robotUnit, type RobotDecl, type RobotJoint } from './robotController'

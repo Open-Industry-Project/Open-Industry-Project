@@ -57,6 +57,10 @@ describe('bevelBox', () => {
 })
 
 describe('lathe', () => {
+  it('draws a single disc', () => {
+    expect(latheDescription([[0, 1], [0.5, 1]], { segments: 8 }).positions).toHaveLength(8 * 3)
+  })
+
   it('turns a capped cylinder about each axis: closed, outward, the prism volume', () => {
     for (const axis of ['x', 'y', 'z'] as const) {
       const d = latheDescription([[0, 0], [1, 0], [1, 2], [0, 2]], { axis, segments: 12, center: [3, -1, 2] })

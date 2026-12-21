@@ -1,11 +1,12 @@
 // Every change of a tag at the boundary between the parts and the controllers, at the step it happened: what the
 // parts were handed (the program's outputs and the links' values) and what each part wrote (its sensors and
 // feedback). The recording's frames are sampled about 20 times a second and can miss a pulse one scan long. This
-// history cannot: the sim worker logs each change on its step (sim/behaviorBus.ts) and ships them with every frame.
+// history keeps them. The Rust session and the callback host collect changes at each step.
 //
 // It is small. The demo cell changes about nine tags a simulated second across 73 tags, so ten minutes is a few
-// thousand entries. The program's own variables are not here: a large program holds half a million of them, and
-// the Watch sample in the recording frames covers the ones a person asked for.
+// thousand entries. Selected PLC variables use separate histories with the same Rust storage.
+
+import { recordingInstance } from '../replayModule'
 
 export type TagValue = number | boolean | string
 
@@ -16,130 +17,170 @@ export interface TagChange {
   tag: string
   value: TagValue
   part?: string
+  /** Release number in a selected PLC history. */
+  scan?: number
 }
 
 /** A history keeps at most this many changes, dropping the oldest. Far above what a line produces in ten minutes. */
 export const MAX_TAG_CHANGES = 500_000
 
-const keyOf = (c: Pick<TagChange, 'tag' | 'part'>): string => (c.part === undefined ? '\u0000' : c.part + '\u0000') + c.tag
+// Names stay addressable through the baseline. A string value lasts only
+// until the last retained write containing it is replaced.
+class Names {
+  readonly ids = new Map<string, number>()
+  readonly names: string[] = ['']
 
-/** Whether a change answers for `tag` as `part` asked: a part's own writes, or the value every part is handed. */
-function matches(c: TagChange, tag: string, part: string | undefined): boolean {
-  return c.tag === tag && (part === undefined || c.part === undefined || c.part === part)
+  id(name: string): number {
+    let id = this.ids.get(name)
+    if (id === undefined) {
+      id = this.names.push(name) - 1
+      this.ids.set(name, id)
+    }
+    return id
+  }
 }
 
+interface Tags {
+  tags_accept(recording: boolean, limit: number, unitLimit: number): number
+  tags_units(): number
+  tags_trim(time: number): number
+  tags_resume(time: number): void
+  tags_exact_from(): number
+  tags_count(): number
+  tags_value(tag: number, time: number, part: number): number
+  tags_snapshot(time: number, part: number): number
+  tags_range(tag: number, part: number, from: number, to: number): number
+  memory: { buffer: ArrayBuffer }
+  tags_prepare(count: number): number
+  tags_released(): number
+  tags_data(): number
+}
+
+// Each row holds two doubles (time, value) and four words (tag, writer, scan, text units).
+// The low bits of the writer identify a number, boolean or string handle.
+const NUMBER = 0, BOOL = 1, STRING = 2
+
 export class TagChangeHistory {
-  private list: TagChange[] = []
-  // The last value of every tag from before the kept changes: what was dropped, folded down to the value it left. With
-  // it a value is known at any time from `exactFrom` on, however old its last change.
-  private base = new Map<string, TagChange>()
+  constructor(private readonly limit = MAX_TAG_CHANGES, private readonly unitLimit = 0) {}
+
+  get units(): number { return this.storage?.tags_units() ?? 0 }
+  private storage?: Tags
+  private tags = new Names()
+  private parts = new Names()
+  private readonly strings = new Map<number, string>()
+  private nextString = 0
   private recording = true
-  /** sim time (s) from which values are exact: 0 for a whole run, later once old changes were dropped or recording was
-   *  off for a while */
-  exactFrom = 0
+
+  private get wasm(): Tags {
+    return this.storage ??= recordingInstance() as Tags
+  }
+
+  get exactFrom(): number {
+    return this.storage?.tags_exact_from() ?? 0
+  }
 
   get count(): number {
-    return this.list.length
+    return this.storage?.tags_count() ?? 0
   }
 
   clear(): void {
-    this.list = []
-    this.base.clear()
-    this.exactFrom = 0
+    this.storage = undefined
+    this.tags = new Names()
+    this.parts = new Names()
+    this.strings.clear()
+    this.nextString = 0
   }
 
-  /** While off, only the latest value of each tag is kept, so the values are known again the moment recording resumes. */
+  /** While off, retain only the latest value per writer. */
   record(on: boolean, now: number): void {
     if (on === this.recording) return
     this.recording = on
-    if (on) this.exactFrom = Math.max(this.exactFrom, now)
+    if (on) this.wasm.tags_resume(now)
   }
 
   accept(changes: readonly TagChange[]): void {
-    if (!this.recording) {
-      for (const c of changes) this.base.set(keyOf(c), c)
-      return
+    if (!changes.length) return
+    const wasm = this.wasm
+    const ptr = wasm.tags_prepare(changes.length)
+    const data = new Float64Array(wasm.memory.buffer, ptr, changes.length * 4)
+    const ids = new Uint32Array(data.buffer, data.byteOffset, changes.length * 8)
+    for (let i = 0; i < changes.length; i++) {
+      const { t, value, tag, part, scan } = changes[i]!
+      const writer = part === undefined ? 0 : this.parts.id(part)
+      const kind = typeof value === 'string' ? STRING : typeof value === 'boolean' ? BOOL : NUMBER
+      data[i * 4] = t
+      if (typeof value === 'string') {
+        this.strings.set(++this.nextString, value)
+        data[i * 4 + 1] = this.nextString
+      } else data[i * 4 + 1] = Number(value)
+      ids[i * 8 + 4] = this.tags.id(tag)
+      ids[i * 8 + 5] = writer << 2 | kind
+      ids[i * 8 + 6] = scan ?? 0
+      ids[i * 8 + 7] = this.unitLimit ? tag.length + (typeof value === 'string' ? value.length : 0) : 0
     }
-    for (const c of changes) this.list.push(c)
-    if (this.list.length > MAX_TAG_CHANGES) this.fold(this.list.length - MAX_TAG_CHANGES * 0.75)
+    this.release(wasm.tags_accept(this.recording, this.limit, this.unitLimit))
   }
 
-  /** Drop the changes before `t` (the recording let its older frames go), keeping the values they left. */
   trimBefore(t: number): void {
-    let n = 0
-    while (n < this.list.length && this.list[n]!.t < t) n++
-    if (n > 0) this.fold(n)
-    this.exactFrom = Math.max(this.exactFrom, t)
+    this.release(this.wasm.tags_trim(t))
   }
 
-  private fold(n: number): void {
-    const gone = this.list.splice(0, Math.ceil(n))
-    for (const c of gone) this.base.set(keyOf(c), c)
-    // the folded values hold from the last change dropped: a time before it would need what was dropped
-    if (gone.length) this.exactFrom = Math.max(this.exactFrom, gone[gone.length - 1]!.t)
+  private release(count: number): void {
+    if (!count) return
+    const wasm = this.wasm
+    const released = new Float64Array(wasm.memory.buffer, wasm.tags_released(), count)
+    for (const id of released) this.strings.delete(id)
   }
 
-  /** whether this history knows the tag at all */
-  has(tag: string): boolean {
-    for (const c of this.base.values()) if (c.tag === tag) return true
-    return this.list.some((c) => c.tag === tag)
-  }
-
-  /** The value at time `t` (the last change at or before it), or undefined when the tag had none by then. */
-  valueAt(tag: string, t: number, part?: string): TagChange | undefined {
-    for (let i = this.upTo(t) - 1; i >= 0; i--) {
-      const c = this.list[i]!
-      if (matches(c, tag, part)) return c
-    }
-    let found: TagChange | undefined
-    for (const c of this.base.values()) if (matches(c, tag, part) && (!found || c.t > found.t)) found = c
-    return found
-  }
-
-  /** Every tag a part wrote, with its value at time `t`. */
-  partTagsAt(part: string, t: number): Record<string, TagValue> {
-    const out: Record<string, TagValue> = {}
-    const seen = new Set<string>()
-    for (let i = this.upTo(t) - 1; i >= 0; i--) {
-      const c = this.list[i]!
-      if (c.part !== part || seen.has(c.tag)) continue
-      seen.add(c.tag)
-      out[c.tag] = c.value
-    }
-    for (const c of this.base.values()) if (c.part === part && !seen.has(c.tag)) out[c.tag] = c.value
-    return out
-  }
-
-  /** The changes of one tag in [from, to], oldest first. */
-  changesOf(tag: string, from: number, to: number, part?: string): TagChange[] {
+  private read(count: number): TagChange[] {
     const out: TagChange[] = []
-    for (let i = this.upTo(from - 1e-9); i < this.list.length; i++) {
-      const c = this.list[i]!
-      if (c.t > to) break
-      if (matches(c, tag, part)) out.push(c)
+    if (!count) return out
+    const wasm = this.wasm
+    const data = new Float64Array(wasm.memory.buffer, wasm.tags_data(), count * 4)
+    const ids = new Uint32Array(data.buffer, data.byteOffset, count * 8)
+    for (let i = 0; i < count; i++) {
+      const writer = ids[i * 8 + 5]!
+      const part = writer >>> 2
+      const kind = writer & 3
+      const raw = data[i * 4 + 1]!
+      const value = kind === STRING ? this.strings.get(raw)! : kind === BOOL ? Boolean(raw) : raw
+      const row: TagChange = { t: data[i * 4]!, tag: this.tags.names[ids[i * 8 + 4]!]!, value }
+      if (ids[i * 8 + 6]) row.scan = ids[i * 8 + 6]
+      if (part) row.part = this.parts.names[part]!
+      out.push(row)
     }
     return out
   }
 
-  /** For an export: the value of every tag at `from`, and each change after it up to `to`. */
-  clip(from: number, to: number): { start: TagChange[]; changes: TagChange[] } {
-    const first = this.upTo(from)
-    const last = new Map(this.base)
-    for (let i = 0; i < first; i++) last.set(keyOf(this.list[i]!), this.list[i]!)
-    const changes: TagChange[] = []
-    for (let i = first; i < this.list.length && this.list[i]!.t <= to; i++) changes.push(this.list[i]!)
-    return { start: [...last.values()], changes }
+  has(tag: string): boolean {
+    return this.tags.ids.has(tag)
   }
 
-  /** index past the last change at or before `t` (the list is in time order) */
-  private upTo(t: number): number {
-    let lo = 0
-    let hi = this.list.length
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1
-      if (this.list[mid]!.t <= t) lo = mid + 1
-      else hi = mid
-    }
-    return lo
+  // Zero selects every writer. Even an unknown part sees controller inputs.
+  private writer(part?: string): number {
+    return part === undefined ? 0 : this.parts.ids.get(part) ?? 0xffffffff
+  }
+
+  valueAt(tag: string, t: number, part?: string): TagChange | undefined {
+    const id = this.tags.ids.get(tag)
+    return id === undefined ? undefined : this.read(this.wasm.tags_value(id, t, this.writer(part)))[0]
+  }
+
+  partTagsAt(part: string, t: number): Record<string, TagValue> {
+    const id = this.parts.ids.get(part)
+    if (id === undefined) return {}
+    return Object.fromEntries(this.read(this.wasm.tags_snapshot(t, id)).map(c => [c.tag, c.value]))
+  }
+
+  changesOf(tag: string, from: number, to: number, part?: string): TagChange[] {
+    const id = this.tags.ids.get(tag)
+    return id === undefined ? [] : this.read(this.wasm.tags_range(id, this.writer(part), from, to))
+  }
+
+  clip(from: number, to: number): { start: TagChange[]; changes: TagChange[] } {
+    if (!this.storage) return { start: [], changes: [] }
+    const start = this.read(this.storage.tags_snapshot(from, 0))
+    const changes = this.read(this.storage.tags_range(0, 0, from, to))
+    return { start, changes }
   }
 }

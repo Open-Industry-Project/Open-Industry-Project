@@ -27,7 +27,7 @@ export function showParamShows(showParam: string | undefined, params: Readonly<R
 export function rigLinkEmitsBody(link: RigLink, resolved: Record<string, unknown>): boolean {
   // 'label' is a render-only text plane; 'leg' is a render-only support trestle; 'cone' is a render-only schematic cue
   const kind = link.shape.kind
-  if (kind === 'label' || kind === 'leg' || kind === 'cone') return false
+  if (kind === 'label' || kind === 'leg' || kind === 'cone' || kind === 'surface') return false
   if (link.collision === 'none') return false // a decorative primitive renders but never collides
   if (!showParamShows(link.showParam, resolved)) return false // a structural toggle switched off
   // a visual-only mesh link, and a transform-only 'frame' pivot, have no body unless they declare a collision box

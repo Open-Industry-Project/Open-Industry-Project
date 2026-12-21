@@ -35,6 +35,8 @@ export type LinkNote =
   | { kind: 'drawn' }
 
 export interface LinkFieldOwnership {
+  /** The geometry block supplies this whole link. Keep the individual param owners for navigation. */
+  scripted?: true
   /** per position axis (parent-local, as `offset` is stored) */
   offset: [LinkFieldOwner | null, LinkFieldOwner | null, LinkFieldOwner | null]
   /** the rest rotation, as one field */
@@ -65,9 +67,9 @@ function behaviorDrawsOn(behavior: string, name: string): boolean {
  * resolves them. A setting the part never set (one added to the part after it was placed) owns its field at its
  * default, so the panel and the gizmo lock what the setting draws.
  */
-export function partLinkOwnership(pkg: { geometry: PartPackageGeometry; params: ParamSchema; behavior: string }, linkName: string, partParams: Record<string, unknown>): LinkFieldOwnership | null {
+export function partLinkOwnership(pkg: { geometry: PartPackageGeometry; params: ParamSchema; behavior: string; scriptLinks?: readonly string[] }, linkName: string, partParams: Record<string, unknown>): LinkFieldOwnership | null {
   if (pkg.geometry.kind !== 'rig') return null
-  return linkFieldOwnership(pkg.geometry, linkName, resolvePartParams(pkg.params, partParams as Record<string, ParamValue>) as RigParams, pkg.behavior)
+  return linkFieldOwnership(pkg.geometry, linkName, resolvePartParams(pkg.params, partParams as Record<string, ParamValue>) as RigParams, pkg.behavior, pkg.scriptLinks)
 }
 
 /**
@@ -75,7 +77,7 @@ export function partLinkOwnership(pkg: { geometry: PartPackageGeometry; params: 
  * no such link. `behavior` (the part's script) lets it note a link the script draws on. A placed part's params go
  * through {@link partLinkOwnership}, which fills in the defaults of the ones it never set.
  */
-export function linkFieldOwnership(geo: RigGeometry, linkName: string, params: RigParams, behavior = ''): LinkFieldOwnership | null {
+export function linkFieldOwnership(geo: RigGeometry, linkName: string, params: RigParams, behavior = '', scriptLinks?: readonly string[]): LinkFieldOwnership | null {
   const link = geo.links.find((l) => l.name === linkName)
   if (!link) return null
   const offset: LinkFieldOwnership['offset'] = [null, null, null]
@@ -105,5 +107,5 @@ export function linkFieldOwnership(geo: RigGeometry, linkName: string, params: R
   if (joint) notes.push({ kind: 'joint', joint: joint.name, type: joint.type })
   if (link.array) notes.push({ kind: 'array', worldPhase: link.array.distribute?.worldPhase === true })
   if (behavior && behaviorDrawsOn(behavior, link.name)) notes.push({ kind: 'drawn' })
-  return { offset, rotation, boxSize, cylinder, visible, notes }
+  return { offset, rotation, boxSize, cylinder, visible, notes, ...(scriptLinks?.includes(linkName) && { scripted: true }) }
 }

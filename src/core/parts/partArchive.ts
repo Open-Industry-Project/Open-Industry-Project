@@ -2,7 +2,7 @@
 // exactly the folder a project's parts/<slug>/, the shelf and a folder import (Import part > A folder of parts…) hold:
 //
 //   manifest.json            the package manifest (baked fields dropped: the behavior re-derives them)
-//   behavior.js              the behavior, verbatim
+//   behavior.js or behavior.oips, verbatim
 //   assets/<sha256>.<ext>    its embedded assets as files (core/parts/partAssets.ts)
 //
 // Its own extension, not .oip, so the file says what it is before it is opened: an Import dialog, a file manager and a
@@ -15,6 +15,7 @@
 
 import type { Zippable } from 'fflate'
 import { isZipData } from '../project/projectArchive'
+import { behaviorFileName, readBehaviorSource } from './oipSource'
 import { isPartAssetPath, joinAssetFiles, splitAssetFiles } from './partAssets'
 import type { SplitOptions } from './partAssets'
 import { manifestOfPackage } from './partPackage'
@@ -30,14 +31,14 @@ const ARCHIVE_MTIME = new Date(2000, 0, 1)
 
 export { isZipData }
 
-/** A part's folder as files: manifest.json, behavior.js and assets/<sha256>.<ext>, paths relative to the folder. What
+/** A part's manifest, behavior and assets, with paths relative to the folder. What
  *  a .oippart zips, and what a submission to the parts repository commits (editor/publish/). */
 export function partFolderFiles(pkg: PartPackage, opts?: SplitOptions): { path: string; bytes: Uint8Array }[] {
   const split = splitAssetFiles(manifestOfPackage(pkg), opts)
   const enc = new TextEncoder()
   return [
     { path: 'manifest.json', bytes: enc.encode(JSON.stringify(split.manifest, null, 2) + '\n') },
-    { path: 'behavior.js', bytes: enc.encode(pkg.behavior) },
+    { path: behaviorFileName(pkg.behavior), bytes: enc.encode(pkg.behavior) },
     ...split.files,
   ]
 }
@@ -74,9 +75,10 @@ export async function oippartBytesToFolder(bytes: Uint8Array): Promise<{ manifes
   const at = (p: string): Uint8Array | undefined => entries[prefix + p]
   const manifest = at('manifest.json')
   if (manifest === undefined) return { error: 'not a part file (no manifest.json)' }
-  const behavior = at('behavior.js')
-  if (behavior === undefined) return { error: 'not a part file (no behavior.js)' }
+  const js = at('behavior.js'), oips = at('behavior.oips')
+  const behavior = readBehaviorSource(js && strFromU8(js), oips && strFromU8(oips))
+  if ('error' in behavior) return behavior
   const joined = joinAssetFiles(strFromU8(manifest), (p) => (isPartAssetPath(p) ? at(p) : undefined))
   if (joined.error !== undefined) return { error: joined.error }
-  return { manifestJson: joined.manifestJson, behaviorJs: strFromU8(behavior) }
+  return { manifestJson: joined.manifestJson, behaviorJs: behavior.source }
 }

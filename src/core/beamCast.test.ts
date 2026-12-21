@@ -86,6 +86,12 @@ describe('castBeamFrame - beam vs a BoxFrame (stopped-editor twin of the sim cas
     expect(hit!.distance).toBeCloseTo(3 - Math.SQRT2 * 0.5, 6)
   })
 
+  it('preserves a hit on the end of a thin rotated body when casting backwards', () => {
+    const f = frameOf([{ pos: [2, 0, 2], half: [3, 0.1, 0.01], quat: qFromAxisAngle([0, 1, 0], -Math.PI / 4) }])
+    const hit = castBeamFrame([0, 0, 1], [0, 0, -1], 1, f)
+    expect(hit?.distance).toBeCloseTo(1 - Math.SQRT2 * 0.01, 6)
+  })
+
   it('returns null on an empty frame', () => {
     expect(castBeamFrame([0, 0, 0], [1, 0, 0], 10, frameOf([]))).toBeNull()
   })
@@ -100,6 +106,9 @@ describe('changedCargoRows - what a cargo edit can change for a beam', () => {
     b.colors[9] = 1 // row 3's tint
     expect(changedCargoRows(a, b)).toEqual([1, 2, 3])
     expect(changedCargoRows(a, a)).toEqual([])
+    const kinds = a.kinds.slice()
+    kinds[0] = CARGO_KIND_PALLET
+    expect(changedCargoRows(a, { ...a, kinds })).toEqual([0])
   })
 
   it('has no row-for-row answer when the row count changed', () => {

@@ -2,9 +2,10 @@ import { FRAME_WALL_THICKNESS, GUARD_HOLE_PANEL, GUARD_HOLE_RADIUS, GUARD_THICKN
 import { guardHeightOf } from './guardHeight'
 import type { PartInstance } from '../types'
 import type { MeshDescription, ParamValue } from '../parts/partApi'
+import { beltProfile } from '../conveyor/conveyorBeds'
+import { rustCurvedGuardHoles, rustStraightGuardHoles } from '../geometry/partGeometryKernel'
 import { hostGuardFrame } from './guardOpenings'
-import { hostSurfaceY } from './guardExtents'
-import { bedView, curvedGizmoOf, toLocalXZ } from '../parts/partGeometry'
+import { bedView, curvedGizmoOf, resolveInclineRad } from '../parts/partGeometry'
 import { getPackage, registryRevision } from '../parts/partRegistry'
 import { resolvePartParams } from '../parts/partScript'
 import { beamCopyOffsets, qApply, resolvedBeamRange, rigWorldPoses } from '../rig/rigPose'
@@ -47,12 +48,6 @@ export interface GuardHoles {
 export const BEAM_BACK_EXTENT = 0.03
 /** the guard sheet's plane, measured out from the bed edge: past the frame wall, mid-sheet */
 const GUARD_PLANE = FRAME_WALL_THICKNESS + GUARD_THICKNESS / 2
-/** the top return is this thick; a hole stays clear of it */
-const GUARD_LIP_T = 0.005
-/** the band a hole centre may take, above the running surface: the disc clears the flange below and the top
- *  return above, each by 5 mm */
-const HOLE_Y_MIN = GUARD_HOLE_RADIUS + 0.005
-const holeYMax = (guardHeight: number): number => guardHeight - GUARD_LIP_T - GUARD_HOLE_RADIUS - 0.005
 
 type V3 = [number, number, number]
 interface BeamSegment {
@@ -60,13 +55,6 @@ interface BeamSegment {
   b: V3
   /** where the lens sits along a→b (0..1): a crossing before it is behind the eye */
   lens: number
-}
-
-/** a crossing behind the lens is kept only on the guard the beam enters its bed through: the guard the eye stands
- *  against. Any other guard back there (a spur merging beside the eye, a bed alongside) lies against the beam's
- *  direction, and cutting it would put a hole behind the sensor. */
-function behindAndLeaving(t: number, lens: number, inward: boolean): boolean {
-  return t < lens && !inward
 }
 
 function numParam(params: Record<string, ParamValue>, key: string): number | null {
@@ -122,102 +110,6 @@ function guardUp(host: PartInstance, key: string): boolean {
   return (host.params as Record<string, unknown>)[key] !== false
 }
 
-/** the hole centre's height, pulled into the band where the disc is a hole in a sheet `guardHeight` tall. The lower
- *  bound wins on a guard too low to hold the band, so the centre is never under the flange */
-function holeY(rel: number, guardHeight: number): number {
-  return Math.max(HOLE_Y_MIN, Math.min(holeYMax(guardHeight), rel))
-}
-
-/** the guard height band a crossing must fall in to be one: from the flange up to the guard top. A beam above a
- *  low guard passes over it and cuts nothing */
-function crossesSheet(rel: number, guardHeight: number): boolean {
-  return rel >= -0.005 && rel <= guardHeight
-}
-
-/** a hole may not overlap one already on that guard (two eyes a panel apart): the first one keeps it */
-function pushHole(list: GuardHole[], x: number, y: number, minGap: number): void {
-  for (const h of list) if (Math.abs(h[0] - x) < minGap) return
-  list.push([Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4])
-}
-
-/** holes in a straight bed's guards (belt-like, roller, spur): the segment against the planes z = ±(hw + plane) */
-function straightHoles(host: PartInstance, beams: readonly BeamSegment[]): GuardHoles | null {
-  const frame = hostGuardFrame(host)
-  if (!frame) return null
-  const { hw, slope, sides } = frame
-  const gh = guardHeightOf(host)
-  const belt = bedView(host, 'path')
-  const leftUp = belt ? belt.leftGuard : guardUp(host, 'leftGuard')
-  const rightUp = belt ? belt.rightGuard : guardUp(host, 'rightGuard')
-  const out: GuardHoles = { left: [], right: [] }
-  const zg = hw + GUARD_PLANE
-  for (const { a, b, lens } of beams) {
-    const la = toLocalXZ(host, a[0], a[2])
-    const lb = toLocalXZ(host, b[0], b[2])
-    const dz = lb.z - la.z
-    if (Math.abs(dz) < 1e-9) continue // runs parallel to the guards: crosses neither
-    for (const side of [-1, 1] as const) {
-      if (side < 0 ? !leftUp : !rightUp) continue
-      const t = (side * zg - la.z) / dz
-      if (t < 0 || t > 1) continue
-      if (behindAndLeaving(t, lens, side * dz < 0)) continue
-      const planX = la.x + (lb.x - la.x) * t
-      const x = planX / slope
-      // within this side's own guard run (a spur's two guards are offset by its splay)
-      const [lo, hi] = side < 0 ? sides.left : sides.right
-      if (x < lo || x > hi) continue
-      const rel = (a[1] + (b[1] - a[1]) * t - hostSurfaceY(host, planX)) * slope
-      if (!crossesSheet(rel, gh)) continue
-      pushHole(side < 0 ? out.left : out.right, x, holeY(rel, gh), GUARD_HOLE_PANEL)
-    }
-  }
-  return out
-}
-
-/** holes in a curved bed's guards: the segment against the circles r = rc ± (hw + plane) about the part origin */
-function curvedHoles(host: PartInstance, beams: readonly BeamSegment[]): GuardHoles | null {
-  const arc = curvedGizmoOf(host)
-  if (!arc) return null
-  const gh = guardHeightOf(host)
-  const hw = arc.width / 2
-  const rc = arc.innerRadius + hw
-  const sweep = (arc.sweepDeg * Math.PI) / 180
-  const out: GuardHoles = { left: [], right: [] }
-  const surfY = host.position[1]
-  for (const { a, b, lens } of beams) {
-    const la = toLocalXZ(host, a[0], a[2])
-    const lb = toLocalXZ(host, b[0], b[2])
-    const dx = lb.x - la.x
-    const dz = lb.z - la.z
-    const A = dx * dx + dz * dz
-    if (A < 1e-12) continue
-    for (const side of [-1, 1] as const) {
-      if (!guardUp(host, side < 0 ? 'innerGuard' : 'outerGuard')) continue
-      const r = rc + side * (hw + GUARD_PLANE)
-      if (r <= 0) continue
-      // |la + t·d| = r
-      const B = 2 * (la.x * dx + la.z * dz)
-      const C = la.x * la.x + la.z * la.z - r * r
-      const disc = B * B - 4 * A * C
-      if (disc < 0) continue
-      const sq = Math.sqrt(disc)
-      for (const t of [(-B - sq) / (2 * A), (-B + sq) / (2 * A)]) {
-        if (t < 0 || t > 1) continue
-        const px = la.x + dx * t
-        const pz = la.z + dz * t
-        // into the bed: toward the centreline radius, i.e. shrinking past the outer guard, growing past the inner
-        if (behindAndLeaving(t, lens, side * (px * dx + pz * dz) < 0)) continue
-        const ang = Math.atan2(-pz, px) // the curve's arc: P(θ) = (r·cos θ, −r·sin θ)
-        if (ang < 0 || ang > sweep) continue
-        const rel = a[1] + (b[1] - a[1]) * t - surfY
-        if (!crossesSheet(rel, gh)) continue
-        pushHole(side < 0 ? out.left : out.right, ang, holeY(rel, gh), GUARD_HOLE_PANEL / r)
-      }
-    }
-  }
-  return out
-}
-
 /** a host's reach in plan, from its origin: whatever a beam must come within to cross one of its guards */
 function hostReach(host: PartInstance): number | null {
   const frame = hostGuardFrame(host)
@@ -232,26 +124,53 @@ function hostReach(host: PartInstance): number | null {
   return null
 }
 
-/** plan distance from a point to a segment */
-function planDistance(px: number, pz: number, s: BeamSegment): number {
-  const dx = s.b[0] - s.a[0]
-  const dz = s.b[2] - s.a[2]
-  const len2 = dx * dx + dz * dz
-  const t = len2 < 1e-12 ? 0 : Math.max(0, Math.min(1, ((px - s.a[0]) * dx + (pz - s.a[2]) * dz) / len2))
-  return Math.hypot(px - (s.a[0] + dx * t), pz - (s.a[2] + dz * t))
-}
-
 /** the holes every beam in `beams` cuts in `host`'s guards; null when it isn't a guarded bed or nothing crosses */
 export function deriveGuardHoles(host: PartInstance, beams: readonly BeamSegment[]): GuardHoles | null {
   const reach = hostReach(host)
-  if (reach === null) return null
-  const near = beams.filter((s) => planDistance(host.position[0], host.position[2], s) <= reach)
-  if (near.length === 0) return null
-  const holes = hostGuardFrame(host) ? straightHoles(host, near) : curvedHoles(host, near)
-  if (!holes || (holes.left.length === 0 && holes.right.length === 0)) return null
-  holes.left.sort((p, q) => p[0] - q[0])
-  holes.right.sort((p, q) => p[0] - q[0])
-  return holes
+  if (reach === null || beams.length === 0) return null
+  const frame = hostGuardFrame(host)
+  let holes: GuardHoles
+  if (frame) {
+    const belt = bedView(host, 'path')
+    const path = belt ? beltProfile(belt).path : undefined
+    holes = rustStraightGuardHoles({
+      position: host.position,
+      rotationY: host.rotationY,
+      hw: frame.hw,
+      slope: frame.slope,
+      rise: path ? 0 : Math.tan(resolveInclineRad(host)),
+      leftSpan: frame.sides.left,
+      rightSpan: frame.sides.right,
+      leftUp: belt ? belt.leftGuard : guardUp(host, 'leftGuard'),
+      rightUp: belt ? belt.rightGuard : guardUp(host, 'rightGuard'),
+      guardHeight: guardHeightOf(host),
+      guardPlane: GUARD_PLANE,
+      holeRadius: GUARD_HOLE_RADIUS,
+      holePanel: GUARD_HOLE_PANEL,
+      reach,
+      path,
+      beams,
+    })
+  } else {
+    const arc = curvedGizmoOf(host)
+    if (!arc) return null
+    holes = rustCurvedGuardHoles({
+      position: host.position,
+      rotationY: host.rotationY,
+      innerRadius: arc.innerRadius,
+      width: arc.width,
+      sweep: (arc.sweepDeg * Math.PI) / 180,
+      innerUp: guardUp(host, 'innerGuard'),
+      outerUp: guardUp(host, 'outerGuard'),
+      guardHeight: guardHeightOf(host),
+      guardPlane: GUARD_PLANE,
+      holeRadius: GUARD_HOLE_RADIUS,
+      holePanel: GUARD_HOLE_PANEL,
+      reach,
+      beams,
+    })
+  }
+  return holes.left.length === 0 && holes.right.length === 0 ? null : holes
 }
 
 const isGuardHost = (p: PartInstance): boolean => p.type === 'part' && (hostGuardFrame(p) !== null || curvedGizmoOf(p) !== null)
@@ -259,6 +178,13 @@ const isGuardHost = (p: PartInstance): boolean => p.type === 'part' && (hostGuar
 /** broad-phase grid cell (m): about a conveyor's length, and a few cells for a sensor's longest beam */
 const CELL = 4
 const cellOf = (v: number): number => Math.floor(v / CELL)
+
+function planDistance(x: number, z: number, s: BeamSegment): number {
+  const dx = s.b[0] - s.a[0], dz = s.b[2] - s.a[2]
+  const len2 = dx * dx + dz * dz
+  const t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((x - s.a[0]) * dx + (z - s.a[2]) * dz) / len2)) : 0
+  return Math.hypot(x - (s.a[0] + dx * t), z - (s.a[2] + dz * t))
+}
 
 /**
  * Per-host hole map for a whole scene, keyed by part id; only hosts a beam actually crosses appear.
@@ -277,7 +203,7 @@ export const computeSceneGuardHoles = (() => {
   let segCache = new WeakMap<object, BeamSegment[]>()
   let hostMemo = new WeakMap<object, boolean>()
   let beamMemo = new WeakMap<object, boolean>()
-  let hostCache = new Map<string, { host: PartInstance; near: BeamSegment[]; result: GuardHoles | null }>()
+  let hostCache = new Map<string, { host: PartInstance; reach: number; near: BeamSegment[]; result: GuardHoles | null }>()
   let lastOut = new Map<string, GuardHoles>()
   let lastParticipants: PartInstance[] = []
   const flag = (memo: WeakMap<object, boolean>, p: PartInstance, fn: (p: PartInstance) => boolean): boolean => {
@@ -293,6 +219,7 @@ export const computeSceneGuardHoles = (() => {
       hostMemo = new WeakMap()
       beamMemo = new WeakMap()
       hostCache = new Map()
+      lastOut = new Map()
       lastParticipants = []
     }
     // nothing that hosts a guard or carries a beam changed (same objects, same order), so the last map is returned.
@@ -319,13 +246,14 @@ export const computeSceneGuardHoles = (() => {
         }
       }
     }
-    const nextCache = new Map<string, { host: PartInstance; near: BeamSegment[]; result: GuardHoles | null }>()
+    const nextCache = new Map<string, { host: PartInstance; reach: number; near: BeamSegment[]; result: GuardHoles | null }>()
     const out = new Map<string, GuardHoles>()
     let changed = !anyBeam && lastOut.size > 0
     if (anyBeam) {
       for (const host of participants) {
         if (!flag(hostMemo, host, isGuardHost)) continue
-        const reach = hostReach(host)
+        const prev = hostCache.get(host.id)
+        const reach = prev?.host === host ? prev.reach : hostReach(host)
         if (reach === null) continue
         const [hx, , hz] = host.position
         // the segments in the cells this host's reach covers, deduped, in grid order (stable while nothing moves)
@@ -338,11 +266,10 @@ export const computeSceneGuardHoles = (() => {
             if (planDistance(hx, hz, s) <= reach) near.push(s)
           }
         }
-        const prev = hostCache.get(host.id)
         let result: GuardHoles | null
         if (prev && prev.host === host && prev.near.length === near.length && prev.near.every((s, i) => s === near[i])) result = prev.result
         else { result = near.length ? deriveGuardHoles(host, near) : null; changed = true }
-        nextCache.set(host.id, { host, near, result })
+        nextCache.set(host.id, { host, reach, near, result })
         if (result) out.set(host.id, result)
       }
     }

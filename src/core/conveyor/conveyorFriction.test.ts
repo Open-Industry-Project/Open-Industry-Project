@@ -23,7 +23,7 @@ const part = (packageId: string, params: Record<string, unknown> = {}): SdkPart 
 describe('conveyor surface friction', () => {
   afterEach(() => clearPackages())
 
-  it('turns a friction against a carton into the surface value Jolt combines back to it', () => {
+  it('turns a friction against a carton into the surface value Contacts combines back to it', () => {
     for (const carton of [0, 0.2, 0.59, 0.9, 1.4]) {
       const surface = surfaceFrictionFromCarton(carton)
       expect(Math.sqrt(surface * BOX_FRICTION)).toBeCloseTo(carton, 12)
@@ -37,7 +37,7 @@ describe('conveyor surface friction', () => {
     expect(conveyorSurfaceFriction(part('t.belt', { friction: 0.2 }))).toBeCloseTo(surfaceFrictionFromCarton(0.2), 12)
   })
 
-  it("falls back to the surface kind without a param, and for a value Jolt can't take", () => {
+  it("falls back to the surface kind without a param, and for a value Contacts can't take", () => {
     registerPackage(pkg('t.belt', 'belt'))
     registerPackage(pkg('t.roller', 'roller'))
     registerPackage(pkg('t.named', 'roller', 'friction'))

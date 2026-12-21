@@ -41,7 +41,7 @@ export function looksLikeAddress(s: string): boolean {
 export function parseDirectAddress(raw: string): DirectAddress | { error: string } {
   const s = raw.trim()
   if (/^%[IQM][XBWDL]?\*$/i.test(s)) {
-    return { error: `${s} is an incomplete address, which only a VAR_CONFIG can complete, and that is not supported; write the full address` }
+    return { error: `${s} is an incomplete address, which only a VAR_CONFIG can complete. Write the full address here` }
   }
   const m = SHAPE.exec(s)
   // An S7 data block address is often shown with a % in front; here a % tag is an IEC address, so a DB's is written without (core/io/s7Io.ts)

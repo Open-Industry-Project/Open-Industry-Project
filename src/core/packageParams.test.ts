@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isRealRange, labelHead, numberLabelUnit, schemaToParamSpecs, switchValue, visibleWhenHolds } from './packageParams'
+import { isRealRange, numberLabelUnit, schemaToParamSpecs, switchValue, visibleWhenHolds } from './packageParams'
 import type { ParamSchema } from './parts/partApi'
 import type { ColorParamSpec, EnumParamSpec, NumberParamSpec } from './types'
 
@@ -86,51 +86,6 @@ describe('schemaToParamSpecs - number params', () => {
   })
 })
 
-describe('schemaToParamSpecs - Inspector groups', () => {
-  it('carries `group` onto every param kind, and omits it when unset', () => {
-    const specs = schemaToParamSpecs({
-      speed: { type: 'number', default: 1 },
-      enabled: { type: 'boolean', default: true, group: 'Comms' },
-      tag: { type: 'tag', default: '', group: 'Comms' },
-      openings: { type: 'numberList', arity: 3, default: [], group: 'Legs/Middle Legs' },
-    })
-    const byKey = Object.fromEntries(specs.map((s) => [s.key, s]))
-    expect(byKey.speed!.group).toBeUndefined()
-    expect(byKey.enabled!.group).toBe('Comms')
-    expect(byKey.tag!.group).toBe('Comms')
-    expect(byKey.openings!.group).toBe('Legs/Middle Legs') // nested section preserved verbatim
-  })
-})
-
-describe('schemaToParamSpecs - param descriptions', () => {
-  it('carries `desc` onto every param kind, and omits it when unset or blank', () => {
-    const specs = schemaToParamSpecs({
-      speed: { type: 'number', default: 1, desc: 'Belt surface speed. Negative runs it backwards.' },
-      enabled: { type: 'boolean', default: true, desc: 'Expose this part to the PLC.' },
-      tag: { type: 'tag', default: '', desc: 'Run command from the program.' },
-      tint: { type: 'color', default: '#ffffff', desc: 'Fabric tint.' },
-      style: { type: 'enum', default: 'a', options: [{ value: 'a' }], desc: 'Which pattern is painted.' },
-      poses: { type: 'numberList', arity: 3, default: [], desc: 'Taught waypoints.' },
-      note: { type: 'string', default: '', desc: 'Face label.' },
-      target: { type: 'partRef', default: '', desc: 'The conveyor this interlocks with.' },
-      plain: { type: 'number', default: 0 },
-      blank: { type: 'number', default: 0, desc: '' },
-    })
-    const byKey = Object.fromEntries(specs.map((s) => [s.key, s]))
-    expect(byKey.speed!.desc).toBe('Belt surface speed. Negative runs it backwards.')
-    expect(byKey.enabled!.desc).toBe('Expose this part to the PLC.')
-    expect(byKey.tag!.desc).toBe('Run command from the program.')
-    expect(byKey.tint!.desc).toBe('Fabric tint.')
-    expect(byKey.style!.desc).toBe('Which pattern is painted.')
-    expect(byKey.poses!.desc).toBe('Taught waypoints.')
-    expect(byKey.note!.desc).toBe('Face label.')
-    expect(byKey.target!.desc).toBe('The conveyor this interlocks with.')
-    // an absent or empty desc leaves the field off entirely, so the Inspector falls through to its own table
-    expect(byKey.plain!.desc).toBeUndefined()
-    expect(byKey.blank!.desc).toBeUndefined()
-  })
-})
-
 // A switch that changes what existing numbers mean (a conveyor's speed tag from m/s to feet per minute), and the two
 // fields it chooses between: ParamSpec.whenAbsent and ParamSpec.visibleWhen. Both are presentation / defaulting
 // facts that have to pass through the bridge, or the Inspector and the scene loader never receive them.
@@ -210,21 +165,6 @@ describe('number params - unit and range', () => {
     // a parenthetical that says more than a unit stays in the label
     expect(numberLabelUnit('Speed (m/s, − reverses)', undefined)).toEqual({ label: 'Speed (m/s, − reverses)', unit: '' })
     expect(numberLabelUnit('Posts', undefined)).toEqual({ label: 'Posts', unit: '' })
-  })
-
-  it("a row shows a label without the bracket explaining it, keeping a unit it starts with", () => {
-    expect(labelHead('Run tag (rollers run while true)')).toBe('Run tag')
-    expect(labelHead('Normally closed (inverts the signal)')).toBe('Normally closed')
-    expect(labelHead('Command tag (0 = home, 1+ = waypoint)')).toBe('Command tag')
-    expect(labelHead('Speed tag (m/s)')).toBe('Speed tag (m/s)')
-    expect(labelHead('Speed tag (FPM)')).toBe('Speed tag (FPM)')
-    expect(labelHead('Throughput rate tag (per min)')).toBe('Throughput rate tag (per min)')
-    expect(labelHead('Actual Z tag (m, down)')).toBe('Actual Z tag (m)')
-    expect(labelHead('Speed (m/s, − reverses)')).toBe('Speed (m/s)')
-    expect(labelHead('Encoder tag (travel, m)')).toBe('Encoder tag')
-    // only a trailing bracket: one inside the label is part of its name
-    expect(labelHead('Move to X/Y/Z (gantry) slowly')).toBe('Move to X/Y/Z (gantry) slowly')
-    expect(labelHead('Posts')).toBe('Posts')
   })
 
   it('a declared unit wins, and cuts only a matching label unit', () => {

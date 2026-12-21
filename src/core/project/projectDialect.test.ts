@@ -6,7 +6,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { projectToScene, sceneToProject, serializeProject, validateProject } from './project'
-import { AGENT_GUIDE, PROJECT_MANIFEST, folderFilesToProject, projectToFolderFiles } from './projectFolder'
+import { PROJECT_MANIFEST, folderFilesToProject, projectToFolderFiles } from './projectFolder'
+import { isKnownDialect } from '../dialect'
 import { serializeScene, validateScene } from '../scene/scene'
 import { SCENE_VERSION } from '../types'
 import type { SceneJSON } from '../types'
@@ -64,8 +65,6 @@ describe("a scene's program dialect travels with its scene", () => {
     expect(manifest.stDialect).toBe('other')
     const fromFolder = folderFilesToProject(files)
     expect(fromFolder.ok && fromFolder.project.stDialect).toBe('other')
-    // and the agent guide says what it is
-    expect(files.find((f) => f.path === AGENT_GUIDE)!.contents).toContain('no program yet; it is marked as the "other" dialect, which this version of the app cannot run')
     // an empty IEC scene still never gains the key
     expect(serializeProject(sceneToProject(empty(), '', 'P'))).not.toContain('stDialect')
   })
@@ -118,13 +117,9 @@ describe("a scene's program dialect travels with its scene", () => {
     expect(result.ok ? '' : result.errors.join('\n')).toMatch(/scene\.stDialect/)
   })
 
-  it('and tells an agent reading the folder what the field is, and that a foreign program is not its to edit', () => {
-    const guide = (dialect?: string): string =>
-      projectToFolderFiles(sceneToProject(empty(), FOREIGN, 'P', 20, null, dialect)).find((f) => f.path === AGENT_GUIDE)!.contents as string
-    expect(guide()).toContain('"stDialect"')
-    expect(guide()).toMatch(/Absent means IEC 61131-3/)
-    expect(guide('s7')).toContain('in the "s7" dialect, which this version of the app cannot run')
-    expect(guide('other')).toContain('in the "other" dialect, which this version of the app cannot run')
-    expect(guide()).not.toContain('which this version of the app cannot run')
+  it('recognizes only absent or lowercase "iec" as IEC', () => {
+    expect(isKnownDialect(undefined)).toBe(true)
+    expect(isKnownDialect('iec')).toBe(true)
+    for (const d of ['other', 's7', 'Other', 'IEC', '']) expect(isKnownDialect(d), d).toBe(false)
   })
 })

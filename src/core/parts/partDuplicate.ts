@@ -15,9 +15,11 @@
 // what the tag holds: the wiring check's `contested`), reported for the caller to warn or fail on.
 
 import { subtreeIds } from '../scene/hierarchy'
-import { looksLikeAddress } from '../io/iecAddress'
+import { controllerTag, splitControllerTag } from '../io/controllerTag'
+import { canonicalAddress, looksLikeAddress } from '../io/iecAddress'
 import { partParamSpecs } from '../packageParams'
 import type { PartInstance } from '../types'
+import { portContains } from './tagPort'
 
 export interface DuplicateOptions {
   /** world metres added to every copy's position */
@@ -35,6 +37,7 @@ export interface TagUse {
   key: string
   tag: string
   dir?: 'in' | 'out'
+  length?: number
 }
 
 export interface DuplicateResult {
@@ -74,8 +77,10 @@ export function tagUses(part: PartInstance): TagUse[] {
   const out: TagUse[] = []
   for (const spec of partParamSpecs(part)) {
     if (spec.kind !== 'tagRef') continue
-    const v = params[spec.key]
-    if (typeof v === 'string' && v !== '') out.push({ partId: part.id, key: spec.key, tag: v, dir: spec.dir })
+    const v = params[spec.key] ?? spec.default
+    if (typeof v === 'string' && v.trim()) out.push({
+      partId: part.id, key: spec.key, tag: v.trim(), dir: spec.dir, ...(spec.length && { length: spec.length }),
+    })
   }
   return out
 }
@@ -87,13 +92,11 @@ export function tagUses(part: PartInstance): TagUse[] {
  * (%IX0.0, as `tagSuffix` leaves it), and a tag that already starts with the prefix, so a second run changes nothing.
  */
 export function tagPrefixArgs(part: PartInstance, prefix: string): Record<string, string> {
-  const params = part.params as Record<string, unknown>
   const out: Record<string, string> = {}
-  for (const spec of partParamSpecs(part)) {
-    if (spec.kind !== 'tagRef') continue
-    const v = params[spec.key] ?? spec.default
-    if (typeof v !== 'string' || v === '' || looksLikeAddress(v) || v.startsWith(prefix)) continue
-    out[spec.key] = `${prefix}${v}`
+  for (const { key, tag } of tagUses(part)) {
+    const { controller, local } = splitControllerTag(tag)
+    if (!local || looksLikeAddress(local) || local.startsWith(prefix)) continue
+    out[key] = controllerTag(controller, prefix + local)
   }
   return out
 }
@@ -104,14 +107,51 @@ export function tagPrefixArgs(part: PartInstance, prefix: string): Record<string
  * program that reads the doubled name (`MD_MD_Detect`) then reads a tag nothing writes.
  */
 export function tagPrefixKept(part: PartInstance, prefix: string): Record<string, string> {
-  const params = part.params as Record<string, unknown>
   const out: Record<string, string> = {}
-  for (const spec of partParamSpecs(part)) {
-    if (spec.kind !== 'tagRef') continue
-    const v = params[spec.key] ?? spec.default
-    if (typeof v === 'string' && v !== '' && !looksLikeAddress(v) && v.startsWith(prefix)) out[spec.key] = v
+  for (const { key, tag } of tagUses(part)) {
+    const { local } = splitControllerTag(tag)
+    if (local && !looksLikeAddress(local) && local.startsWith(prefix)) out[key] = tag
   }
   return out
+}
+
+function suffixed(tag: string, suffix: string): string {
+  const { controller, local } = splitControllerTag(tag)
+  if (!local || looksLikeAddress(local)) return tag
+  const at = local.indexOf('[')
+  return controllerTag(controller, at < 0 ? local + suffix : local.slice(0, at) + suffix + local.slice(at))
+}
+
+// Compare array bases and indexed scalar fields without listing every cell.
+function writerIndex() {
+  const byName = new Map<string, TagUse[]>()
+  const cells = new Map<string, TagUse[]>()
+  const add = (map: Map<string, TagUse[]>, name: string, use: TagUse) => {
+    const list = map.get(name)
+    if (list) list.push(use)
+    else map.set(name, [use])
+  }
+  return (use: TagUse, check: boolean) => {
+    let name = use.tag
+    if (name.includes('%')) {
+      const { controller, local } = splitControllerTag(name)
+      name = controllerTag(controller, canonicalAddress(local) ?? local)
+    }
+    const at = !use.length && name.endsWith(']') ? name.lastIndexOf('[') : -1
+    const base = at > 0 ? name.slice(0, at) : undefined
+    const conflicts: TagUse[] = []
+    if (check) {
+      for (const w of byName.get(name) ?? []) if (!!w.length === !!use.length) conflicts.push(w)
+      if (use.length) {
+        for (const w of cells.get(name) ?? []) if (portContains(name, use.length, w.tag)) conflicts.push(w)
+      } else if (base) {
+        for (const w of byName.get(base) ?? []) if (portContains(base, w.length, name)) conflicts.push(w)
+      }
+    }
+    add(byName, name, use)
+    if (base) add(cells, base, use)
+    return conflicts
+  }
 }
 
 const nextName = (used: Set<string>, name: string): string => {
@@ -133,7 +173,8 @@ export function duplicateParts(parts: readonly PartInstance[], ids: readonly str
   const group = subtreeIds(parts, ids)
   const asked = new Set(ids)
   const addedChildren = group.filter((id) => !asked.has(id))
-  const source = parts.filter((p) => group.includes(p.id))
+  const selected = new Set(group)
+  const source = parts.filter((p) => selected.has(p.id))
 
   const taken = new Set(known)
   const idMap = new Map<string, string>()
@@ -167,19 +208,21 @@ export function duplicateParts(parts: readonly PartInstance[], ids: readonly str
     if (copy.parent !== undefined && idMap.has(copy.parent)) copy.parent = idMap.get(copy.parent)
     const params = copy.params as Record<string, unknown>
     for (const spec of partParamSpecs(copy)) {
-      const v = params[spec.key]
-      if (typeof v !== 'string' || v === '') continue
+      if (spec.kind !== 'partRef' && spec.kind !== 'tagRef') continue
+      const value = params[spec.key] ?? spec.default
+      if (typeof value !== 'string' || !value.trim()) continue
       if (spec.kind === 'partRef') {
-        const mapped = idMap.get(v)
+        const mapped = idMap.get(value)
         if (mapped !== undefined) params[spec.key] = mapped
-      } else if (spec.kind === 'tagRef') {
+      } else {
+        const v = value.trim()
         let next = v
         if (rename.has(v)) {
           next = rename.get(v)!
           renamedUsed.add(v)
-        } else if (opts.tagSuffix && !looksLikeAddress(v)) next = `${v}${opts.tagSuffix}`
-        params[spec.key] = next
-        tags.push({ partId: copy.id, key: spec.key, tag: next, dir: spec.dir, from: v })
+        } else if (opts.tagSuffix) next = suffixed(v, opts.tagSuffix)
+        if (next !== v) params[spec.key] = next
+        tags.push({ partId: copy.id, key: spec.key, tag: next, dir: spec.dir, from: v, ...(spec.length && { length: spec.length }) })
       }
     }
     copies.push(copy)
@@ -191,22 +234,15 @@ export function duplicateParts(parts: readonly PartInstance[], ids: readonly str
   }
 
   // writers already in the scene, then each copy's writes in turn (two copies writing one tag clash too)
-  const writers = new Map<string, TagUse[]>()
-  const addWriter = (u: TagUse): void => {
-    const list = writers.get(u.tag)
-    if (list) list.push(u)
-    else writers.set(u.tag, [u])
-  }
-  for (const p of parts) for (const u of tagUses(p)) if (u.dir === 'out') addWriter(u)
+  const addWriter = writerIndex()
+  for (const p of parts) for (const u of tagUses(p)) if (u.dir === 'out') addWriter(u, false)
   const clashes: DuplicateResult['clashes'] = []
   const shared: TagUse[] = []
-  for (const t of tags) {
-    const use: TagUse = { partId: t.partId, key: t.key, tag: t.tag, dir: t.dir }
-    if (t.dir === 'out') {
-      const already = writers.get(t.tag)
-      if (already?.length) clashes.push({ copy: use, writers: [...already] })
-      addWriter(use)
-    } else if (t.tag === t.from) shared.push(use)
+  for (const { from, ...use } of tags) {
+    if (use.dir === 'out') {
+      const already = addWriter(use, true)
+      if (already.length) clashes.push({ copy: use, writers: already })
+    } else if (use.tag === from) shared.push(use)
   }
   return { copies, idMap, tags, clashes, shared, warnings, addedChildren }
 }

@@ -2,6 +2,8 @@
 // runtime loads it. Rig links and joints are checked in partValidateRig.ts.
 
 import { isFiniteNum, isVec3, validateRig, validateSizeParams } from './partValidateRig'
+import { isOipScript } from './oipSource'
+import { MAX_PORT_LENGTH, validPortLength } from './tagPort'
 import { RETIRED_SNAP_ADVICE, RETIRED_SNAP_KINDS, RETIRED_SWEEP_ADVICE, RETIRED_SWEEP_KIND } from './partUpgrade'
 import { MAGAZINE_OUTS, PACKAGE_FORMAT, parseCopyGripName, type ConveyorDecl, type PackageProblem, type PartCredit, type PartPackage } from './partPackage'
 
@@ -30,6 +32,14 @@ export function validatePartPackage(pkg: unknown): PackageProblem[] {
     need(v === undefined || (typeof v === 'string' && v.trim() !== '' && v.length <= max), field, `${field} must be a non-empty string of at most ${max} characters`)
   }
   need(typeof p?.behavior === 'string' && p.behavior.length > 0, 'behavior', 'behavior source is required')
+  if (p?.scriptLinks !== undefined) {
+    const names = p.scriptLinks
+    const rig = p.geometry
+    const links = new Set(rig?.kind === 'rig' && Array.isArray(rig.links) ? rig.links.map(link => link?.name) : [])
+    const valid = typeof p.behavior === 'string' && isOipScript(p.behavior) && Array.isArray(names) &&
+      names.length > 0 && new Set(names).size === names.length && names.every(name => typeof name === 'string' && links.has(name))
+    need(valid, 'scriptLinks', 'scriptLinks must name distinct OIP Script links in this rig')
+  }
   need(!!p?.params && typeof p.params === 'object', 'params', 'params schema is required (may be empty)')
   const assetIds = validateAssets((p as { assets?: unknown } | undefined)?.assets, problems)
   const materialIds = validateMaterials((p as { materials?: unknown } | undefined)?.materials, problems, assetIds)
@@ -354,16 +364,23 @@ function validateSetpoints(params: unknown, problems: PackageProblem[]): void {
  */
 function validateTagSignals(params: unknown, problems: PackageProblem[]): void {
   if (!params || typeof params !== 'object') return
-  const schema = params as Record<string, { type?: unknown; dir?: unknown; stType?: unknown } | undefined>
+  const schema = params as Record<string, { type?: unknown; dir?: unknown; stType?: unknown; length?: unknown } | undefined>
+  const count = { in: 0, out: 0 }
   for (const key of Object.keys(schema)) {
     const spec = schema[key]
-    if (!spec || (spec.dir === undefined && spec.stType === undefined)) continue
+    if (!spec || (spec.dir === undefined && spec.stType === undefined && spec.length === undefined)) continue
     if (spec.type !== 'tag') {
-      problems.push({ field: `params.${key}`, message: 'dir/stType are only valid on a tag param' })
+      problems.push({ field: `params.${key}`, message: spec.length !== undefined ? 'length is only valid on a tag param' : 'dir/stType are only valid on a tag param' })
       continue
     }
     if (spec.dir !== 'in' && spec.dir !== 'out') {
       problems.push({ field: `params.${key}.dir`, message: `must be 'in' or 'out' (got ${JSON.stringify(spec.dir)})` })
+    } else if (spec.length !== undefined && !validPortLength(spec.length)) {
+      problems.push({ field: `params.${key}.length`, message: `a tag array must have 1 to ${MAX_PORT_LENGTH} elements` })
+    } else if (count[spec.dir] <= MAX_PORT_LENGTH) {
+      count[spec.dir] += spec.length ?? 1
+      if (count[spec.dir] > MAX_PORT_LENGTH)
+        problems.push({ field: `params.${key}`, message: `tag count exceeds ${MAX_PORT_LENGTH} in one direction` })
     }
     if (spec.stType !== 'BOOL' && spec.stType !== 'INT' && spec.stType !== 'DINT' && spec.stType !== 'REAL' && spec.stType !== 'STRING') {
       problems.push({ field: `params.${key}.stType`, message: `must be 'BOOL', 'INT', 'DINT', 'REAL' or 'STRING' (got ${JSON.stringify(spec.stType)})` })

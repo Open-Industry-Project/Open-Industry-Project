@@ -44,6 +44,7 @@ interface Body {
 }
 interface Step {
   bodies: Body[]
+  activeRows?: FlowStepInput['activeRows']
   held?: number[]
   speed?: number
   beam?: FlowBeamReading
@@ -57,16 +58,13 @@ interface Step {
 /** feed `steps` to the tracker, one per DT from `t0`; returns the time after the last */
 function feed(tr: FlowFactTracker, steps: Step[], t0 = 0): number {
   let t = t0
-  // the body that last blocked the beam: the sim finds it at the clear edge from where the beam was blocked last
-  let lastTarget: number | undefined
   for (const s of steps) {
-    if (s.target !== undefined) lastTarget = s.target
-    const target = s.target ?? lastTarget
     const poses: number[] = []
     for (const b of s.bodies) poses.push(...b.pos, ...(b.quat ?? [0, 0, 0, 1]))
     const input: FlowStepInput = {
       t,
       count: s.bodies.length,
+      activeRows: s.activeRows,
       bodies: s.bodies.map((b) => ({ id: b.id, hx: H, hy: H, hz: H, kind: b.kind ?? CARGO_KIND_BOX, partId: b.partId ?? null })),
       poses,
       isHeld: (id) => s.held?.includes(id) ?? false,
@@ -74,9 +72,12 @@ function feed(tr: FlowFactTracker, steps: Step[], t0 = 0): number {
       ...(s.touching ? { touching: (id: number) => s.touching![id] ?? [] } : {}),
       ...(s.beam
         ? {
-            beamHits: new Map([['eye', { beam: s.beam }]]),
-            partTags: new Map([['eye', { ...(s.tags ?? {}) }]]),
-            beamTarget: () => ({ cargo: target, at: [1, 1, 0] as [number, number, number] }),
+            beamRows: new Map([['eye', {
+              beamHits: { beam: s.beam },
+              beamBoxes: s.target === undefined ? undefined : { beam: { id: s.target } },
+              tags: { ...(s.tags ?? {}) },
+            }]]),
+            beamPoint: () => [1, 1, 0] as [number, number, number],
           }
         : {}),
     }
@@ -110,6 +111,108 @@ function fallOff(id: number, rest: number, after: number): Step[] {
 
 beforeEach(() => registerPackage(rollerPkg()))
 afterEach(() => clearPackages())
+
+it('keeps support samples, beam gaps, stall timing and drops across repeated fixed-line frames', () => {
+  function run(reuse: boolean) {
+    const active = { key: {}, rows: [] }
+    const tr = new FlowFactTracker([roller()])
+    const rest: Body = { id: 1, pos: [1.4, DECK + H, 0] }
+    const second: Body = { id: 2, pos: [-1, DECK + H, 0] }
+    const dwell = (duration: number, speed: number, start = 0) => feed(tr, repeat(duration, i => ({
+      bodies: start || i > 3 ? [rest, second] : [rest],
+      activeRows: reuse && i > 0 && (start > 0 || i !== 4) ? active : undefined,
+      speed, beam: { hit: i !== 100, distance: 0.4 }, target: 1, tags: { Present: i !== 100 },
+    })), start)
+    const stopped = dwell(263, 0)
+    const { motion } = tr.fixedLineHistory()
+    expect(motion.byteLength).toBeGreaterThan(0)
+    const running = dwell(195, 1, stopped)
+    const again = dwell(157, 0, running)
+    const end = feed(tr, fallOff(1, 0, 0.5), again)
+    tr.finish(end)
+    return { motion, facts: tr.facts() }
+  }
+  const result = run(true)
+  expect(result.facts.map(f => f.kind)).toEqual(expect.arrayContaining(['dropped', 'stalled', 'flicker']))
+  expect(result).toEqual(run(false))
+})
+
+it('keeps support trails and stall deadlines through level travel, a missed sample, a grip and a fall', () => {
+  const run = (reuse: boolean) => {
+    const tracker = new FlowFactTracker([roller()])
+    const bodies = Array.from({ length: 4 }, (_, i) =>
+      ({ id: i + 1, hx: H, hy: H, hz: H, kind: CARGO_KIND_BOX, partId: null }))
+    const slots = new Uint32Array([2, 0, 3, 1])
+    const poses = Float32Array.from(bodies.flatMap(() => [0, DECK + H, 0, 0, 0, 0, 1]))
+    const changes = { revision: 0, full: true, rows: new Uint32Array(0), length: 0 }
+    const contacts: [number, number][] = []
+    const history = []
+    for (let tick = 0; tick < 240; tick++) {
+      changes.revision += tick === 37 ? 2 : 1
+      for (let i = 0; i < bodies.length; i++) {
+        poses[7 * i] = -1 + (i === 0 ? Math.min(tick, 12) : tick) * 0.022
+      }
+      if (tick === 37) poses[8] = DECK + H + 0.01
+      if (tick === 70) poses.set(tilt(85), 17)
+      if (tick === 112) poses[22] = H
+      tracker.step({
+        t: tick * DT, count: bodies.length, bodies, slots, poses, changes,
+        horizontal: reuse && tick > 0 && tick !== 70 && tick !== 112,
+        isHeld: tick === 48 ? id => id === 2 : undefined,
+        speeds: new Map([['r', 1]]),
+        touching: id => { contacts.push([tick, id]); return [] },
+      })
+      if ([10, 21, 38, 49, 105].includes(tick)) {
+        const { bodies, motion } = tracker.fixedLineHistory()
+        history.push({ bodies, motion })
+      }
+    }
+    tracker.finish()
+    return { facts: tracker.facts(), contacts, history }
+  }
+  const result = run(true)
+  expect(result).toEqual(run(false))
+  expect(result.facts.map(f => f.kind)).toEqual(expect.arrayContaining(['dropped', 'tipped', 'stalled']))
+  expect(result.contacts).toHaveLength(1)
+})
+
+it('samples each stalled row at its deadline across holds, slot reuse and conveyor restarts', () => {
+  function run(reuse: boolean) {
+    const tracker = new FlowFactTracker([roller()])
+    tracker.breakpoints = { kinds: ['stalled'], stallSeconds: 1.2 }
+    const active = { key: {}, rows: [] }
+    const bodies = Array.from({ length: 200 }, (_, i) =>
+      ({ id: i + 1, hx: H, hy: H, hz: H, kind: CARGO_KIND_BOX, partId: null }))
+    const slots = Uint32Array.from(bodies, (_, i) => bodies.length - i - 1)
+    const poses = Float32Array.from(bodies.flatMap(() => [0, DECK + H, 0, 0, 0, 0, 1]))
+    const touches: [number, number][] = []
+    const pauses: number[] = []
+    for (let tick = 0; tick < 340; tick++) {
+      if (tick === 55) bodies[0] = { ...bodies[0]!, id: 201 }
+      if (tick === 235) bodies.pop()
+      const altered = tick === 0 || tick === 40 || tick === 41 || tick === 123 || tick === 192
+      tracker.step({
+        t: tick * DT, count: bodies.length, bodies, slots, poses,
+        activeRows: reuse && !altered ? active : undefined,
+        removedIds: tick === 55 ? [1] : tick === 235 ? [200] : undefined,
+        isHeld: id => tick === 40 && id === 20,
+        speeds: new Map([['r', tick < 123 ? 1 : tick < 192 ? 0 : -2]]),
+        touching: id => {
+          touches.push([tick, id])
+          return [{ part: 'stop', link: String(tick) }]
+        },
+      })
+      if (tracker.takeBreakpoint()) pauses.push(tick)
+    }
+    tracker.finish()
+    return { facts: tracker.facts(), touches, pauses }
+  }
+  const result = run(true)
+  expect(result).toEqual(run(false))
+  expect(result.pauses).toHaveLength(2)
+  expect(new Set(result.touches.map(([tick]) => tick)).size).toBeGreaterThan(4)
+  expect(result.touches.some(([, id]) => id === 1)).toBe(false)
+})
 
 it('matches floor drops by product and last conveyor independently', () => {
   for (const [part, productId, expected] of [
@@ -152,6 +255,42 @@ describe('conveyor support', () => {
 })
 
 describe('stationary cargo rows', () => {
+  it('discards an origin when the outlet took the box before its first sample', () => {
+    const tracker = new FlowFactTracker([])
+    tracker.noteOrigin(1, 'feed')
+    tracker.step({ t: 0, count: 0, bodies: [], poses: [], removedIds: [1] })
+    // Reuse the number to make a retained origin observable.
+    feed(tracker, [{ bodies: [{ id: 1, pos: [0, 1, 0] }] }], DT)
+    tracker.lost(1, 2 * DT, 0, -1, 0, null)
+    expect(tracker.facts()[0]).toMatchObject({ kind: 'lost', cargo: 1 })
+    expect(tracker.facts()[0]?.part).toBeUndefined()
+  })
+
+  it('reads only moved and pending rows, keeping their order through a drop and a stall', () => {
+    const tracker = new FlowFactTracker([roller()])
+    const bodies = [4, 0, 6, 8].map((_, i) => ({ id: i + 1, partId: null, hx: H, hy: H, hz: H, kind: CARGO_KIND_BOX }))
+    const poses = new Float32Array([4, 0, 6, 8].flatMap(x => [x, DECK + H, 0, 0, 0, 0, 1]))
+    const reads: number[] = []
+    const observed = bodies.slice()
+    bodies.forEach((body, i) => Object.defineProperty(observed, i, { get() { reads.push(i); return body } }))
+    let revision = 0
+    const speeds = new Map([['r', 1]])
+    function step(...moved: number[]) {
+      reads.length = 0
+      const changes = { revision: ++revision, rows: Uint32Array.from(moved), length: moved.length, full: revision === 1 }
+      tracker.step({ t: revision * DT, count: bodies.length, bodies: observed, poses, speeds, changes })
+      return reads
+    }
+    for (let i = 0; i < 90; i++) step()
+    expect(step()).toEqual([1])
+    poses[1] = H
+    poses.set(tilt(85), 24)
+    expect(step(0, 1, 3)).toEqual([0, 1, 3])
+    for (let i = 0; i < 90; i++) step()
+    expect(step()).toEqual([1])
+    expect(kinds(tracker)).toEqual(expect.arrayContaining(['dropped', 'stalled', 'tipped']))
+  })
+
   it('checks sleeping bodies again after missing a snapshot', () => {
     const tracker = new FlowFactTracker([])
     const bodies = [{ id: 1, partId: null, hx: H, hy: H, hz: H, kind: CARGO_KIND_BOX }]
@@ -174,11 +313,11 @@ describe('stationary cargo rows', () => {
       const poses = new Float32Array([0, 3, 6].flatMap((x) => [x, DECK + H, 0, 0, 0, 0, 1]))
       let t = 0
       let revision = 0
-      const step = (ticks: number, moved?: number) => {
+      const step = (ticks: number, moved?: number, removedIds?: number[]) => {
         for (let i = 0; i < ticks; i++) {
           const rows = new Uint32Array(i === 0 && moved !== undefined ? [moved] : [])
           const changes = { revision: ++revision, rows, length: rows.length, full: i === 0 && moved === undefined }
-          tracker.step({ t, count: bodies.length, bodies, poses, speeds: new Map([['r', 1]]), ...(packed ? { changes } : {}) })
+          tracker.step({ t, count: bodies.length, bodies, poses, speeds: new Map([['r', 1]]), ...(packed ? { changes, removedIds: i === 0 ? removedIds : undefined } : {}) })
           t += DT
         }
       }
@@ -273,6 +412,14 @@ describe('lost', () => {
 })
 
 describe('tipped', () => {
+  it('detects rotation from yaw to tilt at the same position and angle off the conveyor', () => {
+    const tr = new FlowFactTracker([])
+    const q = Math.SQRT1_2
+    const at = (quat: Body['quat']): Step => ({ bodies: [{ id: 1, pos: [2, DECK + H, 0], quat }] })
+    feed(tr, [...repeat(24, () => at([0, q, 0, q])), at([q, 0, 0, q])])
+    expect(kinds(tr)).toEqual(['tipped'])
+  })
+
   it('a box whose up axis passes 40 degrees, once, and again only after it rights itself', () => {
     const tr = new FlowFactTracker([roller()])
     // (the roller stopped: a box that sits still on a running one is a stall, which is not this case)
@@ -291,6 +438,21 @@ describe('tipped', () => {
 })
 
 describe('stalled', () => {
+  it('restores the active episode on either side of its pause', () => {
+    const tracker = new FlowFactTracker([roller()])
+    tracker.breakpoints = { kinds: ['stalled'], stallSeconds: 2 }
+    feed(tracker, repeat(180, () => ({ bodies: [{ id: 1, pos: [0.5, DECK + H, 0] }] })))
+    const ready = tracker.fixedLineHistory()
+    expect(tracker.takeBreakpoint()?.kind).toBe('stalled')
+    const consumed = tracker.fixedLineHistory()
+    for (const saved of [ready, consumed, ready]) {
+      const copy = new FlowFactTracker([roller()])
+      copy.restoreFixedLineHistory(saved)
+      expect(copy.takeBreakpoint()).toBe(saved === ready ? copy.facts()[0] : undefined)
+      expect(copy.takeBreakpoint()).toBeUndefined()
+    }
+  })
+
   it('names a stalled case from its scene part, independent of its physics id', () => {
     const tr = new FlowFactTracker([roller(), { ...eye(), id: 'case_part', name: 'Case 2' }])
     tr.breakpoints = { kinds: ['stalled'], stallSeconds: 2 }
@@ -405,6 +567,60 @@ describe('flicker', () => {
   const blocked = (id: number, n: number): Step[] => repeat(n, () => ({ bodies: [box(id)], beam: { hit: true, distance: 0.3 }, target: id, tags: { Eye: true } }))
   const clear = (n: number, bodies: Body[] = [box(1)]): Step[] => repeat(n, () => ({ bodies, beam: { hit: false, distance: 1 }, tags: { Eye: false } }))
 
+  it('restores a pending pause and undrained updates as references to the same merging fact', () => {
+    const tracker = new FlowFactTracker([eye()])
+    tracker.breakpoints = { kinds: ['flicker'], stallSeconds: 3 }
+    tracker.failed('robot', 0, [0, 0, 0], 'missed')
+    tracker.drain()
+    const t = feed(tracker, [...blocked(1, 10), ...clear(2), ...blocked(1, 10)])
+    const saved = tracker.fixedLineHistory()
+    expect(tracker.takeBreakpoint()?.kind).toBe('flicker')
+    expect(tracker.drain()).toHaveLength(1)
+    const drained = tracker.fixedLineHistory()
+    for (const merge of [true, false]) {
+      const branch = new FlowFactTracker([eye()])
+      branch.restoreFixedLineHistory(saved)
+      if (merge) feed(branch, [...clear(2), ...blocked(1, 2)], t)
+      const flicker = branch.facts()[1]!
+      expect(flicker.count).toBe(merge ? 2 : undefined)
+      expect(branch.takeBreakpoint()).toBe(flicker)
+      expect(branch.takeBreakpoint()).toBeUndefined()
+      expect(branch.drain()).toEqual([flicker])
+      expect(branch.drain()).toEqual([])
+    }
+    const copy = new FlowFactTracker([eye()])
+    copy.restoreFixedLineHistory(drained)
+    expect(copy.takeBreakpoint()).toBeUndefined()
+    expect(copy.drain()).toEqual([])
+  })
+
+  it('restores open beam gaps, shared stall reports and merged flickers independently', () => {
+    const make = () => new FlowFactTracker([roller(), eye()])
+    const tracker = make()
+    const gap = feed(tracker, [...blocked(1, 50), ...clear(2)])
+    const before = tracker.fixedLineHistory()
+    const branch = make()
+    branch.restoreFixedLineHistory(before)
+    const elapsed = feed(branch, blocked(1, 30), gap)
+    feed(tracker, blocked(1, 30), gap)
+    expect(kinds(branch)).toEqual(['flicker', 'stalled'])
+    expect(branch.facts()).toEqual(tracker.facts())
+    const active = tracker.fixedLineHistory()
+    const more = [...clear(2), ...blocked(1, 3), ...clear(160, [])]
+    feed(tracker, more, elapsed)
+    expect(tracker.facts()[0]!.count).toBe(2)
+    expect(tracker.facts()[1]!.duration).toBeGreaterThan(1)
+    for (let i = 0; i < 2; i++) {
+      const fresh = make()
+      fresh.restoreFixedLineHistory(active)
+      expect(fresh.facts()).toEqual(branch.facts())
+      feed(fresh, more, elapsed)
+      expect(fresh.facts()).toEqual(tracker.facts())
+    }
+    expect(branch.facts()[1]!.duration).toBeUndefined()
+    expect(branch.facts()[0]!.count).toBeUndefined()
+  })
+
   it('expires independent clear gaps on a sensor without polling unchanged readings', () => {
     const tracker = new FlowFactTracker([eye()])
     let reads = 0
@@ -415,8 +631,8 @@ describe('flicker', () => {
       }
       tracker.step({
         t, count: 0, bodies: [], poses: new Float32Array(),
-        beamHits: new Map([['eye', links]]), beamParts: changed ? ['eye'] : [],
-        partTags: new Map([['eye', { A: a, B: b }]]),
+        beamRows: new Map([['eye', { beamHits: links, tags: { A: a, B: b } }]]),
+        beamParts: changed ? [{ partId: 'eye', beamHits: links, tags: { A: a, B: b } }] : [],
       })
     }
     step(0, true, true)
@@ -458,6 +674,18 @@ describe('flicker', () => {
     const tr = new FlowFactTracker([roller(), eye()])
     feed(tr, [...blocked(1, 30), ...clear(3), ...blocked(2, 30), ...clear(30, []), ...blocked(3, 30)])
     expect(tr.facts()).toEqual([])
+  })
+
+  it('keeps the last blocker across a checkpoint even when it has left the scene', () => {
+    const tracker = new FlowFactTracker([eye()])
+    const t = feed(tracker, [...blocked(1, 2), ...blocked(2, 1)])
+    const checkpoint = tracker.fixedLineHistory()
+    for (const id of [1, 2]) {
+      const branch = new FlowFactTracker([eye()])
+      branch.restoreFixedLineHistory(checkpoint)
+      feed(branch, [...clear(2, []), ...blocked(id, 1)], t)
+      expect(branch.facts().map(f => f.cargo)).toEqual(id === 2 ? [2] : [])
+    }
   })
 
   it('repeats on one beam close together are one record, counted', () => {
@@ -550,4 +778,111 @@ it('pauses on the chosen component without pausing on the same event elsewhere',
   tracker.failed('robotA', 2, [0, 0, 0], 'missed')
   expect(tracker.takeBreakpoint()?.part).toBe('robotA')
   expect(tracker.facts()).toHaveLength(2)
+})
+
+it('keeps consumed logpoints across edits and rearms replacement rules', () => {
+  const tracker = new FlowFactTracker([])
+  const once = { kind: 'failed' as const, part: 'robotA', logOnly: true, once: true }
+  const logs: number[] = []
+  tracker.onLog = hit => logs.push(hit.t)
+  const config = { kinds: [], repeats: [once], stallSeconds: 3 }
+  tracker.breakpoints = { ...config, ignored: [once] }
+  tracker.failed('robotA', 1, [0, 0, 0], 'missed')
+  tracker.breakpoints = config
+  tracker.failed('robotA', 2, [0, 0, 0], 'missed')
+  tracker.breakpoints = { ...config, stallSeconds: 2 }
+  tracker.failed('robotA', 3, [0, 0, 0], 'missed')
+  tracker.breakpoints = { ...config, repeats: [{ ...once }] }
+  tracker.failed('robotA', 4, [0, 0, 0], 'missed')
+  expect(logs).toEqual([2, 4])
+  expect(tracker.takeBreakpoint()).toBeUndefined()
+})
+
+it('remaps fired logpoints to restored rules and leaves each branch its own log callback', () => {
+  const tracker = new FlowFactTracker([])
+  const once = { kind: 'failed' as const, part: 'A', logOnly: true, once: true }
+  // Allocate a rule slot that will be absent from the saved configuration.
+  tracker.breakpoints = { kinds: [], repeats: [{ ...once, part: 'removed' }], stallSeconds: 3 }
+  tracker.breakpoints = { kinds: [], repeats: [once, { ...once, part: 'B' }], stallSeconds: 2,
+    ignored: [{ kind: 'failed', part: 'C' }] }
+  const original: number[] = []
+  tracker.onLog = fact => original.push(fact.t)
+  tracker.failed('A', 1, [0, 0, 0], 'missed')
+  const saved = tracker.fixedLineHistory()
+  tracker.breakpoints = { kinds: ['failed'], stallSeconds: 1 }
+  for (let n = 0; n < 2; n++) {
+    const branch = new FlowFactTracker([])
+    const times: number[] = []
+    branch.onLog = fact => times.push(fact.t)
+    branch.restoreFixedLineHistory(saved)
+    expect(branch.breakpoints).toMatchObject({ stallSeconds: 2, ignored: [{ kind: 'failed', part: 'C' }] })
+    branch.failed('A', 2, [0, 0, 0], 'missed')
+    branch.failed('B', 3, [0, 0, 0], 'missed')
+    branch.breakpoints = { ...branch.breakpoints, stallSeconds: 5 }
+    branch.failed('B', 4, [0, 0, 0], 'missed')
+    branch.breakpoints = { ...branch.breakpoints, repeats: [{ ...once }] }
+    branch.failed('A', 5, [0, 0, 0], 'missed')
+    expect(times).toEqual([3, 5])
+    expect(branch.takeBreakpoint()).toBeUndefined()
+  }
+  expect(original).toEqual([1])
+})
+
+// The sim hands the tracker the parts whose beam readings or tags changed (FlowStepInput.beamParts), so a line of
+// sensors with nothing happening costs nothing to watch. What it reports must be what it reports when it is handed
+// every part on every step.
+describe('flow facts from the beams that changed', () => {
+  it('are the facts from looking at every beam on every step', () => {
+    let seed = 12345
+    const rnd = (): number => {
+      seed = (Math.imul(seed, 1103515245) + 12345) | 0
+      return ((seed >>> 8) & 0xffff) / 0x10000
+    }
+    const parts = ['S1', 'S2', 'S3', 'S4', 'S5']
+    const links = ['a', 'b']
+    type Hits = Record<string, FlowBeamReading>
+    const hits = new Map<string, Hits>(parts.map((p) => [p, { a: { hit: false, distance: 1 }, b: { hit: false, distance: 1 } }]))
+    const tags = new Map<string, Record<string, number | boolean>>(parts.map((p) => [p, { Blocked: false, Alarm: false, Count: 0 }]))
+    const every = new FlowFactTracker([])
+    const changedOnly = new FlowFactTracker([])
+    const seenHits = new Map<string, Hits>()
+    const seenTags = new Map<string, Record<string, number | boolean>>()
+    const none = new Float32Array(0)
+    for (let step = 0; step < 6000; step++) {
+      const t = step / 100
+      for (const p of parts) {
+        const now = hits.get(p)!
+        let next: Hits | null = null
+        for (const l of links) {
+          const r = now[l]!
+          // a blocked beam clears now and then, and a clear one is blocked again soon: short gaps, which are flickers
+          if (rnd() < (r.hit ? 0.02 : 0.2)) (next ??= { ...now })[l] = { hit: !r.hit, distance: r.hit ? 1 : 0.4 }
+        }
+        const old = tags.get(p)!
+        if (next) {
+          // a reading changed: the tables are replaced, never written in place
+          hits.set(p, next)
+          tags.set(p, { ...old, Blocked: next.a!.hit, Count: (old.Count as number) + 1 })
+        } else if (rnd() < 0.03) {
+          // the part was called for another reason and one of its tags moved
+          tags.set(p, { ...old, Alarm: !old.Alarm })
+        }
+      }
+      const beamRows = new Map(parts.map(partId => [partId, { partId, beamHits: hits.get(partId), tags: tags.get(partId) }]))
+      every.step({ t, count: 0, bodies: [], poses: none, beamRows })
+      const beamParts = parts.filter((p) => seenHits.get(p) !== hits.get(p) || seenTags.get(p) !== tags.get(p))
+      for (const p of parts) {
+        seenHits.set(p, hits.get(p)!)
+        seenTags.set(p, tags.get(p)!)
+      }
+      changedOnly.step({ t, count: 0, bodies: [], poses: none, beamRows, beamParts: beamParts.map(id => beamRows.get(id)!) })
+    }
+    every.finish()
+    changedOnly.finish()
+    const flickers = every.facts().filter((f) => f.kind === 'flicker')
+    expect(flickers.length).toBeGreaterThan(20)
+    expect(flickers.some((f) => (f.tags?.length ?? 0) > 0)).toBe(true)
+    expect(flickers.some((f) => (f.count ?? 1) > 1)).toBe(true)
+    expect(changedOnly.facts()).toEqual(every.facts())
+  })
 })

@@ -1,4 +1,6 @@
 import { collisionProxy, conveyorDeckSubs, shapeCornersLocal } from '../geometry/collisionShapes'
+import { rustWallRuleMatches as wallRuleMatches } from '../geometry/partGeometryKernel'
+import { rustHullHitsBox } from '../geometry/partGeometryLayout'
 import { flexPathOf, partFootprint, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
 import { rotateXZ } from '../transforms'
 import { BUILDING_SECTION_SIZE } from '../types'
@@ -12,18 +14,11 @@ import type { BuildingPart, BuildingWallRule, PartInstance } from '../types'
  * a loading-dock bay into a ground-floor cell with one or two door openings. The renderer builds the bays
  * (render/parts/building.ts, dockDoor.ts); the sim needs to know where they are too, because its walls are solid
  * boxes and an open door has to let a load through it (a trailer unloaded onto a conveyor that runs out of it).
- * Both read this module, so the collider opening and the drawn one cannot drift apart.
+ * The Rust collider builder shares the wall-rule matcher with the renderer.
  */
 
-const posmod = (n: number, m: number): number => ((n % m) + m) % m
-
 /** wall-rule matching: does this rule paint the perimeter cell `idx`? */
-export function wallRuleMatches(rule: BuildingWallRule, idx: number, perimeter: number): boolean {
-  if (rule.run <= 0 || perimeter <= 0) return false
-  const rel = posmod(idx - rule.start, perimeter)
-  if (rule.count > 0 && rel >= rule.count * rule.run + (rule.count - 1) * rule.gap) return false
-  return posmod(rel, rule.run + rule.gap) < rule.run
-}
+export { wallRuleMatches }
 
 /** the last rule that paints this perimeter cell (later rules win), or null = default Wall_D */
 export function wallRuleAt(rules: readonly BuildingWallRule[], idx: number, perimeter: number): BuildingWallRule | null {
@@ -119,49 +114,6 @@ export const DOCK_OPENING_HEIGHT = 3.1
 /** how far either side of the wall line the closing leaf sweeps: the wall's thickness plus the door's track */
 const DOCK_DOOR_SWEEP = 0.5
 
-/** the 2-D convex hull of some points (monotone chain), counter-clockwise */
-function hull2(pts: { x: number; z: number }[]): { x: number; z: number }[] {
-  const p = [...pts].sort((a, b) => a.x - b.x || a.z - b.z)
-  if (p.length < 3) return p
-  const cross = (o: { x: number; z: number }, a: { x: number; z: number }, b: { x: number; z: number }): number =>
-    (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x)
-  const lower: { x: number; z: number }[] = []
-  for (const q of p) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, q) <= 0) lower.pop()
-    lower.push(q)
-  }
-  const upper: { x: number; z: number }[] = []
-  for (let i = p.length - 1; i >= 0; i--) {
-    const q = p[i]!
-    while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, q) <= 0) upper.pop()
-    upper.push(q)
-  }
-  return [...lower.slice(0, -1), ...upper.slice(0, -1)]
-}
-
-/** does a convex polygon overlap the axis-aligned box |x| <= hx, |z| <= hz? (separating axes) */
-function polyHitsBox(poly: { x: number; z: number }[], hx: number, hz: number): boolean {
-  if (poly.length === 0) return false
-  const axes: { x: number; z: number }[] = [{ x: 1, z: 0 }, { x: 0, z: 1 }]
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!
-    const b = poly[(i + 1) % poly.length]!
-    if (a.x !== b.x || a.z !== b.z) axes.push({ x: b.z - a.z, z: a.x - b.x })
-  }
-  for (const n of axes) {
-    let lo = Infinity
-    let hi = -Infinity
-    for (const q of poly) {
-      const d = q.x * n.x + q.z * n.z
-      lo = Math.min(lo, d)
-      hi = Math.max(hi, d)
-    }
-    const r = hx * Math.abs(n.x) + hz * Math.abs(n.z)
-    if (lo >= r || hi <= -r) return false
-  }
-  return true
-}
-
 /** a part's solid, part-local: its plan outline and the height it spans (above the part's origin) */
 interface Piece {
   pts: { x: number; z: number }[]
@@ -222,7 +174,7 @@ export function dockOpeningBlocker(building: BuildingPart, leafKey: string, part
         const b = toLocalXZ(building, w.x, w.z)
         return rotateXZ(b.x - opening.x, b.z - opening.z, -opening.yaw)
       })
-      if (polyHitsBox(hull2(pts), DOCK_OPENING_HALF_WIDTH, DOCK_DOOR_SWEEP)) return part
+      if (rustHullHitsBox(pts, DOCK_OPENING_HALF_WIDTH, DOCK_DOOR_SWEEP)) return part
     }
   }
   return null

@@ -29,3 +29,21 @@ export function authoredZoneCounts(part: SdkPart, pkg: PartPackage, cargo: BoxFr
   }
   return counts
 }
+
+/** A moved sensor cannot change an unchanged magazine's contents. Discard counts on any cargo change. */
+export function memoizeAuthoredZoneCounts(): typeof authoredZoneCounts {
+  type Entry = { pkg: PartPackage; counts: ReturnType<typeof authoredZoneCounts> }
+  let last: BoxFrame | undefined
+  let cache = new WeakMap<SdkPart, Entry>()
+  return (part, pkg, frame) => {
+    if (frame !== last) {
+      last = frame
+      cache = new WeakMap()
+    }
+    const hit = cache.get(part)
+    if (hit?.pkg === pkg) return hit.counts
+    const counts = authoredZoneCounts(part, pkg, frame)
+    cache.set(part, { pkg, counts })
+    return counts
+  }
+}

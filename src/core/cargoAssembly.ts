@@ -8,7 +8,7 @@
 
 import { ASSEMBLED_MARK, ASSEMBLY_TOLERANCE, OCCUPIED_MARK } from './parts/partPackage'
 import type { AssemblyDecl, AssemblySlot } from './parts/partPackage'
-import { qApply, qConjugate, qMul } from './rig/rigPose'
+import { geometry, quatAt, vecAt } from './cargoGeometry'
 import type { Quat, Vec3 } from './rig/rigPose'
 
 /** a world-axis box */
@@ -27,19 +27,22 @@ const IDENTITY: Quat = [0, 0, 0, 1]
 
 /** the world-axis box around a body of half extents `half` at `pos`, turned by `quat`, grown by `grow` each side */
 export function bodyAabb(pos: Vec3, quat: Quat, half: Vec3, grow = 0): Aabb {
-  // the extent of a turned box along a world axis is the sum of its three half-edges' reach along that axis
-  const ex = qApply(quat, [half[0], 0, 0])
-  const ey = qApply(quat, [0, half[1], 0])
-  const ez = qApply(quat, [0, 0, half[2]])
-  const r: Vec3 = [0, 0, 0]
-  for (let k = 0; k < 3; k++) r[k] = Math.abs(ex[k]!) + Math.abs(ey[k]!) + Math.abs(ez[k]!) + grow
-  return { min: [pos[0] - r[0], pos[1] - r[1], pos[2] - r[2]], max: [pos[0] + r[0], pos[1] + r[1], pos[2] + r[2]] }
+  const d = geometry.data(10)
+  d.set(pos)
+  d.set(quat, 3)
+  d.set(half, 7)
+  geometry.wasm.bounds(grow)
+  return { min: vecAt(d), max: vecAt(d, 3) }
 }
 
 /** whether two boxes share any volume (touching faces do not count) */
 export function aabbOverlap(a: Aabb, b: Aabb): boolean {
-  for (let k = 0; k < 3; k++) if (!(a.min[k]! < b.max[k]! && b.min[k]! < a.max[k]!)) return false
-  return true
+  const d = geometry.data(12)
+  d.set(a.min)
+  d.set(a.max, 3)
+  d.set(b.min, 6)
+  d.set(b.max, 9)
+  return !!geometry.wasm.overlaps()
 }
 
 /** a slot's pose in its base's frame */
@@ -49,9 +52,7 @@ export function slotLocal(slot: AssemblySlot): Pose {
 
 /** where a slot's piece sits in the world, for a base at `basePos` / `baseQuat` */
 export function slotWorld(basePos: Vec3, baseQuat: Quat, slot: AssemblySlot): Pose {
-  const l = slotLocal(slot)
-  const d = qApply(baseQuat, l.p)
-  return { p: [basePos[0] + d[0], basePos[1] + d[1], basePos[2] + d[2]], q: qMul(baseQuat, l.q) }
+  return composePose({ p: basePos, q: baseQuat }, slotLocal(slot))
 }
 
 /** the box a piece of half extents `half` must overlap to be taken into `slot` on a base at this pose */
@@ -66,27 +67,20 @@ export function slotTarget(basePos: Vec3, baseQuat: Quat, slot: AssemblySlot, ha
  * judged against, and seated at, the nearest of those turns. A slot without one is returned as it is.
  */
 export function slotFacing(baseQuat: Quat, slot: AssemblySlot, quat: Quat): AssemblySlot {
-  const step = slot.symmetry
-  if (step === undefined) return slot
-  const own = slotLocal(slot).q
-  let best = slot
-  let least = turnBetween(qMul(baseQuat, own), quat)
-  for (let k = 1; k * step < 360 - 1e-6; k++) {
-    const a = (k * step * Math.PI) / 360
-    const q = qMul(own, [0, Math.sin(a), 0, Math.cos(a)])
-    const turn = turnBetween(qMul(baseQuat, q), quat)
-    if (turn < least - 1e-9) {
-      least = turn
-      best = { ...slot, quat: [q[0], q[1], q[2], q[3]] }
-    }
-  }
-  return best
+  if (slot.symmetry === undefined) return slot
+  const d = geometry.data(12)
+  d.set(baseQuat)
+  d.set(slot.quat ?? IDENTITY, 4)
+  d.set(quat, 8)
+  return geometry.wasm.slot_facing(slot.symmetry) ? { ...slot, quat: quatAt(d) } : slot
 }
 
 /** the angle between two orientations, degrees (0 to 180) */
 export function turnBetween(a: Quat, b: Quat): number {
-  const w = Math.abs(qMul(qConjugate(a), b)[3])
-  return (2 * Math.acos(Math.min(1, w)) * 180) / Math.PI
+  const d = geometry.data(8)
+  d.set(a)
+  d.set(b, 4)
+  return geometry.wasm.turn_between()
 }
 
 /**
@@ -95,23 +89,35 @@ export function turnBetween(a: Quat, b: Quat): number {
  * slot as {@link slotFacing} turns it, so a slot with a `symmetry` is judged the way round the piece comes.
  */
 export function reachesSlot(basePos: Vec3, baseQuat: Quat, slot: AssemblySlot, pos: Vec3, quat: Quat, half: Vec3): boolean {
-  const w = slotWorld(basePos, baseQuat, slot)
-  if (!aabbOverlap(bodyAabb(w.p, w.q, half, slot.tolerance ?? ASSEMBLY_TOLERANCE), bodyAabb(pos, quat, half))) return false
-  if (slot.reach !== undefined && Math.hypot(pos[0] - w.p[0], pos[1] - w.p[1], pos[2] - w.p[2]) > slot.reach) return false
-  if (slot.maxTurn !== undefined && turnBetween(w.q, quat) > slot.maxTurn) return false
-  return true
+  const d = geometry.data(24)
+  d.set(basePos)
+  d.set(baseQuat, 3)
+  d.set(slot.at, 7)
+  d.set(slot.quat ?? IDENTITY, 10)
+  d.set(pos, 14)
+  d.set(quat, 17)
+  d.set(half, 21)
+  return !!geometry.wasm.reaches_slot(slot.tolerance ?? ASSEMBLY_TOLERANCE, slot.reach ?? Infinity, slot.maxTurn ?? Infinity)
 }
 
 /** pose `b`, given in the frame of pose `a`, in the frame `a` is given in */
 export function composePose(a: Pose, b: Pose): Pose {
-  const d = qApply(a.q, b.p)
-  return { p: [a.p[0] + d[0], a.p[1] + d[1], a.p[2] + d[2]], q: qMul(a.q, b.q) }
+  return transform(a, b, false)
 }
 
 /** pose `b` as seen from pose `a`, both given in one frame */
 export function relativePose(a: Pose, b: Pose): Pose {
-  const inv = qConjugate(a.q)
-  return { p: qApply(inv, [b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]]), q: qMul(inv, b.q) }
+  return transform(a, b, true)
+}
+
+function transform(a: Pose, b: Pose, relative: boolean): Pose {
+  const d = geometry.data(14)
+  d.set(a.p)
+  d.set(a.q, 3)
+  d.set(b.p, 7)
+  d.set(b.q, 10)
+  geometry.wasm.pose_compose(relative)
+  return { p: vecAt(d), q: quatAt(d, 3) }
 }
 
 /** where the one body a finished product becomes sits, in the base's frame (AssemblyDecl.becomes) */
@@ -122,32 +128,18 @@ export function becomesLocal(decl: AssemblyDecl): Pose {
 
 /** whether every component slot of an assembly is filled (hold slots are a fixture's, and do not count) */
 export function isAssembled(decl: AssemblyDecl, filled: ReadonlySet<string>): boolean {
-  let any = false
-  for (const s of decl.slots) {
-    if (s.hold) continue
-    if (!filled.has(s.name)) return false
-    any = true
-  }
-  return any
+  return !!(inspectSlots(decl, filled).flags & 2)
 }
 
 /** the marks an assembly keeps on its base, for these filled slots: each slot's name, `assembled` and the product's
  *  name once its components are all on, `occupied` while a hold slot is filled */
 export function assemblyMarks(decl: AssemblyDecl, filled: ReadonlySet<string>): Record<string, boolean> {
   const out: Record<string, boolean> = {}
-  let holds = false
-  let held = false
-  let parts = false
-  for (const s of decl.slots) {
-    out[s.name] = filled.has(s.name)
-    if (s.hold) {
-      holds = true
-      held ||= filled.has(s.name)
-    } else parts = true
-  }
-  if (holds) out[OCCUPIED_MARK] = held
-  if (parts) {
-    const done = isAssembled(decl, filled)
+  const { d, flags } = inspectSlots(decl, filled)
+  decl.slots.forEach((slot, i) => { out[slot.name] = !!(d[i]! & 1) })
+  if (flags & 4) out[OCCUPIED_MARK] = !!(flags & 8)
+  if (flags & 1) {
+    const done = !!(flags & 2)
     out[ASSEMBLED_MARK] = done
     if (decl.product) out[decl.product] = done
   }
@@ -156,5 +148,21 @@ export function assemblyMarks(decl: AssemblyDecl, filled: ReadonlySet<string>): 
 
 /** the slots that can take a piece now: not filled, and every slot they come after is */
 export function openSlots(decl: AssemblyDecl, filled: ReadonlySet<string>): AssemblySlot[] {
-  return decl.slots.filter((s) => !filled.has(s.name) && (s.after ?? []).every((n) => filled.has(n)))
+  const { d } = inspectSlots(decl, filled)
+  return decl.slots.filter((_, i) => !!(d[i]! & 4))
+}
+
+// One status word per slot, followed by the indices of its prerequisites.
+function inspectSlots({ slots }: AssemblyDecl, filled: ReadonlySet<string>) {
+  let at = slots.length
+  const d = geometry.data(at + slots.reduce((n, slot) => n + (slot.after?.length ?? 0), 0))
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i]!
+    d[i] = +filled.has(slot.name) + (slot.hold ? 2 : 0) + 4 * (slot.after?.length ?? 0)
+    if (slot.after) for (const name of slot.after) {
+      const index = slots.findIndex((s) => s.name === name)
+      d[at++] = index < 0 ? slots.length : index
+    }
+  }
+  return { d, flags: geometry.wasm.slots(slots.length) }
 }

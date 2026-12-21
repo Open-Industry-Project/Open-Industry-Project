@@ -128,8 +128,7 @@ export const PART_DEFS: Record<PartType, PartDef> = {
     resize: {},
     params: [],
     noCatalog: true, // created only via "Reparent to New Node", never placed from the palette
-    // nothing of its own to picture (it is only its children), so the Inspector header draws this, not an empty
-    // render. A BMP character for the same reason as the annotation's below.
+    // A group has no geometry to picture in the Inspector.
     glyph: '▣',
   },
   part: {
@@ -147,9 +146,8 @@ export const PART_DEFS: Record<PartType, PartDef> = {
   annotation: {
     type: 'annotation',
     label: 'Annotation',
-    // Not really any of the four sections, and 'Structure' is the least wrong: it already holds the other
-    // things that describe a site rather than run in it (floor markings, fences, guard rail).
     category: 'Structure',
+    noCatalog: true, // created by Add Note and Pin to Scene
     // Dropped at chest height rather than on the floor, so a note reads against the machine it is about
     // instead of against the concrete.
     defaultY: 1.2,
@@ -163,12 +161,7 @@ export const PART_DEFS: Record<PartType, PartDef> = {
       text('unit', 'Unit', '', 'per min, mm, %', 'Live value'),
       num('decimals', 'Decimals', 0, 0, 6, 1, '', 'Live value'),
     ],
-    // No thumbnail: there is nothing to render. Without this the card would fetch a
-    // /thumbnails/annotation.webp that cannot exist, 404, and fall through to the offscreen renderer to
-    // render an empty transform, on every cold load, for every visitor.
-    // A BMP character, not an emoji: the card renders in whatever font the page has, and an astral-plane
-    // pictograph (🗒) falls back to a tofu box wherever no emoji font is installed. That includes every headless
-    // Chromium, so every e2e screenshot.
+    // The Inspector uses a text glyph because notes have no geometry.
     glyph: 'ℹ',
   },
 }

@@ -13,6 +13,7 @@
 // app shares is here. A scoped local-transform "island" for assemblies, if one is ever added,
 // would extend this module.
 
+import { motionTrig } from './motionTrig'
 import type { PartInstance } from './types'
 
 /**
@@ -21,8 +22,8 @@ import type { PartInstance } from './types'
  * math). The inverse (world->local) is the same call with `-yaw`.
  */
 export function rotateXZ(x: number, z: number, yaw: number): { x: number; z: number } {
-  const c = Math.cos(yaw)
-  const s = Math.sin(yaw)
+  const c = motionTrig.cos(yaw)
+  const s = motionTrig.sin(yaw)
   return { x: x * c + z * s, z: -x * s + z * c }
 }
 

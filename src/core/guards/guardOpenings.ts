@@ -1,28 +1,17 @@
 import { FRAME_WALL_THICKNESS, GUARD_CONTACT_TOLERANCE } from '../types'
 import type { PartInstance } from '../types'
-import type { PartEnd } from '../parts/partGeometry'
 import type { BedGuardHost } from '../conveyor/conveyorBeds'
 import type { ParamValue } from '../parts/partApi'
-import { bedOf, bedView, conveyorEndsOf, guardPusherContacts, isConveyorLike, isGuardPusher, toLocalXZ } from '../parts/partGeometry'
-import { endAtHostHeight, junctionMouths, mitresKey, sortCuts } from './guardExtents'
+import { bedOf, bedView } from '../parts/partGeometry'
+import { mitresKey, sortCuts } from './guardExtents'
 import type { GuardMitres } from './guardExtents'
 import { rowsToOpeningSpecs, straightGuardOpenings } from './guardOpeningEdit'
 import { getPackage } from '../parts/partRegistry'
 import { memoizeLocalized } from '../memoParts'
+import { rustKeptSegments } from '../geometry/partGeometryKernel'
+import { hostCuts, isOpener } from './guardJunctions'
 
-/** a part whose end/contact can open another's side guard: any custom/SDK conveyor (belt-like, straight, spur,
- *  rotating-deck, curved), or a pusher that mounts against the guard (the pop-up diverter, whose arms cross the
- *  guard). The spur matters most among conveyors: it exists to merge onto a line, and without the opening the
- *  host's guard stays a solid wall across the junction. */
-export function isOpener(p: PartInstance): boolean {
-  return p.type === 'part' && (isConveyorLike(p) || isGuardPusher(p))
-}
-
-/** the ends/contacts of an opener that can meet a host's side guard: a conveyor's conveying ends, else a
- *  mounted pusher's (diverter's) push-side contacts. */
-function openerEnds(p: PartInstance): PartEnd[] {
-  return isConveyorLike(p) ? conveyorEndsOf(p) : guardPusherContacts(p)
-}
+export { isOpener }
 
 /**
  * Geometry-derived side-guard openings.
@@ -57,11 +46,6 @@ export interface GuardOpenings {
   mitres?: GuardMitres
 }
 
-/** widen the opening past the incoming mouth so the guard rails clear a transferring box */
-const OPENING_MARGIN = FRAME_WALL_THICKNESS
-/** ignore slivers that would only nick the guard */
-const MIN_OPENING = 0.05
-
 function round(v: number): number {
   return Math.round(v * 1e4) / 1e4
 }
@@ -85,23 +69,7 @@ function mergeRanges(ranges: Range[]): Range[] {
  * when there are no openings; the inverse of the merged openings otherwise.
  */
 export function keptSegments(x0: number, x1: number, openings: readonly Range[]): Range[] {
-  if (x1 - x0 <= 1e-4) return []
-  const clamped: Range[] = []
-  for (const [a, b] of openings) {
-    const lo = Math.max(a, x0)
-    const hi = Math.min(b, x1)
-    if (hi - lo > 1e-4) clamped.push([lo, hi])
-  }
-  if (clamped.length === 0) return [[x0, x1]]
-  const merged = mergeRanges(clamped)
-  const out: Range[] = []
-  let cursor = x0
-  for (const [lo, hi] of merged) {
-    if (lo - cursor > 1e-4) out.push([cursor, lo])
-    cursor = hi
-  }
-  if (x1 - cursor > 1e-4) out.push([cursor, x1])
-  return out
+  return rustKeptSegments(x0, x1, openings)
 }
 
 /**
@@ -129,67 +97,13 @@ export function deriveGuardOpenings(host: PartInstance, others: readonly PartIns
   if (!frame) return result
   // openings live in the host's local centreline X; the guard builders (belt geometry / rig guard-splitter)
   // read them in that same frame. bedLo..bedHi is the length span, hw the half-width at which the guards sit.
-  const { bedLo, bedHi, hw, slope } = frame
-  // a bed that takes end joins only (a spur) opens for a device mounted on its guard, never for a conveyor end
-  const takesMerges = !(bedOf(host)?.endJoinsOnly ?? false)
+  const { bedLo, bedHi, hw } = frame
   let mitres: GuardMitres | undefined
-
-  for (const other of others) {
-    if (other.id === host.id) continue
-    if (!isOpener(other)) continue
-    if (!takesMerges && isConveyorLike(other)) continue
-
-    // Preferred: an extent-capable mover (spur / straight / belt) states exactly where its own guards
-    // end on this host's wall plane. The opening spans those two corners, so the host's guard ends
-    // precisely where the mover's begins. The mouth projection below cannot do this on a splayed face:
-    // its symmetric margin equals the guard offset only when the faces are parallel, so a spur would get a
-    // hole at one corner and an overlap at the other. Curved conveyors and guard-mounted pushers have no
-    // junction mouth and fall through to the projection.
-    let cornered = false
-    const mouths = junctionMouths(other, host)
-    for (const [mouth, sideName] of [[mouths.hostLeft, 'left'], [mouths.hostRight, 'right']] as const) {
-      if (!mouth || !mouth.left || !mouth.right) continue
-      const side = result[sideName]
-      const a = toLocalXZ(host, mouth.left.x, mouth.left.z).x / slope
-      const b = toLocalXZ(host, mouth.right.x, mouth.right.z).x / slope
-      const lo = Math.max(Math.min(a, b), bedLo)
-      const hi = Math.min(Math.max(a, b), bedHi)
-      if (hi - lo < MIN_OPENING) continue
-      side.push([round(lo), round(hi)])
-      cornered = true
-      // the host's half of each corner's mitre (guardExtents.ts GuardMitre): only where the mover's guard really ends
-      // on the corner (a gapped straight's doesn't, so there is nothing to meet), and only where the opening's end is
-      // the corner rather than the bed's end
-      for (const [corner, x] of [[mouth.left, a], [mouth.right, b]] as const) {
-        if (!corner.reaches || corner.mitre <= 0 || x < bedLo || x > bedHi) continue
-        mitres ??= { left: [], right: [], inner: hw + FRAME_WALL_THICKNESS }
-        mitres[sideName].push({ x: round(x), c: corner.mitre / slope })
-      }
-    }
-    if (cornered) continue
-
-    for (const end of openerEnds(other)) {
-      const center = toLocalXZ(host, end.x, end.z)
-      // the end centre must sit on a side edge, within the host's length, and at the host's surface height
-      if (Math.abs(Math.abs(center.z) - hw) > GUARD_CONTACT_TOLERANCE) continue
-      if (center.x / slope < bedLo - GUARD_CONTACT_TOLERANCE || center.x / slope > bedHi + GUARD_CONTACT_TOLERANCE) continue
-      if (!endAtHostHeight(end, host, center.x)) continue
-
-      // project the incoming mouth (faceWidth across, perpendicular to outward)
-      // onto the host's length axis to size the gap
-      const half = end.faceWidth / 2
-      const perpX = -end.outZ
-      const perpZ = end.outX
-      const c1 = toLocalXZ(host, end.x + perpX * half, end.z + perpZ * half)
-      const c2 = toLocalXZ(host, end.x - perpX * half, end.z - perpZ * half)
-      let lo = Math.min(c1.x, c2.x) / slope - OPENING_MARGIN
-      let hi = Math.max(c1.x, c2.x) / slope + OPENING_MARGIN
-      lo = Math.max(lo, bedLo)
-      hi = Math.min(hi, bedHi)
-      if (hi - lo < MIN_OPENING) continue
-
-      const side = center.z < 0 ? result.left : result.right
-      side.push([round(lo), round(hi)])
+  for (const cut of hostCuts(host, frame, others)) {
+    if (cut.kind === 'opening') result[cut.side].push([round(cut.lo), round(cut.hi)])
+    if (cut.kind === 'mitre') {
+      mitres ??= { left: [], right: [], inner: hw + FRAME_WALL_THICKNESS }
+      mitres[cut.side].push({ x: round(cut.x), c: cut.c })
     }
   }
   addAuthoredOpenings(host, result, bedLo, bedHi)

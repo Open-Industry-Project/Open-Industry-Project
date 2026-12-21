@@ -1,156 +1,160 @@
+import { recordingInstance, replayModule } from '../replayModule'
 import type { BoxFrame } from '../frame'
 import { LiveFrameDecoder, LiveFrameEncoder, type LiveWatchValue } from './liveFrameWire'
 import { blendFrames } from './livePlayback'
+import { TagChangeHistory } from './tagChanges'
+import { ScanHistory } from './scanHistory'
 
 export type RecordedWatch = Readonly<Record<string, LiveWatchValue>>
 export interface RecordingPacket { time: number; bytes: Uint8Array; gap: boolean; key: boolean }
-interface Segment { start: number; size: number; packets: RecordingPacket[] }
 export interface RecordedSample { frame: BoxFrame; watch: RecordedWatch; gap: boolean }
 
-// Account for packet objects as well as their payload. A segment always starts with a full snapshot.
-const OVERHEAD = 192
-const SEGMENT_SECONDS = 5
-const MAX_SECONDS = 600
+interface Timing {
+  needs_key(start: number, time: number, size: number, length: number, budget: number): number
+  packet_size(length: number): number
+}
+
+interface Timeline {
+  first_packet(): number
+  packet_count(): number
+  history_bytes(): number
+  packet_after(time: number): number
+  packet_before(time: number): number
+  packet_time(id: number): number
+  packet_gap(id: number): number
+  packet_key(id: number): number
+  memory: { buffer: ArrayBuffer }
+  append_packet(time: number, length: number, key: boolean, gap: boolean, budget: number): number
+  packet_ptr(id: number): number
+  packet_len(id: number): number
+}
 
 export class RecordingEncoder {
-  private encoder = new LiveFrameEncoder()
+  private encoder = new LiveFrameEncoder('recording')
   private start = -Infinity
   private size = 0
 
-  encode(frame: BoxFrame, watch: RecordedWatch | null, gap: boolean, budget: number, poseRows?: Uint32Array): RecordingPacket {
+  encode(frame: BoxFrame, watch: RecordedWatch | null, gap: boolean, budget: number, poseRows?: Uint32Array, patch?: Partial<BoxFrame>): RecordingPacket {
     const time = frame.simTime
-    let bytes = this.encoder.encode(frame, watch, poseRows)
-    const key = time - this.start >= SEGMENT_SECONDS || this.size + bytes.length + OVERHEAD > budget
+    let bytes = this.encoder.encode(frame, watch, poseRows, patch)
+    const timing = replayModule() as Timing
+    const key = !!timing.needs_key(this.start, time, this.size, bytes.length, budget)
     if (key) {
       this.start = time
       this.size = 0
       bytes = this.encoder.snapshot()
     }
-    this.size += bytes.length + OVERHEAD
+    this.size += timing.packet_size(bytes.length)
     return { time, bytes, gap, key }
   }
 }
 
 export class Recording {
-  private segments: Segment[] = []
-  private used = 0
-  private frames = 0
-  private cursor?: { segment: Segment; index: number; decoder: LiveFrameDecoder; a: RecordedSample; b?: RecordedSample }
-  private previous?: RecordingPacket
+  readonly tags = new TagChangeHistory()
+  readonly scans = new ScanHistory()
+  private storage?: Timeline
+  private cursor?: { key: number; index: number; decoder: LiveFrameDecoder; a: RecordedSample; b?: RecordedSample }
   constructor(readonly budget = 64 * 1024 * 1024) {}
 
-  get start(): number { return this.segments[0]?.start ?? 0 }
-  get end(): number { return this.previous?.time ?? 0 }
-  get count(): number { return this.frames }
-  get bytes(): number { return this.used }
+  get start(): number { return this.storage ? this.storage.packet_time(this.storage.first_packet()) : 0 }
+  get end(): number { return this.storage ? this.storage.packet_time(this.storage.first_packet() + this.count - 1) : 0 }
+  get count(): number { return this.storage?.packet_count() ?? 0 }
+  get bytes(): number { return this.storage?.history_bytes() ?? 0 }
 
   clear(): void {
-    this.segments = []
-    this.used = this.frames = 0
-    this.previous = this.cursor = undefined
+    this.storage = this.cursor = undefined
+    this.tags.clear()
+    this.scans.clear()
   }
 
-  accept(packet: RecordingPacket): boolean {
-    const { time, bytes, key } = packet
-    if (time < this.end || bytes.length + OVERHEAD > this.budget) return false
-    let segment = this.segments.at(-1)
-    if (key) {
-      segment = { start: time, size: 0, packets: [] }
-      this.segments.push(segment)
-    }
-    if (!segment || segment.size + bytes.length + OVERHEAD > this.budget) return false
-    this.previous = packet
-    segment.packets.push(this.previous)
-    segment.size += bytes.length + OVERHEAD
-    this.used += bytes.length + OVERHEAD
-    this.frames++
-    while (this.used > this.budget || time - this.start > MAX_SECONDS) {
-      const first = this.segments.shift()!
-      this.used -= first.size
-      this.frames -= first.packets.length
-      if (this.cursor?.segment === first) this.cursor = undefined
-    }
+  accept({ time, bytes, key, gap }: RecordingPacket): boolean {
+    const h = this.storage ?? recordingInstance() as Timeline
+    const ptr = h.append_packet(time, bytes.length, key, gap, this.budget)
+    if (!ptr) return false
+    new Uint8Array(h.memory.buffer, ptr, bytes.length).set(bytes)
+    this.storage = h
+    if (this.cursor && this.cursor.key < h.first_packet()) this.cursor = undefined
+    if (this.start > this.tags.exactFrom) this.tags.trimBefore(this.start)
+    this.scans.trimBefore(this.start)
     return true
-  }
-
-  private segmentIndex(time: number): number {
-    let i = this.segments.length - 1
-    while (i >= 0 && this.segments[i]!.start > time) i--
-    return i
   }
 
   /** Seek from the nearest snapshot. Forward playback decodes each delta only once. */
   sample(time: number): RecordedSample | null {
-    if (!Number.isFinite(time) || time < this.start || time > this.end || !this.frames) return null
-    const si = this.segmentIndex(time)
-    const segment = this.segments[si]!
-    const packets = segment.packets
-    let i = packets.length - 1
-    while (i > 0 && packets[i]!.time > time) i--
+    const h = this.storage
+    if (!h || !Number.isFinite(time) || time < this.start || time > this.end) return null
+    const i = h.packet_after(time) - 1
+    const key = h.packet_key(i)
     let c = this.cursor
-    if (!c || c.segment !== segment || i < c.index) {
+    if (!c || c.key !== key || i < c.index) {
       const decoder = new LiveFrameDecoder()
-      for (let j = 0; j <= i; j++) decoder.apply(packets[j]!.bytes)
-      const a = { frame: decoder.frame(), watch: decoder.watch(), gap: packets[i]!.gap }
-      this.cursor = c = { segment, index: i, decoder, a }
+      for (let j = key; j <= i; j++) decoder.apply(packet(h, j))
+      const a = { frame: decoder.frame(), watch: decoder.watch(), gap: !!h.packet_gap(i) }
+      this.cursor = c = { key, index: i, decoder, a }
     } else if (i > c.index) {
-      // Interpolation has already applied the next packet. Decode skipped deltas without building frames.
       const decoded = c.index + (c.b ? 1 : 0)
-      for (let j = decoded + 1; j <= i; j++) c.decoder.apply(packets[j]!.bytes)
-      c.a = c.b && decoded === i ? c.b : { frame: c.decoder.frame(), watch: c.decoder.watch(), gap: packets[i]!.gap }
+      for (let j = decoded + 1; j <= i; j++) c.decoder.apply(packet(h, j))
+      c.a = c.b && decoded === i ? c.b : { frame: c.decoder.frame(), watch: c.decoder.watch(), gap: !!h.packet_gap(i) }
       c.b = undefined
       c.index = i
     }
-    const next = packets[i + 1] ?? this.segments[si + 1]?.packets[0]
-    if (!next || time === c.a.frame.simTime) return c.a
-    if (next.gap) return { ...c.a, gap: true }
+    if (time === h.packet_time(i) || i + 1 >= h.first_packet() + this.count) return c.a
+    if (h.packet_gap(i + 1)) return { ...c.a, gap: true }
     if (!c.b) {
-      c.decoder.apply(next.bytes)
+      c.decoder.apply(packet(h, i + 1))
       c.b = { frame: c.decoder.frame(), watch: c.decoder.watch(), gap: false }
     }
-    // Keep discrete values and cargo membership at the earlier sample until the next sample arrives.
-    const t = (next.time - time) / (next.time - c.a.frame.simTime)
+    const next = h.packet_time(i + 1)
+    const t = (next - time) / (next - h.packet_time(i))
     return { frame: blendFrames(c.b.frame, c.a.frame, t), watch: c.a.watch, gap: false }
   }
 
   adjacent(time: number, direction: -1 | 1): number {
-    const i = this.segmentIndex(time)
-    const packets = this.segments[i]?.packets ?? []
-    if (direction > 0) return packets.find(p => p.time > time)?.time ?? this.segments[i + 1]?.start ?? this.end
-    for (let j = packets.length - 1; j >= 0; j--) if (packets[j]!.time < time) return packets[j]!.time
-    return this.segments[i - 1]?.packets.at(-1)?.time ?? this.start
+    const h = this.storage
+    if (!h) return 0
+    const i = direction > 0 ? h.packet_after(time) : h.packet_before(time) - 1
+    return h.packet_time(Math.max(h.first_packet(), Math.min(h.first_packet() + this.count - 1, i)))
   }
 
-  /** Independent reader for diagnostics. Reading a history never moves the playback cursor. */
+  /** Independent diagnostics can yield while the oldest snapshot expires. */
   *range(from: number, to: number): Generator<{ time: number; decoder: LiveFrameDecoder; gap: boolean }> {
+    const h = this.storage
+    if (!h || from > this.end || from > to) return
     const decoder = new LiveFrameDecoder()
-    for (let i = Math.max(0, this.segmentIndex(from)); i < this.segments.length; i++) {
-      for (const packet of this.segments[i]!.packets) {
-        if (packet.time > to) return
-        decoder.apply(packet.bytes)
-        if (packet.time >= from) yield { time: packet.time, decoder, gap: packet.gap }
-      }
+    const limit = h.packet_after(to)
+    for (let i = h.packet_key(h.packet_before(from)); i < limit; i++) {
+      if (i < h.first_packet()) i = h.first_packet()
+      if (i >= limit) break
+      decoder.apply(packet(h, i))
+      const time = h.packet_time(i)
+      if (time >= from) yield { time, decoder, gap: !!h.packet_gap(i) }
     }
   }
 
-  /** A clip needs a snapshot for its first sample, even in the middle of a segment. */
+  /** Re-encode only the leading partial segment. Exports must outlive Wasm memory growth. */
   clip(from: number, to: number): { times: number[]; gaps: number[]; packets: Uint8Array[] } {
     const times: number[] = [], gaps: number[] = [], packets: Uint8Array[] = []
-    for (const segment of this.segments) {
-      let encoder: LiveFrameEncoder | undefined
-      for (const packet of segment.packets) {
-        if (packet.time < from) continue
-        if (packet.time > to) return { times, gaps, packets }
-        if (!times.length && packet !== segment.packets[0]) encoder = new LiveFrameEncoder()
-        if (encoder) {
-          const sample = this.sample(packet.time)!
-          const delta = encoder.encode(sample.frame, sample.watch)
-          packets.push(times.length ? delta : encoder.snapshot())
-        } else packets.push(packet.bytes)
-        times.push(packet.time)
-        if (packet.gap) gaps.push(packet.time)
-      }
+    const h = this.storage
+    if (!h) return { times, gaps, packets }
+    let encoder: LiveFrameEncoder | undefined
+    const limit = h.packet_after(to)
+    for (let i = h.packet_before(from); i < limit; i++) {
+      const time = h.packet_time(i)
+      if (h.packet_key(i) === i) encoder = undefined
+      else if (!times.length) encoder = new LiveFrameEncoder('recording')
+      if (encoder) {
+        const sample = this.sample(time)!
+        const delta = encoder.encode(sample.frame, sample.watch)
+        packets.push(times.length ? delta : encoder.snapshot())
+      } else packets.push(packet(h, i).slice())
+      times.push(time)
+      if (h.packet_gap(i)) gaps.push(time)
     }
     return { times, gaps, packets }
   }
+}
+
+/** Valid until the next append. Decoding uses separate Wasm memory. */
+function packet(h: Timeline, i: number): Uint8Array {
+  return new Uint8Array(h.memory.buffer, h.packet_ptr(i), h.packet_len(i))
 }

@@ -6,9 +6,8 @@
 // (0, -TOOL_GRIP_Y, 0). A robot puts its `gripper` link (the grip zone) at that point, and its two finger links at the
 // tool frame's origin, each on a sliding joint across +X / -X (the gripper's fingers ride them; the plate draws none).
 //
-// The vacuum plate is the six-axis robot's own tool, moved here unchanged: a painted plate framed by slotted rails with
-// corner caps, the adapter the wrist flange bolts to, the vacuum LED, and a grid of turned suction cups that compress
-// while the vacuum holds.
+// Both tools share the wrist flange. All hardware is drawn on a rig link
+// and stays inside the tool's envelope. Only the rig defines pickup.
 
 import type { GeometryBuilder, MeshPart, ParamValue } from '../parts/partApi'
 import type { PartMaterial } from '../parts/partPackage'
@@ -57,6 +56,8 @@ function vacuumPlate(g: GeometryBuilder, p: Readonly<Record<string, ParamValue>>
   const RAIL_OUT = 0.003 // rail face, outside the plate edge
   const RAIL_W = 0.015 // rail width
   const CAP = 0.019 // corner cap, square in plan
+  const BACK = -0.0517
+  const ADAPTER_TOP = -0.0397
   const out: MeshPart[] = []
   // plate and corner caps
   const paint = [g.box([2 * (hx - RAIL_W + RAIL_OUT) + 0.002, 0.0493, 2 * (hz - RAIL_W + RAIL_OUT) + 0.002], [0, -0.07635, 0])]
@@ -83,8 +84,27 @@ function vacuumPlate(g: GeometryBuilder, p: Readonly<Record<string, ParamValue>>
   const runZ = hz + RAIL_OUT - CAP + 0.002 // to the cap
   const runX = hx + RAIL_OUT - CAP + 0.002
   const swap = (pts: [number, number][]): [number, number][] => pts.map((q) => [q[1], q[0]]) // x-axis outline is (y, z)
+  const rails = []
+  const steel = []
+  const bolts = []
+  // Two rigid vacuum feeds on plates wide enough to clear the wrist
+  // adapter and lamp. Each fitting shares the matching hardware mesh.
+  if (hx >= 0.19 && hz >= 0.19) {
+    const tube = Array.from({ length: 8 }, (_, i): [number, number] =>
+      [0.005 * Math.cos(i * Math.PI / 4), 0.005 * Math.sin(i * Math.PI / 4)])
+    for (const side of [-1, 1]) {
+      const a = side * 0.078, b = side * (hx - 0.027), z = side * 0.082
+      rails.push(g.bevelBox([0.023, 0.006, 2 * (hz - 0.046)], [b, BACK + 0.003, 0], 0.0015, ['y-']))
+      const path = g.fillet([[a, ADAPTER_TOP, z], [a, -0.022, z], [b, -0.022, z], [b, BACK, z]], 0.012, 3)
+      steel.push(g.sweep(tube, path, { frame: 'transport' }))
+      for (const [x, y] of [[a, ADAPTER_TOP], [b, BACK + 0.006]] as const) {
+        bolts.push(g.lathe([[0.01, y], [0.01, y + 0.007], [0, y + 0.007]], { segments: 6, smooth: false, center: [x, 0, z] }))
+      }
+    }
+  }
   out.push({
     desc: g.merge(
+      ...rails,
       g.extrude(section(hx), -runZ, runZ, { axis: 'z', bevel: 0.0008 }),
       g.extrude(mirror(section(hx)), -runZ, runZ, { axis: 'z', bevel: 0.0008 }),
       g.extrude(swap(section(hz)), -runX, runX, { axis: 'x', bevel: 0.0008 }),
@@ -95,13 +115,13 @@ function vacuumPlate(g: GeometryBuilder, p: Readonly<Record<string, ParamValue>>
   })
   // adapter: a plate and a turned boss up to the flange. Its plate and bolt pattern shrink to fit a plate smaller than
   // them (a small arm's tool), keeping 30 mm of the plate clear each side; on a plate they fit, they are as drawn
-  const ADAPTER_TOP = -0.0397
   const adapterX = Math.min(0.192, Math.max(0.05, 2 * hx - 0.06))
   const adapterZ = Math.min(0.318, Math.max(0.05, 2 * hz - 0.06))
   const boltX = Math.min(0.078, adapterX / 2 - 0.018)
   const boltZ = Math.min(0.14, adapterZ / 2 - 0.019)
   out.push({
     desc: g.merge(
+      ...steel,
       g.bevelBox([adapterX, 0.012, adapterZ], [0, -0.0457, 0], 0.002, ['y-']),
       g.lathe(
         [
@@ -118,16 +138,16 @@ function vacuumPlate(g: GeometryBuilder, p: Readonly<Record<string, ParamValue>>
     material: 'eoatSteel',
     link,
   })
-  const bolts = []
   for (const bx of [-boltX, boltX])
     for (const bz of [-boltZ, 0, boltZ]) {
       bolts.push(
         g.lathe(
           [
-            [0, ADAPTER_TOP],
             [0.008, ADAPTER_TOP],
-            [0.008, ADAPTER_TOP + 0.005],
-            [0, ADAPTER_TOP + 0.005],
+            [0.008, ADAPTER_TOP + 0.004],
+            [0.007, ADAPTER_TOP + 0.005],
+            [0.0035, ADAPTER_TOP + 0.005],
+            [0.0035, ADAPTER_TOP],
           ],
           { segments: 6, smooth: false, center: [bx, 0, bz] },
         ),
@@ -135,17 +155,15 @@ function vacuumPlate(g: GeometryBuilder, p: Readonly<Record<string, ParamValue>>
     }
   out.push({ desc: g.merge(...bolts), finish: 'bolt', link })
   // vacuum LED, 0.07 m in from the +X/+Z corner (nearer it on a small plate, so it stays clear of the adapter)
-  const BACK = -0.0517 // plate back face
   const lx = hx - Math.min(0.07, hx * 0.3)
   const lz = hz - Math.min(0.07, hz * 0.3)
   out.push({
     desc: g.lathe(
       [
-        [0, BACK],
         [0.0175, BACK],
         [0.0175, BACK + 0.005],
         [0.0155, BACK + 0.007],
-        [0, BACK + 0.007],
+        [0.0135, BACK + 0.007],
       ],
       { segments: 32, center: [lx, 0, lz] },
     ),
@@ -155,7 +173,6 @@ function vacuumPlate(g: GeometryBuilder, p: Readonly<Record<string, ParamValue>>
   out.push({
     desc: g.lathe(
       [
-        [0, BACK + 0.007],
         [0.0135, BACK + 0.007],
         [0.012, BACK + 0.0105],
         [0.007, BACK + 0.0128],
@@ -177,10 +194,12 @@ function vacuumPlate(g: GeometryBuilder, p: Readonly<Record<string, ParamValue>>
       for (let k = 0; k < n; k++) at.push(-usable / 2 + (k * usable) / (n - 1))
       return at
     }
+    // The bed repeats up to 256 times. Model the flexible lip with one
+    // bevel per side while retaining its outer radius and contact plane.
     const cup = g.lathe(
       [
-        [0, -0.0417], [0.0187, -0.0417], [0.0262, -0.047], [0.0286, -0.0532], [0.0328, -0.0532], [0.0338, -0.052],
-        [0.0336, -0.0506], [0.0328, -0.0495], [0.0213, -0.0374], [0.0246, -0.0358], [0.0245, -0.035], [0.0152, -0.0232],
+        [0, -0.0417], [0.0187, -0.0417], [0.0286, -0.0532], [0.0328, -0.0532], [0.0338, -0.052],
+        [0.0328, -0.0495], [0.0213, -0.0374], [0.0246, -0.0358], [0.0245, -0.035], [0.0152, -0.0232],
         [0.0112, -0.013], [0.0081, -0.0121], [0.0081, 0], [0, 0],
       ],
       { segments: 20 },

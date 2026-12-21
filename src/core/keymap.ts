@@ -155,7 +155,7 @@ export const KEY_BINDINGS = [
   { id: 'view.left', mode: 'editor', group: 'View', label: 'Left view', keys: ['ctrl+Numpad3'] },
   { id: 'view.top', mode: 'editor', group: 'View', label: 'Top view', keys: ['Numpad7'] },
   { id: 'view.flowArrows', mode: 'editor', group: 'View', label: 'Flow arrows', keys: ['Period'] },
-  { id: 'camera.freelook', mode: 'editor', group: 'View', label: 'Free fly', keys: ['shift+KeyF'], hint: 'or hold the right mouse button' },
+  { id: 'camera.freelook', mode: 'editor', group: 'View', label: 'Free fly', keys: ['shift+KeyF'], hint: 'or hold the right mouse button and drag or press a movement key' },
   { id: 'view.distractionFree', mode: 'editor', group: 'View', label: 'Distraction-free mode', keys: ['ctrl+shift+F11', 'meta+shift+KeyD'], match: 'logical' },
 
   // --- simulation ----------------------------------------------------------

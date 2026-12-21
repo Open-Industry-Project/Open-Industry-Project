@@ -1,5 +1,6 @@
 import type { Finish, ParamSchema, SnapSpec, UnitLoadDecl } from './partApi'
 import type { PartInstance } from '../types'
+import { isOipScript } from './oipSource'
 
 // A custom part as a portable, distributable artifact, authored in a real IDE against the part SDK
 // (src/sdk) and then imported by the web or native runtime. Neither surface is an authoring surface. Both
@@ -211,9 +212,25 @@ export interface RigGripTakes {
   snap?: boolean
 }
 
-/** A shape for a rig link: a primitive, a transform-only 'frame', or a 'mesh' that renders an embedded GLB.
- *  Each kind is its own interface below, so its rules are documented where an author (or an editor hover) looks. */
-export type RigShape = RigBoxShape | RigCylinderShape | RigConeShape | RigFrameShape | RigMeshShape | RigLabelShape | RigLegShape
+/** A rig link can draw a primitive, a parametric surface or an embedded model. */
+export type RigShape = RigBoxShape | RigCylinderShape | RigConeShape | RigFrameShape | RigMeshShape | RigLabelShape | RigLegShape | RigSurfaceShape
+
+/** A coordinate in metres or a parameter times scale plus add. The baked value
+ * is used when no placement overrides the parameter. */
+export type SurfaceCoordinate = number | { param: string; scale: number; add: number; value: number }
+type SurfacePair = [SurfaceCoordinate, SurfaceCoordinate]
+type SurfacePoint = [SurfaceCoordinate, SurfaceCoordinate, SurfaceCoordinate]
+
+/** OIP Script stores profiles and control points in the rig. The renderer
+ * tessellates them for the placement. A separate solid link supplies collision. */
+export interface RigSurfaceShape {
+  kind: 'surface'
+  recipe:
+    | { kind: 'extrude'; profile: SurfacePair[]; axis: 'x' | 'y' | 'z'; from: SurfaceCoordinate; to: SurfaceCoordinate }
+    | { kind: 'sweep'; profile: SurfacePair[]; path: SurfacePoint[] }
+    | { kind: 'curve'; profile: SurfacePair[]; rows: SurfacePoint[] }
+    | { kind: 'mesh'; vertices: SurfacePoint[]; triangles: Vec3Tuple[]; uv?: SurfacePair[] }
+}
 
 /** A box primitive with a collision body, centred on its link's origin. `size` is the full [x, y, z] extent (m). */
 export interface RigBoxShape {
@@ -567,11 +584,10 @@ export interface RigLink {
    *  single `material` override. Ignored on `finish`/`frame` links (a finish keeps its shared textured material)
    *  and on a mesh link that keeps the GLB's own materials. Render-only. */
   colorParam?: string
-  /** Render-only PBR finish for a `color`/`colorParam` primitive link: `metalness` and `roughness` (each 0..1)
-   *  of its MeshStandardMaterial, overriding the SDK default (0.3 / 0.6). A link that mirrors a built-in's flat
-   *  non-metallic steel sets `metalness: 0, roughness: 0.8` so it shows its albedo instead of the environment
-   *  reflection the default gloss adds - the built-in rack's "keep the uprights non-metallic" note.
-   *  Ignored on `finish`/`mesh`/`frame`/`emissive` links (those own their material/lamp finish). */
+  /** Render-only PBR finish for a primitive with `color` or `colorParam`.
+   *  Both factors range from 0 to 1. Metalness defaults to 0.3 and roughness
+   *  to 0.6. A matte painted surface can use zero metalness and 0.8 roughness.
+   *  Finish, mesh, frame and emissive links supply their own materials. */
   metalness?: number
   roughness?: number
   /** Render-only idle translucency (0..1] for a `color`/`colorParam` primitive link: below 1 the link gets its
@@ -1061,11 +1077,14 @@ export function subPosedLinkNames(source: string | undefined): { names: Set<stri
 
 export function renameRigNameRefs(source: string, oldName: string, newName: string): { source: string; count: number } {
   const esc = oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  // ([quote]) <oldName> \1 - the backreference forces matching open/close quotes and the anchored content
+  // These options of an OIP Script never name a link, so `material: "cap"` stays when the link "cap" gets a new name.
+  const other = isOipScript(source) ? '(\\b(?:material|finish|name|lamp|joint|label|group|desc|kind|unit)\\s*:\\s*)?' : '()'
+  // ([quote]) <oldName> \2 - the backreference forces matching open/close quotes and the anchored content
   // forces a whole-literal (not substring) match across all three JS string-literal forms.
-  const re = new RegExp('([\'"`])' + esc + '\\1', 'g')
+  const re = new RegExp(other + '([\'"`])' + esc + '\\2', 'g')
   let count = 0
-  const out = source.replace(re, (_m, q: string) => {
+  const out = source.replace(re, (whole, option: string | undefined, q: string) => {
+    if (option) return whole
     count++
     return q + newName + q
   })
@@ -1276,12 +1295,14 @@ export interface PartPackage {
   /** The credit and licence owed for work in the part that is someone else's (a model, a signal list), as one
    *  line: "Model: Acme Conveyors, CC BY 4.0". Shown wherever the part is, and kept through edits and copies. */
   attribution?: string
-  /** exported params, baked from the behavior's definePart (so importers show the Inspector without running code) */
+  /** Parameters extracted at build time so importers can show the Inspector without running code. */
   params: ParamSchema
-  /** the behavior script source - an import-free script that calls definePart(...) */
+  /** OIP Script source or an import-free JavaScript program that calls definePart(...). */
   behavior: string
   /** collision/visual footprint */
   geometry: PartPackageGeometry
+  /** Links baked from the OIP Script geometry block. The source owns these links. */
+  scriptLinks?: string[]
   /** embedded GLB meshes referenced by mesh shapes (by id); absent when the part uses only primitives */
   assets?: PartAsset[]
   /** PBR materials a mesh shape can reference (by id) to override its GLB's own material */
@@ -1607,7 +1628,9 @@ export function productRefsOf(params: Readonly<Record<string, unknown>>, pkg: Pa
  * first. An id `resolve` has no definition for is skipped. The one answer to "what do these parts need": the sim
  * (forSim), a save (missingLibraryCopies), a copy (storeCopy) and a room (syncReferencedPackages) each filter it.
  */
-export function definitionsUsedBy(parts: Iterable<PartInstance>, resolve: (id: string) => PartPackage | undefined): PartPackage[] {
+export function definitionsUsedBy(
+  parts: Iterable<PartInstance>, resolve: (id: string) => PartPackage | undefined, products: readonly string[] = [],
+): PartPackage[] {
   const out: PartPackage[] = []
   const resolved = new Map<string, PartPackage | undefined>()
   const lookup = (id: string): PartPackage | undefined => {
@@ -1617,7 +1640,8 @@ export function definitionsUsedBy(parts: Iterable<PartInstance>, resolve: (id: s
     if (pkg) out.push(pkg)
     return pkg
   }
-  const queue: string[] = []
+  // A machine can offer several products while only one is selected on the spawner.
+  const queue = [...products]
   for (const p of parts) {
     if (!('packageId' in p) || typeof p.packageId !== 'string') continue
     queue.push(p.packageId)
@@ -1688,6 +1712,15 @@ export interface PackageManifest {
   sdk?: PartSdkStamp
 }
 
+/** A folder save or source edit must start from the authored rig. Otherwise
+ * deleting a shape from the script leaves its old collider behind. */
+export function manifestGeometry(pkg: PartPackage): PartPackageGeometry {
+  const { geometry, scriptLinks } = pkg
+  if (!scriptLinks?.length || geometry.kind !== 'rig') return geometry
+  const generated = new Set(scriptLinks)
+  return { ...geometry, links: geometry.links.filter(link => !generated.has(link.name)) }
+}
+
 /**
  * The manifest half of a built package - the inverse of buildPackage's input. `params` (and the other
  * behavior-baked fields) are intentionally omitted: buildPackage re-bakes them from the behavior source,
@@ -1700,7 +1733,7 @@ export function manifestOfPackage(pkg: PartPackage): PackageManifest {
     ...(pkg.category !== undefined ? { category: pkg.category } : {}),
     ...(pkg.description !== undefined ? { description: pkg.description } : {}),
     ...(pkg.attribution !== undefined ? { attribution: pkg.attribution } : {}),
-    geometry: pkg.geometry,
+    geometry: manifestGeometry(pkg),
     ...(pkg.assets !== undefined ? { assets: pkg.assets } : {}),
     ...(pkg.materials !== undefined ? { materials: pkg.materials } : {}),
     ...(pkg.thumbnail !== undefined ? { thumbnail: pkg.thumbnail } : {}),

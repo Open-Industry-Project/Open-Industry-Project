@@ -8,10 +8,10 @@
 //
 // The link goes through the TwinCAT router on this PC, using Beckhoff's TcAdsDll. That is how a local ADS client is
 // meant to reach a PLC, and what oip-comms' driver does (tcads_loader.cpp). The router owns the routes and the
-// transport to each PLC, so the app has no ADS transport of its own (apps/desktop/adsIo.cjs). The router already
+// transport to each PLC, so the app has no ADS transport of its own (`window.oipAds`). The router already
 // holds the routes the engineering PC uses to reach its PLCs, so the link needs only the PLC's AMS Net ID.
 //
-// Pure: TcAdsDll speaks the protocol in the desktop shell (apps/desktop/adsIo.cjs), and the session that joins it to
+// Pure: TcAdsDll speaks the protocol in the desktop host (`window.oipAds`), and the session that joins it to
 // the running scene is editor/links/externalPlc.ts.
 
 import { looksLikeAddress } from './iecAddress'
@@ -92,7 +92,7 @@ function adsBytes(adsType: number, size: number): number {
   return ADST[adsType]?.kind === 'bool' ? Math.max(1, size) : size
 }
 
-/** One entry of the runtime's symbol table, as the desktop shell lists it (apps/desktop/adsIo.cjs `ads:symbols`). */
+/** One entry of the runtime's symbol table, as the desktop host lists it (`window.oipAds.symbols`). */
 export interface AdsSymbol {
   name: string
   adsType: number

@@ -3,12 +3,11 @@
 
 import { SNAP_CONVEYOR_VISIBLE_THRESHOLD, SNAP_FACING_PRESERVED_DOT } from '../types'
 import type { PartInstance } from '../types'
-import { forwardXZ, normalizeAngle } from '../math'
-import { rotateXZ as rotXZ } from '../transforms'
+import { rustRailPickContact, rustSeatOnRail } from '../geometry/partGeometryLayout'
 import type { SnapMount, SnapSurface } from '../parts/partApi'
-import { bedView, isTailOriginConveyor, mountYOffset, partFootprint, rectangleBedOf, resolveInclineRad, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
+import { bedView, isTailOriginConveyor, mountYOffset, partFootprint, rectangleBedOf, resolveInclineRad, toLocalXZ } from '../parts/partGeometry'
 import { beltHorizontalExtent, beltXToS, buildBeltPath, sampleBeltPath } from '../conveyor/beltPath'
-import { bodyOverlapsXZ, closestOnSegXZ, numParamOf, posedClone, snapOf } from './snapShared'
+import { numParamOf, posedClone, snapOf } from './snapShared'
 import type { SnapCandidate, SnapPose } from './snapFeatures'
 
 // --- devices (sensors / diverter / any mount) onto rails: a conveyor's guards, a declared surface ---
@@ -88,6 +87,7 @@ interface RailSeat {
   a: { x: number; z: number }
   b: { x: number; z: number }
   outward: { x: number; z: number }
+  contact: { x: number; z: number }
   yAt: (contact: { x: number; z: number }) => number
 }
 
@@ -139,26 +139,14 @@ export function railSocketsOf(target: PartInstance, kind: string): RailSocket[] 
 /** the two side rails of a host bed, local x0..x1 at z = ±width/2; an approach takes the nearer side, judged at
  *  the rails' midpoints (their x is shared, so this compares lateral distance only) */
 function railPair(target: PartInstance, label: string, x0: number, x1: number, width: number, surfaceYAt: SurfaceYAt | null): RailSocket {
-  const xm = (x0 + x1) / 2
-  const hw = width / 2
   const ty = target.position[1]
   return {
     label,
     span: width,
     seat: (px, pz) => {
-      const lc = toWorldXZ(target, xm, -hw)
-      const rc = toWorldXZ(target, xm, hw)
-      const left = Math.hypot(px - lc.x, pz - lc.z) <= Math.hypot(px - rc.x, pz - rc.z)
-      const sideZ = left ? -hw : hw
+      const picked = rustRailPickContact(px, pz, target.position[0], target.position[2], target.rotationY, x0, x1, width)
       return {
-        a: toWorldXZ(target, x0, sideZ),
-        b: toWorldXZ(target, x1, sideZ),
-        outward: rotXZ(0, left ? -1 : 1, target.rotationY), // unit, away from the belt
-        // A multi-segment belt inclines/declines (tilt rotates the belt vertically about +Z), and an inclined
-        // straight is one tilted plane, so the side guard rises and falls in Y along its length. The guard's plan
-        // view (X-Z) is still the straight line a..b, so the contact's X-Z is right - but the device must seat at
-        // the guard's local elevation at that point, not the flat origin height, or it floats off the rail (or sinks
-        // into it) away from the pivot. Map the contact's local X to the surface Y.
+        ...picked,
         yAt: (c) => ty + (surfaceYAt ? surfaceYAt(toLocalXZ(target, c.x, c.z).x) : 0),
       }
     },
@@ -166,54 +154,35 @@ function railPair(target: PartInstance, label: string, x0: number, x1: number, w
 }
 
 /**
- * The point-to-segment mount: a device places its declared local mount point on a host rail (the nearer
- * side guard of a conveyor, or a declared surface's nearer rail) - e.g. a sensor mounts with
- * its beam (local +Z) facing inward across the belt, max range auto-fit to span the bed; a diverter mounts its
- * push side facing outward, lifted/nudged off the guard. The device basis is yaw-only: its local +Z aligns with
- * the chosen facing direction.
+ * The point-to-segment mount: a device places its declared local mount point on a host rail.
  */
 export function seatOnRail(moving: PartInstance, proposed: SnapPose, target: PartInstance, spec: SnapMount, socket: RailSocket): SnapCandidate | null {
   const mount = deviceMount(spec, moving)
-  const [px, , pz] = proposed.position
+  const [px, py, pz] = proposed.position
   const rail = socket.seat(px, pz)
-  const contact = closestOnSegXZ(px, pz, rail.a.x, rail.a.z, rail.b.x, rail.b.z)
+  const contact = rail.contact
   const guardY = rail.yAt(contact)
-  const outward = rail.outward
-
-  // device local +Z aligns to this direction; yaw so rotXZ(0,1,yaw) == dirZ
-  const dirZ = mount.faceInward ? { x: -outward.x, z: -outward.z } : outward
-  const yaw = normalizeAngle(Math.atan2(dirZ.x, dirZ.z))
-  const r = rotXZ(mount.localPos.x, mount.localPos.z, yaw)
-  const x = contact.x - r.x + outward.x * mount.outwardOffset
-  const z = contact.z - r.z + outward.z * mount.outwardOffset
-  const y = guardY - mount.localPos.y - mount.yOffset
-
-  // Devices mount on the rail anywhere along its length. The contact is the closest point on the rail
-  // segment, so the device slides along the rail as the cursor moves. Engagement mirrors the conveyor
-  // gate: a body overlapping the host snaps on 3-D origin distance (override - so a device dropped over the
-  // belt still mounts on the rail), otherwise the mount point must come within the conveyor threshold of the
-  // rail. The facing gate applies only to an out-facing mount (a diverter, whose yaw picks the push direction):
-  // past the threshold its facing must be preserved. An in-facing mount (a sensor) has no facing gate: its yaw
-  // is always auto-set to face inward across the belt, so "facing preserved" is never meaningfully true. There
-  // is no tight over-the-guard lateral band either; it would wrongly refuse to snap a sensor resting over the belt.
-  const fm = forwardXZ(proposed.rotationY)
-  const fc = forwardXZ(yaw)
-  const alignment = fm.x * fc.x + fm.z * fc.z
-  const rankDist = Math.hypot(x - px, y - proposed.position[1], z - pz)
-  const override = bodyOverlapsXZ(moving, proposed, target)
-  const seat = toWorldXZ(posedClone(moving, proposed), mount.localPos.x, mount.localPos.z)
-  const gateDist = override ? rankDist : Math.hypot(seat.x - contact.x, seat.z - contact.z)
-  if (!mount.faceInward && alignment < SNAP_FACING_PRESERVED_DOT && gateDist > SNAP_CONVEYOR_VISIBLE_THRESHOLD) return null
-  if (!override && gateDist > SNAP_CONVEYOR_VISIBLE_THRESHOLD) return null
-  // range auto-fit: range = 2 × half-width + 2 × outward offset, written to the param the mount names
-  // (mount.fitRangeParam). A single rail has no far side to span, so it fits nothing.
+  const hit = rustSeatOnRail({
+    px, py, pz, pyaw: proposed.rotationY,
+    mFp: partFootprint(posedClone(moving, proposed)),
+    atX: mount.localPos.x, atY: mount.localPos.y, atZ: mount.localPos.z,
+    yOffset: mount.yOffset, outwardOffset: mount.outwardOffset,
+    faceInward: mount.faceInward,
+    cx: contact.x, guardY, cz: contact.z,
+    outX: rail.outward.x, outZ: rail.outward.z,
+    tx: target.position[0], tz: target.position[2], tyaw: target.rotationY,
+    tFp: partFootprint(target),
+    visibleThreshold: SNAP_CONVEYOR_VISIBLE_THRESHOLD,
+    facingDot: SNAP_FACING_PRESERVED_DOT,
+  })
+  if (!hit) return null
   const fitParam = mount.autoFitRange ? mount.fitRangeParam : undefined
   return {
-    pose: { position: [x, y, z], rotationY: yaw },
+    pose: { position: [hit.x, hit.y, hit.z], rotationY: hit.yaw },
     targetId: target.id,
-    cost: rankDist + (1 - alignment) * 2,
-    junction: { x: contact.x, y: guardY, z: contact.z },
-    override,
+    cost: hit.cost,
+    junction: { x: hit.jx, y: hit.jy, z: hit.jz },
+    override: hit.override,
     ...(fitParam !== undefined ? { paramOverrides: { [fitParam]: socket.span + 2 * mount.outwardOffset } } : {}),
     ...(mount.attach ? { attach: true } : {}),
   }

@@ -5,8 +5,10 @@ import { SNAP_ROTATION_COST_WEIGHT } from '../types'
 import type { PartInstance } from '../types'
 import { angleDiff, clamp, normalizeAngle } from '../math'
 import { rotateXZ as rotXZ } from '../transforms'
+import { rustFlushOnEdges } from '../geometry/partGeometryKernel'
+import { rustBodyOverlapsXZ } from '../geometry/partGeometryLayout'
 import type { SnapSpec } from '../parts/partApi'
-import { partFootprint, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
+import { partFootprint, toWorldXZ } from '../parts/partGeometry'
 import { getPackage } from '../parts/partRegistry'
 import type { SnapPose } from './snapFeatures'
 
@@ -116,31 +118,10 @@ export function snapOf(part: PartInstance): SnapSpec | undefined {
 /** body-overlap test: do the two footprint boxes overlap in XZ? */
 export function bodyOverlapsXZ(moving: PartInstance, proposed: SnapPose, target: PartInstance): boolean {
   const m = posedClone(moving, proposed)
-  const fm = partFootprint(m)
-  const ft = partFootprint(target)
-  const fmcx = fm.cx ?? 0
-  const fmcz = fm.cz ?? 0
-  const ftcx = ft.cx ?? 0
-  const ftcz = ft.cz ?? 0
-  let minX = Infinity
-  let maxX = -Infinity
-  let minZ = Infinity
-  let maxZ = -Infinity
-  const corners: [number, number][] = [
-    [fmcx - fm.hx, fmcz - fm.hz],
-    [fmcx + fm.hx, fmcz - fm.hz],
-    [fmcx - fm.hx, fmcz + fm.hz],
-    [fmcx + fm.hx, fmcz + fm.hz],
-  ]
-  for (const [sx, sz] of corners) {
-    const w = toWorldXZ(m, sx, sz)
-    const l = toLocalXZ(target, w.x, w.z)
-    minX = Math.min(minX, l.x)
-    maxX = Math.max(maxX, l.x)
-    minZ = Math.min(minZ, l.z)
-    maxZ = Math.max(maxZ, l.z)
-  }
-  return minX < ftcx + ft.hx && maxX > ftcx - ft.hx && minZ < ftcz + ft.hz && maxZ > ftcz - ft.hz
+  return rustBodyOverlapsXZ(
+    m.position[0], m.position[2], m.rotationY, partFootprint(m),
+    target.position[0], target.position[2], target.rotationY, partFootprint(target),
+  )
 }
 
 /** a part's numeric instance param by name (null when missing/non-numeric) */
@@ -203,47 +184,15 @@ export function flushOnEdges(
   threshold: number,
   corners: boolean,
 ): { x: number; z: number; yaw: number; rot: number; move: number; jx: number; jz: number } | null {
-  const [px, , pz] = proposed.position
-  let best: { x: number; z: number; yaw: number; rot: number; move: number; jx: number; jz: number } | null = null
-  let bestCost = Infinity
-  for (const te of edges) {
-    const ex = te.bx - te.ax
-    const ez = te.bz - te.az
-    const eLen = Math.hypot(ex, ez)
-    const dir = eLen > 1e-4 ? { x: ex / eLen, z: ez / eLen } : { x: 1, z: 0 }
-    for (const me of faces) {
-      // orientation candidates: target yaw + k·90°; the mover face outward anti-parallel to the target face is chosen
-      let yaw = targetYaw
-      let bestDot = -Infinity
-      for (let k = 0; k < 4; k++) {
-        const cand = targetYaw + (k * Math.PI) / 2
-        const o = rotXZ(me.out.x, me.out.z, cand)
-        const d = -(o.x * te.outX + o.z * te.outZ)
-        if (d > bestDot) {
-          bestDot = d
-          yaw = cand
-        }
-      }
-      const rc = rotXZ(me.c.x, me.c.z, yaw)
-      // centre-clamp slides; the corner-flush spots align shared corners (a mover overhanging a smaller target)
-      const spots = [closestOnSegXZ(px + rc.x, pz + rc.z, te.ax, te.az, te.bx, te.bz)]
-      if (corners && eLen > 1e-4) {
-        spots.push({ x: te.ax + dir.x * me.alongHalf, z: te.az + dir.z * me.alongHalf })
-        spots.push({ x: te.bx - dir.x * me.alongHalf, z: te.bz - dir.z * me.alongHalf })
-      }
-      const rot = Math.abs(angleDiff(yaw, proposed.rotationY))
-      for (const sp of spots) {
-        const x = sp.x - rc.x
-        const z = sp.z - rc.z
-        const move = Math.hypot(x - px, z - pz)
-        if (move > threshold) continue
-        const cost = move + SNAP_ROTATION_COST_WEIGHT * rot
-        if (cost < bestCost) {
-          bestCost = cost
-          best = { x, z, yaw, rot, move, jx: sp.x, jz: sp.z }
-        }
-      }
-    }
-  }
-  return best
+  return rustFlushOnEdges(
+    proposed.position[0],
+    proposed.position[2],
+    proposed.rotationY,
+    targetYaw,
+    threshold,
+    SNAP_ROTATION_COST_WEIGHT,
+    corners,
+    edges,
+    faces,
+  )
 }

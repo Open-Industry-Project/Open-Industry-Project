@@ -73,6 +73,14 @@ describe('sweepCandidatesAt (which surface, where the deck passes over itself)',
     for (const k of c) expect(Math.abs(k.lateral)).toBeLessThan(1e-9) // on the centreline
   })
 
+  it('finds every turn of wide spirals in either direction', () => {
+    for (const radius of [3, -3]) {
+      const frames = sweepFrames(readSweepRows([[2160, radius, 6, 0]])!)
+      const hits = sweepCandidatesAt(frames, 0.6, 3, -radius)
+      expect(hits.map(h => Number(h.pose.y.toFixed(6)))).toEqual([0.25, 1.25, 2.25, 3.25, 4.25, 5.25])
+    }
+  })
+
   it('the inlet and outlet of a whole-turn spiral both answer over the shared plan point', () => {
     const f = sweepFrames([SPIRAL])
     const c = sweepCandidatesAt(f, 0.6, 0, 0)

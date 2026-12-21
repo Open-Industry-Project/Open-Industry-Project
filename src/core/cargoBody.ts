@@ -6,7 +6,8 @@
 // Unlike a machine's rig, where a cylinder link collides as its bounding box (rigPose.ts shapeHalfExtents), cargo
 // keeps the cylinder round: whether a drum rolls is the point of declaring it.
 
-import { linkHalfExtents, qApply, resolvedCylinder, rigWorldPoses } from './rig/rigPose'
+import { geometry, vecAt } from './cargoGeometry'
+import { linkHalfExtents, resolvedCylinder, rigWorldPoses } from './rig/rigPose'
 import type { Quat, RigParams, Vec3 } from './rig/rigPose'
 import { rigLinkEmitsBody } from './rig/rigLinkBody'
 import type { RigGeometry } from './parts/partPackage'
@@ -38,22 +39,17 @@ export function cargoPieces(geo: RigGeometry, params: RigParams, resolved: Recor
 
 /** The pieces' axis-aligned bounds, part-local. Null when there are none. */
 export function cargoPiecesBounds(pieces: readonly CargoPiece[]): { min: Vec3; max: Vec3 } | null {
-  if (pieces.length === 0) return null
-  const min: Vec3 = [Infinity, Infinity, Infinity]
-  const max: Vec3 = [-Infinity, -Infinity, -Infinity]
+  if (!pieces.length) return null
+  const d = geometry.data(10 * pieces.length)
+  let at = 0
   for (const p of pieces) {
-    // the piece's own box corners (a cylinder by its bounding box), rotated
-    const h: Vec3 = p.shape === 'box' ? p.half : [p.radius, p.halfHeight, p.radius]
-    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
-      const c = qApply(p.quat, [sx * h[0], sy * h[1], sz * h[2]])
-      for (let k = 0; k < 3; k++) {
-        const v = p.pos[k]! + c[k]!
-        if (v < min[k]!) min[k] = v
-        if (v > max[k]!) max[k] = v
-      }
-    }
+    d.set(p.pos, at)
+    d.set(p.quat, at + 3)
+    d.set(p.shape === 'box' ? p.half : [p.radius, p.halfHeight, p.radius], at + 7)
+    at += 10
   }
-  return { min, max }
+  geometry.wasm.piece_bounds()
+  return { min: vecAt(d), max: vecAt(d, 3) }
 }
 
 /** How far the bounds' centre sits from the part's origin, m: cargo is centre-origin, like a box, pallet or tote. */

@@ -14,12 +14,16 @@
 // the params) re-runs when a length/segment/width param is edited.
 
 import { createGeometryBuilder } from './geometryBuilder'
+import type { RigGeometry } from '../parts/partPackage'
+import { GeometryInputs } from './geometryInputs'
 import { hostCopy } from '../hostCopy'
 import type { GeometryContext, MeshDescription, MeshPart, ParamSchema, ParamValue, PartDefinition } from '../parts/partApi'
 import { reportPartDiagnostic } from '../parts/partDiagnostics'
 import { robotDeclOf } from '../robot/robotController'
 import { robotToolParts } from '../robot/robotTools'
-import { instantiatePartScript, resolvePartParams } from '../parts/partScript'
+import { compilePartScript, instantiatePartScript, resolvePartParams } from '../parts/partScript'
+import { oipDrawing } from '../parts/oipCompiler'
+import { scriptCompilerReady, uncachedOipScript } from '../parts/oipBackend'
 
 export { resolvePartParams } from '../parts/partScript'
 
@@ -81,6 +85,9 @@ const CAPTURED_MAX = 256
 const captured = new Map<string, PartDefinition | null>()
 
 function captureDef(source: string, ref?: PartDiagRef): PartDefinition | null {
+  // A robot's tool is drawn by the host even if its other shapes are baked into
+  // the rig. Avoid caching a failed capture while its compiler is still loading.
+  if (!scriptCompilerReady() && uncachedOipScript(source)) return null
   const hit = captured.get(source)
   if (hit !== undefined) {
     captured.delete(source)
@@ -108,23 +115,28 @@ export interface PartDiagRef {
  * `geometry()`, the source is non-deterministic / uncompilable, the call throws (a bad profile, or the vertex
  * budget - {@link GeometryBudgetError}), or it yields nothing. Pure + deterministic; safe to call on every
  * param change. Render realizes each part with its role's material; the sim builds collision from the same
- * data. Pass `ref` so a failure lands in the part-diagnostics channel instead of vanishing.
+ * data. Pass `ref` so a failure lands in the part-diagnostics channel instead of vanishing. `onError` also gets the
+ * line of the command that failed in an OIP Script.
  *
  * `ctx` carries the host-resolved seam facts ({@link GeometryContext} - the resolved world-phase roller grid).
  * It is optional and defaults to empty. A caller with no placement to resolve (parity tests, headless probes, the
  * collision-side belt-role sniff) calls with three arguments and gets the placement-free geometry. Only the render
  * rig, which knows where the part sits, fills it in.
  */
-export function evalPartGeometry(source: string, params: Record<string, ParamValue>, ref?: PartDiagRef, ctx?: GeometryContext): MeshPart[] | null {
+export function evalPartGeometry(source: string, params: Record<string, ParamValue>, ref?: PartDiagRef, ctx?: GeometryContext,
+  onError?: (message: string, line?: number) => void): MeshPart[] | null {
   const def = captureDef(source, ref)
   if (!def) return null
   try {
     // a robot's tool is drawn by the host on the link its declaration names, after the part's own meshes
     const tool = robotDeclOf(def.robot)?.tool
     if (!def.geometry && !tool) return null
-    // host-owned from here on: the render rig, collision walls and memos keep this, and the part must not be able
-    // to change it after the fact or run code when it is read (hostCopy.ts, docs/part-sandbox.md)
-    const out = def.geometry ? hostCopy(def.geometry(createGeometryBuilder(), params as Parameters<NonNullable<typeof def.geometry>>[1], ctx ?? {})) : []
+    // Rust returns fresh host arrays. Only a JavaScript callback can retain or
+    // mutate its output after validation, so copy that result at the boundary.
+    const draw = oipDrawing(def)
+    const out = draw ? draw(params, ctx) : def.geometry
+      ? hostCopy(def.geometry(createGeometryBuilder(), params as Parameters<NonNullable<typeof def.geometry>>[1], ctx ?? {}))
+      : []
     const toolParts = tool ? robotToolParts(createGeometryBuilder(), params, tool) : []
     // drop empty parts. That includes the retired render-only roller bank (`rollers` on an empty `desc`), so a
     // part that still returns one just draws no rollers
@@ -133,7 +145,10 @@ export function evalPartGeometry(source: string, params: Record<string, ParamVal
   } catch (e) {
     // a runaway / malformed geometry function yields no mesh rather than crashing the host. The failure is
     // reported when attributed: the part renders its manifest fallback and the author sees why.
-    if (ref) reportPartDiagnostic({ source: 'geometry', message: e instanceof Error ? e.message : String(e), ...ref })
+    const message = e instanceof Error ? e.message : String(e)
+    const line = (e as { scriptLine?: number } | undefined)?.scriptLine
+    onError?.(message, line)
+    if (ref) reportPartDiagnostic({ source: 'geometry', message: line ? `Line ${line}: ${message}` : message, ...ref })
     return null
   }
 }
@@ -157,9 +172,9 @@ export function partHasGeometry(source: string): boolean {
  * whether it animates): at its default params, and for a robot under each tool its `tool` param offers, since an arm
  * with a hand of its own draws no tool at its defaults but carries the plate's lamp and cups once one is picked.
  */
-function typeMeshParts(source: string, schema: ParamSchema | undefined): MeshPart[] {
+function typeMeshParts(source: string, schema: ParamSchema | undefined, defaultParts?: readonly MeshPart[]): MeshPart[] {
   const defaults = resolvePartParams(schema, {})
-  const out = [...(evalPartGeometry(source, defaults) ?? [])]
+  const out = [...(defaultParts ?? evalPartGeometry(source, defaults) ?? [])]
   const tool = schema?.tool
   let robotTool = false
   try {
@@ -173,10 +188,11 @@ function typeMeshParts(source: string, schema: ParamSchema | undefined): MeshPar
 }
 
 /** the lamps a part's geometry() draws (MeshPart.lamps), at its default params and under each robot tool
- *  (typeMeshParts) - the code-built counterpart of a rig lamp link, so the name checks that ask "is this a lamp?"
- *  (rigLampNames) can count them. Empty without geometry(). */
-export function geometryLampNames(source: string, schema?: ParamSchema): string[] {
-  return [...new Set(typeMeshParts(source, schema).flatMap((p) => (p.lamps ?? []).map((l) => l.name)))]
+ *  (typeMeshParts), and those of every mesh a draw block declares - the code-built counterpart of a rig lamp link, so
+ *  the name checks that ask "is this a lamp?" (rigLampNames) can count them. Empty without geometry(). */
+export function geometryLampNames(source: string, schema?: ParamSchema, defaultParts?: readonly MeshPart[]): string[] {
+  const parts = [...typeMeshParts(source, schema, defaultParts), ...(compilePartScript(source).meshes ?? [])]
+  return [...new Set(parts.flatMap((p) => (p.lamps ?? []).map((l) => l.name)))]
 }
 
 /** does the part's geometry() animate - any submesh with a `scroll`, `spin` or `squash` channel, at its default
@@ -222,4 +238,23 @@ const NO_SCHEMA = {}
 export function partDeclaredLamps(source: string): readonly string[] {
   const lamps = hostCopy(captureDef(source)?.lamps)
   return Array.isArray(lamps) ? lamps.filter((l): l is string => typeof l === 'string') : []
+}
+
+const compression = new WeakMap<PartDefinition, { inputs: GeometryInputs; active: boolean }>()
+
+/** Procedural cups can depend on tool parameters. Cache only the inputs read
+ * by this emission so a distinct PLC tag per sensor needs no new drawing. */
+export function rigUsesSquash(rig: RigGeometry, source: string, params: Record<string, ParamValue>): boolean {
+  if (rig.links.some(link => link.squash)) return true
+  if (!partHasGeometry(source)) return false
+  const def = captureDef(source)
+  // Undeclared lamps and line-dependent drawings keep all edges.
+  if (!def?.lamps?.length || rig.links.some(link => link.array?.distribute?.worldPhase)) return true
+  const found = compression.get(def)
+  if (found?.inputs.reusable(params)) return found.active
+  const inputs = new GeometryInputs()
+  const pieces = evalPartGeometry(source, inputs.changed(params)!)
+  const active = !pieces || pieces.some(p => !!p.squash)
+  compression.set(def, { inputs, active })
+  return active
 }

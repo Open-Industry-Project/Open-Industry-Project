@@ -13,6 +13,7 @@ import { sweptGuardWalls } from './sweptGuards'
 import { qApply, qMul, rigWorldPoses, linkHalfExtents } from '../rig/rigPose'
 import type { Quat, RigParams, Vec3 } from '../rig/rigPose'
 import { guardColliderCrossSection } from '../geometry/collisionShapes'
+import { rustMergeGuardRuns } from '../geometry/partGeometryKernel'
 import { isOpener, keptSegments, rigGuardSide } from './guardOpenings'
 import type { GuardOpenings, Range } from './guardOpenings'
 import { computeSceneOpenings } from './guardOpenings'
@@ -24,8 +25,7 @@ import { memoizeByParticipants } from '../memoParts'
  * Guard-run merging: side guards that butt end to end are built as one collider.
  *
  * A side guard is built as one collider per part per side. Two conveyors butted end-to-end therefore present
- * cargo with two separate guard bodies meeting at the seam, and Jolt's enhanced internal edge removal does not
- * span separate bodies (see the GHOST_* notes in sim/conveyorContacts.ts). Cargo squared against the wall by roller skew rides the upstream guard, then hits the
+ * cargo with two separate guard bodies meeting at the seam. Cargo squared against the wall by roller skew rides the upstream guard, then hits the
  * downstream guard's leading edge and is kicked ~35 mm off the wall. It recovers only if something keeps pressing
  * the cargo back, so a skewed -> skewed seam hides it and a skewed -> straight seam leaves it permanent.
  *
@@ -38,17 +38,6 @@ import { memoizeByParticipants } from '../memoParts'
  * list. Nothing about guard placement is recomputed here, so a merged guard cannot drift from an unmerged one.
  * Both sides call the same keptSegments(), so the split logic has exactly one implementation.
  */
-
-/** ends this close along the wall axis count as touching (a butt seam, not a gap) */
-const SEAM_TOL = 0.02
-/** two guard walls this close in the perpendicular/vertical directions are the same wall plane */
-const PLANE_TOL = 0.002
-/** cross-sections (half height / half thickness) within this are interchangeable */
-const SECTION_TOL = 0.002
-/** |dot| of two wall axes above this counts as collinear (~1.1 deg) */
-const PARALLEL_DOT = 0.9998
-/** broad-phase grid cell (m) - about a short conveyor, matching computeSceneOpenings' footprint grid */
-const GRID_CELL = 4
 
 /**
  * Per-part guard span overrides, keyed by wall. A wall present here replaces the spans the builder would
@@ -67,7 +56,7 @@ export interface GuardRun {
 type Side = 'left' | 'right'
 
 /** one part's contribution to a wall: its solid spans plus the world-space frame they live in */
-interface WallSpan {
+export interface WallSpan {
   partId: string
   side: Side
   /** identifies this wall to the builder that will emit it */
@@ -84,20 +73,9 @@ interface WallSpan {
   spans: Range[]
 }
 
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-function sub(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-/**
- * The guard links of a rig part, with each side's solid spans resolved exactly as buildRigBodies resolves
- * them: openings and snap extents applied through the shared keptSegments(). Returns [] for any part that is
- * not a rig, declares no guards, or has them switched off.
- */
-function wallSpansOf(part: PartInstance, openings: GuardOpenings | undefined, extents: GuardExtents | undefined): WallSpan[] {
+/** World-space guard collision spans after openings and snap extents.
+ * The run resolver may join these with a neighbouring wall. */
+export function wallSpansOf(part: PartInstance, openings?: GuardOpenings, extents?: GuardExtents): WallSpan[] {
   if (part.type !== 'part') return []
   const pkg = getPackage(part.packageId)
   if (!pkg) return []
@@ -228,59 +206,6 @@ function wallSpansOf(part: PartInstance, openings: GuardOpenings | undefined, ex
 }
 
 /**
- * Do two wall contributions lie on the same physical wall - collinear axes, coincident wall plane, and the
- * same cross-section? Position along the axis is not considered here (that's the seam test); this only asks
- * whether one longer box could stand in for both.
- */
-function sameWall(a: WallSpan, b: WallSpan): boolean {
-  if (Math.abs(a.hy - b.hy) > SECTION_TOL) return false
-  if (Math.abs(a.hz - b.hz) > SECTION_TOL) return false
-  if (Math.abs(dot(a.axis, b.axis)) < PARALLEL_DOT) return false
-  // b's origin must sit on a's axis line: the component of the offset perpendicular to the axis is the
-  // distance between the two wall centrelines (catches parallel-but-offset walls, e.g. different bed widths).
-  const d = sub(b.origin, a.origin)
-  const along = dot(d, a.axis)
-  const perp: Vec3 = [d[0] - along * a.axis[0], d[1] - along * a.axis[1], d[2] - along * a.axis[2]]
-  return Math.hypot(perp[0], perp[1], perp[2]) <= PLANE_TOL
-}
-
-/** a wall's spans projected onto a shared world axis, as distances from `ref` along it */
-function projected(w: WallSpan, ref: Vec3, axis: Vec3): Range[] {
-  // the wall's own local +X may run opposite the shared axis; project both endpoints and re-order
-  const base = dot(sub(w.origin, ref), axis)
-  const flip = dot(w.axis, axis) < 0 ? -1 : 1
-  return w.spans.map(([lo, hi]) => {
-    const a = base + flip * lo
-    const b = base + flip * hi
-    return (a <= b ? [a, b] : [b, a]) as Range
-  })
-}
-
-/** do two span sets touch or overlap (within SEAM_TOL) anywhere? */
-function spansTouch(a: readonly Range[], b: readonly Range[]): boolean {
-  for (const [alo, ahi] of a) {
-    for (const [blo, bhi] of b) {
-      if (blo - ahi <= SEAM_TOL && alo - bhi <= SEAM_TOL) return true
-    }
-  }
-  return false
-}
-
-/** union of ranges that touch/overlap within SEAM_TOL, ascending - a butt seam becomes one solid span */
-function unionSpans(ranges: Range[]): Range[] {
-  if (ranges.length < 2) return ranges.map((r) => [r[0], r[1]] as Range)
-  const sorted = [...ranges].sort((a, b) => a[0] - b[0])
-  const out: Range[] = [[sorted[0]![0], sorted[0]![1]]]
-  for (let i = 1; i < sorted.length; i++) {
-    const r = sorted[i]!
-    const last = out[out.length - 1]!
-    if (r[0] - last[1] <= SEAM_TOL) last[1] = Math.max(last[1], r[1])
-    else out.push([r[0], r[1]])
-  }
-  return out
-}
-
-/**
  * Every part whose move can change a guard run. Must cover everything computeGuardRunsUncached reads, or that
  * part's move never invalidates the memo and the merge silently goes stale on a live edit.
  *
@@ -314,94 +239,30 @@ function computeGuardRunsUncached(parts: readonly PartInstance[]): Map<string, G
   }
   if (walls.length < 2) return result
 
-  // connected components over "same wall and spans touch": a chain of three butted beds merges into one run
-  const parent = walls.map((_, i) => i)
-  const find = (x: number): number => {
-    let root = x
-    while (parent[root] !== root) root = parent[root]!
-    for (let c = x; parent[c] !== root; ) { const next = parent[c]!; parent[c] = root; c = next }
-    return root
-  }
-  // Broad phase. Pairing every wall against every other is quadratic and this resolver runs on every scene
-  // edit. Walls can only merge if their spans touch, so bucket each wall by the world XZ cells its span AABB
-  // covers (expanded by SEAM_TOL) and only test pairs sharing a cell, as computeSceneOpenings' footprint grid
-  // does. Expanding by the tolerance keeps it conservative: a pair that could merge is never filtered out, so
-  // this only affects speed.
-  //
-  // Measured marginal cost of this resolver on the production path (resolveScene has already warmed the
-  // openings/extents memos it reads), grid vs naive: 2.4/7.4 ms at 100 conveyors, 3.4/27.3 at 400,
-  // 10.2/118.9 at 800 - 12x at scale, and near-linear instead of quadratic.
-  const buckets = new Map<number, number[]>()
-  const cellsOf = (w: WallSpan): number[] => {
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
-    for (const [lo, hi] of w.spans) {
-      for (const t of [lo, hi]) {
-        const x = w.origin[0] + w.axis[0] * t
-        const z = w.origin[2] + w.axis[2] * t
-        if (x < minX) minX = x
-        if (x > maxX) maxX = x
-        if (z < minZ) minZ = z
-        if (z > maxZ) maxZ = z
-      }
-    }
-    if (minX > maxX) return []
-    const c0x = Math.floor((minX - SEAM_TOL) / GRID_CELL), c1x = Math.floor((maxX + SEAM_TOL) / GRID_CELL)
-    const c0z = Math.floor((minZ - SEAM_TOL) / GRID_CELL), c1z = Math.floor((maxZ + SEAM_TOL) / GRID_CELL)
-    const out: number[] = []
-    for (let cx = c0x; cx <= c1x; cx++) for (let cz = c0z; cz <= c1z; cz++) out.push(cx * 73856093 ^ cz * 19349663)
-    return out
-  }
-  const wallCells = walls.map(cellsOf)
-  for (let i = 0; i < walls.length; i++) {
-    for (const c of wallCells[i]!) {
-      const b = buckets.get(c)
-      if (b) b.push(i)
-      else buckets.set(c, [i])
-    }
-  }
-  // stamp array dedupes candidates across the cells a wall spans, without allocating a Set per wall
-  const stamp = new Int32Array(walls.length).fill(-1)
-  for (let i = 0; i < walls.length; i++) {
-    const a = walls[i]!
-    for (const c of wallCells[i]!) {
-      for (const j of buckets.get(c) ?? []) {
-        if (j <= i || stamp[j] === i) continue
-        stamp[j] = i
-        const b = walls[j]!
-        if (a.partId === b.partId) continue
-        if (!sameWall(a, b)) continue
-        if (!spansTouch(projected(a, a.origin, a.axis), projected(b, a.origin, a.axis))) continue
-        parent[find(i)] = find(j)
-      }
-    }
-  }
-  const groups = new Map<number, number[]>()
-  for (let i = 0; i < walls.length; i++) {
-    const root = find(i)
-    const arr = groups.get(root)
-    if (arr) arr.push(i)
-    else groups.set(root, [i])
-  }
+  // Rank partIds in JS code-unit order so Rust picks the exact same deterministic lowest-id owner.
+  const ids = Array.from(new Set(walls.map((w) => w.partId))).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const rankOf = new Map<string, number>()
+  for (let i = 0; i < ids.length; i++) rankOf.set(ids[i]!, i)
 
-  const patch = (partId: string, key: string, spans: Range[]): void => {
-    let run = result.get(partId)
-    if (!run) { run = { walls: {} }; result.set(partId, run) }
-    run.walls[key] = spans
-  }
-  for (const idxs of groups.values()) {
-    if (idxs.length < 2) continue // a lone wall keeps its own spans: no override, builder path unchanged
-    // Owner = lowest part id, so the merged body's home group is deterministic and order-independent
-    const ownerIdx = idxs.reduce((best, i) => (walls[i]!.partId < walls[best]!.partId ? i : best), idxs[0]!)
-    const owner = walls[ownerIdx]!
-    // union every member's spans in the owner's local X: project onto the owner's axis relative to its
-    // origin, which is its local-X coordinate (the axis is unit and the origin is the box centre).
-    const all: Range[] = []
-    for (const i of idxs) all.push(...projected(walls[i]!, owner.origin, owner.axis))
-    patch(owner.partId, owner.key, unionSpans(all))
-    for (const i of idxs) {
-      if (i === ownerIdx) continue
-      patch(walls[i]!.partId, walls[i]!.key, [])
+  const patches = rustMergeGuardRuns(
+    walls.map((w) => ({
+      partRank: rankOf.get(w.partId)!,
+      origin: w.origin,
+      axis: w.axis,
+      hy: w.hy,
+      hz: w.hz,
+      spans: w.spans,
+    })),
+  )
+
+  for (const p of patches) {
+    const wall = walls[p.wallIndex]!
+    let run = result.get(wall.partId)
+    if (!run) {
+      run = { walls: {} }
+      result.set(wall.partId, run)
     }
+    run.walls[wall.key] = p.spans
   }
   return result
 }

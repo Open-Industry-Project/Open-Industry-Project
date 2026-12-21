@@ -13,7 +13,8 @@
 // A port no conveying link reaches at any pose the rig's joints can take: a neighbour seated there gets no cargo.
 
 import type { RigGeometry, RigJoint, RigLink } from '../parts/partPackage'
-import { linkHalfExtents, qApply, qConjugate, qMul, rigWorldPoses, type LinkPose, type Quat, type RigParams, type Vec3 } from './rigPose'
+import { rustClipBox, rustLaneSolids, type RustLaneDeckInput, type RustLanePortInput, type RustLaneSolidInput } from '../geometry/partGeometryLayout'
+import { linkHalfExtents, qApply, rigWorldPoses, type LinkPose, type RigParams, type Vec3 } from './rigPose'
 import { rigLinkEmitsBody } from './rigLinkBody'
 
 export interface LaneObstruction {
@@ -39,18 +40,6 @@ export interface Box {
   min: Vec3
   max: Vec3
 }
-
-/** a step this low is ridden over like a seam between two conveyors */
-const RISE = 0.002
-/** a solid that only touches the deck's edge in plan is a frame or a guard beside it */
-const INSET = 0.02
-/** a solid rising more than this from the deck's edge is a wall cargo is guided along; lower is a lip it catches on */
-const WALL = 0.03
-/** cargo crossing a seam onto the deck dips this far under the deck top. A pallet coming off a roller conveyor
- *  caught on a frame 2 mm under the deck and passed one 10 mm under it. */
-const DIP = 0.005
-/** the height of cargo a lane is judged for when no load is given: the smallest case the app makes (m) */
-const HANG = 0.1
 
 function grow(min: Vec3, max: Vec3, p: Vec3): void {
   min[0] = Math.min(min[0], p[0])
@@ -257,125 +246,19 @@ export interface LanePort {
   width?: number
 }
 
-/** a port this far above or below a deck's top is not on that deck (m), as portsOffDeck takes it */
-const PORT_RISE = 0.05
-
-/**
- * The axes cargo runs along on a deck in plan. A port's line of travel runs through the part along its `out`, as wide
- * as the port, so the decks in a row between an infeed and an outfeed port all run that way. A deck at the port's
- * height that the line crosses takes its axis. A deck no port's line crosses runs along its longer side, and both
- * ways when it is square (a transfer).
- */
-function runsOf(deck: RestDeck, ports: readonly LanePort[]): (0 | 2)[] {
-  const runs = new Set<0 | 2>()
-  for (const p of ports) {
-    if (Math.abs(p.at[1] - deck.box.max[1]) > PORT_RISE) continue
-    const axis = Math.abs(p.out[0]) >= Math.abs(p.out[1]) ? 0 : 2
-    const across = axis === 0 ? 2 : 0
-    const half = (p.width ?? 0.5) / 2
-    if (Math.min(p.at[across] + half, deck.box.max[across]) - Math.max(p.at[across] - half, deck.box.min[across]) > INSET) runs.add(axis)
-  }
-  if (runs.size > 0) return ([0, 2] as const).filter((a) => runs.has(a))
-  const lx = deck.box.max[0] - deck.box.min[0]
-  const lz = deck.box.max[2] - deck.box.min[2]
-  return ([0, 2] as const).filter((axis) => (axis === 0 ? lx : lz) >= 0.9 * (axis === 0 ? lz : lx))
-}
-
-/** How far a box reaches past the ends of the decks at this height (m), along the ways `deck` runs ({@link runsOf}):
- *  cargo comes on across an end, not a side. Negative when it stops short of every end, by how far; -Infinity when
- *  no deck at this height overlaps it. */
-function pastDecks(box: Box, deck: RestDeck, decks: readonly RestDeck[], top: number, runs: readonly (0 | 2)[]): number {
-  const level = decks.filter((d) => Math.abs(d.box.max[1] - top) <= RISE)
-  let past = -Infinity
-  for (const axis of runs) {
-    const other = axis === 0 ? 2 : 0
-    // the decks the box overlaps across the other axis are the ones that could cover it along this one
-    const over = level.filter((d) => Math.min(box.max[other], d.box.max[other]) - Math.max(box.min[other], d.box.min[other]) > INSET)
-    if (over.length === 0) continue
-    past = Math.max(past, Math.min(...over.map((d) => d.box.min[axis])) - box.min[axis], box.max[axis] - Math.max(...over.map((d) => d.box.max[axis])))
-  }
-  return past
-}
-
 /** a deck tilted further than this from level (its local up from world up) has no top cargo rides on */
 const STEEP = Math.cos(Math.PI / 4)
 
-/** A conveying box as the lane check reads it: its pose, half size and the inverse of its turn, to read other boxes in its frame. */
-interface LaneDeck {
-  name: string
-  pose: LinkPose
-  half: Vec3
-  inv: Quat
-  /** its top faces up: ports and neighbouring decks at its height tell which ways it runs */
-  level: boolean
-  /** the joints that carry it ({@link carriedBy}) */
-  carrier: string
-}
-
-/** the box (half size, pose) as seen in `d`'s frame, the smallest box along d's axes that holds it */
-function boxIn(d: LaneDeck, half: Vec3, pose: LinkPose): Box {
-  const rel: LinkPose = { pos: qApply(d.inv, [pose.pos[0] - d.pose.pos[0], pose.pos[1] - d.pose.pos[1], pose.pos[2] - d.pose.pos[2]]), quat: qMul(d.inv, pose.quat) }
-  return worldBox(half, rel)
-}
-
 /**
  * The box along the axes that holds the part of a turned box (half size, pose, in the frame of `region`) inside
- * `region`, or null when the two do not overlap. The corners of the overlap are where three of the twelve faces
- * meet inside both boxes.
+ * `region`, or null when the two do not overlap.
  */
 export function clipBox(half: Vec3, pose: LinkPose, region: Box): Box | null {
-  const u = [qApply(pose.quat, [1, 0, 0]), qApply(pose.quat, [0, 1, 0]), qApply(pose.quat, [0, 0, 1])]
-  const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-  const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-  // each face as n . x <= c
-  const faces: [Vec3, number][] = []
-  for (let i = 0; i < 3; i++) {
-    const n = u[i]!
-    const at = dot(n, pose.pos)
-    faces.push([n, at + half[i]!], [[-n[0], -n[1], -n[2]], -at + half[i]!])
-    const e: Vec3 = [i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0]
-    faces.push([e, region.max[i]!], [[-e[0], -e[1], -e[2]], -region.min[i]!])
-  }
-  const min: Vec3 = [Infinity, Infinity, Infinity]
-  const max: Vec3 = [-Infinity, -Infinity, -Infinity]
-  for (let a = 0; a < faces.length; a++) {
-    for (let b = a + 1; b < faces.length; b++) {
-      const ab = cross(faces[a]![0], faces[b]![0])
-      for (let c = b + 1; c < faces.length; c++) {
-        const det = dot(faces[c]![0], ab)
-        if (Math.abs(det) < 1e-9) continue
-        const bc = cross(faces[b]![0], faces[c]![0])
-        const ca = cross(faces[c]![0], faces[a]![0])
-        const [ka, kb, kc] = [faces[a]![1], faces[b]![1], faces[c]![1]]
-        const x: Vec3 = [(ka * bc[0] + kb * ca[0] + kc * ab[0]) / det, (ka * bc[1] + kb * ca[1] + kc * ab[1]) / det, (ka * bc[2] + kb * ca[2] + kc * ab[2]) / det]
-        if (faces.some(([n, k]) => dot(n, x) > k + 1e-7)) continue
-        grow(min, max, x)
-      }
-    }
-  }
-  return Number.isFinite(min[0]) ? { min, max } : null
+  return rustClipBox(half, pose.pos, pose.quat, region.min, region.max)
 }
 
 /**
  * The solids of a rig that stand in a conveying lane at rest, at these params, for cargo of `load`'s size.
- *
- * A deck is a `conveys` box link whose top faces up at rest, level or pitched (a helix's slats, an incline), turned
- * any way in plan. Each deck is judged in its own frame. A solid counts when it is a collision body that the same
- * joints carry as the deck (none, for a fixed deck; the turning table, for a turntable's deck), and the part of it
- * over the deck's outline, below the load's height, stands in the way of the load. Left out, since they are in the
- * lane on purpose or move apart from the deck: a link other joints move (a stop blade, a pusher), a side guard or
- * rail, an arrayed link, and another deck. Which ways a level deck runs, and so which are its sides and which its
- * ends, comes from the part's `ports` where one's line crosses the deck ({@link runsOf}). A pitched deck runs along
- * its own X, the way a conveying link drives.
- *
- * A wall that comes in from one side of the deck and stands more than WALL above it is a guide or a frame member
- * narrowing the lane: it counts when the lane it leaves, less any wall from the other side beside it, is narrower than
- * the load (`free`). Any other solid in that space counts. With no load, the load is the smallest case the app makes
- * (HANG high) and a lane narrowed to less than half its width counts.
- *
- * On a level deck, a solid that stops within DIP under the deck's top counts as well when it reaches to within
- * INSET of an end of the deck where no other deck covers it, or past it, with `past` set (negative when it stops
- * short). Cargo rides up to DIP into a deck, so cargo coming on from a neighbour meets that end face.
  */
 export function laneObstructions(geo: RigGeometry, params: RigParams, ports: readonly LanePort[] = [], load?: LaneLoad): LaneObstruction[] {
   return laneSolids(geo, params, ports, load).filter((s) => !s.wall)
@@ -392,131 +275,67 @@ export interface LaneSolid extends LaneObstruction {
   wall?: boolean
 }
 
-/** a wall from one side of a deck's lane, as the lane check collects it */
-interface LaneWall {
-  solid: LaneSolid
-  deck: LaneDeck
-  /** the axis it comes in along, and from which edge */
-  axis: 0 | 2
-  edge: -1 | 1
-  /** where it stands along the lane, in the deck's frame */
-  from: number
-  to: number
-}
-
-/** What {@link laneObstructions} reports, and the walls it passes, each solid once. `inset` is how far a wall reaches
- *  across the lane, and `free` the lane it leaves. */
+/** What {@link laneObstructions} reports, and the walls it passes, each solid once. */
 export function laneSolids(geo: RigGeometry, params: RigParams, ports: readonly LanePort[] = [], load?: LaneLoad): LaneSolid[] {
-  const high = load?.height ?? HANG
   const poses = rigWorldPoses(geo, {}, undefined, 1, params)
   const carrierOf = carriedBy(geo)
-  const decks: LaneDeck[] = []
+  const carrierIds = new Map<string, number>()
+  const carrierIdOf = (key: string): number => {
+    let id = carrierIds.get(key)
+    if (id === undefined) {
+      id = carrierIds.size
+      carrierIds.set(key, id)
+    }
+    return id
+  }
+  const deckNames: string[] = []
+  const decks: RustLaneDeckInput[] = []
   for (const l of geo.links) {
     const pose = poses.get(l.name)
     if (!l.conveys || l.array || l.shape.kind !== 'box' || !pose) continue
     const up = qApply(pose.quat, [0, 1, 0])[1]
     if (up < STEEP) continue
-    decks.push({ name: l.name, pose, half: linkHalfExtents(l, params), inv: qConjugate(pose.quat), level: up >= 0.999, carrier: carrierOf(l) })
+    const id = deckNames.length
+    deckNames.push(l.name)
+    decks.push({
+      id,
+      pos: pose.pos,
+      quat: pose.quat,
+      half: linkHalfExtents(l, params),
+      level: up >= 0.999,
+      carrierId: carrierIdOf(carrierOf(l)),
+    })
   }
   if (decks.length === 0) return []
-  // each deck's own outline, and the level decks as each level deck sees them
-  const own = (d: LaneDeck): RestDeck => ({ name: d.name, box: { min: [-d.half[0], -d.half[1], -d.half[2]], max: [d.half[0], d.half[1], d.half[2]] } })
-  const portsIn = (d: LaneDeck): LanePort[] =>
-    ports.map((p) => {
-      const at = qApply(d.inv, [p.at[0] - d.pose.pos[0], p.at[1] - d.pose.pos[1], p.at[2] - d.pose.pos[2]])
-      const out = qApply(d.inv, [p.out[0], 0, p.out[1]])
-      return { at, out: [out[0], out[2]] as const, ...(p.width !== undefined ? { width: p.width } : {}) }
-    })
-  const seen = new Map<LaneDeck, { runs: (0 | 2)[]; level: RestDeck[] }>()
-  const viewOf = (d: LaneDeck): { runs: (0 | 2)[]; level: RestDeck[] } => {
-    let v = seen.get(d)
-    if (!v) {
-      const level = d.level ? decks.filter((o) => o.level && o.carrier === d.carrier).map((o) => (o === d ? own(d) : { name: o.name, box: boxIn(d, o.half, o.pose) })) : [own(d)]
-      v = { runs: d.level ? runsOf(own(d), portsIn(d)) : [0], level }
-      seen.set(d, v)
-    }
-    return v
-  }
-  const blocked = new Map<string, LaneSolid>()
-  const walls: LaneWall[] = []
-  const order: string[] = []
+  const solidNames: string[] = []
+  const solids: RustLaneSolidInput[] = []
   for (const l of geo.links) {
     const pose = poses.get(l.name)
     if (!pose || l.conveys || l.array || l.sideGuard || l.sideRail || !rigLinkEmitsBody(l, params)) continue
-    const half = linkHalfExtents(l, params)
-    const carrier = carrierOf(l)
-    order.push(l.name)
-    for (const d of decks) {
-      if (d.carrier !== carrier) continue
-      const rel: LinkPose = { pos: qApply(d.inv, [pose.pos[0] - d.pose.pos[0], pose.pos[1] - d.pose.pos[1], pose.pos[2] - d.pose.pos[2]]), quat: qMul(d.inv, pose.quat) }
-      const box = worldBox(half, rel)
-      const top = d.half[1]
-      const surfaceY = qApply(d.pose.quat, [0, top, 0])[1] + d.pose.pos[1]
-      const topY = worldBox(half, pose).max[1]
-      if (box.max[1] <= top + RISE) {
-        // under the deck top: only its end faces, where cargo comes on, catch a load
-        if (!d.level || box.max[1] <= top - DIP) continue
-        const ix = Math.min(box.max[0], d.half[0]) - Math.max(box.min[0], -d.half[0])
-        const iz = Math.min(box.max[2], d.half[2]) - Math.max(box.min[2], -d.half[2])
-        if (!(ix > INSET || (ix > 0 && ix >= box.max[0] - box.min[0] - 1e-9)) || !(iz > INSET || (iz > 0 && iz >= box.max[2] - box.min[2] - 1e-9))) continue
-        const { runs, level } = viewOf(d)
-        const past = pastDecks(box, own(d), level, top, runs)
-        if (past <= -INSET) continue
-        blocked.set(l.name, { link: l.name, deck: d.name, surfaceY, topY, inset: Math.min(ix, iz), past })
-        break
-      }
-      if (box.min[1] >= top + high) continue
-      // the part of the solid in the space a load rides through: over the deck's outline, up to the load's height
-      const c = clipBox(half, rel, { min: [-d.half[0], top + RISE, -d.half[2]], max: [d.half[0], top + high, d.half[2]] })
-      if (!c) continue
-      const ix = c.max[0] - c.min[0]
-      const iz = c.max[2] - c.min[2]
-      // reaching in less than INSET is an edge touch, unless the solid is that thin and wholly inside
-      if (!(ix > INSET || (ix > 0 && ix >= box.max[0] - box.min[0] - 1e-6)) || !(iz > INSET || (iz > 0 && iz >= box.max[2] - box.min[2] - 1e-6))) continue
-      const hang = c.min[1] > top + RISE + 1e-6 ? c.min[1] - top : undefined
-      const { runs } = viewOf(d)
-      // a wall comes in from one side of the lane; a solid that reaches only the deck's ends, or both its sides,
-      // stands across the way the cargo runs
-      const sides = ([0, 2] as const).filter((a) => runs.length === 2 || !runs.includes(a))
-      const edgeOf = (a: 0 | 2): -1 | 1 | 0 => {
-        const lo = c.min[a] <= -d.half[a] + 1e-6
-        const hi = c.max[a] >= d.half[a] - 1e-6
-        return lo === hi ? 0 : lo ? -1 : 1
-      }
-      const side = sides.find((a) => edgeOf(a) !== 0)
-      if (side !== undefined && c.max[1] > top + WALL) {
-        const along = side === 0 ? 2 : 0
-        const solid: LaneSolid = { link: l.name, deck: d.name, surfaceY, topY, inset: side === 0 ? ix : iz, ...(hang !== undefined ? { hang } : {}), wall: true }
-        walls.push({ solid, deck: d, axis: side, edge: edgeOf(side) as -1 | 1, from: c.min[along], to: c.max[along] })
-        continue
-      }
-      blocked.set(l.name, { link: l.name, deck: d.name, surfaceY, topY, inset: Math.min(ix, iz), ...(hang !== undefined ? { hang } : {}) })
-      break
-    }
+    const id = solidNames.length
+    solidNames.push(l.name)
+    solids.push({
+      id,
+      pos: pose.pos,
+      quat: pose.quat,
+      half: linkHalfExtents(l, params),
+      carrierId: carrierIdOf(carrierOf(l)),
+    })
   }
-  // the lane each wall leaves, less the walls from the other side that stand beside it
-  const passed = new Map<string, LaneSolid>()
-  for (const w of walls) {
-    if (blocked.has(w.solid.link)) continue
-    let other = 0
-    for (const o of walls) {
-      if (o.deck !== w.deck || o.axis !== w.axis || o.edge === w.edge || o.solid.link === w.solid.link) continue
-      if (Math.min(o.to, w.to) - Math.max(o.from, w.from) > 0) other = Math.max(other, o.solid.inset)
-    }
-    const lane = 2 * w.deck.half[w.axis]
-    const free = Math.max(0, lane - w.solid.inset - other)
-    const solid: LaneSolid = { ...w.solid, free }
-    if (load ? free < load.width : free < lane / 2) {
-      delete solid.wall
-      const was = blocked.get(w.solid.link)
-      if (!was || (was.free ?? Infinity) > free) blocked.set(w.solid.link, solid)
-      continue
-    }
-    const was = passed.get(w.solid.link)
-    if (!was || (was.free ?? Infinity) > free) passed.set(w.solid.link, solid)
-  }
-  return order.flatMap((name) => {
-    const s = blocked.get(name) ?? passed.get(name)
-    return s ? [s] : []
-  })
+  const portInputs: RustLanePortInput[] = ports.map((p) => ({
+    at: p.at,
+    out: p.out,
+    width: p.width ?? 0.5,
+  }))
+  return rustLaneSolids(decks, solids, portInputs, load).map((r) => ({
+    link: solidNames[r.solidId]!,
+    deck: deckNames[r.deckId]!,
+    surfaceY: r.surfaceY,
+    topY: r.topY,
+    inset: r.inset,
+    ...(r.past !== undefined ? { past: r.past } : {}),
+    ...(r.hang !== undefined ? { hang: r.hang } : {}),
+    ...(r.free !== undefined ? { free: r.free } : {}),
+    ...(r.wall ? { wall: true } : {}),
+  }))
 }

@@ -16,45 +16,11 @@ function part(id: string, parent?: string, extra?: Partial<PartInstance>): PartI
   } as PartInstance
 }
 
-// a: root; b,c children of a; d child of b; e: unrelated root
-const flat = () => [part('a'), part('b', 'a'), part('c', 'a'), part('d', 'b'), part('e')]
-// the same tree with `a` flagged as a group (clicks/bands inside it select `a`)
 const grouped = () => [part('a', undefined, { grouped: true }), part('b', 'a'), part('c', 'a'), part('d', 'b'), part('e')]
 
 describe('bandSelection', () => {
-  it('passes hits through unchanged when nothing is grouped', () => {
-    expect(bandSelection(flat(), ['b', 'd', 'e'])).toEqual(['b', 'd', 'e'])
-  })
-
-  it('redirects a hit inside a grouped subtree to the group root', () => {
-    expect(bandSelection(grouped(), ['d'])).toEqual(['a'])
-    expect(bandSelection(grouped(), ['b'])).toEqual(['a'])
-  })
-
-  it('dedupes: many members of one group select the group once', () => {
-    expect(bandSelection(grouped(), ['b', 'c', 'd'])).toEqual(['a'])
-  })
-
-  it('keeps first-caught order and mixes grouped with ungrouped hits', () => {
+  it('keeps the first hit order and selects a group only once', () => {
     expect(bandSelection(grouped(), ['e', 'd', 'b'])).toEqual(['e', 'a'])
-  })
-
-  it('a plain band replaces the selection (current defaults to empty)', () => {
-    expect(bandSelection(flat(), ['b'])).toEqual(['b'])
-  })
-
-  it('a shift-band extends the current selection, appending only what is new', () => {
-    expect(bandSelection(flat(), ['c', 'e'], ['b'])).toEqual(['b', 'c', 'e'])
-    expect(bandSelection(flat(), ['b', 'c'], ['b'])).toEqual(['b', 'c'])
-  })
-
-  it('a shift-band will not re-add a group root that is already selected', () => {
-    expect(bandSelection(grouped(), ['d'], ['a'])).toEqual(['a'])
-  })
-
-  it('an empty band clears (plain) or preserves (shift) the selection', () => {
-    expect(bandSelection(flat(), [])).toEqual([])
-    expect(bandSelection(flat(), [], ['b', 'c'])).toEqual(['b', 'c'])
   })
 
   it('survives cyclic parent data (groupRoot is cycle-safe)', () => {

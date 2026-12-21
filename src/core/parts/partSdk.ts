@@ -7,14 +7,22 @@
 // instead of failing silently. It warns and never refuses: most parts made under a newer level use nothing new, and
 // an installed app updates itself, so the cost of a cautious stamp is one warning.
 //
-// Raise PART_SDK_LEVEL when the SDK's surface changes. `npm run build-part-sdk -- --check` fails until it is raised
-// (packages/part-sdk/levels.json records the surface each level shipped).
+// Raise PART_SDK_LEVEL when the manifest or OIP Script surface changes. `npm run build-part-sdk -- --check`
+// fails until it is raised (packages/part-sdk/levels.json records the surface each level shipped). The JavaScript
+// callback API (definePart, PartContext, GeometryBuilder and part.js build types) is frozen at JS_SDK_FROZEN_LEVEL;
+// `build-part-sdk` refuses any change to its declarations.
 
 import { partFingerprint } from './partOrigin'
 import type { PartPackage } from './partPackage'
 
 /** The Part SDK level of this build. packages/part-sdk/package.json's version is `0.<level>.0`. */
-export const PART_SDK_LEVEL = 41
+export const PART_SDK_LEVEL = 63
+
+/** The level at which the JavaScript callback SDK was frozen. No new JavaScript part APIs are added after this. */
+export const JS_SDK_FROZEN_LEVEL = 63
+
+/** SHA-256 of the comment-stripped JavaScript callback declarations in packages/part-sdk (checked by build-part-sdk). */
+export const JS_SDK_FROZEN_SURFACE = 'afec37aefc0b97314a2d04452b329ec03c378179e4730e7047afed31be1e19ea'
 
 /**
  * `pkg` stamped with the level it was last changed under. An existing stamp is kept while it still describes the

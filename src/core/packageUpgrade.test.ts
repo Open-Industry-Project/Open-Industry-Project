@@ -79,25 +79,6 @@ describe('upgradeStoredPackage', () => {
     expect(validatePartPackage(pkg)).toEqual([])
     expect('ports' in (raw.snap as object)).toBe(true) // never mutated
   })
-
-  // RETIRED_SHAPE_KINDS is empty, so a stored chain lane is not dropped. It reaches validation, which refuses it
-  // as an unknown kind.
-  it('keeps a chain link (RETIRED_SHAPE_KINDS is empty), so validation refuses it', () => {
-    const raw = stored({
-      geometry: {
-        kind: 'rig',
-        links: [
-          { name: 'base', shape: { kind: 'box', size: [1, 0.1, 1] }, offset: [0, 0, 0] },
-          { name: 'lane', parent: 'base', shape: { kind: 'chain' }, offset: [0, 0, 0] },
-        ],
-        joints: [],
-      },
-    })
-    const { pkg, repairs } = upgradeStoredPackage(raw)
-    expect((pkg.geometry as { links: { name: string }[] }).links.map((l) => l.name)).toEqual(['base', 'lane'])
-    expect(repairs.some((r) => r.includes('retired rig link'))).toBe(false)
-    expect(validatePartPackage(pkg).map((p) => p.field)).toContain('geometry.links[1].shape.kind')
-  })
 })
 
 describe('a format older than the oldest this build carries forward', () => {

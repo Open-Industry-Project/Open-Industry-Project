@@ -17,7 +17,7 @@ import { readSweepRows, sweepFrames, sweepLength, sweepPoseAt, SWEEP_MAX_TURNS }
  * it would swing everything downstream about a centre the pointer is not on.
  *
  * The drag-to-value math lives here rather than in the renderer, so a handle behaves the same in the browser and
- * in Electron (docs/part-gizmos.md "declare a binding, never draw a gizmo").
+ * in the desktop app (docs/part-gizmos.md "declare a binding, never draw a gizmo").
  */
 
 const DEG = Math.PI / 180

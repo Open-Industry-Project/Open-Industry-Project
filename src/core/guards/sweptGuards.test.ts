@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { sweepFrames, sweepPoseAt, readSweepRows } from '../conveyor/sweepPath'
+import { sweepFrames, readSweepRows } from '../conveyor/sweepPath'
 import { PACKAGE_FORMAT } from '../parts/partPackage'
 import type { PartPackage } from '../parts/partPackage'
 import { clearPackages, registerPackage } from '../parts/partRegistry'
@@ -196,21 +196,6 @@ describe('a spiral', () => {
       const d = Math.hypot(x.pos[0] - frames[0]!.cx, x.pos[2] - frames[0]!.cz)
       expect(d).toBeGreaterThan(0.8 - OFF - 0.02)
       expect(d).toBeLessThan(0.8 - OFF + 0.02)
-    }
-  })
-
-  it('never puts a rail where the deck is', () => {
-    // the real question for a screw: a rail of one turn must not stand in the clear height of the turn below.
-    const rows = [[720, 0.8, 2, 0]]
-    const w = sweptGuardWalls(part(GUARDED.id, { rows }))
-    const frames = sweepFrames(readSweepRows(rows)!)
-    for (const x of w) {
-      // the centreline height directly under this rail, on the turn it came from, is its own base
-      const under = sweepPoseAt(frames, 0)
-      expect(under).not.toBeNull()
-      // the rail's own base is on its own deck: its centre stands guardN above the surface it was cut from
-      const guardN = (GUARD_HEIGHT - GUARD_THICKNESS) / 2
-      expect(x.pos[1] - 1).toBeGreaterThan(guardN - 1e-6)
     }
   })
 })

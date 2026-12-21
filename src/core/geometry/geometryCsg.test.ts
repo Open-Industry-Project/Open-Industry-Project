@@ -67,6 +67,13 @@ describe('g.subtract', () => {
     expect(signedVolume(notch)).toBeCloseTo(0.2 - 0.3 * 0.2 * 0.3, 9)
   })
 
+  it('checks the combined cutter budget before packing repeated meshes', () => {
+    const box = g.box([1, 1, 1], [0, 0, 0])
+    const bore = g.cylinder(0.2, 1.2, [0, 0, 0], { segments: 128 })
+    const count = Math.floor(200_000 / (bore.positions.length / 3)) + 1
+    expect(() => g.subtract(box, ...Array(count).fill(bore))).toThrow(/vertex budget/)
+  })
+
   it('takes several cutters at once, and a cutter that misses changes nothing', () => {
     const housing = g.bevelBox([0.6, 0.3, 0.4], [0, 0.15, 0], 0.01)
     const full = signedVolume(housing)
@@ -75,6 +82,20 @@ describe('g.subtract', () => {
     expect(signedVolume(d)).toBeCloseTo(full - 3 * ngonArea(16, 0.03) * 0.4, 9)
     const miss = g.subtract(housing, g.box([0.1, 0.1, 0.1], [2, 2, 2]))
     expect(signedVolume(miss)).toBeCloseTo(full, 9)
+  })
+
+  it('stays empty through all remaining cuts once the solid is gone', () => {
+    const box = g.box([1, 1, 1], [0, 0, 0])
+    const small = g.box([0.5, 0.5, 0.5], [0, 0, 0])
+    expect(g.subtract(box, box, small)).toEqual({ positions: [], uvs: [], indices: [] })
+  })
+
+  it('uses zero UVs for an untextured solid', () => {
+    const box = g.box([1, 1, 1], [0, 0, 0])
+    const bore = g.cylinder(0.1, 1.2, [0, 0, 0])
+    const result = g.subtract({ ...box, uvs: [] }, { ...bore, uvs: [] })
+    expect(result.uvs.length).toBe(2 * result.positions.length / 3)
+    expect(result.uvs.every((value) => value === 0)).toBe(true)
   })
 
   it('keeps a turned surface round and a flat one flat across the cut', () => {

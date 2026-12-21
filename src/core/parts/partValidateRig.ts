@@ -2,7 +2,8 @@
 
 import type { Finish } from './partApi'
 import { RETIRED_SHAPE_KINDS } from './partUpgrade'
-import type { PackageProblem, Vec3Tuple, Vec4Tuple } from './partPackage'
+import type { PackageProblem, RigSurfaceShape, Vec3Tuple, Vec4Tuple } from './partPackage'
+import { rigSurface } from '../geometry/rigSurface'
 import { CAMERA_FAR_MAX, CAMERA_LIMITS, CAMERA_NEAR, CAMERA_PARAMS } from './partCamera'
 import { turnsAPitch } from '../rig/rigPose'
 
@@ -188,6 +189,12 @@ function validateRigShape(shape: unknown, at: string, add: (field: string, messa
   } else if (s?.kind === 'cone') {
     if (!isFiniteNum(s.radius) || s.radius <= 0) add(`${at}.radius`, 'cone radius must be > 0')
     if (!isFiniteNum(s.height) || s.height <= 0) add(`${at}.height`, 'cone height must be > 0')
+  } else if (s?.kind === 'surface') {
+    try {
+      rigSurface(shape as RigSurfaceShape, {})
+    } catch (e) {
+      add(`${at}.recipe`, 'Invalid surface. ' + (e instanceof Error ? e.message : String(e)))
+    }
   } else if (s?.kind === 'deck') {
     add(`${at}.kind`, 'shape.kind "deck" was retired (package format 4): a box link with `conveys: true` is the same conveying slab')
   } else if (s?.kind === 'frame') {
@@ -249,7 +256,7 @@ function validateRigShape(shape: unknown, at: string, add: (field: string, messa
   } else if (typeof s?.kind === 'string' && Object.hasOwn(RETIRED_SHAPE_KINDS, s.kind)) {
     add(`${at}.kind`, `shape.kind "${s.kind}" was retired: ${RETIRED_SHAPE_KINDS[s.kind]!.advice}`)
   } else {
-    add(`${at}.kind`, 'shape.kind must be "box", "cylinder", "cone", "frame", "mesh", "label" or "leg"')
+    add(`${at}.kind`, 'shape.kind must be "box", "cylinder", "cone", "frame", "mesh", "surface", "label" or "leg"')
   }
 }
 

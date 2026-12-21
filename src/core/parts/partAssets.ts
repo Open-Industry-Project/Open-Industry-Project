@@ -83,7 +83,7 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /** The bytes of standard base64 text, or null when it is not valid base64 (whitespace is ignored). */
-export function base64ToBytes(text: string): Uint8Array | null {
+export function base64ToBytes(text: string): Uint8Array<ArrayBuffer> | null {
   const s = text.replace(/\s+/g, '')
   if (s.length % 4 !== 0) return null
   const pad = s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0

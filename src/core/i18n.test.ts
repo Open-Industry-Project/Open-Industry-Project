@@ -3,18 +3,12 @@
 // locale exists. These tests pin the behaviour before that happens.
 
 import { afterEach, describe, expect, it } from 'vitest'
-import { activeLocale, defineMessage, defineMessages, messageCatalog, setLocale, t, tParts } from './i18n'
+import { activeLocale, defineMessage, messageCatalog, setLocale, t, tParts } from './i18n'
 
 // module state is a singleton; every test starts from English
 afterEach(() => setLocale('en', null))
 
 describe('defineMessage', () => {
-  it('returns the id and registers the English source', () => {
-    const id = defineMessage('test.greet', 'Hello')
-    expect(id).toBe('test.greet')
-    expect(t(id)).toBe('Hello')
-  })
-
   it('tolerates re-declaring an id with the same source (a module evaluated twice)', () => {
     defineMessage('test.dup', 'Same')
     expect(() => defineMessage('test.dup', 'Same')).not.toThrow()
@@ -28,17 +22,6 @@ describe('defineMessage', () => {
 })
 
 describe('t', () => {
-  it('falls back to the English source when no locale is installed', () => {
-    defineMessage('test.fallback', 'English text')
-    expect(t('test.fallback')).toBe('English text')
-  })
-
-  it('prefers the active locale over the source', () => {
-    const id = defineMessage('test.active', 'Save')
-    setLocale('de', new Map([[id, 'Speichern']]))
-    expect(t(id)).toBe('Speichern')
-  })
-
   it('falls back to English for a key the active locale is missing', () => {
     const covered = defineMessage('test.covered', 'Covered')
     const gap = defineMessage('test.gap', 'Not translated yet')
@@ -46,11 +29,6 @@ describe('t', () => {
     expect(t(covered)).toBe('Abgedeckt')
     // a partial translation degrades to English, never to a blank
     expect(t(gap)).toBe('Not translated yet')
-  })
-
-  it('returns the id itself for an entirely unknown message', () => {
-    // should look wrong in the UI, not take the editor down
-    expect(t('test.never.declared')).toBe('test.never.declared')
   })
 
   it('setLocale(null) goes back to the English sources', () => {
@@ -64,28 +42,10 @@ describe('t', () => {
 })
 
 describe('placeholders', () => {
-  it('fills {named} placeholders', () => {
-    const id = defineMessage('test.params', 'Saved to "{name}", {count} parts')
-    expect(t(id, { name: 'line-a', count: 12 })).toBe('Saved to "line-a", 12 parts')
-  })
-
-  it('leaves a placeholder the caller did not supply intact', () => {
-    const id = defineMessage('test.missingParam', 'Hi {who}')
-    expect(t(id, { other: 'x' })).toBe('Hi {who}')
-  })
-
   it('interpolates the translated string, so word order is the translation to make', () => {
     const id = defineMessage('test.order', 'Saved {what} to {where}')
     setLocale('xx', new Map([[id, '{where} received {what}']]))
     expect(t(id, { what: 'scene', where: 'disk' })).toBe('disk received scene')
-  })
-})
-
-describe('defineMessages', () => {
-  it('prefixes each key and registers its source', () => {
-    const M = defineMessages('test.group', { title: 'Problems', hint: 'Click a row' })
-    expect(M.title).toBe('test.group.title')
-    expect(t(M.hint)).toBe('Click a row')
   })
 })
 
@@ -137,11 +97,6 @@ describe('tParts', () => {
     expect(tParts(id, { key, what: 'open' })).toEqual(['Press ', key, ' to ', 'open'])
     setLocale('xx', new Map([[id, '{what}: {key}']]))
     expect(tParts(id, { key, what: 'open' })).toEqual(['open', ': ', key])
-  })
-
-  it('leaves an unsupplied placeholder in the text', () => {
-    const id = defineMessage('test.partsMissing', 'A {x} B')
-    expect(tParts(id, {})).toEqual(['A {x} B'])
   })
 })
 

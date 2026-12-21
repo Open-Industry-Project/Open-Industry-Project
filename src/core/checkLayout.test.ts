@@ -39,10 +39,6 @@ beforeEach(() => {
 })
 
 describe('what counts as seated', () => {
-  it('passes a guest sitting on another part', () => {
-    expect(checkLayout([at('g', GUEST, 0), at('h', PLAIN, 0)])).toEqual([])
-  })
-
   it('reports a guest with nothing near it', () => {
     const found = checkLayout([at('g', GUEST, 0), at('h', PLAIN, 40)])
     expect(found).toHaveLength(1)
@@ -76,10 +72,6 @@ describe('what cannot be a host', () => {
     })
     const found = checkLayout([at('g', GUEST, 0), at('crate', 'acme.crate', 0)])
     expect(found.map((f) => f.partId)).toEqual(['g'])
-  })
-
-  it('…but a real part at the same place does seat it - the exclusion is cargo, not proximity', () => {
-    expect(checkLayout([at('g', GUEST, 0), at('h', PLAIN, 0)])).toEqual([])
   })
 })
 

@@ -11,8 +11,9 @@
 // This module is the pure data model + (de)serializer only. It reuses scene.ts's per-part and per-package
 // validation wholesale, so it inherits every clamp/migration scene validation does.
 
-import { savedParts, validateScene } from '../scene/scene'
+import { savedParts, storedProgram, validateScene } from '../scene/scene'
 import { sceneSettings } from '../scene/scenePlcs'
+import { machineProducts } from '../scene/machineParameters'
 import { definitionsUsedBy } from '../parts/partPackage'
 import { validatePartPackage } from '../parts/partValidate'
 import { upgradeStoredPackage } from '../parts/partUpgrade'
@@ -32,10 +33,12 @@ import { DEFAULT_SIM_HZ, MAX_SIM_HZ, MIN_SIM_HZ, SCENE_VERSION, toSimRate } from
 import type { PartInstance, SceneJSON, SimRate } from '../types'
 
 /** project format version - bump on breaking changes to the container shape */
+// 11: a machine can carry settings that drive PLC inputs. An older build would silently discard them.
+// 10: projects with independent PLC devices keep a program per device. Older readers must refuse them
+// before they can save the project without those programs. The in-memory version stays at 9.
 // 9: the rows of a program param (a robot's `jobs`) count their program from 1, the number the PLC sends to run it
 // (core/parts/programRows.ts). A document of an older format has its placed parts' rows moved up one on read
-// (programRowsMovedUp), and its library's packages by their own format upgrade (core/parts/partUpgrade.ts). Every
-// project is written as 9, a project holding a compiled program included.
+// (programRowsMovedUp), and its library's packages by their own format upgrade (core/parts/partUpgrade.ts).
 // 8: a project that holds a compiled program (core/project/projectModule.ts MODULE_PROJECT_VERSION). Only such a project
 // was written as 8, so an older build refuses it by its version rather than open it without its program.
 // 7: the program is files in the folder, one per POU under `plc/`, listed in order by the manifest's `program`
@@ -49,10 +52,17 @@ import type { PartInstance, SceneJSON, SimRate } from '../types'
 // stamped with where it came from (docs/part-sources.md). A format-4 document is completed on read.
 // 4: one machine per project: the scene and its program sit on the project itself. 3
 // held a list of scenes and kept each part definition once; 2 kept a copy of every placed part's package in each
-// scene. All of them read (an older multi-scene document splits, see validateProject); only 9 is written.
+// scene. All of them read (an older multi-scene document splits, see validateProject).
 export const PROJECT_VERSION = 9
+export const DEVICE_PROJECT_VERSION = 10
+export const PARAMETER_PROJECT_VERSION = 11
 /** the first project format whose program params count their programs from 1; an older one is moved up on read */
 export const PROGRAMS_FROM_ONE_VERSION = 9
+
+export function projectFormat(controller?: Controller): number {
+  if (controller?.programs?.some(p => p.parameters?.length)) return PARAMETER_PROJECT_VERSION
+  return controller?.devices?.length ? DEVICE_PROJECT_VERSION : PROJECT_VERSION
+}
 
 /**
  * What a project runs: the layout and the program bound to it, with the settings each carries. In formats 1-3 this
@@ -206,7 +216,9 @@ function unresolvedPackageIds(parts: unknown, resolving: readonly PartPackage[])
  * (docs/part-sources.md). A missing id the app does not have is skipped (validation reports a part nothing resolves).
  * Empty when nothing is missing, and when the host has declared no built-ins.
  */
-export function missingLibraryCopies(library: readonly PartPackage[], partLists: readonly (readonly PartInstance[])[]): PartPackage[] {
+export function missingLibraryCopies(
+  library: readonly PartPackage[], partLists: readonly (readonly PartInstance[])[], products: readonly string[] = [],
+): PartPackage[] {
   if (!hasBuiltInPackages()) return []
   const byId = new Map(library.map((p) => [p.id, p]))
   // the library's copy of `id`, else the app's built-in stamped as a copy of this version
@@ -214,7 +226,7 @@ export function missingLibraryCopies(library: readonly PartPackage[], partLists:
     const builtIn = byId.has(id) ? undefined : builtInPackage(id)
     return byId.get(id) ?? (builtIn && withOrigin(builtIn, 'app', partFingerprint(builtIn)))
   }
-  return definitionsUsedBy(partLists.flat(), resolve).filter((p) => !byId.has(p.id))
+  return definitionsUsedBy(partLists.flat(), resolve, products).filter((p) => !byId.has(p.id))
 }
 
 /**
@@ -245,7 +257,7 @@ export function keepDefinitionsOnce(project: ProjectJSON): ProjectJSON {
     changed = true
   }
   // everything the document uses, and what that names, the project's own
-  const missing = missingLibraryCopies(library, [project.scene.parts])
+  const missing = missingLibraryCopies(library, [project.scene.parts], machineProducts(project.controller))
   if (missing.length > 0) {
     library.push(...missing)
     changed = true
@@ -378,7 +390,7 @@ function validateMachine(
     return undefined
   }
   for (const r of validated.repairs ?? []) repairs.push(`${at}.${r}`)
-  if (controller !== undefined && !validated.stProgram) repairs.push(`${at}.controller is ignored: there is no stProgram for it to run`)
+  if (controller !== undefined && !validated.stProgram && !controller.devices?.length) repairs.push(`${at}.controller is ignored: there is no stProgram for it to run`)
   // A format-2 scene's own copies, in their validated form: keepDefinitionsOnce moves them out (a copy of a library
   // part or a built-in goes, anything else joins the library), so the scene itself keeps none.
   const validatedById = new Map((validated.scene.packages ?? []).map((p) => [p.id, p]))
@@ -391,13 +403,7 @@ function validateMachine(
       ...(scenePkgs.length > 0 ? { packages: scenePkgs } : {}),
       ...sceneSettings(validated.scene),
     },
-    ...(validated.stProgram !== undefined && validated.stProgram !== ''
-      ? {
-          stProgram: validated.stProgram,
-          ...(validated.stScanMs !== undefined ? { stScanMs: validated.stScanMs } : {}),
-          ...(controller !== undefined ? { controller } : {}),
-        }
-      : {}),
+    ...storedProgram(validated.stProgram, stScanMs, controller),
     ...(stDialect !== undefined ? { stDialect } : {}),
     ...(compiled.module ? { module: compiled.module } : {}),
     ...(simHz !== DEFAULT_SIM_HZ ? { simHz } : {}),
@@ -405,9 +411,9 @@ function validateMachine(
 }
 
 /** The ids of every definition `scene` uses (definitionsUsedBy), resolved through `packages` and the app's built-ins */
-export function usedPackageIds(scene: SceneJSON, packages: readonly PartPackage[]): Set<string> {
+export function usedPackageIds(scene: SceneJSON, packages: readonly PartPackage[], controller?: Controller): Set<string> {
   const byId = new Map(packages.map((p) => [p.id, p]))
-  return new Set(definitionsUsedBy(scene.parts, (id) => byId.get(id) ?? builtInPackage(id)).map((p) => p.id))
+  return new Set(definitionsUsedBy(scene.parts, (id) => byId.get(id) ?? builtInPackage(id), machineProducts(controller)).map((p) => p.id))
 }
 
 /**
@@ -423,7 +429,7 @@ export interface ExportLeaveOut {
 /** The library parts an export would carry that nothing in it uses: not placed in the scene, nor named by what is
  *  (a spawner's product). */
 export function unusedLibraryParts(project: ProjectJSON): PartPackage[] {
-  const used = usedPackageIds(project.scene, project.packages ?? [])
+  const used = usedPackageIds(project.scene, project.packages ?? [], project.controller)
   return (project.packages ?? []).filter((p) => !used.has(p.id))
 }
 
@@ -446,7 +452,7 @@ export function trimForExport(project: ProjectJSON, leave: ExportLeaveOut): Proj
  * exported on their own.
  */
 function usedLibraryOnly(project: ProjectJSON): ProjectJSON {
-  const used = usedPackageIds(project.scene, project.packages ?? [])
+  const used = usedPackageIds(project.scene, project.packages ?? [], project.controller)
   const packages = (project.packages ?? []).filter((p) => used.has(p.id))
   const { packages: _library, ...rest } = project
   return { ...rest, ...(packages.length > 0 ? { packages } : {}) }
@@ -474,10 +480,10 @@ export function validateProject(data: unknown): ProjectValidationResult {
   }
   const root = data as Record<string, unknown>
   const listed = root.version === 2 || root.version === 3
-  if (!listed && !(Number.isInteger(root.version) && (root.version as number) >= 4 && (root.version as number) <= PROJECT_VERSION)) {
+  if (!listed && !(Number.isInteger(root.version) && (root.version as number) >= 4 && (root.version as number) <= PARAMETER_PROJECT_VERSION)) {
     errors.push(
-      typeof root.version === 'number' && root.version > PROJECT_VERSION
-        ? `saved by a newer version of the app (project format ${root.version}; this build reads up to ${PROJECT_VERSION})`
+      typeof root.version === 'number' && root.version > PARAMETER_PROJECT_VERSION
+        ? `saved by a newer version of the app (project format ${root.version}; this build reads up to ${PARAMETER_PROJECT_VERSION})`
         : `version must be ${PROJECT_VERSION}`,
     )
   }
@@ -651,17 +657,11 @@ export function serializeProject(
   return (
     JSON.stringify(
       {
-        version: PROJECT_VERSION,
+        version: projectFormat(project.controller),
         name: project.name,
         ...(library.length > 0 ? { packages: library } : {}),
         scene: { version: SCENE_VERSION, parts, ...(own.length > 0 ? { packages: own } : {}), ...sceneSettings(project.scene) },
-        ...(typeof project.stProgram === 'string' && project.stProgram !== ''
-          ? {
-              stProgram: project.stProgram,
-              ...(typeof project.stScanMs === 'number' && Number.isFinite(project.stScanMs) ? { stScanMs: project.stScanMs } : {}),
-              ...(project.controller ? { controller: project.controller } : {}),
-            }
-          : {}),
+        ...storedProgram(project.stProgram, project.stScanMs, project.controller),
         // never for IEC; with or without a program (core/dialect.ts)
         ...(storedDialect(project.stDialect) !== undefined ? { stDialect: project.stDialect } : {}),
         ...(project.module ? { module: project.module } : {}),
@@ -703,13 +703,7 @@ export function sceneToProject(
       ...(scene.packages && scene.packages.length > 0 ? { packages: scene.packages } : {}),
       ...sceneSettings(scene),
     },
-    ...(typeof stProgram === 'string' && stProgram !== ''
-      ? {
-          stProgram,
-          ...(typeof stScanMs === 'number' ? { stScanMs } : {}),
-          ...(controller ? { controller } : {}),
-        }
-      : {}),
+    ...storedProgram(stProgram, stScanMs, controller),
     ...(dialect !== undefined ? { stDialect: dialect } : {}),
     ...(hz !== DEFAULT_SIM_HZ ? { simHz: hz } : {}),
   })

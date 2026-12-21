@@ -1,6 +1,8 @@
+import { motionTrig, portableMath } from './motionTrig'
+
 /** unit vector of local +X after rotating rotationY about +Y (right-handed, Y-up) */
 export function forwardXZ(rotationY: number): { x: number; z: number } {
-  return { x: Math.cos(rotationY), z: -Math.sin(rotationY) }
+  return { x: motionTrig.cos(rotationY), z: -motionTrig.sin(rotationY) }
 }
 
 /** wrap to (-PI, PI] */
@@ -27,8 +29,8 @@ export function quatFromYXZ(rx: number, ry: number, rz: number): [number, number
   const x = rx / 2
   const y = ry / 2
   const z = rz / 2
-  const c1 = Math.cos(x), c2 = Math.cos(y), c3 = Math.cos(z)
-  const s1 = Math.sin(x), s2 = Math.sin(y), s3 = Math.sin(z)
+  const c1 = motionTrig.cos(x), c2 = motionTrig.cos(y), c3 = motionTrig.cos(z)
+  const s1 = motionTrig.sin(x), s2 = motionTrig.sin(y), s3 = motionTrig.sin(z)
   return [
     s1 * c2 * c3 + c1 * s2 * s3,
     c1 * s2 * c3 - s1 * c2 * s3,
@@ -51,10 +53,10 @@ export function quatToYXZ(qx: number, qy: number, qz: number, qw: number): [numb
   const m23 = 2 * (qy * qz - qw * qx)
   const m31 = 2 * (qx * qz - qw * qy)
   const m33 = 1 - 2 * (qx * qx + qy * qy)
-  const rx = Math.asin(-clamp(m23, -1, 1))
+  const rx = portableMath.asin(-clamp(m23, -1, 1))
   // gimbal lock (pitched straight up/down): yaw and roll merge; keep it all in yaw
-  if (Math.abs(m23) > 0.9999999) return [rx, Math.atan2(-m31, m11), 0]
-  return [rx, Math.atan2(m13, m33), Math.atan2(m21, m22)]
+  if (Math.abs(m23) > 0.9999999) return [rx, motionTrig.atan2(-m31, m11), 0]
+  return [rx, motionTrig.atan2(m13, m33), motionTrig.atan2(m21, m22)]
 }
 
 /** "#rrggbb" -> [r, g, b] in 0..1 sRGB; falls back to white on a malformed string */

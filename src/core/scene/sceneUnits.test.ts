@@ -7,7 +7,7 @@ import { PACKAGE_FORMAT } from '../parts/partPackage'
 import { blankScene } from './scene'
 import { partInUnits, sceneUnits, setSceneUnits } from './sceneUnits'
 
-// The shape every first-party conveyor declares (examples/parts/_shared/conveyorUnits.js): a units switch, a speed each way,
+// The shape every first-party conveyor declares (examples/parts/belt-conveyor/behavior.oips): a units switch, a speed each way,
 // a speed tag each way commanding them, and a feedback scale each way whose labels differ only in the unit.
 function conveyorPackage(): PartPackage {
   return {

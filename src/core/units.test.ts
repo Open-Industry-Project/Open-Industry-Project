@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { convertUnit, defaultTranslateSnap, displayUnitFor, displayUnits, formatLength, formatSpeed, lengthUnitOf, niceStep, toStored, unitView } from './units'
+import { convertUnit, defaultTranslateSnap, displayUnitFor, displayUnits, lengthUnitOf, niceStep, toStored, unitView } from './units'
 
 const metric = displayUnits('metric')
 const imperial = displayUnits('imperial')
@@ -98,26 +98,6 @@ describe('niceStep', () => {
     expect(niceStep(19.685)).toBe(20)
     expect(niceStep(0.00508)).toBe(0.005)
     expect(niceStep(1)).toBe(1)
-  })
-})
-
-describe('formatLength', () => {
-  it('reads metres to the millimetre, or feet and inches', () => {
-    expect(formatLength(1.2192, metric)).toBe('1.219 m')
-    expect(formatLength(1.2192, imperial)).toBe(`4' 0.00"`)
-    expect(formatLength(0.1524, imperial)).toBe('6.00"')
-    expect(formatLength(3.7465, imperial)).toBe(`12' 3.50"`)
-    expect(formatLength(0, imperial)).toBe('0.00"')
-    expect(formatLength(0.0355, metricMm)).toBe('35.5 mm')
-  })
-})
-
-describe('formatSpeed', () => {
-  it('reads m/s (two decimals under 1), or whole feet per minute', () => {
-    expect(formatSpeed(5, metric)).toBe('5.0 m/s')
-    expect(formatSpeed(0.2, metric)).toBe('0.20 m/s')
-    expect(formatSpeed(5, imperial)).toBe('984 FPM')
-    expect(formatSpeed(5, metricMm)).toBe('5.0 m/s')
   })
 })
 

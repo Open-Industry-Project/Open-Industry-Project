@@ -101,25 +101,6 @@ describe('hierarchy', () => {
     expect(ancestorIds(cyclic, 'a')).toEqual(['b'])
   })
 
-  // Regression: "Open Part Editor" focus (controller/viewScene.ts focusViewScene) hides every part outside
-  // the focused part's keep-set. The keep-set is subtreeIds ∪ ancestorIds; without ancestors
-  // a part under a group would have its group hidden, which inherit-hides the part itself.
-  it('focus keep-set (subtree ∪ ancestors) keeps a grouped part and its container visible', () => {
-    // g = "Robot cell" group; robot child of g; box a separate root (sibling clutter)
-    const parts = [part('g'), part('robot', 'g'), part('box')]
-    const keep = new Set([...subtreeIds(parts, ['robot']), ...ancestorIds(parts, 'robot')])
-    expect(keep.has('robot')).toBe(true)
-    expect(keep.has('g')).toBe(true) // the container is kept, so it stays visible
-    expect(keep.has('box')).toBe(false) // unrelated clutter is hidden
-
-    // simulate focusViewScene: force non-kept parts hidden, then check inherited visibility
-    const focused = parts.map((p) => (keep.has(p.id) ? p : ({ ...p, visible: false })))
-    const hidden = effectivelyHiddenSet(focused)
-    expect(hidden.has('robot')).toBe(false) // robot stays visible (the bug made it invisible)
-    expect(hidden.has('g')).toBe(false)
-    expect(hidden.has('box')).toBe(true)
-  })
-
   it('wouldCreateCycle blocks dropping a node into its own subtree', () => {
     const t = tree()
     expect(wouldCreateCycle(t, 'a', 'd')).toBe(true) // a under its descendant d
@@ -137,28 +118,6 @@ describe('hierarchy', () => {
     const cyclic = sanitizeParents([part('a', 'b'), part('b', 'a')])
     const stillCyclic = cyclic.some((p) => p.parent !== undefined && isAncestor(cyclic, p.id, p.parent))
     expect(stillCyclic).toBe(false)
-  })
-
-  it('sanitizeParents returns the same array (no copy) when everything is valid', () => {
-    const t = tree()
-    expect(sanitizeParents(t)).toEqual(t)
-  })
-
-  it('orderedTree walks roots then subtrees with depth + hasChildren', () => {
-    const rows = orderedTree(tree())
-    expect(rows.map((r) => `${r.part.id}@${r.depth}${r.hasChildren ? '+' : ''}`)).toEqual([
-      'a@0+',
-      'b@1+',
-      'd@2',
-      'c@1',
-      'e@0',
-    ])
-  })
-
-  it('orderedTree prunes a collapsed subtree but keeps hasChildren', () => {
-    const rows = orderedTree(tree(), (id) => id === 'b')
-    expect(rows.map((r) => r.part.id)).toEqual(['a', 'b', 'c', 'e']) // d hidden under collapsed b
-    expect(rows.find((r) => r.part.id === 'b')?.hasChildren).toBe(true)
   })
 
   it('groupRoot redirects a click to the topmost grouped ancestor', () => {

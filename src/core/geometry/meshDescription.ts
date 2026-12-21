@@ -1,82 +1,33 @@
-// A portable, three.js-shaped mesh description: the output of the geometry-function tier
-// (docs/procedural-geometry.md). It is plain data computed by deterministic core code: flat vertex
-// buffers a host turns into a three.js BufferGeometry (web) without the part ever touching three.js.
-// It is in `core/` (no three import) so the same description can feed render, physics/collision,
-// snapping, and export, not just the renderer.
-//
-// The core op here is the sweep (`sweepProfileAlongPath`, `sweepProfileAlongX`) that reproduces a swept
-// conveyor bed. The schema is intentionally thin (flat buffers, three.js conventions) because there's no
-// need for an abstract cross-engine IR (see the doc).
-
-// The MeshDescription type is defined in partApi.ts (the part-authoring SDK surface: the geometry tier's
-// output is part-facing data, and the SDK generator lifts only partApi). Re-exported here so the geometry ops that
-// produce it, and their existing importers, keep a single import site.
-export type { MeshDescription } from '../parts/partApi'
+// Geometry operations produce portable descriptions shared by the renderer,
+// collision builder, snapping and export. The SDK owns the public data types.
 import type { MeshDescription } from '../parts/partApi'
+import { buildShape, GeometryBudgetError, MAX_DESCRIPTION_VERTICES } from './meshKernel'
 
-/** Hard ceiling on one description's vertices, the geometry analogue of the determinism guard and the
- *  per-tick spawn caps: a runaway geometry function can't allocate without bound. Tune as real parts arrive. */
-export const MAX_DESCRIPTION_VERTICES = 200_000
-
-/** Thrown when a geometry op would exceed {@link MAX_DESCRIPTION_VERTICES}. */
-export class GeometryBudgetError extends Error {
-  constructor(requested: number) {
-    super(`geometry exceeds the vertex budget: ${requested} > ${MAX_DESCRIPTION_VERTICES}`)
-    this.name = 'GeometryBudgetError'
-  }
-}
+export type { MeshDescription } from '../parts/partApi'
+export { GeometryBudgetError, MAX_DESCRIPTION_VERTICES } from './meshKernel'
 
 /** A 3-D point on a sweep path (metres, part-local). */
 export type Vec3 = readonly [number, number, number]
+type Section = ReadonlyArray<readonly [number, number]>
 
-const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-const scale3 = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s]
-const length3 = (a: Vec3): number => Math.hypot(a[0], a[1], a[2])
-const normalize = (a: Vec3): Vec3 => {
-  const l = length3(a) || 1
-  return [a[0] / l, a[1] / l, a[2] / l]
-}
-const WORLD_UP: Vec3 = [0, 1, 0]
-
-/**
- * Loft a closed 2-D cross-section profile along an arbitrary 3-D `path`: the conveyor-bed primitive
- * (extrude a belt/frame/guard section down the part's length, straight, inclined or curved). `profile`
- * is the section as `[u, w]` pairs ordered CCW, where `u` is the cross-section's up offset (thickness /
- * height) and `w` is its width offset; `path` is the bed centreline as ≥2 points.
- *
- * At each station the section is oriented by a path-aligned frame: tangent `T` (the path direction),
- * width axis `W = normalize(T × worldUp)` (kept horizontal so the deck never banks), and up axis
- * `U = W × T` (tilts with an incline, perpendicular to the deck). A profile point `[pu, pw]` goes to
- * `centre + pu·U + pw·W`. Quads bridge consecutive rings; the ends stay open unless `opts.caps` (a belt bed
- * is open-ended, its end-drum wrap handled separately). `u` runs along normalized arc length, `v` around the
- * profile.
- *
- * Pure + deterministic. Throws {@link GeometryBudgetError} rather than allocate past the budget. A near-
- * vertical tangent (a conveyor never does this) falls back to a +Z width reference to avoid a degenerate
- * frame; `opts.frame: 'transport'` is the frame for a path that does climb vertically (a pipe riser).
- */
+/** Sweep a closed section along a path. Its coordinates measure up and width
+ * relative to the path. The texture coordinates measure metres along the path
+ * and around the section. */
 export function sweepProfileAlongPath(
-  profile: ReadonlyArray<readonly [number, number]>,
+  profile: Section,
   path: readonly Vec3[],
   opts?: SweepOptions,
 ): MeshDescription {
   if (profile.length < 3) throw new Error('sweepProfileAlongPath: profile needs ≥3 points (a closed section)')
   if (path.length < 2) throw new Error('sweepProfileAlongPath: need ≥2 stations to sweep between')
-  return loftSectionsAlongPath(() => profile, profile.length, path, opts)
+  return buildLoft([profile], path, opts)
 }
 
-/**
- * {@link sweepProfileAlongPath} with a cross-section that changes along the path: a hopper narrowing to its
- * throat, a round-to-square duct transition, a tapered arm. `sections` is either one section per path station,
- * or exactly two (the first at the start, the last at the end, blended by arc length between). Every section
- * has the same number of points, and point j of one section joins point j of the next, so start each at the
- * matching place (a round-to-square transition puts its circle's points where the square's corners and edges
- * are). A section may shrink to a single repeated point (a cone tip). Orientation, caps and uvs are the sweep's.
- */
+/** Use a section per station or interpolate between two end sections by arc
+ * length. Matching point indices connect neighbours. A section can shrink to
+ * a single repeated point at the tip of a cone. */
 export function loftSections(
-  sections: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+  sections: readonly Section[],
   path: readonly Vec3[],
   opts?: SweepOptions,
 ): MeshDescription {
@@ -88,186 +39,29 @@ export function loftSections(
   const m = sections[0]!.length
   if (m < 3) throw new Error('loft: a section needs ≥3 points (a closed section)')
   for (const s of sections) if (s.length !== m) throw new Error(`loft: every section needs the same number of points (${m}); point j of one joins point j of the next`)
-  if (sections.length === n) return loftSectionsAlongPath((i) => sections[i]!, m, path, opts)
-  // two sections: blend by arc length, so stations bunched on a bend don't bunch the taper
-  const arc: number[] = [0]
-  for (let i = 1; i < n; i++) arc[i] = arc[i - 1]! + length3(sub(path[i]!, path[i - 1]!))
-  const total = arc[n - 1]! || 1
-  const a = sections[0]!, b = sections[1]!
-  return loftSectionsAlongPath((i) => {
-    const t = arc[i]! / total
-    return a.map((p, j) => [p[0] + (b[j]![0] - p[0]) * t, p[1] + (b[j]![1] - p[1]) * t] as const)
-  }, m, path, opts)
+  return buildLoft(sections, path, opts)
 }
 
-/** the swept-frame width axis at each station: kept level, or carried along the path without twisting */
-function sectionWidthAxes(path: readonly Vec3[], tangentAt: (i: number) => Vec3, frame: 'level' | 'transport'): Vec3[] {
-  const n = path.length
-  const level = (t: Vec3): Vec3 => {
-    let w = cross(t, WORLD_UP)
-    if (length3(w) < 1e-6) w = cross(t, [0, 0, 1]) // near-vertical fallback (conveyors never hit this)
-    return normalize(w)
-  }
-  if (frame === 'level') return path.map((_, i) => level(tangentAt(i)))
-  // rotation-minimising frame by double reflection (Wang, Jüttler, Zheng, Liu 2008): start level, then carry the
-  // width axis station to station with the least turn, so a path that bends up to vertical neither flips nor twists
-  const out: Vec3[] = [level(tangentAt(0))]
-  for (let i = 0; i + 1 < n; i++) {
-    const r = out[i]!, t = tangentAt(i), t1 = tangentAt(i + 1)
-    const v1 = sub(path[i + 1]!, path[i]!)
-    const c1 = dot(v1, v1)
-    if (c1 < 1e-24) { out.push(r); continue }
-    const rL = sub(r, scale3(v1, (2 / c1) * dot(v1, r)))
-    const tL = sub(t, scale3(v1, (2 / c1) * dot(v1, t)))
-    const v2 = sub(t1, tL)
-    const c2 = dot(v2, v2)
-    const w = c2 < 1e-24 ? rL : sub(rL, scale3(v2, (2 / c2) * dot(v2, rL)))
-    // re-orthogonalise against the tangent so rounding can't drift the frame over a long path
-    out.push(normalize(sub(w, scale3(t1, dot(w, t1)))))
-  }
-  return out
-}
-
-/** the turn (radians) past which a section corner is a hard edge; a 12-sided tube turns 30° and stays smooth */
-const CREASE_TURN = (40 * Math.PI) / 180
-
-/** which section points are hard edges: a corner counts when it turns past CREASE_TURN at any station whose two
- *  edges there have length (a loft's cone tip has none) */
-function sharpCorners(sectionAt: (i: number) => ReadonlyArray<readonly [number, number]>, m: number, n: number): boolean[] {
-  const cosLimit = Math.cos(CREASE_TURN)
-  const sharp: boolean[] = new Array<boolean>(m).fill(false)
-  for (let i = 0; i < n; i++) {
-    const s = sectionAt(i)
-    for (let j = 0; j < m; j++) {
-      if (sharp[j]) continue
-      const a = s[(j + m - 1) % m]!, b = s[j]!, c = s[(j + 1) % m]!
-      const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1]
-      const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy)
-      if (lu < 1e-12 || lv < 1e-12) continue
-      if ((ux * vx + uy * vy) / (lu * lv) < cosLimit) sharp[j] = true
-    }
-  }
-  return sharp
-}
-
-/** the shared body of sweep and loft: `sectionAt(i)` is station i's section, each `m` points */
-function loftSectionsAlongPath(
-  sectionAt: (i: number) => ReadonlyArray<readonly [number, number]>,
-  m: number,
-  path: readonly Vec3[],
-  opts?: SweepOptions,
-): MeshDescription {
-  const n = path.length
+function buildLoft(sections: readonly Section[], path: readonly Vec3[], opts?: SweepOptions): MeshDescription {
+  const n = path.length, m = sections[0]!.length
   const caps = opts?.caps === true
-  // A section corner that turns more than CREASE_TURN is a hard edge: each edge leaving it gets a vertex of its own,
-  // so the host's averaged normals never blend two faces of an angular section. Shared corners smoothed a flat guard
-  // face into a light/dark wedge on a bend, where the stations fan out unevenly. A round section (16+ sides) turns
-  // less per corner and stays smooth.
-  const sharp = sharpCorners(sectionAt, m, n)
-  // ring layout: point j's vertex for the edge arriving at it is inV[j], for the edge leaving it outV[j]
-  const inV: number[] = []
-  const outV: number[] = []
-  let ringSize = 0
-  for (let j = 0; j < m; j++) {
-    inV.push(ringSize)
-    if (sharp[j]) ringSize++
-    outV.push(ringSize)
-    ringSize++
+  // Reject oversized requests before packing. Rust counts any extra vertices
+  // needed for hard edges once it has checked the section angles.
+  const minimum = (n + (caps ? 2 : 0)) * m
+  if (minimum > MAX_DESCRIPTION_VERTICES) throw new GeometryBudgetError(minimum)
+  const data = new Float64Array(5 + 3 * n + 2 * m * sections.length)
+  data.set([n, m, sections.length, +caps, +(opts?.frame === 'transport')])
+  let at = 5
+  for (const p of path) {
+    data[at++] = p[0]
+    data[at++] = p[1]
+    data[at++] = p[2]
   }
-  const vertCount = ringSize * n + (caps ? 2 * m : 0)
-  if (vertCount > MAX_DESCRIPTION_VERTICES) throw new GeometryBudgetError(vertCount)
-
-  // tangent at a station: the adjacent segment at an end, the central difference in the interior
-  const tangentAt = (i: number): Vec3 =>
-    normalize(i === 0 ? sub(path[1]!, path[0]!) : i === n - 1 ? sub(path[n - 1]!, path[n - 2]!) : sub(path[i + 1]!, path[i - 1]!))
-  const widths = sectionWidthAxes(path, tangentAt, opts?.frame ?? 'level')
-
-  // Cumulative arc length along the path, in metres, which is what u carries: every finish that samples uv
-  // tiles per metre of surface (a belt's fabric, the tread and deck walking surfaces - render/parts/common.ts),
-  // and the belt's scroll advances its offset by the belt's speed over BELT_TEX_PERIOD, so a u normalized to
-  // 0..1 would stretch the weave by the whole path length AND scroll it that many times too fast. The straight
-  // belt's own bed bakes the same metres by hand (examples/parts/belt-conveyor/part.js, `ulen`). Measured in 3D,
-  // so a deck that climbs tiles and scrolls along its ramp, which is the distance its surface speed is spent on.
-  const arc: number[] = [0]
-  for (let i = 1; i < n; i++) arc[i] = arc[i - 1]! + length3(sub(path[i]!, path[i - 1]!))
-
-  const positions: number[] = []
-  const uvs: number[] = []
-  const ends: ReadonlyArray<readonly [number, number]>[] = []
-  for (let i = 0; i < n; i++) {
-    const profile = sectionAt(i)
-    if (i === 0 || i === n - 1) ends.push(profile)
-    // v runs along the cross-section perimeter arc-length (not the index j/m), in METRES like u, so a texture
-    // maps by real distance around the profile and comes out square on the deck face. A woven belt hid a wrong
-    // scale here; a modular belt's module rows do not, which is what earned this.
-    //
-    // The profile is a closed ring and its last edge still interpolates back to v = 0 rather than on to vTotal,
-    // so that one face wears a compressed, reversed band. On a deck section it is a 0.08 m side. Closing the ring
-    // means giving corner 0's two vertices v = vTotal and v = 0 (the ring already splits a sharp corner into an
-    // arriving and a leaving vertex, so the pair exists), which also forces a split on a smooth corner 0 and so
-    // changes the vertex count of every round-section loft. Not done for a band on an edge face.
-    const vAt: number[] = []
-    let perim = 0
-    for (let j = 0; j < m; j++) {
-      vAt.push(perim)
-      const a = profile[j]!
-      const b = profile[(j + 1) % m]!
-      perim += Math.hypot(b[0] - a[0], b[1] - a[1])
-    }
-    const c = path[i]!
-    const t = tangentAt(i)
-    const w = widths[i]!
-    const up = cross(w, t) // unit: w ⊥ t, both unit
-    const u = arc[i]!
-    for (let j = 0; j < m; j++) {
-      const pu = profile[j]![0]
-      const pw = profile[j]![1]
-      const x = c[0] + up[0] * pu + w[0] * pw, y = c[1] + up[1] * pu + w[1] * pw, z = c[2] + up[2] * pu + w[2] * pw
-      for (let k = sharp[j] ? 2 : 1; k > 0; k--) {
-        positions.push(x, y, z)
-        uvs.push(u, vAt[j]!)
-      }
-    }
+  for (const section of sections) for (const p of section) {
+    data[at++] = p[0]
+    data[at++] = p[1]
   }
-  // quads between consecutive rings; the profile is closed, so j wraps modulo m
-  const indices: number[] = []
-  for (let i = 0; i < n - 1; i++) {
-    const a = i * ringSize
-    const b = (i + 1) * ringSize
-    for (let j = 0; j < m; j++) {
-      const p0 = outV[j]!
-      const p1 = inV[(j + 1) % m]!
-      // two CCW triangles per quad: (a+p0, a+p1, b+p1) and (a+p0, b+p1, b+p0)
-      indices.push(a + p0, a + p1, b + p1, a + p0, b + p1, b + p0)
-    }
-  }
-  if (caps) {
-    // each end closed by the section itself, on vertices of its own so it shades flat instead of averaging
-    // with the walls. Wound so its normal faces out of the solid: back along the path at the start, on along
-    // it at the end.
-    const cap = (ring: number, profile: ReadonlyArray<readonly [number, number]>, outward: Vec3): void => {
-      const tris = triangulatePolygon(profile)
-      // the facing summed over the whole section, so a sliver first triangle can't decide it; a section shrunk
-      // to a point (a loft's cone tip) has nothing to close
-      const at = (k: number): number => (ring * ringSize + outV[k]!) * 3
-      const p = (k: number): Vec3 => [positions[at(k)]!, positions[at(k) + 1]!, positions[at(k) + 2]!]
-      let facing = 0
-      for (const [a, b, c] of tris) facing += dot(cross(sub(p(b), p(a)), sub(p(c), p(a))), outward)
-      if (tris.length === 0 || Math.abs(facing) < 1e-18) return
-      const base = positions.length / 3
-      for (let j = 0; j < m; j++) {
-        const v = at(j)
-        positions.push(positions[v]!, positions[v + 1]!, positions[v + 2]!)
-        uvs.push(profile[j]![1], profile[j]![0])
-      }
-      const flip = facing < 0
-      for (const [i, j, k] of tris) indices.push(base + i, base + (flip ? k : j), base + (flip ? j : k))
-    }
-    const t0 = tangentAt(0)
-    cap(0, ends[0]!, [-t0[0], -t0[1], -t0[2]])
-    cap(n - 1, ends[ends.length - 1]!, tangentAt(n - 1))
-  }
-  return { positions, indices, uvs }
+  return buildShape('loft', data)
 }
 
 /** Options for {@link sweepProfileAlongPath}. */
@@ -282,48 +76,18 @@ export interface SweepOptions {
   frame?: 'level' | 'transport'
 }
 
-/**
- * Triangulate a simple (non-self-intersecting) 2-D polygon by ear clipping: indices into `poly`, three per
- * triangle, in the polygon's own winding. Handles concave sections (an L-shaped guard with a top return).
- * O(n^3) worst case, which is nothing at cross-section sizes.
- */
-export function triangulatePolygon(poly: ReadonlyArray<readonly [number, number]>): [number, number, number][] {
-  const n = poly.length
-  let area = 0
-  for (let i = 0; i < n; i++) {
-    const a = poly[i]!, b = poly[(i + 1) % n]!
-    area += a[0] * b[1] - b[0] * a[1]
+/** Triangles of a simple polygon in the original winding. */
+export function triangulatePolygon(poly: Section): [number, number, number][] {
+  if (poly.length > MAX_DESCRIPTION_VERTICES) throw new GeometryBudgetError(poly.length)
+  const data = new Float64Array(poly.length * 2)
+  let at = 0
+  for (const p of poly) {
+    data[at++] = p[0]
+    data[at++] = p[1]
   }
-  const ccw = area > 0
-  const cross2 = (o: number, a: number, b: number): number => {
-    const O = poly[o]!, A = poly[a]!, B = poly[b]!
-    const c = (A[0] - O[0]) * (B[1] - O[1]) - (A[1] - O[1]) * (B[0] - O[0])
-    return ccw ? c : -c
-  }
-  const inside = (p: number, a: number, b: number, c: number): boolean =>
-    cross2(a, b, p) >= 0 && cross2(b, c, p) >= 0 && cross2(c, a, p) >= 0
-  const idx = poly.map((_, i) => i)
+  const { indices } = buildShape('triangulate', data)
   const out: [number, number, number][] = []
-  let guard = 0
-  while (idx.length > 3 && guard++ < n * n) {
-    let clipped = false
-    for (let k = 0; k < idx.length; k++) {
-      const a = idx[(k + idx.length - 1) % idx.length]!, b = idx[k]!, c = idx[(k + 1) % idx.length]!
-      if (cross2(a, b, c) <= 0) continue // reflex (or degenerate): not an ear
-      let blocked = false
-      for (const q of idx) {
-        if (q === a || q === b || q === c) continue
-        if (inside(q, a, b, c)) { blocked = true; break }
-      }
-      if (blocked) continue
-      out.push([a, b, c])
-      idx.splice(k, 1)
-      clipped = true
-      break
-    }
-    if (!clipped) break // not a simple polygon: stop rather than emit crossing triangles
-  }
-  if (idx.length === 3) out.push([idx[0]!, idx[1]!, idx[2]!])
+  for (let i = 0; i < indices.length; i += 3) out.push([indices[i]!, indices[i + 1]!, indices[i + 2]!])
   return out
 }
 

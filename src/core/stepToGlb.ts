@@ -10,6 +10,7 @@
 // solids and ~40% of the triangles, and a solid per draw would have put one machine over the whole demo scene's
 // draw budget. Those assemblies had only 2-3 distinct colours, so merging by colour takes one to ~3 meshes.
 
+import { rustStepProcess, type RustStepGroup } from './geometry/modelImportKernel'
 import { ARRAY_BUFFER, ELEMENT_ARRAY_BUFFER, FLOAT, GlbBin, packGlb, UNSIGNED_INT, UNSIGNED_SHORT } from './glbPack'
 
 /** One tessellated solid, as occt-import-js hands it over (only the fields this reads). */
@@ -115,7 +116,9 @@ interface Piece {
   colour: [number, number, number]
   pos: Float32Array
   nrm: Float32Array | null
-  idx: ArrayLike<number>
+  idx: Uint32Array
+  min: [number, number, number]
+  max: [number, number, number]
 }
 
 /**
@@ -125,107 +128,35 @@ interface Piece {
  * (often metres away on a sub-assembly cut out of a plant model).
  */
 export function stepToGlb(meshes: readonly StepMesh[], options: StepToGlbOptions = DEFAULT_STEP_OPTIONS): { glb: Uint8Array; stats: StepToGlbStats } {
-  const minDiag = options.minPartMm / 1000
-  // Z-up -> Y-up: (x, y, z) -> (x, z, -y), a -90 degree turn about X (a rotation, so handedness is kept).
-  // A Y-up file is already in glTF's axes.
   const zUp = options.upAxis !== 'y'
-  const pieces: Piece[] = []
-  let skipped = 0
-  for (const m of meshes) {
-    const src = m.attributes.position.array
-    if (src.length < 9 || m.index.array.length < 3) continue
-    const pos = new Float32Array(src.length)
-    const lo = [Infinity, Infinity, Infinity]
-    const hi = [-Infinity, -Infinity, -Infinity]
-    for (let i = 0; i < src.length; i += 3) {
-      pos[i] = src[i]!
-      pos[i + 1] = zUp ? src[i + 2]! : src[i + 1]!
-      pos[i + 2] = zUp ? -src[i + 1]! : src[i + 2]!
-      for (let k = 0; k < 3; k++) {
-        lo[k] = Math.min(lo[k]!, pos[i + k]!)
-        hi[k] = Math.max(hi[k]!, pos[i + k]!)
-      }
+  const processed = rustStepProcess(
+    meshes.map((m) => ({
+      colour: m.color ? [m.color[0], m.color[1], m.color[2]] : DEFAULT_COLOUR,
+      pos: m.attributes.position.array,
+      nrm: m.attributes.normal?.array,
+      idx: m.index.array,
+    })),
+    options.minPartMm,
+    options.mergeByColour,
+    zUp,
+  )
+  const groups: Piece[] = processed.groups.map((g: RustStepGroup, i: number) => {
+    const src = meshes[g.sourceIndex]
+    const colour: [number, number, number] = src?.color ? [src.color[0], src.color[1], src.color[2]] : DEFAULT_COLOUR
+    return {
+      name: options.mergeByColour ? `colour-${i + 1}` : src?.name?.trim() || 'solid',
+      colour,
+      pos: g.pos,
+      nrm: g.nrm,
+      idx: g.idx,
+      min: g.min,
+      max: g.max,
     }
-    if (Math.hypot(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!) < minDiag) {
-      skipped++
-      continue
-    }
-    let nrm: Float32Array | null = null
-    const ns = m.attributes.normal?.array
-    if (ns && ns.length === src.length) {
-      nrm = new Float32Array(ns.length)
-      for (let i = 0; i < ns.length; i += 3) {
-        nrm[i] = ns[i]!
-        nrm[i + 1] = zUp ? ns[i + 2]! : ns[i + 1]!
-        nrm[i + 2] = zUp ? -ns[i + 1]! : ns[i + 2]!
-      }
-    }
-    const colour: [number, number, number] = m.color ? [m.color[0], m.color[1], m.color[2]] : DEFAULT_COLOUR
-    pieces.push({ name: m.name?.trim() || 'solid', colour, pos, nrm, idx: m.index.array })
-  }
-
-  // where the kept model sits: centre X/Z on the origin, base on Y = 0
-  const lo = [Infinity, Infinity, Infinity]
-  const hi = [-Infinity, -Infinity, -Infinity]
-  for (const p of pieces)
-    for (let i = 0; i < p.pos.length; i += 3)
-      for (let k = 0; k < 3; k++) {
-        lo[k] = Math.min(lo[k]!, p.pos[i + k]!)
-        hi[k] = Math.max(hi[k]!, p.pos[i + k]!)
-      }
-  const shift = pieces.length ? [-(lo[0]! + hi[0]!) / 2, -lo[1]!, -(lo[2]! + hi[2]!) / 2] : [0, 0, 0]
-  for (const p of pieces)
-    for (let i = 0; i < p.pos.length; i += 3) {
-      p.pos[i] = p.pos[i]! + shift[0]!
-      p.pos[i + 1] = p.pos[i + 1]! + shift[1]!
-      p.pos[i + 2] = p.pos[i + 2]! + shift[2]!
-    }
-
-  const groups = options.mergeByColour ? mergeByColour(pieces) : pieces
+  })
   const glb = writeGlb(groups)
-  const size: [number, number, number] = pieces.length ? [hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!] : [0, 0, 0]
   let triangles = 0
   for (const g of groups) triangles += g.idx.length / 3
-  return { glb, stats: { solids: meshes.length, skipped, meshes: groups.length, triangles, size } }
-}
-
-/** colours closer than this (per channel, 0..1) are the same paint: CAD exports jitter the last digit */
-const COLOUR_STEP = 1 / 64
-
-function mergeByColour(pieces: Piece[]): Piece[] {
-  const byKey = new Map<string, Piece[]>()
-  for (const p of pieces) {
-    const key = p.colour.map((c) => Math.round(c / COLOUR_STEP)).join(',')
-    const list = byKey.get(key)
-    if (list) list.push(p)
-    else byKey.set(key, [p])
-  }
-  const out: Piece[] = []
-  let n = 0
-  for (const list of byKey.values()) {
-    let verts = 0
-    let indices = 0
-    for (const p of list) {
-      verts += p.pos.length
-      indices += p.idx.length
-    }
-    const pos = new Float32Array(verts)
-    // a merged mesh keeps normals only if every piece had them; the renderer would otherwise mix lit and unlit
-    const nrm = list.every((p) => p.nrm) ? new Float32Array(verts) : null
-    const idx = new Uint32Array(indices)
-    let v = 0
-    let i = 0
-    for (const p of list) {
-      pos.set(p.pos, v)
-      if (nrm) nrm.set(p.nrm!, v)
-      const base = v / 3
-      for (let k = 0; k < p.idx.length; k++) idx[i + k] = p.idx[k]! + base
-      v += p.pos.length
-      i += p.idx.length
-    }
-    out.push({ name: `colour-${++n}`, colour: list[0]!.colour, pos, nrm, idx })
-  }
-  return out
+  return { glb, stats: { solids: meshes.length, skipped: processed.skipped, meshes: groups.length, triangles, size: processed.size } }
 }
 
 /** One node + mesh + material per piece, all in one binary buffer. */
@@ -237,23 +168,16 @@ function writeGlb(pieces: Piece[]): Uint8Array {
   const nodes: object[] = []
   for (const p of pieces) {
     const count = p.pos.length / 3
-    const min = [Infinity, Infinity, Infinity]
-    const max = [-Infinity, -Infinity, -Infinity]
-    for (let i = 0; i < p.pos.length; i += 3)
-      for (let k = 0; k < 3; k++) {
-        min[k] = Math.min(min[k]!, p.pos[i + k]!)
-        max[k] = Math.max(max[k]!, p.pos[i + k]!)
-      }
     const posView = bin.push(new Uint8Array(p.pos.buffer, p.pos.byteOffset, p.pos.byteLength), ARRAY_BUFFER)
     const attributes: Record<string, number> = { POSITION: accessors.length }
-    accessors.push({ bufferView: posView, componentType: FLOAT, count, type: 'VEC3', min, max })
+    accessors.push({ bufferView: posView, componentType: FLOAT, count, type: 'VEC3', min: p.min, max: p.max })
     if (p.nrm) {
       attributes.NORMAL = accessors.length
       accessors.push({ bufferView: bin.push(new Uint8Array(p.nrm.buffer, p.nrm.byteOffset, p.nrm.byteLength), ARRAY_BUFFER), componentType: FLOAT, count, type: 'VEC3' })
     }
     // 16-bit indices when they fit: half the index bytes on most single solids
     const small = count <= 0xffff
-    const idx = small ? Uint16Array.from(p.idx) : p.idx instanceof Uint32Array ? p.idx : Uint32Array.from(p.idx)
+    const idx = small ? Uint16Array.from(p.idx) : p.idx
     const idxView = bin.push(new Uint8Array(idx.buffer, idx.byteOffset, idx.byteLength), ELEMENT_ARRAY_BUFFER)
     const indices = accessors.length
     accessors.push({ bufferView: idxView, componentType: small ? UNSIGNED_SHORT : UNSIGNED_INT, count: idx.length, type: 'SCALAR' })

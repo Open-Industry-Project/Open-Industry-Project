@@ -260,12 +260,12 @@ describe('a project with tutorials', () => {
     expect(back.ok && back.project.tutorialImages).toEqual([{ name: 'gripper.png', data: PNG }])
   })
 
-  it('reads the same files as bytes in the desktop shell walk', () => {
+  it('reads the same files as bytes in the CLI folder walk', () => {
     expect(isBinaryProjectFile('tutorials/images/gripper.png')).toBe(true)
     expect(isBinaryProjectFile('tutorials/make-a-gripper.tutorial.json')).toBe(false)
     expect(isBinaryProjectFile('tutorials/images/drawing.svg')).toBe(false)
-    // the shell keeps a copy of the rule (plain Node cannot import this module)
-    const shell = readFileSync(resolve(__dirname, '../../../apps/desktop/projectFolderIo.cjs'), 'utf8')
-    expect(shell).toContain(String.raw`^tutorials\/images\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}\.(png|jpg|jpeg|webp|gif|mp4|webm)$`)
+    // scripts/lib/projectFolderIo.cjs keeps a copy of the rule (plain Node cannot import this module)
+    const reader = readFileSync(resolve(__dirname, '../../../scripts/lib/projectFolderIo.cjs'), 'utf8')
+    expect(reader).toContain(String.raw`^tutorials\/images\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}\.(png|jpg|jpeg|webp|gif|mp4|webm)$`)
   })
 })

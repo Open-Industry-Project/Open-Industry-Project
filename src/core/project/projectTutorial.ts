@@ -217,7 +217,7 @@ export type TutorialAdvance =
   | { when: 'tagSequence'; tags: string[]; equals?: TutorialValue }
   /** the program in the PLC panel compiles */
   | { when: 'programCompiles' }
-  /** the program compiles and names this outside its comments: a variable, a function block type such as TON, a keyword */
+  /** the program compiles and names this in code, outside strings, comments and pragmas */
   | { when: 'programUses'; name: string }
 
 /** three numbers: a direction, a size or a place, as X, Y, Z */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { partFingerprint } from './partOrigin'
 import type { PartPackage } from './partPackage'
-import { describeLibraryEntry, summarizeLibrary } from './partLibrarySummary'
+import { summarizeLibrary } from './partLibrarySummary'
 
 // only identity matters here: the fingerprint hashes whatever the package holds
 const pkg = (id: string, extra: Partial<PartPackage> = {}): PartPackage => ({ id, name: id, ...extra }) as PartPackage
@@ -14,7 +14,6 @@ describe('summarizeLibrary', () => {
     const copy = { ...builtIn, origin: { app: partFingerprint(builtIn) } }
     const [e] = summarizeLibrary([copy], builtInOf)
     expect(e).toEqual({ kind: 'builtInCopy', id: 'oip.diverter', version: partFingerprint(builtIn), status: 'upToDate' })
-    expect(describeLibraryEntry(e!)).toBe(`oip.diverter (version ${partFingerprint(builtIn)}, same as this app ships)`)
   })
 
   it('says when the app ships a newer version than the copy was made from', () => {
@@ -30,7 +29,6 @@ describe('summarizeLibrary', () => {
       { kind: 'authored', id: 'acme.sorter' },
       { kind: 'authored', id: 'acme.heavy-diverter', madeFrom: 'oip.diverter' },
     ])
-    expect(describeLibraryEntry({ kind: 'authored', id: 'acme.heavy-diverter', madeFrom: 'oip.diverter' })).toBe('acme.heavy-diverter (made from oip.diverter)')
   })
 
   it('counts a stamped copy this app does not ship, and an unstamped copy under a built-in id, as built-in copies', () => {
@@ -39,6 +37,5 @@ describe('summarizeLibrary', () => {
     const [a, b] = summarizeLibrary([gone, unstamped], builtInOf)
     expect(a).toEqual({ kind: 'builtInCopy', id: 'oip.retired', version: '1:abc', status: 'notInThisApp' })
     expect(b).toMatchObject({ kind: 'builtInCopy', id: 'oip.diverter', status: 'sameIdDifferentPart' })
-    expect(describeLibraryEntry(b!)).toContain('version not recorded')
   })
 })

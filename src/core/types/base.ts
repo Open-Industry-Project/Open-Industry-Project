@@ -270,6 +270,8 @@ export interface TagRefParamSpec {
   dir?: 'in' | 'out'
   /** the ST scalar the tag carries (the SDK's `ParamSpec.stType`) - pairs with {@link dir} */
   stType?: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING'
+  /** A single base name binds this many zero-based array elements. */
+  length?: number
   /** the unit of the value the tag carries (the SDK's `ParamSpec.unit`): `'m/s'`, `'FPM'`, `'m'`. A setpoint tag
    *  that declares none takes its {@link setpointFor} param's. Shown as declared: the program reads and writes the
    *  value in it, so the scene's Units never convert it. */
@@ -379,9 +381,8 @@ export interface PartDef {
   /** true hides the type from the catalog palette (created another way, e.g. a Group node) */
   noCatalog?: boolean
   /**
-   * Catalog card glyph for a type with no 3-D form to picture (an annotation). Declaring it opts the type out
-   * of the thumbnail path entirely - no `/thumbnails/<type>.webp` to fetch, nothing for the boot warm to
-   * prefetch, and no offscreen render when that fetch 404s. Omit for anything that can actually be drawn.
+   * Inspector glyph for a type with no 3-D form, such as a group or an annotation.
+   * These types need no thumbnail fetch or offscreen render.
    */
   glyph?: string
 }
@@ -417,9 +418,9 @@ export const BELT_MAX_TILT_DEG = 89
 
 // device geometry, shared by the procedural visuals and partFootprint so they can't drift.
 // sensors aim their beam along local +Z from the lens at (0, SENSOR_EMIT_Y, SENSOR_EMIT_Z).
-// SENSOR_HEIGHT is every sensor's overall height. The emit point is the photoeye's (the diffuse
-// and colour sensors, whose housing examples/parts/_shared/sensorPhotoeye.js draws with its lens face at
-// SENSOR_EMIT_Z); the laser's deeper housing declares its own.
+// SENSOR_HEIGHT is every sensor's overall height. The emit point is the photoeye's (examples/parts/diffuse-sensor
+// and color-sensor, which draw the same housing with its lens face at SENSOR_EMIT_Z); the laser's deeper housing
+// declares its own.
 export const SENSOR_HEIGHT = 0.16
 export const SENSOR_EMIT_Y = 0.1
 export const SENSOR_EMIT_Z = 0.037
@@ -441,10 +442,8 @@ export const CONVEYOR_BODY_THICKNESS = 0.15
  *  most the sagitta: 6 mm at a 1.6 m radius. The guards and the footprint step by the same limit, so a deck's
  *  collision, its walls and its plan extent are cut at the same places. */
 export const MAX_SEGMENT_DEG = 10
-// Surface frictions are material-based. Jolt combines two bodies' frictions as the
-// geometric mean sqrt(a·b), not their product; constants tuned for a product (roller
-// 0.8 / belt 0.5) nearly double the effective grip. Values are chosen
-// so the combined result comes out near real material pairs (box-on-belt ≈ 0.59,
+// The contact solver combines friction as a geometric mean. Choose coefficients
+// so the result comes out near real material pairs (box-on-belt ≈ 0.59,
 // box-on-roller ≈ 0.42) and belts hold a stopped ~30° incline (μ_eff ≥ tan θ).
 /** roller running surface - steel roller shell, slips more than a belt */
 export const CONVEYOR_FRICTION = 0.35
@@ -465,7 +464,7 @@ export const STAIRS_STANDARD_RISE = 0.178
 export const STAIRS_STANDARD_TREAD = 0.28
 /** top landing depth (m) of the SDK stair flight - the flat plate at the flight top that a deck connection
  *  raises flush to the deck. 0.76 m = 30 in, OSHA 1910.25(b)(4)'s minimum landing depth; must equal
- *  examples/parts/stairs/part.js LANDING. */
+ *  the depth of the link `landing` in examples/parts/stairs/rig.json. */
 export const STAIRS_LANDING_DEPTH = 0.76
 /** the minimum stair size - the shortest rise a flight is allowed */
 export const STAIRS_MIN_RISE = 0.3
@@ -668,9 +667,7 @@ export const MAX_BOXES = 200
 export const DEFAULT_SIM_HZ = 60
 /**
  * The slowest step rate a project may choose. A slower step makes the PLC react later and lets fast cargo travel
- * further between contact checks. A loaded pallet is not what sets it: 1500 kg and 3000 kg of cases on a pallet ride
- * a roller deck within 1 mm from 20 Hz up, sink 4 cm at 15 Hz and fall through at 10 (sim/conveyorContacts.ts
- * STACK_MASS_FACTOR). Nothing else is measured below 60.
+ * further between contact checks. Factory tests cover 60 Hz and above.
  */
 export const MIN_SIM_HZ = 60
 /**

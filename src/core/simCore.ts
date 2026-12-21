@@ -32,6 +32,17 @@ export interface Measurements {
   avgCycleSeconds: number
 }
 
+export function lineMeasurements(simSeconds: number, spawnedTotal: number, liveCount: number,
+  completedTotal: number, cycleSeconds: number): Measurements {
+  const perMin = (n: number) => simSeconds > 0 ? (n / simSeconds) * 60 : 0
+  return {
+    simSeconds, spawnedTotal, completedTotal, liveCount,
+    throughputPerMin: perMin(completedTotal),
+    spawnThroughputPerMin: perMin(spawnedTotal),
+    avgCycleSeconds: completedTotal > 0 ? cycleSeconds / completedTotal : 0,
+  }
+}
+
 /**
  * A deterministic, fixed-timestep simulation and the single authoritative source of state +
  * measurements.

@@ -10,14 +10,37 @@
 // is a Proxy, so `table[key]` and `key in table` work as on the object it replaces. Listing its keys through the
 // Proxy is slow at that size (the engine checks the list), so code that lists them uses the helpers here.
 //
-// A table that is a plain object (the walker engine's, a remote controller's, a followed run's) goes through the same
-// helpers and is read as the object it is.
+// Remote controllers and followed runs can supply plain objects to the same helpers.
 
 /** a value as a watch table holds it (plc `TagValue`, which this layer cannot import) */
 export type WatchValue = number | boolean | string
 
-/** How a value is stored at its address: the view it is read through (plc/typed/arena.ts `load`). */
+/** The spelling of a generated element key. A malformed path must never select another cell. */
+export function arrayIndex(text: string): number {
+  const n = Number(text)
+  return Number.isInteger(n) && n >= -2147483648 && n <= 2147483647 && String(n) === text ? n : NaN
+}
+
+/** How a value is stored at its address: the view it is read through (engine/plc-host). */
 export const WATCH_KIND = { BOOL: 0, I8: 1, U8: 2, I16: 3, U16: 4, I32: 5, U32: 6, F32: 7, F64: 8, STRING: 9, I64: 10, U64: 11 } as const
+
+/** Map an IEC scalar type name to its WATCH_KIND storage code. */
+export function watchKindOf(t: string): number {
+  switch (t) {
+    case 'BOOL': return WATCH_KIND.BOOL
+    case 'SINT': return WATCH_KIND.I8
+    case 'USINT': case 'BYTE': return WATCH_KIND.U8
+    case 'INT': return WATCH_KIND.I16
+    case 'UINT': case 'WORD': return WATCH_KIND.U16
+    case 'DINT': return WATCH_KIND.I32
+    case 'UDINT': case 'DWORD': return WATCH_KIND.U32
+    case 'REAL': return WATCH_KIND.F32
+    case 'LREAL': case 'TIME': case 'DATE': case 'TOD': case 'DT': return WATCH_KIND.F64
+    case 'STRING': case 'WSTRING': case 'USTRING': case 'CHAR': case 'WCHAR': case 'UCHAR': return WATCH_KIND.STRING
+    case 'LINT': case 'LTIME': case 'LDATE': case 'LTOD': case 'LDT': return WATCH_KIND.I64
+    default: return WATCH_KIND.U64
+  }
+}
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER)
 
@@ -43,6 +66,7 @@ export function isWatchWord(v: WatchValue | undefined): v is number | string {
  * the bit operators see 32 bits of a number, and a 64-bit word reaches bit 63.
  */
 export function watchBit(v: WatchValue | undefined, n: number): boolean | undefined {
+  if (!Number.isInteger(n) || n < 0 || n >= 64) return undefined
   if (typeof v === 'number') return n < 32 ? ((v >>> n) & 1) === 1 : Number.isInteger(v) && ((BigInt(v) >> BigInt(n)) & 1n) === 1n
   return isWideDigits(v) ? ((BigInt(v) >> BigInt(n)) & 1n) === 1n : undefined
 }
@@ -83,8 +107,10 @@ export interface WatchRange {
 /** What a table that is not a plain object reads from. */
 interface WatchSource {
   readonly keys: readonly string[]
+  isEmpty(): boolean
   has(key: string): boolean
   get(key: string): WatchValue | undefined
+  kind?(key: string): number | undefined
   forEach(fn: (key: string, value: WatchValue) => void): void
   /** set `key` in place, when the source can: a write shown before the frame that confirms it */
   put?(key: string, value: WatchValue): boolean
@@ -200,11 +226,11 @@ function descend(range: WatchRange, rest: string): Found | null {
       if (at.length !== shape.dims.length) return null
       for (let k = 0; k < at.length; k++) {
         const d = shape.dims[k]!
-        const n = /^-?[0-9]+$/.test(at[k]!) ? Number(at[k]) : NaN
+        const n = arrayIndex(at[k]!)
         if (!(n >= d.lo && n <= d.hi)) return null
         addr += (n - d.lo) * d.stride
       }
-      key += `[${at.map(Number).join(',')}]`
+      key += rest.slice(i, end + 1)
       shape = shape.elem
       i = end + 1
     } else if ('fields' in shape) {
@@ -250,6 +276,9 @@ class MemorySource implements WatchSource {
   readonly #f64: Float64Array
   readonly #i64: BigInt64Array
   readonly #u64: BigUint64Array
+  // STRING capacity isn't in a watch layout. Show pending text separately
+  // until the next frame supplies the stored value and its actual length.
+  #pendingText?: Map<number, string>
 
   constructor(layout: WatchLayout, bytes: ArrayBuffer) {
     this.#layout = layout
@@ -269,12 +298,21 @@ class MemorySource implements WatchSource {
     return this.#layout.keys
   }
 
+  isEmpty(): boolean {
+    return this.keys.length === 0 && !this.#layout.ranges?.length
+  }
+
   has(key: string): boolean {
     return indexOf(this.#layout).has(key) || locate(this.#layout, key, false) !== null
   }
 
   lists(key: string): boolean {
     return indexOf(this.#layout).has(key)
+  }
+
+  kind(key: string): number | undefined {
+    const i = indexOf(this.#layout).get(key)
+    return i === undefined ? locate(this.#layout, key, false)?.kind : this.#layout.kinds[i]
   }
 
   get(key: string): WatchValue | undefined {
@@ -352,6 +390,11 @@ class MemorySource implements WatchSource {
       else this.#u64[addr >> 3] = BigInt.asUintN(64, wide)
       return true
     }
+    if (kind === WATCH_KIND.STRING && typeof value === 'string') {
+      this.#pendingText ??= new Map()
+      this.#pendingText.set(addr, value)
+      return true
+    }
     if (kind === WATCH_KIND.STRING || typeof value === 'string') return false
     const n = typeof value === 'boolean' ? (value ? 1 : 0) : value
     switch (kind) {
@@ -383,6 +426,8 @@ class MemorySource implements WatchSource {
       case WATCH_KIND.U64: return wideValue(this.#u64[addr >> 3]!)
       default: {
         // a STRING: its length, then that many UTF-16 code units
+        const pending = this.#pendingText?.get(addr)
+        if (pending !== undefined) return pending
         const at = addr >> 1
         const n = this.#u16[at]!
         let s = ''
@@ -402,6 +447,10 @@ class OverlaySource implements WatchSource {
     private readonly over: Readonly<Record<string, WatchValue>>,
   ) {}
 
+  isEmpty(): boolean {
+    return watchIsEmpty(this.under) && watchIsEmpty(this.over)
+  }
+
   get keys(): readonly string[] {
     if (!this.#keys) {
       const keys = [...watchKeysOf(this.under)]
@@ -413,12 +462,16 @@ class OverlaySource implements WatchSource {
   }
 
   has(key: string): boolean {
-    return watchHas(this.over, key) || Object.hasOwn(this.under, key)
+    return watchHas(this.over, key) || watchHas(this.under, key)
   }
 
   get(key: string): WatchValue | undefined {
     if (watchHas(this.over, key)) return this.over[key]
-    return Object.hasOwn(this.under, key) ? this.under[key] : undefined
+    return watchHas(this.under, key) ? this.under[key] : undefined
+  }
+
+  kind(key: string): number | undefined {
+    return watchKind(watchHas(this.over, key) ? this.over : this.under, key)
   }
 
   forEach(fn: (key: string, value: WatchValue) => void): void {
@@ -426,27 +479,34 @@ class OverlaySource implements WatchSource {
   }
 
   elementKey(name: string): string | null {
-    return watchElementKey(this.over, name)
+    const a = watchElementKey(this.over, name)
+    const b = watchElementKey(this.under, name)
+    if (!a || !b || a === b) return a ?? b
+    // A bare element with two instance owners is ambiguous.
+    const key = name.toUpperCase()
+    return a.toUpperCase() === key ? a : b.toUpperCase() === key ? b : null
   }
 
   elementsUnder(name: string, max: number): { keys: string[]; more: number } | null {
-    return watchElementsUnder(this.over, name, max)
+    return watchElementsUnder(this.over, name, max) ?? watchElementsUnder(this.under, name, max)
   }
 
   readArray(name: string, out: WatchValue[]): boolean {
-    return readUnlistedArray(this.over, name, out)
+    return readUnlistedArray(this.over, name, out) || readUnlistedArray(this.under, name, out)
   }
 
   readOnly(name: string): boolean {
-    return watchReadOnly(this.over, name)
+    return watchReadOnly(watchHas(this.over, name) ? this.over : this.under, name)
   }
 
   holdsBits(name: string): boolean {
-    return watchHoldsBits(this.over, name)
+    // An untyped layer allows bit forces. Only ask it about keys it owns.
+    const key = this.has(name) ? name : this.elementKey(name)
+    return key !== null && watchHoldsBits(watchHas(this.over, key) ? this.over : this.under, key)
   }
 
   given(name: string): 'kept' | 'edge' | null {
-    return watchGiven(this.over, name)
+    return watchGiven(watchHas(this.over, name) ? this.over : this.under, name)
   }
 }
 
@@ -469,6 +529,36 @@ export function refuseWatchListing(on: boolean): void {
 }
 type Target = { [SOURCE]: WatchSource }
 const sources = new WeakMap<object, WatchSource>()
+const declarations = new WeakMap<object, Pick<WatchSource, 'kind'>>()
+
+/** A compact JSON watch carries values alone. Reuse the declaration types
+ * from the validation compile without adding them to every frame. */
+export function markWatchKinds(
+  table: Readonly<Record<string, WatchValue>>,
+  from: Readonly<Record<string, WatchValue>> | ((name: string) => number | undefined),
+): void {
+  if (sources.has(table) || declarations.has(table)) return
+  const source = typeof from === 'function' ? { kind: from } : sources.get(from) ?? declarations.get(from)
+  if (source) declarations.set(table, source)
+}
+
+/** The declared WATCH_KIND, including an unlisted array element or block pin.
+ * A string of digits alone cannot distinguish a STRING from a wide integer. */
+export function watchKind(table: Readonly<Record<string, WatchValue>>, key: string): number | undefined {
+  return (sources.get(table) ?? declarations.get(table))?.kind?.(key)
+}
+
+/** Bit selectors on a declared word cannot reach past its storage.
+ * For an untyped value watchBit still checks the value itself. */
+export function watchBitWidth(table: Readonly<Record<string, WatchValue>>, name: string): number {
+  switch (watchKind(table, name)) {
+    case WATCH_KIND.I8: case WATCH_KIND.U8: return 8
+    case WATCH_KIND.I16: case WATCH_KIND.U16: return 16
+    case WATCH_KIND.I32: case WATCH_KIND.U32: return 32
+    case WATCH_KIND.I64: case WATCH_KIND.U64: case undefined: return 64
+    default: return 0
+  }
+}
 
 const handler: ProxyHandler<Target> = {
   get: (t, p) => (typeof p === 'string' ? t[SOURCE].get(p) : undefined),
@@ -509,6 +599,9 @@ class LazySource implements WatchSource {
   #built(): Readonly<Record<string, WatchValue>> {
     return (this.#table ??= this.build())
   }
+  isEmpty(): boolean {
+    return watchIsEmpty(this.#built())
+  }
   get keys(): readonly string[] {
     return (this.#keys ??= watchKeysOf(this.#built()))
   }
@@ -518,6 +611,9 @@ class LazySource implements WatchSource {
   get(key: string): WatchValue | undefined {
     const table = this.#built()
     return watchHas(table, key) ? table[key] : undefined
+  }
+  kind(key: string): number | undefined {
+    return watchKind(this.#built(), key)
   }
   forEach(fn: (key: string, value: WatchValue) => void): void {
     forEachWatchValue(this.#built(), fn)
@@ -561,15 +657,15 @@ export function watchKeysOf(table: Readonly<Record<string, WatchValue>>): readon
   return sources.get(table)?.keys ?? Object.keys(table)
 }
 
-/** How many values the table holds. */
+/** How many values the table lists. Compact array elements are available by name only. */
 export function watchKeyCount(table: Readonly<Record<string, WatchValue>>): number {
   return watchKeysOf(table).length
 }
 
-/** Does the table hold nothing? Without listing the keys of a plain object. */
+/** Does the table hold nothing, even by name? Without listing the keys of a plain object. */
 export function watchIsEmpty(table: Readonly<Record<string, WatchValue>>): boolean {
   const source = sources.get(table)
-  if (source) return source.keys.length === 0
+  if (source) return source.isEmpty()
   for (const k in table) if (Object.hasOwn(table, k)) return false
   return true
 }

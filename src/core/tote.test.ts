@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_TOTE_STANDARD, TOTE_FOOT_H, TOTE_RIM_DEPTH, TOTE_SIZE, TOTE_STANDARDS, toteCollider, toteSizeOf, toteStandardSize } from './tote'
 import { CARGO_KIND_TOTE, cargoFriction, cargoKindName, cargoView, cargoSeatOn } from './frame'
 import { PACKAGE_FORMAT } from './parts/partPackage'
+import { instantiatePartScript } from './parts/partScript'
 import type { PartPackage } from './parts/partPackage'
 import { registerPackage } from './parts/partRegistry'
 import type { PartInstance } from './types'
@@ -38,9 +39,13 @@ describe('tote sizes', () => {
   })
 
   it('offers the part the same sizes it describes', () => {
-    const behavior = readFileSync(join(repo, 'libraries', 'containers', 'tote', 'behavior.js'), 'utf8')
-    for (const s of TOTE_STANDARDS) expect(behavior).toContain(`{ value: '${s.value}', label: '${s.label}' }`)
-    expect(behavior).toContain(`default: '${DEFAULT_TOTE_STANDARD}'`)
+    const behavior = readFileSync(join(repo, 'libraries', 'containers', 'tote', 'behavior.oips'), 'utf8')
+    const { def, error } = instantiatePartScript(behavior)
+    expect(error).toBe('')
+    expect(def?.params?.size).toMatchObject({
+      type: 'enum', default: DEFAULT_TOTE_STANDARD,
+      options: TOTE_STANDARDS.map(({ value, label }) => ({ value, label })),
+    })
   })
 
   it('snaps a spawn to a standard size within 6 mm and keeps any other size', () => {

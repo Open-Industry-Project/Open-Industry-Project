@@ -53,6 +53,14 @@ describe('the table a scene makes', () => {
     expect(s7Endpoint({ host: '192.168.0.1', port: 102, rack: 0, slot: 1 })).toBe('192.168.0.1 (rack 0, slot 1)')
     expect(s7Endpoint({ host: '127.0.0.1', port: 1102, rack: 0, slot: 2 })).toBe('127.0.0.1:1102 (rack 0, slot 2)')
   })
+
+  it('leaves a text tag out by an area address and by a data block address, with the reason', () => {
+    for (const out of ['%QW4', 'DB1.DBW4']) {
+      const r = s7ClientFromTags({ host: '10.0.0.7' }, [{ name: '%QW2', type: 'INT' }, { name: out, type: 'STRING' }])
+      expect(r.io.points.map((p) => p.tag)).toEqual(['%QW2'])
+      expect(r.problems).toEqual([{ tag: out, message: expect.stringMatching(/carry text/) }])
+    }
+  })
 })
 
 describe('data blocks', () => {

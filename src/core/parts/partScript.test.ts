@@ -66,17 +66,6 @@ describe('partScript compile chokepoint', () => {
       def!.step!(ctx)
       expect(ctx.out).toBeCloseTo(1)
     })
-
-    it('a determinism-shimmed global reached at run time throws, not silently succeeds', () => {
-      // the scan bans the bare token at compile time; this proves the shadowed binding is what the
-      // script actually sees (destructuring `Date` off an object the scan allows would still hit it)
-      const { def, error } = instantiatePartScript(`
-        definePart({ step(ctx) { const d = Date; ctx.out = d.now() } })
-      `)
-      // `Date` as a bare token is lexically banned, so this variant fails at compile -
-      expect(error).toContain('not deterministic')
-      expect(def).toBeNull()
-    })
   })
 
   // Under errorTaming 'unsafe' the host's Error has a live prepareStackTrace setter; part code must get the

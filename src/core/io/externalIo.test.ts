@@ -163,6 +163,17 @@ describe('the table a scene wired to addresses makes', () => {
     ])
     expect(validateExternalIo(io).ok).toBe(true)
   })
+
+  it('leaves a text tag out as server and as client, with the reason', () => {
+    const tags = [{ name: '%QW1', type: 'INT' as const }, { name: '%QW3', type: 'STRING' as const }]
+    for (const r of [
+      modbusServerFromTags({ host: '127.0.0.1', port: 5020 }, tags),
+      modbusClientFromTags({ host: '127.0.0.1', port: 502 }, tags),
+    ]) {
+      expect(r.io.points.map((p) => p.tag)).toEqual(['%QW1'])
+      expect(r.problems).toEqual([{ tag: '%QW3', message: expect.stringMatching(/carry text/) }])
+    }
+  })
 })
 
 describe('two tags on one register', () => {

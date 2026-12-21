@@ -65,4 +65,37 @@ describe('the exact tag history', () => {
     expect(h.valueAt('Other', MAX_TAG_CHANGES)?.value).toBe('kept')
     expect(h.valueAt('Count', MAX_TAG_CHANGES + 9)?.value).toBe(MAX_TAG_CHANGES + 9)
   })
+
+  it('preserves strings and writer order when a trim folds simultaneous changes', () => {
+    const h = new TagChangeHistory()
+    h.accept([
+      { t: 0, tag: 'Mode', value: 'waiting', part: 'a' },
+      { t: 0, tag: 'Mode', value: false },
+      { t: 0, tag: 'Mode', value: '送信中', part: 'a' },
+      { t: 1, tag: 'Speed', value: -0.75, part: 'a' },
+      { t: 1, tag: 'Mode', value: '', part: 'b' },
+    ])
+    h.trimBefore(1)
+    expect(h.valueAt('Mode', 1, 'unknown')?.value).toBe(false)
+    expect(h.valueAt('Mode', 1, 'a')?.value).toBe('送信中')
+    expect(h.partTagsAt('a', 1)).toEqual({ Mode: '送信中', Speed: -0.75 })
+    expect(h.changesOf('Mode', 1, 1)).toEqual([{ t: 1, tag: 'Mode', value: '', part: 'b' }])
+    expect(h.clip(1, 2).changes).toEqual([])
+    expect(h.clip(1, 2).start).toHaveLength(4)
+  })
+
+  it('keeps the last unrecorded change through a trim, independent of other runs', () => {
+    const h = run(), other = run()
+    h.record(false, 2.5)
+    h.accept([{ t: 3, tag: 'Run', value: false }])
+    h.record(true, 4)
+    expect(h.valueAt('Run', 4)?.value).toBe(false)
+    h.trimBefore(4)
+    expect(h.valueAt('Run', 4)?.value).toBe(false)
+    expect(h.clip(4, 4).start).toContainEqual({ t: 3, tag: 'Run', value: false })
+    h.clear()
+    expect(h.exactFrom).toBe(0)
+    expect(h.has('Run')).toBe(false)
+    expect(other.valueAt('Run', 4)?.value).toBe(true)
+  })
 })

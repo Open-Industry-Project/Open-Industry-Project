@@ -381,9 +381,10 @@ export function pilotUsable(part: PartInstance): boolean {
  * to a listed option, colours to a valid hex, lists to their element rules), coerces the
  * transform to finite numbers, and fills missing params with their defaults. Structure
  * (id/type/uniqueness/one-building) is the caller's job; this only sanitizes a single,
- * already-typed part's fields. Returns a fresh part.
+ * already-typed part's fields. An authored edit can decline repairs so a
+ * mistyped value fails at its source. Returns a fresh part.
  */
-export function normalizePart(part: PartInstance): PartInstance {
+export function normalizePart(part: PartInstance, options?: { rejectRepairs: boolean }): PartInstance {
   const src = part.params as unknown as Record<string, unknown>
   // Custom parts resolve their specs from the runtime package registry (no scene context here); an
   // unregistered package yields no specs, so params pass through empty rather than crashing.
@@ -397,7 +398,14 @@ export function normalizePart(part: PartInstance): PartInstance {
     if (pkg) stock = magazineStockKeys(pkg)
   }
   const params: Record<string, ParamValue> = {}
-  for (const spec of specs) params[spec.key] = validateParam(spec, src[spec.key])
+  for (const spec of specs) {
+    const value = validateParam(spec, src[spec.key])
+    if (options?.rejectRepairs) {
+      const why = paramRepair(spec, src[spec.key], value)
+      if (why) throw Error(part.id + '.params.' + spec.key + ': ' + why)
+    }
+    params[spec.key] = value
+  }
   // a magazine's starting amount is not a declared param (see validateScene)
   if (stock)
     for (const key of stock) {
@@ -631,7 +639,7 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
   if (errors.length > 0) return { ok: false, errors }
   // a bundled PLC program (optional): accepted only as a string; a malformed value is
   // ignored rather than rejected, matching the lenient drop-unknown-fields handling above
-  const stProgram = typeof root.stProgram === 'string' ? root.stProgram : undefined
+  let stProgram = typeof root.stProgram === 'string' ? root.stProgram : undefined
   if (root.stProgram !== undefined && stProgram === undefined) repairs.push('stProgram is not a string, so it is ignored')
   const stScanMs = typeof root.stScanMs === 'number' && Number.isFinite(root.stScanMs) ? root.stScanMs : undefined
   // the program's controller table rides with it too, but unlike the program it is checked, and a
@@ -641,6 +649,7 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
     const checked = validateController(root.controller)
     if (!checked.ok) return { ok: false, errors: checked.errors }
     controller = checked.controller
+    if (controller.devices?.length) stProgram ??= ''
   }
   if (controller !== undefined && stProgram === undefined) repairs.push('controller is ignored: the file has no stProgram for it to run')
   // the program's dialect: a malformed one refuses the file like a malformed table, but one this build does not know
@@ -742,15 +751,22 @@ export function savedParts(parts: readonly PartInstance[], packages: readonly Pa
   })
 }
 
-/**
- * A scene file: its parts ({@link savedParts}), 2-space indent, trailing newline.
- *
- * A non-empty `stProgram` is appended as a top-level field so a shared/exported scene
- * carries its PLC control logic, not just the layout. Empty/undefined is omitted (no
- * program to bundle), and validateScene then leaves an importer's program untouched.
- * `stScanMs` (the program's authored cycle time) rides with it, and only with it - a scan
- * time without a program is meaningless, so it is omitted whenever the program is.
- */
+/** A scene or project with device PLCs carries their configuration even when the line PLC has no code.
+ *  Otherwise an empty program is omitted so importing a layout leaves the current program untouched. */
+export function storedProgram(stProgram?: string, stScanMs?: number, controller?: Controller | null): {
+  stProgram?: string
+  stScanMs?: number
+  controller?: Controller
+} {
+  if (!stProgram && !controller?.devices?.length) return {}
+  return {
+    stProgram: stProgram ?? '',
+    ...(typeof stScanMs === 'number' && Number.isFinite(stScanMs) ? { stScanMs } : {}),
+    ...(controller ? { controller } : {}),
+  }
+}
+
+/** A scene file: its parts ({@link savedParts}) and program, 2-space indent, trailing newline. */
 export function serializeScene(
   scene: SceneJSON,
   stProgram?: string,
@@ -779,13 +795,7 @@ export function serializeScene(
         // the scene's Units and its controllers (SceneJSON.units, .plcs) are part of the document, like its parts
         ...sceneSettings(scene),
         ...(scene.packages && scene.packages.length > 0 ? { packages: scene.packages } : {}),
-        ...(typeof stProgram === 'string' && stProgram !== ''
-          ? {
-              stProgram,
-              ...(typeof stScanMs === 'number' && Number.isFinite(stScanMs) ? { stScanMs } : {}),
-              ...(controller ? { controller } : {}),
-            }
-          : {}),
+        ...storedProgram(stProgram, stScanMs, controller),
         ...(dialect !== undefined ? { stDialect: dialect } : {}),
         ...(hz !== DEFAULT_SIM_HZ ? { simHz: hz } : {}),
       },

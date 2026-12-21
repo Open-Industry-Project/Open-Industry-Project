@@ -3,6 +3,9 @@ import type { SdkPart, PartInstance } from '../types'
 import type { PartPackage } from '../parts/partPackage'
 import { clearPackages, registerPackage } from '../parts/partRegistry'
 import { computeSceneOpenings, deriveGuardOpenings, keptSegments } from './guardOpenings'
+import { deriveGuardExtents } from './guardExtents'
+import { moverCuts } from './guardJunctions'
+import { bedView, beltProfile } from '../conveyor/conveyorBeds'
 import { toLocalXZ, toWorldXZ } from '../parts/partGeometry'
 import { PACKAGE_FORMAT } from '../parts/partPackage'
 
@@ -123,6 +126,40 @@ describe('deriveGuardOpenings', () => {
   })
   afterEach(() => clearPackages())
 
+  it('keeps cuts paired with their mover across misses, device contacts and edits', () => {
+    registerPackage(diverterPkg())
+    const host = belt('host', 0, 0)
+    const left = sdkRoller('left', 1, -1.3, -Math.PI / 2)
+    const right = sdkRoller('right', 3, 1.3, Math.PI / 2)
+    const miss = sdkRoller('miss', 1, 10, Math.PI / 2)
+    const push = diverter('push', 1)
+    const cuts = deriveGuardOpenings(host, [miss, left, push, right])
+    expect(cuts.left).toEqual([[0.69, 1.31]])
+    expect(cuts.right).toEqual([[0.625, 1.375], [2.69, 3.31]])
+    expect(deriveGuardExtents(miss, [host])).toEqual({})
+    const rails = moverCuts(left, host)
+    expect(rails.filter(c => c.kind === 'rail')).toHaveLength(2)
+    expect(deriveGuardExtents(right, [host]).rightFront).toBeCloseTo(0.99)
+    const moved = { ...right, position: [2, 0.75, 1.3] as [number, number, number] }
+    expect(deriveGuardOpenings(host, [moved, left]).right).toEqual([[1.69, 2.31]])
+    expect(moverCuts(left, host)).toBe(rails)
+    expect(moverCuts(moved, host)).not.toBe(moverCuts(right, host))
+    clearPackages()
+    registerPackage(customBeltPkg())
+    registerPackage(sdkRollerPkg())
+    expect(moverCuts(left, host)).not.toBe(rails)
+    expect(moverCuts(left, host)).toEqual(rails)
+  })
+
+  it('reuses the belt profile when a placement moves and replaces it on resize', () => {
+    const host = belt('host', 0, 0)
+    const path = (p: SdkPart) => beltProfile(bedView(p, 'path')!).path
+    expect(path({ ...host, rotationY: 1 })).toBe(path(host))
+    const longer = belt('host', 0, 0, 0, 6)
+    expect(path(longer)).not.toBe(path(host))
+    expect(path(longer).topLength).toBe(6)
+  })
+
   it('opens the side a perpendicular conveyor butts against', () => {
     // belt-like host: bed runs host-local x 0..4; place the contact mid-bed at x=2. a centre-origin roller
     // (length 2, front end at local x=1) rotated π/2 lands its front on the host's +Z edge (z=0.3).
@@ -226,19 +263,6 @@ describe('computeSceneOpenings', () => {
 
 describe('belt-like custom/SDK hosts + openers', () => {
   afterEach(() => clearPackages())
-
-  it('a belt-like custom host opens its guard where a neighbour butts', () => {
-    registerPackage(customBeltPkg())
-    registerPackage(sdkRollerPkg())
-    const host = belt('host', 0, 0)
-    const incoming = sdkRoller('in', 2, 0.3 + 1, Math.PI / 2, 2) // butts host +Z edge mid-bed (x=2)
-    const op = deriveGuardOpenings(host, [host, incoming])
-    expect(op.left).toEqual([])
-    expect(op.right).toHaveLength(1)
-    expect(op.right[0]![0]).toBeCloseTo(1.69, 2)
-    expect(op.right[0]![1]).toBeCloseTo(2.31, 2)
-    expect([...computeSceneOpenings([host, incoming]).keys()]).toEqual(['host'])
-  })
 
   it('a belt-like custom part is an opener - a belt-like host it butts gets the opening', () => {
     // two flat length-4 belts butted end-to-side: the custom belt 'in' (tail-origin front end at +X 4.25) is

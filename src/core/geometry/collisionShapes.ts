@@ -1,16 +1,17 @@
-import { rotateXZ } from '../transforms'
 import { conveyorSpeedParams } from '../conveyor/conveyorDirection'
-import { bedOf, bedView, DEG, partFootprint, rectangleBedOf, resolveInclineRad } from '../parts/partGeometry'
-import { beltColliders, buildBeltPath } from '../conveyor/beltPath'
+import { bedOf, bedView, partFootprint, rectangleBedOf, resolveInclineRad } from '../parts/partGeometry'
+import { beltColliders, buildBeltPath, type BeltPath } from '../conveyor/beltPath'
+import { beltProfile } from '../conveyor/conveyorBeds'
+import { rustSdkCurvedDeckSubs } from './partGeometryKernel'
 import { sweepDeckSubs } from './sweepColliders'
 import type { BeltSegmentSpec } from '../types'
-import { ARC_END_EXT, BELT_MIN_RUN_LENGTH, CONVEYOR_BODY_THICKNESS, GUARD_COLLISION_THICKNESS, MAX_SEGMENT_DEG } from '../types'
+import { ARC_END_EXT, BELT_MIN_RUN_LENGTH, GUARD_COLLISION_THICKNESS } from '../types'
 import type { PartInstance } from '../types'
 
 /**
  * Engine-agnostic collision-shape model: the single source of truth for a part's
  * *physical* geometry (as opposed to its cosmetic render mesh). The sim layer
- * (`SimWorld`) turns these into Jolt bodies; the editor builds invisible raycast
+ * (`SimWorld`) turns these into physics bodies. The editor builds invisible raycast
  * proxies from the same definitions, so drop placement and physics can never
  * drift from one another.
  */
@@ -62,7 +63,7 @@ export type ConveyorEntry =
 /**
  * One sub-shape of a compound conveyor body: a CollisionShape that also carries a
  * surface-velocity entry. Collecting a conveyor's whole running surface into one
- * body lets Jolt's enhanced internal edge removal suppress the ghost collisions
+ * body lets the Rust contact filter suppress internal edges
  * that arise at the seams between the many convex facets (curve chords, belt run
  * boxes + bend prisms).
  */
@@ -110,8 +111,12 @@ export function guardColliderCrossSection(authoredHalfThickness: number): { hz: 
  * (segments + height + width) instead of a BeltConveyorPart.
  */
 export function beltDeckSubsLocal(segments: readonly BeltSegmentSpec[], height: number, width: number, minRun = BELT_MIN_RUN_LENGTH): ConveyorSubShape[] {
+  return beltDeckFacets(buildBeltPath(segments, height), width, minRun)
+}
+
+function beltDeckFacets(path: BeltPath, width: number, minRun = BELT_MIN_RUN_LENGTH): ConveyorSubShape[] {
   const subs: ConveyorSubShape[] = []
-  for (const c of beltColliders(buildBeltPath(segments, height), minRun)) {
+  for (const c of beltColliders(path, minRun)) {
     const entry: ConveyorEntry = { kind: 'linear', vx: 0, vy: 0, vz: 0, tan: { x: c.tanX, y: c.tanY } }
     if (c.kind === 'box') {
       subs.push({ box: { hx: c.length / 2, hy: c.height / 2, hz: width / 2 }, lx: c.cx, ly: c.cy, lz: 0, qx: 0, qy: 0, qz: Math.sin(c.angle / 2), qw: Math.cos(c.angle / 2), entry })
@@ -151,68 +156,20 @@ export function sdkCurvedDeckSubs(
   rotationY: number,
   stub: number = ARC_END_EXT,
 ): ConveyorSubShape[] {
-  const r = innerRadius + width / 2
-  const sweep = sweepDeg * DEG
-  const segs = Math.max(1, Math.ceil(sweepDeg / MAX_SEGMENT_DEG))
-  const dt = sweep / segs
-  const entry: ConveyorEntry = { kind: 'arc', cx: worldX, cz: worldZ, omega: speed / r }
-  // SDK arc point: entry at local +X (t=0), sweeping toward −Z.
-  const P = (t: number): { x: number; z: number } => ({ x: r * Math.cos(t), z: -r * Math.sin(t) })
-  // yaw whose local +X (forwardXZ: (cos θ, −sin θ)) aligns with the XZ direction (dx, dz)
-  const yawFor = (dx: number, dz: number): { qy: number; qw: number } => {
-    const th = Math.atan2(-dz, dx)
-    return { qy: Math.sin(th / 2), qw: Math.cos(th / 2) }
-  }
+  const res = rustSdkCurvedDeckSubs(innerRadius, width, sweepDeg, speed, rotationY, stub)
+  const entry: ConveyorEntry = { kind: 'arc', cx: worldX, cz: worldZ, omega: res.omega }
   const subs: ConveyorSubShape[] = []
-  // Each facet is a wedge between two radial lines, so neighbouring wedges share the corners of the line between
-  // them, and the first and last share theirs with the end stubs. The engine drops the contact a carton's edge
-  // makes with an edge inside one body only where the two faces share that edge's corners (enhanced internal edge
-  // removal). As boxes laid along the chords, the facets overlapped at the inside of the turn and shared none: a
-  // carton hopped up to 1.0 mm and dipped up to 1.7 mm at each. The wedge's outer edge is a chord, inside the arc
-  // by at most its sagitta (6 mm at a 1.6 m radius).
-  const ri = r - width / 2
-  const ro = r + width / 2
-  for (let i = 0; i < segs; i++) {
-    const hull: Vec3[] = []
-    for (const t of [i * dt, (i + 1) * dt]) {
-      const c = Math.cos(t)
-      const sn = Math.sin(t)
-      for (const rad of [ri, ro]) {
-        hull.push({ x: rad * c, y: 0, z: -rad * sn })
-        hull.push({ x: rad * c, y: -CONVEYOR_BODY_THICKNESS, z: -rad * sn })
-      }
-    }
-    const tm = (i + 0.5) * dt
-    subs.push({ hull, lx: 0, ly: 0, lz: 0, qx: 0, qy: 0, qz: 0, qw: 1, entry, flow: { x: -Math.sin(tm), y: 0, z: -Math.cos(tm) } })
+  for (const w of res.wedges) {
+    subs.push({ hull: w.points, lx: 0, ly: 0, lz: 0, qx: 0, qy: 0, qz: 0, qw: 1, entry, flow: w.flow })
   }
-  // lead-in/out collision stubs mirror the built-in curved deck (curvedDeckSubsParams): a uniform ARC_END_EXT
-  // ramp on both families (belt and roller), so cargo carries smoothly onto/off the arc. (Only the snap ends
-  // shorten to CURVED_ROLLER_END_EXT for a roller; the collision stub stays 0.25, exactly like the built-in.)
-  if (stub > 0) {
-    // back stub: at the inlet P(0)=(r,0); the flow-in tangent is −Z, so the stub extends upstream (+Z).
-    const bq = yawFor(0, -1)
-    const bwv = rotateXZ(0, -1, rotationY) // world flow direction at the inlet (−Z, part-local)
+  for (const s of res.stubs) {
     subs.push({
-      box: { hx: stub / 2, hy: CONVEYOR_BODY_THICKNESS / 2, hz: width / 2 },
-      lx: r, ly: -CONVEYOR_BODY_THICKNESS / 2, lz: stub / 2,
-      qx: 0, qy: bq.qy, qz: 0, qw: bq.qw,
-      entry: { kind: 'linear', vx: bwv.x * speed, vy: 0, vz: bwv.z * speed },
-    })
-    // front stub: at the outlet P(sweep); the flow-out tangent T(sweep) = (−sin, −cos), extended downstream.
-    const exit = P(sweep)
-    const tlx = -Math.sin(sweep)
-    const tlz = -Math.cos(sweep)
-    const fq = yawFor(tlx, tlz)
-    const fwv = rotateXZ(tlx, tlz, rotationY)
-    subs.push({
-      box: { hx: stub / 2, hy: CONVEYOR_BODY_THICKNESS / 2, hz: width / 2 },
-      lx: exit.x + tlx * (stub / 2), ly: -CONVEYOR_BODY_THICKNESS / 2, lz: exit.z + tlz * (stub / 2),
-      qx: 0, qy: fq.qy, qz: 0, qw: fq.qw,
-      entry: { kind: 'linear', vx: fwv.x * speed, vy: 0, vz: fwv.z * speed },
+      box: { hx: s.hx, hy: s.hy, hz: s.hz },
+      lx: s.lx, ly: s.ly, lz: s.lz,
+      qx: 0, qy: s.qy, qz: 0, qw: s.qw,
+      entry: { kind: 'linear', vx: s.vx, vy: s.vy, vz: s.vz },
     })
   }
-  // same rule as the belt bed: one solid per facet, with the inner/outer arc flanks walled by the
-  // declared running surface rather than by a nested housing.
   return subs
 }
 
@@ -231,7 +188,7 @@ export function conveyorDeckSubs(part: PartInstance): ConveyorSubShape[] {
   switch (bed.kind) {
     case 'path':
       // a belt: its facets carry tan, driven each tick by the part's behavior
-      return beltDeckSubsLocal(bed.view.segments, bed.view.height, bed.view.width)
+      return beltDeckFacets(beltProfile(bed.view).path, bed.view.width)
     case 'arc': {
       // arc chord + stub facets, so it collides and carries cargo around the sweep (its behavior re-drives the arc
       // field each tick via setArcSurfaceVelocity). cx/cz seed to the part's world XZ.
@@ -312,7 +269,7 @@ function footprintHull(part: PartInstance): Vec3[] {
  */
 export function collisionProxy(part: PartInstance): CollisionShape[] {
   const belt = bedView(part, 'path')
-  if (belt) return beltDeckSubsLocal(belt.segments, belt.height, belt.width)
+  if (belt) return beltDeckFacets(beltProfile(belt).path, belt.width)
   // a swept deck has the same trouble, and more of it: its footprint box is topped at the highest row, so over a
   // spiral a cursor ray hit a phantom lid above every turn. Its own facets, stepped coarsely: enough to drop onto
   // the turn under the cursor without casting the ray at the hundred the physics deck has.

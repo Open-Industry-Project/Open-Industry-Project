@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   advanceBaseline,
   agreedBaseline,
+  changedPartScripts,
   diskAfter,
   hashText,
   planFolderSync,
@@ -23,7 +24,7 @@ const agreedOn = (o: Record<string, string>): FolderBaseline => agreedBaseline(f
 const START = { 'project.json': '{"a":1}', 'scenes/s1.scene.json': 'scene one', 'scenes/s1.st': 'PROGRAM A' }
 
 describe('the content hash', () => {
-  // The Electron shell carries a copy (apps/desktop/projectFolderIo.cjs) and checks writes against it,
+  // The CLI folder reader carries a copy (scripts/lib/projectFolderIo.cjs) and checks writes against it,
   // so these vectors are pinned in both test suites. Changing one without the other breaks every write.
   it('matches the vectors the shell is pinned to', () => {
     expect(hashText('')).toBe('0:wvjl67o803')
@@ -229,9 +230,64 @@ describe('settling a conflict', () => {
     expect(plan.write).toEqual([{ path: 'scenes/s1.st', contents: 'PROGRAM B' }])
     expect(writeOpsFor(plan, settled)[0]!.expect).toBe(hashText('PROGRAM C'))
   })
+
+  it('settles a language change and a concurrent edit as one behavior', () => {
+    const js = 'parts/control/behavior.js'
+    const oips = 'parts/control/behavior.oips'
+    const baseline = agreedOn({ [js]: 'definePart({})' })
+    const local = files({ [oips]: 'oip Cycle { output n: dint = "N"; write n = 1; }' })
+    const disk = files({ [js]: 'definePart({ step() {} })' })
+    const plan = planFolderSync(baseline, local, disk)
+    expect(plan).toEqual({ conflicts: [js, oips], take: [], write: [], remove: [] })
+    const preferDisk = resolveConflicts(baseline, plan.conflicts, 'disk', local, disk)
+    expect(planFolderSync(preferDisk, local, disk)).toEqual({ conflicts: [], take: [js, oips], write: [], remove: [] })
+    const preferApp = resolveConflicts(baseline, plan.conflicts, 'mine', local, disk)
+    const save = planFolderSync(preferApp, local, disk)
+    expect(diskAfter(disk, save)).toEqual(local)
+    expect(writeOpsFor(save, preferApp)).toEqual([
+      { ...local[0], expect: null },
+      { path: js, expect: hashText('definePart({ step() {} })'), afterWrite: oips },
+    ])
+  })
 })
 
 describe('whether a load disturbs the scene on screen', () => {
+  it('takes OIP Script edits and language changes by id and leaves ambiguous or incomplete edits to the full reader', () => {
+    const js = 'parts/alias/behavior.js'
+    const oips = 'parts/alias/behavior.oips'
+    const source = '// cycles\noip Cycle { output n: dint = "N"; write n = 1; }'
+    const entries = {
+      'project.json': '{"scene":"scene.json","packages":["parts/alias"]}',
+      'parts/alias/manifest.json': '{"id":"user.cycle"}',
+      [oips]: '\ufeff' + source,
+    }
+    const scripts = new Map([['user.cycle', { path: oips, source }]])
+    expect(changedPartScripts([oips], files(entries))).toEqual(scripts)
+    expect(changedPartScripts([js, oips], files(entries))).toEqual(scripts)
+    expect(changedPartScripts([oips], files({ ...entries, [js]: 'definePart({})' }))).toBeNull()
+    expect(changedPartScripts([oips], files({ ...entries, [oips]: 'definePart({})' }))).toBeNull()
+    const mine = files(entries)
+    const edited = files({ ...entries, [oips]: source.replace('= 1', '= 2') })
+    const baseline = agreedOn(entries)
+    expect(planFolderSync(baseline, mine, edited).take).toEqual([oips])
+    expect(writeOpsFor(planFolderSync(baseline, edited, mine), baseline)).toEqual([
+      { path: oips, contents: source.replace('= 1', '= 2'), expect: hashText(entries[oips]) },
+    ])
+  })
+
+  it('takes scripts only from folders the project references, by the id in the part manifest', () => {
+    const path = 'parts/alias/behavior.js'
+    const entries = {
+      'project.json': '{"scene":"scene.json","packages":["./parts/alias"]}',
+      'parts/alias/manifest.json': '{"id":"user.loader"}',
+      [path]: 'definePart({})',
+    }
+    expect(changedPartScripts([path], files(entries))).toEqual(new Map([['user.loader', { path, source: entries[path] }]]))
+    expect(changedPartScripts([path, 'scene.json'], files(entries))).toBeNull()
+    expect(changedPartScripts([path], files({ ...entries, 'parts/alias/manifest.json': '{' }))).toBeNull()
+    expect(changedPartScripts([path], files({ ...entries, 'project.json': '{"scene":"scene.json","packages":[]}' }))).toBeNull()
+  })
+
   const manifest = (over: Record<string, unknown> = {}, packages: string[] = []): string =>
     JSON.stringify({ name: 'P', scene: 'scene.json', stProgram: 'program.st', stScanMs: 10, packages, ...over })
 

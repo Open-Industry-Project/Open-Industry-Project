@@ -5,7 +5,7 @@
 // Whoever replaces the table says which key set the new one has (the sim client, from the worker's count of attached
 // programs). A table nobody spoke for is its own key set, so its readers index it as they did before.
 
-import { putWatchValue, watchElementKey, watchHas, watchKeysOf, watchLists, type WatchValue } from './watchTable'
+import { putWatchValue, watchBit, watchBitWidth, watchElementKey, watchHas, watchKeysOf, watchLists, type WatchValue } from './watchTable'
 
 const keySets = new WeakMap<object, object>()
 
@@ -40,7 +40,11 @@ const folded = new WeakMap<object, Map<string, string>>()
 export function foldedKeysOf(table: Readonly<Record<string, WatchValue>>): ReadonlyMap<string, string> {
   const set = keySetOf(table)
   let names = folded.get(set)
-  if (!names) folded.set(set, (names = new Map(watchKeysOf(table).map((k) => [k.toUpperCase(), k]))))
+  if (!names) {
+    names = new Map()
+    for (const key of watchKeysOf(table)) names.set(key.toUpperCase(), key)
+    folded.set(set, names)
+  }
   return names
 }
 
@@ -100,12 +104,6 @@ function declaredInAnyCase(declared: ReadonlyMap<string, string>, upper: string)
   return m.get(upper)
 }
 
-/** The table's listed key for `name` in any case, or null. */
-function listedKeyOf(table: Readonly<Record<string, WatchValue>>, name: string): string | null {
-  if (watchLists(table, name)) return name
-  return foldedKeysOf(table).get(name.toUpperCase()) ?? null
-}
-
 /** The table's own key for `name` in any case, or a value it answers without listing it. */
 function ownKeyOf(table: Readonly<Record<string, WatchValue>>, name: string, rules: WatchKeyRules | undefined): string | null {
   // (not watchNameOf: watchHas answers an unlisted element in any case, and the key is the table's own spelling)
@@ -125,9 +123,9 @@ function ownKeyOf(table: Readonly<Record<string, WatchValue>>, name: string, rul
  * 1. the table's own key, in any case (IEC names ignore case), or a value it answers without listing it (an element of
  *    an array too long to list, a function block's input). The table also answers those without their program
  *    instance when one instance holds them (core/watchTable.ts), unless `rules.elementAsSpelled`.
- * 2. a bare name's alias: a declared one in any case, looked up as in 1. Any other (a path inside a variable,
- *    `Lane1.Count`) is the instance's listed key under `names.instance`, in any case, as the alias table holds only
- *    listed keys. Without `names.instance`, it is `aliases.get` in its declared case.
+ * 2. a bare name's alias, in any case. A path like `Lane1.Count` or `Samples[9999]` can be absent from
+ *    the alias table. Look it up under the known instance, including elements held in compact arrays.
+ *    Without `names.instance`, use `aliases.get` in its declared case.
  */
 export function resolveWatchKey(table: Readonly<Record<string, WatchValue>>, name: string, names?: WatchAliases, rules?: WatchKeyRules): string | null {
   const own = ownKeyOf(table, name, rules)
@@ -136,7 +134,19 @@ export function resolveWatchKey(table: Readonly<Record<string, WatchValue>>, nam
   if (!aliases) return null
   const declared = names.declared ? declaredInAnyCase(names.declared, name.toUpperCase()) : undefined
   if (declared !== undefined) return ownKeyOf(table, declared, rules)
-  if (names.instance) return listedKeyOf(table, names.instance + name)
+  if (names.instance) return ownKeyOf(table, names.instance + name, rules)
   const target = aliases.get(name)
   return target === undefined ? null : ownKeyOf(table, target, rules)
+}
+
+/** Resolve a bit after trying the exact key. Only the word has an entry in the watch table. */
+export function resolveWatchBit(table: Readonly<Record<string, WatchValue>>, name: string, names?: WatchAliases, rules?: WatchKeyRules) {
+  const part = /^(.+)\.([0-9]+)$/.exec(name)
+  if (!part) return null
+  const index = Number(part[2])
+  if (index >= 64) return null
+  const word = resolveWatchKey(table, part[1]!, names, rules)
+  if (word === null || index >= watchBitWidth(table, word)) return null
+  const value = watchBit(table[word], index)
+  return value === undefined ? null : { word, key: word + '.' + index, value }
 }

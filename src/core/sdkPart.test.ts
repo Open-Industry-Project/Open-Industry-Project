@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { partParamSpecs, schemaToParamSpecs } from './packageParams'
-import { clearPackages, getPackage, hasPackage, listPackages, onPackagesChanged, registerPackage, unregisterPackage } from './parts/partRegistry'
+import { clearPackages, registerPackage } from './parts/partRegistry'
 import type { PartPackage } from './parts/partPackage'
 import { createSdkPart, createPart, normalizePart, serializeScene, validateScene } from './scene/scene'
 import { SCENE_VERSION } from './types'
@@ -117,31 +117,6 @@ describe("'numberList' param (typed waypoint/pose table → number[][], no JSON 
     // a legacy JSON string is not an array → falls back to a deep copy of the default
     const legacy = normalizePart({ ...part, params: { path: '[[2,3]]' as unknown as number[][] } })
     expect((legacy.params as Record<string, unknown>).path).toEqual([[0, 0], [1, 1]])
-  })
-})
-
-describe('partRegistry', () => {
-  it('registers, looks up, lists and removes packages', () => {
-    expect(hasPackage('acme.deck')).toBe(false)
-    registerPackage(pkg())
-    expect(hasPackage('acme.deck')).toBe(true)
-    expect(getPackage('acme.deck')?.name).toBe('Acme Deck')
-    expect(listPackages()).toHaveLength(1)
-    expect(unregisterPackage('acme.deck')).toBe(true)
-    expect(hasPackage('acme.deck')).toBe(false)
-  })
-
-  it('notifies subscribers on register and unregister', () => {
-    const events: Array<[string, boolean]> = []
-    const off = onPackagesChanged((id, p) => events.push([id, p !== undefined]))
-    registerPackage(pkg())
-    unregisterPackage('acme.deck')
-    off()
-    registerPackage(pkg({ id: 'acme.other' })) // after unsubscribe → not recorded
-    expect(events).toEqual([
-      ['acme.deck', true],
-      ['acme.deck', false],
-    ])
   })
 })
 

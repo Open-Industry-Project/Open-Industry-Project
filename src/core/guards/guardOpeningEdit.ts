@@ -1,4 +1,5 @@
 import type { BeltGuardOpeningSpec, PartInstance } from '../types'
+import { rustStraightGuardOpenings } from '../geometry/partGeometryLayout'
 import { bedView, rectangleBedOf } from '../parts/partGeometry'
 import { buildBeltPath } from '../conveyor/beltPath'
 import { getPackage } from '../parts/partRegistry'
@@ -108,16 +109,7 @@ export function straightGuardOpenings(
   specs: readonly BeltGuardOpeningSpec[],
   length: number,
 ): { left: SRange[]; right: SRange[] } {
-  const left: SRange[] = []
-  const right: SRange[] = []
-  for (const o of specs) {
-    if (o.arcEnd <= o.arcStart) continue
-    const r: SRange = [clampArc(o.arcStart, 0, length), clampArc(o.arcEnd, 0, length)]
-    if (r[1] - r[0] <= EPS) continue
-    if (o.side === 'left' || o.side === 'both') left.push(r)
-    if (o.side === 'right' || o.side === 'both') right.push(r)
-  }
-  return { left, right }
+  return rustStraightGuardOpenings(specs, length)
 }
 
 export type GuardWall = 'left' | 'right'

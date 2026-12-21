@@ -4,7 +4,7 @@
 // cannot drift: with separate copies one could coerce a malformed `numberList` override to the schema
 // default while the other didn't, and the same bad override would build different geometry per layer.
 //
-// Two determinism tiers guard the eval:
+// OIP Script goes directly to the Rust compiler. Two determinism tiers guard the JavaScript eval:
 //  1. the lexical scan (core/determinism.ts) - rejects the accidental mistakes (`Date.now()`,
 //     `Math.random()`) before the source ever parses, with line/column locations;
 //  2. runtime shims (this module) - the compiled factory receives shadowed bindings for the banned
@@ -20,7 +20,12 @@
 
 import { checkDeterminism, declaredNamesOf, formatDeterminismViolations } from '../determinism'
 import { instrumentLoops, LOOP_BUDGET, LOOP_GUARD } from '../loopGuard'
+import { portableMath } from '../motionTrig'
+import { compileOipScript } from './oipCompiler'
+import type { DrawProgram } from '../geometry/procedural'
+import { isOipScript } from './oipSource'
 import type { ParamSchema, ParamValue, PartDefinition } from './partApi'
+import type { RigLink } from './partPackage'
 import { partSandboxActive, unconfinedRefusal } from './partSandbox'
 
 /** A parsed part script: `factory` re-runs the script top level (fresh closures per call); `error`
@@ -28,14 +33,28 @@ import { partSandboxActive, unconfinedRefusal } from './partSandbox'
 export interface CompiledPartScript {
   factory: ((definePart: (d: PartDefinition) => void) => void) | null
   error: string
+  /** Serialized length of the compiled script, for cache eviction. */
+  compiledLength?: number
+  code?: string
+  line?: number
+  column?: number
+  hasIdlePose?: boolean
+  drawing?: string
+  drawKey?: string
+  /** The meshes that an OIP Script declares, including any that the default placement leaves empty. */
+  meshes?: DrawProgram['meshes']
+  geometry?: { links: RigLink[]; locations: { line: number; column: number }[] }
+  /** OIP Script device references are resolved against the manifest after compilation. */
+  targets?: Record<string, Record<string, { line: number; column: number }>>
 }
 
 // --- runtime determinism shims -----------------------------------------------------------------
 
-// Math with only `random` replaced - sin/cos/PI/imul/... are deterministic and heavily used.
+// Keep the Wasm instance and its memory outside the part compartment.
 const safeMath: typeof Math = (() => {
   const m = Object.create(null) as Record<string, unknown>
   for (const k of Object.getOwnPropertyNames(Math)) m[k] = Math[k as keyof typeof Math]
+  Object.assign(m, portableMath)
   m.random = (): never => {
     throw new Error('Math.random is nondeterministic in a part - use ctx.rng() (seeded per instance)')
   }
@@ -250,6 +269,10 @@ function compileFactory(params: readonly string[], body: string): (...args: unkn
 // The behavior editor compiles on every typing pause, so the cache is bounded, evicting the least recently used
 // entry: a hit moves to the newest end, so the scene's own scripts outlive a long run of editor drafts.
 const COMPILED_MAX = 256
+// A few lines can declare a million state cells. Count the compiler output
+// too so typing edits cannot retain hundreds of large declarations.
+const COMPILED_UNITS = 16 * 1024 * 1024
+let compiledUnits = 0
 const compiled = new Map<string, CompiledPartScript>()
 
 /**
@@ -259,8 +282,11 @@ const compiled = new Map<string, CompiledPartScript>()
  * script closes over stays isolated per instance (two placed parts never share a `let counter`).
  */
 export function compilePartScript(source: string): CompiledPartScript {
+  const oip = isOipScript(source)
+  // Bound the initial UTF-8 allocation and cache key. Rust checks the encoded byte count.
+  if (oip && source.length > 4 * 1024 * 1024) return { factory: null, error: 'OIP Script exceeds 4 MiB', code: 'limit', line: 1, column: 1 }
   // thrown, not cached as the part's error: a host that forgot to lock down must fail, not report a broken part
-  if (!partSandboxActive()) {
+  if (!oip && !partSandboxActive()) {
     const refused = unconfinedRefusal()
     if (refused) throw new Error(refused)
   }
@@ -270,6 +296,26 @@ export function compilePartScript(source: string): CompiledPartScript {
     compiled.set(source, hit)
     return hit
   }
+  let out: CompiledPartScript
+  if (oip) {
+    try {
+      out = compileOipScript(source)
+    } catch (e) {
+      // A host failure says nothing about the source. Let the next save retry.
+      return { factory: null, error: 'OIP Script compiler failed: ' + (e instanceof Error ? e.message : String(e)) }
+    }
+  } else out = compileJavaScript(source)
+  compiledUnits += source.length + (out.compiledLength ?? 0)
+  while (compiled.size && (compiled.size >= COMPILED_MAX || compiledUnits > COMPILED_UNITS)) {
+    const oldest = compiled.keys().next().value!
+    compiledUnits -= oldest.length + (compiled.get(oldest)!.compiledLength ?? 0)
+    compiled.delete(oldest)
+  }
+  compiled.set(source, out)
+  return out
+}
+
+function compileJavaScript(source: string): CompiledPartScript {
   let out: CompiledPartScript
   const violations = checkDeterminism(source)
   if (violations.length > 0) {
@@ -295,8 +341,6 @@ export function compilePartScript(source: string): CompiledPartScript {
       out = { factory: null, error: e instanceof Error ? e.message : String(e) }
     }
   }
-  if (compiled.size >= COMPILED_MAX) compiled.delete(compiled.keys().next().value!)
-  compiled.set(source, out)
   return out
 }
 

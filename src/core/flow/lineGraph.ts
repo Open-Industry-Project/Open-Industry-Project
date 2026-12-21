@@ -6,9 +6,8 @@
 // own rule (a conveyor discharges at one end) and a port's `flow`. So the graph agrees with the guards and seams
 // the same scene derives, and a part placed by coordinates is in it only when the coordinates are a seat.
 //
-// A feed and a sink are in it too. Which part is one is read from its script: a part that calls `ctx.spawn` makes
-// cargo and one that calls `ctx.despawn` removes it. A feed is joined to the conveying part it stands over, and a
-// sink to each conveying part its volume reaches.
+// Components and script calls identify feeds and sinks. A feed joins the conveying part it stands over.
+// A sink joins each conveying part its volume reaches.
 //
 // A robot is in it as well. Its jobs are data (flow/robotCarries.ts), so each job's pick and place points are known:
 // the conveying part under a pick is joined to the robot, and the robot to the one under a place. A part that moves a
@@ -19,6 +18,10 @@
 
 import { conveyingSurfaceAt } from '../conveyor/conveyorSurface'
 import { blankNonCode } from '../determinism'
+import { hostCopy } from '../hostCopy'
+import { rustNearbyDiscs, rustSinkLinks } from '../geometry/partGeometryKernel'
+import { oipController } from '../parts/oipCompiler'
+import { instantiatePartScript } from '../parts/partScript'
 import { bedBodyBounds, isConveyorLike, partFootprint, toLocalXZ, toWorldXZ } from '../parts/partGeometry'
 import type { PartPackage } from '../parts/partPackage'
 import { getPackage } from '../parts/partRegistry'
@@ -141,9 +144,25 @@ function standsIn(part: PartInstance, host: PartInstance): boolean {
 
 const ROLES = new WeakMap<PartPackage, LineRole | null>()
 
+function componentRole(source: string): 'feed' | 'sink' | undefined {
+  if (!/\b(?:components?|controller)\b/.test(source)) return
+  try {
+    const { def } = instantiatePartScript(source)
+    if (!def) return
+    const kind = oipController(def)?.kind
+    if (kind === 'boxFeed' || kind === 'palletFeed') return 'feed'
+    const rows = hostCopy(def.components)
+    if (!Array.isArray(rows)) return
+    if (rows.some(row => row?.kind === 'spawner')) return 'feed'
+    if (rows.some(row => row?.kind === 'despawner')) return 'sink'
+  } catch {
+    // Part validation reports unreadable declarations.
+    return
+  }
+}
+
 /**
- * What a part does to the cargo of a line, read from its script: `feed` when it calls `ctx.spawn`, `sink` when it
- * calls `ctx.despawn` and never spawns. Comments and strings are not read. A part that does both (it swaps one
+ * A part that both spawns and removes cargo (it swaps one
  * product for another) is a feed. A part that does neither and runs the host's robot controller is a `robot`, and one
  * whose rig has a gripper is a `handler`.
  */
@@ -152,7 +171,8 @@ export function cargoRoleOf(pkg: PartPackage): LineRole | undefined {
   if (role === undefined) {
     const code = blankNonCode(pkg.behavior ?? '')
     const grips = pkg.geometry.kind === 'rig' && pkg.geometry.links.some((l) => l.grip !== undefined)
-    role = /\bctx\s*\.\s*spawn\s*\(/.test(code) ? 'feed' : /\bctx\s*\.\s*despawn\s*\(/.test(code) ? 'sink' : robotDeclOfPackage(pkg) ? 'robot' : grips ? 'handler' : null
+    role = componentRole(pkg.behavior ?? '') ??
+      (/\bctx\s*\.\s*spawn\s*\(/.test(code) ? 'feed' : /\bctx\s*\.\s*despawn\s*\(/.test(code) ? 'sink' : robotDeclOfPackage(pkg) ? 'robot' : grips ? 'handler' : null)
     ROLES.set(pkg, role)
   }
   return role ?? undefined
@@ -285,23 +305,6 @@ function sinkBoxes(part: PartInstance): WorldBox[] {
   return fp ? [fp] : []
 }
 
-/** a sink's volume reaches a conveying part when their boxes are within this distance in plan and in height (m) */
-const SINK_REACH = 0.15
-
-const apart = (a0: number, a1: number, b0: number, b1: number): number => Math.max(a0 - b1, b0 - a1, 0)
-
-function reaches(a: WorldBox, b: WorldBox): boolean {
-  return Math.hypot(apart(a.x0, a.x1, b.x0, b.x1), apart(a.z0, a.z1, b.z0, b.z1)) <= SINK_REACH && apart(a.y0, a.y1, b.y0, b.y1) <= SINK_REACH
-}
-
-/** boxes that share space count as overlapping past this much on every axis (m): two that only touch do not */
-const SINK_OVERLAP = 0.005
-
-function overlaps(a: WorldBox, b: WorldBox): boolean {
-  const shared = (a0: number, a1: number, b0: number, b1: number): number => Math.min(a1, b1) - Math.max(a0, b0)
-  return shared(a.x0, a.x1, b.x0, b.x1) > SINK_OVERLAP && shared(a.y0, a.y1, b.y0, b.y1) > SINK_OVERLAP && shared(a.z0, a.z1, b.z0, b.z1) > SINK_OVERLAP
-}
-
 const r3 = (v: number): number => Math.round(v * 1000) / 1000 || 0
 
 /** `<mover end> -> <socket kind>:<socket name>`, taken apart */
@@ -324,16 +327,16 @@ export function lineGraph(parts: readonly PartInstance[]): LineGraph {
     if (!joins.has(key)) joins.set(key, j)
   }
 
-  for (const a of all) {
-    if (!a.conveyor) continue
+  // An end stands off a flank by a frame wall, and a port by its frame.
+  const movers = all.filter(n => n.conveyor)
+  const sockets = all.filter(n => n.ported || n.conveyor)
+  for (const [a, near] of rustNearbyDiscs(movers, sockets, 0.5)) {
     const p = a.part
     const pose = { position: [p.position[0], p.position[1], p.position[2]] as [number, number, number], rotationY: p.rotationY }
     // the mover ends a port took: a flank join at the same end is that same join seen from the host
     const onPort = new Set<string>()
     const flank: { b: Placed; end: 'front' | 'back'; at: [number, number, number] }[] = []
-    for (const b of all) {
-      // 0.5 m: an end stands off a flank by a frame wall, and a port by its `frame`
-      if (a === b || Math.hypot(a.x - b.x, a.z - b.z) > a.r + b.r + 0.5) continue
+    for (const b of near) {
       let viaPort: SnapCandidate | null = null
       let viaBed: SnapCandidate | null = null
       try {
@@ -389,40 +392,35 @@ export function lineGraph(parts: readonly PartInstance[]): LineGraph {
 
   // a feed and the conveying part it drops onto; a sink and each conveying part its volume reaches
   const conveying = all.filter((n) => n.conveys)
+  const carrying = conveying.map(c => c.part)
+  const sinkTargets: { part: PartInstance; lane: WorldBox; body: WorldBox }[] = []
+  const sinks = all.filter(n => n.role === 'sink')
+  if (sinks.length) {
+    for (const part of carrying) {
+      const lane = footprintBox(part)
+      const body = bodyBox(part)
+      if (lane && body) sinkTargets.push({ part, lane, body })
+    }
+    const links = rustSinkLinks(sinks.map(n => sinkBoxes(n.part)), sinkTargets)
+    for (const [i, targets] of links.entries()) {
+      const sink = sinks[i]!.part
+      const at: [number, number, number] = [r3(sink.position[0]), r3(sink.position[1]), r3(sink.position[2])]
+      for (const { part } of targets) add({ from: part.id, to: sink.id, kind: 'sinks', at })
+    }
+  }
   for (const n of all) {
     const at: [number, number, number] = [r3(n.part.position[0]), r3(n.part.position[1]), r3(n.part.position[2])]
     if (n.role === 'feed') {
-      const onto = dropTarget(n.part, conveying.map((c) => c.part))
+      const onto = dropTarget(n.part, carrying)
       if (onto) add({ from: n.part.id, to: onto.id, kind: 'feeds', at })
     } else if (n.role === 'robot') {
-      const under = (p: readonly [number, number, number]): PartInstance | null => conveyingBelow(p, conveying.map((c) => c.part), GRIP_REACH)
+      const under = (p: readonly [number, number, number]): PartInstance | null => conveyingBelow(p, carrying, GRIP_REACH)
       for (const carry of robotCarriesOf(n.part) ?? []) {
         const from = under(carry.pick)
         const to = under(carry.place)
         if (from) add({ from: from.id, to: n.part.id, kind: 'picks', at: [r3(carry.pick[0]), r3(carry.pick[1]), r3(carry.pick[2])] })
         if (to) add({ from: n.part.id, to: to.id, kind: 'places', at: [r3(carry.place[0]), r3(carry.place[1]), r3(carry.place[2])] })
       }
-    } else if (n.role === 'sink') {
-      // A sink is given to the parts it is closest to belonging to, in this order: the lane it stands in (a reject
-      // bin on a conveyor's own deck); a lane it reaches whose machine's body holds it (a reject bin on a machine's
-      // tray beside its bed, which also reaches the neighbours' lanes); a lane it reaches (the end of a lane it sits
-      // just past); a body that holds it, with no lane near. A body alone comes last because a machine's declared
-      // bounds can hold a whole arm or ring and reach well past its bed: a wrapper's 4.5 m bounds held the sink at
-      // the end of the lane beside it.
-      const boxes = sinkBoxes(n.part)
-      const rank: { part: PartInstance; tier: number }[] = []
-      for (const c of conveying) {
-        const lane = footprintBox(c.part)
-        const body = bodyBox(c.part)
-        if (!lane || !body) continue
-        const inLane = boxes.some((box) => overlaps(box, lane))
-        const nearLane = boxes.some((box) => reaches(box, lane))
-        const inBody = boxes.some((box) => overlaps(box, body))
-        const tier = inLane ? 0 : nearLane && inBody ? 1 : nearLane ? 2 : inBody ? 3 : -1
-        if (tier >= 0) rank.push({ part: c.part, tier })
-      }
-      const best = Math.min(...rank.map((x) => x.tier))
-      for (const x of rank) if (x.tier === best) add({ from: x.part.id, to: n.part.id, kind: 'sinks', at })
     }
   }
 

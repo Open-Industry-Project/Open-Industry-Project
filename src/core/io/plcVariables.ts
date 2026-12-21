@@ -11,6 +11,8 @@ export interface PlcVariable {
   short: string
   /** the type as the PLC names it, '' when the source does not say (an OPC UA browse) */
   typeName: string
+  /** Number of addressable elements starting at zero. Absent for a scalar. */
+  length?: number
   /** a single bit or a number, null when the source does not say */
   kind: 'bool' | 'number' | null
   /** the simulator's own program only: the variable is the program's input or output */
@@ -23,10 +25,16 @@ export interface PlcVariableGroup {
   variables: PlcVariable[]
 }
 
+/** An array field uses the first required elements. A scalar field needs one named element or a scalar. */
+export function variableLengthFits(available?: number, required?: number): boolean {
+  return required === undefined ? available === undefined : available !== undefined && available >= required
+}
+
 /** Whether a variable can be wired to a tag field of `stType`: a bit to a BOOL field, a number to a numeric one. Unknown
  *  on either side fits. A text field takes only a variable whose source does not say what it is (an OPC UA browse, the
  *  one link that carries text): a bit or a number is not a text. */
-export function variableFits(v: Pick<PlcVariable, 'kind'>, stType: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null): boolean {
+export function variableFits(v: Pick<PlcVariable, 'kind' | 'length'>, stType: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null, length?: number): boolean {
+  if (!variableLengthFits(v.length, length)) return false
   if (stType === 'STRING') return v.kind === null
   return stType === null || v.kind === null || (stType === 'BOOL') === (v.kind === 'bool')
 }

@@ -22,6 +22,7 @@ export type CatalogParam = { key: string; namesRowsOf?: string } & ParamSpec
 
 export interface CatalogSignal {
   name: string
+  length?: number
   /** the tag's NAME is chosen by whoever places the part (the param's value) */
   named: 'at-placement'
   dir: 'in' | 'out' | null
@@ -110,6 +111,7 @@ export function catalogSignals(pkg: Pick<PartPackage, 'params'>): CatalogSignal[
   for (const [name, spec] of Object.entries(pkg.params ?? {})) {
     if (spec?.type !== 'tag') continue
     const sig: CatalogSignal = { name, named: 'at-placement', dir: spec.dir ?? null, type: spec.stType ?? null }
+    if (spec.length !== undefined) sig.length = spec.length
     if (spec.label !== undefined) sig.label = spec.label
     if (spec.desc !== undefined) sig.desc = spec.desc
     if (spec.setpointFor !== undefined) sig.setpointFor = spec.setpointFor
@@ -296,7 +298,8 @@ function signalLines(s: CatalogSignal, verbose: boolean): string[] {
   ]
     .filter(Boolean)
     .join(', ')
-  const line = `    ${(s.dir ?? '?').padEnd(3)} ${(s.type ?? '?').padEnd(4)} ${s.name.padEnd(14)} ${s.label ?? ''}${extra ? `  (${extra})` : ''}`
+  const type = s.length ? `ARRAY[0..${s.length - 1}] OF ${s.type}` : s.type ?? '?'
+  const line = `    ${(s.dir ?? '?').padEnd(3)} ${type.padEnd(4)} ${s.name.padEnd(14)} ${s.label ?? ''}${extra ? `  (${extra})` : ''}`
   return verbose && s.desc ? [line, `${' '.repeat(28)}${s.desc}`] : [line]
 }
 

@@ -24,7 +24,7 @@
 // under a path start point keeps its whole path from Objects, so a tag binds the same with start points as without.
 //
 // This module is pure: the browse itself, and every byte on the wire, belong to the desktop shell
-// (apps/desktop/opcUaIo.cjs, with node-opcua), and the session that joins them to the running scene to
+// (`window.oipOpcUa`), and the session that joins them to the running scene to
 // editor/links/externalPlc.ts.
 
 import { looksLikeAddress } from './iecAddress'
@@ -204,15 +204,27 @@ function nameTokens(segments: readonly string[]): NameToken[] {
   return out
 }
 
-// each browsed variable's steps, kept for the list they came from: a bind matches every point against every variable
-const tokensOf = new WeakMap<readonly OpcUaVariable[], NameToken[][]>()
-function variableTokens(variables: readonly OpcUaVariable[]): NameToken[][] {
-  let t = tokensOf.get(variables)
-  if (!t) {
-    t = variables.map((v) => nameTokens(v.path))
-    tokensOf.set(variables, t)
+// A server may list each array element as a node. Match only paths ending in the requested name or index.
+interface BrowseIndex {
+  all: NameToken[][]
+  byLeaf: Map<string, number[]>
+}
+const tokensOf = new WeakMap<readonly OpcUaVariable[], BrowseIndex>()
+function browseIndex(variables: readonly OpcUaVariable[]): BrowseIndex {
+  const cached = tokensOf.get(variables)
+  if (cached) return cached
+  const all = variables.map((v) => nameTokens(v.path))
+  const byLeaf = new Map<string, number[]>()
+  for (let i = 0; i < all.length; i++) {
+    const leaf = all[i]!.at(-1)?.key
+    if (leaf === undefined) continue
+    const matches = byLeaf.get(leaf)
+    if (matches) matches.push(i)
+    else byLeaf.set(leaf, [i])
   }
-  return t
+  const index = { all, byLeaf }
+  tokensOf.set(variables, index)
+  return index
 }
 
 /** A tag's node: the variable it names and, when that node holds a whole array, which element of it. */
@@ -220,7 +232,7 @@ export type OpcUaMatch = { variable: OpcUaVariable; index?: number[] } | { error
 
 /** The variables whose path ends in `want`, ignoring case; the exactly spelled ones alone when there are any. */
 function endingIn(want: readonly NameToken[], variables: readonly OpcUaVariable[]): OpcUaVariable[] {
-  const all = variableTokens(variables)
+  const { all, byLeaf } = browseIndex(variables)
   const ends = (path: readonly NameToken[], exact: boolean): boolean => {
     const from = path.length - want.length
     if (from < 0) return false
@@ -231,7 +243,7 @@ function endingIn(want: readonly NameToken[], variables: readonly OpcUaVariable[
     return true
   }
   const found: number[] = []
-  for (let i = 0; i < all.length; i++) if (ends(all[i]!, false)) found.push(i)
+  for (const i of byLeaf.get(want[want.length - 1]!.key) ?? []) if (ends(all[i]!, false)) found.push(i)
   const exact = found.length > 1 ? found.filter((i) => ends(all[i]!, true)) : []
   return (exact.length > 0 ? exact : found).map((i) => variables[i]!)
 }
@@ -308,7 +320,7 @@ function tokensName(tokens: readonly NameToken[]): string {
 }
 
 function opcUaNamed(variables: readonly OpcUaVariable[]): { name: string; variable: OpcUaVariable }[] {
-  const all = variableTokens(variables)
+  const { all } = browseIndex(variables)
   const key = (tokens: readonly NameToken[]): string => tokens.map((t) => t.key).join('\u0001')
   // how many variables' paths end in each run of steps: a run held by one variable names it
   const ends = new Map<string, number>()

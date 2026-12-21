@@ -1,6 +1,6 @@
 // A conveyor's running-surface friction. The friction param a conveyor declares (ConveyorDecl `frictionParam`) is
-// the friction between the surface and a standard carton, the figure a belt datasheet quotes. Jolt gives each body a
-// friction of its own and combines a pair as sqrt(a * b), so the surface's own value is the one that makes that pair
+// the friction between the surface and a standard carton, the figure a belt datasheet quotes. Each body has a
+// friction of its own. The solver combines a pair as sqrt(a * b), so the surface's own value is the one that makes that pair
 // come out as typed: mu^2 / BOX_FRICTION. Other cargo then grips by its own friction against the same surface.
 
 import type { PartPackage } from '../parts/partPackage'
@@ -28,7 +28,7 @@ export function declaredSurfaceFriction(pkg: PartPackage | undefined): number {
 /**
  * The surface friction a conveying part's bodies get: its declared friction param's value (the instance's, else the
  * param's default) converted from carton friction, else its declared surface kind's. A negative or non-finite value
- * reads as the surface kind's, so a hand-edited project can't build a body Jolt rejects.
+ * reads as the surface kind's, so a hand-edited project still supplies a valid coefficient.
  */
 export function conveyorSurfaceFriction(part: PartInstance): number {
   return packageSurfaceFriction(part.type === 'part' ? getPackage(part.packageId) : undefined, part.params as Record<string, unknown>)

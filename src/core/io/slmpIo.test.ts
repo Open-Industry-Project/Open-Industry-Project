@@ -71,6 +71,18 @@ describe('the table a scene makes', () => {
     ])
   })
 
+  it('checks both words of wide values and keeps 24-bit addresses in their device group', () => {
+    const { io, problems } = slmpClientFromTags({ host: 'cpu' }, [
+      'Z0', { name: 'ZR16777215', type: 'DINT' }, { name: 'D32767', type: 'REAL' },
+      { name: 'D32766', type: 'REAL' }, { name: 'ZR16777214', type: 'DINT' }, 'ZR0',
+    ])
+    expect(problems).toEqual([
+      { tag: 'ZR16777215', message: expect.stringMatching(/DINT needs two registers.*ZR16777215/) },
+      { tag: 'D32767', message: expect.stringMatching(/REAL needs two registers.*D32767/) },
+    ])
+    expect(slmpDrivenTags(io)).toEqual(['D32766', 'ZR0', 'ZR16777214', 'Z0'])
+  })
+
   it('reports a type its device cannot carry', () => {
     const { io, problems } = slmpClientFromTags({ host: 'cpu' }, [{ name: 'M10', type: 'INT' }, { name: 'D10', type: 'BOOL' }, { name: 'D20', type: 'DINT' }])
     expect(io.points.map(describeSlmpPoint)).toEqual(['D20  DINT  read from the PLC'])
@@ -92,6 +104,12 @@ describe('the table a scene makes', () => {
     expect(slmpAddressName({ device: 'X', number: 0x1a })).toBe('X1A')
     expect(slmpAddressName({ device: 'D', number: 100 })).toBe('D100')
     expect(slmpAddressName({ device: 'Y', number: 0 })).toBe('Y0')
+  })
+
+  it('leaves a text tag out with the reason', () => {
+    const r = slmpClientFromTags({ host: 'cpu' }, [{ name: 'D10', type: 'INT' }, { name: 'D20', type: 'STRING' }])
+    expect(r.io.points.map((p) => p.tag)).toEqual(['D10'])
+    expect(r.problems).toEqual([{ tag: 'D20', message: expect.stringMatching(/carry text/) }])
   })
 })
 

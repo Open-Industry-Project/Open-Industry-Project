@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BoxFrame, FrameDressing } from '../frame'
+import { PARCEL_VERTICES } from '../parcelMesh'
 import { LiveFrameDecoder, LiveFrameEncoder } from './liveFrameWire'
 
 interface Body {
@@ -58,6 +59,104 @@ function expectSameBodies(got: BoxFrame, want: BoxFrame): void {
 }
 
 describe('live frame wire', () => {
+  it('keeps the version 1 empty delta byte for byte', () => {
+    const packet = Uint8Array.of(1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    expect(new LiveFrameEncoder().encode(frameOf([], 0))).toEqual(packet)
+    const d = new LiveFrameDecoder()
+    expect(d.apply(packet)).toBe('applied')
+    expect(d.frame().deformations).toBeUndefined()
+  })
+
+  it('preserves v1 pose bytes for rounding ties, high ids and 33-bit zigzag deltas', () => {
+    const enc = new LiveFrameEncoder('recording')
+    const frame = frameOf([
+      { id: 0xffffffff, pos: [209000, -.03125, .5], quat: [-1, 0, 0, 0] },
+      { id: 0, pos: [-.03125, .03125, 1.5], quat: [.5, -.5, .5, -.5] },
+    ], 0)
+    const first = enc.encode(frame)
+    // The v1 wire stores all metadata first, then the poses and an empty tail.
+    const poses = Uint8Array.of(2,
+      255, 255, 255, 255, 15, 128, 250, 150, 201, 15, 239, 4, 144, 78, 0, 0, 0, 0, 0, 0, 0,
+      0, 239, 4, 242, 4, 176, 234, 1, 0, 126, 165, 130, 90, 126, 165, 0)
+    expect(first.slice(-poses.length)).toEqual(poses)
+    const dec = new LiveFrameDecoder()
+    dec.apply(first)
+    const before = dec.frame()
+    frame.positions[0] = -209000
+    frame.quats.set([.35, .1, .4, -.9])
+    frame.simTime = 1
+    const update = Uint8Array.of(1, 1, 2, 0, 0, 0, 0, 0, 0, 240, 63, 0, 0, 1,
+      255, 255, 255, 255, 15, 255, 243, 173, 146, 31, 0, 0, 3, 169, 195, 195, 238, 11, 187, 0)
+    expect(enc.encode(frame, null, Uint32Array.of(0))).toEqual(update)
+    expect(dec.apply(update)).toBe('applied')
+    expect(before.positions[0]).toBe(209000)
+    expect(dec.frame().positions[0]).toBe(-209000)
+    const late = new LiveFrameDecoder()
+    late.apply(enc.snapshot())
+    expect(late.frame()).toEqual(dec.frame())
+  })
+
+  it('rejects malformed pose data before reading the tail', () => {
+    const packet = new LiveFrameEncoder().encode(frameOf([{ id: 1, pos: [0, 0, 0] }], 0))
+    const decode = (bytes: Uint8Array) => new LiveFrameDecoder().apply(bytes)
+    expect(() => decode(packet.slice(0, -2))).toThrow(/ends early/)
+    const invalid = packet.slice()
+    invalid[packet.length - 8] = 4
+    expect(() => decode(invalid)).toThrow(/quaternion/)
+    invalid.fill(255, packet.length - 12)
+    expect(() => decode(invalid)).toThrow(/pose integer/)
+  })
+
+  it('updates parcel vertices independently of rigid poses and retains each historical mesh', () => {
+    const enc = new LiveFrameEncoder()
+    const dec = new LiveFrameDecoder()
+    const bodies: Body[] = [{ id: 7, pos: [1, 0, 0] }, { id: 3, pos: [2, 0, 0] }]
+    const meshes = bodies.map(({ id }) => ({ id, positions: new Float32Array(3 * PARCEL_VERTICES).fill(id) }))
+    const first = enc.encode(frameOf(bodies, 0, { deformations: meshes }))
+    dec.apply(first)
+    const retained = dec.frame().deformations!
+    const stationary = enc.encode(frameOf(bodies, 1, { deformations: meshes }))
+    expect(stationary.length).toBeLessThan(32)
+    dec.apply(stationary)
+    const positions = meshes[0]!.positions
+    positions[4] = -2
+    const moved = enc.encode(frameOf(bodies, 2, { deformations: meshes }), null, new Uint32Array())
+    expect(moved.length).toBeLessThan(positions.byteLength + 64)
+    dec.apply(moved)
+    expect(retained[0]!.positions[4]).toBe(7)
+    expect(dec.frame().deformations?.[1]).toBe(retained[1])
+    expect(dec.frame().deformations).toEqual(meshes)
+    positions[4] = 8
+    const late = new LiveFrameDecoder()
+    late.apply(enc.snapshot())
+    expect(late.frame().deformations?.[0]?.positions[4]).toBe(-2)
+    const remove = enc.encode(frameOf(bodies.slice(1), 3, { deformations: meshes.slice(1) }))
+    for (const d of [late, dec]) {
+      d.apply(remove)
+      expect(d.frame().deformations).toEqual(meshes.slice(1))
+    }
+    dec.apply(enc.encode(frameOf(bodies.slice(1), 4)))
+    expect(dec.frame().deformations).toBeUndefined()
+    late.apply(enc.snapshot())
+    expect(late.frame().deformations).toBeUndefined()
+  })
+
+  it('rejects malformed mesh payloads before publishing vertices', () => {
+    const positions = new Float32Array(3 * PARCEL_VERTICES)
+    const frame = frameOf([{ id: 7, pos: [0, 0, 0] }], 0, { deformations: [{ id: 7, positions }] })
+    const packet = new LiveFrameEncoder().encode(frame)
+    const decode = (bytes: Uint8Array) => new LiveFrameDecoder().apply(bytes)
+    expect(() => decode(packet.slice(0, -1))).toThrow(/ends early/)
+    expect(() => decode(Uint8Array.from([...packet, 0]))).toThrow(/trailing data/)
+    const unknown = packet.slice()
+    unknown[packet.length - positions.byteLength - 2] = 42
+    expect(() => decode(unknown)).toThrow(/invalid parcel mesh/)
+    new DataView(packet.buffer).setFloat32(packet.length - 4, NaN, true)
+    expect(() => decode(packet)).toThrow(/invalid vertex/)
+    frame.deformations = [{ id: 7, positions: positions.slice(1) }]
+    expect(() => new LiveFrameEncoder().encode(frame)).toThrow(/invalid parcel mesh/)
+  })
+
   it('updates metadata on a stationary body and resets its position after removal', () => {
     const enc = new LiveFrameEncoder()
     const dec = new LiveFrameDecoder()
@@ -101,6 +200,62 @@ describe('live frame wire', () => {
     expect(rest).toBeLessThan(20)
   })
 
+  it('preserves the drive origin when a skipped reversal changes only the travel', () => {
+    const enc = new LiveFrameEncoder(), dec = new LiveFrameDecoder()
+    const speed = { belt: .85 }
+    const send = (time: number, distance: number) => {
+      const conveyorMotion = { belt: { time, travel: 0, distance, reverse: false } }
+      dec.apply(enc.encode(frameOf([], time + .1, { conveyorSpeeds: speed, conveyorMotion })))
+      expect(dec.frame().conveyorMotion).toEqual(conveyorMotion)
+    }
+    send(0, 0)
+    send(1 / 3, .85 / 3)
+    dec.apply(enc.encode(frameOf([], 1)))
+    expect(dec.frame().conveyorMotion).toBeUndefined()
+  })
+
+  it('keeps exact belt speed across long steady runs and very slow motion', () => {
+    const enc = new LiveFrameEncoder(), dec = new LiveFrameDecoder()
+    const conveyorSpeeds = { feed: 1 / 3, creep: -1e-5 }
+    for (const t of [0, 1000]) {
+      dec.apply(enc.encode(frameOf([], t, { conveyorSpeeds })))
+      expect(dec.frame().conveyorSpeeds).toEqual(conveyorSpeeds)
+    }
+  })
+
+  it('keeps signed zero through tag and Watch deltas and late snapshots', () => {
+    const enc = new LiveFrameEncoder(), dec = new LiveFrameDecoder()
+    for (const [t, value] of [0, -0, -0, 0].entries()) {
+      const tags = { eye: { Reading: value } }
+      const watch = { Command: value }
+      expect(dec.apply(enc.encode(frameOf([], t, { tags }), watch))).toBe('applied')
+      const late = new LiveFrameDecoder()
+      expect(late.apply(enc.snapshot())).toBe('applied')
+      for (const reader of [dec, late]) {
+        expect(reader.frame().tags).toEqual(tags)
+        expect(reader.watch()).toEqual(watch)
+      }
+    }
+  })
+
+  it('keeps scalar types distinct and owns compound values in snapshots', () => {
+    const enc = new LiveFrameEncoder(), dec = new LiveFrameDecoder()
+    const pos: [number, number, number] = [1, 2, 0]
+    for (const [i, value] of [3, '3', false, 3].entries()) {
+      pos[0] = i
+      const tags = { arm: { value } }
+      const f = frameOf([], i, { tags, basePoses: { agv: { pos, yaw: .25 } } })
+      expect(dec.apply(enc.encode(f))).toBe('applied')
+      pos[0] = 42
+      const late = new LiveFrameDecoder()
+      expect(late.apply(enc.snapshot())).toBe('applied')
+      for (const reader of [dec, late]) {
+        expect(reader.frame().tags).toEqual(tags)
+        expect(reader.frame().basePoses?.agv?.pos).toEqual([i, 2, 0])
+      }
+    }
+  })
+
   it('carries per-part records as changes, including a part that drops out', () => {
     const enc = new LiveFrameEncoder()
     const dec = new LiveFrameDecoder()
@@ -110,9 +265,12 @@ describe('live frame wire', () => {
       tags: { eye: { Eye1: true }, motor: { Speed: 1.5 } },
       conveyorSpeeds: { belt: 0.5 },
       copySpeeds: { spur: {} },
-      basePoses: { agv: { pos: [1, 0, 2], yaw: 0.5 } },
+      basePoses: { agv: { pos: [1.000021, 0, 2], yaw: 0.500011 } },
+      subPoses: { agv: { forks: { position: [0, .000067, 0] } } },
     })
     dec.apply(enc.encode(f1))
+    expect(dec.frame().basePoses).toEqual({ agv: { pos: [1, 0, 2], yaw: 0.5 } })
+    expect(dec.frame().subPoses).toEqual({ agv: { forks: { position: [0, .0001, 0] } } })
     expect(dec.frame().joints).toEqual({ arm: { j1: 0.1235, j2: -1 } })
     expect(dec.frame().copySpeeds).toEqual({ spur: {} })
     expect(dec.frame().tags).toEqual({ eye: { Eye1: true }, motor: { Speed: 1.5 } })

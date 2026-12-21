@@ -1,3 +1,10 @@
+import {
+  rustSweepCandidatesAt,
+  rustSweepFrames,
+  rustSweepPoseAt,
+  rustSweepStations,
+} from '../geometry/partGeometryKernel'
+
 /**
  * One row of a swept deck, resolved: a segment of the centreline at one curvature and one pitch.
  *
@@ -129,37 +136,7 @@ export function readSweepRows(v: unknown): SweepRow[] | null {
  * take frames, so a sweep is walked once per scene change rather than once per question.
  */
 export function sweepFrames(rows: readonly SweepRow[]): SweepRowFrame[] {
-  const out: SweepRowFrame[] = []
-  let x = 0
-  let z = 0
-  let y = 0
-  let h = 0
-  let s0 = 0
-  for (const row of rows) {
-    const length = Math.max(row.length, 1e-6)
-    const straight = isStraight(row.radius)
-    const r = straight ? 0 : row.radius
-    const grade = row.rise / length
-    const turn = straight ? 0 : length / r
-    const risePerRad = straight || turn === 0 ? 0 : row.rise / turn
-    const start: SweepPose = { x, z, y, heading: h, radius: r, grade }
-    // the centre sits one radius along the turn's normal, which is what makes `omega = speed / r` the arc bed's rule
-    const cx = straight ? NaN : x - r * Math.sin(h)
-    const cz = straight ? NaN : z - r * Math.cos(h)
-    if (straight) {
-      x += Math.cos(h) * length
-      z += -Math.sin(h) * length
-    } else {
-      h += turn
-      x = cx + r * Math.sin(h)
-      z = cz + r * Math.cos(h)
-    }
-    y += row.rise
-    const end: SweepPose = { x, z, y, heading: h, radius: r, grade }
-    out.push({ row, s0, start, end, cx, cz, turn, risePerRad, grade })
-    s0 += length
-  }
-  return out
+  return rustSweepFrames(rows)
 }
 
 /** the centreline's whole arc length (m) */
@@ -170,27 +147,7 @@ export function sweepLength(frames: readonly SweepRowFrame[]): number {
 
 /** the centreline at arc length `s`, clamped to the ends */
 export function sweepPoseAt(frames: readonly SweepRowFrame[], s: number): SweepPose | null {
-  if (frames.length === 0) return null
-  const total = sweepLength(frames)
-  const sc = Math.min(Math.max(s, 0), total)
-  let i = frames.length - 1
-  for (let k = 0; k < frames.length; k++) {
-    const f = frames[k]!
-    if (sc <= f.s0 + Math.max(f.row.length, 1e-6) + 1e-9) {
-      i = k
-      break
-    }
-  }
-  const f = frames[i]!
-  const t = Math.min(Math.max(sc - f.s0, 0), Math.max(f.row.length, 1e-6))
-  const y = f.start.y + f.grade * t
-  if (isStraight(f.row.radius)) {
-    const h = f.start.heading
-    return { x: f.start.x + Math.cos(h) * t, z: f.start.z - Math.sin(h) * t, y, heading: h, radius: 0, grade: f.grade }
-  }
-  const r = f.row.radius
-  const h = f.start.heading + t / r
-  return { x: f.cx + r * Math.sin(h), z: f.cz + r * Math.cos(h), y, heading: h, radius: r, grade: f.grade }
+  return rustSweepPoseAt(frames, s)
 }
 
 /** a row's plan footprint, for rejecting it before any inversion: an annulus sector's ring, or a straight row's box */
@@ -222,51 +179,7 @@ export function sweepCandidatesAt(
   lx: number,
   lz: number,
 ): SweepCandidate[] {
-  const hw = width / 2
-  const out: SweepCandidate[] = []
-  for (let i = 0; i < frames.length; i++) {
-    const f = frames[i]!
-    const length = Math.max(f.row.length, 1e-6)
-    if (isStraight(f.row.radius)) {
-      const b = sweepRowBound(f, width)
-      if (!b.annulus && (lx < b.x0 || lx > b.x1 || lz < b.z0 || lz > b.z1)) continue
-      const h = f.start.heading
-      const ux = Math.cos(h)
-      const uz = -Math.sin(h)
-      const t = (lx - f.start.x) * ux + (lz - f.start.z) * uz
-      if (t < -1e-9 || t > length + 1e-9) continue
-      // the row's normal, (-sin h, -cos h): a turn's inside, and either side of a straight run
-      const lateral = (lx - f.start.x) * -Math.sin(h) + (lz - f.start.z) * -Math.cos(h)
-      if (Math.abs(lateral) > hw + 1e-9) continue
-      const pose = sweepPoseAt(frames, f.s0 + t)
-      if (pose) out.push({ row: i, s: f.s0 + t, pose, lateral })
-      continue
-    }
-    const r = f.row.radius
-    const ar = Math.abs(r)
-    const d = Math.hypot(lx - f.cx, lz - f.cz)
-    if (d < ar - hw - 1e-9 || d > ar + hw + 1e-9) continue
-    // Heading space: the centre-to-point direction is r*(sin h, cos h), so a point's heading is atan2(dx, dz)
-    // taken through the radius SIGN. On a row that turns the other way the deck lies on the far side of its own
-    // centre, and without the sign every reading is half a revolution out: a left-turning deck answered with no
-    // surface at any point on its own centreline, so nothing could be dropped on it or sensed over it.
-    const sgn = Math.sign(r)
-    const hp = Math.atan2(sgn * (lx - f.cx), sgn * (lz - f.cz))
-    const lateral = r - Math.sign(r) * d
-    const TWO_PI = Math.PI * 2
-    // s = r * (hp + k*2pi - h0), so k ranges over the turns the row covers
-    const kLo = Math.floor((Math.min(0, f.turn) / r - (hp - f.start.heading)) / TWO_PI) - 1
-    const kHi = Math.ceil((Math.max(0, f.turn) / r - (hp - f.start.heading)) / TWO_PI) + 1
-    for (let k = kLo; k <= kHi; k++) {
-      const t = r * (hp + k * TWO_PI - f.start.heading)
-      if (t < -1e-9 || t > length + 1e-9) continue
-      const s = f.s0 + Math.min(Math.max(t, 0), length)
-      const pose = sweepPoseAt(frames, s)
-      if (pose) out.push({ row: i, s, pose, lateral })
-    }
-  }
-  out.sort((a, b) => a.s - b.s)
-  return out
+  return rustSweepCandidatesAt(frames, width, lx, lz)
 }
 
 /** the unit travel direction on the surface at `pose`, climbing with the row it is on */
@@ -292,16 +205,7 @@ export function sweepNormal(pose: SweepPose): { x: number; y: number; z: number 
  * neighbours share a station rather than each working out its own copy of the section they meet at.
  */
 export function sweepStations(frames: readonly SweepRowFrame[], segRad: number): { s: number; row: number }[] {
-  if (frames.length === 0) return []
-  const out: { s: number; row: number }[] = [{ s: 0, row: 0 }]
-  const step = Math.max(segRad, 1e-3)
-  for (let i = 0; i < frames.length; i++) {
-    const f = frames[i]!
-    const length = Math.max(f.row.length, 1e-6)
-    const steps = f.turn === 0 ? 1 : Math.max(1, Math.ceil(Math.abs(f.turn) / step))
-    for (let k = 1; k <= steps; k++) out.push({ s: f.s0 + (length * k) / steps, row: i })
-  }
-  return out
+  return rustSweepStations(frames, segRad)
 }
 
 /** what a row's facets are driven with at `speed` (m/s along the centreline, negative runs the deck back) */

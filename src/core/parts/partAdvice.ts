@@ -7,6 +7,7 @@ import { drawnElsewhere, emptyBox, growBox, isEmpty, meshLinkBox, meshLinkNodeNa
 import { scriptedArmJoints } from '../flow/robotCarries'
 import { editDistance } from '../editDistance'
 import { evalPartGeometry } from '../geometry/geometryEval'
+import { rigSurface } from '../geometry/rigSurface'
 import { laneObstructions, portsOffDeck, restDecks, straightBedMisfit, type LaneLoad, type LanePort } from '../rig/rigDecks'
 import { rigIdleJoints, robotDeclOfScript } from '../robot/robotIk'
 import { arrayInstanceDeltas, linkHalfExtents, qApply, resolvedMeshScale, rigWorldPoses, type LinkPose, type RigParams } from '../rig/rigPose'
@@ -19,7 +20,7 @@ import { partFootprint } from './partGeometry'
 import type { PartAsset, PartPackage, RigLink } from './partPackage'
 import { partLocalPorts } from './partPorts'
 import { withProbePackage } from './partRegistry'
-import { resolvePartParams } from './partScript'
+import { compilePartScript, resolvePartParams } from './partScript'
 
 /** a box in the part's own frame, in metres */
 export interface AdviceBox {
@@ -222,6 +223,7 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
             const f = l.shape.sizeParams ? resolvedMeshScale(l.shape.sizeParams, defaults) : [1, 1, 1]
             if (b) placeLink({ min: b.min.map((v, k) => v * f[k]!) as Box3Like['min'], max: b.max.map((v, k) => v * f[k]!) as Box3Like['max'] }, l, pose, model)
           }
+          if (l.shape.kind === 'surface' && drawnLink(l)) placeLink(rigSurface(l.shape, defaults), l, pose, model)
           // a box or cylinder is drawn as well as solid, so it is model too, unless `hidden` (a collision-only barrier)
           const primitive = l.shape.kind === 'box' || l.shape.kind === 'cylinder'
           const h = linkHalfExtents(l, defaults)
@@ -316,8 +318,9 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
 
     // On a rig, geometry() only draws: its solids are its links, so a drawn submesh asking to be solid (or to be a
     // side guard) loads and then does nothing.
-    const solid = drawn.filter((p) => p.collision !== undefined || p.sideGuard !== undefined).length
-    if (solid > 0) warn(`geometry() draws ${solid} submesh(es) with \`collision\` or \`sideGuard\`, but on a rig part drawn submeshes are render-only: cargo passes through them. Make each solid a link (a box link collides as itself; a guard wall is a box link with \`sideGuard: 'left' | 'right'\`)`)
+    const meshes = compilePartScript(pkg.behavior).meshes
+    const solid = (meshes ?? drawn).filter((p) => p.collision !== undefined || p.sideGuard !== undefined).length
+    if (solid > 0) warn(`${meshes ? `the draw block has ${solid} mesh(es)` : `geometry() draws ${solid} submesh(es)`} with \`collision\` or \`sideGuard\`, but on a rig part drawn meshes are render-only: cargo passes through them. Make each solid a link (a box link collides as itself; a guard wall is a box link with \`sideGuard: 'left' | 'right'\`)`)
 
     // Link rotations and revolute joint limits are radians. A value past a full turn is almost always degrees, which
     // loads and leaves the link at a random-looking angle (a label edge-on, so it reads as missing).

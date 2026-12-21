@@ -1,6 +1,7 @@
 import { bedOf } from '../conveyor/conveyorBeds'
 import { conveyorSpeedParams } from '../conveyor/conveyorDirection'
 import { conveyingSurfaceAt } from '../conveyor/conveyorSurface'
+import { flexPathOf, partFootprint } from '../parts/partGeometry'
 import type { PartInstance } from '../types'
 
 const CELL = 4 // metres
@@ -10,6 +11,17 @@ interface Deck {
   part: PartInstance
   reach2: number
   order: number
+  flex: boolean
+}
+
+export interface StallSupport {
+  part: string
+  zone?: number
+}
+
+export interface ConveyorZones {
+  under(part: string, x: number, z: number, bottom: number): { zone: number; gap: number } | undefined
+  speed(part: string, zone: number): number
 }
 
 /** Index the same reach used by the distance test. A point needs only its
@@ -23,9 +35,14 @@ export class ConveyorSupport {
       const part = parts[order]!
       if (conveyorSpeedParams(part).speed === undefined) continue
       const bed = bedOf(part)
-      if (!bed) continue
-      const radius = bed.reach() + 0.05
-      const deck = { part, order, reach2: radius * radius }
+      let radius: number
+      if (bed) radius = bed.reach() + 0.05
+      else if (flexPathOf(part)) {
+        // The flex origin is the infeed. Its hinged decks can also double back.
+        const { hx, hz, cx = 0, cz = 0 } = partFootprint(part)
+        radius = Math.hypot(Math.abs(cx) + hx, Math.abs(cz) + hz) + 0.05
+      } else continue
+      const deck = { part, order, reach2: radius * radius, flex: !bed }
       const [x, , z] = part.position
       const x0 = Math.floor((x - radius) / CELL)
       const x1 = Math.floor((x + radius) / CELL)
@@ -51,8 +68,13 @@ export class ConveyorSupport {
   }
 
   under(x: number, z: number, bottom: number, tol: number): string | null {
+    return this.support(x, z, bottom, tol)?.part ?? null
+  }
+
+  support(x: number, z: number, bottom: number, tol: number, zones?: ConveyorZones): StallSupport | null {
     const cell = this.columns.get(Math.floor(x / CELL))?.get(Math.floor(z / CELL))
     let best: Deck | undefined
+    let zone: number | undefined
     let bestGap = Infinity
     for (let pass = 0; pass < 2; pass++) {
       const decks = pass === 0 ? cell : this.wide
@@ -62,16 +84,17 @@ export class ConveyorSupport {
         const ox = x - p.position[0]
         const oz = z - p.position[2]
         if (ox * ox + oz * oz > deck.reach2) continue
-        const s = conveyingSurfaceAt(p, x, z, bottom)
-        if (!s) continue
-        const gap = Math.abs(bottom - s.y)
+        const surface = deck.flex ? zones?.under(p.id, x, z, bottom) : conveyingSurfaceAt(p, x, z, bottom)
+        if (!surface) continue
+        const gap = 'gap' in surface ? surface.gap : Math.abs(bottom - surface.y)
         // Scene order breaks equal-height ties, including across the two lists.
         if (gap <= tol && (gap < bestGap || (gap === bestGap && best && deck.order < best.order))) {
           best = deck
+          zone = 'zone' in surface ? surface.zone : undefined
           bestGap = gap
         }
       }
     }
-    return best?.part.id ?? null
+    return best ? { part: best.part.id, zone } : null
   }
 }

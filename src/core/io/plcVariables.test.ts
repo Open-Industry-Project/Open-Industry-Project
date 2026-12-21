@@ -13,6 +13,16 @@ describe("a PLC's variables as the PLC connections window lists them", () => {
     expect(variableFits({ kind: null }, 'BOOL')).toBe(true)
   })
 
+  it('requires array bases to cover every element of the field', () => {
+    const bank = { kind: 'bool' as const, length: 10_000 }
+    expect(variableFits(bank, 'BOOL', 10_000)).toBe(true)
+    expect(variableFits(bank, 'BOOL', 1)).toBe(true)
+    expect(variableFits(bank, 'BOOL', 10_001)).toBe(false)
+    expect(variableFits(bank, 'REAL', 10_000)).toBe(false)
+    expect(variableFits(bank, 'BOOL')).toBe(false)
+    expect(variableFits({ kind: 'bool' }, 'BOOL', 1)).toBe(false)
+  })
+
   it('groups by rank, then name, each group by short name', () => {
     const v = (name: string) => ({ name, short: name.split('.').pop()!, typeName: 'BOOL', kind: 'bool' as const })
     const groups = groupVariables([v('B.z'), v('A.y'), v('B.a'), v('top')], (x) => (x.name.includes('.') ? x.name.split('.')[0]! : ''), (g) => (g === 'B' ? 0 : 1))

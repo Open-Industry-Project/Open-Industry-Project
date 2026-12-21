@@ -1,3 +1,5 @@
+import type { SquashEdges } from './rig/rigSquash'
+import { motionTrig, portableMath } from './motionTrig'
 import { fitLoad, wrapAnchor } from './cargoWrap'
 import type { WrapBody } from './cargoWrap'
 import { hexToRgb, quatFromYXZ, quatToYXZ } from './math'
@@ -96,6 +98,8 @@ export function cargoCapsOf(pkg: Pick<PartPackage, 'geometry' | 'cargo'>): { cap
 
 /** The dynamic-cargo facts of a cargo part - see {@link cargoView}. */
 export interface CargoView {
+  /** Deformable shell while loose. Only box geometry supports this model. */
+  softParcel?: true
   /** CARGO_KIND_BOX | CARGO_KIND_PALLET | CARGO_KIND_TOTE - picks the batch geometry + the body friction */
   kind: number
   /** body half-extents, m (centre origin, like the built-in box/pallet) */
@@ -146,7 +150,7 @@ export interface UnitStart {
 
 /** an sRGB `#rrggbb` as linear rgb (what a material colour is) */
 function srgbHexToLinear(hex: string): [number, number, number] {
-  const lin = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  const lin = (c: number): number => (c <= 0.04045 ? c / 12.92 : portableMath.pow((c + 0.055) / 1.055, 2.4))
   const [r, g, b] = hexToRgb(hex)
   return [lin(r), lin(g), lin(b)]
 }
@@ -365,7 +369,9 @@ export function cargoView(part: PartInstance): CargoView | null {
     return { kind: CARGO_KIND_TOTE, halfExtents: [size[0] / 2, size[1] / 2, size[2] / 2], color, mass: num('mass', TOTE_MASS), attributes: attrs.values, attributeTypes: attrs.types, ...what }
   }
   const b = pkg.geometry.size
-  return { kind: CARGO_KIND_BOX, halfExtents: [num('length', b.length) / 2, num('height', b.height) / 2, num('width', b.width) / 2], color, mass: num('mass', 10), attributes: attrs.values, attributeTypes: attrs.types, ...what }
+  const model = pkg.params.cargoModel
+  const soft = model?.type === 'enum' && (part.params.cargoModel ?? model.default) === 'softParcel'
+  return { kind: CARGO_KIND_BOX, halfExtents: [num('length', b.length) / 2, num('height', b.height) / 2, num('width', b.width) / 2], color, mass: num('mass', 10), attributes: attrs.values, attributeTypes: attrs.types, ...what, ...(soft ? { softParcel: true as const } : {}) }
 }
 
 /**
@@ -470,7 +476,7 @@ export function carryCargoPose(pose: CargoPose, a0: PartInstance, a1: PartInstan
   return {
     ...pose,
     position: [a1.position[0] + r.x, pose.position[1] + (a1.position[1] - a0.position[1]), a1.position[2] + r.z],
-    rotationY: Math.atan2(Math.sin(yaw), Math.cos(yaw)),
+    rotationY: motionTrig.atan2(motionTrig.sin(yaw), motionTrig.cos(yaw)),
   }
 }
 
@@ -550,8 +556,20 @@ export interface ZoneMix {
   kinds: Record<string, ZoneTally>
 }
 
+/** Surface motion at the start of the current speed command, in metres
+ * or radians for an arc. Roller rotation uses signed travel. The belt
+ * pattern covers the full distance and mirrors its arrows on reversal. */
+export interface ConveyorMotion {
+  time: number
+  travel: number
+  distance: number
+  reverse: boolean
+}
+
 /** per-step snapshot of all live dynamic cargo, produced by sim, consumed by render */
 export interface BoxFrame {
+  /** World-space parcel vertices by cargo id. A missing entry draws the rigid shape. */
+  deformations?: readonly CargoDeformation[]
   count: number
   /** length count; stable per-body ids */
   ids: Uint32Array
@@ -583,6 +601,8 @@ export interface BoxFrame {
   copySpeeds?: Record<string, Record<string, number[]>>
   /** per-part rig emissive lamp states this step (partId → {lampName: on}); the view lights rig visuals. Absent when no rig part lit a lamp. */
   lamps?: Record<string, Record<string, boolean>>
+  /** Start of the current lamp-driven movement, keyed by part and signal. */
+  squash?: Record<string, SquashEdges>
   /** Effective param values each behavior reported this step (ctx.report), keyed by part id then param
    *  name - what the part is actually using, as opposed to the authored param. The Inspector reads out
    *  this while a param is tag-owned. Absent when no behavior reported anything. */
@@ -604,6 +624,8 @@ export interface BoxFrame {
    *  part visual so the belt-fabric scroll / roller spin follows the PLC-commanded speed (a tag-stopped belt
    *  stops scrolling), not the saved `speed` param. Absent when no conveying behavior ran. */
   conveyorSpeeds?: Record<string, number>
+  /** Changes only with the speed. A missed acceleration still reaches the next frame. */
+  conveyorMotion?: Record<string, ConveyorMotion>
   /** sensor-beam results this step (partId → {beamLinkName: hit}) - the worker's castBeam output, the same
    *  query that fed each behavior's ctx.sense, so the view draws beams from sim truth instead of re-casting
    *  on the main thread (the visual can never disagree with the tag the PLC read). Absent when no sensing
@@ -631,6 +653,12 @@ export interface BoxFrame {
 export interface CargoShapeRef {
   packageId: string
   params: Readonly<Record<string, ParamValue>>
+}
+
+export interface CargoDeformation {
+  id: number
+  /** XYZ in world metres. Several views can share one buffer. */
+  positions: Float32Array
 }
 
 // Stable per-partId numeric ids for the idle authored-cargo frame, so a cargo body keeps
@@ -673,6 +701,18 @@ export function partQuat(part: PartInstance): [number, number, number, number] {
  * simTime 0; every partId is set (there are no transient spawner boxes while idle).
  */
 export function buildAuthoredCargoFrame(parts: readonly PartInstance[]): BoxFrame {
+  return authoredFrame(parts)
+}
+
+interface WrappedLoad {
+  members: number[]
+  first: number
+  count: number
+}
+
+type WrappedLoads = Map<string, Set<WrappedLoad>>
+
+function authoredFrame(parts: readonly PartInstance[], loads?: WrappedLoads): BoxFrame {
   // one recognizer for what IS cargo (built-in box/pallet + C-cargo custom parts) - see cargoView
   // `owner` is the unit load a self-stacked piece belongs to (unitPieces): its row is picked and selected as the load
   const cargo: { part: PartInstance; view: CargoView; owner?: string }[] = []
@@ -726,8 +766,42 @@ export function buildAuthoredCargoFrame(parts: readonly PartInstance[]): BoxFram
     colors[p3 + 1] = g
     colors[p3 + 2] = b
   }
-  const dressings = unitDressings(parts, { count, ids, positions, quats, halfExtents, kinds, caps, partIds }, kids)
+  const dressings = unitDressings(parts, { count, ids, positions, quats, halfExtents, kinds, caps, partIds }, kids, loads)
   return { count, ids, positions, quats, halfExtents, colors, kinds, caps, partIds, simTime: 0, ...(dressings.length ? { dressings } : {}), ...(shapes && shapeRefs ? { shapes, shapeRefs } : {}) }
+}
+
+/** Reuse the immutable shape and identity columns during a drag. The generated
+ * pieces of a unit load have distinct rows, all owned by the same part. */
+function moveAuthoredCargo(parts: readonly PartInstance[], moved: PartInstance[], frame: BoxFrame, first: Map<string, number>, loads: WrappedLoads): BoxFrame | undefined {
+  const positions = frame.positions.slice(), quats = frame.quats.slice()
+  const refit = new Set<WrappedLoad>()
+  let kids: PartChildren | undefined
+  for (const p of moved) {
+    const index = first.get(p.id)
+    if (index === undefined) continue
+    const group = frame.ids[index] !== authoredCargoIds.get(p.id)
+    const members = group ? unitPieces(parts, p, kids ??= partChildren(parts)) : [p]
+    for (const load of loads.get(p.id) ?? []) refit.add(load)
+    for (let i = 0; i < members.length; i++) {
+      const row = index + i, piece = members[i]!
+      if (row >= frame.count || frame.ids[row] !== authoredCargoIds.get(piece.id)) return
+      positions.set(piece.position, row * 3)
+      writeCargoQuat(piece, quats, row * 4)
+    }
+    if (frame.partIds[index + members.length] === p.id) return
+  }
+  const next = { ...frame, positions, quats }
+  if (refit.size && frame.dressings) {
+    const dressings = frame.dressings.slice()
+    for (const load of refit) {
+      const { anchor, box } = fitRows(next, load.members)
+      for (let j = load.first; j < load.first + load.count; j++) {
+        dressings[j] = { ...dressings[j]!, anchor, min: [...box.min], max: [...box.max] }
+      }
+    }
+    next.dressings = dressings
+  }
+  return next
 }
 
 /**
@@ -740,6 +814,8 @@ export function buildAuthoredCargoFrame(parts: readonly PartInstance[]): BoxFram
  */
 export function memoizeAuthoredCargoFrame(): (parts: readonly PartInstance[]) => BoxFrame {
   let lastRefs: PartInstance[] | null = null
+  const first = new Map<string, number>()
+  const loads: WrappedLoads = new Map()
   let lastEdges = ''
   let lastRev = -1
   let last!: BoxFrame // assigned before any read: the hit branch requires lastRefs !== null
@@ -752,13 +828,30 @@ export function memoizeAuthoredCargoFrame(): (parts: readonly PartInstance[]) =>
       else if (p.parent !== undefined) edges += `${p.id}>${p.parent}\n`
     }
     const rev = registryRevision()
-    if (lastRefs !== null && rev === lastRev && edges === lastEdges && refs.length === lastRefs.length && refs.every((p, i) => p === lastRefs![i])) {
-      return last
+    if (lastRefs && rev === lastRev && edges === lastEdges && refs.length === lastRefs.length) {
+      let moved: PartInstance[] | undefined = []
+      for (let i = 0; i < refs.length; i++) {
+        const p = refs[i]!, before = lastRefs[i]!
+        if (p === before) continue
+        if (!differOnlyInPose(before, p)) { moved = undefined; break }
+        moved.push(p)
+      }
+      if (moved) {
+        if (!moved.length) return last
+        const patched = moveAuthoredCargo(parts, moved, last, first, loads)
+        if (patched) {
+          lastRefs = refs
+          return last = patched
+        }
+      }
     }
     lastRefs = refs
     lastEdges = edges
     lastRev = rev
-    last = buildAuthoredCargoFrame(parts)
+    loads.clear()
+    last = authoredFrame(parts, loads)
+    first.clear()
+    for (let i = last.count - 1; i >= 0; i--) first.set(last.partIds[i]!, i)
     return last
   }
 }
@@ -778,6 +871,25 @@ export function cargoFramesEqual(a: BoxFrame, b: BoxFrame): boolean {
   )
 }
 
+type CargoRows = Pick<BoxFrame, 'count' | 'ids' | 'positions' | 'quats' | 'halfExtents' | 'kinds' | 'caps' | 'partIds'>
+
+function fitRows(rows: CargoRows, members: number[]) {
+  const bodies = members.map((i): WrapBody => {
+    const p = i * 3, q = i * 4
+    return {
+      pos: [rows.positions[p]!, rows.positions[p + 1]!, rows.positions[p + 2]!],
+      quat: [rows.quats[q]!, rows.quats[q + 1]!, rows.quats[q + 2]!, rows.quats[q + 3]!],
+      half: [rows.halfExtents[p]!, rows.halfExtents[p + 1]!, rows.halfExtents[p + 2]!],
+    }
+  })
+  const index = wrapAnchor(members.map((row, i) => ({
+    index: i, y: bodies[i]!.pos[1], pallet: frameHasCap(rows, row, CARGO_CAP_LOAD_BASE),
+  })))
+  const a = members[index]!
+  const box = fitLoad(index, bodies.map((_, i) => i), bodies, frameHasCap(rows, a, CARGO_CAP_LOAD_BASE))
+  return { anchor: rows.ids[a]!, box }
+}
+
 /**
  * The dressings of every authored unit load (unitStart), fitted over exactly its members' rows as they stand now
  * (core/cargoWrap fitLoad) and anchored on its lowest pallet (else its lowest piece). The stopped view draws these,
@@ -785,30 +897,22 @@ export function cargoFramesEqual(a: BoxFrame, b: BoxFrame): boolean {
  */
 export function unitDressings(
   parts: readonly PartInstance[],
-  rows: Pick<BoxFrame, 'count' | 'ids' | 'positions' | 'quats' | 'halfExtents' | 'kinds' | 'caps' | 'partIds'>,
+  rows: CargoRows,
   kids?: PartChildren,
+  loads?: WrappedLoads,
 ): FrameDressing[] {
   const out: FrameDressing[] = []
-  let bodies: WrapBody[] | null = null
   let rowOf: Map<string, number> | null = null
   // the rows carrying each part id, for a load that stacks itself (its pieces' rows carry its id)
   let ownRows: Map<string, number[]> | null = null
   for (const part of parts) {
     const start = unitStart(part)
     if (!start || start.dress.length === 0) continue
-    if (!bodies || !rowOf || !ownRows) {
-      bodies = []
+    if (!rowOf || !ownRows) {
       rowOf = new Map()
       ownRows = new Map()
       kids ??= partChildren(parts)
       for (let i = 0; i < rows.count; i++) {
-        const p = i * 3
-        const q = i * 4
-        bodies.push({
-          pos: [rows.positions[p]!, rows.positions[p + 1]!, rows.positions[p + 2]!],
-          quat: [rows.quats[q]!, rows.quats[q + 1]!, rows.quats[q + 2]!, rows.quats[q + 3]!],
-          half: [rows.halfExtents[p]!, rows.halfExtents[p + 1]!, rows.halfExtents[p + 2]!],
-        })
         const id = rows.partIds[i]
         if (id) {
           rowOf.set(id, i)
@@ -822,10 +926,17 @@ export function unitDressings(
     // a load that stacks itself: its pieces' rows carry its own id (buildAuthoredCargoFrame)
     if (member.length === 0) member = ownRows.get(part.id) ?? []
     if (member.length === 0) continue
-    const b = bodies
-    const a = wrapAnchor(member.map((i) => ({ index: i, y: b[i]!.pos[1], pallet: frameHasCap(rows, i, CARGO_CAP_LOAD_BASE) })))
-    const box = fitLoad(a, member, b, frameHasCap(rows, a, CARGO_CAP_LOAD_BASE))
-    for (const d of start.dress) out.push({ anchor: rows.ids[a]!, id: d.id, min: [...box.min], max: [...box.max], color: [...d.color], opacity: d.opacity })
+    if (loads) {
+      const load = { members: member, first: out.length, count: start.dress.length }
+      for (const row of member) {
+        const owner = rows.partIds[row]!
+        let owned = loads.get(owner)
+        if (!owned) loads.set(owner, (owned = new Set()))
+        owned.add(load)
+      }
+    }
+    const { anchor, box } = fitRows(rows, member)
+    for (const d of start.dress) out.push({ anchor, id: d.id, min: [...box.min], max: [...box.max], color: [...d.color], opacity: d.opacity })
   }
   return out
 }

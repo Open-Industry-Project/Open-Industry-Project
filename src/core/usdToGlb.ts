@@ -11,6 +11,7 @@
 // `mergeByMaterial` off the model keeps its USD prim tree instead: a node per prim on the way to each mesh, named by
 // the prim, so the parts of a machine can be split out and given joints the way a STEP import's solids can.
 
+import { rustUsdMerge } from './geometry/modelImportKernel'
 import { ARRAY_BUFFER, bytesOf, ELEMENT_ARRAY_BUFFER, FLOAT, GlbBin, packGlb, UNSIGNED_INT, UNSIGNED_SHORT } from './glbPack'
 
 /** One triangulated piece in glTF's frame: metres, +Y up, its world transform applied, UV origin at the top left. */
@@ -100,7 +101,7 @@ export function usdToGlb(
         lo[k] = Math.min(lo[k]!, p.pos[i + k]!)
         hi[k] = Math.max(hi[k]!, p.pos[i + k]!)
       }
-  const shift = kept.length ? [-(lo[0]! + hi[0]!) / 2, -lo[1]!, -(lo[2]! + hi[2]!) / 2] : [0, 0, 0]
+  const shift: [number, number, number] = kept.length ? [-(lo[0]! + hi[0]!) / 2, -lo[1]!, -(lo[2]! + hi[2]!) / 2] : [0, 0, 0]
 
   const bin = new GlbBin()
   const accessors: object[] = []
@@ -164,57 +165,24 @@ export function usdToGlb(
   let triangles = 0
   /** one primitive of `list`'s pieces merged, all in material `material` (a glTF material index) */
   const primitiveOf = (list: readonly UsdPiece[], material: number): object => {
-    let verts = 0
-    let indices = 0
-    for (const p of list) {
-      verts += p.pos.length / 3
-      indices += p.idx.length
-    }
-    const pos = new Float32Array(verts * 3)
-    // normals only if every piece has them (a merged mesh would otherwise mix lit and unlit); UVs if any piece has
-    // them, zero for the rest, since an untextured piece never reads them
-    const nrm = list.every((p) => p.nrm) ? new Float32Array(verts * 3) : null
-    const uv = list.some((p) => p.uv) ? new Float32Array(verts * 2) : null
-    const idx = new Uint32Array(indices)
-    let v = 0
-    let i = 0
-    for (const p of list) {
-      const n = p.pos.length / 3
-      for (let j = 0; j < n; j++) {
-        pos[(v + j) * 3] = p.pos[j * 3]! + shift[0]!
-        pos[(v + j) * 3 + 1] = p.pos[j * 3 + 1]! + shift[1]!
-        pos[(v + j) * 3 + 2] = p.pos[j * 3 + 2]! + shift[2]!
-      }
-      if (nrm) nrm.set(p.nrm!, v * 3)
-      if (uv && p.uv) uv.set(p.uv, v * 2)
-      for (let k = 0; k < p.idx.length; k++) idx[i + k] = p.idx[k]! + v
-      v += n
-      i += p.idx.length
-    }
-    triangles += indices / 3
-
-    const min = [Infinity, Infinity, Infinity]
-    const max = [-Infinity, -Infinity, -Infinity]
-    for (let j = 0; j < pos.length; j += 3)
-      for (let k = 0; k < 3; k++) {
-        min[k] = Math.min(min[k]!, pos[j + k]!)
-        max[k] = Math.max(max[k]!, pos[j + k]!)
-      }
+    const merged = rustUsdMerge(list, shift)
+    const verts = merged.pos.length / 3
+    triangles += merged.idx.length / 3
     const attributes: Record<string, number> = { POSITION: accessors.length }
-    accessors.push({ bufferView: bin.push(bytesOf(pos), ARRAY_BUFFER), componentType: FLOAT, count: verts, type: 'VEC3', min, max })
-    if (nrm) {
+    accessors.push({ bufferView: bin.push(bytesOf(merged.pos), ARRAY_BUFFER), componentType: FLOAT, count: verts, type: 'VEC3', min: merged.min, max: merged.max })
+    if (merged.nrm) {
       attributes.NORMAL = accessors.length
-      accessors.push({ bufferView: bin.push(bytesOf(nrm), ARRAY_BUFFER), componentType: FLOAT, count: verts, type: 'VEC3' })
+      accessors.push({ bufferView: bin.push(bytesOf(merged.nrm), ARRAY_BUFFER), componentType: FLOAT, count: verts, type: 'VEC3' })
     }
-    if (uv) {
+    if (merged.uv) {
       attributes.TEXCOORD_0 = accessors.length
-      accessors.push({ bufferView: bin.push(bytesOf(uv), ARRAY_BUFFER), componentType: FLOAT, count: verts, type: 'VEC2' })
+      accessors.push({ bufferView: bin.push(bytesOf(merged.uv), ARRAY_BUFFER), componentType: FLOAT, count: verts, type: 'VEC2' })
     }
     // 16-bit indices when they fit
     const small = verts <= 0xffff
-    const outIdx = small ? Uint16Array.from(idx) : idx
+    const outIdx = small ? Uint16Array.from(merged.idx) : merged.idx
     const indicesAccessor = accessors.length
-    accessors.push({ bufferView: bin.push(bytesOf(outIdx), ELEMENT_ARRAY_BUFFER), componentType: small ? UNSIGNED_SHORT : UNSIGNED_INT, count: idx.length, type: 'SCALAR' })
+    accessors.push({ bufferView: bin.push(bytesOf(outIdx), ELEMENT_ARRAY_BUFFER), componentType: small ? UNSIGNED_SHORT : UNSIGNED_INT, count: merged.idx.length, type: 'SCALAR' })
     return { attributes, indices: indicesAccessor, material }
   }
 

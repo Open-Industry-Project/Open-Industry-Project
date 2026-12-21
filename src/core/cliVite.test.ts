@@ -14,7 +14,7 @@ function scripts(dir: string, out: string[] = []): string[] {
   for (const ent of readdirSync(join(repo, dir), { withFileTypes: true })) {
     const rel = `${dir}/${ent.name}`
     if (ent.isDirectory()) {
-      if (ent.name !== 'node_modules') scripts(rel, out)
+      if (ent.name !== 'node_modules' && ent.name !== 'out' && ent.name !== 'target' && ent.name !== 'dist') scripts(rel, out)
     } else if (/\.(mjs|js|cjs)$/.test(ent.name) && !ent.name.startsWith('_dbg-')) out.push(rel)
   }
   return out

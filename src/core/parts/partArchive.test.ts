@@ -17,6 +17,19 @@ const pkg: PartPackage = {
 }
 
 describe('.oippart: one part folder, zipped', () => {
+  it('keeps authored OIP Script and rejects ambiguous or misnamed code', async () => {
+    const { unzipSync, zipSync, strToU8 } = await import('fflate')
+    const behavior = '// example\noip Counter { output n: dint = "Count"; write n = 1; }'
+    const bytes = await partToOippartBytes({ ...pkg, behavior })
+    const files = unzipSync(bytes)
+    expect(files['behavior.oips']).toEqual(strToU8(behavior))
+    expect(await oippartBytesToFolder(bytes)).toMatchObject({ behaviorJs: behavior })
+    const duplicate = zipSync({ ...files, 'behavior.js': strToU8(pkg.behavior) })
+    expect(await oippartBytesToFolder(duplicate)).toEqual({ error: expect.stringMatching(/both/) })
+    const wrong = zipSync({ ...files, 'behavior.oips': strToU8(pkg.behavior) })
+    expect(await oippartBytesToFolder(wrong)).toEqual({ error: expect.stringMatching(/behavior.oips/) })
+  })
+
   it('holds the part folder at its root, its model as a hash-named file', async () => {
     const bytes = await partToOippartBytes(pkg)
     expect(isZipData(bytes)).toBe(true)

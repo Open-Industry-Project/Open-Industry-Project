@@ -6,7 +6,7 @@ import { CargoSnapshots, cargoColorName, cargoRows, ProbeSampler } from './proje
 import { operandProbeKey, probeKey } from './projectTest'
 import type { TestCheck } from './projectTest'
 
-// The probes are pure over a BoxFrame, so every case here is a hand-built frame: no Jolt, no
+// The probes are pure over a BoxFrame, so every case here is a hand-built frame: no Contacts, no
 // scene, no runner. See projectTestRunner.test.ts for the end-to-end proof against real physics.
 
 interface Body {
@@ -59,6 +59,46 @@ function read(check: TestCheck, ...frames: BoxFrame[]): number | boolean | undef
 }
 
 const ZONE = { min: [2, 0, -1] as [number, number, number], max: [6, 2, 1] as [number, number, number] }
+
+it('matches full scans across sparse motion, swept entry, marks, loads, branches and layout replacement', () => {
+  const checks: TestCheck[] = [
+    { probe: { count: { zone: ZONE } }, always: true, min: 0 },
+    { probe: { count: { kind: 'box' } }, always: true, min: 0 },
+    { probe: { count: { product: 'test.load', zone: ZONE } }, always: true, min: 0 },
+    { probe: { count: { marked: 'ok', zone: ZONE } }, always: true, min: 0 },
+    { probe: { passed: { zone: ZONE } }, always: true, min: 0 },
+  ]
+  const full = new ProbeSampler(checks)
+  const sparse = new ProbeSampler(checks)
+  const cargo = frame([{ id: 1, pos: [0, 1, 0] }, { id: 2, pos: [3, 1, 0] }])
+  const marks = [{ ok: false }, { ok: true }]
+  function sample(moved?: Uint32Array) {
+    const next = sparse.values({ ...cargo, moved }, marks)
+    expect(next).toEqual(full.values(cargo, marks))
+    return next
+  }
+  const still = new Uint32Array()
+  const first = new Uint32Array([0])
+  sample()
+  marks[1]!.ok = false
+  expect(sample(still)[probeKey(3)]).toBe(0)
+  cargo.loads = [null, 'test.load']
+  expect(sample(still)[probeKey(2)]).toBe(1)
+  const restore = sparse.capture()
+  cargo.positions[0] = 8
+  expect(sample(first)[probeKey(4)]).toBe(2)
+  cargo.positions[0] = -1
+  sample(first)
+  const branch = new ProbeSampler(checks)
+  restore(branch)
+  expect(branch.values({ ...cargo, moved: still }, marks)[probeKey(4)]).toBe(1)
+  cargo.positions[0] = 4
+  expect(sample(first)[probeKey(0)]).toBe(2)
+  cargo.positions[0] = 9
+  expect(sample()[probeKey(0)]).toBe(1)
+  const rebuilt = frame([{ id: 2, pos: [7, 1, 0] }, { id: 3, pos: [10, 1, 0], kind: CARGO_KIND_PALLET }])
+  expect(sparse.values({ ...rebuilt, moved: still }, marks)).toEqual(full.values(rebuilt, marks))
+})
 
 describe('ProbeSampler - count', () => {
   it('counts every live cargo body when unfiltered', () => {
@@ -296,6 +336,21 @@ describe('cargoRows', () => {
 })
 
 describe('CargoSnapshots', () => {
+  it('measures a changing shell by id and leaves rigid rows alone', () => {
+    const snaps = new CargoSnapshots([1, 2, 3])
+    const positions = new Float32Array([1.7, .05, -1, 2.3, .1, -.75, 2, .3, -1.25])
+    const f = frame([{ pos: [5, 0, 0] }, { id: 27, pos: [2, .15, -1] }], { deformations: [{ id: 27, positions }] })
+    snaps.onFrame({ ...f, simTime: 1 })
+    positions[7] = .21
+    snaps.onFrame({ ...f, simTime: 2 })
+    snaps.onFrame({ ...f, simTime: 3, deformations: undefined })
+    const [first, compressed, held] = snaps.snapshots
+    expect(first!.bodies[0]).not.toHaveProperty('shellBounds')
+    expect(first!.bodies[1]!.shellBounds).toEqual({ min: [1.7, .05, -1.25], max: [2.3, .3, -.75] })
+    expect(compressed!.bodies[1]!.shellBounds?.max[1]).toBe(.21)
+    expect(held!.bodies[1]).not.toHaveProperty('shellBounds')
+  })
+
   it('keeps the rows at the first step reaching each time, in time order, and names the times the run never reached', () => {
     const snaps = new CargoSnapshots([0.5, 0.1, 9])
     for (const t of [0, 1 / 60, 0.1, 0.25, 0.5000001, 0.6]) snaps.onFrame(frame([{ pos: [t, 0, 0] }], { simTime: t }))
@@ -375,5 +430,26 @@ describe('ProbeSampler - product', () => {
     expect(read({ probe: { count: { product: 'oip.unit-load' } }, at: 0, min: 0 }, f)).toBe(1)
     expect(read({ probe: { count: { product: 'oip.pallet' } }, at: 0, min: 0 }, f)).toBe(1)
     expect(read({ probe: { count: { product: 'oip.box' } }, at: 0, min: 0 }, f)).toBe(2)
+  })
+})
+
+describe('ProbeSampler - joint and lamp probes', () => {
+  it('joint probe reads the last commanded value and holds it across steps with no command', () => {
+    const check: TestCheck = { at: 1, near: 0.3, tolerance: 0.01, probe: { joint: { part: 'stop', joint: 'lift' } } }
+    const s = new ProbeSampler([check])
+    expect(s.values(frame([]))).toEqual({}) // never commanded → absent, so the check fails as "never appeared"
+    expect(s.values(frame([], { joints: { stop: { lift: 0.3 } } }))).toEqual({ [probeKey(0)]: 0.3 })
+    expect(s.values(frame([]))).toEqual({ [probeKey(0)]: 0.3 }) // latched
+    expect(s.values(frame([], { joints: { other: { lift: 9 } } }))).toEqual({ [probeKey(0)]: 0.3 }) // another part's joint
+  })
+
+  it('lamp probe reads the last commanded state and holds it across steps with no command', () => {
+    const check: TestCheck = { at: 1, equals: true, probe: { lamp: { part: 'beacon', lamp: 'red' } } }
+    const s = new ProbeSampler([check])
+    expect(s.values(frame([]))).toEqual({}) // never commanded → absent, so the check fails as "never appeared"
+    expect(s.values(frame([], { lamps: { beacon: { red: true } } }))).toEqual({ [probeKey(0)]: true })
+    expect(s.values(frame([]))).toEqual({ [probeKey(0)]: true }) // latched
+    expect(s.values(frame([], { lamps: { beacon: { red: false, green: true } } }))).toEqual({ [probeKey(0)]: false })
+    expect(s.values(frame([], { lamps: { other: { red: true } } }))).toEqual({ [probeKey(0)]: false }) // another part's lamp
   })
 })

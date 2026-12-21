@@ -11,6 +11,7 @@
 
 import type { Finish, ParamHandle, ParamSchema, ParamSpec } from './partApi'
 import { programRowsProblem } from './programRows'
+import { rigSurface } from '../geometry/rigSurface'
 
 /** The param type each handle kind drags. Keyed by kind, so a new one fails the typecheck until it says which. */
 const HANDLE_PARAM_TYPE: Record<ParamHandle['kind'], 'number' | 'numberList'> = {
@@ -333,6 +334,11 @@ export function checkGeometryRefs(geometry: PartPackageGeometry, params: ParamSc
     const s = l.shape
     const sh = `${at}.shape`
     if (s.kind === 'box' || s.kind === 'cylinder' || s.kind === 'mesh') refs(`${sh}.sizeParams`, s.sizeParams)
+    if (s.kind === 'surface') {
+      try {
+        for (const name of rigSurface(s, {}).inputs.keys()) ref(`${sh}.recipe`, name, 'number')
+      } catch { /* validateRigShape reports malformed recipes. */ }
+    }
     if (s.kind === 'label' && s.textParam !== undefined) ref(`${sh}.textParam`, s.textParam, 'any')
     if (s.kind === 'leg') {
       for (const f of ['spanParam', 'widthParam', 'standParam'] as const) ref(`${sh}.${f}`, s[f], 'number')

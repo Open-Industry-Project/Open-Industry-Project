@@ -16,7 +16,7 @@
 // is a new key, not a new field.
 
 import { hashText } from '../hash'
-import type { PartPackage } from './partPackage'
+import { manifestGeometry, type PartPackage } from './partPackage'
 
 /** A place a project's part can come from. */
 export type PartSource = 'app' | 'shelf' | 'library'
@@ -45,7 +45,7 @@ const NOT_THE_PART = new Set(['format', 'origin', 'credit', 'sdk', 'basedOn', 'f
 // source is in the fingerprint already, so leaving them out loses nothing. Keeping them in would turn a build that
 // derives them differently into an "update" or an "edit" of every part. `snap` stays in: it lives in the manifest
 // and authors edit it, so a change to canonicalSnap's normalisation still moves fingerprints.
-const DERIVED = new Set(['params', 'interactive', 'useParam', 'useLinks', 'unit'])
+const DERIVED = new Set(['params', 'interactive', 'useParam', 'useLinks', 'unit', 'scriptLinks'])
 
 /** What every fingerprint written now starts with. A record without it was made by {@link storedPackageHash}. */
 const FINGERPRINT_SCHEME = 'v2:'
@@ -85,7 +85,8 @@ const storedHashes = new WeakMap<PartPackage, string>()
 export function partFingerprint(pkg: PartPackage): string {
   const known = fingerprints.get(pkg)
   if (known !== undefined) return known
-  const fp = FINGERPRINT_SCHEME + contentHash(pkg, (k) => NOT_THE_PART.has(k) || DERIVED.has(k))
+  const authored = pkg.scriptLinks ? { ...pkg, geometry: manifestGeometry(pkg) } : pkg
+  const fp = FINGERPRINT_SCHEME + contentHash(authored, (k) => NOT_THE_PART.has(k) || DERIVED.has(k))
   fingerprints.set(pkg, fp)
   return fp
 }

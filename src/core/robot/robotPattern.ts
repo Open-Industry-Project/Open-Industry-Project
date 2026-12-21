@@ -12,9 +12,10 @@
 // a missing waypoint does, rather than reaching it some other way the author never saw.
 
 import type { RigGeometry } from '../parts/partPackage'
-import { qApply, rigWorldPoses, type RigParams, type Vec3 } from '../rig/rigPose'
-import { robotUnit, type RobotDecl } from './robotController'
-import { IK_REACHED, robotKinematicsOf, solveRobotIkKeeping, type RobotIkWalk } from './robotIk'
+import type { Vec3 } from '../rig/rigPose'
+import type { RobotDecl } from './robotController'
+import { IK_REACHED, robotKinematicsOf } from './robotIk'
+import { planner, planRows } from './robotModule'
 
 /** A pattern grid, read from the `pattern` param. Pitches in metres, the turn in radians. */
 export interface RobotPattern {
@@ -45,26 +46,15 @@ export const robotPatternSlots = (p: RobotPattern): number => p.countX * p.count
 /** Slot `index`'s offset from slot 0 in the robot's frame (m), or null when the grid has no such slot. */
 export function robotPatternOffset(p: RobotPattern, index: number): Vec3 | null {
   if (!Number.isInteger(index) || index < 0 || index >= robotPatternSlots(p)) return null
-  const ix = index % p.countX
-  const iz = Math.floor(index / p.countX) % p.countZ
-  const iy = Math.floor(index / (p.countX * p.countZ))
-  const x = ix * p.pitchX
-  const z = iz * p.pitchZ
-  // turned about +Y: X toward -Z as the turn grows, as a part's rotationY turns it
-  const c = Math.cos(p.turn)
-  const s = Math.sin(p.turn)
-  return [c * x + s * z, iy * p.layer, -s * x + c * z]
+  const kernel = planner()
+  const data = kernel.input(6)
+  data.set([p.countX, p.countZ, p.pitchX, p.pitchZ, p.layer, p.turn])
+  const offset = kernel.output(kernel.wasm.offset(index))
+  return [offset[0]!, offset[1]!, offset[2]!]
 }
 
 /** A slot solved: the joint row (the controller's units) that puts the grip there, or why there is none. */
 export type RobotSlot = { row: number[] } | { error: string }
-
-/** A slot is solved inside a sim step: walk a step per 10 cm, each to 2 mm and 1°, then hold the last to the full
- *  tolerance */
-const WALK: RobotIkWalk = { stepLength: 0.1, tolerance: { miss: 0.002, turn: Math.PI / 180 } }
-
-/** The tool's X axis in its approach link's frame: held as taught with the approach, so the tool keeps its heading */
-const FACE_AXIS: Vec3 = [1, 0, 0]
 
 /**
  * The slot solver for a robot rig: `(waypoint row, slot)` to the row that reaches the slot. Null when the rig has no
@@ -74,7 +64,6 @@ const FACE_AXIS: Vec3 = [1, 0, 0]
 export function robotSlotSolver(geometry: RigGeometry, decl: RobotDecl, params: Readonly<Record<string, unknown>>): ((row: readonly number[], index: number) => RobotSlot) | null {
   const kin = robotKinematicsOf(geometry, decl, params)
   if (!kin) return null
-  const scale = typeof params.scale === 'number' && params.scale > 0 ? params.scale : 1
   const pattern = robotPatternOf(params)
   const solved = new Map<string, RobotSlot>()
   return (row, index) => {
@@ -84,32 +73,13 @@ export function robotSlotSolver(geometry: RigGeometry, decl: RobotDecl, params: 
     const key = `${row.join(',')}|${index}`
     const known = solved.get(key)
     if (known) return known
-    const values = Object.fromEntries(kin.joints.map((j, i) => [j.name, (row[i] ?? 0) / robotUnit(j.type)]))
-    const poses = rigWorldPoses(geometry, values, undefined, scale, params as RigParams)
-    const grip = poses.get(kin.end)!.pos
-    const tool = kin.approach ? poses.get(kin.approach.link) : undefined
-    const result = solveRobotIkKeeping(
-      {
-        geometry,
-        params: params as RigParams,
-        scale,
-        joints: kin.joints.map((j) => j.name),
-        end: kin.end,
-        target: [grip[0] + offset[0], grip[1] + offset[1], grip[2] + offset[2]],
-        ...(tool && kin.approach
-          ? {
-              approach: { ...kin.approach, toward: qApply(tool.quat, kin.approach.axis) },
-              face: { link: kin.approach.link, axis: FACE_AXIS, toward: qApply(tool.quat, FACE_AXIS) },
-            }
-          : {}),
-      },
-      values,
-      WALK,
-    )
+    const result = planRows('slot', kin, params, [row], offset)
+    const miss = result[0] ?? Infinity
+    const turn = result[1] ?? Math.PI
     const out: RobotSlot =
-      result.miss < IK_REACHED.miss && result.turn < IK_REACHED.turn
-        ? { row: kin.joints.map((j) => (result.values[j.name] ?? 0) * robotUnit(j.type)) }
-        : { error: `slot ${index} is out of reach in the waypoint's arm configuration (the grip misses it by ${Math.round(result.miss * 1000)} mm${result.turn >= IK_REACHED.turn ? `, the tool by ${Math.round((result.turn * 180) / Math.PI)}°` : ''})` }
+      miss < IK_REACHED.miss && turn < IK_REACHED.turn
+        ? { row: Array.from(result.subarray(3)) }
+        : { error: `slot ${index} is out of reach in the waypoint's arm configuration (the grip misses it by ${Math.round(miss * 1000)} mm${turn >= IK_REACHED.turn ? `, the tool by ${Math.round((turn * 180) / Math.PI)}°` : ''})` }
     solved.set(key, out)
     return out
   }

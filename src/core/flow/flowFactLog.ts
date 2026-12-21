@@ -21,11 +21,8 @@ export interface BreakpointRequest {
 export interface SessionBreakpoints extends Omit<FlowBreakpoints, 'ignored'> {
   suspended?: boolean
   repeats?: readonly EventBreakpoint[]
-  setByAgent?: readonly BreakpointHit['kind'][]
-  variableLabel?: string
-  zoneLabel?: string
-  variableDisabled?: boolean
-  zoneDisabled?: boolean
+  /** Event kinds, condition ids and zone keys that belong only to this session. */
+  setByAgent?: readonly string[]
 }
 
 export function repeatKey(rule: EventBreakpoint): string {
@@ -102,8 +99,7 @@ export class FlowFactLog {
     this.lastHit = hit
     if (time !== undefined) this.markers.push({ hit, time, logOnly })
     if (hit.kind === 'condition') this.count(hit.rule.id)
-    else if (hit.kind === 'zone') this.count(hit.zoneKey ?? 'zone')
-    else if (hit.kind === 'variable') this.count(hit.kind)
+    else if (hit.kind === 'zone') this.count(hit.zoneKey)
     else {
       if (this.breakpoints.kinds.includes(hit.kind)) this.count(hit.kind)
       for (const rule of this.breakpoints.repeats ?? []) {
@@ -113,7 +109,7 @@ export class FlowFactLog {
       }
     }
     if (!logOnly) this.pause = time === undefined ? undefined : { hit, time, rules: this.breakpoints }
-    if (hit.kind !== 'condition' && hit.kind !== 'variable' && hit.kind !== 'zone'
+    if (hit.kind !== 'condition' && hit.kind !== 'zone'
       && this.breakpoints.repeats?.some(r => r.once && matchesEvent(r, hit))) {
       this.breakpoints = { ...this.breakpoints, repeats: this.breakpoints.repeats.map(
         r => r.once && matchesEvent(r, hit) ? { ...r, disabled: true } : r) }
@@ -145,16 +141,14 @@ export class FlowFactLog {
       kinds: b.kinds.filter(kind => !ignoredEvent(this.rules, { kind })), stallSeconds: b.stallSeconds,
       ...(this.rules?.length ? { ignored: this.rules } : {}),
       conditions: b.conditions?.filter(r => !r.disabled),
-      variable: b.variableDisabled ? undefined : b.variable,
       zones: b.zones?.filter(z => !z.disabled),
-      zone: b.zoneDisabled ? undefined : b.zone,
       repeats: b.repeats?.filter(rule => !rule.disabled && !ignoredEvent(this.rules, rule)),
     }
   }
 
   get activeCount(): number {
-    const { kinds, variable, zone, zones, repeats, conditions } = this.activeBreakpoints
-    return (zones?.length ?? 0) + (conditions?.length ?? 0) + kinds.length + Number(!!variable) + Number(!!zone) + (repeats?.length ?? 0)
+    const { kinds, zones, repeats, conditions } = this.activeBreakpoints
+    return (zones?.length ?? 0) + (conditions?.length ?? 0) + kinds.length + (repeats?.length ?? 0)
   }
 
   configure(config: SessionBreakpoints): void {
@@ -162,8 +156,6 @@ export class FlowFactLog {
     for (const zone of previous.zones ?? []) {
       if (!config.zones?.some(z => zoneKey(z) === zoneKey(zone))) this.hits.delete(zoneKey(zone))
     }
-    if (previous.zone !== config.zone) this.hits.delete('zone')
-    if (previous.variable !== config.variable) this.hits.delete('variable')
     for (const rule of previous.conditions ?? []) {
       if (!config.conditions?.some(r => r.id === rule.id)) this.hits.delete(rule.id)
     }

@@ -3,9 +3,11 @@
 // with the frames. The timeline marks them, and an event on the same box or part says it came after one, so nobody
 // debugs a program over a jam made by hand. Like flow facts, these are facts and never problems.
 
+import type { MachinePlcAction } from '../machinePlc'
+
 export type InterventionType =
   | 'freezeBody' | 'holdBody' | 'moveBody' | 'grabBody' | 'releaseBody'
-  | 'usePart' | 'dispense' | 'forceTag' | 'setForces' | 'writePlcVars'
+  | 'usePart' | 'dispense' | 'forceTag' | 'setForces' | 'writePlcVars' | 'controlMachinePlc'
 
 export interface Intervention {
   /** sim time (s) of the step it took effect on */
@@ -19,6 +21,8 @@ export interface Intervention {
   on?: boolean
   /** forceTag: `name=value`; setForces / writePlcVars: the names, comma separated (empty: every force released) */
   detail?: string
+  /** controlMachinePlc carries the controller name in detail. */
+  machineAction?: MachinePlcAction
   /** a run of the same action on the same target folded into this one (a drag is many moves): the last one's time */
   until?: number
   count?: number
@@ -29,7 +33,8 @@ export const MAX_INTERVENTIONS = 2000
 /** Repeats closer than this, of one action on one target, are one intervention. */
 const FOLD_S = 1
 
-const sameTarget = (a: Intervention, b: Intervention) => a.type === b.type && a.part === b.part && a.body === b.body && a.on === b.on && a.detail === b.detail
+const sameTarget = (a: Intervention, b: Intervention) => a.type === b.type && a.part === b.part && a.body === b.body
+  && a.on === b.on && a.detail === b.detail && a.machineAction === b.machineAction
 
 /** What an event names that an intervention can have acted on. */
 export interface InterventionSubject {

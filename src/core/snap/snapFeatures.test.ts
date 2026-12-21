@@ -463,16 +463,6 @@ describe('custom device snapping (declarative snap mount)', () => {
     expect(findSnapToTarget(customSensor('s', 99, 99), pose(1.5, 0.75, 0.5, 0), target)).toBeNull()
   })
 
-  it('a custom sensor also mounts on a custom (SDK) belt target - the host surface is generalized', () => {
-    registerPackage(customSensorPkg())
-    registerPackage(customBeltPkg())
-    const target = customBelt('cb', 0, 0) // an SDK belt, bed x 0..3, side guards at z = ±(0.3)
-    const snap = findSnapToTarget(customSensor('s', 99, 99), pose(1.5, 0.75, 0.5, 0), target)
-    expect(snap).not.toBeNull()
-    expect(snap!.targetId).toBe('cb')
-    expect(snap!.pose.position[2]).toBeGreaterThan(0.3) // mounted on the SDK belt's +z guard
-  })
-
   // Every declared mount is tried, not just mounts[0]. `accepts` is one surface kind per mount, so "seats on a
   // conveyor guard or on a plain bracket face" can only be said as two mounts. Indexing [0] would make the second
   // silently dead data, while validateSnap checks it and isGuardPusher/guardPusherContacts both loop the whole

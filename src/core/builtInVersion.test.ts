@@ -14,30 +14,6 @@ const pkg = (over: Partial<PartPackage> = {}): PartPackage =>
     ...over,
   }) as PartPackage
 
-describe('builtInFingerprint', () => {
-  it('is the same for the same part, whatever order its fields were written in', () => {
-    const a = pkg()
-    const b = Object.fromEntries(Object.entries(pkg()).reverse()) as unknown as PartPackage
-    expect(builtInFingerprint(b)).toBe(builtInFingerprint(a))
-  })
-
-  it('ignores what is not the part: the stored format, a thumbnail, and the record itself', () => {
-    const fp = builtInFingerprint(pkg())
-    expect(builtInFingerprint(pkg({ thumbnail: 'data:image/webp;base64,AAAA' }))).toBe(fp)
-    expect(builtInFingerprint(pkg({ origin: { app: 'x', shelf: 'y' } }))).toBe(fp)
-    expect(builtInFingerprint({ ...pkg(), format: 3 } as unknown as PartPackage)).toBe(fp)
-  })
-
-  // params are what the SDK reads out of the script (sim/validatePart.ts), so a param changes through the script
-  it('changes when the part does: its script (params included), its geometry', () => {
-    const fp = builtInFingerprint(pkg())
-    expect(builtInFingerprint(pkg({ behavior: 'definePart({ step() { /* v2 */ } })' }))).not.toBe(fp)
-    expect(builtInFingerprint(pkg({ behavior: "definePart({ params: { speed: { type: 'number', default: 2 } }, step() {} })" }))).not.toBe(fp)
-    expect(builtInFingerprint(pkg({ params: { speed: { type: 'number', default: 2 } } }))).toBe(fp)
-    expect(builtInFingerprint(pkg({ geometry: { kind: 'rig', links: [], joints: [] } }))).not.toBe(fp)
-  })
-})
-
 describe('a project copy of a built-in', () => {
   it('records the built-in it came from, once', () => {
     const builtIn = pkg()

@@ -9,6 +9,21 @@ import type { PartPackage } from './parts/partPackage'
 import { PART_DEFS } from './types'
 import type { SdkPart, ParamSpec, PartInstance, VisibleWhen } from './types'
 
+export function rowsEqual(a: readonly (readonly number[])[], b: readonly (readonly number[])[]): boolean {
+  return a.length === b.length && a.every((r, i) => r.length === b[i]!.length && r.every((v, j) => Math.abs(v - b[i]![j]!) < 1e-6))
+}
+
+/** Changing a table also updates the corresponding shape preset, if any. */
+export function withParamRows(part: PartInstance, key: string, rows: number[][]): PartInstance {
+  const params = { ...part.params, [key]: rows }
+  for (const spec of partParamSpecs(part)) {
+    if (spec.kind !== 'enum' || spec.stamps !== key) continue
+    const match = spec.options.find(o => o.rows && rowsEqual(o.rows, rows)) ?? spec.options.find(o => !o.rows)
+    if (match) Object.assign(params, { [spec.key]: match.value })
+  }
+  return { ...part, params } as PartInstance
+}
+
 // Wide fallback bounds for an unbounded numeric param (the SDK lets min/max be omitted, but the editor's
 // NumberParamSpec - and its slider/clamp - require finite bounds).
 const NUM_LO = -1_000_000
@@ -123,6 +138,7 @@ export function schemaToParamSpecs(schema: ParamSchema): ParamSpec[] {
       // the declared signal: which way it flows and what it carries. The wiring check (plc/wiring.ts) reads it
       // to find undriven tags, contested ones, and type clashes.
       if (s.dir === 'in' || s.dir === 'out') spec.dir = s.dir
+      if (s.length !== undefined) spec.length = s.length
       if (s.stType === 'BOOL' || s.stType === 'INT' || s.stType === 'DINT' || s.stType === 'REAL' || s.stType === 'STRING') spec.stType = s.stType
       // the unit the value travels in, shown beside the type (a setpoint tag without one takes its param's, below)
       if (typeof s.unit === 'string' && s.unit) spec.unit = s.unit

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { categoryOrder, nearCategory, packageCategory, sameCategory } from './partCategory'
+import { nearCategory, packageCategory } from './partCategory'
 
 describe('a part names its category', () => {
   it('matches a standard category whatever its case, and keeps any other name as a category of its own', () => {
@@ -8,11 +8,6 @@ describe('a part names its category', () => {
     expect(packageCategory({ category: '' })).toBe('Equipment')
     expect(packageCategory({})).toBe('Equipment')
     expect(packageCategory(undefined)).toBe('Equipment')
-  })
-
-  it('orders the tabs: the standard four first, then the rest alphabetically, one per name whatever its case', () => {
-    expect(categoryOrder(['Robots', 'Structure', 'robots', 'Equipment', 'Aisles', 'Devices'])).toEqual(['Equipment', 'Devices', 'Structure', 'Aisles', 'Robots'])
-    expect(sameCategory('Robots', ' robots')).toBe(true)
   })
 
   it('names the known category a new one is probably a misspelling of, and leaves real names alone', () => {

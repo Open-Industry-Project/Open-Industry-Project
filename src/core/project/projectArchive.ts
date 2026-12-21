@@ -13,7 +13,7 @@
 
 import type { Zippable } from 'fflate'
 import type { ProjectJSON, ProjectValidationResult } from './project'
-import { folderFilesToProject, isBinaryProjectFile, projectToFolderFiles } from './projectFolder'
+import { folderFilesToProject, isBinaryProjectFile, prepareFolderScripts, projectToFolderFiles } from './projectFolder'
 import type { FolderOptions, PartBaker, ProjectFolderFile } from './projectFolder'
 
 /** Zip magic ('PK'). A JSON document can never start with it, so two bytes decide the format. */
@@ -40,7 +40,10 @@ export async function projectToOipBytes(project: ProjectJSON, opts?: FolderOptio
  * codec, so an archive gets exactly the validation (and part re-baking via `opts.bakePart`) an
  * on-disk folder does. Returns codec-shaped errors for a corrupt archive.
  */
-export async function oipBytesToProject(bytes: Uint8Array, opts?: { bakePart?: PartBaker }): Promise<ProjectValidationResult> {
+export async function oipBytesToProject(
+  bytes: Uint8Array,
+  opts?: { bakePart?: PartBaker; prepareParts?: (files: readonly ProjectFolderFile[]) => Promise<void> | undefined },
+): Promise<ProjectValidationResult> {
   const { strFromU8, unzipSync } = await import('fflate')
   let entries: Record<string, Uint8Array>
   try {
@@ -52,6 +55,13 @@ export async function oipBytesToProject(bytes: Uint8Array, opts?: { bakePart?: P
   for (const [path, data] of Object.entries(entries)) {
     if (path.endsWith('/')) continue // directory entries carry no content
     files.push({ path, contents: isBinaryProjectFile(path) ? data : strFromU8(data) })
+  }
+  if (opts?.bakePart) {
+    try {
+      await prepareFolderScripts(files)
+      await opts.prepareParts?.(files)
+    }
+    catch (e) { return { ok: false, errors: [String(e)] } }
   }
   return folderFilesToProject(files, opts)
 }

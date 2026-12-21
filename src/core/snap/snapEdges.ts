@@ -3,11 +3,11 @@
 
 import { SNAP_HEIGHT_COST_WEIGHT, SNAP_HEIGHT_TOLERANCE, SNAP_ROTATION_COST_WEIGHT, SNAP_STAIRS_HEIGHT_PADDING, SNAP_VISIBLE_THRESHOLD, STAIRS_MIN_RISE } from '../types'
 import type { PartInstance } from '../types'
-import { forwardXZ, normalizeAngle } from '../math'
-import { rotateXZ as rotXZ } from '../transforms'
+import { normalizeAngle } from '../math'
+import { rustSnapChain, rustSnapEdgeMount, rustSnapEdgeMountInto } from '../geometry/partGeometryLayout'
 import type { SnapChain, SnapEdgeMount, SnapSurface, SnapTile } from '../parts/partApi'
 import { edgeMountContact } from './snapConnectors'
-import { clampAlongEdge, clampToParamSpec, dirYaw, flushOnEdges, nearerYaw, nearestRectEdge, numParamOf, rectMoverFaces, rectWorldEdges } from './snapShared'
+import { clampToParamSpec, flushOnEdges, numParamOf, rectMoverFaces, rectWorldEdges } from './snapShared'
 import type { SnapCandidate, SnapPose } from './snapFeatures'
 
 // --- end-to-end chaining of a linear part (SDK barriers) ------------------
@@ -25,17 +25,12 @@ export function snapChain(moving: PartInstance, proposed: SnapPose, target: Part
   const mLen = numParamOf(moving, mine.lengthParam)
   const tLen = numParamOf(target, theirs.lengthParam)
   if (mLen === null || tLen === null) return null
-  const vis = mine.reach
-  const [tx, ty, tz] = target.position
-  const dy = Math.abs(proposed.position[1] - ty)
-  if (dy > SNAP_HEIGHT_TOLERANCE) return null
-  const [px, , pz] = proposed.position
-  const tF = forwardXZ(target.rotationY)
-  const tHalf = tLen / 2
-  const mHalf = mLen / 2
-  const fm = forwardXZ(proposed.rotationY)
-
-  // the mover's omit-post overrides (only when it names the params); the target un-omits its shared end
+  const hit = rustSnapChain(
+    proposed.position[0], proposed.position[1], proposed.position[2], proposed.rotationY, mLen,
+    target.position[0], target.position[1], target.position[2], target.rotationY, tLen,
+    mine.reach, SNAP_HEIGHT_TOLERANCE, SNAP_HEIGHT_COST_WEIGHT,
+  )
+  if (!hit) return null
   const movingOmit = (start: boolean, end: boolean): Record<string, boolean> | undefined => {
     const o: Record<string, boolean> = {}
     if (mine.omitStartParam) o[mine.omitStartParam] = start
@@ -46,74 +41,13 @@ export function snapChain(moving: PartInstance, proposed: SnapPose, target: Part
     const name = end === 'end' ? theirs.omitEndParam : theirs.omitStartParam
     return name ? { [name]: false } : undefined
   }
-
-  if (Math.abs(fm.x * tF.x + fm.z * tF.z) >= 0.5) {
-    // collinear extension off the nearer end
-    const d = tHalf + mHalf
-    const cands = [
-      { x: tx + tF.x * d, z: tz + tF.z * d, plus: true },
-      { x: tx - tF.x * d, z: tz - tF.z * d, plus: false },
-    ]
-    const c =
-      Math.hypot(px - cands[0]!.x, pz - cands[0]!.z) <= Math.hypot(px - cands[1]!.x, pz - cands[1]!.z)
-        ? cands[0]!
-        : cands[1]!
-    const move = Math.hypot(px - c.x, pz - c.z)
-    if (move > vis) return null
-    const sign = c.plus ? 1 : -1
-    const overrides = movingOmit(false, false)
-    return {
-      pose: {
-        position: [c.x, ty, c.z],
-        rotationY: nearerYaw(proposed.rotationY, target.rotationY, target.rotationY + Math.PI),
-      },
-      targetId: target.id,
-      cost: move + SNAP_HEIGHT_COST_WEIGHT * dy,
-      junction: { x: tx + sign * tF.x * tHalf, y: ty, z: tz + sign * tF.z * tHalf },
-      ...(overrides ? { paramOverrides: overrides } : {}),
-    }
-  }
-
-  // L-corner: moving end meets target end at 90 degrees
-  let cx = -tF.z
-  let cz = tF.x
-  if (fm.x * cx + fm.z * cz < 0) {
-    cx = -cx
-    cz = -cz
-  }
-  const cornerYaw = normalizeAngle(dirYaw(cx, cz))
-  const tEnds = [
-    { x: tx + tF.x * tHalf, z: tz + tF.z * tHalf, plus: true },
-    { x: tx - tF.x * tHalf, z: tz - tF.z * tHalf, plus: false },
-  ]
-  let bestX = px
-  let bestZ = pz
-  let bestEnd = tEnds[0]!
-  let movingPlusEnd = true
-  let bestD = Infinity
-  for (const te of tEnds) {
-    for (const mSign of [1, -1] as const) {
-      const x = te.x - mSign * cx * mHalf
-      const z = te.z - mSign * cz * mHalf
-      const d = (px - x) ** 2 + (pz - z) ** 2
-      if (d < bestD) {
-        bestD = d
-        bestX = x
-        bestZ = z
-        bestEnd = te
-        movingPlusEnd = mSign === 1
-      }
-    }
-  }
-  const move = Math.hypot(px - bestX, pz - bestZ)
-  if (move > vis) return null
-  const overrides = movingOmit(!movingPlusEnd, movingPlusEnd)
-  const targetOverrides = targetUnomit(bestEnd.plus ? 'end' : 'start')
+  const overrides = hit.isCorner ? movingOmit(!hit.movingPlusEnd, hit.movingPlusEnd) : movingOmit(false, false)
+  const targetOverrides = hit.isCorner ? targetUnomit(hit.targetPlusEnd ? 'end' : 'start') : undefined
   return {
-    pose: { position: [bestX, ty, bestZ], rotationY: cornerYaw },
+    pose: { position: [hit.x, hit.y, hit.z], rotationY: hit.yaw },
     targetId: target.id,
-    cost: move + SNAP_HEIGHT_COST_WEIGHT * dy,
-    junction: { x: bestEnd.x, y: ty, z: bestEnd.z },
+    cost: hit.cost,
+    junction: { x: hit.jx, y: hit.jy, z: hit.jz },
     ...(overrides ? { paramOverrides: overrides } : {}),
     ...(targetOverrides ? { targetParamOverrides: targetOverrides } : {}),
   }
@@ -133,25 +67,17 @@ export function snapEdgeMount(moving: PartInstance, proposed: SnapPose, target: 
   const dWid = numParamOf(target, deck.widthParam)
   const along = numParamOf(moving, em.alongParam)
   if (dLen === null || dWid === null || along === null) return null
-  const ty = target.position[1]
-  const dy = Math.abs(proposed.position[1] - ty)
-  if (dy > SNAP_HEIGHT_TOLERANCE) return null
-  const [px, , pz] = proposed.position
-  const edges = rectWorldEdges(target, dLen / 2, dWid / 2)
-  const { edge, cx, cz } = nearestRectEdge(edges, px, pz)
-  const contact = clampAlongEdge(edge, cx, cz, along / 2)
-  // yaw such that local +Z = outward, so local +X runs along the edge
-  const yaw = normalizeAngle(Math.atan2(edge.outX, edge.outZ))
-  const off = em.outwardOffset ?? 0
-  const x = contact.x + edge.outX * off
-  const z = contact.z + edge.outZ * off
-  const move = Math.hypot(x - px, z - pz)
-  if (move > em.reach) return null
+  const hit = rustSnapEdgeMount(
+    proposed.position[0], proposed.position[1], proposed.position[2],
+    target.position[0], target.position[1], target.position[2], target.rotationY,
+    dLen, dWid, along, em.outwardOffset ?? 0, em.reach, SNAP_HEIGHT_TOLERANCE, SNAP_HEIGHT_COST_WEIGHT,
+  )
+  if (!hit) return null
   return {
-    pose: { position: [x, ty, z], rotationY: yaw },
+    pose: { position: [hit.x, hit.y, hit.z], rotationY: hit.yaw },
     targetId: target.id,
-    cost: move + SNAP_HEIGHT_COST_WEIGHT * dy,
-    junction: { x: contact.x, y: ty, z: contact.z },
+    cost: hit.cost,
+    junction: { x: hit.jx, y: hit.jy, z: hit.jz },
   }
 }
 
@@ -198,32 +124,18 @@ export function snapEdgeMountInto(moving: PartInstance, proposed: SnapPose, targ
     heightTol = Math.max(SNAP_HEIGHT_TOLERANCE, targetRise * 0.5 + SNAP_STAIRS_HEIGHT_PADDING)
   }
   const at = edgeMountContact(em, params)
-
-  const [px, , pz] = proposed.position
-  const edges = rectWorldEdges(target, dLen / 2, dWid / 2)
-  const { edge, cx, cz } = nearestRectEdge(edges, px, pz)
-  const contact = clampAlongEdge(edge, cx, cz, width / 2)
-  // up-slope direction = into the deck (−outward). The part's local +X points this way (rotXZ(1,0,yaw)=dir), so
-  // its origin sits the contact's local offset back from the contact.
-  const dirX = -edge.outX
-  const dirZ = -edge.outZ
-  const yaw = dirYaw(dirX, dirZ)
-  const back = rotXZ(at[0], at[2], yaw)
-  const originX = contact.x - back.x
-  const originZ = contact.z - back.z
-  const originY = baseY
-
-  const move = Math.hypot(originX - px, originZ - pz)
-  if (move > em.reach) return null
-  const dy = Math.abs(proposed.position[1] - originY)
-  if (dy > heightTol) return null
-
+  const hit = rustSnapEdgeMountInto(
+    proposed.position[0], proposed.position[1], proposed.position[2],
+    target.position[0], deckTop, target.position[2], target.rotationY,
+    dLen, dWid, width, at[0], at[2], baseY, em.reach, heightTol, SNAP_HEIGHT_COST_WEIGHT,
+  )
+  if (!hit) return null
   const current = fitted ? numParamOf(moving, fitted.param) : null
   return {
-    pose: { position: [originX, originY, originZ], rotationY: yaw },
+    pose: { position: [hit.x, hit.y, hit.z], rotationY: hit.yaw },
     targetId: target.id,
-    cost: move + SNAP_HEIGHT_COST_WEIGHT * dy,
-    junction: { x: contact.x, y: deckTop, z: contact.z },
+    cost: hit.cost,
+    junction: { x: hit.jx, y: hit.jy, z: hit.jz },
     ...(fitted && current !== fitted.value ? { paramOverrides: { [fitted.param]: fitted.value } } : {}),
   }
 }

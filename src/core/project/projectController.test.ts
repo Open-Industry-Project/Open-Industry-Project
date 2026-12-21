@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Controller } from '../controller'
 import { projectToScene, sceneToProject, serializeProject, validateProject } from './project'
-import { AGENT_GUIDE, PROJECT_MANIFEST, folderFilesToProject, projectToFolderFiles } from './projectFolder'
+import { PROJECT_MANIFEST, folderFilesToProject, projectToFolderFiles } from './projectFolder'
 import { serializeScene, validateScene } from '../scene/scene'
 import { SCENE_VERSION } from '../types'
 import type { SceneJSON } from '../types'
@@ -58,12 +58,5 @@ describe("a scene's controller table travels with its program", () => {
     expect(manifest.controller).toEqual(TABLE)
     const back = folderFilesToProject(files)
     expect(back.ok && back.project.controller).toEqual(TABLE)
-  })
-
-  it('and tells an agent reading the folder how a table works', () => {
-    const guide = projectToFolderFiles(sceneToProject(empty(), PROGRAM, 'P', 20, TABLE)).find((f) => f.path === AGENT_GUIDE)!.contents
-    expect(guide).toContain('runs 2 programs on 1 task')
-    expect(guide).toContain('"controller"')
-    expect(guide).toContain('Instance.Name')
   })
 })

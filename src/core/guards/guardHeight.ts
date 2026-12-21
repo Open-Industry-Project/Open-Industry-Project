@@ -4,10 +4,10 @@ import { getPackage } from '../parts/partRegistry'
 
 /** A photo eye seated on a guard stands this far above the conveying surface (its housing, plus 5 mm). A guard
  *  lower than this has its top return left off where an eye stands, or the return would pass through the housing.
- *  The drawn parts carry the same number (examples/parts/_shared/guardHeight.js EYE_CLEAR). */
+ *  Keep this clearance in sync with the sensor panels in engine/drawing/src/belt/steel.rs. */
 export const GUARD_EYE_CLEAR = 0.145
 
-/** the param a conveyor part declares its guard height under (examples/parts/_shared/guardHeight.js) */
+/** The parameter a conveyor declares for its guard height. */
 export const GUARD_HEIGHT_PARAM = 'guardHeight'
 
 /**

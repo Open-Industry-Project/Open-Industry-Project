@@ -5,21 +5,16 @@ import { registerPackage } from './partRegistry'
 import { beltSegmentFrames } from '../conveyor/beltPath'
 import {
   DEG,
-  RACK_FRAME_THICKNESS,
-  RACK_SHELF_THICKNESS,
   conveyorEndsOf,
   partFootprint,
-  rackBoxes,
   restOnSurface,
 } from './partGeometry'
-import type { RackGeometryParams } from './partGeometry'
 import { createPart } from '../scene/scene'
 import { PACKAGE_FORMAT } from './partPackage'
 
 // conveyorEndsOf / partFootprint / resizePart and the belt-path handles are tested on SDK conveyor parts in
 // partGizmos.test.ts (declared face/path/arc handles). This file covers the shape-agnostic pieces: non-conveyor
-// ends, building/box footprint, restOnSurface, the pure belt-path frame math, and the SDK-rack parity reference
-// (rackBoxes).
+// ends, building/box footprint, restOnSurface, and the pure belt-path frame math.
 
 // Cargo (box) is the C-cargo SDK part: a `custom` part whose package declares geometry.kind:'cargo'
 // (docs/architecture.md). partFootprint/restOnSurface read its centre-origin size through cargoView, so register
@@ -123,60 +118,6 @@ describe('restOnSurface', () => {
     const box = boxPart({ length: 0.6, width: 0.4 }, [0, 0, 0], Math.PI / 2)
     const pos = restOnSurface(box, [2, 1, 0], [1, 0, 0])
     expect(pos[0]).toBeCloseTo(2.2, 10)
-  })
-})
-
-function rackParams(over: Partial<RackGeometryParams> = {}): RackGeometryParams {
-  // the retired built-in Rack's defaults. rackBoxes is the parity reference for the SDK rack.
-  return { length: 2.8, width: 1.4, numShelves: 4, shelfSpacing: 1.6, enableAutoPoles: true, poleInterval: 1.4, ...over }
-}
-
-describe('rackBoxes', () => {
-  it('builds an end frame every poleInterval along X with auto-poles on', () => {
-    // length 2.8 / interval 1.4 -> x at {-1.4, 0, 1.4}; depth 1.4 -> z at {-0.7, 0.7}
-    const g = rackBoxes(rackParams({ length: 2.8, width: 1.4, numShelves: 4, shelfSpacing: 1.6, poleInterval: 1.4 }))
-    expect(g.posts).toHaveLength(6)
-    expect(new Set(g.posts.map((p) => p.x))).toEqual(new Set([-1.4, 0, 1.4]))
-    expect(new Set(g.posts.map((p) => p.z))).toEqual(new Set([-0.7, 0.7]))
-    const post = g.posts[0]!
-    expect([post.sx, post.sy, post.sz]).toEqual([RACK_FRAME_THICKNESS, 6.4, RACK_FRAME_THICKNESS])
-    expect(post.y).toBeCloseTo(3.2, 10) // half of height
-  })
-
-  it('keeps a frame to its front and back uprights however deep it is, and the bay to X alone', () => {
-    // poleInterval pitches the bays along X only: a frame deeper than one bay gets no middle row of uprights
-    const deep = rackBoxes(rackParams({ length: 1.4, width: 3, poleInterval: 1.4 }))
-    expect(new Set(deep.posts.map((p) => p.z))).toEqual(new Set([-1.5, 1.5]))
-    // ...and a bay wider than the frame is deep (2.7 m bays on a 1.1 m frame) still gets both rows
-    const wide = rackBoxes(rackParams({ length: 5.4, width: 1.1, poleInterval: 2.7 }))
-    expect(new Set(wide.posts.map((p) => p.x))).toEqual(new Set([-2.7, 0, 2.7]))
-    expect(new Set(wide.posts.map((p) => p.z))).toEqual(new Set([-0.55, 0.55]))
-  })
-
-  it('falls back to four corner posts and no load beams when auto-poles is off', () => {
-    const g = rackBoxes(rackParams({ length: 2.8, width: 1.4, enableAutoPoles: false }))
-    expect(g.posts).toHaveLength(4)
-    expect(g.loadBeams).toHaveLength(0)
-    expect(new Set(g.posts.map((p) => `${p.x},${p.z}`))).toEqual(
-      new Set(['-1.4,-0.7', '-1.4,0.7', '1.4,-0.7', '1.4,0.7']),
-    )
-  })
-
-  it('centers a shelf slab per level above the open floor', () => {
-    const g = rackBoxes(rackParams({ numShelves: 3, shelfSpacing: 1.6 }))
-    const ys = g.shelves.map((s) => s.y) // bottom (y=0) left open
-    expect(ys).toHaveLength(3)
-    ;[1.6, 3.2, 4.8].forEach((y, i) => expect(ys[i]!).toBeCloseTo(y, 9))
-    expect([g.shelves[0]!.sx, g.shelves[0]!.sy, g.shelves[0]!.sz]).toEqual([2.8, RACK_SHELF_THICKNESS, 1.4])
-  })
-
-  it('runs front/back support beams at every level including the floor', () => {
-    const g = rackBoxes(rackParams({ numShelves: 4, shelfSpacing: 1.6, width: 1.4 }))
-    expect(g.supports).toHaveLength(10) // (numShelves + 1) levels x 2 faces
-    const ys = [...new Set(g.supports.map((s) => Number(s.y.toFixed(6))))].sort((a, b) => a - b)
-    expect(ys).toEqual([0, 1.6, 3.2, 4.8, 6.4])
-    expect(new Set(g.supports.map((s) => s.z))).toEqual(new Set([-0.7, 0.7]))
-    expect(g.supports[0]!.sx).toBeCloseTo(2.8 - RACK_FRAME_THICKNESS, 10)
   })
 })
 

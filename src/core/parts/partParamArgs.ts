@@ -328,16 +328,17 @@ export function hiddenParamArgs(part: SdkPart, args: ParamArgs): string[] {
   const pkg = getPackage(part.packageId)
   if (!pkg) return []
   const specs = packageParamSpecs(pkg)
+  const byKey = new Map(specs.map(s => [s.key, s]))
   const out: string[] = []
   for (const key of Object.keys(args)) {
-    const spec = specs.find((s) => s.key === key)
+    const spec = byKey.get(key)
     const vw = spec?.visibleWhen
     if (!spec || !vw) continue
     const now = switchValue(specs, part.params, vw.param)
     if (visibleWhenHolds(vw, now)) continue
     const want = Array.isArray(vw.is) ? vw.is[0] : vw.is
     const twins = specs.filter((s) => s.key !== key && s.kind === spec.kind && s.label === spec.label && s.visibleWhen?.param === vw.param && visibleWhenHolds(s.visibleWhen, now)).map((s) => s.key)
-    const sw = specs.find((s) => s.key === vw.param)
+    const sw = byKey.get(vw.param)
     const scene = sw?.kind === 'boolean' && sw.imperialUnits ? ` (${vw.param} is the part's units switch: a placed part takes it from the scene's Units)` : ''
     out.push(
       `${key} is ignored: it is used only while ${vw.param} ${switchWords(vw.is)}, and ${vw.param} = ${String(now)} here${scene}. ` +
@@ -383,8 +384,8 @@ function fitted(spec: ParamSpec, value: unknown, args: ParamArgs): unknown {
 }
 
 /** `part` with each switch the given args depend on (and do not set) turned to the setting that shows them */
-function withSwitchesFollowed(part: SdkPart, args: ParamArgs, specs: readonly ParamSpec[], notes?: string[]): SdkPart {
-  const specOf = (key: string): ParamSpec | undefined => specs.find((s) => s.key === key)
+function withSwitchesFollowed(part: SdkPart, args: ParamArgs, specs: readonly ParamSpec[], byKey: ReadonlyMap<string, ParamSpec>, notes?: string[]): SdkPart {
+  const specOf = (key: string) => byKey.get(key)
   const hiddenOn = new Map<string, string[]>() // switch key -> the given params it hides now
   for (const key of Object.keys(args)) {
     const vw = specOf(key)?.visibleWhen
@@ -476,13 +477,14 @@ export function withParamArgs(part: SdkPart, args: ParamArgs, warnings?: string[
   const pkg = getPackage(part.packageId)
   if (!pkg) throw new Error(`params: ${part.packageId} is not registered`)
   const specs = packageParamSpecs(pkg)
+  const byKey = new Map(specs.map(s => [s.key, s]))
   args = withProductSettings(part, args, specs)
   let next: SdkPart = { ...part, params: { ...part.params } }
-  if (opts.followSwitches) next = withSwitchesFollowed(next, args, specs, opts.notes)
+  if (opts.followSwitches) next = withSwitchesFollowed(next, args, specs, byKey, opts.notes)
   // declared params first, so an extent resizes the part as those params leave it
   for (const [key, value] of Object.entries(args)) {
     if (!(key in pkg.params)) continue
-    const spec = specs.find((s) => s.key === key)
+    const spec = byKey.get(key)
     next.params[key] = (spec ? fitted(spec, value, args) : value) as SdkPartParams[string]
   }
   // naming a tag means wiring it: a part's tags are inert until its comms switch is on, so turn it on unless the

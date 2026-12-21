@@ -105,6 +105,12 @@ describe('tagPrefixArgs', () => {
     expect(tagPrefixArgs(m, 'MD_')).toEqual({ M_Run: 'MD_M_Run' })
     expect(tagPrefixKept(m, 'MD_')).toEqual({ PE_In: 'MD_Detect' })
   })
+
+  it('keeps the controller and the subscript when prefixing tags', () => {
+    const m = part('m', MACHINE, { M_Run: 'Cell::Eye[9999]', PE_In: 'Cell::%IX0.0', Spare: 'Cell::MD_Ok' })
+    expect(tagPrefixArgs(m, 'MD_')).toEqual({ M_Run: 'Cell::MD_Eye[9999]' })
+    expect(tagPrefixKept(m, 'MD_')).toEqual({ Spare: 'Cell::MD_Ok' })
+  })
 })
 
 describe('editPartPose', () => {
@@ -137,6 +143,51 @@ describe('parseRenameMap', () => {
 })
 
 describe('duplicateParts', () => {
+  const bank = (params = {}) => {
+    registerPackage(pkg('acme.bank', {
+      eyes: { type: 'tag', dir: 'in', stType: 'BOOL', length: 10000, default: 'Eye' },
+      lamps: { type: 'tag', dir: 'out', stType: 'BOOL', length: 10000, default: 'Lamp' },
+      source: { type: 'partRef', default: 'src' },
+    }))
+    return part('bank', 'acme.bank', params)
+  }
+
+  it('copies declared defaults once per port and keeps an unchanged copy sparse', () => {
+    const a = bank()
+    const copied = duplicateParts([a], ['bank'], { offset: [1, 0, 0] })
+    expect(copied.copies[0]!.params).toEqual({})
+    expect(copied.tags).toHaveLength(2)
+    expect(copied.shared).toMatchObject([{ tag: 'Eye', length: 10000 }])
+    expect(copied.clashes).toMatchObject([{ copy: { tag: 'Lamp', length: 10000 }, writers: [{ partId: 'bank' }] }])
+    const remapped = duplicateParts([a, part('src', EYE, {})], ['bank', 'src'], {
+      offset: [1, 0, 0], tagSuffix: '_B', rename: parseRenameMap('Eye=Other'),
+    })
+    expect(remapped.copies[0]!.params).toEqual({ eyes: 'Other', lamps: 'Lamp_B', source: 'src-2' })
+    expect(remapped.clashes).toEqual([])
+    expect(remapped.warnings).toEqual([])
+    expect(a.params).toEqual({})
+    expect(tagUses(bank({ eyes: '', lamps: '' }))).toEqual([])
+  })
+
+  it('detects array and scalar overlap in either order without counting a bare name or an out-of-range cell', () => {
+    const a = bank()
+    const scalar = part('s', EYE, { tag: 'Other' })
+    const offset: [number, number, number] = [0, 0, 1]
+    for (const tag of ['Lamp', 'Lamp[0]', 'Lamp[9999]', 'Lamp[10000]', 'Cell::Lamp[1]']) {
+      const r = duplicateParts([a, scalar], ['s'], { offset, rename: new Map([['Other', tag]]) })
+      expect(r.clashes.length).toBe(tag === 'Lamp[0]' || tag === 'Lamp[9999]' ? 1 : 0)
+    }
+    const r = duplicateParts([a, part('s', EYE, { tag: 'Lamp_B[9999]' })], ['bank'], { offset, tagSuffix: '_B' })
+    expect(r.clashes).toMatchObject([{ copy: { tag: 'Lamp_B' }, writers: [{ tag: 'Lamp_B[9999]' }] }])
+  })
+
+  it('suffixes the local array base and keeps controller-qualified direct addresses intact', () => {
+    const parts = [part('a', EYE, { tag: 'Cell::Lamp[9999]' }), part('b', EYE, { tag: 'Cell::%IX0.0' })]
+    const r = duplicateParts(parts, ['a', 'b'], { offset: [1, 0, 0], tagSuffix: '_B' })
+    expect(r.tags.map(t => t.tag)).toEqual(['Cell::Lamp_B[9999]', 'Cell::%IX0.0'])
+    expect(r.clashes.map(c => c.copy.tag)).toEqual(['Cell::%IX0.0'])
+  })
+
   const station = (): PartInstance[] => [
     part('main', BELT, { fpm: false, runTag: 'MainRun' }, 0),
     part('src', SPAWNER, { conveyorId: 'main', countTag: 'Count' }, 0),

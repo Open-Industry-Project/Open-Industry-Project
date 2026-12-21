@@ -263,4 +263,4 @@ export function dropRetiredExposes<T>(raw: T): { pkg: T; dropped: boolean } {
  *  `geometry()` draws any swept, inclined or curved bed and more (docs/procedural-geometry.md). The validator
  *  refuses it with this advice. Not to be confused with a rig link's `shape.kind: 'mesh'`, a GLB model, which stays. */
 export const RETIRED_SWEEP_KIND = 'mesh'
-export const RETIRED_SWEEP_ADVICE = "draw the bed in the behavior's geometry() with g.sweep (a function geometry, `conveys: true` for a conveyor), as examples/parts/belt-conveyor does"
+export const RETIRED_SWEEP_ADVICE = "draw the bed in the behavior, with geometry.kind 'drawn' (`conveys: true` for a conveyor): by sweep in the draw block of an OIP Script, as examples/oip-script/belt-transfer sweeps its rails, or by g.sweep in geometry()"

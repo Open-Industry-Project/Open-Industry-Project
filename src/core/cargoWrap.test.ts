@@ -1,11 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { fitLoad, webCorner, wrapAnchor, wrapLoad } from './cargoWrap'
+import { fitLoad, webCorner, wrapAnchor, wrapLoad, wrapReach } from './cargoWrap'
 import type { FilmBox, WrapBody } from './cargoWrap'
-import { qFromAxisAngle } from './rig/rigPose'
+import { qApply, qFromAxisAngle, qMul } from './rig/rigPose'
 
 const flat: [number, number, number, number] = [0, 0, 0, 1]
 const pallet = (x: number, y: number, z: number, yaw = 0): WrapBody => ({ pos: [x, y, z], quat: yaw ? qFromAxisAngle([0, 1, 0], yaw) : flat, half: [0.61, 0.0675, 0.51] })
 const box = (x: number, y: number, z: number, half: [number, number, number] = [0.3, 0.2, 0.25]): WrapBody => ({ pos: [x, y, z], quat: flat, half })
+
+describe('wrapReach', () => {
+  it('includes every corner of a tilted stack at different headings', () => {
+    for (const yaw of [0, 0.4, 1.7, -2.5]) {
+      const base = pallet(0, 0, 0, yaw)
+      base.quat = qMul(base.quat, qFromAxisAngle([0.6, 0, 0.8], 0.75))
+      for (const x of [-base.half[0], base.half[0]]) {
+        for (const z of [-base.half[2], base.half[2]]) {
+          const [dx, dy, dz] = qApply(base.quat, [x, 2, z])
+          const reach = wrapReach(base, Math.abs(dy))
+          expect(reach).toBeGreaterThanOrEqual(Math.max(Math.abs(dx), Math.abs(dz)))
+        }
+      }
+    }
+  })
+})
 
 describe('wrapLoad', () => {
   it('takes the stack on the pallet and draws the film from pallet mid-height to the top case', () => {

@@ -13,8 +13,12 @@
 // a mirror of what a decoder holds, and `snapshot()` writes that mirror whole, so a viewer joining late applies the
 // latest snapshot and then every delta after it. Deltas carry a sequence number and a decoder refuses a gap.
 
-import type { BoxFrame, CargoShapeRef, FrameDressing } from '../frame'
+import { shellBounds } from '../cargoSnapshot'
+import type { BoxFrame, CargoDeformation, CargoShapeRef, FrameDressing } from '../frame'
+import { PARCEL_VERTICES } from '../parcelMesh'
+import { replayJsonView } from '../replayState'
 import { forEachWatchValue, watchHas, watchKeyCount } from '../watchTable'
+import { initialPose, PoseBatch, readPoses } from './poseCodec'
 
 const VERSION = 1
 export const LIVE_DELTA = 1
@@ -22,17 +26,11 @@ export const LIVE_SNAPSHOT = 2
 
 /** metres per position unit */
 const POS_UNIT = 1e-4
-/** a body is resent when a position moved this many units (0.5 mm) or a rotation component this many */
-const POS_EPS = 5
-const ROT_EPS = 3
-const ROT_SCALE = 32767 * Math.SQRT2
 
-// Per-part records, keyed part id then name. LEAF fields hold one value per part. ROUNDED fields are poses and speeds
-// a viewer only draws, so they go to 4 decimals and float noise does not resend them.
-const NESTED_FIELDS = ['joints', 'subPoses', 'copySpeeds', 'lamps', 'values', 'displays', 'tags', 'beamHits', 'marks'] as const
-const LEAF_FIELDS = ['basePoses', 'conveyorSpeeds'] as const
+// Leaf fields hold one value per part. Rounding small pose changes limits live traffic.
+const NESTED_FIELDS = ['joints', 'subPoses', 'copySpeeds', 'lamps', 'squash', 'values', 'displays', 'tags', 'beamHits', 'marks'] as const
+const LEAF_FIELDS = ['basePoses', 'conveyorSpeeds', 'conveyorMotion'] as const
 type RecordField = (typeof NESTED_FIELDS)[number] | (typeof LEAF_FIELDS)[number]
-const ROUNDED = new Set<RecordField>(['joints', 'subPoses', 'copySpeeds', 'beamHits', 'basePoses', 'conveyorSpeeds'])
 
 interface BodyMeta {
   halfExtents: [number, number, number]
@@ -46,20 +44,28 @@ interface BodyMeta {
 interface BodyState extends BodyMeta {
   /** quantised position, POS_UNIT */
   pos: Int32Array
-  /** largest-component index, then the other three scaled by ROT_SCALE */
-  rot: Int16Array
+  quat: Float32Array
 }
 
-interface EncodedBody extends BodyState {
+interface EncodedBody extends BodyMeta {
   id: number
   seen: number
-  dx: number
-  dy: number
-  dz: number
+  packed: Int32Array
 }
 
-/** what a part's records hold per field: part id -> leaf text (LEAF_FIELDS) or name -> leaf text */
-type RecordMirror = Map<RecordField, Map<string, string | Map<string, string>>>
+// Keep numbers directly. A moving robot changes several axes every packet.
+// JSON text gives compound values a stable comparison and owns a copy of them.
+type StoredValue = number | string
+type RecordMirror = Map<RecordField, Map<string, StoredValue | Map<string, StoredValue>>>
+
+function storeValue(value: unknown, scale: number): StoredValue {
+  const v = scale ? round(value, scale) : value
+  return typeof v === 'number' && Number.isFinite(v) ? v : JSON.stringify(v)
+}
+
+function readValue(value: StoredValue): unknown {
+  return typeof value === 'number' ? value : JSON.parse(value)
+}
 
 /** no program attached: one object, so two frames without one compare the same */
 const NO_WATCH: Readonly<Record<string, LiveWatchValue>> = Object.freeze({})
@@ -73,12 +79,82 @@ interface Tail {
   w?: Record<string, LiveWatchValue | null>
   d?: { full: readonly FrameDressing[] } | { length: number; changed: [number, FrameDressing][] } | null
   s?: Record<string, CargoShapeRef>
+  /** Number of parcel meshes after the JSON. Zero clears them, omission retains them. */
+  m?: number
+}
+
+type Meshes = Map<number, CargoDeformation>
+const COORDINATES = 3 * PARCEL_VERTICES
+
+/** A pose can stay still while vertices move. Keep a private copy for late snapshots. */
+function meshUpdate(rows: BoxFrame['deformations'], previous: Meshes | undefined, bodies: Map<number, EncodedBody>): Meshes | undefined {
+  if (!rows?.length) return undefined
+  const next: Meshes = new Map()
+  let changed = rows.length !== previous?.size
+  for (const { id, positions } of rows) {
+    if (next.has(id) || !bodies.has(id) || positions.length !== COORDINATES) throw Error('live frame: invalid parcel mesh')
+    const old = previous?.get(id)
+    let same = true
+    for (let k = 0; k < COORDINATES; k++) {
+      const v = positions[k]!
+      if (!Number.isFinite(v)) throw Error('live frame: invalid vertex')
+      if (old && old.positions[k] !== v) same = false
+    }
+    if (old && same) next.set(id, old)
+    else {
+      next.set(id, { id, positions: positions.slice() })
+      changed = true
+    }
+  }
+  return changed ? next : previous
+}
+
+// Old readers finish after the string. Only a changed mesh needs a new vertex block.
+function writeTail(w: Writer, tail: Tail, meshes?: Meshes, previous?: Meshes) {
+  if (meshes !== previous) tail.m = meshes?.size ?? 0
+  if (Object.keys(tail).length) {
+    const bytes = replayJsonView(tail)
+    w.varint(bytes.length)
+    w.raw(bytes)
+  } else w.varint(0)
+  if (meshes && meshes !== previous) for (const [id, mesh] of meshes) {
+    w.varint(id)
+    const fresh = previous?.get(id) !== mesh
+    w.u8(fresh ? 1 : 0)
+    if (fresh) for (const v of mesh.positions) w.f32(v)
+  }
+}
+
+function readMeshes(r: Reader, count: number, previous: Meshes | undefined, bodies: Map<number, BodyState>): Meshes | undefined {
+  if (!Number.isInteger(count) || count < 0 || count > bodies.size) throw Error('live frame: invalid mesh count')
+  if (!count) return undefined
+  const next: Meshes = new Map()
+  for (let i = 0; i < count; i++) {
+    const id = r.varint()
+    const fresh = r.u8()
+    if (id > 0xffffffff || !bodies.has(id) || next.has(id) || fresh > 1) throw Error('live frame: invalid parcel mesh')
+    if (!fresh) {
+      const old = previous?.get(id)
+      if (!old) throw Error('live frame: missing parcel mesh')
+      next.set(id, old)
+    } else {
+      const positions = new Float32Array(COORDINATES)
+      for (let k = 0; k < positions.length; k++) {
+        const v = r.f32()
+        if (!Number.isFinite(v)) throw Error('live frame: invalid vertex')
+        positions[k] = v
+      }
+      next.set(id, { id, positions })
+    }
+  }
+  return next
 }
 
 export class LiveFrameEncoder {
   private seq = 0
   private simTime = 0
   private readonly bodies = new Map<number, EncodedBody>()
+  private meshes?: Meshes
   private readonly records: RecordMirror = new Map()
   private dressings: string[] | null = null
   private dressingObjs: FrameDressing[] = []
@@ -87,14 +163,30 @@ export class LiveFrameEncoder {
   /** the table the last diff was taken against */
   private watchOf: object | null = null
 
+  // A small angle error moves every downstream link. Keep roughly float32
+  // angular precision on replay without increasing the live stream size.
+  private readonly poseScale: number
+
+  constructor(destination: 'live' | 'recording' = 'live') {
+    this.poseScale = destination === 'recording' ? 1e7 : 1e4
+  }
+
+  private scale(field: RecordField): number {
+    if (field === 'joints' || field === 'basePoses' || field === 'subPoses') return this.poseScale
+    // The conveyor speed is integrated from the last change. Rounding it
+    // accumulates error for the rest of the command.
+    return field === 'copySpeeds' || field === 'beamHits' ? 1e4 : 0
+  }
+
   /** the sequence number of the last message encode() returned */
   get lastSeq(): number {
     return this.seq
   }
 
   /** A delta from the previous frame and PLC variables. Supply poseRows only for an unchanged
-   *  cargo layout and metadata, in row order, including all movement since the last encode. */
-  encode(f: BoxFrame, watch: Readonly<Record<string, LiveWatchValue>> | null = null, poseRows?: Uint32Array): Uint8Array {
+   *  cargo layout and metadata, in row order, including all movement since the last encode.
+   * A recording worker patch omits unchanged fields and includes removals as explicit undefined. */
+  encode(f: BoxFrame, watch: Readonly<Record<string, LiveWatchValue>> | null = null, poseRows?: Uint32Array, patch?: Partial<BoxFrame>): Uint8Array {
     this.seq++
     this.simTime = f.simTime
     const w = new Writer()
@@ -104,17 +196,14 @@ export class LiveFrameEncoder {
     w.f64(f.simTime)
 
     const metaChanged: EncodedBody[] = []
-    const moved: EncodedBody[] = []
-    const pos = new Int32Array(3)
-    const rot = new Int16Array(4)
     const count = poseRows?.length ?? f.count
+    const poses = new PoseBatch(count)
     for (let j = 0; j < count; j++) {
       const i = poseRows ? poseRows[j]! : j
       const id = f.ids[i]!
-      quantise(f, i, pos, rot)
       let b = this.bodies.get(id)
       if (!b) {
-        b = { ...metaOf(f, i), id, seen: this.seq, dx: 0, dy: 0, dz: 0, pos: new Int32Array(3), rot: new Int16Array(4) }
+        b = { ...metaOf(f, i), id, seen: this.seq, packed: initialPose() }
         this.bodies.set(id, b)
         metaChanged.push(b)
       } else {
@@ -123,14 +212,8 @@ export class LiveFrameEncoder {
           Object.assign(b, metaOf(f, i))
           metaChanged.push(b)
         }
-        if (poseNear(b, pos, rot)) continue
       }
-      b.dx = pos[0]! - b.pos[0]!
-      b.dy = pos[1]! - b.pos[1]!
-      b.dz = pos[2]! - b.pos[2]!
-      b.pos.set(pos)
-      b.rot.set(rot)
-      moved.push(b)
+      poses.push(b, f, i)
     }
     // Marking the mirror during the pose pass avoids building a set of all ids every frame.
     const gone: number[] = []
@@ -143,26 +226,22 @@ export class LiveFrameEncoder {
     }
     w.varint(metaChanged.length)
     for (const b of metaChanged) writeMeta(w, b.id, b)
-    w.varint(moved.length)
-    for (const b of moved) {
-      w.varint(b.id)
-      w.zigzag(b.dx)
-      w.zigzag(b.dy)
-      w.zigzag(b.dz)
-      w.u8(b.rot[0]!)
-      for (let k = 1; k < 4; k++) w.i16(b.rot[k]!)
-    }
+    poses.write(w, this.bodies, false)
 
     const tail: Tail = {}
-    const r = this.diffRecords(f)
+    // Initialize every mirror on the first frame to keep snapshot field order stable.
+    const fields = this.seq === 1 ? undefined : patch
+    const r = this.diffRecords(f, fields)
     if (r) tail.r = r
-    const d = this.diffDressings(f.dressings)
+    const d = !fields || Object.hasOwn(fields, 'dressings') ? this.diffDressings(f.dressings) : undefined
     if (d !== undefined) tail.d = d
-    const s = this.newShapeRefs(f.shapeRefs)
+    const s = !fields || Object.hasOwn(fields, 'shapeRefs') ? this.newShapeRefs(f.shapeRefs) : null
     if (s) tail.s = s
     const wd = this.diffWatch(watch)
     if (wd) tail.w = wd
-    w.str(Object.keys(tail).length ? JSON.stringify(tail) : '')
+    const previous = this.meshes
+    if (!fields || Object.hasOwn(fields, 'deformations')) this.meshes = meshUpdate(f.deformations, previous, this.bodies)
+    writeTail(w, tail, this.meshes, previous)
     return w.bytes()
   }
 
@@ -175,42 +254,44 @@ export class LiveFrameEncoder {
     w.f64(this.simTime)
     w.varint(0)
     w.varint(this.bodies.size)
-    for (const [id, b] of this.bodies) writeMeta(w, id, b)
-    w.varint(this.bodies.size)
+    const poses = new PoseBatch(this.bodies.size)
     for (const [id, b] of this.bodies) {
-      w.varint(id)
-      for (let k = 0; k < 3; k++) w.zigzag(b.pos[k]!)
-      w.u8(b.rot[0]!)
-      for (let k = 1; k < 4; k++) w.i16(b.rot[k]!)
+      writeMeta(w, id, b)
+      poses.push(b)
     }
+    poses.write(w, this.bodies, true)
     const r: Record<string, Record<string, unknown>> = {}
     for (const [field, parts] of this.records) {
       const out: Record<string, unknown> = {}
-      for (const [pid, v] of parts) out[pid] = typeof v === 'string' ? JSON.parse(v) : Object.fromEntries([...v].map(([k, x]) => [k, JSON.parse(x)]))
+      for (const [pid, v] of parts) {
+        out[pid] = v instanceof Map ? Object.fromEntries([...v].map(([k, x]) => [k, readValue(x)])) : readValue(v)
+      }
       r[field] = out
     }
     const tail: Tail = { r }
     if (this.dressings !== null) tail.d = { full: this.dressingObjs }
     if (this.shapeRefs.size) tail.s = Object.fromEntries(this.shapeRefs)
     if (this.watch.size) tail.w = Object.fromEntries(this.watch)
-    w.str(JSON.stringify(tail))
+    writeTail(w, tail, this.meshes)
     return w.bytes()
   }
 
-  private diffRecords(f: BoxFrame): Tail['r'] | null {
+  private diffRecords(f: BoxFrame, fields?: Partial<BoxFrame>): Tail['r'] | null {
     let out: Record<string, Record<string, unknown>> | null = null
     const put = (field: string, pid: string, v: unknown): void => {
       ;((out ??= {})[field] ??= {})[pid] = v
     }
     for (const field of LEAF_FIELDS) {
+      if (fields && !Object.hasOwn(fields, field)) continue
+      const scale = this.scale(field)
       const now = (f[field] ?? {}) as Record<string, unknown>
       let mirror = this.records.get(field)
       if (!mirror) this.records.set(field, (mirror = new Map()))
       for (const [pid, v] of Object.entries(now)) {
-        const text = JSON.stringify(ROUNDED.has(field) ? round(v) : v)
-        if (mirror.get(pid) === text) continue
-        mirror.set(pid, text)
-        put(field, pid, JSON.parse(text))
+        const value = storeValue(v, scale)
+        if (Object.is(mirror.get(pid), value)) continue
+        mirror.set(pid, value)
+        put(field, pid, readValue(value))
       }
       for (const pid of [...mirror.keys()]) {
         if (pid in now) continue
@@ -219,21 +300,23 @@ export class LiveFrameEncoder {
       }
     }
     for (const field of NESTED_FIELDS) {
+      if (fields && !Object.hasOwn(fields, field)) continue
+      const scale = this.scale(field)
       const now = (f[field] ?? {}) as Record<string, Record<string, unknown>>
       let mirror = this.records.get(field)
       if (!mirror) this.records.set(field, (mirror = new Map()))
       for (const [pid, rec] of Object.entries(now)) {
-        let m = mirror.get(pid) as Map<string, string> | undefined
+        let m = mirror.get(pid) as Map<string, StoredValue> | undefined
         let change: Record<string, unknown> | null = null
         if (!m) {
           mirror.set(pid, (m = new Map()))
           change = {}
         }
         for (const [name, v] of Object.entries(rec)) {
-          const text = JSON.stringify(ROUNDED.has(field) ? round(v) : v)
-          if (m.get(name) === text) continue
-          m.set(name, text)
-          ;(change ??= {})[name] = JSON.parse(text)
+          const value = storeValue(v, scale)
+          if (Object.is(m.get(name), value)) continue
+          m.set(name, value)
+          ;(change ??= {})[name] = readValue(value)
         }
         for (const name of [...m.keys()]) {
           if (name in rec) continue
@@ -277,7 +360,7 @@ export class LiveFrameEncoder {
     if (now === this.watchOf) return null
     this.watchOf = now
     forEachWatchValue(now, (k, v) => {
-      if (this.watch.get(k) === v) return
+      if (Object.is(this.watch.get(k), v)) return
       this.watch.set(k, v)
       ;(out ??= {})[k] = v
     })
@@ -311,6 +394,7 @@ export class LiveFrameDecoder {
   private seq = 0
   private simTime = 0
   private readonly bodies = new Map<number, BodyState>()
+  private meshes?: Meshes
   private records: Record<string, Record<string, unknown>> = {}
   private dressings: FrameDressing[] | undefined
   private shapeRefs: Record<string, CargoShapeRef> = {}
@@ -328,6 +412,7 @@ export class LiveFrameDecoder {
     const seq = r.varint()
     if (type === LIVE_SNAPSHOT) {
       this.bodies.clear()
+      this.meshes = undefined
       this.records = {}
       this.dressings = undefined
       this.shapeRefs = {}
@@ -337,25 +422,24 @@ export class LiveFrameDecoder {
     this.seq = seq
     this.simTime = r.f64()
 
-    for (let n = r.varint(); n > 0; n--) this.bodies.delete(r.varint())
+    for (let n = r.varint(); n > 0; n--) {
+      const id = r.varint()
+      this.bodies.delete(id)
+      this.meshes?.delete(id)
+    }
+    if (this.meshes?.size === 0) this.meshes = undefined
     for (let n = r.varint(); n > 0; n--) {
       const id = r.varint()
       const meta = readMeta(r)
       const b = this.bodies.get(id)
       if (b) Object.assign(b, meta)
-      else this.bodies.set(id, { ...meta, pos: new Int32Array(3), rot: new Int16Array(4) })
+      else this.bodies.set(id, { ...meta, pos: new Int32Array(3), quat: Float32Array.of(1, 0, 0, 0) })
     }
-    for (let n = r.varint(); n > 0; n--) {
-      const id = r.varint()
-      const b = this.bodies.get(id)
-      if (!b) throw new Error(`live frame: pose for unknown body ${id}`)
-      for (let k = 0; k < 3; k++) b.pos[k] = b.pos[k]! + r.zigzag()
-      b.rot[0] = r.u8()
-      for (let k = 1; k < 4; k++) b.rot[k] = r.i16()
-    }
+    r.poses(this.bodies)
     const text = r.str()
     if (text) {
       const tail = JSON.parse(text) as Tail
+      if (tail.m !== undefined) this.meshes = readMeshes(r, tail.m, this.meshes, this.bodies)
       if (tail.r) this.applyRecords(tail.r)
       if (tail.d === null) this.dressings = undefined
       else if (tail.d && 'full' in tail.d) this.dressings = tail.d.full.slice()
@@ -374,6 +458,7 @@ export class LiveFrameDecoder {
         this.watchVars = next
       }
     }
+    r.finish()
     this.cached = null
     return 'applied'
   }
@@ -413,6 +498,12 @@ export class LiveFrameDecoder {
     return p ? [p[0]! * POS_UNIT, p[1]! * POS_UNIT, p[2]! * POS_UNIT] : null
   }
 
+  /** Single-cargo recording queries can skip reconstructing the other bodies. */
+  shellBounds(id: number) {
+    const mesh = this.meshes?.get(id)
+    return mesh && shellBounds(mesh)
+  }
+
   /** The frame as the worker would have posted it, from what this decoder holds. The same object until the next apply. */
   frame(): BoxFrame {
     if (this.cached) return this.cached
@@ -436,7 +527,7 @@ export class LiveFrameDecoder {
         halfExtents[i * 3 + k] = b.halfExtents[k]!
         colors[i * 3 + k] = b.color[k]!
       }
-      dequantiseRot(b.rot, quats, i * 4)
+      quats.set(b.quat, i * 4)
       kinds[i] = b.kind
       if (b.caps !== null) {
         caps[i] = b.caps
@@ -458,6 +549,7 @@ export class LiveFrameDecoder {
       if (rec && Object.keys(rec).length) (frame as unknown as Record<string, unknown>)[field] = rec
     }
     if (this.dressings) frame.dressings = this.dressings
+    if (this.meshes) frame.deformations = Array.from(this.meshes.values())
     this.cached = frame
     return frame
   }
@@ -509,42 +601,10 @@ function readMeta(r: Reader): BodyMeta {
   return { halfExtents, color, kind, caps, partId: r.nstr(), shape: r.nstr() }
 }
 
-function quantise(f: BoxFrame, i: number, pos: Int32Array, rot: Int16Array): void {
-  for (let k = 0; k < 3; k++) pos[k] = Math.round(f.positions[i * 3 + k]! / POS_UNIT)
-  const q = [f.quats[i * 4]!, f.quats[i * 4 + 1]!, f.quats[i * 4 + 2]!, f.quats[i * 4 + 3]!]
-  let big = 0
-  for (let k = 1; k < 4; k++) if (Math.abs(q[k]!) > Math.abs(q[big]!)) big = k
-  const sign = q[big]! < 0 ? -1 : 1
-  const len = Math.hypot(q[0]!, q[1]!, q[2]!, q[3]!) || 1
-  rot[0] = big
-  let o = 1
-  for (let k = 0; k < 4; k++) if (k !== big) rot[o++] = Math.round(((sign * q[k]!) / len) * ROT_SCALE)
-}
-
-function dequantiseRot(rot: Int16Array, out: Float32Array, o: number): void {
-  const big = rot[0]!
-  let sum = 0
-  let j = 1
-  for (let k = 0; k < 4; k++) {
-    if (k === big) continue
-    const v = rot[j++]! / ROT_SCALE
-    out[o + k] = v
-    sum += v * v
-  }
-  out[o + big] = Math.sqrt(Math.max(0, 1 - sum))
-}
-
-function poseNear(b: BodyState, pos: Int32Array, rot: Int16Array): boolean {
-  if (b.rot[0] !== rot[0]) return false
-  for (let k = 0; k < 3; k++) if (Math.abs(b.pos[k]! - pos[k]!) >= POS_EPS) return false
-  for (let k = 1; k < 4; k++) if (Math.abs(b.rot[k]! - rot[k]!) >= ROT_EPS) return false
-  return true
-}
-
-function round(v: unknown): unknown {
-  if (typeof v === 'number') return Math.round(v * 1e4) / 1e4
-  if (Array.isArray(v)) return v.map(round)
-  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, round(x)]))
+function round(v: unknown, scale: number): unknown {
+  if (typeof v === 'number') return Math.round(v * scale) / scale
+  if (Array.isArray(v)) return v.map(x => round(x, scale))
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, round(x, scale)]))
   return v
 }
 
@@ -571,10 +631,10 @@ class Writer {
     this.buf[this.n++] = v
   }
 
-  i16(v: number): void {
-    this.room(2)
-    this.view.setInt16(this.n, v, true)
-    this.n += 2
+  raw(data: Uint8Array): void {
+    this.room(data.length)
+    this.buf.set(data, this.n)
+    this.n += data.length
   }
 
   f32(v: number): void {
@@ -598,26 +658,12 @@ class Writer {
     this.buf[this.n++] = v
   }
 
-  zigzag(v: number): void {
-    this.varint(v < 0 ? -2 * v - 1 : 2 * v)
-  }
-
-  str(s: string): void {
-    const b = utf8Encoder.encode(s)
-    this.varint(b.length)
-    this.room(b.length)
-    this.buf.set(b, this.n)
-    this.n += b.length
-  }
-
   /** a string or null: length + 1, 0 = null */
   nstr(s: string | null): void {
     if (s === null) return this.varint(0)
     const b = utf8Encoder.encode(s)
     this.varint(b.length + 1)
-    this.room(b.length)
-    this.buf.set(b, this.n)
-    this.n += b.length
+    this.raw(b)
   }
 
   bytes(): Uint8Array {
@@ -637,16 +683,18 @@ class Reader {
     if (this.n + k > this.buf.length) throw new Error('live frame: message ends early')
   }
 
+  finish(): void {
+    if (this.n !== this.buf.length) throw Error('live frame: unexpected trailing data')
+  }
+
   u8(): number {
     this.need(1)
     return this.buf[this.n++]!
   }
 
-  i16(): number {
-    this.need(2)
-    const v = this.view.getInt16(this.n, true)
-    this.n += 2
-    return v
+  poses(bodies: Map<number, BodyState>): void {
+    const count = this.varint()
+    this.n += readPoses(this.buf, this.n, count, bodies)
   }
 
   f32(): number {
@@ -673,11 +721,6 @@ class Reader {
       scale *= 0x80
       if (scale > 2 ** 49) throw new Error('live frame: varint too long')
     }
-  }
-
-  zigzag(): number {
-    const v = this.varint()
-    return v % 2 ? -(v + 1) / 2 : v / 2
   }
 
   private bytesOf(len: number): string {

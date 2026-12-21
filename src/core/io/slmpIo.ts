@@ -116,6 +116,7 @@ const ALIASES: Record<string, SlmpDevice> = { SS: 'STS', SC: 'STC', SN: 'STN' }
 
 /** Device letters, longest first, so SM10 is SM and SB1A is SB rather than S. */
 const PREFIXES = [...Object.keys(SLMP_DEVICES), ...Object.keys(ALIASES)].sort((a, b) => b.length - a.length)
+const DEVICE_ORDER = Object.keys(SLMP_DEVICES)
 
 /** Where a point sits in the CPU's memory. */
 export interface SlmpLocation {
@@ -246,18 +247,24 @@ export function slmpClientFromTags(
       continue
     }
     const type: SlmpType = bit ? 'BOOL' : carries === 'DINT' || carries === 'REAL' ? carries : 'INT'
-    const clash = Array.from({ length: slmpWords({ type }) }, (_, i) => held.get(`${at.device}${at.number + i}`)).find((t) => t !== undefined)
+    const width = slmpWords({ type })
+    const max = SLMP_DEVICES[at.device].max
+    if (at.number + width - 1 > max) {
+      const last = slmpAddressName({ device: at.device, number: max })
+      problems.push({ tag, message: `${type} needs two registers and ${last} is the last address. ${tag} is left out` })
+      continue
+    }
+    const clash = Array.from({ length: width }, (_, i) => held.get(`${at.device}${at.number + i}`)).find((t) => t !== undefined)
     if (clash !== undefined) {
       problems.push({ tag, message: `shares a register with ${clash}, so over the link the two would overwrite each other; ${tag} is left out. Give one of them an address of its own` })
       continue
     }
-    for (let i = 0; i < slmpWords({ type }); i++) held.set(`${at.device}${at.number + i}`, tag)
+    for (let i = 0; i < width; i++) held.set(`${at.device}${at.number + i}`, tag)
     spelled.set(text, tag)
     const writers = typeof entry === 'string' ? 0 : (entry.writers ?? 0)
     points.push({ tag, ...at, type, dir: writers > 0 ? 'toPlc' : 'fromPlc' })
   }
-  const order = (p: SlmpPoint): number => Object.keys(SLMP_DEVICES).indexOf(p.device) * 2 ** 20 + p.number
-  points.sort((a, b) => order(a) - order(b))
+  points.sort((a, b) => DEVICE_ORDER.indexOf(a.device) - DEVICE_ORDER.indexOf(b.device) || a.number - b.number)
   return { io: { protocol: 'slmp', host: cpu.host, port: cpu.port ?? 5000, points }, problems }
 }
 

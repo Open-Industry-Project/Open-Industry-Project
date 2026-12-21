@@ -48,8 +48,10 @@
 import { getPackage } from './parts/partRegistry'
 import { isCargoPackage } from './parts/partPackage'
 import { packageParamSpecs, switchValue, visibleWhenHolds } from './packageParams'
-import { bedOf, conveyorEndsOf, isConveyorLike, partFootprint, toLocalXZ, toWorldXZ } from './parts/partGeometry'
+import { bedOf, conveyorEndsOf, isConveyorLike, partFootprint, toWorldXZ } from './parts/partGeometry'
 import { commsOn } from './conveyor/conveyorDirection'
+import { beltProfile, resolveInclineRad, type ConveyorBed } from './conveyor/conveyorBeds'
+import { rustColumnHits, rustLaneHits, rustNearbyBoxes, rustSpurHits, type LaneHost, type LaneSurface } from './geometry/partGeometryKernel'
 import { INTERIOR_COLUMN_SIZE, interiorColumnHeight, interiorColumns } from './building/buildingColumns'
 import { cargoView } from './frame'
 import { isOutputEnd, snapConveyor } from './snap/snapConveyor'
@@ -58,7 +60,7 @@ import { itemSize, namedProducts } from './heldStock'
 import type { ParamValue } from './parts/partApi'
 import { resolvePartParams } from './parts/partScript'
 import { movedBy, restDecks } from './rig/rigDecks'
-import { qApply, type RigParams } from './rig/rigPose'
+import type { RigParams } from './rig/rigPose'
 import { rigSolids } from './rig/rigSolids'
 import { isRobot, robotClashes, robotUnfollowableLines, ROBOT_LOAD } from './robot/robotClearance'
 import type { PartInstance, SdkPartParams } from './types'
@@ -150,16 +152,6 @@ function worldBox(part: PartInstance): WorldBox | null {
     y0: baseY + fp.y0,
     y1: baseY + fp.y1,
   }
-}
-
-/** Near enough to be a host: footprints meet or nearly meet in XZ, and the parts are at similar height. */
-function inContact(a: WorldBox, b: WorldBox): boolean {
-  const xzTouch =
-    a.x0 - CONTACT_XZ < b.x1 && b.x0 - CONTACT_XZ < a.x1 && a.z0 - CONTACT_XZ < b.z1 && b.z0 - CONTACT_XZ < a.z1
-  if (!xzTouch) return false
-  // vertical: overlapping ranges, or a gap small enough to read as "resting on"
-  const gap = Math.max(a.y0 - b.y1, b.y0 - a.y1)
-  return gap < CONTACT_Y
 }
 
 /** The guest kinds this part's package declares, or an empty array. */
@@ -300,11 +292,11 @@ export function checkLayout(parts: readonly PartInstance[], options: LayoutCheck
   }
 
   const findings: LayoutFinding[] = []
-  for (const box of boxes) {
+  const guests = boxes.filter(b => guestKinds(b.part).length)
+  const hosts = guests.length ? boxes.filter(b => canHost(b.part)) : []
+  for (const [box, near] of rustNearbyBoxes(guests, hosts, CONTACT_XZ, CONTACT_Y)) {
+    if (near.length) continue
     const kinds = guestKinds(box.part)
-    if (kinds.length === 0) continue // guestKinds already proved this is a package part
-    const hosted = boxes.some((other) => other !== box && canHost(other.part) && inContact(box, other))
-    if (hosted) continue
     const name = typeof box.part.name === 'string' && box.part.name !== '' ? box.part.name : undefined
     findings.push({
       partId: box.part.id,
@@ -375,9 +367,8 @@ function nearMissFindings(boxes: readonly WorldBox[]): LayoutFinding[] {
   const best = new Map<string, { part: PartInstance; other: PartInstance; cost: number; move: number; turn: number; join: string }>()
   // mated end to end with both ends discharging: cargo from each stops against the other's
   const headOn = new Map<string, { part: PartInstance; other: PartInstance; at: string }>()
-  for (const a of conveyors) {
-    for (const b of conveyors) {
-      if (a === b || !inContact(a, b)) continue
+  for (const [a, near] of rustNearbyBoxes(conveyors, conveyors, CONTACT_XZ, CONTACT_Y)) {
+    for (const b of near) {
       const p = a.part
       let c: ReturnType<typeof snapConveyor>
       try {
@@ -435,10 +426,6 @@ function nearMissFindings(boxes: readonly WorldBox[]): LayoutFinding[] {
   return out
 }
 
-/** a solid reaching less than this into a deck in plan touches its edge (m) */
-const LANE_INSET = 0.02
-/** a solid whose top is this little above the deck top is ridden over like a seam (m) */
-const LANE_RISE = 0.002
 /** a solid starting higher than this above the deck top spans the lane overhead rather than standing in it, when no
  *  product taller than this is known to reach the lane (m) */
 const LANE_STANDS = 0.05
@@ -552,9 +539,8 @@ function productReach(parts: readonly PartInstance[]): { tallest: number; of: (p
 /** a part's pose taken without its tilt, which is level for every part this check reads */
 const level = (p: PartInstance): boolean => Math.abs(p.rotationX ?? 0) < LEVEL && Math.abs(p.rotationZ ?? 0) < LEVEL
 
-/** A rig part's fixed collision solids at rest, each as its eight world corners. Left out: side guards and rails
- *  (a neighbour's guard at a join is trimmed by the run), links a joint moves (a pusher, a robot's arm), posable rows. */
-function fixedSolids(part: PartInstance): { link: string; corners: [number, number, number][] }[] {
+/** Guards and rails can retract at a join. Joint motion and posable arrays have no fixed envelope. */
+function fixedSolids(part: PartInstance) {
   if (part.type !== 'part') return []
   const pkg = getPackage(part.packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return []
@@ -562,152 +548,90 @@ function fixedSolids(part: PartInstance): { link: string; corners: [number, numb
   const params = resolvePartParams(pkg.params, (part.params ?? {}) as Record<string, ParamValue>) as unknown as RigParams
   const byName = new Map(geo.links.map((l) => [l.name, l]))
   const moves = movedBy(geo)
-  const out: { link: string; corners: [number, number, number][] }[] = []
-  for (const s of rigSolids(geo, params, params as unknown as Record<string, unknown>)) {
+  return rigSolids(geo, params, params as unknown as Record<string, unknown>).filter(s => {
     const l = byName.get(s.link)
-    if (!l || l.sideGuard || l.sideRail || s.posable || moves(l)) continue
-    const corners: [number, number, number][] = []
-    for (let i = 0; i < 8; i++) {
-      const c = qApply(s.quat, [i & 1 ? s.he[0] : -s.he[0], i & 2 ? s.he[1] : -s.he[1], i & 4 ? s.he[2] : -s.he[2]])
-      const w = toWorldXZ(part, c[0] + s.pos[0], c[2] + s.pos[2])
-      corners.push([w.x, part.position[1] + c[1] + s.pos[1], w.z])
-    }
-    out.push({ link: s.link, corners })
-  }
-  return out
+    return l && !l.sideGuard && !l.sideRail && !s.posable && !moves(l)
+  })
 }
 
-/** the spacing of the points a drawn conveyor's surface is read at under a solid (m) */
-const LANE_STEP = 0.05
-
-/**
- * Every part with a fixed solid standing in another part's conveying lane: a pedestal, a frame or a machine placed
- * so it reaches over a conveyor's deck. Cargo riding the deck runs into it, and the run shows only a jam or a load
- * turned askew. The lane is each level `conveys` deck of a rig at rest, in plan, from its top up. A conveyor drawn
- * from its bed (a built-in belt) has no decks, and its lane is its bed's conveying surface, read every LANE_STEP under
- * the solid. A solid counts when it rises above the deck top, reaches more than LANE_INSET into the deck in plan, and
- * starts within LANE_STANDS of the top, or higher but under the tallest product that reaches the conveyor
- * ({@link productReach}). Which parts reach a lane is read from their solids, not their footprint: a machine from a
- * model has the plan of its bed as its footprint, and its body (an operator panel) can stand well outside it.
- * check-part reports the same of a part's own solids (rig/rigDecks.ts laneObstructions). Left out: cargo, a part that
- * seats onto a host (a sensor, a blade stop or a transfer seated in a bed declares that it belongs there), and what
- * {@link fixedSolids} leaves out.
- */
-function laneFindings(parts: readonly PartInstance[], boxes: readonly WorldBox[], products: ReturnType<typeof productReach>): LayoutFinding[] {
-  const boxOf = new Map(boxes.map((b) => [b.part.id, b]))
-  const out: LayoutFinding[] = []
-  /** whether a solid starting `gap` above a lane's top stands in it: under LANE_STANDS always, and under the tallest
-   *  product that reaches `host`. The line graph is built only when a solid hangs in between. */
-  const blocks = (host: PartInstance, gap: number): boolean =>
-    gap <= LANE_STANDS || (gap < products.tallest && gap < (products.of(host.id)?.height ?? 0))
-  // a part's fixed solids and the world box around them, worked out once
-  const reachOf = new Map<string, { solids: ReturnType<typeof fixedSolids>; box: WorldBox | null }>()
-  const reach = (other: PartInstance): { solids: ReturnType<typeof fixedSolids>; box: WorldBox | null } => {
-    let r = reachOf.get(other.id)
-    if (r) return r
-    const solids = fixedSolids(other)
-    let box: WorldBox | null = null
-    for (const s of solids) {
-      for (const c of s.corners) {
-        box ??= { part: other, x0: c[0], x1: c[0], z0: c[2], z1: c[2], y0: c[1], y1: c[1] }
-        box.x0 = Math.min(box.x0, c[0])
-        box.x1 = Math.max(box.x1, c[0])
-        box.z0 = Math.min(box.z0, c[2])
-        box.z1 = Math.max(box.z1, c[2])
-        box.y0 = Math.min(box.y0, c[1])
-        box.y1 = Math.max(box.y1, c[1])
-      }
+function laneSurface(part: PartInstance, bed: ConveyorBed): LaneSurface {
+  switch (bed.kind) {
+    case 'straight':
+    case 'spur': {
+      const v = bed.kind === 'straight' ? bed.view : bed.view.straight
+      return { kind: 'straight', width: v.width, length: v.length, incline: resolveInclineRad(part) }
     }
-    reachOf.set(other.id, (r = { solids, box }))
-    return r
+    case 'path': {
+      const { extent, path } = beltProfile(bed.view)
+      return { kind: 'belt', width: bed.view.width, extent, path }
+    }
+    case 'arc': return { kind: 'ring', width: bed.view.width, inner: bed.view.innerRadius }
+    case 'turntable': return { kind: 'ring', width: bed.view.radius, inner: 0 }
+    case 'sweep': return { kind: 'sweep', width: bed.view.width, frames: bed.view.frames }
   }
-  for (const host of parts) {
-    if (host.type !== 'part' || !level(host)) continue
-    const pkg = getPackage(host.packageId)
-    if (!pkg || isCargoPackage(pkg)) continue
-    const hb = boxOf.get(host.id)
-    if (!hb) continue
-    // a rig's level decks; with none, a drawn conveyor's bed
-    const rigged = pkg.geometry.kind === 'rig' && pkg.geometry.links.some((l) => l.conveys)
-    const params = rigged ? (resolvePartParams(pkg.params, (host.params ?? {}) as Record<string, ParamValue>) as unknown as RigParams) : null
-    const decks = rigged && pkg.geometry.kind === 'rig' ? restDecks(pkg.geometry, params!) : []
-    const bed = !rigged ? bedOf(host) : null
-    if (decks.length === 0 && !bed) continue
-    for (const other of parts) {
-      if (other === host || other.type !== 'part' || !level(other) || guestKinds(other).length > 0) continue
-      if (!boxOf.has(other.id) || cargoView(other) !== null) continue
-      const { solids, box: ob } = reach(other)
-      if (!ob || !inContact(hb, ob)) continue
-      const hit = (() => {
-        for (const s of solids) {
-          // the solid's box in the host's frame, where its decks are boxes
-          const min = [Infinity, Infinity, Infinity]
-          const max = [-Infinity, -Infinity, -Infinity]
-          for (const c of s.corners) {
-            const l = toLocalXZ(host, c[0], c[2])
-            const p = [l.x, c[1] - host.position[1], l.z]
-            for (let k = 0; k < 3; k++) {
-              min[k] = Math.min(min[k]!, p[k]!)
-              max[k] = Math.max(max[k]!, p[k]!)
-            }
-          }
-          for (const d of decks) {
-            const top = d.box.max[1]
-            if (max[1]! <= top + LANE_RISE) continue
-            const ix = Math.min(max[0]!, d.box.max[0]) - Math.max(min[0]!, d.box.min[0])
-            const iz = Math.min(max[2]!, d.box.max[2]) - Math.max(min[2]!, d.box.min[2])
-            if (ix <= LANE_INSET || iz <= LANE_INSET || !blocks(host, min[1]! - top)) continue
-            return { link: s.link, deck: `deck "${d.name}"`, inset: Math.min(ix, iz), top: max[1]! - top, gap: min[1]! - top }
-          }
-          if (bed) {
-            // the surface under the solid, LANE_INSET in from its sides, so a solid that only touches the edge of
-            // the lane is left out as a deck's is
-            const x0 = min[0]! + LANE_INSET, x1 = max[0]! - LANE_INSET
-            const z0 = min[2]! + LANE_INSET, z1 = max[2]! - LANE_INSET
-            if (x0 > x1 || z0 > z1) continue
-            const nx = Math.min(Math.ceil((x1 - x0) / LANE_STEP), 200)
-            const nz = Math.min(Math.ceil((z1 - z0) / LANE_STEP), 200)
-            let rise: number | null = null
-            let gap = Infinity
-            for (let i = 0; i <= nx; i++) {
-              for (let k = 0; k <= nz; k++) {
-                const lx = nx === 0 ? x0 : x0 + ((x1 - x0) * i) / nx
-                const lz = nz === 0 ? z0 : z0 + ((z1 - z0) * k) / nz
-                const surface = bed.surfaceAt(host, lx, lz)
-                if (!surface) continue
-                const top = surface.y - host.position[1]
-                if (max[1]! <= top + LANE_RISE || !blocks(host, min[1]! - top)) continue
-                rise = Math.max(rise ?? 0, max[1]! - top)
-                gap = Math.min(gap, min[1]! - top)
-              }
-            }
-            if (rise !== null) {
-              // how far it reaches in, as for a deck: its overlap with the bed's plan, the less of the two ways
-              const fp = bed.footprint(host)
-              const ix = Math.min(max[0]!, (fp.cx ?? 0) + fp.hx) - Math.max(min[0]!, (fp.cx ?? 0) - fp.hx)
-              const iz = Math.min(max[2]!, (fp.cz ?? 0) + fp.hz) - Math.max(min[2]!, (fp.cz ?? 0) - fp.hz)
-              return { link: s.link, deck: '', inset: Math.min(ix, iz), top: rise, gap }
-            }
-          }
-        }
-        return null
-      })()
-      if (!hit) continue
-      const overhead = hit.gap > LANE_STANDS ? products.of(host.id) : null
-      const name = typeof other.name === 'string' && other.name !== '' ? other.name : undefined
-      const hostName = typeof host.name === 'string' && host.name !== '' ? `${host.name} (${host.id})` : host.id
-      const mm = (v: number): string => `${Math.round(v * 1000)} mm`
-      out.push({
-        partId: other.id,
-        ...(name !== undefined ? { partName: name } : {}),
-        packageId: other.packageId,
-        kind: 'inLane',
-        severity: 'warning',
-        detail: overhead
-          ? `its solid "${hit.link}" hangs ${mm(hit.gap)} above the lane of ${hostName}${hit.deck ? ` (${hit.deck})` : ''}, ${mm(hit.inset)} into it, and ${getPackage(overhead.id)?.name ?? overhead.id} (${overhead.id}), ${mm(overhead.height)} tall, reaches that conveyor: it runs into the solid. Raise it clear of the product or move it out of the lane`
-          : `its solid "${hit.link}" stands ${mm(hit.inset)} into the lane of ${hostName}${hit.deck ? ` (${hit.deck})` : ''} and ${mm(hit.top)} above its top: cargo riding that conveyor runs into it. Move it clear of the lane`,
-      })
+}
+
+/** Each level deck of a rig at rest, or the drawn conveyor's bed. Rust projects the rig solids into
+ *  the host frame, then checks deck overlap or samples the drawn surface under the solid. */
+function laneFindings(parts: readonly PartInstance[], boxes: readonly WorldBox[], products: ReturnType<typeof productReach>): LayoutFinding[] {
+  const boxOf = new Map(boxes.map((b) => [b.part, b]))
+  const obstacles = parts.flatMap((part, index) => {
+    if (part.type !== 'part' || !level(part) || !boxOf.has(part) || guestKinds(part).length || cargoView(part)) return []
+    const solids = fixedSolids(part)
+    return solids.length ? [{ index, part, solids }] : []
+  })
+  if (!obstacles.length) return []
+  const hosts: (LaneHost & { part: PartInstance; decks: ReturnType<typeof restDecks> })[] = []
+  for (const [index, part] of parts.entries()) {
+    if (part.type !== 'part' || !level(part)) continue
+    const bounds = boxOf.get(part)
+    const pkg = getPackage(part.packageId)
+    if (!bounds || !pkg || isCargoPackage(pkg)) continue
+    const host = { index, part, bounds, height: products.tallest }
+    if (pkg.geometry.kind === 'rig' && pkg.geometry.links.some(l => l.conveys)) {
+      const params = resolvePartParams(pkg.params, (part.params ?? {}) as Record<string, ParamValue>) as unknown as RigParams
+      const decks = restDecks(pkg.geometry, params)
+      if (decks.length) hosts.push({ ...host, decks, footprint: null, surface: { kind: 'decks', decks } })
+    } else {
+      const bed = bedOf(part)
+      if (bed) hosts.push({ ...host, decks: [], footprint: bed.footprint(part), surface: laneSurface(part, bed) })
     }
+  }
+
+  // Build the flow graph only if the scene's tallest product could hit an overhead solid.
+  // A smaller product can change which link hits first or which part of a ramp it reaches.
+  const solve = () => rustLaneHits(hosts, obstacles, CONTACT_XZ, CONTACT_Y, LANE_STANDS)
+  let hits = solve()
+  let changed = false
+  for (const host of new Set(hits.filter(h => h.usesHeight).map(h => h.host))) {
+    const height = products.of(host.part.id)?.height ?? 0
+    if (height !== host.height) {
+      host.height = height
+      changed = true
+    }
+  }
+  if (changed) hits = solve()
+  const out: LayoutFinding[] = []
+  for (const h of hits) {
+    const host = h.host.part
+    const other = h.obstacle.part
+    const link = h.obstacle.solids[h.solid]!.link
+    const deck = h.deck < 0 ? '' : `deck "${h.host.decks[h.deck]!.name}"`
+    const hit = { ...h, link, deck }
+    const overhead = hit.gap > LANE_STANDS ? products.of(host.id) : null
+    const name = typeof other.name === 'string' && other.name !== '' ? other.name : undefined
+    const hostName = typeof host.name === 'string' && host.name !== '' ? `${host.name} (${host.id})` : host.id
+    const mm = (v: number): string => `${Math.round(v * 1000)} mm`
+    out.push({
+      partId: other.id,
+      ...(name !== undefined ? { partName: name } : {}),
+      packageId: other.packageId,
+      kind: 'inLane',
+      severity: 'warning',
+      detail: overhead
+        ? `its solid "${hit.link}" hangs ${mm(hit.gap)} above the lane of ${hostName}${hit.deck ? ` (${hit.deck})` : ''}, ${mm(hit.inset)} into it, and ${getPackage(overhead.id)?.name ?? overhead.id} (${overhead.id}), ${mm(overhead.height)} tall, reaches that conveyor: it runs into the solid. Raise it clear of the product or move it out of the lane`
+        : `its solid "${hit.link}" stands ${mm(hit.inset)} into the lane of ${hostName}${hit.deck ? ` (${hit.deck})` : ''} and ${mm(hit.top)} above its top: cargo riding that conveyor runs into it. Move it clear of the lane`,
+    })
   }
   return out
 }
@@ -786,6 +710,7 @@ function columnFindings(parts: readonly PartInstance[]): LayoutFinding[] {
   const topY = baseY + interiorColumnHeight(building)
   const world = cols.map((c) => toWorldXZ(building, c.x, c.z))
   const half = INTERIOR_COLUMN_SIZE / 2 - COLUMN_TOUCH
+  const measured: { part: PartInstance; fp: NonNullable<ReturnType<typeof partFootprint>> }[] = []
   const out: LayoutFinding[] = []
   for (const part of parts) {
     if (part.type === 'building' || cargoView(part) !== null) continue
@@ -798,27 +723,9 @@ function columnFindings(parts: readonly PartInstance[]): LayoutFinding[] {
     if (!fp || fp.y1 - fp.y0 < FLAT) continue
     const py = part.position?.[1] ?? 0
     if (py + fp.y1 <= baseY || py + fp.y0 >= topY) continue
-    const cx = fp.cx ?? 0
-    const cz = fp.cz ?? 0
-    // separating-axis test of two rectangles in the part's frame: the footprint, and the column square
-    // turned by the difference of the two yaws
-    const th = building.rotationY - part.rotationY
-    const c = Math.abs(Math.cos(th))
-    const sn = Math.abs(Math.sin(th))
-    const colReach = half * (c + sn) // the column's half-extent along either part axis
-    const hit = world.find((w) => {
-      const l = toLocalXZ(part, w.x, w.z)
-      const dx = l.x - cx
-      const dz = l.z - cz
-      if (Math.abs(dx) >= fp.hx + colReach || Math.abs(dz) >= fp.hz + colReach) return false
-      // ...and along the column's own axes, where the footprint's reach depends on the turn
-      const ca = Math.cos(th)
-      const sa = Math.sin(th)
-      const du = dx * ca - dz * sa
-      const dv = dx * sa + dz * ca
-      return Math.abs(du) < half + fp.hx * c + fp.hz * sn && Math.abs(dv) < half + fp.hx * sn + fp.hz * c
-    })
-    if (!hit) continue
+    measured.push({ part, fp })
+  }
+  for (const { entry: { part }, hit } of rustColumnHits(world, measured, building.rotationY, half)) {
     const name = typeof part.name === 'string' && part.name !== '' ? part.name : undefined
     out.push({
       partId: part.id,
@@ -832,9 +739,6 @@ function columnFindings(parts: readonly PartInstance[]): LayoutFinding[] {
   return out
 }
 
-/** an end faces into a bed's side when its outward direction is within this of the side's inward normal (cos 45°) */
-const FACING = Math.SQRT1_2
-
 /**
  * Conveyor ends placed against the side of a bed that takes end joins only (ConveyorBed.endJoinsOnly: a spur, which is
  * itself a merge). Its guard stays closed where another conveyor's end meets its side (guardOpenings.ts), and cargo
@@ -843,36 +747,28 @@ const FACING = Math.SQRT1_2
  */
 function endJoinSideFindings(parts: readonly PartInstance[]): LayoutFinding[] {
   const out: LayoutFinding[] = []
-  for (const spur of parts) {
+  const hosts = parts.flatMap((spur, index) => {
     const bed = bedOf(spur)
-    if (!bed?.endJoinsOnly) continue
-    const host = bed.guardHost(spur)
-    if (!host) continue
-    for (const other of parts) {
-      if (other === spur || !isConveyorLike(other)) continue
-      const meets = conveyorEndsOf(other).some((e) => {
-        const at = toLocalXZ(spur, e.x, e.z)
-        const side = at.z < 0 ? -1 : 1
-        if (Math.abs(Math.abs(at.z) - host.hw) > CONTACT_XZ) return false
-        const [lo, hi] = side < 0 ? host.sides.left : host.sides.right
-        if (at.x / host.slope < lo - CONTACT_XZ || at.x / host.slope > hi + CONTACT_XZ) return false
-        if (Math.abs(e.y - spur.position[1]) > CONTACT_Y) return false
-        // the end points into the bed, across its side, not along it (a bed parked alongside)
-        const tip = toLocalXZ(spur, e.x + e.outX, e.z + e.outZ)
-        return (tip.z - at.z) * side < -FACING
-      })
-      if (!meets) continue
-      const name = typeof other.name === 'string' && other.name !== '' ? other.name : undefined
-      const spurName = typeof spur.name === 'string' && spur.name !== '' ? `${spur.name} (${spur.id})` : spur.id
-      out.push({
-        partId: other.id,
-        ...(name !== undefined ? { partName: name } : {}),
-        packageId: other.type === 'part' ? other.packageId : other.type,
-        kind: 'endJoinSide',
-        severity: 'warning',
-        detail: `its end meets the side of ${spurName}, a ${bed.kind} conveyor that takes end joins only, so its guard stays closed there: merge onto a straight or a belt instead`,
-      })
-    }
+    const host = bed?.endJoinsOnly && bed.guardHost(spur)
+    return host ? [{ index, spur, kind: bed.kind, host }] : []
+  })
+  if (!hosts.length) return out
+  const ends: number[] = []
+  for (const [i, other] of parts.entries()) {
+    for (const e of conveyorEndsOf(other)) ends.push(i, e.x, e.y, e.z, e.outX, e.outZ)
+  }
+  for (const { host: { spur, kind }, other: i } of rustSpurHits(hosts, ends, CONTACT_XZ, CONTACT_Y)) {
+    const other = parts[i]!
+    const name = typeof other.name === 'string' && other.name !== '' ? other.name : undefined
+    const spurName = typeof spur.name === 'string' && spur.name !== '' ? `${spur.name} (${spur.id})` : spur.id
+    out.push({
+      partId: other.id,
+      ...(name !== undefined ? { partName: name } : {}),
+      packageId: other.type === 'part' ? other.packageId : other.type,
+      kind: 'endJoinSide',
+      severity: 'warning',
+      detail: `its end meets the side of ${spurName}, a ${kind} conveyor that takes end joins only, so its guard stays closed there: merge onto a straight or a belt instead`,
+    })
   }
   return out
 }

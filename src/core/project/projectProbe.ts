@@ -3,7 +3,7 @@
 // zone, a vehicle stopped where it should) instead of only on what a tag says about it.
 //
 // This is core and takes a plain {@link BoxFrame}, so every probe is unit-testable against a
-// hand-built frame: no Jolt, no vite, no scene. The runner (editor/project/projectTestRunner.ts) merges
+// hand-built frame: no physics, no Vite, no scene. The runner (sim/projectTestRunner.ts) merges
 // what {@link ProbeSampler.values} returns into the same flat table as the tags, keyed by
 // {@link probeKey}. The evaluator has no probe-specific code.
 //
@@ -14,6 +14,7 @@
 // is absent until cargo of that colour has existed, and `passed` until any cargo has entered its
 // zone, for the same reason: a filter or a zone that matches nothing would pass every `max 0`.
 
+import { shellReader, type ShellBounds } from '../cargoSnapshot'
 import { cargoKindName } from '../frame'
 import type { BoxFrame, CargoKindName } from '../frame'
 import { quatToYXZ } from '../math'
@@ -144,18 +145,34 @@ function readSquare(spec: SquareProbe, frame: BoxFrame, marks?: RowMarks): numbe
   return worst === undefined ? undefined : Math.round(worst * 10) / 10
 }
 
-/** How many live cargo bodies match every filter. */
-function countCargo(spec: CountProbe, frame: BoxFrame, marks?: RowMarks): number {
-  let n = 0
-  for (let i = 0; i < frame.count; i++) {
-    if (!matchesFilters(spec, frame, i, marks)) continue
-    if (spec.zone) {
-      const p = i * 3
-      if (!inZone(spec.zone, frame.positions[p]!, frame.positions[p + 1]!, frame.positions[p + 2]!)) continue
+/** Borrowed headless samples may identify every pose changed since the
+ * previous read. A new ID column identifies a new layout and appearance. */
+export type ProbeFrame = BoxFrame & { moved?: Uint32Array }
+
+class CargoCount {
+  private inside = new Uint8Array(0)
+  private total = 0
+
+  read(spec: CountProbe, frame: BoxFrame, marks?: RowMarks, moved?: Uint32Array): number {
+    // A part can stamp a stationary carton.
+    const rows = spec.marked === undefined ? moved : undefined
+    const zone = spec.zone
+    if (rows && !zone) return this.total
+    if (!rows) {
+      this.total = 0
+      if (zone && this.inside.length < frame.count) this.inside = new Uint8Array(frame.count)
     }
-    n++
+    const n = rows?.length ?? frame.count
+    for (let j = 0; j < n; j++) {
+      const i = rows ? rows[j]! : j
+      const p = i * 3
+      const hit = (!zone || inZone(zone, frame.positions[p]!, frame.positions[p + 1]!, frame.positions[p + 2]!))
+        && matchesFilters(spec, frame, i, marks) ? 1 : 0
+      this.total += rows ? hit - this.inside[i]! : hit
+      if (zone) this.inside[i] = hit
+    }
+    return this.total
   }
-  return n
 }
 
 /** One live cargo body, as `test-project --cargo` prints it: what it is and where its centre is. */
@@ -172,6 +189,8 @@ export interface CargoRow {
   colorName?: CargoColorName
   /** centre, world metres, to the millimetre */
   pos: [number, number, number]
+  /** Present only while this body has a deforming shell. */
+  shellBounds?: ShellBounds
   /** how far it is tilted from upright, whole degrees (about 90 = on its side) */
   tiltDeg: number
   /** its heading about world +Y, whole degrees in (-180, 180]: for an upright body the angle a part's `rotationY`
@@ -208,6 +227,7 @@ export function cargoTiltDeg(frame: Pick<BoxFrame, 'quats'>, i: number): number 
 /** Every live cargo body in a frame, in frame order: the headless answer to "where are the boxes". */
 export function cargoRows(frame: BoxFrame): CargoRow[] {
   const mm = (v: number): number => Math.round(v * 1000) / 1000
+  const shell = shellReader(frame)
   const out: CargoRow[] = []
   for (let i = 0; i < frame.count; i++) {
     const c = i * 3
@@ -225,6 +245,7 @@ export function cargoRows(frame: BoxFrame): CargoRow[] {
       color: toHex(r, g, b),
       ...(name ? { colorName: name } : {}),
       pos: [mm(frame.positions[c]!), mm(frame.positions[c + 1]!), mm(frame.positions[c + 2]!)],
+      ...shell?.(frame.ids[i]!),
       tiltDeg: Math.round(cargoTiltDeg(frame, i)),
       yawDeg: Math.round(cargoYawDeg(frame, i)),
     })
@@ -254,8 +275,8 @@ export interface CargoSnapshot {
   bodies: CargoSnapshotRow[]
 }
 
-/** Where the cargo is at chosen sim times of a test run (`test-project --cargo`, run_test's `cargo`). Hand
- *  {@link onFrame} to the runner as its `onFrame`. */
+/** Where the cargo is at chosen sim times of a test run (`test-project --cargo`, run_test's `cargo`). Pass
+ *  this collector to the runner so it can skip frames between samples. */
 export class CargoSnapshots {
   readonly snapshots: CargoSnapshot[] = []
   private readonly pending: number[]
@@ -268,6 +289,25 @@ export class CargoSnapshots {
     this.pending = [...times].sort((a, b) => a - b)
   }
 
+  /** A sample needs its own frame and the preceding step for its velocity. */
+  needsFrame(step: number, hz: number): boolean {
+    return this.pending.length > 0 && this.pending[0]! <= (step + 1) / hz + 1e-9
+  }
+
+  /** The first velocity after a branch needs the preceding frame. */
+  capture() {
+    const samples = structuredClone(this.snapshots)
+    const pending = this.pending.slice()
+    const prev = this.prev, prevT = this.prevT
+    return (fresh: CargoSnapshots) => {
+      for (const s of structuredClone(samples)) fresh.snapshots.push(s)
+      fresh.pending.length = 0
+      for (const t of pending) fresh.pending.push(t)
+      fresh.prev = prev
+      fresh.prevT = prevT
+    }
+  }
+
   readonly onFrame = (frame: Readonly<BoxFrame>, extras?: FrameExtras): void => {
     if (this.pending.length === 0) return
     while (this.pending.length > 0 && frame.simTime + 1e-9 >= this.pending[0]!) {
@@ -278,6 +318,7 @@ export class CargoSnapshots {
       })
       this.snapshots.push({ at: this.pending.shift()!, t: frame.simTime, bodies })
     }
+    if (!this.pending.length) return
     const prev = new Map<number, [number, number, number]>()
     for (let i = 0; i < frame.count; i++) prev.set(frame.ids[i]!, [frame.positions[i * 3]!, frame.positions[i * 3 + 1]!, frame.positions[i * 3 + 2]!])
     this.prev = prev
@@ -310,7 +351,9 @@ export class CargoSnapshots {
  * therefore latched, the same way the runner holds PLC outputs between scans.
  */
 export class ProbeSampler {
-  private readonly probes: { key: string; probe: TestProbe }[] = []
+  private readonly probes: { key: string; probe: TestProbe; count?: CargoCount }[] = []
+  private ids?: BoxFrame['ids']
+  private loads?: BoxFrame['loads']
   // `passed`, per probe: every body that has entered its zone, whatever its filters say (entry by any cargo is the
   // witness that the zone is on a path at all), and how many of those matched the filters. Frame ids are never reused
   private readonly passed = new Map<string, { entered: Set<number>; n: number }>()
@@ -326,6 +369,23 @@ export class ProbeSampler {
   // lamps likewise: BoxFrame.lamps carries only what a part commanded this step
   private readonly lastLamp = new Map<string, boolean>()
 
+  /** Crossings, colour witnesses and latched device commands span test branches. */
+  capture() {
+    const passed = structuredClone(this.passed)
+    const prev = new Map(this.prevPos)
+    const colors = [...this.colorsSeen]
+    const bases = structuredClone(this.lastBase)
+    const joints = new Map(this.lastJoint), lamps = new Map(this.lastLamp)
+    return (fresh: ProbeSampler) => {
+      for (const [key, entry] of structuredClone(passed)) fresh.passed.set(key, entry)
+      fresh.prevPos = new Map(prev)
+      for (const color of colors) fresh.colorsSeen.add(color)
+      for (const [key, pose] of bases) fresh.lastBase.set(key, pose)
+      for (const [key, value] of joints) fresh.lastJoint.set(key, value)
+      for (const [key, value] of lamps) fresh.lastLamp.set(key, value)
+    }
+  }
+
   constructor(checks: readonly TestCheck[]) {
     checks.forEach((c, i) => {
       if (c.probe) this.probes.push({ key: probeKey(i), probe: c.probe })
@@ -334,7 +394,16 @@ export class ProbeSampler {
         if (isOperand(v) && 'probe' in v) this.probes.push({ key: operandProbeKey(i), probe: v.probe })
       }
     })
-    for (const { key, probe } of this.probes) if ('passed' in probe) this.passed.set(key, { entered: new Set(), n: 0 })
+    const parts = new Set<string>()
+    for (const entry of this.probes) {
+      const { key, probe } = entry
+      if ('passed' in probe) this.passed.set(key, { entered: new Set(), n: 0 })
+      if ('count' in probe) entry.count = new CargoCount()
+      if ('pose' in probe) parts.add(probe.pose.part)
+      if ('joint' in probe) parts.add(probe.joint.part)
+      if ('lamp' in probe) parts.add(probe.lamp.part)
+    }
+    this.parts = [...parts]
     this.latches = {
       base: this.probes.some(({ probe }) => 'pose' in probe),
       joint: this.probes.some(({ probe }) => 'joint' in probe),
@@ -344,6 +413,7 @@ export class ProbeSampler {
 
   // which of the frame's per-part tables a probe reads, so a step latches only those: a line's joints are a key built
   // and stored for every joint on every step, which a run with no joint probe never reads
+  readonly parts: readonly string[]
   private readonly latches: { base: boolean; joint: boolean; lamp: boolean }
 
   /** true when the spec has no probe checks: the runner can skip sampling entirely */
@@ -361,17 +431,20 @@ export class ProbeSampler {
 
   /** Read every probe against one step's frame, keyed for the evaluator's sample table. `marks` is each row's marks,
    *  which a `marked` filter reads (a spawned body's are not in the frame). */
-  values(frame: BoxFrame, marks?: RowMarks): Record<string, TestValue> {
+  values(frame: ProbeFrame, marks?: RowMarks): Record<string, TestValue> {
     const out: Record<string, TestValue> = {}
     if (this.probes.length === 0) return out
     if (this.latches.base) for (const [id, bp] of Object.entries(frame.basePoses ?? {})) this.lastBase.set(id, bp)
     if (this.latches.joint) for (const [id, js] of Object.entries(frame.joints ?? {})) for (const [name, v] of Object.entries(js)) this.lastJoint.set(`${id}\u0000${name}`, v)
     if (this.latches.lamp) for (const [id, ls] of Object.entries(frame.lamps ?? {})) for (const [name, v] of Object.entries(ls)) this.lastLamp.set(`${id}\u0000${name}`, v)
     this.trackColors(frame)
-    if (this.passed.size > 0) this.trackPassed(frame, marks)
-    for (const { key, probe } of this.probes) {
+    const moved = frame.ids === this.ids && frame.loads === this.loads ? frame.moved : undefined
+    this.ids = frame.ids
+    this.loads = frame.loads
+    if (this.passed.size > 0) this.trackPassed(frame, marks, moved)
+    for (const { key, probe, count } of this.probes) {
       let v: TestValue | undefined
-      if ('count' in probe) v = this.colorWitnessed(probe.count.color) ? countCargo(probe.count, frame, marks) : undefined
+      if ('count' in probe) v = this.colorWitnessed(probe.count.color) ? count!.read(probe.count, frame, marks, moved) : undefined
       else if ('passed' in probe) v = this.readPassed(key, probe.passed)
       else if ('square' in probe) v = this.colorWitnessed(probe.square.color) ? readSquare(probe.square, frame, marks) : undefined
       else if ('joint' in probe) v = this.readJoint(probe.joint)
@@ -402,9 +475,11 @@ export class ProbeSampler {
 
   /** Record each body that entered a `passed` zone this step: its centre is inside, or swept through it since the last
    *  step. */
-  private trackPassed(frame: BoxFrame, marks?: RowMarks): void {
-    const next = new Map<number, [number, number, number]>()
-    for (let i = 0; i < frame.count; i++) {
+  private trackPassed(frame: BoxFrame, marks?: RowMarks, moved?: Uint32Array): void {
+    const next = moved ? this.prevPos : new Map<number, [number, number, number]>()
+    const n = moved?.length ?? frame.count
+    for (let j = 0; j < n; j++) {
+      const i = moved ? moved[j]! : j
       const id = frame.ids[i]!
       const p = i * 3
       const here: [number, number, number] = [frame.positions[p]!, frame.positions[p + 1]!, frame.positions[p + 2]!]

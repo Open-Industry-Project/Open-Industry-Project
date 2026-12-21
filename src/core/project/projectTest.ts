@@ -1,10 +1,7 @@
-// Project tests, the pure half: the declarative test-spec shape, its validation, and the
-// temporal/predicate evaluator (docs/project-tests.md). No sim, no PLC, no Jolt. You feed the
-// evaluator a stream of {simTime, tags} samples and it decides pass/fail, so all the tricky logic
-// (three temporal modes × the predicates, plus "tag never appeared") is unit-testable in core.
-// The runner that produces those samples by stepping SimWorld + the ST engine lives in the editor
-// layer, the only one that can import both sim and plc (editor/project/projectTestRunner.ts).
+// The host validates test files, supplies samples and formats diagnostics.
+// engine/observations owns predicate evaluation, time windows and verdicts.
 
+import { observer, restoreRows, resultRows, testTiming, writeSample } from '../observationModule'
 import { testActions, type TestAction } from './testActions'
 import { isWideDigits } from '../watchTable'
 import { timeLiteralMs } from '../iecDuration'
@@ -130,19 +127,27 @@ export interface ResolvedFault {
 
 /** Is a fault in effect at `time`? From `at` (inclusive) to `until` (exclusive), the window `inputs` use. */
 export function faultActive(f: TestFault, time: number): boolean {
-  return f.at <= time + EPS && (f.until === undefined || time + EPS < f.until)
+  return !!testTiming().active(time, f.at, f.until ?? Infinity)
 }
 
 /**
  * The faults of one run, stepped forward in time. Stateful only for `hold`: a held key keeps what it read the
  * moment its fault began, which only the live table at that moment can say. One instance per run; ask each side
- * once per step, in time order.
+ * at every fault transition, in time order.
  */
 export class FaultInjector {
   private readonly held: (Record<string, SampleValue> | null)[]
 
   constructor(private readonly faults: readonly ResolvedFault[]) {
     this.held = faults.map(() => null)
+  }
+
+  /** Held values are immutable. A branch can release its copy independently. */
+  capture() {
+    const held = this.held.slice()
+    return (fresh: FaultInjector) => {
+      for (let i = 0; i < held.length; i++) fresh.held[i] = held[i]!
+    }
   }
 
   /** The tag values the faults force on one `side` at `time`. `live` is what that side would read without them (for
@@ -358,6 +363,8 @@ export interface CheckResult {
   /** when a failed check failed, in sim seconds: an `at` check's time, the moment an `always` broke, the end of the
    *  window an `eventually` missed. What a trace of the run is centred on (projectTestRunner.ts `failureContext`) */
   failedAt?: number
+  /** First matching sample inside a successful eventually check, in simulated seconds. */
+  satisfiedAt?: number
   /** a passing check that proves less than it reads: an `eventually` over a window from the start of the run that
    *  already held on its first sample, so nothing had to happen for it to pass */
   warning?: string
@@ -740,7 +747,7 @@ export function probePartErrors(parts: readonly { id: string; packageId?: string
 }
 
 /** Structural validation of an untrusted test spec. Returns a normalized spec or a list of errors. */
-export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | { ok: false; errors: string[] } {
+export function validateTestSpec(data: unknown, options?: { allowEmptyChecks?: boolean }): { ok: true; spec: TestSpec } | { ok: false; errors: string[] } {
   const errors: string[] = []
   if (typeof data !== 'object' || data === null || Array.isArray(data)) {
     return { ok: false, errors: ['test must be a JSON object'] }
@@ -854,7 +861,7 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
       })
   }
 
-  if (!Array.isArray(d.checks) || d.checks.length === 0) {
+  if (!Array.isArray(d.checks) || (!options?.allowEmptyChecks && d.checks.length === 0)) {
     errors.push('checks must be a non-empty array')
     return { ok: false, errors }
   }
@@ -927,9 +934,8 @@ export function validateTestSpec(data: unknown): { ok: true; spec: TestSpec } | 
 
 /** A check's predicate, resolved once: which comparison, and its right-hand side (a literal, or a table key). */
 interface Predicate {
-  /** `range` is `min` and `max` together, judged against `lo`..`hi` */
+  /** A range uses the lower bound as its literal. */
   op: PredicateKey | 'range'
-  lo?: number
   hi?: number
   /** the literal right-hand side, when it is one */
   literal?: SampleValue
@@ -946,7 +952,7 @@ const PRED_SYMBOL: Readonly<Record<PredicateKey | 'range', string>> = { equals: 
 
 function predicateOf(check: TestCheck, index: number): Predicate {
   if (typeof check.min === 'number' && typeof check.max === 'number') {
-    return { op: 'range', lo: check.min, hi: check.max, literal: check.min, label: `${check.min}..${check.max}`, tolerance: 0 }
+    return { op: 'range', hi: check.max, literal: check.min, label: `${check.min}..${check.max}`, tolerance: 0 }
   }
   const op = PREDICATE_KEYS.find((k) => check[k] !== undefined) ?? 'equals'
   const rhs = check[op]
@@ -957,50 +963,6 @@ function predicateOf(check: TestCheck, index: number): Predicate {
   }
   if (isTestText(rhs)) return { op, literal: rhs.text, label: JSON.stringify(rhs.text), tolerance }
   return { op, ...(rhs !== undefined ? { literal: rhs } : {}), label: String(rhs), tolerance }
-}
-
-/** Evaluate a predicate: the observed value against the right-hand side read at the same step. */
-function predicateHolds(p: Predicate, value: SampleValue, rhs: SampleValue): boolean {
-  switch (p.op) {
-    case 'equals':
-      return sameValue(value, rhs)
-    case 'notEquals':
-      return !sameValue(value, rhs)
-    case 'min':
-    case 'max': {
-      const d = difference(value, rhs)
-      return d !== undefined && (p.op === 'min' ? d >= 0 : d <= 0)
-    }
-    case 'near': {
-      const d = difference(value, rhs)
-      return d !== undefined && Math.abs(d) <= p.tolerance
-    }
-    case 'range': {
-      const lo = difference(value, p.lo!)
-      const hi = difference(value, p.hi!)
-      return lo !== undefined && hi !== undefined && lo >= 0 && hi <= 0
-    }
-  }
-}
-
-/** Whether two values are the same. A 64-bit integer is a number up to 2^53 and its digits past it, and a check may
- *  state either in digits, so one in digits is compared by value. */
-function sameValue(a: SampleValue, b: SampleValue): boolean {
-  return a === b || ((isWideDigits(a) || isWideDigits(b)) && difference(a, b) === 0)
-}
-
-/**
- * `a - b` for two values that are numbers, or undefined when either is not one (a BOOL, a STRING's text). A 64-bit
- * integer past 2^53 is held as its digits, and two of those can differ by less than a number resolves, so whole
- * numbers are subtracted exactly.
- */
-function difference(a: SampleValue, b: SampleValue): number | undefined {
-  const whole = (v: SampleValue): boolean => (typeof v === 'number' ? Number.isInteger(v) : isWideDigits(v))
-  if ((isWideDigits(a) || isWideDigits(b)) && whole(a) && whole(b)) return Number(BigInt(a) - BigInt(b))
-  const n = (v: SampleValue): number | undefined => (typeof v === 'number' ? v : isWideDigits(v) ? Number(v) : undefined)
-  const x = n(a)
-  const y = n(b)
-  return x === undefined || y === undefined ? undefined : x - y
 }
 
 /** `= 3`, `≥ Lane1Out`, `≈ 1.2 (±0.05)`; with `rhs`, an operand's value at that moment too: `= Lane1Out (8)`. */
@@ -1035,250 +997,96 @@ function describeLasts(l: LastsBounds): string {
 /** A length in seconds to the millisecond, without trailing zeros. */
 const seconds = (t: number): string => `${Number(t.toFixed(3))}s`
 
-/**
- * Consumes a run's {@link sample} stream and finalizes a verdict per check. One instance per run.
- * `at` fires once at the first sample whose time reaches the target; `always` fails on the first
- * violating sample inside its window; `eventually` passes on the first satisfying sample inside its
- * window; `lasts` times each stretch the predicate holds that begins inside its window. A check whose source (or right-hand tag / probe) never appears in any sample fails with
- * "never appeared" (catches typos), and an `always` that never once had both sides inside its window
- * fails too: it held over nothing.
- *
- * A check's source is resolved once, up front: a `tag` reads its own name out of the sample table,
- * a `probe` reads {@link probeKey}(i), which the runner fills in from the sim step. A right-hand
- * operand likewise (its tag name, or {@link operandProbeKey}(i)). Everything below is
- * source-agnostic, so probes reuse the whole temporal/predicate matrix.
- */
-export class TestEvaluator {
-  private readonly duration: number
-  /** sample-table key per check */
-  private readonly keys: string[]
-  /** bare name for value messages ("Conv1_Run", "count(zone …)") */
-  private readonly labels: string[]
-  /** qualified name for absence messages ('tag "Conv1_Run"', "probe count(zone …)") */
-  private readonly nouns: string[]
-  private readonly preds: Predicate[]
-  private readonly windows: { from: number; to: number }[]
-  private readonly states: {
-    sawTag: boolean
-    /** the right-hand tag / probe appeared at some step (always true for a literal) */
-    sawOperand: boolean
-    /** some step inside the window had both sides to compare */
-    compared: boolean
-    // at
-    fired: boolean
-    // always
-    violated: boolean
-    violatedAt: number
-    // eventually
-    satisfied: boolean
-    /** it held on the run's first sample */
-    heldFirst: boolean
-    // lasts
-    /** when the stretch the predicate is holding over began, or null while it does not hold */
-    heldSince: number | null
-    /** that stretch began inside the window, so its length is judged */
-    judged: boolean
-    // every
-    /** when the predicate last became true, or null before the first time */
-    lastRise: number | null
-    /** it held on the last sample */
-    wasHolding: boolean
-    /** the stretches judged so far, and the shortest and longest of them */
-    stretches: number
-    shortest: number
-    longest: number
-    outcome: boolean
-    detail: string
-  }[]
+const predicateOp = { equals: 0, notEquals: 1, min: 2, max: 3, near: 4, range: 5 }
+const verdict = {
+  pass: 1, noSource: 2, noOperand: 3, early: 4, absent: 5, absentRhs: 6,
+  violation: 7, empty: 8, open: 9, over: 10, vacuous: 11,
+}
+const STATE_WIDTH = 11
 
-  /**
-   * Every tag name the run actually produced (probe keys excluded: they are NUL-prefixed and are
-   * this harness's own bookkeeping, not something an author can name).
-   *
-   * Collected so a missing tag can be reported against what exists rather than guessed at. A guess
-   * like "typo, or not exposed by the scene" omits the cause that dominates an agent loop: no ST
-   * program was loaded at all, so every program tag is absent at once. An agent cannot ask a follow-up
-   * question, so a message that names the wrong cause wastes a whole debugging round. Naming the tags
-   * that did appear gives it something checkable.
-   */
+/** JSON carries non-finite observer fields as null. */
+export interface TestObservationReport {
+  rows: (number | null)[]
+  evidence: [SampleValue | null, SampleValue | null][]
+  tags: string[]
+  more: number
+}
+
+/** One observer per run. Keep only the samples quoted by a diagnostic. */
+export class TestEvaluator {
+  private readonly wasm = observer()
+  private readonly keys: string[]
+  private readonly preds: Predicate[]
   private readonly seenTags = new Set<string>()
-  /** the time of the run's first sample, once there is one */
-  private firstTime: number | null = null
-  /** the time of the newest sample */
-  private lastTime = 0
-  /** The sample-table keys the checks read, each once: a check's tag or probe, and a right-hand tag or probe. */
+  private readonly evidence = new Map<number, { value?: SampleValue; rhs?: SampleValue }>()
   readonly reads: readonly string[]
-  /** per check: whether its source, and its right-hand side, is a tag (not a probe or a literal) */
-  private readonly tagSides: { source: boolean; operand: boolean }[]
   private namesNeeded: boolean
 
   constructor(private readonly spec: TestSpec) {
-    this.duration = spec.duration
     this.keys = spec.checks.map((c, i) => c.tag ?? probeKey(i))
-    this.labels = spec.checks.map((c) => (c.probe ? describeProbe(c.probe) : (c.tag ?? '(no source)')))
-    this.nouns = spec.checks.map((c) => (c.probe ? `probe ${describeProbe(c.probe)}` : `tag "${c.tag}"`))
-    this.preds = spec.checks.map((c, i) => predicateOf(c, i))
-    this.reads = [...new Set([...this.keys, ...this.preds.flatMap((p) => (p.key !== undefined ? [p.key] : []))])]
-    this.tagSides = spec.checks.map((c, i) => ({ source: !c.probe, operand: this.preds[i]!.key !== undefined && this.preds[i]!.key !== operandProbeKey(i) }))
-    // nothing has appeared yet, so any tag a check names is still to come
-    this.namesNeeded = this.tagSides.some((s) => s.source || s.operand)
-    this.windows = spec.checks.map((c) => windowOf(c, spec.duration))
-    this.states = this.preds.map((p) => ({
-      sawTag: false,
-      sawOperand: p.key === undefined,
-      compared: false,
-      fired: false,
-      violated: false,
-      violatedAt: 0,
-      satisfied: false,
-      heldFirst: false,
-      heldSince: null,
-      judged: false,
-      lastRise: null,
-      wasHolding: false,
-      stretches: 0,
-      shortest: Infinity,
-      longest: 0,
-      outcome: false,
-      detail: '',
-    }))
+    this.preds = spec.checks.map(predicateOf)
+    this.reads = [...new Set([...this.keys, ...this.preds.flatMap(p => p.key !== undefined ? [p.key] : [])])]
+    const slots = new Map(this.reads.map((key, i) => [key, i]))
+    this.wasm.init(slots.size + spec.checks.length)
+    spec.checks.forEach((c, i) => {
+      const p = this.preds[i]!
+      const mode = c.at !== undefined ? 0 : c.always ? 1 : c.eventually ? 2 : c.lasts ? 3 : 4
+      const tags = (c.probe ? 0 : 1) | (p.key !== undefined && p.key !== operandProbeKey(i) ? 2 : 0)
+      const right = p.key === undefined ? slots.size + i : slots.get(p.key)!
+      if (p.key === undefined) writeSample(this.wasm, right, p.literal)
+      const { from, to } = windowOf(c, spec.duration)
+      const bounds = c.lasts ?? c.every
+      this.wasm.check(mode, predicateOp[p.op], slots.get(this.keys[i]!)!, right, tags, p.hi ?? 0,
+        p.tolerance, from, to, bounds?.min ?? 0, bounds?.max ?? Infinity)
+    })
+    this.namesNeeded = !!this.wasm.needs_names()
   }
 
-  /**
-   * Whether a sample must hold every tag of its step, and not only the keys in {@link reads}. True until each tag a
-   * check names has appeared: a tag that never appears fails with the names the run did publish ({@link whyNoTag}),
-   * which are collected from the samples. Once every one has appeared no message lists them, and a sample of the
-   * keys in `reads` gives the same verdict.
-   */
+  private rows(duration = NaN) {
+    return resultRows(this.wasm, duration, 2 + STATE_WIDTH * this.spec.checks.length)
+  }
+
+  capture() {
+    const rows = this.rows().slice()
+    const seen = [...this.seenTags]
+    const evidence = [...this.evidence]
+    return (fresh: TestEvaluator) => {
+      restoreRows(fresh.wasm, rows)
+      fresh.namesNeeded = !!fresh.wasm.needs_names()
+      for (const tag of seen) fresh.seenTags.add(tag)
+      for (const [i, sample] of evidence) fresh.evidence.set(i, sample)
+    }
+  }
+
+  /** Once all named tags have appeared, the runner only needs the requested slots. */
   get needsNames(): boolean {
     return this.namesNeeded
   }
 
-  /** Feed one sampled step: the sim time and the flat value table observed after that step ({@link needsNames}
-   *  says how much of it). */
   sample(time: number, tags: Readonly<Record<string, SampleValue>>): void {
     if (this.namesNeeded) {
-      for (const key of Object.keys(tags)) {
-        if (key.charCodeAt(0) !== 0) this.seenTags.add(key) // NUL-prefixed keys are probe bookkeeping
-      }
+      for (const key of Object.keys(tags)) if (key.charCodeAt(0) !== 0) this.seenTags.add(key)
     }
-    this.firstTime ??= time
-    this.lastTime = time
-    this.spec.checks.forEach((check, i) => {
-      const st = this.states[i]!
-      const key = this.keys[i]!
-      const label = this.labels[i]!
-      const pred = this.preds[i]!
-      const win = this.windows[i]!
-      const present = key in tags
-      if (present) st.sawTag = true
-      const value = tags[key]
-      const rhsPresent = pred.key === undefined || pred.key in tags
-      if (pred.key !== undefined && rhsPresent) st.sawOperand = true
-      const rhs = pred.key === undefined ? pred.literal! : tags[pred.key]!
-      const inWindow = time + EPS >= win.from && time <= win.to + EPS
-      const both = present && rhsPresent
-      if (both && inWindow) st.compared = true
-
-      if (check.at !== undefined) {
-        if (!st.fired && time + EPS >= check.at) {
-          st.fired = true
-          if (!present) {
-            st.outcome = false
-            st.detail = `${this.nouns[i]} not present at t=${check.at}s`
-          } else if (!rhsPresent) {
-            st.outcome = false
-            st.detail = `${pred.noun} (the right-hand side) not present at t=${check.at}s`
-          } else {
-            st.outcome = predicateHolds(pred, value!, rhs)
-            st.detail = st.outcome
-              ? `${label} ${describePredicate(pred, rhs)} at t=${check.at}s`
-              : `${label} was ${value} at t=${check.at}s, expected ${describePredicate(pred, rhs)}`
-          }
-        }
-        return
-      }
-
-      if (check.always) {
-        if (!st.violated && inWindow && both && !predicateHolds(pred, value!, rhs)) {
-          st.violated = true
-          st.violatedAt = time
-          st.detail = `${label} became ${value} at t=${time.toFixed(2)}s (must always be ${describePredicate(pred, rhs)}${describeWindow(check)})`
-        }
-        return
-      }
-
-      if (check.eventually) {
-        if (!st.satisfied && inWindow && both && predicateHolds(pred, value!, rhs)) {
-          st.satisfied = true
-          // the run's first sample, not the first one with a value: a probe such as `passed` has no value until the
-          // thing it counts happens, and then it holds on its first value for a real reason
-          st.heldFirst = time <= this.firstTime! + EPS
-          st.detail = `${label} reached ${describePredicate(pred, rhs)} at t=${time.toFixed(2)}s`
-        }
-        return
-      }
-
-      if (check.lasts) {
-        // a step without either side is a step the predicate does not hold on
-        const holds = both && predicateHolds(pred, value!, rhs)
-        if (holds && st.heldSince === null) {
-          st.heldSince = time
-          st.judged = inWindow
-        } else if (!holds && st.heldSince !== null) {
-          if (st.judged) this.endStretch(i, st.heldSince, time)
-          st.heldSince = null
-        }
-        return
-      }
-
-      if (check.every) {
-        const holds = both && predicateHolds(pred, value!, rhs)
-        if (holds && !st.wasHolding) {
-          // an interval is judged where it ends: the cycle that finished inside the window
-          if (st.lastRise !== null && inWindow) this.endStretch(i, st.lastRise, time, check.every, 'every')
-          st.lastRise = time
-        }
-        st.wasHolding = holds
-      }
-    })
-    if (this.namesNeeded) this.namesNeeded = this.tagSides.some((s, i) => (s.source && !this.states[i]!.sawTag) || (s.operand && !this.states[i]!.sawOperand))
+    for (let i = 0; i < this.reads.length; i++) {
+      const key = this.reads[i]!
+      writeSample(this.wasm, i, Object.hasOwn(tags, key) ? tags[key] : undefined)
+    }
+    const count = this.wasm.sample(time)
+    for (let j = 0; j < count; j++) {
+      const i = this.wasm.evidence(j)
+      const p = this.preds[i]!
+      this.evidence.set(i, { value: tags[this.keys[i]!], rhs: p.key === undefined ? p.literal : tags[p.key] })
+    }
+    if (this.namesNeeded) this.namesNeeded = !!this.wasm.needs_names()
   }
 
-  /** One stretch of a `lasts` check, or one interval of an `every` check, ended at `end`: count it, and fail the
-   *  check on the first one out of bounds. */
-  private endStretch(i: number, since: number, end: number, bounds: LastsBounds = this.spec.checks[i]!.lasts!, kind: 'lasts' | 'every' = 'lasts'): void {
-    const st = this.states[i]!
-    const { min, max } = bounds
-    const length = end - since
-    st.stretches++
-    st.shortest = Math.min(st.shortest, length)
-    st.longest = Math.max(st.longest, length)
-    if (st.violated || ((min === undefined || length + EPS >= min) && (max === undefined || length <= max + EPS))) return
-    st.violated = true
-    st.violatedAt = end
-    st.detail =
-      kind === 'every'
-        ? `${this.labels[i]} became ${describePredicate(this.preds[i]!)} at t=${end.toFixed(2)}s, ${seconds(length)} after the time before (t=${since.toFixed(2)}s; must be ${describeLasts({ min, max })} apart)`
-        : `${this.labels[i]} was ${describePredicate(this.preds[i]!)} for ${seconds(length)} from t=${since.toFixed(2)}s (must last ${describeLasts({ min, max })})`
-  }
-
-  /**
-   * Why a named tag was absent, stated from what the run actually produced rather than guessed.
-   *
-   * The two cases are different and get different messages. Zero tags in the whole run means nothing
-   * was publishing any: almost always the ST program did not load, which in a folder is usually a
-   * `stProgram` the manifest never referenced. Some tags but not this one is a naming problem, and then
-   * the useful thing is the list of names that do exist. An agent can act on that immediately, where
-   * "typo, or not exposed by the scene" only tells it to go and look.
-   */
-  private whyNoTag(): string {
-    if (this.seenTags.size === 0) {
+  private static whyNoTag(names: readonly string[], more: number): string {
+    if (names.length === 0) {
       return 'no tags existed in this run at all - the scene published none, which usually means its ST program did not load (check the scene\'s "stProgram" in project.json)'
     }
-    const names = [...this.seenTags].sort()
+    more += Math.max(0, names.length - 8)
     const shown = names.slice(0, 8).join(', ')
-    return `the run did publish: ${shown}${names.length > 8 ? `, +${names.length - 8} more` : ''}`
+    return `the run did publish: ${shown}${more > 0 ? `, +${more} more` : ''}`
   }
 
   /** Why a probe never yielded a value, by kind. `count` with no colour always has a value, so it never gets here. */
@@ -1307,76 +1115,90 @@ export class TestEvaluator {
     return '. To check that nothing ever passes here, use the same zone and filters under "count": it reads 0 while the zone is empty, so "always" + "max": 0 holds'
   }
 
-  /** Produce the per-check verdicts. Call once after the last sample. */
   finalize(): TestResult {
-    const results: CheckResult[] = this.spec.checks.map((check, i) => {
-      const st = this.states[i]!
-      const label = this.labels[i]!
-      const pred = this.preds[i]!
-      if (!st.sawTag) {
-        if (check.probe) return { check, ok: false, detail: `${this.nouns[i]} never appeared (${TestEvaluator.whyNoProbe(check.probe)})${TestEvaluator.nothingPassesHint(check)}` }
-        return { check, ok: false, detail: `${this.nouns[i]} never appeared (${this.whyNoTag()})` }
+    return TestEvaluator.describe(this.spec, this.rows(this.spec.duration), this.preds,
+      i => this.evidence.get(i), () => TestEvaluator.whyNoTag([...this.seenTags].sort(), 0))
+  }
+
+  /** The linked engine exports the observer's final state, including the
+   * two operands at the instant each check retained as evidence. */
+  static fromReport(spec: TestSpec, report: TestObservationReport): TestResult {
+    if (report.rows.length !== 2 + STATE_WIDTH * spec.checks.length || report.evidence.length !== spec.checks.length)
+      throw Error('Invalid test observation report')
+    const rows = Float64Array.from(report.rows, value => value ?? NaN)
+    return this.describe(spec, rows, spec.checks.map(predicateOf), i => {
+      const [value, rhs] = report.evidence[i]!
+      return { value: value ?? undefined, rhs: rhs ?? undefined }
+    }, () => this.whyNoTag(report.tags, report.more))
+  }
+
+  private static describe(
+    spec: TestSpec, rows: Float64Array, predicates: Predicate[],
+    evidence: (i: number) => { value?: SampleValue; rhs?: SampleValue } | undefined, missingTag: () => string,
+  ): TestResult {
+    const results: CheckResult[] = spec.checks.map((check, i) => {
+      const row = 2 + i * STATE_WIDTH
+      const code = rows[row]!, time = rows[row + 1]!, start = rows[row + 2]!
+      const stretches = rows[row + 3]!, shortest = rows[row + 4]!, longest = rows[row + 5]!
+      const label = check.probe ? describeProbe(check.probe) : (check.tag ?? '(no source)')
+      const noun = check.probe ? `probe ${label}` : `tag "${check.tag}"`
+      const pred = predicates[i]!
+      const { value, rhs } = evidence(i) ?? {}
+      const expected = describePredicate(pred, rhs)
+      const fail = (detail: string): CheckResult => ({ check, ok: false, detail, failedAt: time })
+      const pass = (detail: string): CheckResult => ({ check, ok: true, detail })
+      if (code === verdict.noSource) {
+        const why = check.probe ? TestEvaluator.whyNoProbe(check.probe) : missingTag()
+        return { check, ok: false, detail: `${noun} never appeared (${why})${TestEvaluator.nothingPassesHint(check)}` }
       }
-      if (!st.sawOperand) {
-        const rhs = check[pred.op as PredicateKey] as TestOperand
-        const why = 'probe' in rhs ? TestEvaluator.whyNoProbe(rhs.probe) : this.whyNoTag()
+      if (code === verdict.noOperand) {
+        const operand = check[pred.op as PredicateKey] as TestOperand
+        const why = 'probe' in operand ? TestEvaluator.whyNoProbe(operand.probe) : missingTag()
         return { check, ok: false, detail: `${pred.noun} (the right-hand side) never appeared (${why})` }
       }
       if (check.at !== undefined) {
-        if (!st.fired) return { check, ok: false, detail: `run ended before t=${check.at}s (duration ${this.duration}s)` }
-        return { check, ok: st.outcome, detail: st.detail, ...(st.outcome ? {} : { failedAt: check.at }) }
+        if (code === verdict.early) return { check, ok: false, detail: `run ended before t=${check.at}s (duration ${spec.duration}s)` }
+        if (code === verdict.absent) return fail(`${noun} not present at t=${time}s`)
+        if (code === verdict.absentRhs) return fail(`${pred.noun} (the right-hand side) not present at t=${time}s`)
+        return code === verdict.pass ? pass(`${label} ${expected} at t=${time}s`) : fail(`${label} was ${value} at t=${time}s, expected ${expected}`)
       }
+      const window = describeWindow(check)
+      const when = window || ' during the run'
+      const what = `${label} ${describePredicate(pred)}`
       if (check.always) {
-        if (st.violated) return { check, ok: false, detail: st.detail, failedAt: st.violatedAt }
-        // an invariant over a window where its source was never there held over nothing: that is not a pass
-        if (!st.compared) {
-          const what = pred.key !== undefined ? `${label} and ${pred.label} were never both present` : `${label} was never present`
-          return { check, ok: false, detail: `${what}${describeWindow(check) || ' during the run'}, so "always ${describePredicate(pred)}" held over nothing`, failedAt: Math.min(this.windows[i]!.to, this.duration) }
+        if (code === verdict.violation) return fail(`${label} became ${value} at t=${time.toFixed(2)}s (must always be ${expected}${window})`)
+        if (code === verdict.empty) {
+          const absent = pred.key !== undefined ? `${label} and ${pred.label} were never both present` : `${label} was never present`
+          return fail(`${absent}${when}, so "always ${expected}" held over nothing`)
         }
-        return { check, ok: true, detail: `${label} stayed ${describePredicate(pred)} ${describeWindow(check) ? describeWindow(check).trimStart() : 'for the whole run'}` }
+        return pass(`${label} stayed ${expected} ${window ? window.trimStart() : 'for the whole run'}`)
       }
-      if (check.lasts) {
-        const what = `${label} ${describePredicate(pred)}`
-        if (st.violated) return { check, ok: false, detail: st.detail, failedAt: st.violatedAt }
-        if (st.heldSince !== null && st.judged) {
-          // still holding at the end of the run: its length is only known to be at least this
-          const soFar = this.lastTime - st.heldSince
-          const { min, max } = check.lasts
-          if (max !== undefined || soFar + EPS < min!) {
-            const over = max !== undefined && soFar > max + EPS
-            return { check, ok: false, detail: `${label} was still ${describePredicate(pred)} when the run ended, ${seconds(soFar)} after t=${st.heldSince.toFixed(2)}s${over ? '' : ', so how long it lasts is not known'} (must last ${describeLasts(check.lasts)})`, failedAt: this.lastTime }
-          }
-          st.stretches++
-          st.shortest = Math.min(st.shortest, soFar)
-          st.longest = Math.max(st.longest, soFar)
+      if (check.lasts || check.every) {
+        const each = longest - shortest <= EPS ? seconds(shortest) : `${seconds(shortest)} to ${seconds(longest)}`
+        const elapsed = seconds(time - start)
+        if (check.lasts) {
+          const bounds = describeLasts(check.lasts)
+          if (code === verdict.violation) return fail(`${label} was ${expected} for ${elapsed} from t=${start.toFixed(2)}s (must last ${bounds})`)
+          if (code === verdict.open || code === verdict.over) return fail(`${label} was still ${expected} when the run ended, ${elapsed} after t=${start.toFixed(2)}s${code === verdict.over ? '' : ', so how long it lasts is not known'} (must last ${bounds})`)
+          if (code === verdict.empty) return fail(`${label} never became ${expected}${when}, so there was nothing to time`)
+          return pass(stretches === 1 ? `${what} lasted ${seconds(shortest)}` : `${what} held ${stretches} times, for ${each} each`)
         }
-        if (st.stretches === 0) return { check, ok: false, detail: `${label} never became ${describePredicate(pred)}${describeWindow(check) || ' during the run'}, so there was nothing to time`, failedAt: Math.min(this.windows[i]!.to, this.duration) }
-        if (st.stretches === 1) return { check, ok: true, detail: `${what} lasted ${seconds(st.shortest)}` }
-        const each = st.longest - st.shortest <= EPS ? seconds(st.shortest) : `${seconds(st.shortest)} to ${seconds(st.longest)}`
-        return { check, ok: true, detail: `${what} held ${st.stretches} times, for ${each} each` }
-      }
-      if (check.every) {
-        const what = `${label} ${describePredicate(pred)}`
-        if (st.violated) return { check, ok: false, detail: st.detail, failedAt: st.violatedAt }
-        if (st.stretches === 0) {
-          const why = st.lastRise === null ? `never became ${describePredicate(pred)}` : `became ${describePredicate(pred)} only once (t=${st.lastRise.toFixed(2)}s)`
-          return { check, ok: false, detail: `${label} ${why}${describeWindow(check) || ' during the run'}, so there was no interval to time`, failedAt: Math.min(this.windows[i]!.to, this.duration) }
+        if (code === verdict.violation) return fail(`${label} became ${expected} at t=${time.toFixed(2)}s, ${elapsed} after the time before (t=${start.toFixed(2)}s; must be ${describeLasts(check.every!)} apart)`)
+        if (code === verdict.empty) {
+          const why = Number.isNaN(start) ? `never became ${expected}` : `became ${expected} only once (t=${start.toFixed(2)}s)`
+          return fail(`${label} ${why}${when}, so there was no interval to time`)
         }
-        if (st.stretches === 1) return { check, ok: true, detail: `${what} came twice, ${seconds(st.shortest)} apart` }
-        const each = st.longest - st.shortest <= EPS ? seconds(st.shortest) : `${seconds(st.shortest)} to ${seconds(st.longest)}`
-        return { check, ok: true, detail: `${what} came ${st.stretches + 1} times, ${each} apart` }
+        return pass(stretches === 1 ? `${what} came twice, ${seconds(shortest)} apart` : `${what} came ${stretches + 1} times, ${each} apart`)
       }
-      // eventually
-      const win = this.windows[i]!
+      const win = windowOf(check, spec.duration)
       const span = check.from !== undefined ? `between t=${win.from}s and t=${win.to}s` : `within ${win.to}s`
-      // held from the run's first sample: nothing had to happen for it to pass (a fresh output reads false, a sensor
-      // starts clear), so it is likely to pass whatever the line does
-      const vacuous = st.heldFirst && win.from <= EPS
-      return st.satisfied
-        ? { check, ok: true, detail: st.detail, ...(vacuous ? { warning: `already true at the start of the run, so it passes whatever the line does: check it with "at" after it has had time to happen, or check the opposite first` } : {}) }
-        : { check, ok: false, detail: `${label} never reached ${describePredicate(pred)} ${span}`, failedAt: Math.min(win.to, this.duration) }
+      if (code === verdict.empty) return fail(`${label} never reached ${expected} ${span}`)
+      const result = pass(`${label} reached ${expected} at t=${time.toFixed(2)}s`)
+      result.satisfiedAt = time
+      if (code === verdict.vacuous) result.warning = `already true at the start of the run, so it passes whatever the line does: check it with "at" after it has had time to happen, or check the opposite first`
+      return result
     })
-    return { ok: results.every((r) => r.ok), checks: results }
+    return { ok: results.every(r => r.ok), checks: results }
   }
 }
 
@@ -1420,6 +1242,15 @@ export class TraceRecorder {
   ) {
     this.tags = tags === 'all' ? null : new Set(tags)
     this.traces = windows.map(() => new Map())
+  }
+
+  capture() {
+    const last = new Map(this.last)
+    const traces = structuredClone(this.traces)
+    return (fresh: TraceRecorder) => {
+      for (const [key, value] of last) fresh.last.set(key, value)
+      traces.forEach((trace, i) => { fresh.traces[i] = structuredClone(trace) })
+    }
   }
 
   sample(time: number, tags: Readonly<Record<string, SampleValue>>): void {

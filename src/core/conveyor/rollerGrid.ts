@@ -1,8 +1,9 @@
 import type { PartInstance } from '../types'
 import { ARC_END_EXT, ROLLER_PITCH, ROLLER_RADIUS } from '../types'
 import { forwardXZ } from '../math'
+import { rustResolveRollerGrids, rustRollerStations } from '../geometry/partGeometryLayout'
 import { bedView, conveyorEndsOf, isWorldPhaseRollerBed, rectangleBedOf, resolveInclineRad } from '../parts/partGeometry'
-import { getPackage } from '../parts/partRegistry'
+import { getPackage, registryRevision } from '../parts/partRegistry'
 import { memoizeByParticipants } from '../memoParts'
 
 /**
@@ -37,12 +38,6 @@ export function gridSignature(grid: RollerGrid | undefined): string {
   if (!grid) return ''
   const a = grid.anchor
   return `${a ? `${a[0].toFixed(4)},${a[2].toFixed(4)}` : '-'}|${grid.nudgeLo ? 1 : 0}${grid.nudgeHi ? 1 : 0}`
-}
-
-/** fposmod (floored modulo): positive remainder. */
-function fposmod(a: number, b: number): number {
-  const r = a % b
-  return r < 0 ? r + b : r
 }
 
 interface RollerBed {
@@ -99,38 +94,14 @@ function rollerBed(part: PartInstance): RollerBed | null {
 export function rollerStations(part: PartInstance, grid: RollerGrid = DEFAULT_GRID): number[] {
   const bed = rollerBed(part)
   if (!bed) return []
-  const { lo, hi, radius, pitch } = bed
-  if (pitch <= 0 || hi <= lo) return []
-
-  const f = forwardXZ(part.rotationY)
-  const sOrigin = part.position[0] * f.x + part.position[2] * f.z
-  const hasAnchor = grid.anchor !== null
-  const anchorS = hasAnchor ? grid.anchor![0] * f.x + grid.anchor![2] * f.z : 0
-  const toAnchor = anchorS - sOrigin
-  let phase = fposmod(toAnchor, pitch)
-  // snap a phase within FP-epsilon of a full pitch back to 0, so a grid-aligned seam
-  // (toAnchor an exact multiple of pitch - e.g. two collinear beds butting on a grid
-  // line) keeps its edge roller instead of dropping it to fposmod rounding
-  if (pitch - phase < 1e-6) phase = 0
-
-  const out: number[] = []
-  let x = phase + Math.ceil((lo - phase) / pitch) * pitch
-  while (x < hi) {
-    if (x >= lo && !(hasAnchor && Math.abs(x - toAnchor) < pitch * 0.5)) out.push(x)
-    x += pitch
-  }
-  if (out.length > 0 && radius > 0) {
-    if (grid.nudgeLo) out[0] = Math.max(out[0]!, lo + radius)
-    if (grid.nudgeHi) out[out.length - 1] = Math.min(out[out.length - 1]!, hi - radius)
-  }
-  return out
+  return rustRollerStations(
+    part.position[0], part.position[2], part.rotationY,
+    bed.lo, bed.hi, bed.radius, bed.pitch,
+    grid.anchor, grid.nudgeLo, grid.nudgeHi,
+  )
 }
 
 // --- neighbour-aware grid resolution -----------------------------------------
-
-const NEIGHBOUR_CENTER_RADIUS = 8 // cheap O(m^2) prefilter; beds this far apart can't butt
-const END_CONTACT_DISTANCE = 0.15 // the roller-grid resolver's end-match threshold
-const COLLINEAR_DOT = 0.99 // |axisA · axisB| above this == collinear
 
 interface GridNode {
   id: string
@@ -159,7 +130,7 @@ function isCurveAnchor(part: PartInstance): boolean {
   return !(part.type === 'part' && getPackage(part.packageId)?.conveyor?.surface === 'belt')
 }
 
-function gridNode(part: PartInstance): GridNode | null {
+function makeNode(part: PartInstance): GridNode | null {
   // a built-in straight roller bed or an SDK custom straight roller bed (world-phase array grid). Both place
   // rollers on the shared world pitch grid, so both take part in anchor propagation (docs/seam-resolvers.md).
   const isStraight = isWorldPhaseRollerBed(part)
@@ -179,6 +150,17 @@ function gridNode(part: PartInstance): GridNode | null {
   }
 }
 
+// A drag changes only the endpoints of the beds it moves.
+const nodesByPart = new WeakMap<PartInstance, { revision: number; node: GridNode | null }>()
+function gridNode(part: PartInstance): GridNode | null {
+  const revision = registryRevision()
+  const old = nodesByPart.get(part)
+  if (old?.revision === revision) return old.node
+  const node = makeNode(part)
+  nodesByPart.set(part, { revision, node })
+  return node
+}
+
 /**
  * Resolve the world-pitch grid of every straight roller conveyor from its
  * butted neighbours - the roller-grid resolver plus the
@@ -196,7 +178,7 @@ function gridNode(part: PartInstance): GridNode | null {
  * dragging a non-participant part reuses the cached map instead of re-resolving.
  */
 export const resolveRollerGrids = memoizeByParticipants(
-  (p) => isWorldPhaseRollerBed(p) || isCurveAnchor(p),
+  (p) => gridNode(p) !== null,
   resolveRollerGridsUncached,
 )
 
@@ -206,110 +188,10 @@ function resolveRollerGridsUncached(parts: readonly PartInstance[]): Map<string,
     const n = gridNode(part)
     if (n) nodes.push(n)
   }
-
-  const anchors = new Map<string, [number, number, number] | null>()
-  const butt = new Map<string, { front: boolean; back: boolean }>()
-  const collinearStraightNeighbours = new Map<string, string[]>()
-  const nodeById = new Map<string, GridNode>()
-  for (const n of nodes) {
-    nodeById.set(n.id, n)
-    if (n.isStraight) {
-      anchors.set(n.id, null)
-      butt.set(n.id, { front: false, back: false })
-      collinearStraightNeighbours.set(n.id, [])
-    }
-  }
-
-  // Spatial hash so each straight tests only nearby beds, not every node. Candidates
-  // are the nodes an `o` loop wouldn't skip (straight or curve), bucketed into
-  // NEIGHBOUR_CENTER_RADIUS-sized cells. With cell == radius, any two centres within
-  // NEIGHBOUR_CENTER_RADIUS fall in the same or an adjacent cell, so scanning the 3x3
-  // block around a straight can't miss a neighbour an all-pairs scan would find. The
-  // exact hypot gate below still decides, and candidates are re-sorted into original
-  // `nodes` order before the accumulation runs. The output is identical to an all-pairs
-  // scan (last-write-wins anchors, same neighbour-list order) at O(n) instead of O(n^2)
-  // on a spread-out field.
-  const CELL = NEIGHBOUR_CENTER_RADIUS
-  const orderOf = new Map<string, number>()
-  const buckets = new Map<string, GridNode[]>()
-  nodes.forEach((n, i) => {
-    orderOf.set(n.id, i)
-    if (!n.isStraight && !n.isCurve) return
-    const key = `${Math.floor(n.center.x / CELL)}:${Math.floor(n.center.z / CELL)}`
-    const list = buckets.get(key)
-    if (list) list.push(n)
-    else buckets.set(key, [n])
-  })
-
-  for (const s of nodes) {
-    if (!s.isStraight) continue
-    const flags = butt.get(s.id)!
-    const cx = Math.floor(s.center.x / CELL)
-    const cz = Math.floor(s.center.z / CELL)
-    const candidates: GridNode[] = []
-    for (let gx = cx - 1; gx <= cx + 1; gx++) {
-      for (let gz = cz - 1; gz <= cz + 1; gz++) {
-        const list = buckets.get(`${gx}:${gz}`)
-        if (list) candidates.push(...list)
-      }
-    }
-    candidates.sort((a, b) => orderOf.get(a.id)! - orderOf.get(b.id)!)
-    for (const o of candidates) {
-      if (o.id === s.id) continue
-      if (Math.hypot(s.center.x - o.center.x, s.center.z - o.center.z) > NEIGHBOUR_CENTER_RADIUS) continue
-      // collinear in plan and on the same slope. Across a change of grade (a flat run onto an incline, the joint an
-      // incline end-mate makes) the two beds cannot share one pitch line, and suppressing the seam's edge nudge
-      // there would put both end rollers on the same spot at the bend. An opposed pair (dot < 0) climbs
-      // the same slope when its rises are opposite.
-      const planDot = s.axis.x * o.axis.x + s.axis.z * o.axis.z
-      const collinear = Math.abs(planDot) > COLLINEAR_DOT && Math.abs(s.rise - Math.sign(planDot) * o.rise) < 1e-6
-      for (const oe of o.ends) {
-        for (const se of s.ends) {
-          const d = Math.hypot(se.x - oe.x, se.y - oe.y, se.z - oe.z)
-          if (d >= END_CONTACT_DISTANCE) continue
-          if (collinear) {
-            if (se.end === 'front') flags.front = true
-            else flags.back = true
-            if (o.isStraight) collinearStraightNeighbours.get(s.id)!.push(o.id)
-          }
-          // a curve is flat, so it seeds only a flat bed's pitch (an inclined bed's rollers can't continue it). The
-          // anchor is the curve's end axle: on the end face, or `axleBack` behind it, away from this bed along its axis
-          if (o.isCurve && s.rise === 0) {
-            const away = Math.sign((se.x - s.center.x) * s.axis.x + (se.z - s.center.z) * s.axis.z) || 1
-            anchors.set(s.id, [oe.x + away * o.axleBack * s.axis.x, oe.y, oe.z + away * o.axleBack * s.axis.z])
-          }
-        }
-      }
-    }
-  }
-
-  // Propagate curve anchors down collinear straight chains to a fixed point
-  // (not a one-hop anchor read + re-ping cascade).
-  for (let iter = 0; iter <= nodes.length; iter++) {
-    let changed = false
-    for (const [id, neighbours] of collinearStraightNeighbours) {
-      if (anchors.get(id) != null) continue
-      for (const nId of neighbours) {
-        const a = anchors.get(nId)
-        if (a != null) {
-          anchors.set(id, a)
-          changed = true
-          break
-        }
-      }
-    }
-    if (!changed) break
-  }
-
   const grids = new Map<string, RollerGrid>()
-  for (const n of nodes) {
-    if (!n.isStraight) continue
-    const flags = butt.get(n.id)!
-    grids.set(n.id, {
-      anchor: anchors.get(n.id) ?? null,
-      nudgeLo: !flags.back,
-      nudgeHi: !flags.front,
-    })
+  for (const r of rustResolveRollerGrids(nodes)) {
+    const node = nodes[r.index]!
+    grids.set(node.id, { anchor: r.anchor, nudgeLo: r.nudgeLo, nudgeHi: r.nudgeHi })
   }
   return grids
 }

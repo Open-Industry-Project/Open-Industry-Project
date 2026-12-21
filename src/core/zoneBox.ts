@@ -2,7 +2,8 @@
 // in one. The sim (sim/cargoSensing.ts) and the stopped scene's counts (zoneCounts.ts) both read these, so a zone
 // holds the same cargo before Run as after it.
 
-import { boxesOverlap } from './boxOverlap'
+import { geometry } from './cargoGeometry'
+import { motionTrig } from './motionTrig'
 import type { PartPackage } from './parts/partPackage'
 import { partRootQuat, partTilted } from './rig/partRoot'
 import { qApply, qConjugate, qMul, resolvedBoxSize, rigWorldPoses } from './rig/rigPose'
@@ -36,8 +37,8 @@ export function zoneBoxes(part: SdkPart, geo: Extract<PartPackage['geometry'], {
   const partQuat = partRootQuat(part)
   const tilted = partTilted(part)
   const rest = rigWorldPoses(geo, {}, undefined, scale, part.params as RigParams)
-  const cos = Math.cos(part.rotationY)
-  const sin = Math.sin(part.rotationY)
+  const cos = motionTrig.cos(part.rotationY)
+  const sin = motionTrig.sin(part.rotationY)
   const zones: ZoneBox[] = []
   for (const link of zoned) {
     const lp = rest.get(link.name)
@@ -55,22 +56,37 @@ export function zoneBoxes(part: SdkPart, geo: Extract<PartPackage['geometry'], {
 
 /** Is a world point inside a zone box? */
 export function pointInZone(z: ZoneBox, x: number, y: number, zc: number): boolean {
-  if (z.inv) {
-    const l = qApply(z.inv, [x - z.cx, y - z.cy, zc - z.cz])
-    return Math.abs(l[0]) <= z.hx && Math.abs(l[1]) <= z.hy && Math.abs(l[2]) <= z.hz
-  }
-  if (y < z.cy - z.hy || y > z.cy + z.hy) return false
-  const dx = x - z.cx
-  const dz = zc - z.cz
-  const lx = dx * z.cos - dz * z.sin
-  const lz = dx * z.sin + dz * z.cos
-  return Math.abs(lx) <= z.hx && Math.abs(lz) <= z.hz
+  if (!z.inv) return !!geometry.wasm.zone_point(x, y, zc, z.cx, z.cy, z.cz, z.hx, z.hy, z.hz, z.cos, z.sin)
+  writeZone(z, x, y, zc, 13)
+  return !!geometry.wasm.zone_body(false)
+}
+
+function writeZone(z: ZoneBox, x: number, y: number, zc: number, size: number) {
+  const d = geometry.data(size)
+  d[0] = z.cx
+  d[1] = z.cy
+  d[2] = z.cz
+  d.set(z.inv!, 3)
+  d[7] = z.hx
+  d[8] = z.hy
+  d[9] = z.hz
+  d[10] = x
+  d[11] = y
+  d[12] = zc
+  return d
 }
 
 /** Does a zone hold a body? Its centre is inside, or for a zone that counts by overlap, any of its box is. The body
  *  is given as its world centre, its orientation and its half extents. */
 export function bodyInZone(z: ZoneBox, x: number, y: number, zc: number, qx: number, qy: number, qz: number, qw: number, hx: number, hy: number, hz: number): boolean {
   if (!z.overlap || !z.inv) return pointInZone(z, x, y, zc)
-  const c = qApply(z.inv, [x - z.cx, y - z.cy, zc - z.cz])
-  return boxesOverlap([z.hx, z.hy, z.hz], c, qMul(z.inv, [qx, qy, qz, qw]), [hx, hy, hz])
+  const d = writeZone(z, x, y, zc, 20)
+  d[13] = qx
+  d[14] = qy
+  d[15] = qz
+  d[16] = qw
+  d[17] = hx
+  d[18] = hy
+  d[19] = hz
+  return !!geometry.wasm.zone_body(true)
 }

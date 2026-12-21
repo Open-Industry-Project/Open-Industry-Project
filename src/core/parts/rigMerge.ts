@@ -18,6 +18,7 @@ export type RigEdit = Record<string, unknown>
 export function mergeRigEdits(
   geometry: PartPackageGeometry,
   edits: { links?: unknown; joints?: unknown },
+  scriptLinks?: readonly string[],
 ): Extract<PartPackageGeometry, { kind: 'rig' }> {
   if (geometry.kind !== 'rig') throw new RigMergeError('this part builds its geometry in code (geometry()), so it has no links or joints to change')
   const merge = <T extends { name: string }>(key: 'links' | 'joints', have: readonly T[], needs: string): T[] => {
@@ -28,6 +29,8 @@ export function mergeRigEdits(
     given.forEach((g: unknown, i) => {
       const patch = (typeof g === 'object' && g !== null && !Array.isArray(g) ? g : {}) as RigEdit
       if (typeof patch.name !== 'string' || patch.name === '') throw new RigMergeError(`${key}[${i}] needs a 'name'`)
+      if (key === 'links' && scriptLinks?.includes(patch.name))
+        throw new RigMergeError(`Edit link '${patch.name}' in the geometry block of behavior.oips`)
       const at = out.findIndex((x) => x.name === patch.name)
       if (at < 0 && !(needs in patch)) {
         throw new RigMergeError(`the rig has no ${key.slice(0, -1)} '${patch.name}' (it has: ${namesOf(out)}); a new one needs '${needs}' and the rest of its fields`)

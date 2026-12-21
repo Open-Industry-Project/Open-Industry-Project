@@ -1,5 +1,6 @@
 import type { RigLink } from './parts/partPackage'
 import type { PartPackage } from './parts/partPackage'
+import { rustCutPostDeltas, rustDeckStripRects } from './geometry/partGeometryLayout'
 import { keptSegments } from './guards/guardOpenings'
 import { arrayInstanceDeltas, resolvedBoxSize } from './rig/rigPose'
 import type { PlatformOpenings, DeckNotch, Range, StructureConnections } from './structureConnections'
@@ -75,29 +76,7 @@ export function isMultiInstance(array: RigLink['array']): boolean {
  */
 export function cutPostDeltas(deltas: readonly (readonly number[])[], axis: number, openings: readonly Range[]): { kept: number[][]; framing: number[][] } {
   if (openings.length === 0) return { kept: deltas.map((d) => [...d]), framing: [] }
-  const kept: number[][] = []
-  const keptCoords: number[] = []
-  for (const d of deltas) {
-    const coord = d[axis] ?? 0
-    if (openings.some(([a, b]) => coord >= a - 1e-4 && coord <= b + 1e-4)) continue
-    kept.push([...d])
-    keptCoords.push(coord)
-  }
-  const framing: number[][] = []
-  const lo = deltas.length ? Math.min(...deltas.map((d) => d[axis] ?? 0)) : 0
-  const hi = deltas.length ? Math.max(...deltas.map((d) => d[axis] ?? 0)) : 0
-  const proto = deltas[0] ?? [0, 0, 0]
-  for (const [a, b] of openings) {
-    for (const edge of [a, b]) {
-      if (edge < lo - 1e-4 || edge > hi + 1e-4) continue
-      if (keptCoords.some((c) => Math.abs(c - edge) < POST_MERGE_EPS)) continue
-      const d = [...proto]
-      d[axis] = edge
-      framing.push(d)
-      keptCoords.push(edge)
-    }
-  }
-  return { kept, framing }
+  return rustCutPostDeltas(deltas, axis, openings)
 }
 
 /** a deck-strip rectangle in platform-local XZ (the complement of the notches over the deck) */
@@ -114,22 +93,7 @@ export interface DeckStripRect {
  * full-deck rect. A strip thinner than 1 mm is dropped (a notch flush with the rim).
  */
 export function deckStripRects(hl: number, hw: number, notches: readonly DeckNotch[]): DeckStripRect[] {
-  let rects: DeckStripRect[] = [{ x0: -hl, x1: hl, z0: -hw, z1: hw }]
-  for (const n of notches) {
-    const next: DeckStripRect[] = []
-    for (const r of rects) {
-      // no overlap → the rect survives whole
-      if (n.x1 <= r.x0 + 1e-3 || n.x0 >= r.x1 - 1e-3 || n.z1 <= r.z0 + 1e-3 || n.z0 >= r.z1 - 1e-3) { next.push(r); continue }
-      if (n.x0 > r.x0 + 1e-3) next.push({ x0: r.x0, x1: n.x0, z0: r.z0, z1: r.z1 })
-      if (n.x1 < r.x1 - 1e-3) next.push({ x0: n.x1, x1: r.x1, z0: r.z0, z1: r.z1 })
-      const mx0 = Math.max(r.x0, n.x0)
-      const mx1 = Math.min(r.x1, n.x1)
-      if (n.z0 > r.z0 + 1e-3) next.push({ x0: mx0, x1: mx1, z0: r.z0, z1: n.z0 })
-      if (n.z1 < r.z1 - 1e-3) next.push({ x0: mx0, x1: mx1, z0: n.z1, z1: r.z1 })
-    }
-    rects = next
-  }
-  return rects.filter((r) => r.x1 - r.x0 > 1e-3 && r.z1 - r.z0 > 1e-3)
+  return rustDeckStripRects(hl, hw, notches)
 }
 
 /** split a single railing box spanning `axis` (centred) into the solid segments an opening leaves */
@@ -141,9 +105,6 @@ function splitRailBox(link: RigLink, axis: number, openings: readonly Range[], p
   // each segment is a copy of the link, so it keeps the link's showParam (the railing toggle hides the cut rail too)
   return segments.map((seg, i) => ({ ...segmentBox(link, axis, (seg[0] + seg[1]) / 2, seg[1] - seg[0]), name: `${link.name}_seg${i}` }))
 }
-
-/** a boundary post added this close to a kept grid post would double up - skip it (≈1.5 post widths) */
-const POST_MERGE_EPS = 0.06
 
 /**
  * Expand a distribute post array, dropping instances whose centre (delta along `axis`) sits in an opening, and

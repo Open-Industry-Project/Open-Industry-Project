@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { instantiatePartScript } from './parts/partScript'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -115,8 +116,7 @@ describe('the pallet, described once', () => {
     expect(palletForkEntry(PALLET_SIZE[0], PALLET_SIZE[2], AGV).short.from).toBeGreaterThan(0)
   })
 
-  it('says truthfully which faces the built-in AGV can enter, in the pallet part\'s own words', () => {
-    // examples/parts/pallet/behavior.ts's Size description makes this claim; recompute it so the text cannot drift
+  it('lets the built-in AGV enter every long face and the short face of square pallets only', () => {
     const entry = PALLET_STANDARDS.map((s) => ({ s, e: palletForkEntry(s.length, s.width, AGV) }))
     expect(entry.every(({ e }) => e.long.fits)).toBe(true) // the long face of every size...
     const short = entry.filter(({ e }) => e.short.fits).map(({ s }) => s.value)
@@ -124,15 +124,15 @@ describe('the pallet, described once', () => {
     // over the bottom boards where they cross the path: the short face of the block design, the long face of the EUR
     expect(entry.filter(({ e }) => e.long.from > 0).map(({ s }) => s.value)).toEqual(['1200x800', '1200x1000'])
     expect(entry.every(({ e }) => !e.short.fits || e.short.from > 0)).toBe(true)
-    const behavior = readFileSync(join(repo, 'examples', 'parts', 'pallet', 'behavior.ts'), 'utf8')
-    expect(behavior).toContain('forks enter the long face of every size and the short face of the three square sizes too.')
-    expect(behavior).toContain('1200 x 800 and 1200 x 1000 mm are built as EUR pallets')
   })
 
   it('offers the part the same sizes it describes', () => {
     for (const dir of ['pallet', 'palletSpawner']) {
-      const behavior = readFileSync(join(repo, 'examples', 'parts', dir, 'behavior.ts'), 'utf8')
-      for (const std of PALLET_STANDARDS) expect(behavior, dir).toContain(`{ value: '${std.value}', label: '${std.label}' }`)
+      const behavior = readFileSync(join(repo, 'examples', 'parts', dir, 'behavior.oips'), 'utf8')
+      const { def, error } = instantiatePartScript(behavior)
+      expect(def, error).toBeTruthy()
+      const sizes = def!.params?.[dir === 'pallet' ? 'size' : 'palletSize']
+      expect(sizes?.options).toEqual(PALLET_STANDARDS.map(({ value, label }) => ({ value, label })))
     }
   })
 

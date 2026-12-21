@@ -11,6 +11,7 @@ import {
   spelledAs,
   moveTagToController,
   partsForController,
+  partsNaming,
   splitControllerTag,
   tagsForController,
 } from './controllerTag'
@@ -69,6 +70,22 @@ describe('a tag that names its controller', () => {
 })
 
 describe('the parts as one controller sees them', () => {
+  it('routes array defaults without reviving blank overrides or exposing them on another controller', () => {
+    registerPackage({ ...SENSOR, params: {
+      eyes: { type: 'tag', dir: 'in', stType: 'BOOL', length: 10000, default: 'Cell::Eye' },
+      lamps: { type: 'tag', dir: 'out', stType: 'BOOL', length: 10000, default: 'Lamp' },
+    } })
+    const a = part('a', {})
+    const b = part('b', { eyes: '', lamps: '' })
+    expect(controllersUsed([a, b])).toEqual(['Cell'])
+    expect(partsNaming([a, b], 'Cell')).toEqual(['a'])
+    expect(partsForController([a], null)[0]!.params).toEqual({ eyes: '' })
+    expect(partsForController([a], 'Cell')[0]!.params).toEqual({ eyes: 'Eye', lamps: '' })
+    expect(partsForController([a], 'Other')[0]!.params).toEqual({ eyes: '', lamps: '' })
+    expect(partsForController([b], 'Cell')[0]).toBe(b)
+    expect(a.params).toEqual({})
+  })
+
   it("keeps that controller's tags without the name, and empties the rest", () => {
     registerPackage(SENSOR)
     const parts = [part('a', { tag: '%IX0.0', label: 'Cell2::not a tag' }), part('b', { tag: 'Cell2::%IX0.0' }), part('c', { tag: 'Cell3::%IX0.0' })]
@@ -89,6 +106,16 @@ describe('the parts as one controller sees them', () => {
   it('lists the controllers the tags name', () => {
     registerPackage(SENSOR)
     expect(controllersUsed([part('a', { tag: 'B::x' }), part('b', { tag: 'A::y' }), part('c', { tag: 'z' }), part('d', { tag: 'A::w' })])).toEqual(['A', 'B'])
+  })
+
+  it('rechecks tag keys after a package edit under the same scene', () => {
+    registerPackage(SENSOR)
+    const parts = [part('a', { tag: 'A::eye', label: 'B::exit' })]
+    expect(controllersUsed(parts)).toEqual(['A'])
+    registerPackage({ ...SENSOR, params: { label: SENSOR.params.tag! } })
+    expect(controllersUsed(parts)).toEqual(['B'])
+    clearPackages()
+    expect(controllersUsed(parts)).toEqual([])
   })
 
   it("reads a frame's tags for one controller", () => {

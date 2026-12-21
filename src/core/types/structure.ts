@@ -29,6 +29,8 @@ export interface BuildingParams {
    */
   columnSpacing?: number
   floorVisible: boolean
+  /** Perceptual roughness of the sealed concrete. */
+  floorRoughness?: number
   wallsVisible: boolean
   roofVisible: boolean
   /**
@@ -73,6 +75,7 @@ export const STRUCTURE_DEFS: Record<'building', PartDef> = {
       bool('floorVisible', 'Floor', true, 'Visibility'),
       bool('wallsVisible', 'Walls', true, 'Visibility'),
       bool('roofVisible', 'Roof', true, 'Visibility'),
+      num('floorRoughness', 'Floor roughness', 0.35, 0, 1, 0.01, '', 'Lighting'),
       num('brightness', 'Brightness', 1, 0, 3, 0.05, '', 'Lighting'),
       color('backgroundColor', 'Background Color', '#9fb1c4', 'Lighting'),
     ],

@@ -1,6 +1,6 @@
 import type { PartInstance } from './types'
 import type { SnapEdgeMount } from './parts/partApi'
-import { toLocalXZ, toWorldXZ } from './parts/partGeometry'
+import { rustStructureConnections } from './geometry/partGeometryLayout'
 import { getPackage } from './parts/partRegistry'
 import { memoizeByParticipants } from './memoParts'
 import { edgeMountContact } from './snap/snapConnectors'
@@ -62,47 +62,6 @@ export interface StructureConnections {
   stairTopConnected: Map<string, number>
 }
 
-/** an end whose centre is this close to a deck edge / plane opens the railing (the snap tolerance) */
-const CONTACT_TOLERANCE = 0.15
-/** ignore slivers that would only nick the railing / deck */
-const MIN_OPENING = 0.05
-/** the raised landing top sits this far above the deck plane, so the two walking surfaces are never exactly
- *  coplanar (z-fighting flashes the deck black when a dragged landing crosses solid deck) */
-const LANDING_CLEARANCE = 0.001
-
-/**
- * Openings / notch coordinates quantize to 1 mm. The render applies the cut in
- * place per refresh (rig.ts railing/deck pools - the conveyor guard-merge cost model), so a re-cut per
- * pointer-move is cheap; the quantization only keeps the change-detection keys stable against float noise.
- */
-function quant(v: number): number {
-  return Math.round(v * 1e3) / 1e3
-}
-
-/** the flight lift keeps mm precision too - it sets the walking-surface flushness, and only changes on a
- *  height edit (never during the common slide-along-edge drag) */
-function round(v: number): number {
-  return Math.round(v * 1e3) / 1e3
-}
-
-/** union overlapping/touching ranges, ascending */
-function mergeRanges(ranges: Range[]): Range[] {
-  if (ranges.length < 2) return ranges
-  const sorted = [...ranges].sort((a, b) => a[0] - b[0])
-  const out: Range[] = [sorted[0]!]
-  for (let i = 1; i < sorted.length; i++) {
-    const r = sorted[i]!
-    const last = out[out.length - 1]!
-    if (r[0] <= last[1]) last[1] = Math.max(last[1], r[1])
-    else out.push([r[0], r[1]])
-  }
-  return out
-}
-
-function pushOpening(arr: Range[], lo: number, hi: number): void {
-  if (hi - lo > MIN_OPENING) arr.push([quant(lo), quant(hi)])
-}
-
 function numParam(part: PartInstance, name: string): number | null {
   const v = (part.params as Record<string, unknown>)[name]
   return typeof v === 'number' && Number.isFinite(v) ? v : null
@@ -117,7 +76,7 @@ export interface PlatformDeck {
 }
 
 /** a platform: a part advertising a `deck` snap surface carrying a heightParam. Its length/width/height params
- *  give the deck rectangle + elevation; the origin sits at the deck top (examples/parts/platform/part.js). Exported
+ *  give the deck rectangle + elevation; the origin sits at the deck top (examples/parts/platform/behavior.oips). Exported
  *  for the leg-rest resolver (legRests.ts), which reuses the same deck discovery for leg footing. */
 export function platformDeck(part: PartInstance): PlatformDeck | null {
   if (part.type !== 'part') return null
@@ -151,74 +110,6 @@ function edgeGuest(part: PartInstance): EdgeGuest | null {
 }
 
 /**
- * Where a guest's contact meets the host's deck edges: each edge and the range along it that the guest covers
- * (its width projected onto the edge, clamped to the deck); none when it meets no edge. The contact is a segment `width` long:
- * for a part facing into the deck it runs across the part (local Z) at the contact point; for a part lying along
- * the edge it runs along the part (local X) through its origin. It only meets the edge when it sits at the deck
- * plane and its centre lies on the edge (the stair-endpoint check).
- */
-function meetEdges(host: PartInstance, deck: PlatformDeck, guest: PartInstance, g: EdgeGuest): { edge: keyof PlatformOpenings; lo: number; hi: number }[] {
-  if (Math.abs(g.topY - deck.deckTop) > CONTACT_TOLERANCE) return []
-  const into = g.em.facing === 'into'
-  const half = g.width / 2
-  const centerW = toWorldXZ(guest, g.at[0], g.at[2])
-  const cornerAW = into ? toWorldXZ(guest, g.at[0], g.at[2] - half) : toWorldXZ(guest, -half, 0)
-  const cornerBW = into ? toWorldXZ(guest, g.at[0], g.at[2] + half) : toWorldXZ(guest, half, 0)
-  const c = toLocalXZ(host, centerW.x, centerW.z)
-  const a = toLocalXZ(host, cornerAW.x, cornerAW.z)
-  const b = toLocalXZ(host, cornerBW.x, cornerBW.z)
-  const { hl, hw } = deck
-  const zMin = Math.min(c.z, a.z, b.z)
-  const zMax = Math.max(c.z, a.z, b.z)
-  const xMin = Math.min(c.x, a.x, b.x)
-  const xMax = Math.max(c.x, a.x, b.x)
-  const tol = CONTACT_TOLERANCE
-  // every edge the contact lies on: at a deck corner that is two, and both open. Being on the edge's line is not
-  // enough. The contact has to overlap the edge itself, or a flight whose top meets the line out past a deck corner
-  // would lift (and drop its landing) against a deck it never reaches
-  const out: { edge: keyof PlatformOpenings; lo: number; hi: number }[] = []
-  const meet = (edge: keyof PlatformOpenings, lo: number, hi: number): void => {
-    if (hi - lo > 0.01) out.push({ edge, lo, hi })
-  }
-  if (Math.abs(c.x - hl) < tol) meet('posX', Math.max(zMin, -hw), Math.min(zMax, hw))
-  if (Math.abs(c.x + hl) < tol) meet('negX', Math.max(zMin, -hw), Math.min(zMax, hw))
-  if (Math.abs(c.z - hw) < tol) meet('posZ', Math.max(xMin, -hl), Math.min(xMax, hl))
-  if (Math.abs(c.z + hw) < tol) meet('negZ', Math.max(xMin, -hl), Math.min(xMax, hl))
-  return out
-}
-
-/**
- * A rectangular deck notch where a `notch` guest's footprint (origin → contact, `width` across) overlaps the deck
- * interior (the deck hole). Gated on the guest's vertical span crossing the deck plane (bottom below, top at or
- * above within tolerance), not on the top being near the plane, so a flight descending through a mezzanine deck
- * cuts its stairwell wherever it stands. The snap seats the contact on the edge (the whole part outside the deck),
- * so an edge-flush seat only nicks the rim (below MIN_OPENING, no notch). The hole is cut when a flight is placed
- * over the deck. An axis-aligned rectangle, not a convex-hull polygon (the box deck can only carve rectangles).
- */
-function guestDeckNotch(host: PartInstance, deck: PlatformDeck, guest: PartInstance, g: EdgeGuest): DeckNotch | null {
-  const bottomY = guest.position[1] // origin: the part's lowest point (a flight's foot)
-  if (!(bottomY < deck.deckTop - CONTACT_TOLERANCE && g.topY >= deck.deckTop - CONTACT_TOLERANCE)) return null
-  const { hl, hw } = deck
-  const half = g.width / 2
-  const corners = [
-    toWorldXZ(guest, 0, -half),
-    toWorldXZ(guest, 0, half),
-    toWorldXZ(guest, g.at[0], -half),
-    toWorldXZ(guest, g.at[0], half),
-  ].map((w) => toLocalXZ(host, w.x, w.z))
-  const x0 = Math.max(Math.min(...corners.map((p) => p.x)), -hl)
-  const x1 = Math.min(Math.max(...corners.map((p) => p.x)), hl)
-  const z0 = Math.max(Math.min(...corners.map((p) => p.z)), -hw)
-  const z1 = Math.min(Math.max(...corners.map((p) => p.z)), hw)
-  if (x1 - x0 <= MIN_OPENING || z1 - z0 <= MIN_OPENING) return null
-  return { x0: quant(x0), x1: quant(x1), z0: quant(z0), z1: quant(z1) }
-}
-
-function hasOpenings(op: PlatformOpenings): boolean {
-  return op.posX.length > 0 || op.negX.length > 0 || op.posZ.length > 0 || op.negZ.length > 0
-}
-
-/**
  * Compute every deck-edge connection in a scene: each platform's railing openings + deck notches, and the guests
  * lifted flush onto a deck. Keyed by part id; only affected parts appear. Guests = parts with an effect-declaring
  * edgeMount; hosts = platforms.
@@ -236,27 +127,24 @@ function computeStructureConnectionsUncached(parts: readonly PartInstance[]): St
   }
   if (platforms.length === 0 || guests.length === 0) return { platform, stairTopConnected }
 
-  for (const host of platforms) {
-    const openings: PlatformOpenings = { posX: [], negX: [], posZ: [], negZ: [] }
-    const notches: DeckNotch[] = []
-    for (const s of guests) {
-      const met = meetEdges(host.part, host.deck, s.part, s.g)
-      if (met.length > 0) {
-        if (s.g.em.opens) for (const m of met) pushOpening(openings[m.edge], m.lo, m.hi)
-        // a lifted guest raises its contact to the deck top (+ a hair of clearance so the two walking surfaces
-        // never z-fight when a dragged landing crosses solid deck)
-        if (s.g.em.lift) stairTopConnected.set(s.part.id, round(host.deck.deckTop - s.g.topY + LANDING_CLEARANCE))
-      }
-      if (s.g.em.notch) {
-        const notch = guestDeckNotch(host.part, host.deck, s.part, s.g)
-        if (notch) notches.push(notch)
-      }
-    }
-    openings.posX = mergeRanges(openings.posX)
-    openings.negX = mergeRanges(openings.negX)
-    openings.posZ = mergeRanges(openings.posZ)
-    openings.negZ = mergeRanges(openings.negZ)
-    if (hasOpenings(openings) || notches.length > 0) platform.set(host.part.id, { openings, notches })
+  const res = rustStructureConnections(
+    platforms.map(({ part, deck }) => ({
+      px: part.position[0], py: deck.deckTop, pz: part.position[2], yaw: part.rotationY, hl: deck.hl, hw: deck.hw,
+    })),
+    guests.map(({ part, g }) => ({
+      px: part.position[0], py: part.position[1], pz: part.position[2], yaw: part.rotationY,
+      width: g.width, at: g.at,
+      facingInto: g.em.facing === 'into', opens: !!g.em.opens, notch: !!g.em.notch, lift: !!g.em.lift,
+    })),
+  )
+  for (const r of res.platforms) {
+    platform.set(platforms[r.hostIndex]!.part.id, {
+      openings: { posX: r.posX, negX: r.negX, posZ: r.posZ, negZ: r.negZ },
+      notches: r.notches,
+    })
+  }
+  for (const [gi, lift] of res.lifts) {
+    stairTopConnected.set(guests[gi]!.part.id, lift)
   }
   return { platform, stairTopConnected }
 }

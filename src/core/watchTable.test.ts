@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { keySetOf, markKeySet, withWatchValue } from './watchKeys'
-import { forEachWatchValue, lazyTable, memoryTable, overlayTable, putWatchValue, refuseWatchListing, WATCH_KIND, watchHas, watchIsEmpty, watchKeyCount, watchKeysOf, type WatchLayout } from './watchTable'
+import { forEachWatchValue, lazyTable, memoryTable, overlayTable, putWatchValue, refuseWatchListing, WATCH_KIND, watchHas, watchHoldsBits, watchIsEmpty, watchKeyCount, watchKeysOf, type WatchLayout } from './watchTable'
 
 // A table read from a copy of a controller's memory must answer as the object it replaces, for every way a reader
 // asks. (That it holds the same values as the engine's own table is the engine's test: plc/watchPlan.test.ts.)
@@ -103,6 +103,18 @@ describe('a table read from a copy of memory', () => {
     expect(watchIsEmpty(memoryTable({ keys: [], addrs: new Uint32Array(0), kinds: new Uint8Array(0) }, new ArrayBuffer(8)))).toBe(true)
   })
 
+  it('recognizes a watch containing only unlisted array elements', () => {
+    const array = memoryTable({
+      keys: [], addrs: new Uint32Array(), kinds: new Uint8Array(),
+      ranges: [{ key: 'Eye', addr: 0, shape: { dims: [{ lo: 0, hi: 9999, stride: 1 }], elem: { kind: WATCH_KIND.BOOL } } }],
+    }, new ArrayBuffer(10_000))
+    for (const table of [array, lazyTable(() => array), overlayTable({}, array)]) {
+      expect(watchIsEmpty(table)).toBe(false)
+      expect(watchKeyCount(table)).toBe(0)
+      expect(table['Eye[9999]']).toBe(false)
+    }
+  })
+
   it('shows a written value at once, as a new table of the same key set', () => {
     const { layout, bytes } = memory()
     const table = memoryTable(layout, bytes)
@@ -114,13 +126,33 @@ describe('a table read from a copy of memory', () => {
     expect(keySetOf(next)).toBe(set)
     expect(withWatchValue(next, 'Count', 12).Count).toBe(12)
     expect(withWatchValue(next, 'Speed', 0.25).Speed).toBe(0.25)
-    // text is not written in place, and neither is a key the table lacks
-    expect(putWatchValue(table, 'Name', 'no')).toBeNull()
+    const pending = withWatchValue(next, 'Name', 'longer than the allocated field')
+    expect(pending.Name).toBe('longer than the allocated field')
+    expect(pending.Empty).toBe('')
+    expect(keySetOf(pending)).toBe(set)
+    // Pending text must leave the captured bytes and adjacent fields intact.
+    expect(memoryTable(layout, bytes).Name).toBe('ok')
     expect(putWatchValue(table, 'Nope', 1)).toBeNull()
   })
 })
 
 describe('one table laid over another', () => {
+  it('only asks an owning layer about bit forces, including unlisted array aliases', () => {
+    const { layout, bytes } = memory()
+    const typed = memoryTable({
+      ...layout,
+      ranges: [{ key: 'Main.Words', addr: 48, shape: { dims: [{ lo: 0, hi: 1, stride: 8 }], elem: { kind: WATCH_KIND.U64 } } }],
+    }, bytes)
+    const plain = { Extra: 3 }
+    for (const table of [overlayTable(plain, typed), overlayTable(typed, plain)]) {
+      expect(watchHoldsBits(table, 'Extra')).toBe(true)
+      expect(watchHoldsBits(table, 'words[1]')).toBe(true)
+      expect(watchHoldsBits(table, 'Main.Words[2]')).toBe(false)
+      expect(watchHoldsBits(table, 'Speed')).toBe(false)
+      expect(watchHoldsBits(table, 'Missing')).toBe(false)
+    }
+  })
+
   it('reads as the two spread into one object', () => {
     const { layout, bytes } = memory()
     const over = memoryTable(layout, bytes)

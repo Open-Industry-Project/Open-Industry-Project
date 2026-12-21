@@ -11,6 +11,7 @@
 // OPC UA and ADS names (`MAIN.Eye`) and Logix tags (`Local:1:I.Data.0`, a single colon) all read unchanged.
 
 import { packageParamSpecs } from '../packageParams'
+import { memoByPkg } from '../parts/partMemo'
 import { getPackage } from '../parts/partRegistry'
 
 export const CONTROLLER_SEP = '::'
@@ -73,33 +74,45 @@ export function moveTagToController(tag: string, controller: string | null): str
   return controllerTag(controller, splitControllerTag(tag.trim()).local)
 }
 
+const packageTags = memoByPkg(pkg => {
+  const fields = packageParamSpecs(pkg).filter(s => s.kind === 'tagRef')
+  return { fields, keys: fields.map(s => s.key) }
+})
+const noTags: readonly string[] = []
+
 interface TaggedPartLike {
   type: string
   packageId?: string
   params?: unknown
 }
 
+function tagsOf(p: TaggedPartLike) {
+  return p.type === 'part' ? packageTags(getPackage(p.packageId ?? '')) : undefined
+}
+
+function paramsOf(p: TaggedPartLike): Record<string, unknown> {
+  return typeof p.params === 'object' && p.params !== null ? p.params as Record<string, unknown> : {}
+}
+
 /** The keys of a part's tag params (`tagRef`), or none when its package is not loaded. */
-export function tagParamKeys(p: TaggedPartLike): string[] {
-  if (p.type !== 'part') return []
-  const pkg = getPackage(p.packageId ?? '')
-  return pkg ? packageParamSpecs(pkg).filter((s) => s.kind === 'tagRef').map((s) => s.key) : []
+export function tagParamKeys(p: TaggedPartLike): readonly string[] {
+  return tagsOf(p)?.keys ?? noTags
 }
 
 /**
  * The parts as one controller sees them: each tag param that names this controller holds the tag on it (the prefix
  * dropped), and every other tag param is empty. A link derives its table from this, so it carries its own
  * controller's tags under the names that controller knows them by. `controller` null is the default controller.
- * A part with no tag on this controller is returned as it was, so the result costs what the tags touch.
+ * Explicitly clear other controllers' defaults or the link would bind them again.
  */
 export function partsForController<P extends TaggedPartLike>(parts: readonly P[], controller: string | null): P[] {
   return parts.map((p) => {
-    const keys = tagParamKeys(p)
-    if (keys.length === 0) return p
-    const params = typeof p.params === 'object' && p.params !== null ? (p.params as Record<string, unknown>) : {}
+    const fields = tagsOf(p)?.fields
+    if (!fields?.length) return p
+    const params = paramsOf(p)
     let next: Record<string, unknown> | null = null
-    for (const key of keys) {
-      const raw = params[key]
+    for (const { key, default: fallback } of fields) {
+      const raw = params[key] ?? fallback
       if (typeof raw !== 'string' || raw.trim() === '') continue
       const { controller: c, local } = splitControllerTag(raw.trim())
       const value = c === controller ? local : ''
@@ -115,9 +128,9 @@ export function partsForController<P extends TaggedPartLike>(parts: readonly P[]
 export function controllersUsed(parts: readonly TaggedPartLike[]): string[] {
   const out = new Set<string>()
   for (const p of parts) {
-    const params = typeof p.params === 'object' && p.params !== null ? (p.params as Record<string, unknown>) : {}
-    for (const key of tagParamKeys(p)) {
-      const raw = params[key]
+    const params = paramsOf(p)
+    for (const { key, default: fallback } of tagsOf(p)?.fields ?? []) {
+      const raw = params[key] ?? fallback
       const c = typeof raw === 'string' ? controllerOf(raw.trim()) : null
       if (c !== null) out.add(c)
     }
@@ -137,8 +150,11 @@ export function tagsForController<V>(tags: Readonly<Record<string, V>>, controll
 export function partsNaming(parts: readonly (TaggedPartLike & { id: string })[], controller: string): string[] {
   return parts
     .filter((p) => {
-      const params = typeof p.params === 'object' && p.params !== null ? (p.params as Record<string, unknown>) : {}
-      return tagParamKeys(p).some((key) => typeof params[key] === 'string' && controllerOf((params[key] as string).trim()) === controller)
+      const params = paramsOf(p)
+      return tagsOf(p)?.fields.some(({ key, default: fallback }) => {
+        const raw = params[key] ?? fallback
+        return typeof raw === 'string' && controllerOf(raw.trim()) === controller
+      })
     })
     .map((p) => p.id)
 }

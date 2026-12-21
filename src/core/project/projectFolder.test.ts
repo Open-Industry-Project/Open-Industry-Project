@@ -122,6 +122,36 @@ describe('projectToFolderFiles', () => {
     expect(JSON.parse(file(files, PROJECT_MANIFEST).contents)).not.toHaveProperty('program')
   })
 
+  it('keeps the authored OIP Script and JavaScript in separate part folders', () => {
+    const behavior = ' // Counter\r\n  oip Cycle { output count: dint = "Cycles"; write count = 1; }\r\n'
+    const files = projectToFolderFiles({ ...sampleProject(), packages: [{ ...samplePackage('acme.counter'), behavior }, samplePackage()] })
+    const path = 'parts/acme.counter/behavior.oips'
+    expect(file(files, path).contents).toBe(behavior)
+    expect(files.some(f => f.path === 'parts/acme.counter/behavior.js')).toBe(false)
+    expect(file(files, 'parts/acme.widget/behavior.js').contents).toBe(samplePackage().behavior)
+    expect(JSON.parse(file(files, 'parts/acme.counter/manifest.json').contents)).not.toHaveProperty('behavior')
+    expect(unreferencedProjectFiles(files)).toEqual([])
+    expect(isPartSourceFile(path)).toBe(false)
+    const marked = files.map(f => f.path === path ? { ...f, contents: '\ufeff' + behavior } : f)
+    const back = expectValid(folderFilesToProject(marked, { bakePart: testBaker }))
+    expect(back.packages?.find(pkg => pkg.id === 'acme.counter')?.behavior).toBe(behavior)
+    expect(projectToFolderFiles(back)).toEqual(files)
+  })
+
+  it('rejects competing scripts and a mismatched extension before calling the baker', () => {
+    const files = projectToFolderFiles(sampleProject())
+    const js = 'parts/acme.authored/behavior.js'
+    const oips = 'parts/acme.authored/behavior.oips'
+    const source = 'oip Cycle { output count: dint = "Cycles"; write count = 1; }'
+    const noScript = files.filter(f => f.path !== js)
+    const bakePart = () => { throw new Error('invalid input reached the baker') }
+    const errors = (...entries: ProjectFolderFile[]) => expectErrors(folderFilesToProject([...noScript, ...entries], { bakePart })).join('\n')
+    expect(errors(file(files, js), { path: oips, contents: source })).toMatch(/both behavior\.oips and behavior\.js/)
+    expect(errors({ path: oips, contents: samplePackage().behavior })).toContain(oips)
+    expect(errors({ path: oips, contents: '' })).toContain(oips)
+    expect(errors({ path: js, contents: source })).toContain('behavior.oips')
+  })
+
   it('spills each part in the parts-workspace format: manifest sans baked fields + verbatim behavior.js', () => {
     const files = projectToFolderFiles(sampleProject())
     const partManifest = JSON.parse(file(files, 'parts/acme.authored/manifest.json').contents)
@@ -516,21 +546,24 @@ describe('project folder - retired saved assemblies', () => {
     expect(unreferencedProjectFiles([...rewritten, { path: 'assemblies/cell.assembly.json', contents: '{}' }])).toEqual(['assemblies/cell.assembly.json'])
   })
 
-  it('names every format folder in the shell folder reader, so a referenced file is never "not found"', () => {
-    // the desktop shell walks the folder itself (plain Node, so it cannot import this module) and keeps its own
+  it('names every format folder in the CLI folder reader, so a referenced file is never "not found"', () => {
+    // scripts/lib/projectFolderIo.cjs walks the folder in plain Node (so it cannot import this module) and keeps its own
     // list of the format's subdirectories and root files; a reader that misses one rejects a valid folder outright.
     // The CLIs read through that same walk (scripts/lib/projectFolderFiles.mjs), and the browser imports these lists.
-    const text = readFileSync(resolve(repoRoot, 'apps/desktop/projectFolderIo.cjs'), 'utf8')
-    for (const dir of PROJECT_SUBDIRS) expect(text, `the shell walks ${dir}/`).toContain(`'${dir}'`)
-    for (const file of PROJECT_ROOT_FILES) expect(text, `the shell reads ${file}`).toContain(`'${file}'`)
+    const text = readFileSync(resolve(repoRoot, 'scripts/lib/projectFolderIo.cjs'), 'utf8')
+    for (const dir of PROJECT_SUBDIRS) expect(text, `the reader walks ${dir}/`).toContain(`'${dir}'`)
+    for (const file of PROJECT_ROOT_FILES) expect(text, `the reader reads ${file}`).toContain(`'${file}'`)
     // and the program's files, which its text-extension filter would otherwise skip
-    for (const ext of ['.st', '.ld']) expect(text, `the shell reads ${ext} files`).toContain(`'${ext}'`)
+    for (const ext of ['.st', '.ld']) expect(text, `the reader reads ${ext} files`).toContain(`'${ext}'`)
   })
 
   it('keeps one folder walk: no script reads a project folder by a copy of its own', () => {
     // a copy drifts: one that misses a directory or a file extension rejects a valid folder, or silently drops a
     // file. A CLI reads a folder through scripts/lib/projectFolderFiles.mjs
-    const copies = scriptFiles(resolve(repoRoot, 'scripts')).filter((path) => /walk\(join\(root, sub\), sub, 1\)/.test(readFileSync(path, 'utf8')))
+    const canonical = resolve(repoRoot, 'scripts/lib/projectFolderIo.cjs')
+    const copies = scriptFiles(resolve(repoRoot, 'scripts')).filter(
+      (path) => resolve(path) !== canonical && /walk\(join\(root, sub\), sub, 1\)/.test(readFileSync(path, 'utf8')),
+    )
     expect(copies).toEqual([])
   })
 })

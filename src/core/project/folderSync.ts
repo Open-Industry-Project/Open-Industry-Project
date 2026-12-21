@@ -19,10 +19,11 @@
 //
 // Baselines are hashes: every question is "same as before?", and a manifest can be megabytes (base64 models).
 
-import { AGENT_GUIDE, isPartSourceFile, PROGRAM_DIR, PROJECT_MANIFEST } from './projectFolder'
+import { AGENT_GUIDE, devicePrograms, isPartSourceFile, partFolderBehavior, PROGRAM_DIR, PROJECT_MANIFEST, withoutBom } from './projectFolder'
 import type { ProjectFolderFile } from './projectFolder'
 import { hashContents } from '../hash'
 import { hashText } from '../hash'
+import { behaviorFileName } from '../parts/oipSource'
 
 export { hashText }
 
@@ -61,6 +62,8 @@ export interface FolderWriteOp {
   path: string
   contents?: string | Uint8Array
   expect: string | null
+  /** When changing languages, keep the old script if the replacement could not be written. */
+  afterWrite?: string
 }
 
 /** The host's answer to a batch of {@link FolderWriteOp}s. */
@@ -96,6 +99,12 @@ export function agreedBaseline(mine: readonly ProjectFolderFile[], theirs: reado
   return { disk: hashFiles(theirs), mine: hashFiles(mine) }
 }
 
+/** Both file names refer to one behavior. */
+export function alternateBehaviorPath(path: string): string | undefined {
+  const match = /^(parts\/[^/]+\/behavior\.)(js|oips)$/.exec(path)
+  return match ? match[1] + (match[2] === 'js' ? 'oips' : 'js') : undefined
+}
+
 /**
  * Plan one round. `mine` is the app's rendering of the project now (projectToFolderFiles), `theirs` a
  * fresh read of the folder. Deterministic: paths are visited in sorted order, so a plan (and the
@@ -127,15 +136,33 @@ export function planFolderSync(
     // the store fills in, formatting an agent chose). Leave both alone - that is the whole point of
     // keeping two baselines.
   }
+  // An edit on one side and a language switch on the other must be settled together.
+  if (plan.conflicts.length > 0) {
+    const paired = new Set(plan.conflicts.map(alternateBehaviorPath))
+    const independent = (path: string) => {
+      if (!paired.has(path)) return true
+      plan.conflicts.push(path)
+      return false
+    }
+    plan.write = plan.write.filter(f => independent(f.path))
+    plan.remove = plan.remove.filter(independent)
+    plan.take = plan.take.filter(independent)
+    plan.conflicts.sort()
+  }
   return plan
 }
 
 /** The guarded ops that carry out a plan's writes and removes against `baseline.disk`. */
 export function writeOpsFor(plan: FolderSyncPlan, baseline: FolderBaseline): FolderWriteOp[] {
-  return [
-    ...plan.write.map((f) => ({ path: f.path, contents: f.contents, expect: baseline.disk[f.path] ?? null })),
-    ...plan.remove.map((path) => ({ path, expect: baseline.disk[path] ?? null })),
-  ]
+  const ops: FolderWriteOp[] = plan.write.map(f => ({ ...f, expect: baseline.disk[f.path] ?? null }))
+  const written = new Set(plan.write.map(f => f.path))
+  for (const path of plan.remove) {
+    const other = alternateBehaviorPath(path)
+    const op: FolderWriteOp = { path, expect: baseline.disk[path] ?? null }
+    if (other && written.has(other)) op.afterWrite = other
+    ops.push(op)
+  }
+  return ops
 }
 
 /** The folder as it will be once a plan's writes and removes land (the disk read, with ours applied). */
@@ -177,7 +204,7 @@ export function advanceBaseline(
  *
  * The winning side is also marked changed where it holds the file. A conflicted path is changed on both sides
  * already, but a path only the other side changed would otherwise read as changed by neither and stay as it is.
- * A file only the losing side holds is left alone: keeping "mine" never deletes a file the folder added.
+ * A file only the losing side holds is left alone unless it is a second script for the same part.
  */
 export function resolveConflicts(
   baseline: FolderBaseline,
@@ -196,6 +223,10 @@ export function resolveConflicts(
     if (contents === undefined) delete loserBase[path]
     else loserBase[path] = hashContents(contents)
     if (winner.has(path)) delete winnerBase[path]
+    else {
+      const other = alternateBehaviorPath(path)
+      if (other && winner.has(other)) winnerBase[path] = ''
+    }
   }
   return next
 }
@@ -228,6 +259,46 @@ function parseManifest(text: string | undefined): ManifestMachine | null {
 /** A path as a manifest spells it, in the form the folder walk gives: forward slashes, no leading `./`. */
 function manifestPath(p: unknown): string {
   return String(p).replace(/\\/g, '/').replace(/^\.\//, '')
+}
+
+/** Save to Folder may replace an existing project. Only remove an alternate script that belonged to it. */
+export function replacedBehaviorFiles(mine: readonly ProjectFolderFile[], theirs: readonly ProjectFolderFile[]): FolderWriteOp[] | { error: string } {
+  const paths = new Set(mine.map(f => f.path))
+  const text = theirs.find(f => f.path === PROJECT_MANIFEST)?.contents
+  const parts = typeof text === 'string' ? parseManifest(withoutBom(text))?.packages : undefined
+  const listed = new Set(Array.isArray(parts) ? parts.map(manifestPath) : [])
+  const ops: FolderWriteOp[] = []
+  for (const { path, contents } of theirs) {
+    const other = alternateBehaviorPath(path)
+    if (!other || !paths.has(other)) continue
+    if (!listed.has(path.slice(0, path.lastIndexOf('/')))) return { error: `The folder already holds ${path} outside the project.` }
+    ops.push({ path, expect: hashContents(contents), afterWrite: other })
+  }
+  return ops
+}
+
+interface ScriptChange { path: string; source: string }
+
+/** Only edits of scripts in known part folders can skip a project load.
+ * The folder name can differ from the id in the manifest. */
+export function changedPartScripts(taken: readonly string[], files: readonly ProjectFolderFile[]): Map<string, ScriptChange> | null {
+  if (!taken.length || !taken.every(alternateBehaviorPath)) return null
+  const byPath = new Map(files.map(f => [f.path, withoutBom(f.contents)]))
+  const text = byPath.get(PROJECT_MANIFEST)
+  const manifest = typeof text === 'string' && parseManifest(text)
+  if (!manifest || !manifest.scene || !Array.isArray(manifest.packages)) return null
+  const listed = new Set(manifest.packages.map(manifestPath))
+  const scripts = new Map<string, ScriptChange>()
+  // Changing languages removes one file and adds another in the same folder.
+  for (const dir of new Set(taken.map(path => path.slice(0, path.lastIndexOf('/'))))) {
+    const part = byPath.get(`${dir}/manifest.json`)
+    const script = partFolderBehavior(dir, byPath)
+    if (!listed.has(dir) || 'error' in script || typeof part !== 'string') return null
+    const data = parseManifest(part)
+    if (!data || !('id' in data) || typeof data.id !== 'string' || scripts.has(data.id)) return null
+    scripts.set(data.id, { path: dir + '/' + behaviorFileName(script.source), source: script.source })
+  }
+  return scripts
 }
 
 /**
@@ -264,6 +335,7 @@ function layoutPathsOf(files: readonly ProjectFolderFile[]): { program: string[]
   if (!m || m.scenes !== undefined) return null
   const norm = manifestPath
   const program = Array.isArray(m.program) ? m.program.map(norm) : typeof m.stProgram === 'string' ? [norm(m.stProgram)] : []
+  for (const d of devicePrograms(m.controller, files)) program.push(d.path, ...d.program)
   return { program, tests: Array.isArray(m.tests) ? m.tests.map(norm) : [] }
 }
 

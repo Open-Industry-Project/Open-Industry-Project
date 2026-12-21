@@ -1,3 +1,5 @@
+import { geometry, vecAt } from './cargoGeometry'
+
 // The tote: an open-top plastic container, described once. The drawn shell (render/parts/toteMesh.ts) and the
 // physics shape (sim/bodyFactory.ts buildToteShape, from toteCollider below) are both read from these dimensions, so
 // what is drawn and what collides agree: the collider is hollow, so cargo can be put in a tote and rides in it.
@@ -75,19 +77,9 @@ export const toteSpan = (x0: number, x1: number, y0: number, y1: number, z0: num
  * the collider's walls are at the rim's inner edge, 4 mm in from the drawn walls.
  */
 export function toteCollider(length: number, height: number, width: number): TotePiece[] {
-  const hx = length / 2
-  const hy = height / 2
-  const hz = width / 2
-  const d = TOTE_RIM_DEPTH
-  const foot = d + TOTE_FOOT_CLEARANCE
-  const ledge = -hy + TOTE_FOOT_H
-  return [
-    toteSpan(-hx + foot, hx - foot, -hy, ledge, -hz + foot, hz - foot),
-    // the floor, out under the walls so no slot is left between it and them
-    toteSpan(-hx + d / 2, hx - d / 2, ledge, ledge + TOTE_FLOOR_T, -hz + d / 2, hz - d / 2),
-    toteSpan(-hx, hx, ledge, hy, hz - d, hz),
-    toteSpan(-hx, hx, ledge, hy, -hz, -hz + d),
-    toteSpan(hx - d, hx, ledge, hy, -hz + d, hz - d),
-    toteSpan(-hx, -hx + d, ledge, hy, -hz + d, hz - d),
-  ]
+  const rows = geometry.data(6 * 6)
+  geometry.wasm.tote_collider(length / 2, height / 2, width / 2)
+  const boxes: TotePiece[] = []
+  for (let i = 0; i < rows.length; i += 6) boxes.push({ center: vecAt(rows, i), half: vecAt(rows, i + 3) })
+  return boxes
 }

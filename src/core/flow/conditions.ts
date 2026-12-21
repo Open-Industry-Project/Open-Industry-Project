@@ -1,3 +1,4 @@
+import { beforeValue, observer, writeSample } from '../observationModule'
 import { isWatchWord, watchBit, watchHas, type WatchValue } from '../watchTable'
 
 export type Comparison = '=' | '<>' | '>' | '<' | '>=' | '<='
@@ -56,102 +57,80 @@ function read(table: Table | undefined, key: string) {
   return isWatchWord(word) ? watchBit(word, +bit[2]!) : undefined
 }
 
-// Unknown operands stay unknown even under negation.
-function value(p: Predicate, table?: Table): WatchValue | undefined {
-  if (p.op === 'key') return read(table, p.key)
-  if (p.op === 'literal') return p.value
-  if (p.op === 'NOT') {
-    const a = value(p.arg, table)
-    return typeof a === 'boolean' ? !a : undefined
-  }
-  const a = value(p.left, table)
-  const b = value(p.right, table)
-  if (a === undefined || b === undefined || typeof a !== typeof b) return
-  switch (p.op) {
-    case '=': return a === b
-    case '<>': return a !== b
-    case 'AND': return typeof a === 'boolean' ? a && b : undefined
-    case 'OR': return typeof a === 'boolean' ? a || b : undefined
-    case 'XOR': return typeof a === 'boolean' ? a !== b : undefined
-  }
-  if (typeof a !== 'number' || typeof b !== 'number') return
-  switch (p.op) {
-    case '>': return a > b
-    case '<': return a < b
-    case '>=': return a >= b
-    case '<=': return a <= b
-  }
-}
-
-class Sample {
-  previous?: WatchValue
-  since?: number
-  fired = false
-
-  constructor(public rule: ConditionRule) {}
-
-  step(t: number, table?: Table): ConditionHit | undefined {
-    const { rule } = this
-    const { test } = rule
-    const before = this.previous
-    let after: WatchValue | undefined
-    let matches: boolean
-    if (test.type === 'time') matches = t + 1e-9 >= test.seconds
-    else if (test.type === 'expression') matches = value(test.predicate, table) === true
-    else {
-      after = this.previous = read(table, test.key)
-      if (before !== undefined && after !== undefined && !Object.is(before, after)
-        && (test.type === 'change' || (typeof before === 'boolean' && after === (test.type === 'rise')))) {
-        return { kind: 'condition', rule, before, after, t }
-      }
-      return
-    }
-    if (!matches) {
-      this.since = undefined
-      this.fired = false
-      return
-    }
-    this.since ??= t
-    if (this.fired || t - this.since + 1e-9 < rule.hold) return
-    this.fired = true
-    const values: [string, WatchValue][] = []
-    for (const key of conditionKeys(test)) {
-      const current = read(table, key)
-      if (current !== undefined) values.push([key, current])
-    }
-    return { kind: 'condition', rule, t: this.since, values }
-  }
-}
+const ruleType = { time: 0, expression: 1, change: 2, rise: 3, fall: 4 }
+const instruction = { NOT: 1, '=': 2, '<>': 3, '>': 4, '<': 5, '>=': 6, '<=': 7, AND: 8, OR: 9, XOR: 10 }
 
 export class ConditionMonitor {
-  private samples = new Map<string, Sample>()
-  needsWatch = false
+  private wasm?: ReturnType<typeof observer>
+  private rules: ConditionRule[] = []
+  private keys: string[] = []
+  private slots = new Map<string, number>()
+  private values: (WatchValue | undefined)[] = []
+
+  get needsWatch() { return this.keys.length > 0 }
+
+  /** A replacement controller's first value is a baseline, never a change. */
+  resetEdges(): void {
+    this.wasm?.reset_edges()
+  }
 
   configure(rules: readonly ConditionRule[] = []): void {
-    // Renaming a rule or toggling a different one preserves elapsed time.
-    const next = new Map<string, Sample>()
-    this.needsWatch = false
-    for (const rule of rules) {
-      if (rule.disabled) continue
-      const sample = this.samples.get(rule.id) ?? new Sample(rule)
-      sample.rule = rule
-      next.set(rule.id, sample)
-      if (rule.test.type !== 'time') this.needsWatch = true
+    const previous = new Map(this.rules.map((r, i) => [r.id, i]))
+    this.rules = [...new Map(rules.filter(r => !r.disabled).map(r => [r.id, r])).values()]
+    this.keys = [...new Set(this.rules.flatMap(r => conditionKeys(r.test)))]
+    this.slots = new Map(this.keys.map((key, i) => [key, i]))
+    this.values = Array(this.keys.length).fill(undefined)
+    if (!this.rules.length) {
+      this.wasm = undefined
+      return
     }
-    this.samples = next
+    const wasm = this.wasm ??= observer()
+    const literals: WatchValue[] = []
+    const emit = (p: Predicate): void => {
+      if (p.op === 'key') wasm.instruction(0, this.slots.get(p.key)!)
+      else if (p.op === 'literal') wasm.instruction(0, this.keys.length + literals.push(p.value) - 1)
+      else {
+        if (p.op === 'NOT') emit(p.arg)
+        else { emit(p.left); emit(p.right) }
+        wasm.instruction(instruction[p.op], 0)
+      }
+    }
+    wasm.begin_rules()
+    for (const rule of this.rules) {
+      const { test } = rule
+      wasm.add_rule(previous.get(rule.id) ?? -1, ruleType[test.type], 'key' in test ? this.slots.get(test.key)! : 0,
+        test.type === 'time' ? test.seconds : 0, rule.hold, !!rule.logOnly, !!rule.once)
+      if (test.type === 'expression') emit(test.predicate)
+    }
+    wasm.init(this.keys.length + literals.length)
+    literals.forEach((v, i) => writeSample(wasm, this.keys.length + i, v))
   }
 
   step(t: number, table?: Table, log?: (hit: ConditionHit) => void): ConditionHit | undefined {
-    if (!this.samples.size) return
-    let hit: ConditionHit | undefined
-    for (const sample of this.samples.values()) {
-      const match = sample.step(t, table)
-      if (match && (match.rule.logOnly || !hit)) {
-        if (match.rule.logOnly) log?.(match)
-        else hit = match
-        if (match.rule.once) this.samples.delete(match.rule.id)
-      }
+    const wasm = this.wasm
+    if (!wasm) return
+    for (let i = 0; i < this.keys.length; i++) {
+      this.values[i] = read(table, this.keys[i]!)
+      writeSample(wasm, i, this.values[i])
     }
-    return hit
+    let pause: ConditionHit | undefined
+    const count = wasm.monitor(t)
+    for (let i = 0; i < count; i++) {
+      const rule = this.rules[wasm.hit_rule(i)]!
+      const hit: ConditionHit = { rule, t: wasm.hit_time(i), kind: 'condition' }
+      if ('key' in rule.test) {
+        hit.before = beforeValue(wasm, i)
+        hit.after = this.values[this.slots.get(rule.test.key)!]
+      } else {
+        hit.values = []
+        for (const key of conditionKeys(rule.test)) {
+          const value = this.values[this.slots.get(key)!]
+          if (value !== undefined) hit.values.push([key, value])
+        }
+      }
+      if (rule.logOnly) log?.(hit)
+      else pause = hit
+    }
+    return pause
   }
 }
