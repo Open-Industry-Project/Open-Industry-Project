@@ -31,6 +31,7 @@ thread_local! {
     static GRANTS: RefCell<HashMap<i32, Grant>> = RefCell::default();
     // Keyed by frame identifier so overlapping RenderDocument main frames on reload never collide.
     static REPLIES: RefCell<HashMap<String, (V8Context, V8Value)>> = RefCell::default();
+    static MOUSE3D: RefCell<HashMap<String, (V8Context, V8Value)>> = RefCell::default();
     // Milliseconds the last query spent reaching the host, in the
     // render queue, and waiting for this thread to notice the reply.
     static TIMES: Cell<[f64; 3]> = const { Cell::new([0.; 3]) };
@@ -89,11 +90,65 @@ wrap_render_process_handler! {
                     all.remove(&fid);
                 }
             });
+            MOUSE3D.with_borrow_mut(|all| {
+                if all.get(&fid).is_some_and(|(ctx, _)| ctx.is_same(Some(context)) != 0) {
+                    all.remove(&fid);
+                }
+            });
         }
         fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>,
             source: ProcessId, message: Option<&mut ProcessMessage>) -> i32 {
             let (Some(frame), Some(message)) = (frame, message) else { return 0 };
-            if source != ProcessId::BROWSER || text(message.name()) != "oip-reply" { return 0; }
+            if source != ProcessId::BROWSER { return 0; }
+            let name = text(message.name());
+            if name == "oip-mouse3d" {
+                let Some(list) = message.argument_list() else { return 1 };
+                let fid = text(frame.identifier());
+                let entry = MOUSE3D.with_borrow(|all| all.get(&fid).cloned());
+                let Some((context, callback)) = entry else { return 1 };
+                if context.enter() == 0 { return 1; }
+                let kind = list.int(0);
+                let id = list.double(1);
+                match kind {
+                    1 => {
+                        let vid = list.int(2);
+                        let pid = list.int(3);
+                        let name = text(list.string(4));
+                        let args = [
+                            v8_value_create_int(1),
+                            v8_value_create_double(id),
+                            v8_value_create_int(vid),
+                            v8_value_create_int(pid),
+                            v8_value_create_string(Some(&name.as_str().into())),
+                        ];
+                        let _ = callback.execute_function(None, Some(&args));
+                    }
+                    2 => {
+                        let args = [v8_value_create_int(2), v8_value_create_double(id)];
+                        let _ = callback.execute_function(None, Some(&args));
+                    }
+                    3 => {
+                        let report_id = list.int(2);
+                        let mut empty = 0u8;
+                        let payload = match list.binary(3) {
+                            Some(bin) if bin.size() > 0 && !bin.raw_data().is_null() =>
+                                v8_value_create_array_buffer_with_copy(bin.raw_data() as *mut u8, bin.size()),
+                            _ => v8_value_create_array_buffer_with_copy(&raw mut empty, 0),
+                        };
+                        let args = [
+                            v8_value_create_int(3),
+                            v8_value_create_double(id),
+                            v8_value_create_int(report_id),
+                            payload,
+                        ];
+                        let _ = callback.execute_function(None, Some(&args));
+                    }
+                    _ => {}
+                }
+                context.exit();
+                return 1;
+            }
+            if name != "oip-reply" { return 0; }
             let Some(list) = message.argument_list() else { return 0 };
             let id = list.double(0);
             let ok = list.bool(1) != 0;
@@ -141,7 +196,10 @@ fn tell(frame: &Frame, name: &str, fill: impl FnOnce(&ListValue) -> i32) {
 fn install(context: &V8Context, frame: &Frame, grant: &Grant) {
     let Some(global) = context.global() else { return };
     let mut handler = Call::new(frame.clone(), grant.token.clone());
-    for name in ["oipQuery", "oipSubmit", "oipOnReply", "oipClosed", "oipTimes", "oipHold", "oipColour", "oipFolder", "oipWindow"] {
+    for name in [
+        "oipQuery", "oipSubmit", "oipOnReply", "oipClosed", "oipTimes", "oipHold", "oipColour",
+        "oipFolder", "oipWindow", "oipOnMouse3d", "oipMouse3dReady",
+    ] {
         let name = CefString::from(name);
         let Some(mut function) = v8_value_create_function(Some(&name), Some(&mut handler)) else { return };
         global.set_value_bykey(Some(&name), Some(&mut function), Default::default());
@@ -169,11 +227,42 @@ fn install(context: &V8Context, frame: &Frame, grant: &Grant) {
                 }}
             }});
             const customFrame = {};
+            const hasNativeMouse3d = {};
+            const mouse3dDevices = new Map();
+            const mouse3dListeners = new Set();
+            let mouse3dAsked = false;
+            const mouse3dReady = window.oipMouse3dReady;
+            if (hasNativeMouse3d) {{
+                window.oipOnMouse3d((kind, id, a, b, c) => {{
+                    let event;
+                    if (kind === 1) {{
+                        const dev = {{ id, vendorId: a, productId: b, name: c || '' }};
+                        mouse3dDevices.set(id, dev);
+                        event = {{ kind: 'connect', ...dev }};
+                    }} else if (kind === 2) {{
+                        mouse3dDevices.delete(id);
+                        event = {{ kind: 'disconnect', id }};
+                    }} else if (kind === 3) {{
+                        event = {{ kind: 'report', id, reportId: a, data: new Uint8Array(b) }};
+                    }} else return;
+                    for (const fn of mouse3dListeners) fn(event);
+                }});
+            }}
             const markShell = () => {{ if (customFrame && document.documentElement) document.documentElement.dataset.nativeShell = ''; }};
             markShell();
             if (customFrame && !document.documentElement) document.addEventListener('readystatechange', markShell, {{ once: true }});
             const native = window.__oipNative = {{ token: '{}', bench: {}, graphics: '{}', query: window.oipQuery, submit,
                 pickFolder: window.__oipPage.pickFolder,
+                ...(hasNativeMouse3d ? {{
+                    mouse3d: {{
+                        devices: () => [...mouse3dDevices.values()],
+                        subscribe(fn) {{
+                            mouse3dListeners.add(fn);
+                            if (!mouse3dAsked) {{ mouse3dAsked = true; mouse3dReady(); }}
+                            return () => mouse3dListeners.delete(fn);
+                        }},
+                    }},
+                }} : {{}}),
                 ...(customFrame ? {{
                     window: {{
                         minimize: (panel = '') => winCmd('minimize', panel),
@@ -190,11 +279,11 @@ fn install(context: &V8Context, frame: &Frame, grant: &Grant) {
                 }},
             }};
             if (native.bench) native.times = window.oipTimes;
-            for (const name of ['oipQuery', 'oipSubmit', 'oipOnReply', 'oipClosed', 'oipTimes', 'oipHold', 'oipColour', 'oipFolder', 'oipWindow']) delete window[name];
+            for (const name of ['oipQuery', 'oipSubmit', 'oipOnReply', 'oipClosed', 'oipTimes', 'oipHold', 'oipColour', 'oipFolder', 'oipWindow', 'oipOnMouse3d', 'oipMouse3dReady']) delete window[name];
             if (native.bench) localStorage.setItem('oip-web/tutorial-done', '1');
         }})();
         {}"#,
-        cfg!(windows), grant.token, grant.bench, crate::viewport::graphics(), include_str!("../services/bridge.js")
+        cfg!(windows), super::mouse3d::SUPPORTED && !grant.bench, grant.token, grant.bench, crate::viewport::graphics(), include_str!("../services/bridge.js")
     ));
 }
 
@@ -216,12 +305,24 @@ wrap_v8_handler! {
                 tell(&self.frame, "oip-folder", |_| 1);
                 return 1;
             }
+            if name == "oipMouse3dReady" {
+                tell(&self.frame, "oip-mouse3d-ready", |_| 1);
+                return 1;
+            }
             let Some(args) = args else { return 0 };
             if name == "oipOnReply" {
                 let [Some(callback)] = args else { return 0 };
                 if callback.is_function() != 0 && let Some(context) = v8_context_get_current_context() {
                     let fid = text(self.frame.identifier());
                     REPLIES.with_borrow_mut(|all| all.insert(fid, (context, callback.clone())));
+                }
+                return 1;
+            }
+            if name == "oipOnMouse3d" {
+                let [Some(callback)] = args else { return 0 };
+                if callback.is_function() != 0 && let Some(context) = v8_context_get_current_context() {
+                    let fid = text(self.frame.identifier());
+                    MOUSE3D.with_borrow_mut(|all| all.insert(fid, (context, callback.clone())));
                 }
                 return 1;
             }
@@ -364,6 +465,7 @@ pub enum Told {
     Hold(bool),
     Colour(f64, f64),
     Folder,
+    Mouse3dReady,
     Editing(bool),
     Window { action: String, panel: String },
 }
@@ -379,6 +481,7 @@ pub fn receive(frame: &Frame, message: &ProcessMessage, host: Option<&Host>) -> 
         return Some(Told::Colour(list.double(0), list.double(1)));
     }
     if name == "oip-folder" { return Some(Told::Folder); }
+    if name == "oip-mouse3d-ready" { return Some(Told::Mouse3dReady); }
     if name == "oip-window" {
         let list = message.argument_list()?;
         return Some(Told::Window { action: text(list.string(0)), panel: text(list.string(1)) });

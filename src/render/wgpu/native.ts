@@ -6,6 +6,18 @@ import type { Rect } from '../scene/projection'
 import { rowOf, type ScenePort, type SceneTable } from '../scene/table'
 import { compactAttachments } from './nativeAttachments'
 
+export interface NativeMouse3dDevice {
+  readonly id: number
+  readonly vendorId: number
+  readonly productId: number
+  readonly name: string
+}
+
+export type NativeMouse3dEvent =
+  | ({ readonly kind: 'connect' } & NativeMouse3dDevice)
+  | { readonly kind: 'disconnect'; readonly id: number }
+  | { readonly kind: 'report'; readonly id: number; readonly reportId: number; readonly data: Uint8Array }
+
 interface NativeHost {
   token: string
   bench?: boolean
@@ -17,6 +29,11 @@ interface NativeHost {
   query?: (sequence: number, buffer: ArrayBuffer, offset: number, length: number) => ArrayBuffer | string
   /** Sends a small binary command batch over CEF IPC without touching HTTP. */
   submit?: (sequence: number, buffer: ArrayBuffer, offset: number, length: number) => Promise<ArrayBuffer>
+  /** Native OS Raw Input 3D mouse stream on supported desktop platforms. */
+  mouse3d?: {
+    devices(): NativeMouse3dDevice[]
+    subscribe(listener: (event: NativeMouse3dEvent) => void): () => void
+  }
   picks?: { direct: number; ordered: number; reused: number; concurrent: number; previews: number }
   drag?: { binds: number; roots: number; moves: number; rows: number; bytes: number }
   forwarded?: number

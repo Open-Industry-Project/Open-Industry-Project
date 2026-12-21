@@ -1,8 +1,8 @@
 //! Window messages that winit answers itself or drops.
 #[cfg(windows)]
 mod imp {
-    use super::super::{client::View, input};
-    use cef::{BrowserHost, ImplBrowserHost};
+    use super::super::{client::View, input, mouse3d::NativeMouse3d};
+    use cef::{Browser, BrowserHost, ImplBrowserHost};
     use std::{cell::Cell, ptr::null_mut, sync::{Arc, atomic::Ordering}};
     use windows::{
         Win32::{
@@ -23,9 +23,10 @@ mod imp {
         UI::{
             Input::KeyboardAndMouse::{EnableWindow, VK_ESCAPE, VK_MENU},
             WindowsAndMessaging::{
-                HTCLIENT, IDC_ARROW, IDC_NO, LoadCursorW, SetCursor, WM_CHAR, WM_DEADCHAR, WM_ENABLE, WM_KEYDOWN, WM_KEYUP,
-                WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
-                WM_POINTERUP, WM_POINTERUPDATE, WM_SETCURSOR, WM_SYSCHAR, WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+                HTCLIENT, IDC_ARROW, IDC_NO, LoadCursorW, SetCursor, WM_CHAR, WM_DEADCHAR, WM_ENABLE, WM_INPUT,
+                WM_INPUT_DEVICE_CHANGE, WM_KEYDOWN, WM_KEYUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN,
+                WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE, WM_SETCURSOR,
+                WM_SYSCHAR, WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
             },
         },
     };
@@ -39,6 +40,7 @@ mod imp {
         taken: Cell<bool>,
         host: BrowserHost,
         view: Arc<View>,
+        mouse3d: Option<NativeMouse3d>,
     }
 
     pub struct Hooks {
@@ -48,14 +50,23 @@ mod imp {
 
     impl Hooks {
         /// Call on the thread that owns the window.
-        pub fn new(hwnd: isize, host: BrowserHost, view: Arc<View>) -> Self {
+        pub fn new(hwnd: isize, browser: Browser, host: BrowserHost, view: Arc<View>) -> Self {
+            let mouse3d = (view.panel.is_none() && view.bench.is_none()).then(|| NativeMouse3d::new(hwnd, browser));
             let hwnd = HWND(hwnd as _);
             let state = Box::new(State {
-                cursor: Cell::new(standard(true)), alt: Cell::default(), pinch: Cell::default(), taken: Cell::default(), host, view,
+                cursor: Cell::new(standard(true)), alt: Cell::default(), pinch: Cell::default(), taken: Cell::default(),
+                host, view, mouse3d,
             });
             // SAFETY: the box keeps its address, and Drop removes the hook first.
             unsafe { let _ = SetWindowSubclass(hwnd, Some(message), 1, &raw const *state as usize); }
             Self { hwnd, state }
+        }
+
+        /// Re-announce attached 3D mice once the page installs its native listener.
+        pub fn mouse3d_ready(&self) {
+            if let Some(mouse3d) = &self.state.mouse3d {
+                mouse3d.ready();
+            }
         }
 
         /// Zero hides the pointer.
@@ -146,6 +157,12 @@ mod imp {
             }
             // Windows took a finger away for a gesture of its own.
             WM_POINTERCAPTURECHANGED => input::lost(&state.host, wparam.0 as i32 & 0xffff),
+            WM_INPUT => if state.mouse3d.as_ref().is_some_and(|m| m.on_input(lparam.0)) {
+                return LRESULT(0);
+            },
+            WM_INPUT_DEVICE_CHANGE => if let Some(m) = &state.mouse3d {
+                m.on_device_change(wparam.0, lparam.0);
+            },
             WM_KEYDOWN | WM_SYSKEYDOWN => state.alt.set(false),
             WM_KEYUP | WM_SYSKEYUP => state.alt.set(wparam.0 == usize::from(VK_MENU)),
             // Alt and digits on the keypad type a character as Alt comes up. It
@@ -163,15 +180,17 @@ mod imp {
 #[cfg(unix)]
 mod imp {
     use super::super::client::View;
-    use cef::BrowserHost;
+    use cef::{Browser, BrowserHost};
     use std::sync::Arc;
 
     pub struct Hooks;
 
     impl Hooks {
-        pub fn new(_hwnd: isize, _host: BrowserHost, _view: Arc<View>) -> Self {
+        pub fn new(_hwnd: isize, _browser: Browser, _host: BrowserHost, _view: Arc<View>) -> Self {
             Self
         }
+
+        pub fn mouse3d_ready(&self) {}
 
         #[allow(dead_code)]
         pub fn cursor(&self, _cursor: isize) {}

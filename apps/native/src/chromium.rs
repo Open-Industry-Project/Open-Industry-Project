@@ -10,6 +10,7 @@ mod input;
 mod keys;
 #[cfg(target_os = "macos")]
 mod mac;
+mod mouse3d;
 mod overlay;
 #[cfg(unix)]
 pub(crate) mod overlay_unix;
@@ -76,6 +77,7 @@ enum Page {
     Draggable(Vec<frame::DragRegion>),
     Hold(bool),
     Colour(f64, f64),
+    Mouse3dReady,
     Editing(bool),
     /// A question, or a message if there is nothing to choose.
     Ask { text: String, choice: bool, answer: JsdialogCallback },
@@ -136,6 +138,7 @@ impl WindowState {
             Page::Title(title) if self.view.panel.is_some() => self.window.set_title(&title),
             Page::Title(title) => self.window.set_title(&format!("{title} · Native")),
             Page::Hold(on) => self.input.hold(on),
+            Page::Mouse3dReady => self.input.mouse3d_ready(),
             Page::Colour(x, y) => {
                 let Bounds { hwnd, scale, .. } = *self.view.bounds.lock().unwrap();
                 let colour = colour::at(hwnd, (x * scale) as i32, (y * scale) as i32).unwrap_or_default();

@@ -512,7 +512,7 @@ export class Session {
     this.callbacks.onFrame(dt)
     if (this.closed) return
     this.factory.relax(dt)
-    this.navigation.tick(dt)
+    this.navigation.tick(dt, !!head || !!this.headset?.presenting)
     this.walk.tick(dt, head)
     const p = this.navigation.camera
     this.warehouse.update(p.eye, p.forward, p.ortho, dt, this.navigation.pilot)

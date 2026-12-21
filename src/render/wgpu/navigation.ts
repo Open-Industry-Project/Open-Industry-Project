@@ -9,6 +9,8 @@ import { centre, type Queries } from '../scene/queries'
 import { WHEEL_ZOOM, wheelZoomLog, zoomAt } from '../scene/wheel'
 import { Freelook } from '../viewport/freelook'
 import { snapOrbitAngles } from '../viewport/orbitSnap'
+import type { Mouse3dMotion } from '../../core/mouse3d'
+import { applyMouse3d, Mouse3dNavState, pickMouse3dPivot, setMouse3dMotion } from './mouse3d'
 
 type XY = { x: number; y: number }
 type Orbit = { start: Projection; auto: boolean; pivot: Vec3; theta: number; phi: number; action: 'orbit' | 'pan'; finish?: () => void }
@@ -20,6 +22,7 @@ function perspective(p: Projection) { return p.ortho ? 'orthographic' : 'perspec
 
 export class Navigation {
   private readonly flight: Freelook
+  private readonly mouse3d = new Mouse3dNavState()
   private readonly pointers = new Map<number, XY>()
   private readonly detach = new AbortController()
   private orbit?: Orbit
@@ -48,6 +51,8 @@ export class Navigation {
     canvas.style.touchAction = 'none'
     canvas.addEventListener('pointerdown', this.down, { signal, capture: true })
     canvas.addEventListener('pointermove', this.move, { signal })
+    canvas.addEventListener('pointermove', this.trackPointer, { signal })
+    canvas.addEventListener('pointerleave', this.clearPointer, { signal })
     canvas.addEventListener('lostpointercapture', this.up, { signal })
     window.addEventListener('pointerup', this.up, { signal })
     window.addEventListener('pointercancel', this.up, { signal })
@@ -218,6 +223,19 @@ export class Navigation {
     finish?.()
   }
 
+  setMouse3dMotion(m: Mouse3dMotion | null) {
+    setMouse3dMotion(this.mouse3d, m)
+    if (m) this.wake()
+  }
+
+  private readonly trackPointer = (e: PointerEvent) => {
+    this.mouse3d.pointer = { x: e.clientX, y: e.clientY }
+  }
+
+  private readonly clearPointer = () => {
+    this.mouse3d.pointer = null
+  }
+
   private readonly release = () => this.end()
 
   private readonly key = (e: KeyboardEvent) => {
@@ -285,8 +303,19 @@ export class Navigation {
     this.wake()
   }
 
-  tick(dt: number) {
+  tick(dt: number, vrPresenting = false) {
     if (this.pilot) return
+    applyMouse3d(this.mouse3d, {
+      camera: () => this.camera,
+      blocked: vrPresenting || this.flight.isPanning || !!this.orbit,
+      flying: this.flight.active,
+      flySpeed: this.flight.flySpeed,
+      onStart: () => { this.interrupt(); this.stopFollow() },
+      pickPivot: (pointer) => pickMouse3dPivot(this.camera, this.queries, this.selection, pointer),
+      applyPose: (pose) => this.change(pose),
+      turn: (dYaw, dPitch) => this.flight.turn(dYaw, dPitch),
+      translate: (by) => this.change(moved(this.camera, by)),
+    }, dt)
     if (this.flight.active) return this.flight.update(dt)
     if (this.following) this.updateFollow(this.following)
     const a = this.transition
@@ -310,7 +339,7 @@ export class Navigation {
       const p = this.camera
       if (dot(right, p.right) + dot(up, p.up) + dot(forward, p.forward) < 1 + 2 * Math.cos(0.01)) this.projection('perspective')
     }
-    if (this.settle && !this.orbit && !this.zoom && !this.transition && !this.following) {
+    if (this.settle && !this.orbit && !this.zoom && !this.transition && !this.following && !this.mouse3d.active) {
       this.settle = Math.max(0, this.settle - dt)
       if (!this.settle) this.onCameraSettled?.(this.camera.pose, this.mode)
     }

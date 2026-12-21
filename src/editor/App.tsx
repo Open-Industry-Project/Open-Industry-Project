@@ -72,6 +72,7 @@ import { GuardOpeningsBanner } from './components/GuardOpeningsBanner'
 import { EditorController } from './controller'
 import { connectDesktopAgent } from './agent/desktopAgent'
 import { connectLiveLink, liveCameras } from './links/liveLink'
+import { dismissMouse3dNotice, startMouse3d } from './mouse3d/lazyStart'
 import type { AgentSession } from './agent/agentSession'
 import { discardUnopenedProject, downloadProject, downloadUnopenedProject, savedWorkingCopyText } from './project/projectFile'
 import { DEMO_SCENE_NAME } from './demo/demoInfo'
@@ -429,6 +430,7 @@ function nullView(): IRenderView {
     isFollowing: () => false,
     isNavigating: () => false,
     ownsFlightControls: () => false,
+    setMouse3dMotion() {},
     cameraPose: () => ({ px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 }),
     lookPose: () => ({ px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 }),
     zoomWheel() {},
@@ -1026,6 +1028,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
       // Desktop only: serve the agent tools to the shell's MCP server (agent/desktopAgent.ts, docs/agent-tools.md)
       const stopAgent = connectDesktopAgent(store, ctrl, setAgentSession)
       const stopLiveLink = connectLiveLink(() => ctrl.liveSource(), ctrl.liveChanges(), liveCameras(v.cameraFeeds, () => ctrl.liveSource().state.time))
+      const stopMouse3d = startMouse3d({ store, view: v, runCommand })
       if (import.meta.env.DEV || new URLSearchParams(location.search).has('hook')) {
         const hook = (window.__oip ??= {})
         Object.assign(hook, {
@@ -1141,6 +1144,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
         pkgSource?.disconnect()
         stopAgent()
         stopLiveLink()
+        stopMouse3d()
         stopOpenRequests()
         stopFileOpens()
         stopDemoFork()
@@ -1725,6 +1729,13 @@ export function App({ store, sim, ctrlRef }: AppProps) {
           onDismiss={() => store.dismissSaveNotice()}
           onAction={(command) => runCommand(command)}
           testId="save-notice"
+          tone="info"
+        />
+        <NoticeToast
+          notice={state.mouse3dNotice}
+          onDismiss={() => dismissMouse3dNotice(store)}
+          onAction={(command) => runCommand(command)}
+          testId="mouse3d-notice"
           tone="info"
         />
         <TranslateToast />

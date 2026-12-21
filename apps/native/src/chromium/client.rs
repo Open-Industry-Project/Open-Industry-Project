@@ -325,6 +325,7 @@ wrap_client! {
                 Some(bridge::Told::Hold(on)) => self.view.page(browser, Page::Hold(on)),
                 Some(bridge::Told::Colour(x, y)) => self.view.page(browser, Page::Colour(x, y)),
                 Some(bridge::Told::Folder) => if let Some(browser) = browser { pick(browser.clone(), self.view.clone()); },
+                Some(bridge::Told::Mouse3dReady) => self.view.page(browser, Page::Mouse3dReady),
                 Some(bridge::Told::Editing(on)) => self.view.page(browser, Page::Editing(on)),
                 Some(bridge::Told::Window { action, panel }) => self.view.tell(Notice::Window { action, panel }),
                 None => {}

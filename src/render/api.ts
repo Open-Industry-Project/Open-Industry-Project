@@ -564,6 +564,12 @@ export interface IRenderView {
   /** Flight reserves boost and speed controls from the initial right press. */
   ownsFlightControls(): boolean
 
+  /**
+   * Latest 3D mouse motion in [-1, 1] per camera axis (+tx right, +ty up, +tz forward, +rx pitch up,
+   * +ry yaw left, +rz roll unused). Integrated per frame; reports older than 250 ms read as zero.
+   */
+  setMouse3dMotion(m: { tx: number; ty: number; tz: number; rx: number; ry: number; rz: number } | null): void
+
   /** current camera position + orbit target, for detecting whether the view has moved */
   cameraPose(): { px: number; py: number; pz: number; tx: number; ty: number; tz: number }
   /** where the camera comes to rest: the end of the ease in flight, or cameraPose() when there is none */

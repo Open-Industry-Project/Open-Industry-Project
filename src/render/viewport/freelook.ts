@@ -109,6 +109,19 @@ export class Freelook {
     return this.panning
   }
 
+  /** Flight speed in m/s, boost included. */
+  get flySpeed(): number {
+    return this.speed * (this.boostKeys.size ? BOOST : 1)
+  }
+
+  /** Turn look direction by radians (+yaw left, +pitch up). */
+  turn(dYaw: number, dPitch: number): void {
+    if (!this.isActive) return
+    this.yaw += dYaw
+    this.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, this.pitch + dPitch))
+    this.applyRotation()
+  }
+
   /** pilot mode owns the pointer lock; suspend RMB-fly (and its lock listeners) while it runs */
   setSuspended(suspended: boolean): void {
     this.suspended = suspended
@@ -144,7 +157,7 @@ export class Freelook {
     const right: Vec3 = [Math.cos(this.yaw), 0, -Math.sin(this.yaw)]
     const m = plus(times(this.camera.forward(), f), times(right, r))
     m[1] += up
-    this.camera.translate(times(unit(m), this.speed * (this.boostKeys.size ? BOOST : 1) * dt))
+    this.camera.translate(times(unit(m), this.flySpeed * dt))
   }
 
   dispose(): void {

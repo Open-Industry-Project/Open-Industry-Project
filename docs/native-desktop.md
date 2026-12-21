@@ -216,6 +216,10 @@ The native host supplies the window functions that CEF needs in windowless mode.
   receive typed characters directly.
 - **Pens.** The host uses Windows mouse events for pen input because winit
   reports the pen as a finger.
+- **3D mice.** [mouse3d.rs](../apps/native/src/chromium/mouse3d.rs) registers for
+  Windows Raw Input multi-axis controllers (`0x01:0x08`) while focused and forwards
+  HID reports and hot-plug events over CEF IPC (`window.__oipNative.mouse3d`). See
+  [3D mouse](mouse3d.md).
 - **Shortcuts.** The page handles New, Open and the simulation keys
   F5, Shift+F5, F6 and F7. Menu-only keys such as F11 and Ctrl+Shift+W
   are inactive because the window has no native menu bar.

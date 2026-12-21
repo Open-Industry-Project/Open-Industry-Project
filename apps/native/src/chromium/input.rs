@@ -177,7 +177,7 @@ impl Input {
     /// Call on the thread that owns the window.
     pub fn new(window: Arc<Window>, hwnd: isize, browser: Browser, host: BrowserHost, view: Arc<View>) -> Self {
         Self {
-            hooks: Hooks::new(hwnd, host.clone(), view.clone()),
+            hooks: Hooks::new(hwnd, browser.clone(), host.clone(), view.clone()),
             _files: drag::Target::new(hwnd, host.clone(), view.clone())
                 .inspect_err(|error| eprintln!("No file drops: {error}")).ok(),
             at: pointer(&view).unwrap_or_default(),
@@ -193,6 +193,10 @@ impl Input {
     pub fn cursor(&mut self, cursor: isize) {
         self.cursor = cursor;
         self.show_cursor();
+    }
+
+    pub fn mouse3d_ready(&self) {
+        self.hooks.mouse3d_ready();
     }
 
     pub fn show_cursor(&self) {

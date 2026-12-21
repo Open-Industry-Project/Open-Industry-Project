@@ -178,6 +178,7 @@ class WgpuView implements IRenderView {
   isFollowing() { return this.nav.follows }
   isNavigating() { return this.nav.navigating }
   ownsFlightControls() { return this.nav.ownsFlightControls }
+  setMouse3dMotion(m: Parameters<IRenderView['setMouse3dMotion']>[0]) { this.nav.setMouse3dMotion(m) }
   cameraPose() { return { ...this.nav.camera.pose } }
   restingPose() { return { ...this.nav.resting } }
   lookPose() { return this.cameraPose() }

@@ -12,6 +12,7 @@ import { NavigationCategory } from './NavigationCategory'
 import { PartsCategory } from './PartsCategory'
 import { Group, keepKeys, RevealProvider, Row, SearchScopeProvider, SM, type SettingsCategory } from './shared'
 import { ShortcutsSection } from './ShortcutsSection'
+import { Mouse3dGroup } from './Mouse3dGroup'
 
 const M = defineMessages('settings', {
   settings: 'Settings',
@@ -22,6 +23,7 @@ const M = defineMessages('settings', {
   noSettingMatch: 'No setting matches “{query}”',
   catGeneral: 'General',
   catNavigation: 'Navigation',
+  catInput: 'Input devices',
   catParts: 'Parts',
   catCollaboration: 'Collaboration',
   catConnections: 'Connections',
@@ -65,6 +67,7 @@ export type SettingsTab = 'preferences' | 'shortcuts'
 const CATEGORY_LABEL: Record<SettingsCategory, MessageId> = {
   general: M.catGeneral,
   navigation: M.catNavigation,
+  input: M.catInput,
   parts: M.catParts,
   collaboration: M.catCollaboration,
   connections: M.catConnections,
@@ -222,6 +225,8 @@ export function SettingsWindow({ store, state, initialTab = 'shortcuts', onClose
         return <GeneralCategory />
       case 'navigation':
         return <NavigationCategory store={store} state={state} />
+      case 'input':
+        return <Mouse3dGroup />
       case 'parts':
         return <PartsCategory />
       case 'collaboration':
