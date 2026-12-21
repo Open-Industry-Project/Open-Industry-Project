@@ -226,6 +226,18 @@ fn env_brdf(rough: f32, nv: f32) -> vec2f {
     return max(vec2f(0.), vec2f(-1.04, 1.04) * a004 + r.zw);
 }
 
+// Coloured multi-bounce AO keeps bright painted cavities from crushing grey.
+fn multi_bounce_ao(ao: f32, albedo: vec3f) -> vec3f {
+    let a = 2.0404 * albedo - .3324;
+    let b = -4.7951 * albedo + .6417;
+    let c = 2.7552 * albedo + .6903;
+    return saturate(max(vec3f(ao), ((ao * a + b) * ao + c) * ao));
+}
+
+fn specular_occlusion(nv: f32, ao: f32, rough: f32) -> f32 {
+    return saturate(pow(nv + ao, exp2(-16. * rough - 1.)) - 1. + ao);
+}
+
 // Match dielectric dome reflections to the 1/PI diffuse sky while keeping
 // overhead fixtures crisp on curved paint and preserving calibrated steel.
 fn room_radiance(normal: vec3f, eye: vec3f, rough: f32, metal: f32) -> vec3f {
@@ -418,12 +430,23 @@ fn radiance(p: Surface, front: bool, film: bool, mask: bool, mirror: bool) -> ve
         let fss_ess = base * dfg.x + vec3f(dfg.y);
         let spec_env = fss_ess + fss_ess * f_avg * ems / max(vec3f(1e-4), 1. - f_avg * ems);
         let energy_comp = 1. + base * (1. / max(ess, .1) - 1.);
+        var indirect_ao = vec3f(1.);
+        var direct_ao = 1.;
+        var spec_ao = 1.;
+        if (ao < .999) {
+            indirect_ao = multi_bounce_ao(ao,albedo);
+            let nl = max(key,max(dot(n,fill_light),0.));
+            direct_ao = saturate(nl + 2. * ao * ao - 1.);
+            spec_ao = specular_occlusion(nv,ao,rough);
+        }
         let diffuse_energy = select(1. - spec_env, vec3f(1.), film);
-        lit = albedo * (lights.sky * diffuse_energy + lights.key + lights.fill) * (ao * (1. - metal) * .31831);
+        let indirect_diffuse = lights.sky * indirect_ao * diffuse_energy;
+        let direct_diffuse = (lights.key + lights.fill) * direct_ao;
+        lit = albedo * (indirect_diffuse + direct_diffuse) * ((1. - metal) * .31831);
         lit += (lights.key * specular(n,view,main_light,base,rough)
-              + lights.fill * specular(n,view,fill_light,base,rough)) * energy_comp;
+              + lights.fill * specular(n,view,fill_light,base,rough)) * (energy_comp * direct_ao);
         if (!film) {
-            lit += room_radiance(n,view,rough,metal) * spec_env;
+            lit += room_radiance(n,view,rough,metal) * (spec_env * spec_ao);
         }
     }
     if (p.layers.y > 0u && !floor_tile) {
