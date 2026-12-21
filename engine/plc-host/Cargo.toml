@@ -1,0 +1,31 @@
+[package]
+name = "oip-plc-host"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+embedded = []
+
+[dependencies]
+oip-plc-compiler = { path = "../plc-compiler", features = ["embedded"] }
+oip-runtime = { path = "../runtime", features = ["embedded"] }
+ryu-js = "0.2.2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+libm = "0.2.16"
+oip-axis = { path = "../axis" }
+wasmtime = { version = "48.0.12", default-features = false, features = ["cranelift", "runtime", "std"] }
+oip-plc-text = { path = "../plc-text" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

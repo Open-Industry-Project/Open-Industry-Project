@@ -1,0 +1,130 @@
+//! The feed controller stores the clock and random stream per placement.
+//! Each due row selects an immutable palette entry and mark record.
+use super::{Feed, Release, Tags};
+use serde::Deserialize;
+use std::sync::Arc;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Settings {
+    seed: u32,
+    rate: f64,
+    fixed: bool,
+    #[serde(default)]
+    colors: Vec<[f64; 3]>,
+    #[serde(default)]
+    marks: Vec<Tags>,
+    #[serde(default)]
+    shuffle: bool,
+    #[serde(default)]
+    turn: f64,
+    #[serde(default)]
+    spread: f64,
+    #[serde(default)]
+    random_size: bool,
+}
+
+const HEADER: usize = 22;
+const STRIDE: usize = 6;
+
+#[derive(Deserialize)]
+#[serde(from = "Settings")]
+pub(super) struct Variation {
+    data: [f64; HEADER + 8 * STRIDE],
+    colors: Vec<[f64; 3]>,
+    marks: Vec<Option<Arc<Tags>>>,
+}
+
+impl From<Settings> for Variation {
+    fn from(settings: Settings) -> Self {
+        let mut data = [0.; HEADER + 8 * STRIDE];
+        data[4] = settings.rate;
+        data[5] = settings.fixed.into();
+        data[8] = settings.shuffle.into();
+        data[9] = settings.colors.len() as f64;
+        data[10] = settings.marks.len() as f64;
+        data[11] = settings.turn;
+        data[12] = settings.spread;
+        data[13] = settings.random_size.into();
+        data[14] = 1.;
+        data[15] = settings.seed.into();
+        Self {
+            data,
+            colors: settings.colors,
+            marks: settings
+                .marks
+                .into_iter()
+                .map(|m| (!m.is_empty()).then(|| Arc::new(m)))
+                .collect(),
+        }
+    }
+}
+
+impl Feed {
+    pub(super) fn bind_variation(&mut self) -> Result<(), String> {
+        let Some(v) = &mut self.variation else {
+            return Ok(());
+        };
+        let spec = Arc::make_mut(&mut self.source.spec);
+        let pallet = spec.kind == 1;
+        if v.data[13] != 0. {
+            let supported = match (spec.soft, &spec.shell) {
+                (false, None) => true,
+                (true, Some(shell)) => shell.has_box_topology(),
+                _ => false,
+            };
+            if spec.kind != 0
+                || spec.product != "oip.box"
+                || !supported
+                || !spec.sensor.is_empty()
+                || spec.pieces.len() != 1
+                || spec.pieces[0].geometry.len() != 6
+                || spec.pieces[0].geometry[1] != 0.
+            {
+                return Err(format!(
+                    "{} needs a box with standard geometry for random sizing",
+                    self.source.id
+                ));
+            }
+            spec.sampled_box = true;
+        }
+        v.data[3] = pallet.into();
+        v.data[6] = self.rearm.into();
+        v.data[7] = self.keep_spacing.into();
+        Ok(())
+    }
+}
+
+impl Variation {
+    pub(super) fn advance(
+        &mut self,
+        dt: f64,
+        used: bool,
+        enabled: bool,
+    ) -> Result<(usize, f64), String> {
+        let d = &mut self.data;
+        d[0] = dt;
+        d[1] = used.into();
+        d[2] = enabled.into();
+        if !oip_signals::builtin::step(6, d) {
+            return Err("Invalid feed state".into());
+        }
+        Ok((d[21] as usize, d[19]))
+    }
+
+    pub(super) fn select(&self, index: usize, item: &mut Release) {
+        let at = HEADER + index * STRIDE;
+        let row = &self.data[at..at + STRIDE];
+        if let Some(&rgb) = self.colors.get(row[0] as usize) {
+            item.color = rgb;
+        }
+        if let Some(marks) = self.marks.get(row[1] as usize) {
+            item.marks = marks.clone();
+        }
+        item.yaw = row[2];
+        if self.data[13] != 0. {
+            item.half = [row[3] * 0.5, row[4] * 0.5, row[5] * 0.5];
+            item.floor = -item.half[1];
+        }
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "oip-robot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+libm = { version = "=0.2.16", default-features = false }
+oip-motion = { path = "../motion", features = ["embedded"] }
+bytemuck = "1.25"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

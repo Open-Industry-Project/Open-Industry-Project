@@ -1,0 +1,12 @@
+[package]
+name = "oip-rigid"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+glam = { version = "=0.33.12", features = ["libm", "scalar-math"] }
+
+# Enabling std here also changes which float methods glamx uses for inertia.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+glam = { version = "=0.33.12", default-features = false, features = ["f64", "libm", "scalar-math"] }

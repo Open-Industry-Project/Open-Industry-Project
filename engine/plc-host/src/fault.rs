@@ -1,0 +1,206 @@
+//! The first eight arena bytes describe a compiler-generated fault. A host
+//! trap without this marker keeps its original error.
+pub struct ScanFault {
+    pub body: u32,
+    pub offset: u32,
+    pub(crate) kind: u32,
+    pub(crate) detail: u32,
+    pub(crate) wide: u64,
+}
+
+impl ScanFault {
+    // An import or fuel trap has no fault marker. Discard any copy count
+    // before handing the partial arena back to the controller.
+    pub(crate) fn from_trap(arena: &mut [u8]) -> Option<Self> {
+        let header = arena.first_chunk_mut::<8>()?;
+        if header[..4] == [0; 4] {
+            header[4..].fill(0);
+            return None;
+        }
+        Self::read(arena)
+    }
+
+    pub fn read(arena: &[u8]) -> Option<Self> {
+        let header = arena.first_chunk::<8>()?;
+        let tag = u32::from_le_bytes(header[..4].try_into().unwrap());
+        let kind = (tag >> 16).checked_sub(0x5750)?;
+        if !matches!(kind, 0..=23 | 30..=45) {
+            return None;
+        }
+        let detail = u32::from_le_bytes(header[4..].try_into().unwrap());
+        let mut wide = 0;
+        let offset = if matches!(kind, 36 | 37 | 40 | 41) {
+            let data = arena.get(detail as usize..)?.first_chunk::<12>()?;
+            wide = u64::from_le_bytes(data[..8].try_into().unwrap());
+            u32::from_le_bytes(data[8..].try_into().unwrap())
+        } else if kind == 38 {
+            detail & 0xffffff
+        } else if matches!(kind, 13 | 14 | 39) {
+            detail & 65535
+        } else {
+            detail
+        };
+        Some(Self {
+            body: tag & 65535,
+            offset,
+            kind,
+            detail,
+            wide,
+        })
+    }
+
+    pub(crate) fn describe(self, cause: impl FnOnce() -> String) -> String {
+        let Self {
+            body,
+            offset,
+            kind,
+            detail,
+            wide,
+        } = self;
+        let value = (detail as i32) >> 16;
+        let message = match kind {
+            0..=3 => "loop iteration limit exceeded".to_owned(),
+            4 | 6 => "division by zero".to_owned(),
+            5 => "MOD by zero".to_owned(),
+            7 => "TIME_OF_DAY before midnight".to_owned(),
+            8 => "TIME_OF_DAY past midnight".to_owned(),
+            9 => "DATE_AND_TIME before 1970-01-01".to_owned(),
+            10 => "DATE_AND_TIME past 2106-02-07-06:28:15".to_owned(),
+            11 => "a REF_TO that is NULL was dereferenced".to_owned(),
+            12 => "call through an interface that refers to no instance".to_owned(),
+            13 => format!("array index {value} out of bounds"),
+            40 | 41 => {
+                let number = if kind == 40 {
+                    wide as i64 as f64
+                } else {
+                    wide as f64
+                };
+                format!(
+                    "array index {} out of bounds",
+                    ryu_js::Buffer::new().format_finite(number)
+                )
+            }
+            42 => cause(),
+            43 => "ARRAY[*] has no bound argument".to_owned(),
+            44 => "configuration value is outside the declared subrange".to_owned(),
+            45 => "whole-array copies exceeded 64 MiB in one program invocation".to_owned(),
+            14 => format!("{value} is outside the declared subrange"),
+            36 => format!("{} is outside the declared subrange", wide as i64),
+            37 => format!("{wide} is outside the declared subrange"),
+            15 => "ASSERT failed. The condition evaluated to FALSE.".to_owned(),
+            16 => "method calls nested deeper than 64: a method that calls itself without end?"
+                .to_owned(),
+            17 => "invalid character code".to_owned(),
+            18 => "DATE_AND_TIME before 1970-01-01, which a target's DT cannot hold".to_owned(),
+            19 => {
+                "DATE_AND_TIME past 2106-02-07-06:28:15, which a target's DT cannot hold".to_owned()
+            }
+            20 => "Only the owning task can unlock a mutex.".to_owned(),
+            21 => "Another task owns this mutex. Use TRYLOCK to test for contention.".to_owned(),
+            22 => "Mutex lock count overflow.".to_owned(),
+            23 => "This semaphore is busy. Use TRY_ACQUIRE to test for contention.".to_owned(),
+            30 => "LTOD before midnight".to_owned(),
+            31 => "LTOD past midnight".to_owned(),
+            32 => "LDT before 1970-01-01".to_owned(),
+            33 => "LDT past 2262-04-11-23:47:16.854775807".to_owned(),
+            34 => "duration does not fit in LTIME".to_owned(),
+            35 => "LTIME needs a finite scale factor".to_owned(),
+            38 => match detail >> 24 {
+                1 => "WSTRING needs an even number of bytes for UTF-16LE",
+                2 => "STRING cannot encode a NUL character in a zero-padded byte array",
+                3 => "WSTRING cannot encode a NUL character in a zero-padded byte array",
+                4 => "USTRING cannot encode a NUL character in a zero-padded byte array",
+                5 => "STRING contains a character outside Latin-1",
+                6 => "WSTRING contains an unpaired surrogate",
+                7 => "USTRING contains an unpaired surrogate",
+                8 => "invalid UTF-8 in byte array",
+                9 => "invalid UTF-16LE in byte array",
+                10 => "byte array has data following a NUL character",
+                _ => "invalid byte encoding",
+            }
+            .to_owned(),
+            39 => format!(
+                "text needs {} bytes, but the array holds fewer",
+                detail >> 16
+            ),
+            _ => unreachable!(),
+        };
+        format!("{message} (body {body}, offset {offset})")
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::ScanFault;
+    use crate::Program;
+    use oip_plc_compiler::Compiler;
+    use wasmtime::Result;
+
+    #[test]
+    fn copy_watchdog_covers_repeated_block_calls_and_resets_on_return() -> Result<()> {
+        let source = "VAR_GLOBAL Src, Dst : ARRAY[0..65535] OF BOOL; END_VAR
+            FUNCTION_BLOCK Transfer
+                VAR_EXTERNAL Src, Dst : ARRAY[0..65535] OF BOOL; END_VAR
+                Dst := Src;
+            END_FUNCTION_BLOCK
+            FUNCTION_BLOCK Driver
+                VAR op : Transfer; END_VAR
+                op();
+            END_FUNCTION_BLOCK
+            PROGRAM Main
+                VAR_EXTERNAL Src : ARRAY[0..65535] OF BOOL; END_VAR
+                VAR n, i, completed : DINT; done : BOOL; run : Driver; END_VAR
+                completed := 0; done := FALSE;
+                FOR i := 1 TO n DO
+                    Src[65535] := (i MOD 2) = 0;
+                    run();
+                    completed := i;
+                END_FOR;
+                IF n = 1024 THEN RETURN; END_IF;
+                done := TRUE;
+            END_PROGRAM";
+        let text = source.encode_utf16().collect::<Vec<_>>();
+        let image = Compiler::default()
+            .compile(&text)
+            .unwrap_or_else(|| panic!("{:?}", oip_plc_compiler::diagnose(&text)));
+        let mut program = Program::load(&image)?;
+        let offset = |n: usize| (image.base + image.main.fields[n].offset) as usize;
+        let request = offset(0)..offset(0) + 4;
+        let completed = offset(2)..offset(2) + 4;
+        program.arena_mut()[request.clone()].copy_from_slice(&1024i32.to_le_bytes());
+        for _ in 0..2 {
+            program.scan(1.)?;
+            assert_eq!(&program.arena()[completed.clone()], &1024i32.to_le_bytes());
+            assert_eq!(program.arena()[offset(3)], 0);
+            assert_eq!(&program.arena()[..8], &[0; 8]);
+        }
+        program.arena_mut()[request.clone()].copy_from_slice(&1025i32.to_le_bytes());
+        let error = program.scan(1.).unwrap_err().to_string();
+        assert!(
+            error.contains("whole-array copies exceeded 64 MiB"),
+            "{error}"
+        );
+        let fault = ScanFault::read(program.arena()).unwrap();
+        assert_eq!(
+            image.fault_site(fault.body, fault.offset),
+            Some((source.find("Dst := Src;").unwrap() as u32, None))
+        );
+        assert_eq!(&program.arena()[completed], &1024i32.to_le_bytes());
+        let last = |n: usize| 8 + image.globals.fields[n].offset as usize + 65535;
+        assert_eq!(program.arena()[last(0)], 0);
+        assert_eq!(program.arena()[last(1)], 1);
+        program.arena_mut()[request].copy_from_slice(&1i32.to_le_bytes());
+        program.scan(1.)?;
+        assert_eq!(&program.arena()[..8], &[0; 8]);
+        assert_eq!(program.arena()[offset(3)], 1);
+        assert_eq!(program.arena()[last(1)], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn unmarked_traps_clear_the_temporary_copy_count() {
+        let mut arena = [0, 0, 0, 0, 11, 22, 33, 44, 55];
+        assert!(ScanFault::from_trap(&mut arena).is_none());
+        assert_eq!(arena, [0, 0, 0, 0, 0, 0, 0, 0, 55]);
+    }
+}

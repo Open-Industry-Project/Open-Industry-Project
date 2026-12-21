@@ -1,0 +1,28 @@
+[package]
+name = "oip-script"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+oip-drawing = { path = "../drawing", default-features = false }
+serde_json = "1"
+
+[dev-dependencies]
+oip-drawing = { path = "../drawing" }
+oip-signals = { path = "../signals" }
+
+[features]
+embedded = []
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

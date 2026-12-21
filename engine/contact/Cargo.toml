@@ -1,0 +1,25 @@
+[package]
+name = "oip-contact"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+embedded = []
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+oip-motion = { path = "../motion", features = ["embedded"] }
+oip-rigid = { path = "../rigid" }
+smallvec = "1.16"
+oip-guided = { path = "../guided", features = ["embedded"] }
+wide = { version = "=1.8.0", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+parry3d = { version = "=0.31.1", features = ["enhanced-determinism"] }
+
+# Keep glamx on libm. Platform acos and cos change the principal axes of loaded pallets.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+parry3d = { version = "=0.31.1", default-features = false, features = ["required-features", "alloc", "enhanced-determinism"] }

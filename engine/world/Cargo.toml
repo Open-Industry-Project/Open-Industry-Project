@@ -1,0 +1,42 @@
+[package]
+name = "oip-world"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[dependencies]
+sha2 = "0.10"
+oip-script = { path = "../script", features = ["embedded"] }
+oip-drawing = { path = "../drawing", features = ["embedded"] }
+oip-components = { path = "../components", features = ["embedded"] }
+oip-project = { path = "../project" }
+serde = { version = "1", features = ["derive"] }
+indexmap = { version = "2", features = ["serde"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+bytemuck = "1.25"
+libm = "0.2.16"
+oip-recording = { path = "../recording", features = ["embedded"] }
+oip-observations = { path = "../observations", features = ["embedded"] }
+oip-flow = { path = "../flow", features = ["embedded"] }
+oip-guided = { path = "../guided", features = ["embedded"] }
+oip-guided-layout = { path = "../guided-layout" }
+oip-axis = { path = "../axis", features = ["embedded"] }
+ryu-js = "0.2.2"
+oip-cargo-geometry = { path = "../cargo-geometry", features = ["embedded"] }
+oip-kernel = { path = "../kernel", features = ["embedded"] }
+oip-contact = { path = "../contact", features = ["embedded"] }
+oip-signals = { path = "../signals" }
+oip-motion = { path = "../motion", features = ["embedded"] }
+oip-runtime = { path = "../runtime", features = ["embedded"] }
+oip-robot = { path = "../robot" }
+oip-plc-host = { path = "../plc-host", features = ["embedded"] }
+oip-plc-compiler = { path = "../plc-compiler", features = ["embedded"] }
+oip-part-geometry = { path = "../part-geometry", features = ["embedded"] }
