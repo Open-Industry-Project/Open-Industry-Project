@@ -161,6 +161,7 @@ try {
   assert.equal((await transportState()).flowArrows, !original.flowArrows)
   await page.keyboard.press('.')
   await click('Replay')
+  const idleStripHeight = await page.locator('.rec-strip').evaluate(el => el.getBoundingClientRect().height)
   await click('Play recording')
   await page.waitForFunction(() => {
     const r = window.__oip.controller.recording
@@ -181,10 +182,11 @@ try {
       const box = selector => document.querySelector(selector).getBoundingClientRect()
       const leftGap = box('.toolbar-run').left - box('.toolbar-left').right
       const rightGap = box('.toolbar-right').left - box('.toolbar-run').right
-      return { leftGap, rightGap, right: box('.toolbar-right').right, strip: box('.rec-strip').bottom, viewport: box('.viewport').top }
+      return { leftGap, rightGap, right: box('.toolbar-right').right, strip: box('.rec-strip').bottom, stripHeight: box('.rec-strip').height, viewport: box('.viewport').top }
     })
     console.log(width, bounds)
     assert.ok(bounds.leftGap >= 0 && bounds.rightGap >= 0)
+    if (width > 880) assert.equal(bounds.stripHeight, idleStripHeight, `strip height changed at ${width}px`)
     if (process.argv.includes('--shots') && [1280, 1366, 1152].includes(width)) {
       await page.locator('.toolbar').screenshot({ path: 'e2e/_dbg-toolbar-' + width + '.png' })
     }
@@ -205,7 +207,7 @@ try {
   await page.evaluate(() => window.__oip.controller.stop())
   await click('Replay')
   await click('Previous sample')
-  await click('Exit replay')
+  await click('Close timeline')
   const saved = page.waitForEvent('download')
   await command('Save Recording')
   assert.equal((await saved).suggestedFilename(), 'run.oiprec')

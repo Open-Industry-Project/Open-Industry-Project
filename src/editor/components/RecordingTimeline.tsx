@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { runCommand } from '../commands'
-import { watchKeysOf } from '../../core/watchTable'
 import { defineMessages, t, type MessageId } from '../../core/i18n'
 import type { EditorController } from '../controller'
 import { PLAYBACK_SPEEDS, recordingSaveError } from '../controller/recording'
@@ -23,9 +22,9 @@ const M = defineMessages('timeline', {
   inspect: 'Drag the timeline to inspect an earlier moment.',
   clear: 'Starting a new simulation clears the previous recording.',
   timeline: 'Recording time', previous: 'Previous sample', next: 'Next sample', play: 'Play recording',
-  pause: 'Pause recording playback', speed: 'Playback speed', live: 'Return to live', liveLabel: 'Live', returnHint: 'Return to the live frame. The simulation stays paused.', offset: '−{time} s', exit: 'Exit replay',
+  pause: 'Pause recording playback', speed: 'Playback speed', live: 'Return to live', liveLabel: 'Live', returnHint: 'Return to the live frame. The simulation stays paused.', offset: '−{time} s',
   reviewing: 'Replay', gap: 'Recording gap', failure: 'Recording stopped. The recorder failed or a snapshot exceeded the memory budget.',
-  history: 'Recorded Watch values', memory: '{used} of {limit} MiB', storage: 'Storage', duration: 'History',
+  memory: '{used} of {limit} MiB', storage: 'Storage', duration: 'History',
   limit: 'Up to 10 minutes of history. Older samples expire as storage fills.',
   signals: 'Watch selection', chosen: '{count} of 64', rate: 'Sample rate', hz: '{rate} Hz',
   clip: 'Save recording', from: 'From (s)', to: 'To (s)', save: 'Save clip', cancel: 'Cancel', empty: 'No samples in this interval.',
@@ -36,7 +35,7 @@ const M = defineMessages('timeline', {
   hint: 'Scrubbing pauses the simulation', close: 'Close timeline', marker: '{time} s · {message}',
   behind: 'Replay · {time} s behind live', stopped: 'Replay · {time} s before end',
   small: '{used} KiB of {limit} MiB',
-  name: 'Signal', value: 'Value', seconds: '{time} s',
+  seconds: '{time} s',
 })
 
 type Props = { controller: EditorController }
@@ -181,7 +180,6 @@ function Track({ controller }: Props) {
   useSyncExternalStore(subscribeKeymap, keymapRev)
   const speed = r.speed
   const speedKeys = [keyHint('sim.slower'), keyHint('sim.faster')].filter(Boolean).join(' / ')
-  const signals = useId()
   const running = controller.store.getState().running
   const time = r.cursor
   const progress = h.end > h.start ? Math.min(1, (time - h.start) / (h.end - h.start)) : 0
@@ -251,21 +249,25 @@ function Track({ controller }: Props) {
   }, [notes, parts, start, end, r])
   const cut = controller.sim.replayCut
   const cutLabel = cut ? replayCutLabel(cut) : null
-  const watch = r.review.branch ? undefined : r.preview?.watch
-  const keys = watch ? watchKeysOf(watch) : []
+  const endText = end.toFixed(3)
+  const offsetMinWidth = end >= 100 ? '7.4ch' : end >= 10 ? '6.4ch' : '5.5ch'
   return <div className="rec-strip" data-review={!!r.preview}>
     <div className="rec-transport">
-      <button title={withKey(t(M.previous), 'replay.previous')} aria-label={t(M.previous)} disabled={time <= start} onClick={() => runCommand('replay.previous')}><StepIcon back /></button>
-      <button data-tutorial="replay-play" aria-label={t(playing ? M.pause : M.play)} title={withKey(t(playing ? M.pause : M.play), 'sim.playPause')}
-        onClick={() => runCommand('replay.playPause')}>{playing ? <PauseIcon /> : <PlayIcon />}</button>
-      <button title={withKey(t(M.next), 'replay.next')} aria-label={t(M.next)} disabled={!r.review.branch && time >= end} onClick={() => runCommand('replay.next')}><StepIcon /></button>
-      <select value={speed} title={speedKeys ? `${t(M.speed)} (${speedKeys})` : t(M.speed)} aria-label={t(M.speed)} onChange={e => r.setSpeed(Number(e.target.value))}>
-        {PLAYBACK_SPEEDS.map(rate => <option key={rate} value={rate}>{rate}×</option>)}
-      </select>
+      <div className="rec-transport-btns segmented" role="group">
+        <button title={withKey(t(M.previous), 'replay.previous')} aria-label={t(M.previous)} disabled={time <= start} onClick={() => runCommand('replay.previous')}><StepIcon back /></button>
+        <button data-tutorial="replay-play" data-playing={playing || undefined} aria-label={t(playing ? M.pause : M.play)} title={withKey(t(playing ? M.pause : M.play), 'sim.playPause')}
+          onClick={() => runCommand('replay.playPause')}>{playing ? <PauseIcon /> : <PlayIcon />}</button>
+        <button title={withKey(t(M.next), 'replay.next')} aria-label={t(M.next)} disabled={!r.review.branch && time >= end} onClick={() => runCommand('replay.next')}><StepIcon /></button>
+      </div>
+      <span className="rec-speed">
+        <select value={speed} data-boosted={speed !== 1 || undefined} title={speedKeys ? `${t(M.speed)} (${speedKeys})` : t(M.speed)} aria-label={t(M.speed)} onChange={e => r.setSpeed(Number(e.target.value))}>
+          {PLAYBACK_SPEEDS.map(rate => <option key={rate} value={rate}>{rate}×</option>)}
+        </select>
+        <svg className="rec-chevron" width="9" height="5" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </span>
     </div>
-    <div className="rec-track">
+    <div className="rec-track" data-branch={!!r.review.branch || undefined} style={{ '--progress': progress } as CSSProperties}>
       <input type="range" aria-label={t(M.timeline)} min={start} max={end} step="any"
-        style={{ backgroundImage: `linear-gradient(to right, var(--accent) ${progress * 100}%, var(--text-dim) 0)` }}
         value={time} onChange={e => r.seek(e.target.valueAsNumber)} />
       <div>
         {cut && cutLabel && cut.t < end && <span className="rec-cut" title={cutLabel.reason}
@@ -278,38 +280,33 @@ function Track({ controller }: Props) {
         })}
       </div>
     </div>
-    <time>{time.toFixed(3)} / {end.toFixed(3)} {'s' /* i18n-ok: unit */}</time>
+    <time className="rec-time">
+      <span className="rec-time-cur" style={{ minWidth: `${endText.length}ch` }}>{time.toFixed(3)}</span>
+      <span className="rec-time-sep">/</span>
+      <span className="rec-time-end">{endText} {'s' /* i18n-ok: unit */}</span>
+    </time>
     <div className="rec-status">
-    {cutLabel && <span className="rec-cut-label" title={cutLabel.reason}>{cutLabel.label}</span>}
+    {cutLabel && <span className="rec-badge rec-cut-label" title={cutLabel.reason}>{cutLabel.label}</span>}
     {r.preview ? <>
       {!r.review.branch && <strong title={position} aria-label={position}>
         <ReplayIcon />{t(M.reviewing)}
-        <span>{delay < 0.005 ? t(M.seconds, { time: '0.00' }) : t(M.offset, { time: delay.toFixed(2) })}</span>
+        <span style={{ minWidth: offsetMinWidth }}>{delay < 0.005 ? t(M.seconds, { time: '0.00' }) : t(M.offset, { time: delay.toFixed(2) })}</span>
       </strong>}
-      <ReplayInspector recording={r} />
-      {r.preview.gap && !r.review.verified && <span>{t(M.gap)}</span>}
-      {watch && keys.length > 0 && <>
-        <button popoverTarget={signals} aria-label={t(M.history)} title={t(M.history)}>
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <path d="M1 12h4V4h6v8h4" />
-          </svg>
-        </button>
-        <div id={signals} popover="auto" className="rec-details">
-          <strong>{t(M.history)}</strong>
-          <table><thead><tr><th>{t(M.name)}</th><th>{t(M.value)}</th></tr></thead>
-            <tbody>{keys.map(name => <tr key={name}><td>{name}</td><td>{String(watch[name])}</td></tr>)}</tbody>
-          </table>
-          <p>{t(M.sampled)}</p>
-        </div>
-      </>}
-      <button data-tutorial="replay-live" className={running ? 'rec-live' : undefined} title={withKey(t(running ? M.returnHint : M.exit), 'ui.cancel')}
-        aria-label={t(running ? M.live : M.exit)} onClick={() => r.leave()}>
-        {t(running ? M.liveLabel : M.exit)}
-      </button>
+      <ReplayInspector controller={controller} />
+      {r.preview.gap && !r.review.verified && <span className="rec-badge rec-gap">{t(M.gap)}</span>}
+      <span className="rec-sep" aria-hidden="true" />
+      {running && <button data-tutorial="replay-live" className="rec-live" title={t(M.returnHint)}
+        aria-label={t(M.live)} onClick={() => r.leave()}>
+        {t(M.liveLabel)}
+      </button>}
     </> : <>
-      {running && !controller.store.getState().paused && <span>{t(M.hint)}</span>}
-      <button aria-label={t(M.close)} title={withKey(t(M.close), 'ui.cancel')} onClick={() => runCommand('replay.exit')}>×</button>
+      {running && !controller.store.getState().paused && <span className="rec-hint">{t(M.hint)}</span>}
     </>}
+    <button data-tutorial={r.preview && !running ? 'replay-live' : undefined} className="rec-icon-btn rec-close" aria-label={t(M.close)} title={withKey(t(M.close), 'ui.cancel')} onClick={() => runCommand('replay.exit')}>
+      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+        <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
+      </svg>
+    </button>
     </div>
   </div>
 }

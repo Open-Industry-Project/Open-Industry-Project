@@ -11,7 +11,7 @@ const M = defineMessages('tutorialReplay', {
   gap: 'There is a gap in the recording at that moment.',
   open: 'Open Replay beside the simulation controls. During a run, choose Replay from the recording dropdown.',
   seek: 'Move the replay slider to {time} s.',
-  leave: 'Choose Live or Exit replay to leave the recorded frame.',
+  leave: 'Choose Live or Close timeline to leave the recorded frame.',
   preview: 'Move the replay slider to view a recorded frame first.',
   replayOpen: 'Open replay',
   replayAt: 'Review recording (pauses live run)',

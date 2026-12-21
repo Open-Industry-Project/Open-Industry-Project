@@ -96,8 +96,11 @@ export function onKeyDown(ec: EditorController, e: KeyboardEvent): void {
     else if (s.sideGuardMode && s.selectedGuardOpening) ec.store.setSelectedGuardOpening(null)
     else if (s.sideGuardMode) ec.store.setSideGuardMode(false)
     else if (ec.recording.timelineVisible) {
-      if (inDialogOrMenu(e.target) || document.querySelector(':popover-open')) return
-      ec.recording.timeline(false)
+      // Close other auto popovers first, then the pinned step inspector, then the timeline itself.
+      if (inDialogOrMenu(e.target) || document.querySelector(':popover-open:not(.rec-inspector)')) return
+      const inspector = document.querySelector<HTMLElement>('.rec-inspector:popover-open')
+      if (inspector) inspector.hidePopover()
+      else ec.recording.timeline(false)
     }
     else ec.store.clearSelection()
     e.preventDefault()

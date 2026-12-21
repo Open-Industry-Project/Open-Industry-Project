@@ -213,7 +213,7 @@ async function main() {
     await manage.click()
     await page.getByRole('button', { name: 'Remove rule' }).click()
     expect(await page.evaluate(() => !!window.__oip.controller.recording.preview), 'removing an ignore rule keeps the replay view')
-    await page.getByRole('button', { name: 'Exit replay' }).click()
+    await page.getByRole('button', { name: 'Close timeline' }).click()
     await page.locator('.event-muted').waitFor({ state: 'detached' })
     expect(await eventsTab.locator('.dock-event-armed').isVisible(), 'removing the ignore restores the existing repeat rule')
     await page.evaluate(() => window.__oip.store.revealPanel('problems'))

@@ -99,6 +99,21 @@ export function tagParamKeys(p: TaggedPartLike): readonly string[] {
   return tagsOf(p)?.keys ?? noTags
 }
 
+/** Local tag names wired on a part (including package defaults), with any controller prefix stripped. */
+export function partBoundTags(p: TaggedPartLike): string[] {
+  const fields = tagsOf(p)?.fields
+  if (!fields?.length) return []
+  const params = paramsOf(p)
+  const out: string[] = []
+  for (const { key, default: fallback } of fields) {
+    const raw = params[key] ?? fallback
+    if (typeof raw !== 'string' || raw.trim() === '') continue
+    const local = splitControllerTag(raw.trim()).local
+    if (local !== '') out.push(local)
+  }
+  return out
+}
+
 /**
  * The parts as one controller sees them: each tag param that names this controller holds the tag on it (the prefix
  * dropped), and every other tag param is empty. A link derives its table from this, so it carries its own
