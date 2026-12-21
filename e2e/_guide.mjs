@@ -69,6 +69,9 @@ export const labelled = (text) => new RegExp('^\\s*' + escaped(text) + '(?![A-Za
 /** An Inspector label that is `text`: what may follow it is only a field badge (`read BOOL`, `write REAL`, `clash`, ...). */
 export const fieldLabel = (text) => new RegExp('^\\s*' + escaped(text) + '(?=$|read |write |clash|bad address|= )')
 
+/** Native profile directory per Playwright page, so scene shots can capture the DX12 viewport directly. */
+const nativeDirs = new WeakMap()
+
 /** The native desktop shell (apps/native) on the staged build, past the tour and with the bundled parts loaded. */
 export async function launchShell() {
   const { vite } = await startServer({ production: true, distDir: join(dirname(nativeExe), 'dist') })
@@ -81,15 +84,29 @@ export async function launchShell() {
     try { rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch { /* Chromium profile still flushing */ }
   }
   try {
-    const size = process.argv.includes('--images') ? PICTURE_WINDOW : { width: 1440, height: 900 }
-    const opened = await openNative({ dir: profileDir, size, exe: nativeExe })
+    const images = process.argv.includes('--images')
+    const scale = images ? 1.25 : 1
+    const size = images ? { width: Math.round(PICTURE_WINDOW.width * scale), height: Math.round(PICTURE_WINDOW.height * scale) } : { width: 1440, height: 900 }
+    const opened = await openNative({ dir: profileDir, size, exe: nativeExe, scale })
     browser = opened.browser
     child = opened.child
     const { page } = opened
+    nativeDirs.set(page, profileDir)
     await page.waitForSelector('.toolbar', { timeout: 60000 })
     await page.waitForFunction(() => !!window.__oip?.store && !!window.__oip?.controller, null, { timeout: 60000, polling: 200 })
     await page.evaluate(() => localStorage.setItem('oip-web/tutorial-done', '1'))
     await page.waitForFunction(() => window.__oip.store.getState().bundledPackages.length > 0, null, { timeout: 60000, polling: 200 })
+    // --bench opens the demo scene and its ladder program; guides start from an empty project.
+    await page.evaluate(() => {
+      const st = window.__oip.store
+      const s = st.getState().scene
+      const bld = s.parts.find((p) => p.type === 'building')
+      if (s.parts.length > (bld ? 1 : 0)) {
+        window.__oip.loadSceneText(JSON.stringify({ version: s.version, parts: bld ? [bld] : [] }))
+      }
+      if (st.getState().stProgram) st.loadStProgram('', { controller: null })
+    })
+    await page.waitForFunction(() => window.__oip.assetsBusy?.() === false, null, { timeout: 60000, polling: 200 })
     return { app: browser, page, profileDir, close }
   } catch (e) {
     await close()
@@ -217,7 +234,8 @@ export function guidePictures(slug, { html, expect }, argv = process.argv.slice(
     mkdirSync(dir, { recursive: true })
     const img = sharp(png)
     const { width, height } = await img.metadata()
-    await img.webp(lossless ? { lossless: true, effort: 6 } : { quality: 82, effort: 6 }).toFile(join(dir, `${name}.webp`))
+    const buf = await img.webp(lossless ? { lossless: true, effort: 6 } : { quality: 82, effort: 6 }).toBuffer()
+    writeFileSync(join(dir, `${name}.webp`), buf)
     taken.set(name, { width, height })
     console.log(`  picture: img/${name}.webp (${width}x${height})`)
   }
@@ -258,6 +276,33 @@ export function guidePictures(slug, { html, expect }, argv = process.argv.slice(
       await tidy(p)
       await p.evaluate((pose) => window.__oip.view.setCameraPose(pose, { instant: true }), pose)
       await sleep(600)
+      const nativeDir = nativeDirs.get(p)
+      if (nativeDir && (await p.evaluate(() => Boolean(window.__oipNative)))) {
+        // CDP screenshots only see the CEF overlay, not the DX12 viewport composited beneath it.
+        const prior = await p.evaluate(async () => {
+          const st = window.__oip.store
+          const ids = st.getState().selectedIds
+          if (ids.length) st.setState({ selectedIds: [] })
+          for (let i = 0; i < 3; i++) await new Promise((r) => window.requestAnimationFrame(r))
+          const host = window.__oipNative
+          await host.idle()
+          const r = await window.fetch('/__native/' + host.token + '/capture', { method: 'POST' })
+          if (!r.ok) throw new Error(await r.text())
+          return ids
+        })
+        try {
+          const { default: sharp } = await import('sharp')
+          const vp = sharp(join(nativeDir, 'viewport.png'))
+          const { width, height } = await vp.metadata()
+          const bandH = Math.min(height, Math.round(width / 2))
+          const top = Math.round((height - bandH) / 2)
+          const png = await vp.extract({ left: 0, top, width, height: bandH }).png().toBuffer()
+          await save(name, png, { lossless: false })
+        } finally {
+          if (prior.length) await p.evaluate((ids) => window.__oip.store.setState({ selectedIds: ids }), prior)
+        }
+        return
+      }
       const { cleanShot } = await import('./_shot.mjs')
       const tmp = join(mkdtempSync(join(tmpdir(), 'oip-guide-pic-')), `${name}.png`)
       // the middle of the view at 2:1, whatever shape the docks left it: a page column is wide, not tall
@@ -316,7 +361,15 @@ export function guidePictures(slug, { html, expect }, argv = process.argv.slice(
           const size = taken.get(name)
           return size ? tag.replace(/\swidth="\d+"/, ` width="${size.width}"`).replace(/\sheight="\d+"/, ` height="${size.height}"`) : tag
         })
-        writeFileSync(page, text)
+        for (let attempt = 0; ; attempt++) {
+          try {
+            writeFileSync(page, text)
+            break
+          } catch (err) {
+            if (attempt >= 4) throw err
+            await sleep(200)
+          }
+        }
         html = text
       }
       const { default: sharp } = await import('sharp')
