@@ -1,112 +1,165 @@
 # Cargo bodies
 
-Cargo that declares its own shape and what it is to the machines around it: a drum that rolls, a crate, a plastic
-pallet a fork can take, a container that nests. App code reads what a body declares and never names the part
-([part-libraries.md](part-libraries.md), "App code names capabilities, not parts"). The Containers library
-([libraries/containers](../libraries/containers/)) holds the worked examples: the Drum (rolls), the IBC tote (forks,
-heavy, carries a stack) and the Tote (separate contacts, nests), which is on the built-in tote shape. A rig that nests
-is a test part, not a shipped one (src/sim/fixtures/nesting-bin), because a second bin beside the Tote would
-duplicate it.
+Cargo packages describe a product's shape and how equipment can handle it.
+The [Containers library](../libraries/containers/) includes a drum that rolls,
+an IBC tote with fork pockets and a stackable tote that nests. The
+[nesting bin test fixture](../src/sim/fixtures/nesting-bin/) shows how to
+implement nesting with a custom rig.
 
-## Two kinds of cargo
+## Loading passive products
 
-- **Box, pallet and tote** declare `geometry: { kind: 'cargo', cargoKind, size }`. `cargoView` (core/frame.ts) turns
-  one into a kind number (`CARGO_KIND_BOX` / `PALLET` / `TOTE`), half extents, colour, mass and attributes, and every
-  consumer after that carries only those fields: a box shape, or the pallet's and tote's compounds
-  (sim/cargoRegistry.ts `cargoShape`); one instanced batch for boxes and one per pallet footprint and tote size
-  (render/viewport/boxes.ts); a beam is cast against the pallet's and the tote's own pieces (core/beamCast.ts
-  `cargoKindPieces`), so an eye at block height sees through a pallet's fork channels.
-- **A cargo part with its own body** is a `rig` with a `cargo` declaration (`CargoDecl` in core/parts/partPackage.ts:
-  `friction`, `massParam`, `colorParam`). It is kind `CARGO_KIND_PART`.
+A project archive carries its own manifest, rig and OIP Script for each product.
+The [Rust scene compiler](../engine/world/src/contact_scene/stock/products.rs)
+resolves a passive product's parameters, mass, attributes and collision pieces at
+placement. Two drums can use the same script and have different diameters and masses.
+Both the Windows and Wasm project readers build the contact shape from the resolved
+rig pose. Beams use the same pieces. The renderer groups equal shapes by their local
+geometry, independently of the placement and mass.
 
-## How a part's own body works
+Run `node scripts/native-catalog.mjs --containers` after building the native
+headless engine to compare archived projects on both hosts with the script
+worker. It checks default and edited versions of all three containers.
 
-- **Recognised once.** `cargoView` returns a part-bodied view through `partCargoView`, and `isCargoPackage`
-  (core/parts/partPackage.ts) is the package-level test the sim, the frame and the product dropdown share.
-- **Collider** (core/cargoBody.ts `cargoPieces`): the rig's colliding links at rest pose, by the same rule machine rigs
-  use (core/rig/rigLinkBody.ts `rigLinkEmitsBody`). A box link is a box; a cylinder link stays a cylinder (a machine rig's
-  cylinder collides as its bounding box). The sim builds one Jolt compound per shape key
-  (sim/bodyFactory.ts `buildPartCargoShape`, cached in the cargo registry) and shares it between bodies. A body keeps
-  its `shapeKey`, so a unit join or split rebuilds it.
-- **Validation:** `validatePartPackage` checks the declaration (a rig, no joints, named params of the right type).
-  `validatePart` checks, at default params, that the rig has a colliding link and that their bounds are centred on
-  the origin: cargo is centre-origin, and every box-shaped consumer (sensing, wrapping, placement) reads the bounds'
-  half extents about the body's position.
-- **Frame:** each body carries its shape key (`BoxFrame.shapes`) and the frame carries what each key is
-  (`shapeRefs`: product and params). The wire sends shapes like `partIds`, only when they change, and each ref once
-  per run (sim/frameWire.ts). The stopped scene's frame (`buildAuthoredCargoFrame`) carries the same, so a placed drum
-  draws as a drum before Run.
-- **Rendering** (render/parts/partCargoMesh.ts): the part's own visual built once per shape, baked into part-local
-  space and merged per material look, so every body of that shape draws in one instanced batch per look (materials that
-  draw the same merge, however many objects they are: nine jars in a pack are one glass batch). The visual is
-  built with the colour param white and again black; a material that differs is tinted per body, the rest keep their
-  colour. Every attribute is copied out as floats before the bake: a model's can be quantized integers, which a
-  matrix baked in place would wrap. A late-loading model moves the visual's structure version, and the batches
-  rebuild. An edit to the part's package applies the kept visuals again and rebuilds the batches too
-  (`SimBoxes.refreshPackage`): an edit that keeps the colliders keeps the shape's key, so nothing else would replace
-  them. The builder loads on the first part-bodied row (a scene without one never loads it); the row draws nothing
-  until then.
-- **See-through pieces** (a link with `opacity`, a model's glass) are batches of their own group
-  (`SimBoxes.glass`), drawn in the WebGPU path's overlay sub-pass, so what is behind them shows through and does not
-  paint over them ([three-coupling.md](three-coupling.md), "Render bundles execute last"). They write no depth and cast
-  no shadow, as a machine's see-through pieces do not. Gate: e2e/verify-cargo-glass.mjs. The mobile tier's single pass
-  has no overlay sub-pass, so there they can still be painted over.
-- **Spawning and promotion:** a Spawner whose Product is such a part spawns it as its shape (sim/cargoFlow.ts
-  `spawnProduct`). A pick of a part-bodied body reports its product, so selecting a spawned drum makes it a drum, not
-  a box (editor/controller/liveCargo.ts `promotedAs`).
-- **Sensing:** a beam is cast against the body's own pieces (core/beamCast.ts `rayPieces`): a beam past a drum's
-  round side misses it, and one through a gap between two pieces passes. The bounds, as an oriented box, are the cheap
-  test that comes first, so a beam meets the pieces only of a body it enters. Zones count by centre.
+## Soft parcels
 
-Tests: src/sim/cargoBodies.test.ts (a drum on its side rolls several times as far as a box of its size slides, it
-stands on its end, one collider per shape, and the validation), src/sim/frameWire.test.ts, src/editor/controller/liveCargo.test.ts,
-src/render/parts/partCargoMesh.test.ts (quantized, interleaved and multi-material geometry bakes to floats and merges),
-and e2e/verify-cargo-bodies.mjs (drums draw as their own visual stopped and running, a Spawner makes drums, 200 drums
-cost the draws of 2, a model-drawn part draws its model, and an edit to the part's look reaches the bodies already
-drawn).
+Place a Box from the current catalog, select **Body type** and choose
+**Soft parcel (experimental)**. Run the scene to see the surface deform.
+The default is **Rigid box**. Saved projects keep their own Box definition,
+so an older copy can lack this field. In the current Spawner, select **Box**
+under **Product** and choose the body type in its settings. The Spawner's
+size, mass and colour controls still apply. A box placed in the scene and
+one released by a spawner both use the [Rust contact solver](physics-migration.md#deformable-parcels).
+Each release keeps its own dimensions when random sizing is on.
 
-## Capabilities, not kinds
+The preset models a pressurized shell with flexible edges. Its size and mass
+come from the box. Try a 0.6 × 0.3 × 0.4 m parcel weighing 2 kg under a rigid
+plate. The [parcel tests](../src/sim/parcelBodies.test.ts)
+checks the floor and plate boundaries and the recovery height at 60 and 120 Hz. The preset is illustrative
+and has no calibration for a specific packaging material.
 
-The engine never asks whether a body is a box, a pallet or a tote. It asks what the body is to the machine in front of
-it, as bits on the body (core/frame.ts `CARGO_CAP_*`, `cargoCapsOf`), declared under `cargo` by any cargo part:
+- A free shell collides with rigid bodies and other free shells. The
+  [parcel tests](../src/sim/parcelBodies.test.ts) check that two
+  parcels stay stacked and both report the contact.
+- A gripper, pin, drag or joined load uses the nominal rigid box. Release
+  restores the original shape with the same cargo ID and velocities.
+  A crease does not persist across a hold.
+- The editor and recordings show the moving surface. Photo-eyes test that
+  surface. Placement, wrapping and other size-based operations still use
+  the nominal dimensions.
+- The [contact solver](../engine/contact/src/parcel/contact.rs) applies
+  conveyor motion and friction at each point touching a driven face. On
+  curved conveyors the surface speed depends on the contact position.
 
-| Capability | What reads it | A built-in that has it |
+### Collision steps
+
+A free shell takes six collision steps per tick at 60 Hz and three at
+120 Hz. With only fixed obstacles nearby the [particle solver](../engine/contact/src/parcel.rs)
+takes the shorter steps and the rigid world advances once. Before each tick, a moving-layer
+query checks the shell's bounds along its expected path. The bounds include a
+centimetre for deformation and one tick of approach at 10 m/s. An unusually
+fast object can travel farther than that allowance.
+
+When a dynamic rigid body or moving kinematic link is nearby, the entire
+world takes the shorter steps together. This costs more on a large line,
+but a box resting on the shell can exchange forces with it throughout each
+tick. The [stack test](../src/sim/parcelBodies.test.ts) drops a 750 g box
+on a 2 kg parcel and checks that it stays on top at both rates. Removing
+the load restores independent stepping as soon as the area clears. A
+rigid-only world skips the query and advances once per tick.
+
+## Cargo geometry
+
+Choose a shape based on the contact surfaces the product needs.
+
+- **Standard shapes.** Use `geometry.kind: 'cargo'` with `cargoKind` set to
+  `'box'`, `'pallet'` or `'tote'`. Any package can use these shapes.
+  [`cargoView`](../src/core/frame.ts) resolves the kind, half extents, colour,
+  mass and attributes. The [cargo registry](../src/sim/cargoRegistry.ts) and
+  [renderer](../src/render/scene/cargo.ts) use these dimensions to build
+  colliders and batch meshes. [Beams](../src/core/beamCast.ts) can pass
+  between the blocks of a pallet through its fork channels.
+- **Custom bodies.** Use a `rig` with a [`cargo` declaration](../src/core/parts/partPackage.ts)
+  for shapes such as a drum. Set `friction`, `massParam` and `colorParam` as
+  needed. The product has kind `CARGO_KIND_PART`.
+
+## Custom bodies
+
+- **Validation.** A cargo rig must have no joints. Named parameters must
+  have the declared types. At the default settings it needs at least one
+  colliding link, and the combined collision bounds must be centred on the
+  origin. Placement, sensing and wrapping use half extents about that point.
+- **Collision.** [`cargoPieces`](../src/core/cargoBody.ts) collects the
+  [colliding links](../src/core/rig/rigLinkBody.ts) in their rest poses.
+  Box and cylinder links retain their shapes. The [body factory](../src/sim/bodyFactory.ts)
+  builds a compound collider for each shape key. The registry caches it
+  for reuse, including when products join or leave a unit load.
+- **Frames.** `BoxFrame.shapes` holds a key for each body. `shapeRefs`
+  maps keys to products and parameters. The [frame protocol](../src/sim/frameWire.ts)
+  sends the shape list when it changes and each reference once per run.
+  `buildAuthoredCargoFrame` provides the same information before Play.
+- **Rendering** ([product.ts](../src/render/scene/product.ts) and [cargo.ts](../src/render/scene/cargo.ts)).
+  The editor and simulation share a product template. The compiler resolves the rig's rest pose and combines
+  rigid copies by surface, so nine jars in a pack move as one glass group and one lid group. A surface with
+  grain in object coordinates keeps its local transform. The decoder expands integer vertex attributes before
+  the transform. The colour parameter identifies the paint that takes each body's tint. A fixed label can share
+  its initial colour and still keep its own finish. A late model attaches at the current pose and tint if its
+  owner still exists. Edits to the product definition rebuild its instances even when the collider key stays the same.
+- **See-through pieces** use the transparent pass in both wgpu backends. Opaque machinery and products
+  write depth first. Glass and stretch film blend with them without writing depth. The film sleeve follows
+  its anchor. The web runs from the machine to the load in world coordinates until the arm parks.
+  Gated by `e2e/verify-stretch-wrap.mjs`.
+- **Sensing.** [Beam tests](../src/core/beamCast.ts) check the oriented bounds
+  before testing individual pieces. A beam that misses the curved side of a
+  drum or passes through a gap between pieces stays clear. Zones use the
+  centre of the body.
+
+[Cargo tests](../src/sim/cargoBodies.test.ts) check rolling, stability,
+collider reuse and validation. [Mesh tests](../src/render/parts/partCargoMesh.test.ts)
+cover quantized, interleaved and multi-material models. The
+[browser check](../e2e/verify-cargo-bodies.mjs) covers spawning, draw counts
+and changes to existing instances.
+
+## Handling capabilities
+
+Define these fields under `cargo`. [`cargoCapsOf`](../src/core/frame.ts) resolves
+the flags for each product. A package with none of these fields inherits the
+defaults for its shape. Declaring any one field replaces that set of defaults.
+For example, a custom pallet with `heavy: true` also needs `forkPockets: true`
+if a fork must check its fit.
+
+| Field | Meaning | Example |
 |---|---|---|
-| `forkPockets` | a fork's fit check, which says when the spread does not fit a face (sim/rigDriver.ts, core/pallet.ts) | pallet |
-| `heavy` | flow facts, which never count a body that bears loads as dropped or tipped | pallet |
-| `loadBase` | the stretch wrap, whose film starts at its mid-height, and the anchor of a unit load (core/cargoWrap.ts) | pallet |
-| `separateContacts` | manifold reduction off, so a floor hovering over a foot does not sink (sim/bodyFactory.ts) | tote |
-| `nestDepth` | placement: a body of the same shape set on it sits this much lower (core/frame.ts cargoSeatOn) | tote (its foot) |
+| `forkPockets` | Check that fork spread fits the approach face. | Pallet |
+| `heavy` | Exclude the body from dropped and tipped product counts in flow facts. | Pallet |
+| `loadBase` | Anchor a unit load and start stretch film at the base's mid-height. | Pallet |
+| `separateContacts` | Mark a compound shape for separate contacts between pieces. | Tote |
+| `nestDepth` | Lower matching cargo by this distance in metres when stacking. | Tote foot |
 
-A box, pallet or tote that declares none gets its kind's capabilities (`capsOfKind`), so stored versions keep
-simulating as recorded. The old-parts corpus (src/sim/partCorpus.test.ts) checks this: it runs every stored version and
-hashes each body's kind and rest pose. The capabilities travel with each body (`LiveBox.caps`) and in the frame (`BoxFrame.caps`); a frame built without
-them (a test's) reads each body's kind's (`frameHasCap`).
+The four flags travel in `LiveBox.caps` and `BoxFrame.caps`. Frames without
+flags use the kind defaults. [`cargoSeatOn`](../src/core/frame.ts) uses
+`nestDepth` during placement. The [part corpus](../src/sim/partCorpus.test.ts)
+checks the kind and rest pose of stored versions.
 
-## What each body is
+## Product identity
 
-Every cargo body carries what it was made as: a key (`cargoRefKey`; a part body's shape key) and, in the frame's
-`shapeRefs`, its product and params. A placed part and a product spawn carry their own; a kind-only spawn
-(`ctx.spawn({ kind })`, kept so stored part versions keep spawning) is the built-in of its kind at the standard its size
-snapped to (`kindSpawnRef`). Selecting a spawned body makes it exactly that part (editor/controller/liveCargo.ts
-`promotedAs`); a body made as no product stays transient, never a box guessed from its size. `test-project --cargo`, the
-probes' rows and the agent's `get_cargo` report the product.
+A spawner retains the product and parameters it used. Selecting that body
+[creates a run-owned placement](../src/editor/controller/liveCargo.ts) with
+the same product, parameters and live colour. A body without a product
+stays transient. Selection alone leaves the saved project unchanged.
+`test-project --cargo` and the agent's `get_cargo` report the product.
 
-## Why box, pallet and tote keep their built-in shapes
-
-Their colliders and visuals stay the shape kinds `cargoKind: 'box' | 'pallet' | 'tote'`: a generic vocabulary any part
-can use, the way a rig link can be a box or a cylinder, not a rule about three parts. Rebuilding them as rigs would need
-their standard sizes (an enum param, `'1200x800'`) to drive link sizes, which a rig's param refs cannot, and their
-textured meshes (the cardboard and wood atlases) ported to models, a visual risk to every scene for no change in what
-they do. Because the engine names none of them, any of them can move to a library like any other part.
-
-What still names them, in src/core/parts/partIdCoupling.test.ts: a kind-only spawn's product (`kindSpawnRef`) and a stored
-unit load that names no pieces (`unitPiecesOf`), both for stored part versions.
+Older scripts can call `ctx.spawn({ kind })` without a product ID.
+[`kindSpawnRef`](../src/core/frame.ts) matches a pallet footprint or tote
+size to a standard within 6 mm per dimension. An unmatched size becomes
+a box with the supplied dimensions.
 
 ## Assemblies
 
-A product put together from cargo, one piece a station. A cargo part declares `assembly` in its manifest
-(`AssemblyDecl` in core/parts/partPackage.ts) and is then the base: the fixture, or the lower housing.
+Add an [`assembly` declaration](../src/core/parts/partPackage.ts) to the
+base cargo part's manifest. Each slot names a component, its position in
+metres relative to the base and any slots that must be filled first.
+For example, this base accepts a bottom housing, circuit board and cover
+in that order.
 
 ```json
 "assembly": {
@@ -118,87 +171,105 @@ A product put together from cargo, one piece a station. A cargo part declares `a
 }
 ```
 
-- **A slot** is one component's place: the cargo `part` that goes there, where its centre sits in the base's frame
-  (`at`, and `quat` when it is turned), and optionally the slots it comes `after`.
-- **Reaching a slot** (core/cargoAssembly.ts `reachesSlot`): the piece's world-axis bounding box overlaps the slot's,
-  which is the piece's box at its assembled pose grown by `tolerance` (3 mm unless the slot says). Overlap alone
-  catches a long piece from most of its length away and any way round. `reach` limits how far its centre may be
-  from its place, and `maxTurn` how far it may be turned. A piece that fits more than one way round sets `symmetry`,
-  the turn about the slot's up axis it fits again after (180 for a box-shaped pack, 90 for a square one): it is
-  judged against, and seated at, the nearest of those turns.
-- **The snap** (sim/cargoFlow.ts `snapAssemblies`, once a step after the grippers): the piece is put exactly in the
-  slot and becomes one rigid body with the base and everything on it, a unit load with the base as its anchor
-  (sim/cargoRegistry.ts `seatRow`). A piece something holds is left alone, so one in a gripper snaps when the gripper
-  opens. A base something holds takes pieces all the same and stays held.
-- **`mode`** says what holds a placed piece. `fixed` (the default) is the join above. `loose` only puts the piece in its
-  place, once: it stays its own body, held by gravity and friction, so a product moved too hard comes apart. Its slot
-  is filled while it is still in its place and opens when it has left. Colliders are bounding boxes, so loose pieces
-  that nest in the model (a housing in a pocket) push each other a few millimetres out of place.
-- **A fixture** is a second kind of slot, `"hold": true`. It locates a part and keeps it there, always rigidly, but
-  what it holds stays a thing of its own. So the product's base is one of its own pieces (the lower housing, with a
-  slot per component), and the carrier it is built in has one hold slot for that base:
+### Seating a component
 
-  ```json
-  "assembly": { "slots": [{ "name": "nest", "part": "phone.bottom", "at": [0, 0.007, 0], "hold": true }] }
-  ```
+After the grippers update, the [station planner](../engine/cargo-geometry/src/station.rs)
+checks for a free piece of the requested type. A gripper must release the
+piece before it can snap into place. A clamped base can still accept a piece.
 
-  The base takes its components while it is held. Taking the base out takes the product as built and leaves the
-  fixture (sim/cargoFlow.ts `liftSeated`), and the product can be set down in any other fixture with a hold slot
-  for the same part. A gripper that closes on the product alone lifts it out; one that also closes on the fixture
-  takes both (`gripTargets`). A fixture can have several hold slots, for any parts.
-- **What collides** (sim/assemblyBodies.ts). Cargo collides as its bounding pieces, so pieces that nest overlap each
-  other's boxes. Two rules keep that from pushing a product about. A piece seated on a product that is not whole yet
-  is in the load without a collider (`seatedCollides`): the load collides as its anchor, the fixture or the bare
-  base, and gets every piece's collider back when the last one is on, or loses them again when one is lifted off.
-  And a piece of an assembly that something holds is on an object layer of its own (`LAYER_HELD_PIECE`) that does
-  not collide with a load that takes pieces (`LAYER_ASSEMBLY`) or with another held piece, so a gripper can carry it into a pocket. Let go, it
-  is taken into its slot, or is plain cargo again and is pushed out of what it overlaps. Both are for pieces that
-  are joined; a loose assembly's pieces collide as ever.
-- **Moved by hand** (a drag, a pin, the pilot): taken by its base a fixed product stays whole; a held part comes out
-  with what is on it; a component with nothing on it comes off alone (sim/cargoFlow.ts `takeOut`).
-- **State** is on marks. A product carries each slot's `name` while its piece is on, and `assembled` once every
-  component is. With `"product": "phone"` it also carries `phone` then, so a line of several products can sort
-  them. A fixture carries each hold slot's name while it is filled, and `occupied` while any is. A load has one set
-  of marks, so a product in its fixture reads as both. When the product is lifted out the marks go with it, and the
-  fixture is left with what it had empty. A machine reads them like any mark (`ctx.marked`, a beam hit's `marks`),
-  and a photoeye with **Only marked targets** set to one gives a PLC a BOOL for it with no part code.
-- **`becomes`** swaps a finished product for one body: `"becomes": { "part": "phone.finished", "at": [0, 0.003, 0] }`.
-  The step the last piece goes on a fixed assembly, the base and its pieces are removed and one body of that part
-  stands where they were (`at`: its centre in the base's frame), with the product's marks and the base's age, and in
-  the same fixture slot if the product was held (`finishProduct`). A machine's `ctx.become` uses the same swap
-  (`swapBody`): an item's age runs from when it first entered the line, whatever it becomes. A hold slot for a part also takes what that part's product has
-  become. It is one-way, and what it saves is drawing: a fixed product is already one physics body. The pieces'
-  parts stay in the scene and are back on the next run; for the rest of this one they are gone, and an edit of the
-  running scene does not build them again (`PartGroup.spent`).
-- **Import part > A product assembly…** makes the parts from one `.glb` (core/parts/productImport.ts): each named
-  object becomes a cargo part drawing its own node about its box's centre, with a hidden box collider, and the base
-  gets a slot per piece from where the model has it. **The first piece is a fixture** makes it a carrier with a hold
-  slot and the second piece the product's base. **Finished product** takes a second, simpler model of the whole
-  product and sets `becomes` to it; exported from the same file, it stands exactly where the pieces did. A piece can
-  be renamed in the dialog: its name is its part's, and as an id segment its slot's, so also the mark that says it
-  is on. Importing a product again under the same name replaces its parts under their ids and places no piece the
-  scene already has. The Part
-  Editor's **Assembly** section edits the declaration afterwards, and turns any cargo part into a base or a fixture.
+The piece's world-aligned bounding box must overlap the box it would occupy
+in the slot, expanded on each side by `tolerance` (default 0.003 m).
+A long piece can overlap even when its centre is far from the slot.
+Use these optional fields to refine the [fit check](../engine/cargo-geometry/src/assembly.rs).
 
-Three limits to know:
+| Field | Effect |
+|---|---|
+| `quat` | Set the orientation relative to the base as `[x, y, z, w]`. The default matches the base. |
+| `reach` | Limit the distance in metres between the piece's centre and the target. |
+| `maxTurn` | Limit the angular error in degrees about any axis. |
+| `symmetry` | Allow equivalent turns about the slot's up axis, such as 90° for a square pack. The angle must divide 360°. The nearest allowed turn determines both the error and the final pose. |
 
-- A product being built collides as its fixture or its base alone, so a piece that stands proud of that passes
-  through a guard or a stop until the product is whole. A held piece passes through every load that takes pieces,
-  not only the one it is for.
-- A product seated in a fixture that something holds (a pinned fixture, one in a gripper) is the holder's too, so a
-  gripper cannot take it out. A hand can (a drag, a pin, the pilot).
-- A load has one set of marks. A fixture with several hold slots reads every product in it as one, and marks that
-  are not the assembly's own go with whichever is lifted out first.
+The [station](../src/sim/assemblyStation.ts) seats the first eligible piece
+in the slot. The assembly's `mode` determines what happens next.
 
-Not in it yet: fastening as its own step (a screw or a weld that fixes a loose piece), an import that maps a
-fixture's pieces onto parts the project already has (a kit tray for a product imported earlier), taking one piece
-off again by a machine, hold slots on a machine (a station's nest, a mover's plate), and colliders finer than each
-piece's bounding box.
+- **`fixed`** (default) joins the piece to the base in one rigid unit load.
+- **`loose`** positions the piece once. Gravity and friction keep it in
+  place. The slot reopens if the piece moves out. Nested pieces with overlapping
+  box colliders can push each other a few millimetres apart.
+
+### Fixtures
+
+Set `hold: true` on a slot to hold a product rigidly while it is assembled.
+The product retains its own base. For example, the following fixture holds
+a lower housing. The housing's own slots accept the other components.
+
+```json
+"assembly": { "slots": [{ "name": "nest", "part": "phone.bottom", "at": [0, 0.007, 0], "hold": true }] }
+```
+
+A gripper that closes on the product lifts the whole product out of the
+fixture. A gripper that also catches the fixture lifts both. A product can
+move to another fixture with a compatible slot. See the
+[fixture tests](../src/sim/assemblyFixture.test.ts).
+
+A drag, pin or pilot action on a base moves the fixed product as a unit.
+Selecting a component removes it together with anything assembled on it.
+See [`takeOut`](../src/sim/cargoFlow.ts).
+
+### Collision and handling limits
+
+- The [collision planner](../engine/cargo-geometry/src/station.rs) uses the
+  anchor's collider for an incomplete fixed assembly. Protruding components
+  can pass through guards or stops. Their colliders become active when the
+  last piece is in place and inactive again if a piece is removed.
+- A held assembly piece uses `LAYER_HELD_PIECE`. It can pass through other
+  held pieces and any load on `LAYER_ASSEMBLY`, including unrelated loads.
+  After release, it either snaps into a slot or resumes ordinary collision.
+  Loose components keep their individual colliders.
+- A gripper cannot extract a product while its fixture is pinned or held by
+  another gripper. Manual removal still works.
+
+### Marks and finished products
+
+A filled slot sets a mark with the slot's name. Filling every component slot
+sets `assembled` and, if specified, the mark named by `product`. A fixture
+sets `occupied` when any hold slot is filled. Read marks through `ctx.marked`
+or a beam hit's `marks`. A photoeye with **Only marked targets** set to a
+mark name can report it as a PLC `BOOL`.
+
+A load shares one set of marks. A fixture with several products reports their
+combined marks. Lifting a product transfers its assembly marks to it. Marks
+outside the assembly declarations go with the first product lifted out.
+
+For a fixed assembly, set `"becomes": { "part": "phone.finished", "at": [0, 0.003, 0] }`
+to replace the completed product with one model. [`finishProduct`](../src/sim/cargoFlow.ts)
+positions the new body in the base's frame and preserves the marks, age and fixture
+slot. A hold slot that accepts the original base also accepts its finished product.
+A simpler model can reduce rendering work. The fixed assembly already moves as
+one physics body. The replacement lasts for the rest of the run. Restarting
+restores the authored pieces.
+
+### Importing an assembly
+
+Choose **Import part > A product assembly…** and select a `.glb`. The
+[importer](../src/core/parts/productImport.ts) creates a cargo part for each
+named object with a hidden box collider centred on the object's bounds.
+It derives slot positions from the model. Renaming a piece also changes its
+slot ID and mark.
+
+- **The first piece is a fixture that holds the product** assigns the first
+  piece a hold slot and uses the second piece as the product base.
+- **Finished product** accepts a simpler model for `becomes`. Export it in the
+  same coordinate frame as the original so the two align.
+
+Importing under the same name replaces definitions with matching IDs and
+skips pieces already placed. Edit slots in the Part Editor's **Assembly** section.
 
 ## Limits
 
-- **Rollers.** A roller conveyor's deck is one kinematic surface, not individual rollers, so a drum rides it as on a
-  belt and never wedges between rollers as a real one can. Boxes get the same simplification.
-- **Soft cargo** (sacks, bags) is out of scope: a sack is a rigid body of its shape.
-- **Draw cost** with many distinct shapes: each (part, params) pair is its own batches, so drums of twenty sizes are
-  twenty sets. Nothing caps the number of distinct shapes.
+- **Rollers.** The physics deck uses a continuous surface. A drum cannot
+  wedge between individual rollers.
+- **Deformation.** Custom cargo rigs stay rigid. Use the experimental
+  [soft parcel](#soft-parcels) setting on a Box to model a flexible shell.
+- **Draw cost.** Distinct product shapes can require separate batches.
+  Repeated products with identical geometry can share meshes.

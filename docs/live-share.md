@@ -1,68 +1,59 @@
 # Live share and Watch only
 
-Live share lets anyone in a shared project watch someone else's run as it happens, with nothing installed and nothing
-to control. Every run in a shared project can be watched; there is nothing to switch on. Watch only lets a controller connect to a PLC that
-runs real equipment without ever writing to it. Together they give a live view of a real line: the desktop app
-watches the PLCs, and a view link shows the result to anyone with a browser.
+Anyone with access to a shared project can follow an editor's run in a browser. The desktop editor
+can also use **Watch only** to read values from a connected PLC without writing to it.
+
+**Check what you are sharing before you send a link.** Followers can see live PLC values, including
+signals from external controllers. Those values can reveal production counts, timing and equipment
+state beyond what the program text shows. Your personal Watch list does not limit what is streamed.
 
 ## What a viewer sees, and what it runs
 
-A follower draws the runner's frames and runs nothing of its own. It has no worker, no PLC program and no part code.
-The store stays stopped, so Use, cargo promotion, the PLC panels and every other run-owned control are idle, and the
-document is never written. Only the view is put in its running state, because that is what draws cargo and run poses
-([controller/liveView.ts](../src/editor/controller/liveView.ts)).
+[The viewer](../src/editor/controller/liveView.ts) renders streamed frames without running a local
+simulation, PLC program or part behavior. The editor store remains stopped. Following a run leaves
+the document unchanged. The viewer's Watch panel, annotations and Inspector read the streamed
+values through `plcWatch`.
 
-So a follower sees exactly what the runner sees, whatever drives the run: the program here, a real PLC, or a mix of
-both. That includes the boxes, and the runner's PLC variables: a follower's watch table is the runner's (`plcWatch`
-answers from the stream while following), so a note's counter, the Watch panel and the Inspector's tag values read what
-the runner's do. The room already holds the program's text, so its values reveal nothing more.
-
-The UI never says "room": a shared project is named everywhere, by its own name for its owner and by the name its room
-carries for everyone else (`PROJECT_NAME_META` in collab/schema.ts; a room from before names reads as "Shared project").
-Share keeps its label once shared, and who is here shows as avatars beside it (components/PresenceStack.tsx): a circle
-per person in their presence colour, anyone running ringed. A click lists everyone with what they are doing ("running",
-"watching Falcon"), a Watch beside anyone running, and the name field, which is how a view-link visitor names
-themselves.
+The avatars beside **Share** show who is in the project. A ring marks each person running a simulation.
+Click the avatars to see who is running or watching, change your display name or choose **Watch**.
+The owner sees the local project name. Visitors see the shared name (`PROJECT_NAME_META` in
+collab/schema.ts), or “Shared project” if none is set.
 
 ## Watching
 
-Whose run a tab draws is one rule ([live/followTarget.ts](../src/editor/live/followTarget.ts)):
+The [follow rules](../src/editor/live/followTarget.ts) apply in order.
 
-- Running one's own copy draws nothing else.
-- Someone picked, with Watch in the people list or the chip beside Play, is followed until unpicked. If they stop
-  running, the chip says "Waiting for Falcon to run" and their next run shows there.
-- The owner's spotlight (below) is followed by everyone else until they dismiss it. A new spotlight asks again.
-- A view link, which exists to watch, follows the owner while the owner is here, waiting between their runs, so a
-  display never jumps to someone else's test run. With no owner here, it follows the only run going.
-- An editor otherwise follows nobody, because a run taking over the view of someone editing would be an interruption.
-  The chip offers it instead: "Falcon is running · Watch", or with several running, "3 running · Watch", which opens
-  the people list.
+1. During your own run, you see only that run.
+2. If you selected **Watch**, you follow that person until you cancel. When they stop, the editor
+   waits for their next run.
+3. An active owner spotlight applies unless you dismissed it.
+4. A view link follows the owner, even between runs. If the owner leaves, it follows a run only
+   when exactly one is active.
+5. Editors otherwise choose whom to watch from the people list or the indicator beside **Play**.
 
-A follower's chip names whose run it is, with a × to stop (a view link's own default has none: Play is its way out).
-While following, Play is drawn outlined and reads "Run my own copy": it runs a private copy, and Stop goes back to
-following. Editors keep editing while they follow, and an edit reaches the run the way any live edit does. The runner's
-chip counts the audience, "2 watching", from presence (`watching` in collab/session.ts names whose run each person
-draws). On a phone each chip shrinks to its dot and a word.
+The indicator names the person you follow. Use **×** to stop following a manual selection or spotlight.
+**Run my own copy** starts a simulation on your device. **Stop** returns to following.
+Editors can continue editing the shared project as they watch. Changes can affect the running simulation.
+The person running it sees the audience count, derived from `watching` in collab/session.ts.
 
 ### Spotlight
 
-The owner of a shared project (the person who shared it, as the server vouches for it: see below) can ask everyone in
-it to watch their run: Spotlight on the chip beside Play while they run, Spotlight me on their own row of the people
-list, or Spotlight Me in the command palette. Everyone else follows at once, with a chip saying "Watching Robert (spotlight)", and
-can leave with its ×, which holds until the next spotlight. Someone dragging a part switches when they let go. Stop
-spotlight, on the owner's chip, the list or the palette, lets everyone go back. The spotlight ends when the owner
-leaves. Only the owner can turn it on: an editor holds the edit secret, so the server checks the owner token instead
-([server/roomOwners.mjs](../server/roomOwners.mjs) `spotlight`).
+While running a simulation, the owner can select **Spotlight** beside Play, **Spotlight me** in the
+people list or **Spotlight Me** in the command palette. Eligible viewers see the owner's name and a
+spotlight indicator. A viewer dragging a part switches after releasing it. **×** dismisses the current
+spotlight. **Stop spotlight** ends it for everyone, as does the owner leaving.
+
+The [server](../server/roomOwners.mjs) checks the owner token because all editors share the edit secret.
 
 ### Following a view
 
-Following someone follows their view too: their camera, eased between the poses they publish ten times a second while
-anyone follows them (presence `view`, [controller/liveCamera.ts](../src/editor/controller/liveCamera.ts)). Moving one's
-own camera, by an orbit, pan or zoom, detaches it: the run is still followed, the view is one's own, and the chip offers
-Follow view to go back. Following someone new or a new spotlight attaches it again. In pilot or VR a tab drives its own
-camera, so nothing is applied there. Someone followed while walking in pilot mode publishes where they really look
-(`lookPose` in render/api.ts): pilot turns the camera and leaves the orbit target behind, so the target would point a
-follower the wrong way.
+The [live camera](../src/editor/controller/liveCamera.ts) interpolates between the presenter's camera
+poses, published ten times a second while someone is watching. Orbit, pan or zoom to control your
+own camera while continuing to watch the run. Choose **Follow view** to rejoin. Following a different
+person or a new spotlight also restores the shared view.
+
+Pilot mode and VR keep control of the viewer's camera. A presenter walking in pilot mode shares
+the direction they are looking (`lookPose` in render/api.ts), since the orbit target stays behind.
 
 ### The view a link opens on
 
@@ -91,8 +82,7 @@ For a display > Preview and edit opens one's own Present with the values panel o
 program's variables and an outside PLC's tags, a cross to take a value off, and a row dragged to reorder, each one undo
 step ([program/displayValues.ts](../src/editor/program/displayValues.ts)). A right-click Show on displays on a Watch row
 or a variable in the PLC panel hands one value over. Present lists the values live, from the image of the run it shows,
-each with its type. Gated by `verify-external-plc-electron.mjs` (an outside PLC's tags in Watch, read only, typed, and
-on a display), `verify-present.mjs` (choosing the list) and `verify-live-share.mjs` (a follower's Watch).
+each with its type.
 
 ### Presenting
 
@@ -114,30 +104,22 @@ not a third access level: anyone with it has what Can view gives.
 
 ## Sharing
 
-The Share popover's links decide who gets in: Can edit (build and run) and Can view (watch), under which For a display
-copies the same view link opening locked in Present. From a solo tab, either
-link first makes a room, seeded from what is on screen, and the tab enters it in place: no reload, and the popover
-stays open on the links ([roomEntry.ts](../src/editor/roomEntry.ts), main.tsx `registerRoomEntry`). The solo saves stand
-down once the store is in collab mode, so nothing done in the room is written over the project. Until the room's
-document has synced and its bridge is up, the editor is held read-only, because an edit made in between would land in
-a store the room's document then replaces. A surface that cannot enter in place reloads into the room instead.
+In **Share**, choose **Can edit** to allow changes, **Can view** to watch or **For a display** to open
+the view link locked in Present. Sharing a solo project creates a room from the current document.
+The editor stays read-only until the room has synced so that initial synchronization cannot overwrite
+edits. [Room entry](../src/editor/roomEntry.ts) normally happens in place. Clients that cannot join
+in place reload into the room.
 
 ### Sharing a project
 
-Sharing one of the user's projects keeps it their project, as a shared document is elsewhere
-([project/sharedProject.ts](../src/editor/project/sharedProject.ts)). There is no second copy to keep track of:
+The [owner's project](../src/editor/project/sharedProject.ts) keeps its name and position in the
+Projects list. A people icon marks it as shared.
 
-- The project keeps its name and its place in the Projects list, where a small people icon marks it shared. The
-  project menu shows its name, as always: that it is shared shows where sharing is controlled (Invite, and who is in
-  beside it). Rename Project works on it as on any project of the user's.
-- While it is shared its room is where everyone edits it, and this browser, which owns it, writes the room's document
-  back into the project a moment after each change, its own edits and collaborators' alike. The project never falls
-  behind the room. A room carries the scene, the program and the parts, not the project's tests, so the write-back keeps
-  whatever the room does not carry from the project as last saved (sharedProject.ts `projectNow`). The desktop folder
-  sync writes the same merge, so a project's `tests/` files are not deleted.
-- The project's tests stay the owner's: in its room the owner's tab loads them from the project, runs them, and keeps a
-  test it adds or deletes, which the write-back saves (`startWriteBack`, store `saveProjectTest`). A collaborator's
-  browser has no project to keep tests in, so it has none.
+- Editors work in the room. While the owner has the project open, their browser copies changes to
+  the saved project, including edits by collaborators. `projectNow` merges the shared scene, program
+  and parts with local data such as tests. Desktop folder sync writes the same merge.
+- Tests belong to the owner. The owner's tab can run, add and remove them (`startWriteBack`,
+  `saveProjectTest`). Collaborators do not receive these tests.
 - Opening another project, a new one, or an imported file leaves the shared project, in the browser and on the desktop
   alike. Its room stays open for the others.
 - Opening the project again, from the Projects list or by opening the app, opens it in its room (main.tsx
@@ -221,9 +203,9 @@ stays refused, because it would let any viewer relay text to everyone in the roo
 run for its followers, and after a reconnect, which the server sees as a new connection, the tab announces its run and
 follows again, and the owner registers again.
 
-Deploy the collab server before a web or desktop build that uses `live2`. An older server closes a connection that sends
-a message it does not know. The new server ignores an old build's `live1` messages instead of closing, so a tab left
-open on the old build keeps editing; it neither streams nor watches until it reloads.
+Deploy a server that understands `live2` before deploying a client that sends it. An older server may
+close the connection on unknown messages. Clients using `live1` can still edit on the current server
+but must reload with a compatible build to stream or watch.
 
 ## Watch only
 
@@ -236,42 +218,32 @@ Every point of the link becomes "read from the PLC" ([links/externalPlc.ts](../s
 value. The first-party photo eye, push button, light curtain and safety gate do this: while `ctx.tagDriven(tag)` holds
 they show `ctx.readTag(tag)` and not what they sense. A custom part can follow the same pattern.
 
-Watch only does not work over Modbus. In serve mode the PLC reads its inputs from the simulator, and in poll mode the
-simulator reads only input registers. Over Modbus a watched controller connects nothing, and the PLC panel says why.
+The [native desktop](native-services.md) supports Watch only over S7 and SLMP.
+Modbus serve mode supplies inputs to the PLC. Modbus poll mode reads only input registers.
+A controller configured for Watch only over Modbus stays disconnected and the PLC panel explains why.
 
-Without Watch only, a link writes the simulator's sensor values into the PLC. Never connect one to a PLC that runs real
-equipment.
+**Without Watch only, the link writes simulated sensor values to the PLC. Never use a write-enabled
+link with a PLC controlling real equipment.**
 
 ## Self-hosting
 
 A room lives on one collab server. The server a tab uses is, in order:
 
 1. the one its room link names (`&server=wss://...`)
-2. this computer's choice (Settings > Live editing > Collaboration server)
+2. this computer's choice (Settings > Collaboration > Live editing > Collaboration server)
 3. the build's default
 
-The links Share copies name the server when it is not the build's. So a team that runs its own collab server sets it
-once in the desktop app, and its view links open on the public site but connect to its server. Their data never
-passes through ours. A link that names another server shows a notice saying where the room is kept, because anyone
-can write such a link. Desktop links (`openindustry://open?room=...&server=...`) carry the server too
-([apps/desktop/deepLink.cjs](../apps/desktop/deepLink.cjs)), and the shell accepts only a ws:// or wss:// address.
+If the server differs from the build default, copied links include its address. A visitor can load the app
+from the public site while the browser connects to the team's server for the shared project.
+Check the server named in the notice before joining. Desktop links
+(`openindustry://open?room=...&server=...`) also accept `ws://` and `wss://` server addresses.
 
 ## Gates
 
-- `e2e/verify-collab-auth.mjs`: against the real server, a run nobody follows reaches nobody; following asks the runner
-  for a snapshot and counts the follower; a follower starts from the snapshot and a later one from the kept one; an old
-  build's message is ignored; a viewer that tries to stream is cut off; the owner's claim and spotlight reach everyone,
-  and another token's spotlight is refused.
-- `e2e/verify-shared-project.mjs`: Share shares a solo project in place, tagged Shared under its name; an edit in the
-  room, the owner's or a collaborator's, reaches the project by itself; opening the app again opens it in its room; Stop
-  sharing makes it solo with everything kept and closes the room, so its links stop working.
-- `e2e/verify-live-share.mjs`: the demo shared against a real collab server, with no Live switch. A view link waits for
-  the owner's run and follows it without running anything; an editor joining mid-run is offered it, starts at the
-  same point and follows the owner's view, which its own camera move detaches and Follow view attaches again; the owner's spotlight takes the editor, who can dismiss it; with two running, the view link stays on the
-  owner and can pick the other; the viewer's own Play and Stop take over and give back; Stop ends the run for its
-  followers.
-- `e2e/verify-present.mjs`: Present hides the editor and fills the window with the scene, its bar fades and comes back,
-  Escape and Exit bring the editor back, and `&present=1` opens straight into it.
-- Unit tests: `core/live/*.test.ts`, `collab/liveShare.test.ts`, `live/followTarget.test.ts`, `server/liveRelay.test.mjs`,
-  `server/roomOwners.test.mjs`, and Watch only in
-  `links/externalPlc.test.ts` and `store/storePlcs.test.ts`.
+- `e2e/verify-collab-auth.mjs` checks audience counts, delivery to followers, snapshot reuse,
+  compatibility with older messages, view-only restrictions and owner authorization for Spotlight.
+- `e2e/verify-shared-project.mjs` checks joining in place, saving edits by multiple people,
+  reopening the shared project and invalidating its links after **Stop sharing**.
+- Unit coverage includes `src/core/live/*.test.ts`, `src/collab/liveShare.test.ts`,
+  `server/liveRelay.test.mjs` and `server/roomOwners.test.mjs`.
+  Watch only is covered in `src/editor/links/externalPlc.test.ts` and `src/editor/store/storePlcs.test.ts`.

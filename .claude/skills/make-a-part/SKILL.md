@@ -1,35 +1,59 @@
 ---
 name: make-a-part
-description: Write or change a part definition in Open Industry Project (a conveyor, a sensor, a machine or a fixture authored against the Part SDK: a manifest with rig links and joints or procedural geometry, and a definePart behavior script) and prove it works. Use when a line needs a part the catalog lacks, when asked to model a machine from a spec or a CAD file, or to change how a built-in part looks or behaves, whether through the desktop app's MCP tools (oip) or the repo's part folders and CLIs.
+description: Write, change, migrate and test an Open Industry Project part in OIP Script (or maintain a legacy JavaScript part). Use when a line needs a part the catalog lacks, when asked to model a machine from a spec or a CAD file, when converting a frozen JavaScript part to OIP Script, or to change how a built-in part looks or behaves, through the desktop app's MCP tools (oip) or the repo's part folders and CLIs.
 ---
 
-# Making a part that is proven to work
+# Building and testing a part
 
-A part is done when it loads, sits where it should, and a test in a scene shows it doing its job. A part that
-bakes is only the first of those. Work in the order below; each step has a check.
+Check that the part loads, inspect its position and motion, then test its behavior in a scene.
 
-The facts (the `ctx` surface, the manifest fields, the param kinds, how snapping is declared) are in the Part SDK:
-`get_part_sdk` over MCP, `docs/part-authoring-guide.md` and `packages/part-sdk/*.d.ts` in the repo. This skill is
-the procedure only.
+## Choose the behavior
+
+- Start with **OIP Script** for PLC tag logic, counters, edges, delays and state machines. Put static geometry
+  in `manifest.json` and the `oip Name { ... }` source in `behavior.oips`. Declare tag bindings with `input` and
+  `output`, settings with `param` and private memory with `state`. Each `write` sees the new state after `next`.
+- For a physical presence beam and optional lamp, start with the `diffuse-sensor` OIP Script example.
+  For a two-position joint, start with `blade-stop`. See `physical` in the capabilities response for
+  position feedback. Match each reference to a manifest or script-defined rig link.
+- Combine components and logic in one script. Start with `accumulation-conveyor` for a drive, encoder and
+  photoeye. Read `components.kinds` for field names. Local feedback uses the placement's previous outputs.
+- Write solids, repeat patterns and visual meshes in a `geometry` block. See `shelf-rack` and `profile-rail`.
+- Draw visual meshes that follow the parameters in a `draw` block, as the built-in parts do. See `belt-transfer` and
+  `examples/parts/fence`.
+- The **JavaScript SDK** (`behavior.js` and `part.js`) is frozen. Write all new parts in OIP Script. Existing
+  JavaScript parts still run in compatibility mode, and Community library submissions require OIP Script.
+- To convert a JavaScript part to OIP Script, keep its part ID, manifest, parameters and tag names, rewrite its
+  logic or drawing using `get_part_sdk({ capabilities: 'oip' })`, check it with `check_part` and prove parity with
+  `run_test`.
+- Keep the existing source format during routine edits unless migrating. A project part has exactly one behavior file.
 
 ## MCP or CLI: the same steps
 
 | Step | MCP (desktop app open) | CLI (repo checkout, part folder) |
 |---|---|---|
-| Learn the SDK | `get_part_sdk` (sections), `get_part_sdk({ symbol })` | read `docs/part-authoring-guide.md`, `packages/part-sdk/index.d.ts` |
-| Start from an example | `get_part_source` on the nearest built-in | `examples/parts/<name>/` |
-| Check a draft | `check_part` (keeps nothing) | `npm run check-part -- <folder>` |
-| Make it | `create_part` | write `manifest.json` + `behavior.js` in the project's `parts/<slug>/`, or one `part.js` there and `npm run build-parts -- <folder>` |
-| Change it | `edit_part_definition` (one undo step) | edit the folder (its `part.js` if it has one, then build); a rig link or joint by name: `npm run edit-rig -- <folder> --links '[...]'`, a material `--materials`, a param's default `--defaults k=v`; the desktop app's folder sync reads it back, and `sync_folder` says when it has (a part change stops a running sim) |
-| Bring a model | `import_model` (.glb, .step, .stp) | `npm run import-model`, `npm run import-urdf` (a robot), `npm run inspect-glb` |
-| Look at it | `add_part`, then `capture_view` | `npm run shot-part -- <folder>` |
+| Learn OIP Script | `get_part_sdk({ capabilities: 'oip' })` | `npm run check-part -- --capabilities` (JSON) |
+| Start with a tested example | `get_part_sdk({ example: 'cycle-counter' })` | `examples/oip-script/cycle-counter/` |
+| Look up JavaScript or a rig | `get_part_sdk({ symbol })`, `get_catalog({ id, source: 'outline' })` | `docs/part-authoring-guide.md`, `packages/part-sdk/*.d.ts`, `examples/parts/<name>/` |
+| Check a draft | `check_part` (typed diagnostics, keeps nothing) | `npm run check-part -- <folder>`, or `npm run check-part -- <folder> --test <folder>/sequence.json --json` |
+| Make or change it | `save_part_definition` (create without `id`, or edit/fork with `id` in one undo step) | write/edit `manifest.json` + `behavior.oips` in `parts/<slug>/` (or `part.js` and rebuild) |
+| Adjust a rig without `part.js` | `save_part_definition` (`links` / `joints`) | `npm run edit-rig -- <folder> --links '[...]'` or `--joints`, `--materials`, `--defaults k=v` (JavaScript defaults only) |
+| Bring a model or robot | `import_asset` (.glb, .step, .stp, .usd*, .urdf, .xacro) | `npm run import-model`, `npm run import-urdf` (a robot), `npm run inspect-glb` |
+| Look at it | `apply_edits` (`op: 'add'`), then `capture_view` | `npm run shot-part -- <folder>` |
 | Prove it | `run_test` with a spec on a scene using it | `npm run test-project -- <project>` |
 | Tune how it moves cargo | `run_test` with `cargo: [t, ...]`: every body's position, tilt, heading, velocity and what it touches at those sim times, the same each run | `npm run test-project -- <project> --cargo 3,4,5` |
 
-The MCP tools take a manifest object and a behavior script. They never write a `part.js`: for a part the project
-folder builds from one, `get_part_source` returns it as `partJs` with the build command, and `edit_part_definition`
-warns that it changed only the build output. Build such a part in its own folder (`npm run build-parts --
-<project>/parts/<slug>`), not in a copy, then `sync_folder`.
+The MCP tools take a manifest object and the source text as `behavior`. Other OIP Script examples include
+`sensor-debounce`, `actuator-cycle`, `conveyor-interlock` and `batch-sequence`.
+
+For a live edit, save just the existing behavior file in the linked project. Compatible changes keep the
+simulation running. Keep the OIP component name and state field names and types to retain values.
+An invalid save leaves the last good behavior running. Call `sync_folder` after file edits and inspect
+`folderError` and `conflict` before testing. Changes to public declarations or geometry can stop the run.
+If `stoppedRun` is true, call `control_sim({ action: 'run' })` again.
+
+The MCP tools never write a `part.js`. For a JavaScript part built from one, `get_catalog({ id, source: 'outline' })` returns it as
+`partJs` with the build command, and `save_part_definition` warns that it changed only the build output.
+Build the source in its own folder (`npm run build-parts -- <project>/parts/<slug>`), then call `sync_folder`.
 
 On the CLI side a part can be one `part.js`: a `definePart` holding `manifest`, the params, `rig(p)` computed from
 the params, `geometry()` and `step()`, importing shared modules by relative path (a project keeps them in
@@ -39,10 +63,9 @@ works out the param refs. The guide's "Writing a part as one `part.js`" has the 
 
 ## 1. Copy before you write
 
-Find the built-in closest to what you need (`list_catalog`, then `get_part_source`) and start from its manifest
-and script. Its params, snap features and conveyor declaration already follow the conventions the editor relies
-on: a belt's origin is its tail, a roller conveyor's is its centre, and a part's footprint is what placement and
-snapping see.
+Start from a matching OIP Script example or the closest built-in (`get_catalog`, then `get_catalog({ id, source: 'outline' })`). Keep its
+param, snap and conveyor conventions.
+A belt's origin is its tail, a roller conveyor's is its centre, and placement and snapping use the footprint.
 
 Decide early between a rig (links and joints, Tier 1) and procedural geometry (`geometry()`, Tier 2). A model
 from CAD is a rig: each moving piece is its own link. The two mix: a rig's moving links can take their look from
@@ -55,26 +78,26 @@ carrier number instead of repeating the part's geometry.
 
 ## 2. Check, then make
 
-- Run `check_part` on every draft. It reports a misspelt manifest field that the bake would silently ignore, a
-  script that breaks the determinism rules (no `Math.random`, `Date`, timers), broken rig or snap references, and
+- Run `check_part` on every draft. Fix OIP Script errors by code, line and column. The tool also reports
+  misspelt manifest fields, nondeterministic JavaScript (`Math.random`, `Date`, timers), broken rig or snap references, and
   a `ctx.sense` or `ctx.zone` naming a beam or zone the rig lacks (the host would read it as clear or empty).
   A draft that bakes also comes back with `warnings` and `notes`, over MCP and the CLI alike: a model outside its
   bounds, a solid in a conveying lane. Read them and fix each, or know why not.
-- Read and change a large part by its pieces. `get_part_source` outlines one (a conveyor's script is 50 to 100
-  thousand characters): read the script with `part: 'behavior'` and `lines`, and change it with
-  `edit_part_definition`'s `behaviorEdits` and `links` / `joints`, not by sending the whole script or rig back.
+- Read and change a large part by its pieces. `get_catalog({ id, source: 'outline' })` outlines one (a conveyor's script is 50 to 100
+  thousand characters): read the script with `source: 'behavior'` and `lines`, and change it with
+  `save_part_definition`'s `behaviorEdits` and `links` / `joints`, not by sending the whole script or rig back.
   `get_part_sdk({ symbol: 'PartContext.sense' })` reads one member of the `ctx` surface.
-- Declare params in `definePart`, never in the manifest. A tag param needs its direction (`in` = the PLC drives
+- Declare JavaScript params in `definePart`, never in the manifest. A tag param needs its direction (`in` = the PLC drives
   the part) and its ST type, or the wiring check cannot help the line that uses it.
-- `create_part` and `edit_part_definition` refuse a draft with problems and list them, so a part in the project's parts
+- `save_part_definition` refuses a draft with problems and list them, so a part in the project's parts
   always bakes.
 
 ## 3. Look at it
 
-Place one (`add_part`) and take a picture (`capture_view` with `parts` set, `from` iso, then top). Check what a
+Place one (`apply_edits` with `op: 'add'`) and take a picture (`capture_view` with `parts` set, `from` iso, then top). Check what a
 test cannot see:
 
-- the model sits inside the footprint `get_part_source` reports; a rig's `bounds` are declared, not measured,
+- the model sits inside the footprint `get_catalog({ id, source: 'outline' })` reports; a rig's `bounds` are declared, not measured,
   so an imported model can float above or sink below them. Fix `geometry.bounds`, not the model;
 - moving links turn about the right point: drive a joint from the behavior and look again.
 
@@ -94,22 +117,19 @@ chain slides with it in `slideNodes` (same guide section).
 
 Put the part where it works: a conveyor with a box on it, a sensor over a belt. Write a test that fails without
 the part doing its job, and run it. Withhold the input the part reacts to, or set the param that disables it, and
-confirm the test fails, so the pass is not vacuous. Keep the spec with `save_test`.
+confirm the test fails, so the pass is not vacuous. Keep the spec with `manage_test({ action: 'save', spec })`.
 
-## When a built-in is the thing to change
+## Changing a built-in part
 
-`edit_part_definition` on a built-in makes this project's own version of it; other projects keep the app's.
+`save_part_definition` creates a project-specific copy of a built-in part. Other projects keep their existing versions.
 
 In this repository, a shipped part under `examples/parts/` is different:
 
-- If its folder has a `part.js`, that is the part's source, and its `rig.json` and `behavior.ts` are output.
-  Edit the `part.js` (or the `examples/parts/_shared/` module it imports), then run
-  `npm run build-parts -- <dir>`. An edit made to `rig.json` or `behavior.ts` is overwritten by the next build,
-  and `npm run build-parts -- --check` fails CI on it. The guide's "Writing a part as one `part.js`" covers `rig(p)`
-  and the shared modules.
+- Edit its `behavior.oips` or `rig.json` directly, then run `npm run build-parts`. `npm run build-parts -- --check`
+  fails CI when the compiler cache is old.
 - Then run `npm run parts:record`. The corpus under `test-corpus/` is append-only.
 
-A project part with a `part.js` works the same way, with `manifest.json` and `behavior.js` as its output. An edit
+In a project part with a `part.js`, edit that file: `manifest.json` and `behavior.js` are its output. An edit
 made through the MCP tools or the Part Editor changes only those two files, so copy it into the `part.js` before the
 next build: `npm run check-part -- <folder>` reports the files as `stale`, and `build-parts` refuses to overwrite
 them until the change is in the `part.js` (or `--force` discards it).

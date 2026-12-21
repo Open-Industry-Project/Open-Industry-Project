@@ -1,13 +1,9 @@
 # Projects
 
-A **project** is one machine: a scene and the PLC program that runs it, plus the project's parts and its tests.
-This doc covers what a project is and how it is stored, as one document or as a folder. A folder is read through
-its manifest, and the same data travels as one `.oip` file.
-
-**A project holds one scene.** Nothing runs or refers across scenes, so several scenes in one project would be a
-bundle of unrelated simulations. Two levels, project and scene, would also mean two "New" buttons with opposite
-effects and two dropdowns. A format 2-3 document can hold several scenes. It still reads, and splits: see
-[Splitting an older project](#splitting-an-older-project).
+A project contains one scene with its PLCs, parts and tests. A scene can contain several connected
+machines. Save the project as an editable folder or a single `.oip` archive. Both use the same
+manifest and files. Projects from formats 2 and 3 can contain several scenes. The importer
+[splits them into separate projects](#splitting-an-older-project).
 
 ## What a project is
 
@@ -15,12 +11,13 @@ A `ProjectJSON` (`src/core/project/project.ts`) is a manifest over pieces that a
 
 ```
 ProjectJSON {
-  version                    // 7 (1-6 accepted + migrated on load, splitting a multi-scene one; only 7 is written; 6 = asset files, 7 = program files)
+  version                    // 9 in memory. Saves use 11 for machine parameters, 10 for device PLCs, otherwise 9.
   name
   scene: SceneJSON           // the layout; its parts name their packages by id, and it carries no copies;
                              //   also its Units, ignoredEvents rules and controllers (plcs, src/plc/DEVICE-IO.md)
-  stProgram?, stScanMs?,     // the PLC program and its cycle time
-  controller?, stDialect?    //   its task table; stDialect is a compatibility marker (below)
+  stProgram?, stScanMs?,     // the optional line PLC program and cycle time
+  controller?, stDialect?    //   task table, devices and connections. stDialect is a compatibility marker (below)
+  module?                    // compiled controller module and manifest
   simHz?                     // the physics step rate (below)
   packages?: PartPackage[]   // the project's parts: every definition it uses, built-in copies included (format 5)
   tests?: TestSpec[]         // the project's pass/fail criteria (docs/project-tests.md)
@@ -31,17 +28,16 @@ ProjectJSON {
 The machine's fields (`scene` through `simHz`) are `ProjectMachine` in the code. A format 2-3 document holds a
 `scenes` list of them, each with an `id` and a `name` of its own, and an `activeScene` index says which was open.
 
-An older document may carry named groups of parts (`assemblies`, and `assemblies/<id>.assembly.json` in a folder).
-It reads: they are left out and the load's repairs say so, and copies already placed are ordinary parts in the
-scene. A folder's listed assembly files are never opened, and the next save stops listing them.
+Older formats can contain named groups of parts (`assemblies`). Loading skips the group definitions
+and reports the change in the repair list. Placed copies remain in the scene as ordinary parts.
+The folder reader skips `assemblies/<id>.assembly.json` files and the next save drops them from the manifest.
 
-The main design choices:
+The format follows these rules.
 
-1. **Each part definition is kept once, in the project's parts, which are complete (format 5).** The
-   project's parts (`packages`, registered authoritatively when the project opens) holds the project's own copy of every
-   part its scene places, built-ins included, and of the parts those name. A built-in's copy is stamped
-   `origin.app` with the fingerprint of the app version it was copied from. The app can then say when its own
-   version changes, and it never changes the project by itself ([part-sources.md](part-sources.md)).
+1. **The project library stores one copy of each part definition.** Since format 5, `packages`
+   contains every part used in the scene and any parts they reference, including built-ins. A built-in's
+   `origin.app` records its source fingerprint. The app can [report available updates](part-sources.md)
+   without changing the project automatically.
 
    The project's scene carries no copies. Copies exist only where a scene leaves the project: a standalone scene
    file, a room, and the live scene the editor opens. `store.applyProject` rebuilds that scene from the project's
@@ -60,8 +56,41 @@ The main design choices:
    never by its id, so a host that has declared none changes nothing. A build that reads only up to format 4
    refuses these projects.
 
-2. **The PLC program is the project's.** It carries its `stProgram` and `stScanMs`, the cycle time it was
-   authored at. The cycle time is part of the program, so it travels with it.
+2. **Each PLC can carry its own program.** The line PLC uses `stProgram` and `stScanMs`.
+   Each entry in `controller.devices` has its own `name`, `source`, `scanMs`, `tasks`, `programs` and optional
+   local `links`. A line can run entirely on device PLCs with an empty `stProgram`. Two devices can both
+   define `PROGRAM Main`, use the same local names and run at different scan intervals.
+
+   A [reusable machine](scene-composition.md#reusable-machines) attaches a scheduled instance to a part or group.
+   Its `.oipmachine` file can be inserted into another project, including its equipment and PLC wiring.
+   The optional `controller.programs[].ports` entries store [machine interfaces](scene-composition.md#machine-ports).
+   A physical reference is a part id within the subtree. A logical reference is a variable local to that
+   instance. Import and Duplicate allocate new part ids and rebind the anchors. A single machine leaves
+   its connections to the line behind. The containing project stores `controller.connections`, each with
+   an id, two endpoints (`root`, `port`), physical and logical flags and an optional network delay in
+   `delayMs`. A PLC link created by a connection names its id in `controller.links[].connection`.
+   The links are the only runtime wiring. These optional fields may be absent in older projects and machines.
+
+   **Controller ownership travels with a machine.** The program's `machineRoot` identifies its equipment.
+   Its `machinePlc` names a virtual controller. Programs with the same controller name share a PLC. An
+   explicit `null` assigns the machine to the project PLC, including after export and import. Older projects
+   omit this field and keep running on the project PLC. Attaching a program or importing an older
+   `.oipmachine` gives the placement a dedicated PLC. A copied virtual controller gets a fresh name and
+   a separate task schedule so changing its scan interval leaves the original unchanged.
+
+   A machine on a device PLC has a public instance in `controller.programs`. Its `machinePlc` names
+   the device, and its `machineRoot` and `ports` identify equipment and connections in the scene.
+   The local program instance on that PLC points back to the public instance name with `binding`.
+   The source and local task schedule live on the device. The public instance keeps the names used
+   by the line's wiring and tests.
+
+   **Several PLCs can travel together.** Put the independently controlled parts or groups under an ordinary
+   group. Leave the outer group without a program. Select it and choose **Export Machine**. The archive
+   contains the equipment, program definitions, tasks, internal controller links and port connections.
+   The attached roots must be separate branches. On import each virtual PLC in the archive gets its own
+   identity in the destination, even if that project already has a controller by the same name. Machines
+   sharing one PLC in the file continue to share one after import. Duplicate the outer group to copy its
+   internal connections. Connections to equipment outside the group stay with the original.
 
    **A project can run several programs on tasks.** Its `controller`
    ([core/controller.ts](../src/core/controller.ts)) is a table of tasks (`name`, `intervalMs`, `priority`) and
@@ -71,10 +100,8 @@ The main design choices:
    nothing. A `PROGRAM` instance's own variables are addressed `Instance.Name` on part tags and in tests. The
    engine appends the CONFIGURATION the table stands for ([plc/controller.ts](../src/plc/controller.ts)).
 
-   The table is part of the program in the same way as the scan time. It is present only with a program, and it
-   is carried by the project file, the folder manifest (inline, beside `stProgram`), the scene file and a room
-   (the `meta` `stController` key). It is replaced when the program is. It is data rather than text because the
-   organizer edits tasks as objects.
+   The controller table travels with the programs through the project file, folder, scene file and room
+   (the `meta` `stController` key). The organizer edits tasks as objects.
 
    **`stDialect` is a forward-compatibility marker** ([core/dialect.ts](../src/core/dialect.ts)). Absent means
    IEC 61131-3, the only language this build runs. IEC is never written, so no document written without the
@@ -120,8 +147,7 @@ The main design choices:
    and the parts' tag parameters ([editor/program/controllerRewire.ts](../src/editor/program/controllerRewire.ts)) as one program
    edit (`store.commitProgram`). None of it goes through the code editor, which is a lazy chunk that may not have
    loaded yet. A mounted editor catches up. A program whose text declares its own CONFIGURATION runs from it, and
-   the panel offers to move its tasks into the table. Gated by
-   [e2e/verify-st-controller.mjs](../e2e/verify-st-controller.mjs).
+   the panel offers to move its tasks into the table.
 
    **Live, the program is store state** (`EditorState.stProgram` / `stScanMs` / `controller`). Everything reads
    it there: the run edge, the scene exporter, the room seeder, the project autosave and the ST panel. A sink
@@ -140,16 +166,16 @@ The main design choices:
    same field, so a test steps the same machine Play does. The reason for the 60-1000 range is in
    [sim-clock.md](sim-clock.md).
 
-## The seam (keeps the rest of the app project-unaware)
+## Converting projects and standalone scenes
 
-The store, render and PLC layers consume a standalone `SceneJSON` and a program string. Two functions bridge:
+The [project codec](../src/core/project/project.ts) converts between the saved project and the
+standalone scene used by the editor, renderer and PLC.
 
-- `projectToScene(project)` → `{ scene, stProgram, stScanMs?, controller?, stDialect?, simHz }`: the scene's
-  parts with copies of every package they use (the project's own and the built-ins') as `scene.packages`. The result
-  is a self-contained standalone scene, plus its program.
-- `sceneToProject(scene, stProgram, name)`: wraps a lone `scene.json` into a project. Its embedded packages are
-  given up like an older project's (`keepDefinitionsOnce`). Import Project uses it too, so a scene file opens as
-  a project of its own.
+- `projectToScene(project)` returns the scene with the packages it needs, plus the program,
+  scan time, controller, dialect, optional compiled module and physics step rate.
+- `sceneToProject(scene, stProgram, name)` wraps a standalone `scene.json` in a project and
+  consolidates embedded definitions through `keepDefinitionsOnce`. Import Project uses the
+  same conversion.
 
 Validation reuses `validateScene` for the scene. A `SceneJSON` resolves against its own copies if an older
 document has any, the project's parts over them, then the app's built-ins, and a part naming none of these is refused by
@@ -180,14 +206,16 @@ are untouched ([part-sources.md](part-sources.md) "Assets").
 ### The project folder
 
 `src/core/project/projectFolder.ts` is the folder codec, a pure split view of the `.oip` document. Files are
-`{path, contents}` data with no filesystem access. The Electron shell, the validate CLI and the tests share it:
+`{path, contents}` data with no filesystem access. The desktop app, the validate CLI and the tests share it:
 
 ```
 project.json                 thin manifest: name + file refs + the program's small settings (no content)
 scene.json                   the project's SceneJSON (its parts; no package copies)
-plc/<Name>.st | .ld          its PLC program as plain text, one file per POU, in the order `program` lists them
-parts/<id>/manifest.json     each of the project's parts, built-in copies included, in the parts-workspace two-file
-parts/<id>/behavior.js         layout (manifest without baked fields + the raw script)
+plc/<Name>.st | .ld | .sfc | .fbd    its PLC program as plain text, one file per POU, in the order `program` lists them
+plc/devices/<PLC>/controller.json  device configuration and ordered program paths
+plc/devices/<PLC>/<Name>.st | .ld | .sfc | .fbd  source files for this PLC
+parts/<id>/manifest.json     each part's manifest without fields derived from the script
+parts/<id>/behavior.js       JavaScript source, or behavior.oips for OIP Script
 parts/<id>/assets/<sha256>.* its embedded assets as files named by their hash (format 6; see above)
 tests/<name>.test.json       each project test
 tutorials/<id>.tutorial.json each project tutorial (project-tutorials.md)
@@ -197,7 +225,7 @@ tutorials/images/<name>.png  the pictures and short clips (.mp4, .webm) their st
 A folder from before format 4 lists `scenes` (`scenes/<id>.scene.json` + `scenes/<id>.st`). It still reads, and
 splits (below). The browser reader imports the root files (`PROJECT_ROOT_FILES`) and subdirectories
 (`PROJECT_SUBDIRS`, `scenes/` only for reading an older folder). The desktop shell's walk
-(`apps/desktop/projectFolderIo.cjs`, which every CLI reads through `scripts/lib/projectFolderFiles.mjs`) keeps a
+(`scripts/lib/projectFolderIo.cjs`, which every CLI reads through `scripts/lib/projectFolderFiles.mjs`) keeps a
 copy that `projectFolder.test.ts` pins.
 
 Under `parts/`, the app reads and writes only those three kinds of file. Anything else there belongs to the
@@ -205,9 +233,10 @@ author: a `part.js` that `npm run build-parts -- <folder>` turns into a part's `
 shared modules in `parts/_shared/`, notes (core/project/projectFolder.ts `isPartSourceFile`). The folder sync leaves them
 out of every round, so it never writes, loads or removes one, and removing a part removes only its own files
 ([part-authoring-guide.md](part-authoring-guide.md#writing-a-part-as-one-partjs)). The parts themselves are
-ordinary project content: the two-way folder sync below writes them and reads outside edits back, so a
-`behavior.js` edit on disk is re-baked and reaches the running app like any other changed file. The shell keeps
-no parts of its own and watches no parts folder (`apps/desktop/main.cjs`). `partsWorkspace.cjs` scans only a
+ordinary project content. The two-way folder sync below writes them and reads outside edits back.
+Each part has exactly one script, `behavior.js` or [`behavior.oips`](part-authoring-guide.md#oip-script).
+Both are stored verbatim and checked again when read from disk. The desktop shell watches
+the linked project's part directories for script saves. `apps/native/src/project_files/parts.rs` scans a
 folder picked for **Import part > A folder of parts…**.
 
 #### A compiled program (format 8)
@@ -221,15 +250,6 @@ refuses the project: dropping it would run the text instead.
 
 A build from before format 8 refuses a project that can hold a module by its version, rather than open it without
 its program.
-
-#### Program rows counted from 1 (format 9)
-
-A program param's rows (a robot's `jobs`, [part-authoring-guide.md](part-authoring-guide.md) "Robots") start with the
-number the PLC sends to run that program, so 1 is the first. Before format 9 they started from 0. A document of an
-older format has its placed parts' rows moved up one when it is read, and a stored package of package format 6 has its
-defaults moved up by its format upgrade. The project CLIs move a folder's rows up the same way before they write it,
-and a collab room seeded before then is moved up once by the first editor of a newer build to join it. Every project
-is written as format 9.
 
 A module never runs on the page or on the sim worker. The page reads its manifest, and it runs on a worker that can be
 ended: the controller's own, or the project tests'. A CLI that cannot run it refuses the project.
@@ -247,6 +267,49 @@ is there the PLC panel shows it in place of the code. The text can be shown, rea
 of it, and Assign I/O, a tag rename and the agent's program tools are refused with the reason. Importing a program
 replaces the module.
 
+#### Program rows counted from 1 (format 9)
+
+A program param's rows (a robot's `jobs`, [part-authoring-guide.md](part-authoring-guide.md) "Robots") start with the
+number the PLC sends to run that program, so 1 is the first. Before format 9 they started from 0. A document of an
+older format has its placed parts' rows moved up one when it is read, and a stored package of package format 6 has its
+defaults moved up by its format upgrade. The project CLIs move a folder's rows up the same way before they write it,
+and a collab room seeded before then is moved up once by the first editor of a newer build to join it.
+
+#### Machine parameters (format 11)
+
+A project or machine archive with exposed settings uses format 11. The attached program in
+`controller.programs` holds a `parameters` list. Each entry records a name, kind, current value,
+default, optional bounds or choices, and targets. A target can identify an equipment field or numeric
+table cell, a local position axis, a physical port offset or an input on that placement's program.
+Copying or importing a machine remaps the part IDs. Product choices travel with the library.
+
+Equipment settings are committed to the scene alongside the controller in the same edit. PLC settings
+feed inputs at scan time. The stored program text stays unchanged. See
+[Machine parameters](scene-composition.md#machine-parameters) for the authoring workflow.
+
+#### Independent PLCs (format 10)
+
+Projects with device PLCs and no machine parameters use format 10. Older builds refuse a project whose device
+code they would lose on save. Projects without either feature save as format 9. A single JSON document stores each device's
+source as text in `controller.devices`. A folder or zipped `.oip` lists the devices' configuration files in
+`project.json` instead. For example, `controller.devices` can list `plc/devices/Feeder/controller.json`
+and `plc/devices/Sorter/controller.json`. The Feeder file might contain
+
+```json
+{
+  "name": "Feeder",
+  "scanMs": 10,
+  "tasks": [{ "name": "Scan", "intervalMs": 10, "priority": 0 }],
+  "programs": [{ "name": "Unit", "type": "Main", "task": "Scan", "binding": "Feed" }],
+  "program": ["plc/devices/Feeder/Main.st"]
+}
+```
+
+Paths start at the project root. A device can refer only to `.st`, `.ld`, `.sfc` or `.fbd` files in its own folder.
+Windows reserved names get a trailing hyphen on the directory, so the PLC `Aux` uses `plc/devices/Aux-/`.
+The writer keeps the exact text in one `program.st` if the source is empty, a filename is unsafe or a
+split would change the text. This keeps unfinished edits intact. `check-st` checks each PLC separately.
+
 #### The program as files (format 7)
 
 The program is one string in memory, in a room and in a `.oip` document's JSON. Only the folder (and so the
@@ -258,8 +321,8 @@ files:
   declares no name is named for its keyword (`plc/type.st`, `plc/var_global.st`, and `plc/program.st` for the
   code outside every POU). A keyword is never an identifier, so these cannot collide with a POU. A name that
   differs from another only in case takes a `-2` suffix, since some file systems do not tell them apart.
-- A block holding a `LADDER` section is `.ld` (our text form, [ladder.md](ladder.md)). The rest are `.st`, so a
-  `.st` file is plain Structured Text an outside ST tool can read.
+- Ladder sections use [`.ld`](ladder.md). Sequential Function Charts and Function Block Diagrams use
+  [`.sfc` and `.fbd`](plc-diagrams.md). The remaining files use `.st` for Structured Text.
 
 The manifest's `program` lists the files in order, and reading joins them in that order. The order is the
 program's, for three reasons. Without a controller table, PROGRAMs run in the order written. A global CONSTANT
@@ -291,24 +354,21 @@ manifest-driven, so stale or extra files are ignored rather than fatal. Reassemb
 `validateProject`, so a folder edited by hand or by an agent gets every clamp and migration an untrusted `.oip`
 upload does.
 
-A part folder is the parts-workspace format that **Import part > A folder of parts…** scans (`partsWorkspace.cjs`, which
-can read a project's `parts/` directly). `manifest.json` omits the fields baked from the behavior (`params`,
-`format`, `interactive`, `snap`; `core/parts/partPackage.manifestOfPackage`), so the script is the source of truth.
-Rebuilding a part therefore runs the behavior once. Core's codec stays execution-free by taking an injected
-`PartBaker`, and the app and the CLI inject `sim/validatePart`. So **an edited `behavior.js` is re-baked, and its
-syntax, determinism or param errors fail the open with located diagnostics** instead of loading an inert part.
+**Import part > A folder of parts…** can read a project's `parts/` directory directly using the
+[native part reader](../apps/native/src/project_files/parts.rs). Each `manifest.json` omits fields
+derived from the behavior (`params`, `format`, `interactive`, `snap`). The app and CLI supply a
+`PartBaker` from [validatePart.ts](../src/sim/validatePart.ts) to rebuild these fields during load.
+An invalid behavior prevents the project from opening and produces diagnostics for that file.
 
-**Headless validation** (the CI, pre-commit and agent seam):
+To check a project without launching the editor, run the following command. It returns 0 on
+success and 1 on validation errors.
 
 ```
 npm run validate-project -- <project-folder | project.oip | scene.json>
 ```
 
-runs the real core validators via vite SSR (exit 0/1), so an externally edited project can be checked without
-launching the app.
-
-In the Electron shell, **File → Open Project Folder… / Save Project to Folder…** move raw files over IPC
-(`apps/desktop/projectFolderIo.cjs` does the fs work, and `src/editor/desktop/desktopProjectBridge.ts` owns the flows).
+In the desktop app, **File → Open Project Folder… / Save Project to Folder…** move raw files through the native host
+(`apps/native/src/project_files/` does the fs work, and `src/editor/desktop/desktopProjectBridge.ts` owns the flows).
 The shell holds no rules of its own about the format. Open writes the folder's project as the working copy and
 reloads into it, through the same boot path every launch uses. Swapping the project in place would have to repeat
 that boot by hand: retire the old project's authoritative part registrations, replace `userPackages`, refresh the
@@ -324,8 +384,8 @@ is made. Anything else that changes the folder, such as an agent, an editor or a
 git, backups and agents see the folder, not the app's private storage. One engine
 (`editor/project/projectFolderSync.ts`) runs on two hosts:
 
-- **Desktop**: every project lives in a folder. The Electron shell moves the files
-  (`desktopProjectApi.ts` → `apps/desktop/projectFolderIo.cjs`).
+- **Desktop**: every project lives in a folder. The native shell moves the files
+  (`desktopProjectApi.ts` → `nativeFiles.ts` → `apps/native/src/project_files/`).
 - **Browser (Chrome/Edge)**: a project lives in a folder once it is linked (**Link Project Folder…**, which
   opens the folder's project as its own document) or saved to one (**Save Project to Folder…**).
   `projectFolderLink.ts` adapts the File System Access handle to the same `FolderApi`, with the same guarded
@@ -351,7 +411,7 @@ How a round works:
   formatting). With one baseline that difference would read as an edit. Opening an agent's folder would rewrite
   every file, and every later sync would look like a conflict to the agent. Baselines are hashes (`hashText`,
   cyrb53), persisted per document.
-- **Every write is guarded** (`apps/desktop/projectFolderIo.cjs` `applyFolderWrites`, and the browser twin in
+- **Every write is guarded** (`apps/native/src/project_files/io.rs`, `scripts/lib/projectFolderIo.cjs`, and the browser twin in
   `projectFolderLink.ts`). A file is replaced only if it still hashes to what the app last read. An agent writing
   the same file at the same moment is reported back, never overwritten, and the next round calls it a conflict.
   Writes go through a temp file and a rename, so a reader never sees half a file (`createWritable` does the same
@@ -359,15 +419,21 @@ How a round works:
   API has no compare-and-swap, so there the guard narrows the window to milliseconds rather than closing it.
 - **A folder that does not reassemble holds everything.** This is usually an agent halfway through a multi-file
   write. The working copy keeps every edit meanwhile, and the round resumes when the folder changes again.
-- **The scene on screen keeps its undo history** unless a load touched its own files (`scene.json`, any program
-  file), the manifest's machine fields, or any part (`sceneUntouched`).
-- **Timing**: the folder's fingerprint (paths, sizes, mtimes) is checked once a second. Writes go out 800 ms after
+- **A script save can keep the run going.** When only existing `behavior.js` or `behavior.oips` files change, the editor
+  validates the whole batch against the project library. If the baked declarations still match, it replaces
+  those scripts in place and keeps the scene, selection and running simulation. Undo entries that would put
+  back the replaced packages are removed. An invalid batch leaves the last working scripts in place.
+  Changes to the scene, program, machine settings or part structure still reload the scene (`sceneUntouched`).
+- **Script notifications** trigger an early sync on desktop and in browsers with `FileSystemObserver`.
+  The desktop watcher waits for 25 ms of quiet during a save. The editor groups notifications arriving
+  within 35 ms and reads the folder even if file sizes and timestamps match. The same conflict checks
+  apply to a notification and a poll.
+- **Timing**. A once-a-second fingerprint check (paths, sizes, mtimes) covers other edits, missed
+  notifications and hosts without a watcher. Writes go out 800 ms after
   edits pause (at most 4 s after the first), and synchronously as the window closes (`project:writeSync`). The
   working copy is still written on every commit and is what boot opens, so it is the crash buffer.
-- **The shell keeps which document lives where** (`apps/desktop/folderRegistry.cjs`,
-  `userData/project-folders.json`): folder path, fingerprint and baselines per document id. Main holds it for
-  three reasons. Main builds the menu that lists it (**File → Open Recent**). A write from main is synchronous,
-  so the last write before quitting is recorded. It survives a cleared renderer profile. Opening a folder the app
+- **The shell keeps which document lives where** (`apps/native/src/project_files/`,
+  `project-folders.json`): folder path, fingerprint and baselines per document id. Opening a folder the app
   already knows re-opens that document, so one folder never becomes two projects.
 - **A project with no folder gets one on its first real edit**: an undoable edit, not the app's own boot-time and
   snapshot saves. The folder is `Documents/Open Industry Project/<name>`, made without asking, and a toast says
@@ -375,54 +441,45 @@ How a round works:
   profile instead, and `OIP_PROJECTS_DIR` overrides both. **Unlink** detaches on purpose: the project stays open,
   app-only, and the shell remembers not to hand it a new folder.
 
-A folder named on the command line (`electron . <folder>`) opens at launch. The app is one process per profile, and
-a second launch naming a folder opens it in a window of its own, or brings forward the window that has it open
-([desktop-shell.md](desktop-shell.md#several-windows)). Double-clicking a `.oip` (or a `.oippart`)
-opens it in the desktop app: the installer registers both, and the file is imported as File > Import Project (or
-Import part) would, never edited in place ([desktop-shell.md](desktop-shell.md#project-and-part-files)).
+Gated in the desktop app by `e2e/verify-native-folders.mjs` and in Chromium by `e2e/verify-browser-folder-sync.mjs` (drives a real OPFS directory handle round by round);
+`verify-browser-save.mjs` covers Save.
 
-Gated in the Electron shell by `e2e/verify-project-folder-sync-electron.mjs` (first edit makes a folder, edits in
-both directions, a real Ctrl+S, a conflict, Open Recent, a restart with the folder changed while closed, the projects
-list, unlink) and `e2e/verify-project-folder-electron.mjs` (save, on-disk edits load, a live `behavior.js` reload).
-In Chromium, `e2e/verify-browser-folder-sync.mjs` drives a real OPFS directory handle round by round,
-`verify-browser-save.mjs` covers Save, and `verify-folder-link-persist.mjs` covers the reload half with a stand-in
-handle, because an OPFS handle stored in IndexedDB crashes the browser on reload.
+### Native Windows folder access
+
+The [Windows editor](native-desktop.md) uses the same folder codec, merge rules and conflict UI through
+[nativeFiles.ts](../src/editor/desktop/nativeFiles.ts). **Open Project Folder**
+and **Save Project to Folder** use the Windows picker. Ctrl+S writes to the linked
+folder or creates a new one under Documents/Open Industry Project. Set
+`OIP_PROJECTS_DIR` to change that default. A project passed with `--project`
+opens as a copy. To edit the original in place, open its folder from the menu.
+
+[The Rust host](../apps/native/src/project_files.rs) grants access only to folders
+picked in Windows, created by the app, or remembered in the native profile.
+Unlink revokes the remembered grant. Writes reject paths outside the codec's
+file set, links and Windows path aliases. A sibling temporary file is renamed
+into place after checking the editor's content guard. A Windows change
+notification wakes the ordinary sync during script edits, alongside the
+once-a-second signature check. Window close waits for pending folder saves and
+registry writes. With `--bench`, newly created projects stay under the bench
+directory and the registry lasts for one process. Run
+`node e2e/verify-native-folders.mjs` against a built native app.
 
 ## Projects list, project menu and Save
 
-**The projects list is the desktop's project manager** (`ProjectsOverlay`). Each row shows its folder and can reveal it.
-Opening a row reads the folder, not the document library's copy, which can lag it by a few seconds. New project makes
-its folder first. Removing a row leaves the folder on disk. There is no launcher window in front of the editor: the app
-opens on your last work.
+The desktop editor opens your last project. Each row in **Projects** shows its folder and offers
+to reveal it. Opening the row reads the folder directly. Removing the row leaves the folder on disk.
 
-**The project menu is the top bar's one document control** (`ProjectMenu.tsx`). Its label is the project's name,
-or "Palletizing demo" with an Example badge while the demo is open. It holds the project's actions: New Project
-(Ctrl+N), the projects list, Save, Import / Export Project, Open Demo. A "Recent projects" block lists up to
-four other projects, the ones changed last, and a click opens one as its row in the projects list does
-(`openStoredDocument`). There are no scene actions in it, because a
-project holds one scene (format 4), so project and scene actions never sit side by side. New
-always means a new project, filed beside the one you leave. No action empties the current scene. New Project
-starts over without destroying anything, and select + Delete starts over in the same project, keeping its parts
-and tests.
+The project menu shows the project name, or **Palletizing demo** with an Example badge. It lists up
+to four other recently changed projects. Use **New Project** (Ctrl+N) to start a separate project.
+To clear a layout and keep the parts and tests, select the parts and press Delete.
 
-**"Scene" in the UI means the 3D world inside a project, never a file.** There is one way in, Import Project…
-(Ctrl+O), which opens an `.oip` or a scene `.json` alike as a project of its own. There is one way out, Export
-Project (.oip)…. There is no Export Scene, because a trimmed project under that name would make a scene look like
-a file of its own. Trimming is a choice inside Export Project (`ExportProjectDialog`). When the project carries
-something the scene does not show (custom parts nothing uses, tests), it asks which to include, all ticked. A
-backup is whole unless someone unticks something, and leaving them out sends a job without the rest of the
-project's parts (`trimForExport`). With nothing to choose it downloads at once. Scene files still import, and the
-CLIs and agents read them, but no menu writes one. The part editor is "Open Part Editor" / "Close Part Editor" for
-the same reason: a workspace for one part is not a scene.
-
-**Save (Ctrl+S, and Save in the project menu) is the project Save on every surface** (`file.save`,
-`editor/project/saveProject.ts`). The project already saves itself, so Save writes what is pending and says where the work
-is:
-- with a folder, it writes at once and confirms "Saved" only once the folder has it (a conflict or a folder error
-  answers with its banner instead);
-- in the browser without a folder, it says "Saved in this browser" with a **Download a copy** button (the whole
-  project as an `.oip`);
-- in a live room, it says that the room saves as everyone works.
+- **Import Project…** (Ctrl+O) opens an `.oip` or scene `.json` as a separate project.
+- **Export Project (.oip)…** downloads an archive. When the project has optional content such as
+  unused custom parts or tests, `ExportProjectDialog` lets you choose what to include. Keep every
+  box checked for a full backup.
+- **Save** (Ctrl+S) flushes pending autosaves. For a folder project it confirms only after the write
+  succeeds. A conflict or folder error appears in a banner. In a browser without a folder,
+  **Saved in this browser** offers **Download a copy**. A shared project saves as people work.
 
 On the desktop a project with no folder gets its default one, and one unlinked on purpose gets the Save to Folder
 picker. On the demo preview Save keeps a copy first. The app binds Ctrl+S (`core/keymap.ts` `file.save`,
@@ -431,19 +488,16 @@ downloads a file on its own. **Export Project (.oip)…** is the way to get a fi
 
 ## A link that opens a project file
 
-`/app/?open=<address>` downloads a `.oip` and imports it as Project > Import Project does: it opens as a project of
-the visitor's own, and the one they had open is kept under Projects
-([openLink.ts](../src/editor/project/openLink.ts)). A course page, a README or an issue can link to a project this
-way. The address is https, or a path on the app's own site (`?open=/examples/line.oip`).
+In the web app, `/app/?open=<address>` imports a `.oip` as a new project and keeps the previous one
+in **Projects**. The [link handler](../src/editor/project/openLink.ts) accepts an HTTPS URL or a path on
+the app's site, such as `?open=/examples/line.oip`. HTTP is also allowed for the same origin and local
+hosts. URLs containing a username or password are rejected.
 
-- The visitor is asked first, with the file's host named, and nothing is downloaded before they agree. A link is
-  web input: anyone can write one.
-- The file's host has to allow the download (CORS). A static host or a repository's raw files do. A host that does
-  not is said so, and the file can still be downloaded and imported by hand.
-- No project is opened from a link where the part sandbox is off, as with a shared project.
-- The file is read up to 64 MB. The download sends no cookies and no referrer.
-- The parameter is taken out of the address bar before anything else, so a reload does not download again.
-- The desktop app does not read the parameter. It opens a file through its own door.
+- The app shows the host and asks for confirmation before downloading. It requires the part sandbox.
+- The download is limited to 64 MiB and sends no cookies or referrer. A cross-origin host must allow
+  the request through CORS. If it blocks the request, download the file and choose **Import Project**.
+- The app removes the parameter from the address bar so a reload does not repeat the import.
+- On the desktop, open the file directly.
 
 ## The demo and the tutorial
 
@@ -465,7 +519,7 @@ created (a room, a view link, a browser that keeps one project), the tour does n
 A project's own tutorials are something else: files the project carries, run in that project
 ([project-tutorials.md](project-tutorials.md)).
 
-Gated by `verify-demo-scene-copy`, `verify-demo-fork-electron` and `verify-tutorial-scene-binding`.
+Gated by `verify-demo-scene-copy`.
 
 ## Splitting an older project
 
@@ -589,6 +643,6 @@ first document that asks for it (`storePrefs.readViewportState`).
 **A linked folder (browser) is its own document.** Linking opens the folder's project beside the one on screen
 without a reload (`documentStore.adoptDocumentInPlace`). It first writes out and releases any folder the app was
 already in, so the arriving document can never end up in the folder of the one leaving. From then on it is the
-two-way sync above. The scene on screen is reloaded only when a load touched it or the project's parts (the sim is
-stopped first). Otherwise it keeps its undo, selection and any in-app edit while the tests and the project's name
-update (`store.refreshProject`).
+two-way sync above. Compatible script changes go through `store.reloadProjectScripts`. A load that replaces
+the scene or changes the structure of a part stops the simulation first. Changes to tests or the project name
+preserve the scene, selection and undo history (`store.refreshProject`).

@@ -1,190 +1,127 @@
-# Collaborative editing & invite links
+# Collaborative editing and invite links
 
-Live multi-user editing: several people edit one scene at once, and each can hand out an invite
-link. It is built on **Yjs** (a CRDT) with a self-hosted **Hocuspocus** WebSocket backend. Every
-piece is open source and can be self-hosted.
+Several people can edit one project over a WebSocket connection. The editor uses Yjs to
+merge changes and Hocuspocus to synchronize them with the [server](../server/index.mjs).
 
-> Access model: **capability links, no accounts.** A room's **edit link** carries an
-> unguessable edit secret (`?room=e-<uuid>`). Its **view link** carries only the derived
-> document name (`?room=r-<sha256(secret)>`). The server (`onAuthenticate`) grants write
-> access only to connections whose token hashes to the doc name, so view-only is
-> **enforced at the protocol level**. Stripping `?view` from a view link changes nothing,
-> and the server drops a viewer's writes (`e2e/verify-collab-auth.mjs` tests the
-> matrix). Viewers watch the live design and can run their own private sim. Nothing else
-> is a room. An unprefixed `?room=<id>`, whose id would be both name and credential, opens
-> the editor solo with a short notice, and the server refuses any document name that is not
-> `r-<64 hex>`. See `src/collab/rooms.ts`.
+**Treat edit links as passwords.** Anyone with either link can read the scene, PLC program
+and part code, and can [watch a run](live-share.md), including live controller values.
+Keep both kinds of link out of screenshots, logs and public issues.
+
+| Link | Access |
+| --- | --- |
+| Edit (`?room=e-<uuid>`) | Edit the project, run it or follow another editor's run. |
+| View (`?room=r-<hash>`) | Watch the project, follow a run or run a private simulation. |
+
+The view link contains the document name, derived from the edit secret. The server grants
+writes only when the supplied token hashes to that name. Changing `?view` cannot grant
+edit access. The client opens unprefixed room IDs in solo mode. The server accepts only
+document names of the form `r-<64 lowercase hex digits>`. See [rooms.ts](../src/collab/rooms.ts)
+and the [access tests](../e2e/verify-collab-auth.mjs).
+
+To retire both links, choose **File > Stop Sharing This Project** in the profile that
+shared it. The owner token is separate from the edit link. If the server cannot close the
+room, the app warns that the old links will still work. A successful close preserves
+the owner's project. Share it again to create fresh links.
 
 ## How it works
 
-- The editor is a static SPA. Solo (no `?room`), the project's working copy lives in `localStorage`. The
-  collaboration code is **dynamically imported only when a room is open**, so the solo
-  bundle doesn't include it.
-- A room is a URL: `/app/?room=e-<secret>` (or `r-<hash>` to view). Opening one connects a
-  `Y.Doc` to the Hocuspocus server (document name = `r-<sha256(secret)>`) and to IndexedDB (offline cache + instant load).
-- The `Y.Doc` mirrors `SceneJSON`: `parts` (a `Y.Map` of per-part `Y.Map`s),
-  `order` (a `Y.Array<string>`), and `meta`. See `src/collab/schema.ts` for the exact
-  mapping and the rationale (per-part field-level merge, per-axis position, JSON-atom list
-  params).
-- `src/collab/bridge.ts` is the two-way binding to the `EditorStore`. Local commits diff
-  into minimal Yjs ops (`src/collab/diff.ts`). Remote changes rebuild the scene and apply
-  via `store.applyRemote()`, with no undo entries and no echo (origin + re-entrancy guards).
-  The store's scene is not always the room's: it shows a peer's unfinished drag at its live pose, and during this
-  client's own drag it does not take a remote change. A commit made then writes only the parts it touched onto the
-  room's scene (`rebaseLocalChange`), so a click never commits a peer's drag, and the room's change is applied
-  here when the local drag ends, committed or cancelled.
-- Sharing: the **Share** button mints an edit secret, marks this tab as the room's seeder,
-  copies the link, and reloads into room mode. Only the minting tab seeds the empty room
-  from the user's current scene, so a mistyped or stale link can never upload your private
-  solo scene into a foreign room. **Invite** (already in a room) just copies the URL.
-  The browser a project was shared from seeds its room again if the server lost it. It does so only after the
-  server has answered: an empty document may be a cache this browser dropped, and seeding that would merge a
-  second copy of the project into the real one.
-- **Sharing the untouched demo shares the demo itself, not a copy of it** (`src/collab/demoRoom.ts`).
-  A copy would freeze the demo on the day of the Share, and an old link would keep opening an old
-  demo. The room records which demo it holds (`meta.demoSeed`, a fingerprint of the content it
-  wrote). An editor whose build has a different demo, joining a room that still matches its
-  fingerprint, replaces it with its own. The first edit breaks the match, and from then on it is an
-  ordinary room no build touches. The replacement never happens from an offline cache
-  (`serverSynced`) or over a newer build's claim. It is written under a client id derived from what
-  it replaces and what it writes, so two editors refreshing at once make the same Yjs write instead
-  of merging two demos. Sharing from the demo doesn't fork it into the sharer's projects either. Gated
-  by `e2e/verify-collab-demo-room.mjs`. Rooms that hold a plain copy of an older demo stay as they are.
-  **View link** copies the derived `r-` doc-name URL, which holds no edit secret.
-- View-only enforcement has three layers. The **server** refuses writes from secret-less
-  connections (protocol-level, the real boundary). The store drops every authoring `commit`
+- The browser normally stores a solo project's [working copy](projects.md#the-browser-working-copy)
+  in IndexedDB. It loads the collaboration code when a room opens.
+- Opening a room connects a Yjs document to Hocuspocus and to an offline IndexedDB
+  cache. [The schema](../src/collab/schema.ts) stores parts in maps, part order in an
+  array and project metadata in `meta`. Each position axis can merge independently.
+- [The bridge](../src/collab/bridge.ts) translates local commits into small
+  [Yjs updates](../src/collab/diff.ts). It applies incoming changes with `store.applyRemote()`,
+  without creating undo entries or sending the changes back. During a local drag the
+  bridge defers remote changes. On release, `rebaseLocalChange` writes only the affected
+  parts, so a local click cannot accidentally commit a peer's unfinished drag.
+- **Share** creates an edit secret and marks the originating tab to populate the
+  empty room. Opening a link in another tab never uploads that tab's solo project.
+  If the server loses a room, the original profile waits for the server to confirm
+  it is empty before restoring the project. An empty browser cache alone is insufficient.
+- **Sharing the demo.** [demoRoom.ts](../src/collab/demoRoom.ts) records a fingerprint
+  in `meta.demoSeed`. A newer editor can update an untouched demo after the server
+  syncs. Concurrent upgrades use the same derived Yjs client ID to avoid duplicates.
+  The first edit changes the fingerprint and prevents later automatic replacements.
+  The sharer's projects list stays unchanged.
+- **View-only access.** The server rejects writes from viewers. The store drops every authoring `commit`
   and `loadScene` (`EditorStore.setReadOnly`). The bridge is constructed read-only, so it
   never pushes to the doc and installs no undo writer (`CollabBridge(..., readOnly=true)`).
-  A viewer also never seeds the room. doc → store and presence still flow, so the view
-  stays live.
-- Presence identity is a per-tab random animal + color; the Share popover has a **"Your
-  name"** field (persisted in `localStorage`, still no accounts) that overrides it live.
+  Viewers receive document and presence updates without populating empty rooms.
+- Each tab starts with a random animal name and color. **Your name** in Settings
+  or the people menu overrides the name and saves it in `localStorage`.
 
 ### What's shared vs. local
 
-- **Shared:** the scene (field-level part merge), part order, custom-part **packages**
-  (an authored part travels with the room), and the **ST program** (co-edited `Y.Text`
-  via y-codemirror). Undo inside a room is a `Y.UndoManager` scoped to local edits, so
-  your Ctrl+Z never reverts a peer's work.
-- **The Part Editor works in a room.** It shows the part alone by swapping the store's scene for
-  one holding only that part, with the line parked in `packageEdit.document`. The bridge syncs the
-  line, not the store's scene: while the editor is open it writes nothing from the scene side, and
-  a peer's edit lands in the parked line (`store.applyRemote`). Opening and closing the editor
-  each re-assert the room's scene instead of diffing, so a peer's drag on screen at that moment is
-  never written as an edit. The editor's own changes are package edits, which the package sink
-  carries. A run in the editor tests the part and is not streamed to a live audience. Gated by
-  `verify-shared-part-editor.mjs`.
-- **Deleting a part reaches everyone.** The room's entry is removed, or for a built-in's edited
-  copy still placed, written back as a snapshot of the app's version. Either way the id stops being
-  an edit (`edited`), which is how each peer's bridge tells a delete (`removed` in
-  `applyRemotePackages`). A peer whose line places the part, because it was placed as it was
-  deleted, keeps it and sends it back, since the room must hold every placed part's definition.
-- **The program's controller table and scan time go to the room only when you change them.**
-  The store hands the bridge the whole program on every program commit, so the bridge compares
-  each with the room's value as this client adopted it (`bridge.ts`, the program sink) and leaves
-  an unchanged one alone. A table this client cannot read (a newer build's) is never replaced
-  from here. Writing both back on every commit would lose data whenever two builds share a room.
-  An Assign I/O or a rename on the older client would delete the newer one's table for everyone,
-  a readable table would lose the fields the older build drops, and a 2.5 ms scan time would come
-  back as 3.
-- **A room remembers the newest build that has edited it, and an older build only watches.**
-  Two builds in one room is normal after a deploy (a tab left open keeps the old one). An older
-  build loses what it cannot represent on every path it writes back by. A part's params come back
-  normalized, a package's mesh blob is re-written from what it parsed, and the part order is
-  rewritten without what it could not decode. So each editor claims the room for its build on
-  joining (`meta.build`, the commit time of its source: `__BUILD_TIME__` in vite.config.ts). A
-  client older than the claim is view-only, at join or the moment a newer tab arrives, with a
-  banner whose Reload loads the newer build (`schema.ts` ROOM_BUILD_META, `bridge.ts`
-  checkBuild / stopWriting, `NewerBuildBanner.tsx`). The claim is stored, not presence-based,
-  because what the newer build wrote stays in the doc after it leaves. This has two consequences.
-  Rolling a deploy back to an older commit leaves the rooms the newer one touched view-only until
-  a build at least as new ships. A dev build (committed ahead of production) joining a production
-  room would do the same to it, which is one reason dev builds default to a local collab server.
-  The one path a live switch cannot close is a mounted ST editor. It writes its text into the
-  shared `Y.Text` directly and reads view-only only when it mounts. Text is the one thing an older
-  build cannot damage.
-- **Shared:** the code in those packages. A part's behavior is JavaScript. It runs in the part sandbox
-  (SES lockdown + Compartments), for viewers and editors alike, with nothing asked. Where the sandbox
-  could not start, no shared project opens ([part-sandbox.md, Rooms](./part-sandbox.md#rooms)). A
-  package is checked as it is read (`packageFromMap`), and an invalid one is left out. Gated by
-  `roomParts.test.ts` and `e2e/verify-collab-code-trust.mjs`, which uses a real escape from the part
-  guards and checks that it does not get out.
+- **Shared content.** The room holds the scene, part order, part packages and the ST program.
+  Editors co-edit the program as `Y.Text`. The room's `Y.UndoManager` limits Ctrl+Z
+  to local edits.
+- **Part Editor.** While the editor shows a single part, the project scene stays in
+  `packageEdit.document`. Incoming changes update that scene through `store.applyRemote`.
+  The bridge sends package edits and keeps the preview local. Opening or closing the
+  Part Editor restores the room's scene without committing another editor's drag.
+  Part previews are private.
+- **Part deletion.** Deleting an edited built-in that is still in use restores the app's version.
+  If one editor places a part while another deletes it, the client that placed it
+  republishes its definition. This keeps every placed part usable (`applyRemotePackages`).
+- **Controller settings.** The program sink in `bridge.ts` writes the controller table or
+  scan time only when it changes locally. An unrelated tag rename must preserve fields
+  this client cannot decode and must keep a fractional scan time such as 2.5 ms intact.
+- **Build compatibility.** The room stores the newest editor build in `meta.build`, using the
+  source commit time. An older client switches to view-only and offers to reload. This
+  prevents older clients from dropping unknown fields or parts. A mounted ST editor
+  binds directly to `Y.Text` and checks its read-only setting at mount.
+  The build requirement survives a disconnect, so a rollback can leave a room view-only
+  until a sufficiently new build is available. Use a local server for development.
+  See `ROOM_BUILD_META`, `checkBuild` and `stopWriting`.
+- **Part code.** Both viewers and editors receive OIP Script and JavaScript parts.
+  The editor validates packages in `packageFromMap` and skips invalid ones.
+  JavaScript runs in SES compartments. If the [sandbox](part-sandbox.md#rooms)
+  cannot start, the editor refuses to open the room. See `roomParts.test.ts` and
+  [the sandbox check](../e2e/verify-collab-code-trust.mjs).
 - **Presence (ephemeral, not persisted):** cursors, selections, live drag poses, pilot-mode
   avatars, "running a preview" state, and the behavior-editor soft lock.
-- **Local:** the **running simulation**. Each user runs their own sim from the shared scene.
-  Structural edits propagate live; sim runtime (spawned boxes, button pulses) does not. The exception is a run an
-  editor chooses to share: the others draw it without running it, over stateless messages that never enter the
-  document ([live-share.md](./live-share.md)).
+- **Simulation state.** Each editor can run the shared scene independently. Followers
+  receive poses and PLC values through [live share](live-share.md). These messages
+  never enter the project document.
 
-  Most sim runtime stays local with no extra code, because it never leaves the transient stream,
-  which the bridge ignores. **Cargo is the exception and needs an explicit mask** (`authoredCargoView`
-  / `withRunLocalCargo` in `bridge.ts`). Handling a live box goes through `store.commit` like
-  real authoring. A pilot pick-up or a click/band-select promotes a spawner box into a part,
-  a gizmo drag commits the pose physics gave it, and a mid-run drop or duplicate creates more.
-  Unmasked, every one of those would reach the doc, and a peer who never pressed Play would get
-  our physics as an authored edit (phantom boxes, or their boxes teleported down the line). So
-  while a client runs, its run-scoped boxes are held back from the doc (and merged back onto every
-  remote rebuild). A box the doc holds keeps the doc's pose, since physics owns where a box is
-  mid-run. Stop re-asserts the doc's cargo. A box's settings still propagate (they are
-  authoring), and so does a box carried by a group moved mid-run, which follows its group.
-  Everything non-cargo propagates live too: moving a conveyor mid-run is a real edit. The solo
-  store draws the same line; see [document-and-run.md](./document-and-run.md).
+  A spawned box can enter the store when someone selects or moves it. The bridge
+  filters run-owned cargo out of outgoing edits and restores it after incoming scene
+  updates (`authoredCargoView` and `withRunLocalCargo`). Existing boxes keep their
+  authored poses in the document. **Stop** restores those poses. Edits to box settings,
+  parent groups and conveyors still propagate during a run. See [Document and run](document-and-run.md).
 
 ## Running the server locally
 
 ```sh
 cd server
-npm install
+npm ci
 npm start            # listens on :1234, persists to server/collab.sqlite
 ```
 
-The frontend defaults to `ws://localhost:1234` in dev, so `npm run dev` + the server above
-is all you need. Open `/app/?room=e-test` in two browser windows to try it. A shared project opened while that server
-is down says so: past a 10 s blip, the people button reads Offline, and its list names the server it cannot reach, says
-the changes are kept, and offers Retry ([PresenceStack.tsx](../src/editor/components/PresenceStack.tsx); gated by
-`verify-collab-offline.mjs`). The same message is what a user sees when the production server is unreachable.
+Run `npm run dev` from the repository root in a second terminal. The dev editor
+defaults to `ws://localhost:1234`. Share a sample project and open the copied link in
+another browser profile. After ten seconds offline, the people menu identifies the
+unreachable server and offers **Retry**. See [PresenceStack](../src/editor/components/PresenceStack.tsx).
 
 ## Configuration
 
-The frontend reads the server URL from the `VITE_COLLAB_URL` env var (see `.env.example`).
-Unset, a production build talks to `wss://collab.openindustryproject.org` and a dev build to
-`ws://localhost:1234` (`collabUrl()` in `src/collab/provider.ts`), so set it only to point a build
-at a different server, e.g.:
+The [server selector](../src/collab/collabServer.ts) uses the first available value.
 
-```
-VITE_COLLAB_URL=wss://collab.example.org
-```
+1. The room link's `server` parameter.
+2. **Settings > Collaboration > Live editing > Collaboration server** on this device.
+3. The build's `VITE_COLLAB_URL` (see [.env.example](../.env.example)).
+4. The production default `wss://collab.openindustryproject.org` or the development
+   default `ws://localhost:1234`.
 
-A tab can also use another server without a build of its own: a room link may name its server (`&server=wss://...`),
-and Settings > Live editing > Collaboration server sets this computer's. `collabUrl()` in
-`src/collab/collabServer.ts` picks between them, and [live-share.md](./live-share.md#self-hosting) says how.
-
-Server env vars: `PORT` (default `1234`), `HOST` (default `127.0.0.1`: loopback, behind Caddy on
-the same box) and `DB_PATH` (default `collab.sqlite`), plus
-the hardening settings (doc-size cap, per-IP connection/room-creation limits, idle-room GC
-TTL, snapshot cadence). See the constants at the top of `server/index.mjs` and the
-tuning table in [`server/DEPLOY.md`](../server/DEPLOY.md). The server also snapshots
-every active room periodically (single-room restore = one `UPDATE`, runbook in
-DEPLOY.md), backs itself up nightly via a systemd timer, and serves `GET /healthz`
-for uptime monitors.
+Check the server named in an invitation before sharing a project. See
+[self-hosting](live-share.md#self-hosting) for how the address travels with a link.
 
 ## Deploying the server
 
-It is a small Node WebSocket server. Deploy `server/` anywhere that gives you a persistent
-disk for the SQLite file and a public `wss://` endpoint. Because it's an always-on WebSocket
-server that writes SQLite, it needs a **real block-device disk** (not a network/SMB share,
-where SQLite locking is unreliable) and **a single always-on instance** (the Yjs docs are
-per-process in memory).
+Run a single Node process behind a public `wss://` endpoint. Yjs documents live
+in process memory. Use a persistent local disk for SQLite and the part assets.
+The server defaults to `HOST=127.0.0.1`, `PORT=1234` and `DB_PATH=collab.sqlite`.
 
-- **Azure VM (B-series) + Caddy** is the production setup, with a full runbook and
-  `cloud-init.yaml` in **[`server/DEPLOY.md`](../server/DEPLOY.md)**. Azure Container Apps and
-  App Service don't fit, because they only offer SMB-backed storage for the DB.
-
-The frontend is Cloudflare Pages, deployed by `.github/workflows/deploy-pages.yml`, which sets
-`VITE_COLLAB_URL` at build time.
-
-## Limitations
-
-- There are no accounts, so an edit link cannot be revoked. Rotating a leaked edit link means
-  re-sharing into a fresh room.
-- There is no "leave session" command. A viewer who wants their own copy downloads the scene.
+The [deployment guide](../server/DEPLOY.md) covers the Azure VM and Caddy setup,
+size limits, room expiry, snapshots, the optional systemd backup timer and health checks.

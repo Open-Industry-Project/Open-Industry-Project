@@ -1,20 +1,15 @@
-# Part snap cuts: what meeting a neighbour does to it
+# Railing openings and deck cuts
 
-Pinned by
-[structureGolden.test.ts](../src/editor/structureGolden.test.ts) (railing gaps, deck notches, lifts, and the cut rig
-the sim and the walking pilot build from) and [snapGolden.test.ts](../src/editor/snapGolden.test.ts) (the seats).
+A staircase can open a platform railing, cut a stairwell and adjust its
+height to meet the deck. A diverter can open a conveyor guard. Each part
+declares the effects of its connection so custom parts such as ramps and
+chutes can use the same operations.
 
-## Why one model
-
-Two parts that meet can change each other: a stair opens a platform's railing and notches its deck, a diverter opens a
-conveyor's side guard. The words for this name the effect, not the part that has it. Words tied to one pairing
-(a stair mount, a stair's foot) would let a custom part take part only if it were shaped like a stair or a diverter.
-With effect words, a gate set into a railing, a ramp or a ladder onto a mezzanine, and a chute through a conveyor
-guard are all declarations.
+[Guard and cut tests](../src/editor/guardHoles.test.ts) and [structure cut tests](../src/core/structureCuts.test.ts)
+check the openings, cuts and resulting collision geometry. [Snap tests](../src/core/snap/snapFeatures.test.ts)
+check the placement.
 
 ## The model
-
-**A host has edges; a guest meets one; meeting it has declared effects; links react by declaration.**
 
 - **Edges come from what the host already is.** A `deck` surface (`snap.surfaces`) has four edges, `posX`, `negX`,
   `posZ`, `negZ`. The surface needs a `heightParam` for the host's cuts (`opens`, `notch`, `lift`) to resolve, and
@@ -50,24 +45,25 @@ the stairs' declaration with a length param in place of the step count, with one
 whole units: rounded, at least 1, and clamped to the param's declared range. The rise it fits to is the deck height,
 and at least `STAIRS_MIN_RISE` ([snapEdges.ts](../src/core/snap/snapEdges.ts) `snapEdgeMountInto`). So a ramp gets a
 continuous fit only by making its unit small (a fine `scale` on the axis-1 `atParams` entry), and `lift` absorbs the
-residual. None of them needs a new word.
+residual.
 
 ## Where it lives
 
 | Piece | File |
 |---|---|
-| the words (`SnapEdgeMount`, `SnapParamOffset`, `SnapMount.opens`) | [partApi.ts](../src/core/parts/partApi.ts) |
-| the link words (`onEdge`, `anchor`, `dropWhenMounted`), validation, the refusal of the old words | [partPackage.ts](../src/core/parts/partPackage.ts) (types), [partValidateRig.ts](../src/core/parts/partValidateRig.ts) (validation, and the refusal of `railing`, `stairFoot` and `role`), [partValidate.ts](../src/core/parts/partValidate.ts) (the refusal of `snap.stairMount`) |
+| Connector fields (`SnapEdgeMount`, `SnapParamOffset`, `SnapMount.opens`) | [partApi.ts](../src/core/parts/partApi.ts) |
+| Rig fields (`onEdge`, `anchor` and `dropWhenMounted`) | [Types](../src/core/parts/partPackage.ts), [rig validation](../src/core/parts/partValidateRig.ts) and [snap validation](../src/core/parts/partValidate.ts) |
 | the contact point, shared by the seat and the cut so they cannot disagree | [snapConnectors.ts](../src/core/snap/snapConnectors.ts) `edgeMountContact` |
 | the seat (`'along'`: `snapEdgeMount`; `'into'`: `snapEdgeMountInto`) | [snapEdges.ts](../src/core/snap/snapEdges.ts) |
 | which guests meet which edges, and the gaps, notches and lifts | [structureConnections.ts](../src/core/structureConnections.ts) |
 | the cut rig render and sim both build from (`onEdge`, `anchor`, `dropWhenMounted`) | [structureCuts.ts](../src/core/structureCuts.ts) |
 | a mount that opens a guard | [partGeometry.ts](../src/core/parts/partGeometry.ts) `isGuardPusher` / `guardPusherContacts` |
 
-## Old words
+## Compatibility
 
-A package writing a format 2 or 3 word (`railing`, `stairFoot`, `stairMount`, `role`) is refused by name, with the
-current spelling. Stored packages older than format 4 no longer open.
+The validator reports the replacements for the retired fields `railing`,
+`stairFoot`, `snap.stairMount` and `role`. The oldest supported stored
+package format is 4.
 
 ## Conveyor guard sides
 
@@ -77,5 +73,5 @@ below-deck rail) on `RigLink` in [partPackage.ts](../src/core/parts/partPackage.
 
 ## Limits
 
-- **`chain` and `tile`** (barrier chaining, floor-marking tiling) are per-pairing words outside this model.
+- **`chain` and `tile`** (barrier chaining, floor-marking tiling) do not cut the host.
 - **One rectangular deck per host.**

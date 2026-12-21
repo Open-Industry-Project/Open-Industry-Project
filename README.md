@@ -7,19 +7,22 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/ACRPr6sBpH)
 
-Free and open-source warehouse/manufacturing simulator that runs in the browser.
+Open Industry Project is a free, open-source simulator for warehouses and manufacturing lines.
+Build a line in 3D, wire its sensors and motors to the built-in PLC, and test your program
+in a browser or on the desktop. You can get started without PLC hardware or software.
 
-The goal is to provide an open platform for people to test their ideas or educate themselves
-using standard industrial equipment and PLC languages. It includes its own PLC, so no hardware
-or PLC software is needed to get started. That suits PLC training and learning ladder logic or
-Structured Text.
+[autStand](https://autstand.com) and open-source contributors develop Open Industry Project.
+Controls engineers at autStand and its partners use it to design and test automation for plants
+and warehouses.
 
 [![The editor running the demo palletizing line: the scene tree, the 3D view with conveyors, a robot palletizer and an AGV, the Inspector on the robot, and the live ladder program in the PLC panel](.github/readme-hero.jpg)](https://www.openindustryproject.org/app/?scene=demo)
 
-The editor runs at [openindustryproject.org/app](https://www.openindustryproject.org/app/?scene=demo),
-which opens a demo palletizing line.
+[Open the palletizing demo](https://www.openindustryproject.org/app/?scene=demo) to see the
+robot load a pallet, or [build your first line](https://www.openindustryproject.org/app/?tour=1)
+with the guided tutorial.
 
-A desktop app is needed to connect to an external PLC for virtual commissioning:
+To connect an external PLC, use the desktop app. Check the
+[connection guide](https://www.openindustryproject.org/guides/) for your protocol and build.
 
 - Windows: signed [installer](https://downloads.openindustryproject.org/desktop/Open-Industry-Project-Setup.exe)
 - Linux: [.deb](https://downloads.openindustryproject.org/desktop/open-industry-project_amd64.deb) (Ubuntu, Debian)
@@ -27,44 +30,68 @@ A desktop app is needed to connect to an external PLC for virtual commissioning:
 
 ## Project Status
 
-The project is in early development, and breaking changes can land in any update. In particular:
+OIP ships continuously from `main` with date-based build identities (`YYYY.M.D`) and independent format
+and SDK compatibility levels. See [versioning and migrations](docs/versioning.md).
 
-- **Projects and scenes.** Saved projects, `.oip` files and live-editing rooms are upgraded when
-  they load wherever possible, but that isn't guaranteed. Keep a copy of any project you care about.
-- **The [part SDK](packages/part-sdk/).** The behavior API and the manifest format can change, and a
-  custom part may need edits to keep working.
-- **The PLC engine.** How a program parses, runs and exports is still being checked against other
-  IEC 61131-3 implementations, so a program's behavior can change as bugs are found and fixed.
+**Back up important projects before updating.** A new build can change how projects load,
+how custom parts run and how the PLC interprets a program.
 
-If an update breaks something of yours, please [open an issue](https://github.com/Open-Industry-Project/Open-Industry-Project/issues)
+- **Projects and scenes.** The editor upgrades older projects, `.oip` files and shared rooms
+  when it can. Some versions may require manual changes.
+- **Custom parts ([OIP Script](docs/part-authoring-guide.md#oip-script) and the [part SDK](packages/part-sdk/)).**
+  OIP Script, the JavaScript behavior API and the manifest format can change, and a custom part
+  may need edits to keep working.
+- **The PLC engine.** Fixes to parsing, execution or export can change a program's behavior.
+  Rerun your [project tests](docs/project-tests.md) after an update.
+
+If you find a regression, please [open an issue](https://github.com/Open-Industry-Project/Open-Industry-Project/issues)
 or tell us on [Discord](https://discord.gg/ACRPr6sBpH).
 
 ## Features
 
 - Conveyors, sensors, diverters, robots, AGVs and more, with snapping between parts
-- Built-in PLC (a subset of IEC 61131-3 Structured Text and Ladder Diagram)
-- Program import/export: ST, PLCopen XML (ladder included)
-- Connect to external PLCs over Modbus TCP, OPC UA, EtherNet/IP (Logix), S7 PUT/GET
-  (S7-1200/1500), SLMP (MELSEC) or ADS (TwinCAT) (desktop app; see the
-  [connection guides](https://www.openindustryproject.org/guides/))
-- OPC UA server, so a SCADA or HMI can read the simulation (desktop app)
-- MQTT publisher, so a dashboard or any MQTT client can follow and write the program's variables
-  (desktop app or browser)
-- Custom parts via the [part SDK](packages/part-sdk/), or from your own model (.glb, STEP or USD)
-- Project tests for a line's control logic
+- Built-in PLC with a subset of IEC 61131-3 Structured Text, Ladder Diagram,
+  [Sequential Function Chart and Function Block Diagram](docs/plc-diagrams.md)
+- Program import/export with ST and PLCopen XML, including editable diagrams. See [language coverage and limits](docs/st-conformance.md)
+- [Native desktop connections](docs/native-services.md) for Modbus TCP (client and server),
+  S7 PUT/GET and SLMP. The native build in this repository lacks the OPC UA, EtherNet/IP and
+  ADS services described for other desktop builds.
+- MQTT publishing and writes from a dashboard or HMI. A browser needs a broker with WebSocket support.
+- Custom parts in [OIP Script](docs/part-authoring-guide.md#oip-script) or JavaScript via the
+  [part SDK](packages/part-sdk/), or from your own model (.glb, STEP or USD)
+- Breakpoints, recordings and [project tests](docs/project-tests.md) for a line's control logic
 - Walk the line in first person, or in VR
 - Live collaboration, and view-only links
-- Tools for an AI agent over MCP (desktop app)
+- Tools for an AI agent over MCP (desktop app) and [headless CLIs](docs/cli.md) for scripted checks and tests
+
+## How the simulation works
+
+The [simulation engine](docs/unified-engine.md) runs locally as WebAssembly in the browser
+and native Rust on Windows. The machines, cargo and PLC scans share one simulation clock.
+Pause when a carton blocks a sensor, then step through the PLC response and the resulting
+motion. The [3D view](docs/renderer-parity.md) renders independently of the simulation step.
+
+You can run the same project tests [from the command line](docs/cli.md) without a display.
+The editor and test runner choose the [physics](docs/unified-engine.md#project-physics)
+automatically, from guided motion on supported conveyor lines to general contacts for
+stacking, gripping and other interactions.
 
 ## Running Locally
 
-Node 24 or newer is required.
+Use Node 24 or newer. The repository includes the compiled WebAssembly modules, so you
+can run the editor, test a project or write a part without installing Rust.
 
 ```sh
 npm ci
 npm run dev     # landing page at /, editor at /app/
-npm test
+npm test        # unit tests, in a second terminal
+npm run test-project -- examples/projects/start-stop-motor
 ```
+
+For [Rust changes](CONTRIBUTING.md#rebuilding-the-engine), use `npm run build-engine` for
+simulation and PLC compilation and `npm run build-renderer` for the viewport.
+On Windows, `npm run native` builds and launches the [desktop app](docs/native-desktop.md)
+(`apps/native/`, Rust + CEF with native simulation and a DirectX 12 viewport).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks to run before opening a PR and the
 conventions used in the code. [docs/technical-overview.md](docs/technical-overview.md) covers the

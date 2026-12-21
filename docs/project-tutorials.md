@@ -1,13 +1,12 @@
 # Project tutorials
 
-A project can carry tutorials: walkthroughs of a task in that project. A course hands out one `.oip`, and it holds
-the starting scene, the parts and models, and the steps that teach with them. The app's own first-run tour is
-separate: it is code in the app, and it builds a line in a project of its own.
+A project tutorial guides someone through a task in that project's scene. A single `.oip` can include
+the parts, models, program and lesson steps. The app's built-in first-run tour uses a separate project.
 
-A tutorial is data. A step names a place in the app from a fixed list and a condition from a fixed list. It holds no
-selector, no script and no action, and the app does nothing on the tutorial's behalf: it does not click, select,
-open, write or bring a panel forward. The person does each step, and the tutorial watches for it. So a downloaded
-tutorial is safe to open.
+A tutorial file contains data. Each step names a place and a condition from fixed lists. Users perform
+the actions and the editor checks the results. A step can frame the camera or scroll a highlighted
+panel into view. It cannot run scripts, edit the document or operate the simulation. If a lesson specifies
+a starting program, pressing **Start** or **Restart** restores it in one undo step.
 
 ## The file
 
@@ -68,7 +67,7 @@ A step:
 |---|---|
 | `title`, `text` | Plain text. A blank line starts a paragraph. `**word**` marks something the person types. `[the transfer](part:Right-angle transfer)` makes the phrase a button: the part is marked in the viewport while the pointer is on the phrase. Pressing it keeps the mark for a few seconds and frames the part first if it is out of view. `[centre eye](part:Right-angle transfer#eye_PE_Centre)` marks one node of the part. The part is named by its name or id, and a name no part has marks nothing. A paragraph of Structured Text shows as code. A paragraph whose every line starts with `1.`, `2.` and so on, or with `-`, shows as a list. `{key:action.id}` shows the key bound to an action. |
 | `image` | Optional. The name of a file in `tutorials/images/`: `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif`, up to 2 MB. |
-| `video` | Optional, in place of `image`. A short clip in the same folder: `.mp4` or `.webm`, up to 8 MB. It shows where a picture would, with its own controls, and plays when the person presses play. A clip is copied through every save as a picture is, so the limit suits seconds of video. H.264 in `.mp4` plays in every browser the app runs in. |
+| `video` | Optional, in place of `image`. A short clip in the same folder: `.mp4` or `.webm`, up to 8 MB. It shows where a picture would, with its own controls, and plays when the person presses play. A clip is copied through every save as a picture is, so the limit suits seconds of video. H.264 in `.mp4` plays in every browser the app runs in, but not in the [native Windows app](native-desktop.md#limits), where VP9 in `.webm` plays. |
 | `spotlight` | Optional. A place to ring. Without one the card sits in the middle of the window. |
 | `advance` | Optional. What moves the step on. Without one the step has a Continue button. |
 | `actions` | Optional, in place of `advance` and `question`, for a step that asks for several things. A list of 2 to 8, each `{ "text": "Max: **0.1**", "spotlight": ..., "advance": ... }`: one line of text, where the ring is while it is the one to do (the step's own `spotlight` without it), and the condition that shows it is done (needed). They are done in order and shown as a list under the step's text, ticked off one by one. The ring is on the one to do now. One whose condition already holds is passed over. The step moves on after the last. |
@@ -133,7 +132,7 @@ thing a ring does to the window: it changes neither the project nor the run.
 | `testsPassed` | the project's tests were run since the step came up and passed | `test` (one test's name; without it, all of them) |
 | `tagSequence` | the running program's tags each came to hold a value, in order, since the step came up | `tags` (2 to 10 names, needed), `equals` (TRUE without it) |
 | `programCompiles` | the program in the PLC panel compiles | |
-| `programUses` | the program compiles and names this outside its comments: a variable, a block type such as `TON` | `name` (needed) |
+| `programUses` | the program compiles and names a variable, keyword or block type such as `TON` in code. Strings, comments and pragmas do not count | `name` (needed) |
 
 A field that holds one word of a fixed list (`type`, `takes`, `out`, a `control`) is checked against the list when the
 file is read. A word outside it refuses the tutorial, since its step could never move on.
@@ -197,9 +196,9 @@ A lesson that teaches control logic is the same file, used this way:
 - Restart in the Lesson panel returns to the first step and puts `start.program` back. Undo brings the student's
   program back.
 
-A lesson is written as a file, by hand or by an agent. The agent tools `list_tutorials`, `save_tutorial` and
-`delete_tutorial` ([agent-tools.md](agent-tools.md)) read and keep one in the open project. `list_tutorials` returns
-the format's two lists, and `save_tutorial` answers with warnings for a part, parameter, tag or test a step names
+A lesson is written as a file, by hand or by an agent. The agent tools `list_tutorials` and
+`manage_tutorial` ([agent-tools.md](agent-tools.md)) read, save and delete one in the open project. `list_tutorials` returns
+the format's two lists, and `manage_tutorial` (`action: "save"`) answers with warnings for a part, parameter, tag or test a step names
 that the project does not have, in its fields or in a phrase of its text.
 
 ## Walkthroughs
@@ -218,7 +217,7 @@ A walkthrough is the same run as a project's tutorial, with these differences:
 - The same button can open replay, seek or exit using a replay condition as `run`. For example,
   `"run": {"when":"replayAt","event":"dropped","offset":-1}` pauses the run and shows the second before the
   first drop. If the moment is unavailable, the learner can retry or skip.
-- `save_tutorial` keeps the same steps as a lesson by turning each `run` into a wait on the step before: `running`,
+- `manage_tutorial` (`action: "save"`) keeps the same steps as a lesson by turning each `run` into a wait on the step before: `running`,
   `paused` or `stopped`, or the corresponding replay condition. The learner operates the controls.
 - A step that waits has a Skip button, since a walkthrough explains and never holds the person. So a step can wait
   for a moment in the run, such as a load leaving the deck, and the person can still move on before it comes.
@@ -239,38 +238,23 @@ id `~walkthrough`, which no tutorial file can have.
 
 ## In the app
 
-- A project with tutorials offers them when it opens, once per project in a browser, unless `onOpen` says otherwise. Help lists each by its title,
-  and Help > Project Tutorials… (also in the command palette) opens the list.
-- A tutorial runs in the project it belongs to. A reload resumes it on its step.
-- It is read in the Lesson panel ([LessonPanel.tsx](../src/editor/components/LessonPanel.tsx)), a dock panel like
-  any other: it can be resized, moved to another slot or folded. It lists the steps, ticks the ones done and shows
-  the current one's text and buttons. The tick of a step just passed is drawn large for a moment. The title and the
-  step arrows stay in sight while the steps scroll. A step already reached can be read again from the list, or with the arrows beside the step count. The forward arrow goes as far as the person has got, and on a step with only a Continue button it is that button. The panel covers
-  nothing, so the scene, the Inspector and the bottom dock stay in view while a step is read. It docks under the
-  Inspector by default, since that column runs the window's full height.
-- The panel is there only while the open project has a tutorial. With none running it lists them to start.
-- The ring around a step's place is still drawn over the app by the tour's overlay
-  ([TutorialOverlay.tsx](../src/editor/components/TutorialOverlay.tsx)), which owns the run. While no Lesson panel
-  is on screen (it is behind another tab, or its column is folded) the overlay shows the step on a floating card.
-  Starting a tutorial brings the panel to the front.
-- A step's picture is drawn small above its text. Pressing it shows it at the size of the window, and a click or
-  Escape closes it, so a screenshot of a panel can be read in a narrow Lesson panel.
-- The card's text is the author's and is shown as written.
-- A tutorial file edited in the project's folder shows on the card at the next folder sync, so a tutorial can be
-  written with the app open beside the editor.
-- There is no tutorial editor in the app. A tutorial is written as a file in the project folder (desktop, or a
-  linked folder in Chrome or Edge), or added to an unzipped `.oip`.
-- New Tutorial… (the File menu, the Project menu in a browser, the command palette, and under the list in the
-  Lesson panel) is where one starts ([AddToProjectDialog.tsx](../src/editor/components/AddToProjectDialog.tsx)). It
-  offers two ways. Where the project has a folder, Create keeps a four-step example under a title, to be changed as
-  a file. Copy prompt puts on the
-  clipboard a prompt for an AI assistant that has no connection to the app: the format's two lists, an example, and
-  the open project's parts, tags, program and test names. The assistant's answer is pasted into the dialog, or a
-  `.json` file is dropped on it. The dialog reads the object out of the answer and checks it as `save_tutorial`
-  does, with the same warnings. It refuses a step that shows a picture or a clip the project does not hold, since
-  pasted text cannot bring a file.
-- The bin beside a tutorial in the Lesson panel's list removes it from the project, after asking. Keeping or
-  removing a tutorial is not an undo step.
+- Open **Help > Project Tutorials…** or use the command palette. By default, the app offers tutorials
+  once per project in a browser. `onOpen` can change this. Reloading resumes the current step.
+- The [Lesson panel](../src/editor/components/LessonPanel.tsx) docks under the Inspector by default.
+  Resize it, move it to another slot or fold it. The list marks completed steps. Use the arrows to
+  revisit steps or continue when the step requires only **Continue**.
+- Starting a lesson brings the panel forward. If you hide it, the
+  [tutorial overlay](../src/editor/components/TutorialOverlay.tsx) shows the current step on a card.
+  Click a picture to enlarge it. Click again or press Escape to close it.
+- To write a lesson, use **New Tutorial…** in the Lesson panel, the File menu (Project in a
+  browser) or the command palette. In a folder project, choose **Create** to save a four-step
+  example. Edit the JSON file in the project folder. Changes appear at the next folder sync.
+- **Copy prompt** puts the format, an example, scene details, PLC tags, program text and test names
+  on the clipboard. Review these details before sharing the prompt with an assistant. Paste the
+  result or drop a `.json` file into the [dialog](../src/editor/components/AddToProjectDialog.tsx).
+  It validates the lesson like `manage_tutorial` (`action: "save"`) and rejects references to media missing from the project.
+- Use the bin beside a tutorial to remove it after confirmation. Saving or removing tutorials
+  adds no undo step.
 - A room carries no tutorials, as it carries no tests. The owner's project keeps them.
 
 ## In the code
@@ -299,4 +283,4 @@ id `~walkthrough`, which no tutorial file can have.
 A picture or a clip is checked to be the type its name says before it is kept, and SVG is not accepted. A clip is shown from the project's own bytes: a tutorial cannot name a file or a player anywhere else. A step's place
 argument reaches the page only inside a quoted attribute selector.
 
-Gated by `projectTutorial.test.ts`, `projectSteps.test.ts` and `e2e/verify-project-tutorial.mjs`.
+Gated by `projectTutorial.test.ts` and `projectSteps.test.ts`.

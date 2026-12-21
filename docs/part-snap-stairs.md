@@ -1,26 +1,24 @@
-# Part snap stairs: seating a staircase onto a platform deck
+# Snapping stairs to a platform
 
-The SDK stairs snap their top onto a platform deck, sizing the flight to the deck height. A staircase is an
-[`edgeMount`](part-snap-edge-mount.md) facing **into** the deck. It seats along a deck edge like a barrier, but
-it also (1) **resizes** the flight to reach the deck and (2) spans **floor→deck** (it resolves its own Y). The
-general model of edges, guests and their effects is [part-snap-cuts.md](part-snap-cuts.md). This doc is the
-stairs' use of it.
+A staircase uses an [`edgeMount`](part-snap-edge-mount.md) facing `'into'`
+the deck. The snap aligns the top landing with a deck edge and adjusts the
+step count to span the distance from the floor. See [deck cuts](part-snap-cuts.md)
+for the resulting railing opening and notch.
 
 ## The two halves
 
-Like [surfaces](part-snap-surfaces.md) and [edge-mount](part-snap-edge-mount.md), this is a host ↔ mover pair:
+- The platform advertises a `SnapSurface` of kind `'deck'` in its manifest.
+  `heightParam` names the deck's elevation above the floor.
 
-- **Host** (the platform) advertises its deck as a {@link SnapSurface} of kind `'deck'`, carrying a
-  **`heightParam`**: the deck's elevation above its own floor, which the stair reads to size the flight:
   ```js
   snap: { surfaces: [{ kind: 'deck', lengthParam: 'length', widthParam: 'width', heightParam: 'height' }] }
   ```
   `heightParam` is optional on a surface. A conveyor's `'conveyorGuard'` has no meaningful elevation and omits
   it. An `'along'` edge-mount ignores it (it sits coplanar), so one deck surface serves both facings.
 
-- **Mover** (the staircase) declares where it seats
-  ([examples/parts/stairs/rig.json](../examples/parts/stairs/rig.json), built by
-  [examples/parts/stairs/part.js](../examples/parts/stairs/part.js)):
+- The [stairs manifest](../examples/parts/stairs/rig.json) declares the contact
+  point and references parameters from [`behavior.oips`](../examples/parts/stairs/behavior.oips).
+
   ```js
   snap: {
     edgeMount: {
@@ -67,34 +65,31 @@ A package declaring the format 2 `snap.stairMount` fails validation by name
 
 ## Top landing + deck connection
 
-The SDK flight carries a **top landing** (a fixed-depth flat plate + a flat handrail continuation, `LANDING`
-= 0.76 m, OSHA 1910.25(b)(4)'s 30 in minimum landing depth) for when it stands alone. Against a deck the deck is
-the landing, as on a real mezzanine stair. The flight's top meets the edge and every landing link is
-`dropWhenMounted`, so the connection leaves it out (render and colliders both). Seating the landing's far end
-instead would cantilever a 5 mm plate 0.76 m off the deck on nothing, double the platform's gap-framing posts with
-its own, and meet a 0.10 m toe board with a 0.25 m kick plate.
+A freestanding flight has a 0.76 m landing on two bearers, a cross tie and two legs with base plates.
+The landing and its supports carry `dropWhenMounted`. When the top tread seats against a platform,
+the deck replaces the whole landing. The flight keeps its own head posts, so its handrails have a
+return even when the platform railing is off. Hiding the stair rails leaves the stringers and supports in place.
+
+Both parts use the same rail sections, heights and paint defaults. Change them in the
+[platform](../examples/parts/platform/) and the [stairs](../examples/parts/stairs/) together. `color` paints the frame and `railColor`
+paints the guard rails, toe boards and stair nosings.
 
 When the flight's top snaps against a deck, the geometry-derived **structure connection**
 ([structureConnections.ts](../src/core/structureConnections.ts) → [structureCuts.ts](../src/core/structureCuts.ts))
 applies the declared effects:
 
-- **Whole-flight lift** (`lift`): `applyStairLift` raises **every link** by `deckTop − steps·rise`
-  (≤ half a step). The top plane (last tread) then sits **flush** with the deck, and the handrail runs
-  **continuous** from the newel into the platform railing at exactly its heights (top 1.07 / mid 0.54 above the
-  deck). Lifting only the top would leave the sloped rail arriving a residual below the flat one, a visible jog
-  at the top post. A top-anchored flight that re-derived an exact per-step rise would have no jog, but
-  the rig's constant-slope steel cannot express that. So the residual shows at the foot instead, where
-  `anchor: 'floor'` links keep it seated. The newels + stringer foot plates stretch down by the lift, and a filler
-  plate is minted under the first riser (floor → lift). The first step reads as one slightly taller riser,
-  the least-visible place for the fixed-rise error.
-- **Landing dropped**: `applyStairLift` leaves out the `dropWhenMounted` links whatever the lift: the landing
-  plate, its rails, posts, kick plates and guard walls.
-- **Railing opening + gap framing** (`opens`): the platform opens its perimeter railing over the stair width,
-  keyed on the **flight top**, which butts the edge. The contact has to overlap the edge, not just its line.
-  `applyPlatformCut` mints a **post at each gap edge** (each solid segment is rebuilt with end posts). So the
-  platform rails end in a post, and the stair's sloped rails end in that same post. Their top ends are
-  trimmed so the perpendicular cut stays inside it. The stringers end square at the deck edge: a level top cut
-  and a plumb end over the platform's edge beam (the `stringerHead` boxes).
+- **Whole-flight lift** (`lift`). `applyStairLift` shifts the entire flight by the difference between the
+  deck height and the top tread, plus 1 mm to avoid coplanar faces. The sloping and horizontal rails meet
+  at the same heights above their walking surfaces (1.07 m and 0.54 m). The newels and stringer foot plates
+  use `anchor: 'floor'` to absorb the difference at the first step. The bolted shoes stay at the part
+  origin. A filler plate closes the gap under the first riser when the flight rises.
+- **Landing dropped**. `applyStairLift` leaves out the landing plate, support frame, flat rails, far posts,
+  kick plates and landing guard walls, even at zero lift.
+- **Railing opening and gap framing** (`opens`). `applyPlatformCut` splits the rails, toe board and hidden
+  wall at the flight edges. The post and shoe arrays share the same distribution and edge marker, so
+  each gap post sits in a socket on the beam flange. The stair's slightly wider head post fits over the
+  platform post. The sloping rails end inside it. Each stringer has a level top cut and a plumb end
+  over the platform's edge beam (the `stringerHead` boxes).
 - **Deck notch** (`notch`): a rectangular hole where the stair's footprint (foot → flight top) overlaps the deck
   interior. The edge-flush snap leaves the flight entirely outside, so there is no hole. The notch cuts one
   when a stair is placed over the deck, so its stairwell isn't buried under solid deck.
@@ -116,7 +111,9 @@ applies the declared effects:
 height and asserts: the top seats on the nearest edge with the foot `run` outward and on the deck's floor,
 `+X` pointing into the deck, `numSteps` fitted to the deck, the slide clamps by half the width, a
 shorter deck yields fewer steps, and the snap is inert against a deck advertising no height / a drop out of
-reach. The cuts are pinned by [structureGolden.test.ts](../src/editor/structureGolden.test.ts).
+reach. The cuts are covered by [structureCuts.test.ts](../src/core/structureCuts.test.ts) and
+[accessStructure.test.ts](../src/render/scene/accessStructure.test.ts), which checks the rendered parts as
+the stairs attach, the platform railing switches off and the stairs move away.
 
 ## Non-goals
 

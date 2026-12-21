@@ -2,11 +2,9 @@
 
 ## Reporting a Vulnerability
 
-Please don't open a public issue for a security problem.
-
-Report it privately through GitHub instead: go to the repository's **Security** tab and
-choose **Report a vulnerability**. This opens a private advisory that only you and the
-maintainers can see.
+[Report a vulnerability privately](https://github.com/Open-Industry-Project/Open-Industry-Project/security/advisories/new).
+Keep reproduction details out of public issues. Remove credentials, room links, customer
+code and other private data from examples and logs.
 
 It helps to include what an attacker could gain, the steps to reproduce it, your browser
 and GPU backend if it's related to rendering or the simulation worker, and whether you found
@@ -18,9 +16,9 @@ before disclosing it publicly.
 
 ## Supported Versions
 
-Only the live site at `www.openindustryproject.org` and the latest desktop app release are
-supported. The desktop app updates itself, so fixes ship as a new version. If you're on an
-older release, update before reporting.
+We support the live site at `www.openindustryproject.org` and the latest desktop release.
+Include the build shown in **Settings > About**. If possible, check whether the issue still occurs
+on the latest release.
 
 ## In Scope
 
@@ -34,38 +32,38 @@ older release, update before reporting.
 
 ## Known Limits
 
-These are deliberate design decisions, not vulnerabilities, so you don't need to report
-them.
+The following limits are expected. Please report any way to bypass the permissions
+or isolation described here.
 
-### Custom parts run untrusted code in a sandbox
+### Custom parts and shared code
 
-Custom parts contain JavaScript, which runs in an
-[SES](https://github.com/endojs/endo/tree/master/packages/ses) sandbox with no access to the
-page, storage or the network. A part can still use up memory until the tab crashes, and
-the sandbox can't protect against bugs in SES itself. If SES can't run, collaboration rooms
-don't open. See
-[docs/part-sandbox.md](docs/part-sandbox.md).
-
-### Collaboration rooms share part code
-
-Everyone in a room gets every participant's part code. It runs sandboxed, in a
-browser and in the desktop app. Anyone with the edit link can add a part that freezes the page.
+A shared project includes its parts and their behavior code. Anyone with edit access
+can change them. The editor runs OIP Script in its own runtime and isolates JavaScript
+in [SES compartments](docs/part-sandbox.md). If the sandbox fails to start, the browser
+refuses to join shared rooms but can still run local JavaScript parts without that
+isolation. Even sandboxed code can exhaust memory or freeze a tab.
 
 ### Collaboration uses links instead of accounts
 
-There are no accounts. Anyone with a room's edit link can edit it, so treat the link as a
-password. View-only links are enforced by the server. See [docs/collab.md](docs/collab.md).
+Anyone with an edit link can change the room. Share a view link with people who only
+need to watch. Both links expose the shared project, including its program and parts.
+[Live share](docs/live-share.md) can also expose values from a running controller.
+If a link leaks, use **Stop sharing** from the original browser or desktop profile.
+Check that the server closed the room before sharing again. See [room access](docs/collab.md).
 
-### The desktop app's local servers have no passwords
+### Desktop connections
 
-- The **AI agent connection**, which lets an AI agent control the editor, is off until you turn it on
-  under **Settings > Agent connections** (**Help > Agent Connections…** opens it). While it's on, any program on your computer can edit
-  the open project.
-- The built-in **OPC UA server** and **Modbus TCP server** have no login. They only accept
-  connections from your own computer unless you set them to listen on the network.
+The native app starts with **Agent connections** and **Live link** disabled. You can
+enable them under **Settings > Connections** for the current session.
 
-The desktop app asks before it first connects to, or listens on, any address outside your
-computer, and it only touches files in folders you've opened or created in it.
+- While the [agent server](docs/agent-tools.md) is enabled, any local program can
+  read, edit and run the open project. Access also survives project switches made
+  through the agent tools.
+- [Live link](docs/live-link.md) requires a token. Writes, forces, run control and
+  loading programs have separate permissions.
+- The [native PLC services](docs/native-services.md) ask for approval to connect
+  or listen on a particular address and port, including loopback. The Modbus TCP
+  server has no login. Binding it to a network interface lets other machines reach it.
 
 ### Your projects are stored on your device
 

@@ -1,19 +1,13 @@
 # Controller modules
 
-A controller module is a PLC program, or a whole soft PLC, compiled to WebAssembly so that it runs inside the simulator
-in place of the program text. This is the app's own interface. Any language, compiler or PLC may produce a module that
-conforms to it, and one that has another interface is adapted to this one by its own tools, outside this repository.
-The app makes no exception for any of them. A program outside the simulator that wants to watch what runs in it uses the
-[live link](live-link.md), which names the same variables the same way.
+A controller module runs a compiled PLC program or soft PLC in the simulator. It consists of a
+WebAssembly file and a [JSON manifest](controller-module.schema.json). Version 1 of this interface
+is experimental. Any compiler may target it. Adapters for other interfaces belong outside this
+repository. External programs can read the same variable names over the [live link](live-link.md).
 
-A module is two files: the module (`.wasm`) and its manifest (JSON,
-[controller-module.schema.json](controller-module.schema.json)). `npm run check-module -- line.wasm line.json` says
-whether they conform. PLC > Load Compiled Program, `npm run add-module`, or a client of the [live link](live-link.md) puts them in a project.
-The desktop app then looks at the two files, until it is closed or the project holds another program: when a compiler has
-written both, it loads them again, and Reload takes the new one into a running simulation. A reload is a restart, so no
-value is kept through it.
-
-This is version 1. It is experimental: it may change until this line is gone.
+Run `npm run check-module -- line.wasm line.json` to validate the pair. To add it to a project,
+choose **PLC > Load Compiled Program**, use `npm run add-module` or send a Live link load request.
+After recompiling, load both files again. **Reload** restarts the running controller with fresh memory.
 
 ## The module
 
@@ -49,19 +43,19 @@ from nowhere else, so the same inputs at the same times give the same run.
 
 **A scan.** Before a scan the app writes the program's inputs into memory, and after it reads the outputs. The app calls `oip_run_task` when a task is due, the highest priority first.
 
-**Forces.** A held force is written before each scan and after it. Between the two the program may store over it, and
-work with what it stored: a counter forced to 5000 that adds one is 5001 for the rest of the scan. A module that can do
-better exports `oip_force(variable, element, bit, on)`. `variable` is a place in the manifest's `variables`, `element` a
-place in its array (0 for what is none), `bit` one bit of a word, or -1 for the whole. With `on` 1 the app has just written
-the value, and the module keeps it there, whatever the program stores, until it is called with `on` 0. It is called before
-a scan, again when the value changes, and never within one. Each force is let go and held again when any of them changes.
-A variable the module cannot hold is marked `"hold": false`, and one it cannot hold a bit of `"hold": "whole"`. The app says which forces are held and which are not.
+**Forces.** By default the app writes a forced value before and after each scan. A program that
+increments a counter forced to 5000 can still read 5001 for the rest of that scan.
 
-**The app decides what is due.** Each call of `oip_run_task` scans that task once and no other, whatever the time is and
-however long it has been since the last call. A module does not skip a call, or make up for one it thinks was missed. A
-soft PLC with a scheduler of its own runs the task it is asked for and leaves its scheduler out of it. `check-module`
-warns of a task that seems to skip calls. It can tell only where a listed integer counts the task's scans, and it does
-not find every case.
+To hold a value throughout the scan, export `oip_force(variable, element, bit, on)`. The first two
+arguments index the manifest's `variables` and the selected array element. Use 0 for a scalar.
+`bit` selects a single bit or -1 for the whole value. With `on = 1`, the app has written the forced
+value and the module must preserve it until `on = 0`. The app releases and reapplies the forces
+between scans when any force changes. Mark a variable with `"hold": false` if the module cannot
+hold it or `"hold": "whole"` if it can hold only the entire value.
+
+**Task scheduling.** Run the requested task exactly once per `oip_run_task` call. Leave scheduling
+to the simulator, even if the soft PLC has its own scheduler. `check-module` can detect some skipped
+calls when a listed integer counts task scans.
 
 **A restart** is a new instance on new memory. A module keeps nothing outside its memory.
 

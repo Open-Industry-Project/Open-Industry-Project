@@ -5,17 +5,19 @@ description: Drive the oip-web editor end-to-end to verify a change - e2e Playwr
 
 # Verifying oip-web editor changes
 
-The handle is the repo's own e2e harness (`e2e/*.mjs`, plain node scripts) - see the
-"E2E tests" section of AGENTS.md for server lifecycle (`startServer()` from
-`e2e/_server.mjs`, auto-attach/cold-start, `vite.kill()` in `finally`).
+Use the repository's Playwright harness. See [end-to-end tests](../../../docs/e2e-and-budgets.md)
+for server selection, rendering checks and performance budgets.
 
-## Recipe that works
+## Run a check
 
-1. Copy the skeleton of an existing `verify-*.mjs` (e.g. `verify-shift-duplicate.mjs`):
-   `startServer()` → `chromium.launch()` → goto `http://localhost:<port>/app/`.
-2. Wait for the app hook: `page.waitForFunction(() => window.__oip && __oip.store && __oip.view && __oip.controller)`.
-3. **Kill the onboarding tour** or it swallows canvas pointer events:
-   `localStorage.setItem('oip-web/tutorial-done', '1')` then reload (and `localStorage.clear()` first for a clean scene).
+1. Start from [verify-shift-duplicate.mjs](../../../e2e/verify-shift-duplicate.mjs).
+   Call `startServer()` and open a fresh browser context. Close the browser and call
+   `vite.kill()` in `finally`.
+2. Before navigation, use `page.addInitScript` to set
+   `localStorage.setItem('oip-web/tutorial-done', '1')` in the test context so the tour
+   cannot intercept pointer events.
+3. Navigate to `http://localhost:<port>/app/?hook`. Use `sceneSettled(page)` from
+   [e2e/_settle.mjs](../../../e2e/_settle.mjs) before driving the viewport.
 4. Author the scene in-page via the hook: `__oip.getPackage('oip.belt-conveyor')`,
    `store.loadScene({version, parts, packages})`, `store.setTool('move')`, `store.select(id)`.
 5. Drive gizmos with real mouse events. Find a handle by scanning
@@ -25,7 +27,7 @@ The handle is the repo's own e2e harness (`e2e/*.mjs`, plain node scripts) - see
 6. Sample live state mid-drag with `page.evaluate` between `mouse.move` steps:
    store poses, DOM overlays, `controller.snap.candidate` (snap engaged?).
 
-## Gotchas
+## What to check
 
 - The transform readout label is an anonymous absolute-positioned `div` - find it by
   text (`textContent.startsWith('Move')`), it has no class.
@@ -34,6 +36,6 @@ The handle is the repo's own e2e harness (`e2e/*.mjs`, plain node scripts) - see
   already touch → the overlap-override snap fires immediately.
 - For screenshots that must SHOW overlays (readout, gizmo), use raw
   `page.screenshot()`; `cleanShot()` hides them (it's for scene-parity shots only).
-- Headless Chromium runs WebGL: its WebGPU adapter cannot create a device, so the app
-  falls back to WebGLRenderer (createRenderer.ts). A warning in the console is normal,
-  not a failure.
+- For a WebGPU check, use `launchWebGpu()` from
+  [e2e/_webgpuBrowser.mjs](../../../e2e/_webgpuBrowser.mjs). The default headless browser
+  can fall back to WebGL 2. Check `view.getStats().backend` before comparing results.

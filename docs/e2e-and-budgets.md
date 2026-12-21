@@ -1,18 +1,14 @@
-# E2E gates, budgets and measuring
+# End-to-end tests and performance budgets
 
-Background for the rules in [AGENTS.md](../AGENTS.md): why dev numbers mislead, what the build and gate budgets
-guard, and how the Playwright harness (`e2e/*.mjs`) runs.
+## Choosing a test server
 
-## Dev is not prod
-
-Dev serves `public/` raw: no Draco, no host config, no latency. `vite preview` ignores `public/_headers` and
-`public/_redirects` entirely (so no COOP/COEP, no immutable caching, no SPA rewrite). That gap is the source of most
-"works in dev, broken in prod" bugs here (stripped UVs, dark walls, the Diverter stuck extended, dock doors
-texturing themselves after the loading cover). Three tools close it, cheapest first:
+Vite development serves the original assets. A plain `vite preview` skips
+`public/_headers` and `public/_redirects`. Neither reproduces production caching
+or asset delivery. Run `npm run build` first, then choose the check you need.
 
 - **`OIP_DEV_PROD_ASSETS=1 npm run dev`**: ordinary dev, but `/models` + `/textures` come from `dist/`. Needs a prior
   build. Source-asset edits need a rebuild to show up.
-- **`npm run preview:prod` / `preview:slow`**: `dist/` through the real config
+- **`npm run preview:prod` / `npm run preview:slow`**: `dist/` through the real config
   ([e2e/_edge-server.mjs](../e2e/_edge-server.mjs)). `--slow` throttles to ~550 KB/s + 60 ms RTT in a real browser
   window. That profile is slower than Cloudflare usually serves, on purpose: a slow link keeps ordering bugs
   visible.
@@ -29,17 +25,16 @@ the deploy instead of silently breaking live editing.
 
 ## Mobile performance
 
-No performance number in this repo comes from a real phone. The mobile numbers came from a desktop GPU in a
-phone-shaped viewport (`devices['iPhone 13']`, `?gfx=low`), which says nothing about a tile-based GPU, a shared memory
-bus or thermal decay. The MOBILE preset in [src/render/quality.ts](../src/render/quality.ts) is an untested guess.
+Measure on a real phone. A desktop browser with a phone-sized viewport and
+`?gfx=low` can test layout and quality settings, but it cannot reproduce a phone's
+GPU, memory bandwidth or thermal limits. The [mobile preset](../src/render/quality.ts)
+has no real-device performance baseline.
 
-The instrument is `?bench` ([src/editor/bench.ts](../src/editor/bench.ts)): a deterministic orbit, frame quantiles
-per time window, each window checkpointed to localStorage (a tab the OS kills is a result; `events.complete: false`
-reports one), and a JSON blob to paste. Its overrides are per field: `?dpr=<n>` and `?msaa=<0|2|4|8>` each move one
-preset field. DPR costs memory and thermal headroom while MSAA may cost almost nothing on a tiler, and changed together
-they mask each other. The blob reports resolved values, so an ignored override shows as the unchanged number.
-`?bench=<sec>` shortens a run and `?benchwin=2,5,8` names the windows. Gated by
-[e2e/verify-bench-mode.mjs](../e2e/verify-bench-mode.mjs).
+Run [`?bench`](../src/editor/bench.ts) for a repeatable camera orbit. Each measurement window
+records frame-time percentiles in localStorage. Check `events.complete` for an interrupted run.
+Vary one setting at a time using `dpr=<n>` or `msaa=<0|2|4|8>` and inspect the resolved values
+in the JSON report.
+`?bench=<sec>` shortens a run and `?benchwin=2,5,8` names the windows.
 
 ## A run that differs between devices
 
@@ -48,14 +43,17 @@ them more slowly. When one does not, `?runlog` ([src/editor/runLog.ts](../src/ed
 happened on it: each change of the program's inputs and outputs in sim time, the cargo that moved once a sim second,
 every message the page sent the sim worker, touches, the page being hidden, and sim time against the clock. Open
 `/app/?scene=demo&runlog`, press Play, use the page as usual, and press **Stop and copy** once it has gone wrong. The
-result is JSON to paste. Record the same scene on a device where it goes right and compare the two: the first change
-or message they disagree on is where to look. It records and never steers the run.
+result is a JSON log. Review it for private data before sharing it. Compare the same scene
+on a second device and find the first difference in an input, output or worker message.
 
-`?plcengine=walker` runs a project on the walker, the typed engine's reference, in place of the typed engine. A run
-that goes wrong on the typed engine and right on the walker is a fault in the engine or in how the device runs it,
-not in the program. Both found a fault no desktop browser showed: on a phone, a scan's clock reached a WebAssembly
-body as another number once the calling code was hot ([plc-typed-storage.md](plc-typed-storage.md), "WebAssembly
-bodies"). Gated by [e2e/verify-runlog.mjs](../e2e/verify-runlog.mjs).
+The [run log gate](../e2e/verify-runlog.mjs) samples the demo every 50 ms of simulation time
+with dedicated PLC scans, inline scans and the linked Rust world. It compares case counts and
+the first shift, layer and arm events, then checks that stopping the recording lets the simulation
+continue. To compare the linked Rust world
+and the script worker on a project, use `npm run bench-sim -- <project> --engine linked` and
+`--engine worker`. Check that both runs produce the same fingerprint before comparing timings.
+The [PLC worker gate](../e2e/verify-plc-thread.mjs) compares a single worker with scans running
+on a dedicated worker.
 
 ## Input latency
 
@@ -132,43 +130,39 @@ Only pushes to main save a new baseline after the build passes.
 
 ## Draw budget
 
-`npm run gates` enforces a draw budget ([e2e/verify-draw-budget.mjs](../e2e/verify-draw-budget.mjs)): a ceiling on
-the demo scene, plus the invariant that duplicating a part must not duplicate its draws, which guards cross-part
-merging (`instancePool`, `staticFold`, the instanced banks). To find what to merge next,
-`node e2e/probes/draw-census.mjs` buckets every drawable by owner; `e2e/probes/poolunit-why.mjs` says why something
-isn't pooled. Don't budget `renderer.info.drawCalls`: under render bundles it is replay-dependent.
+`npm run gates` runs [verify-draw-budget.mjs](../e2e/verify-draw-budget.mjs).
+It fixes the camera and roof visibility, then reads `view.getStats().sceneDraws`
+for the main pass. The demo budget is 288 draws. The gate compares two and six
+copies of a part, allowing at most one extra draw per identical copy and four
+per resized copy. It also checks that a sensor cuts both conveyor guards without
+increasing the cost per pair.
 
-**A number that improves on its own is suspect.** A regression in the merge code can make instruments look
-better. A per-instance value that `instancePool` cannot see, such as a material uniform, lets parts that differ merge
-onto one bank that draws them all one way. Draws and residency both go down, and unit tests stay green.
-`renderIdentityKey` handles that case generically (a material's `userData` is its
-per-instance render identity, hashed automatically, with `auditGrouping()` as the backstop). Still, find what got
-merged, dropped or skipped before believing an improvement.
+**Wait for the scene to settle.** Use [sceneSettled](../e2e/_settle.mjs) on boot
+and `assetsLanded(page)` after changes. This waits for `window.__oip.assetsBusy()`
+to return false. For staged reveals, also wait for `view.whenPartsRevealed()`.
+A fixed delay or two identical counts can miss models still loading.
 
-**A gate that counts the scene must wait for it to settle.** Part GLBs load async, so a count taken while whole
-parts are still absent reads low, and "the count stopped changing" can accept the first plateau of a staircase. Wait
-on `window.__oip.assetsBusy()`, never a timed wait or a two-sample hold (curve:
-`node e2e/probes/draw-settle-curve.mjs`).
+Investigate unexpected improvements. A missing mesh or two parts incorrectly
+sharing one material can reduce the draw count. Check the parts, materials
+and visible result before attributing a change to batching.
 
 ## The e2e harness
 
-About 400 Playwright scripts run directly with node: ~300 `verify-*` gates, a few other runnable scripts, ~70
-measurement probes in `e2e/probes/` (each cited by a comment as the instrument behind a number), and underscore-
-prefixed shared helpers. A one-off probe is `e2e/_dbg-<name>.mjs` (gitignored); one worth keeping moves to
-`e2e/probes/`.
+Run Playwright checks directly with Node. Keep reusable probes in `e2e/probes/`
+and local experiments in `e2e/_dbg-<name>.mjs` (ignored by Git).
 
-Each script calls `startServer()` from [e2e/_server.mjs](../e2e/_server.mjs):
+[startServer()](../e2e/_server.mjs) manages the test server.
 
-- **Attach or cold-start.** It resolves `OIP_SHARED_PORT` env, then a live shared server in `.e2e-server.json`, else
-  cold-starts a private vite on a free port.
+- **Server selection.** The default uses `OIP_SHARED_PORT`, a live shared server from
+  `.e2e-server.json`, or a running Vite server in this checkout. Otherwise it starts a
+  private server on a free port. Pass `{ production: true }` for a built site, or
+  `{ isolated: true }` for a separate development server.
 - **Teardown.** `vite.kill()` is a Windows tree-kill (`taskkill /T /F`), and an exit/signal net kills every server
   the process started, even on a crash.
 - **WebGPU device guard.** [e2e/_gpuGuard.mjs](../e2e/_gpuGuard.mjs) watches every page for uncaptured device errors.
-  Such an error means the frame just judged is not what the scene says (a recorded render bundle drew a freed
-  resource), and it does not throw. Errors after the scene settles print `FAIL` and set a non-zero exit; errors during
-  load print a `note`, because three's own bind-group load race sometimes raises a couple. If you see the FAIL,
-  read [src/render/gpuRetire.ts](../src/render/gpuRetire.ts) and
-  [src/render/geometryRecycle.ts](../src/render/geometryRecycle.ts).
+  A failed GPU submission can leave a blank frame without throwing. The guard counts errors from initialization
+  through page close, including across reloads. Any reported error prints `FAIL` and sets a non-zero exit code.
+  See [renderer parity](renderer-parity.md) for resource lifetime and native pixel tests.
 
 ### Screenshots
 
@@ -180,64 +174,64 @@ deselects (no gizmo or outline), hides every DOM node that isn't the canvas or a
 
 ### Batches and the shared server
 
+Use `npm run gates -- --list` to see the required checks. Keep checks for simulation accuracy,
+renderer integrity, budgets and critical workflows in that list. Run other browser checks
+directly, for example `node e2e/verify-viewer.mjs`. They also run in
+`npm run gates -- --all` for triage. Only failures in the required list affect the batch exit code.
+
 For a parallel batch, run `npm run e2e:server` once in its own terminal; every `startServer()` then attaches to it.
 Don't start one per terminal. Without it, each script cold-starts and cleans up after itself.
 
-`npm run gates` owns one dev server for the batch (a vite per gate costs seconds each cold; `server.watch.ignored` in
-vite.config.ts keeps the watcher out of local tool output, so a new big untracked dir belongs on that list). It
-publishes through `.e2e-server.json`, adopts an already-running `e2e:server` without tearing it down, and
-`OIP_GATE_NO_SHARED=1` goes back to a vite per gate. It uses the sentinel rather than `OIP_SHARED_PORT` because that
-env means "explicit, trust it", and `verify-collab-code-trust` reads it to decide whether to isolate. Setting it would
-point that gate at the production collab server. A gate that needs a fresh server says so with
-`startServer({ isolated: true })`, e.g. `verify-boot-skeleton` (its logo jump only shows before vite has the SVG
-warm) and `verify-texture-residency` (`OIP_DEV_PROD_ASSETS` is read by the vite config, so on a shared server it
-silently stops enforcing its ceiling).
+`npm run gates` starts a shared development server or reuses an existing one.
+Set `OIP_GATE_NO_SHARED=1` to disable batch sharing. Avoid forcing `OIP_SHARED_PORT`
+for collaboration checks. They use an isolated server with a local collaboration
+endpoint. Isolated runs keep their Vite cache and lock under `node_modules/.vite/gates`.
+The [texture budget](../e2e/verify-texture-residency.mjs) uses a production build.
 
 ### GPU
 
 On Windows, headless WebGL uses the real GPU: `--use-angle=d3d11`, applied to every launch by
 [e2e/_gpuArgs.mjs](../e2e/_gpuArgs.mjs) through `_gpuGuard`'s patch point. It runs the demo many times faster
-than SwiftShader, cuts the batch time, and avoids a set of failures caused by contention. CI and WebGPU stay on
-software. Playwright's headless shell exposes a WebGPU adapter but ships no `dxil.dll`, so `requestDevice`
-fails and three falls back to its WebGL2 backend under a `WebGPURenderer`, a pairing no user runs where the Dawn
-pre-warms compile synchronously. [createRenderer.ts](../src/render/viewport/createRenderer.ts) refuses it and uses
-`WebGLRenderer`, so a headless gate's `isWebGPURenderer` is false. The full browser in headless mode does create
-a device, so a WebGPU leg launches through `launchWebGpu()` ([e2e/_webgpuBrowser.mjs](../e2e/_webgpuBrowser.mjs)):
+than SwiftShader, cuts the batch time, and avoids a set of failures caused by contention. The headless shell may expose
+a WebGPU adapter but lack the libraries to create a device. [createView](../src/render/wgpu/view.ts)
+can then initialize the WebGL 2 build of the same renderer. A WebGPU leg launches through `launchWebGpu()` ([e2e/_webgpuBrowser.mjs](../e2e/_webgpuBrowser.mjs)):
 Playwright's full Chromium headless (`channel: 'chromium'`), then installed Edge headless, then a headed window
-opened off screen. Each headless candidate is asked for a device before a gate gets it. A desktop gate's window
-opens off screen and without focus too ([e2e/_background.mjs](../e2e/_background.mjs)); a gate that checks focus
-or window state passes `OIP_E2E_BACKGROUND: '0'` in its launch env. `OIP_E2E_SHOW=1` puts every gate window on
-screen, to watch a run. `OIP_E2E_SOFTWARE_GL=1` restores SwiftShader. A caller that picked a backend itself
-(`perf-webgpu-*.mjs`, `verify-browser-authoring-persistence.mjs`) is left alone. With a real GPU, locator actions
+opened off screen. Each headless candidate is asked for a device before a gate gets it.
+The [desktop harness](../e2e/_native-window.mjs) starts the native executable in
+`--bench` mode. To watch a WebGPU browser gate, set `OIP_E2E_SHOW=1`.
+`OIP_E2E_SOFTWARE_GL=1` restores SwiftShader. A caller that picked a backend itself
+is left alone. With a real GPU, locator actions
 don't stall on frames, so the `page.mouse` workarounds in some scripts are redundant.
 
 ### The machine lease and contention stamps
 
-A machine has one GPU, so several independent runs stacking pages on it cause HARNESS/HUNG failures.
+A machine has one GPU, so several independent runs stacking pages on it can cause timeouts.
 `startServer()` takes a machine-wide lease ([e2e/_lease.mjs](../e2e/_lease.mjs), in `LOCALAPPDATA`, so it spans
 checkouts) and a second run queues. `run-gates` takes one lease for the batch and its children see it through
 `OIP_E2E_LEASE`. It is advisory: after 20 min it warns and runs anyway. `OIP_E2E_LEASE_OFF=1` opts out.
+The runner waits only for an existing lock. A filesystem error accessing the lock fails the run immediately.
 `npm run e2e:server` must not lease (`startServer({ lease: false })`), because it holds a server for hours and owns
 no browser. This lease is also what makes it safe for the gates runner to tear its server down.
 
 The lease only serialises scripts that use it, so `run-gates` stamps each row with CPU load and node/chromium process
-counts ([e2e/_load.mjs](../e2e/_load.mjs)) and prints a **CONTENDED RUN** banner when the box was busy. Verdicts still
-hold, but the timings are noise.
+counts ([e2e/_load.mjs](../e2e/_load.mjs)) and prints a **CONTENDED RUN** banner when the box was busy.
+The measurements help interpret timings. They cannot establish why a gate failed.
+
+After a parallel batch the runner retries failures one at a time for diagnosis. The console and JSON reports
+retain both attempts. A failing curated gate still fails the run if its second attempt passes (`FLAKY`) or
+skips. A single gate or a serial batch runs once.
 
 ### Gates that pass on timing
 
-A busy machine makes a gate fail, not pass, so contention never hides a regression. What does is a gate that waits
-on the clock, or on one event landing before another, instead of on the state it checks: it passes while the machine
-is fast enough. [e2e/_throttle.mjs](../e2e/_throttle.mjs) slows every Chromium page and Electron window a gate opens
-by the given factor:
+A test that relies on event order or a fixed delay can hide a race on a fast machine.
+Use [e2e/_throttle.mjs](../e2e/_throttle.mjs) to slow down Chromium for the run.
 
 ```
 OIP_E2E_CPU_THROTTLE=4 NODE_OPTIONS=--import=file:///<repo>/e2e/_throttle.mjs npm run gates
 ```
 
-A gate that fails only slowed is a lead. Read why: either the app has a race (a desktop file opened while the
-editor was still starting was dropped, and its gate passed at full speed), or the gate's wait is the wrong thing to
-wait on. A timeout that is merely too short for a 4x slower page is neither.
+If a failure appears only under throttling, check whether the application has a race,
+the test waits for the wrong event or the timeout is too short for the slower page.
 
 ### Editing while a gate runs
 
@@ -245,7 +239,8 @@ These scripts drive a dev server, so a save fires HMR, and a `src/render/` edit 
 during a `page.evaluate` gives `Execution context was destroyed`, or a half-booted app (`__oip` undefined, `Failed to
 fetch` on assets). Let the tree go quiet before believing a result, or run against `npm run preview:prod`.
 
-### Orphans
+### Leftover servers
 
-If node processes pile up, kill those whose command line matches `vite|e2e/|run dev|npx-cli`. Spare `index.mjs`:
-that's the collab server.
+Call `vite.kill()` in a `finally` block. For a shared server, use its original terminal
+to stop it after the batch. If a process remains, verify its port, working directory and
+process ID before stopping it. Other checkouts may have active Vite and Node processes.

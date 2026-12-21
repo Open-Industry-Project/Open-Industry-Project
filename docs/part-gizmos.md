@@ -1,54 +1,23 @@
-# Part gizmos: the part's third authoring facet
+# Part gizmos and resize handles
 
-A param declares a `handle`, and the host renders the dot, runs the drag, and writes the param back. The handle
-kinds are `face`, `path`, `arc`, `flexPath` and `rigSize` ([partGizmos.test.ts](../src/core/parts/partGizmos.test.ts)).
-Built-ins are custom parts on the public SDK ([architecture.md](architecture.md)). So viewport editing affordances,
-such as the resize dots and the belt's tail and segment handles, are declared by the part author like everything
-else. They are never keyed on `part.type`.
+Declare a `handle` on a parameter to make it editable in the viewport.
+The host draws the handle, detects a drag, clamps the new value to the
+parameter's range and commits the edit to undo history. Built-in and custom
+parts use the same declarations.
 
-## A part has three facets, not two
+For example, the [Box](../examples/parts/box/behavior.oips) declares its
+width along the local Z axis.
 
-[procedural-geometry.md](procedural-geometry.md) splits a part into **geometry** and **behavior**: two scoped
-callbacks that share one script. Editing affordances are the **third facet**. Like the other two, they are
-declared, not drawn:
-
-- **Geometry** = the shape. `geometry(g, p)` emits a description, and the host realizes it.
-- **Behavior** = controls logic. `step(ctx)` emits commands, and the host applies them.
-- **Gizmos** = how a param is edited in space. A param declares a `handle`, and the host renders the dot,
-  runs the drag, and writes the param back.
-
-The same rule keeps `ctx` and the `GeometryBuilder` small: **the author composes from a fixed set of primitives
-and never gets a raw handle into the host.** A behavior emits commands, not three.js calls. A geometry function
-emits a description, not a `BufferGeometry`. A gizmo declares a binding between a param and a place, not a draw
-call.
-
-## The core rule: declare a binding, never draw a gizmo
-
-A gizmo is **not** author code. The author states *"this param is editable at this place in the part's
-local frame,"* and the engine owns everything spatial: rendering the dot, hit-testing it, projecting the
-pointer ray, computing the new value, **clamping it to the param's own `min`/`max`**, and committing it to
-undo history. The author writes one declaration next to the param it edits:
-
-```js
-definePart({
-  params: {
-    width:  { type: 'number', min: 0.2, max: 3,   handle: { kind: 'face', axis: 'z' } },
-    height: { type: 'number', min: 0.1, max: 0.6, handle: { kind: 'face', axis: 'y', sign: 1 } },
-    // the belt's tail + per-run dots are just a numberList rendered as a polyline of handles:
-    segments: { type: 'numberList', arity: 2, handle: { kind: 'path', lengthCol: 0, tiltCol: 1 } },
-  },
-})
+```text
+param width: number = 0.4 {
+  min: 0.1, step: 0.05, label: "Width (m)", handle: { kind: "face", axis: "z" }
+};
 ```
 
-There is no imperative gizmo API, for the reasons a part script never calls three.js
-([procedural-geometry.md](procedural-geometry.md#why-part-code-never-touches-the-renderer)): sandbox,
-determinism, one definition for every consumer, and validation. For a gizmo, the drag-to-value math lives in
-`core/`, so a handle behaves the same in the browser and in Electron. The param stays the single source of truth,
-seen at once by the gizmo renderer, the Inspector, snapping and serialization. A declared handle is clamped to the
-param schema and capped in count, which an opaque drag callback cannot be.
-
-`src/render/`'s gizmo code uses three.js directly, because that is the render adapter's job. The ban applies
-only to a portable, shareable part script.
+The TypeScript view projects handles, tests pointer hits and sends the
+[overlay triangles](../src/render/scene/ink.ts) to the [Rust renderer](../engine/renderer/src/tools.rs).
+The editor applies the drag using geometry rules in `src/core/`. The same parameter
+drives the handles, Inspector, snapping and saved project in every host.
 
 ## The handle kinds (a closed set)
 
@@ -59,7 +28,7 @@ real part needs it, the same rule that governs param types and `ctx` commands.
 | kind | binds to | renders | drag yields | used by |
 |---|---|---|---|---|
 | `face` | a `number` | ± dot on the named face | scalar along that axis (opposite face fixed) | the box X/Z/Y resize dots |
-| `arc` | a `number` (the sweep, degrees) + sibling `innerRadiusParam` / `widthParam` | an angle dot on the arc end + a width dot on the outer rim | sweep degrees / width | the curved-conveyor arc handles ([curved-conveyor](../examples/parts/curved-conveyor/part.js)); the dots need only a conveying part, and the manifest's `conveyor: { bed: 'arc' }` makes the part a curved conveyor |
+| `arc` | a `number` (the sweep, degrees) + sibling `innerRadiusParam` / `widthParam` | an angle dot on the arc end + a width dot on the outer rim | sweep degrees / width | the curved-conveyor arc handles ([curved-conveyor](../examples/parts/curved-conveyor/behavior.oips)); the dots need only a conveying part, and the manifest's `conveyor: { bed: 'arc' }` makes the part a curved conveyor |
 | `path` | `numberList` of `[length, tilt]` | tail dot + one node per row | per-segment length (tail shifts to hold the head) | the belt's tail + segment-end dots |
 | `flexPath` | `numberList` of `[x, z]` control points + a length param | an infeed dot (the origin) + one dot per point on the deck plane | a point: that point and the bed length the new path implies (infeed holds). The infeed: the part's position and heading, every point re-expressed so the path holds in the world. A shape past the length range or hinge limit stops at the limit (core `flexPull`) | the flex conveyor, pulled into shape by its points |
 | `rigSize` | a `number` + a rig `link` and its local `axis` (`'x'` / `'z'`) | a dot on the link's axis at `value/2`, following the posed link; an `'x'` and a `'z'` handle on one link also draw the outline between them | twice the pointer's distance along that axis | the six-axis robot's EOAT tool size; rig parts only |
@@ -91,14 +60,14 @@ already anchors.
   splay-covering footprint and collision hull, the opening a merge cuts in the host's guard, and the rail and guard
   snap extents it folds into a declared `guardExtents` param. It also derives `sideGap`, the clearance kept off
   the host's bed edge at a side merge (default 2×flange; neither shipped spur overrides it). See the spur examples
-  ([spur-conveyor](../examples/parts/spur-conveyor/part.js),
-  [spur-roller-conveyor](../examples/parts/spur-roller-conveyor/part.js)).
+  ([spur-conveyor](../examples/parts/spur-conveyor/behavior.oips),
+  [spur-roller-conveyor](../examples/parts/spur-roller-conveyor/behavior.oips)).
 
 The `face` handle also carries a **bay snap**. `bayParam` names a sibling `number` param holding a bay pitch,
 and the drag then locks that face's extent to whole multiples of it (at least one bay). This is the storage rack's
 per-cell resize: the rack grows a bay at a time along its width, while its depth (the frame) resizes freely.
 `bayGateParam` names a boolean param that must be true for the snap to apply (omitted = always on). The extent stays
-clamped to the param's min/max. See [rack](../examples/parts/rack/part.js) (`bayParam: 'poleInterval'`, gated
+clamped to the param's min/max. See [rack](../examples/parts/rack/behavior.oips) (`bayParam: 'poleInterval'`, gated
 by `enableAutoPoles`). A face param whose name isn't the built-in `length`/`width` (the rack's `depth`) still
 resizes correctly, because the host writes the handle's declared param, not a fixed key.
 
@@ -107,34 +76,28 @@ dot drags the top with the base fixed. The −Y dot drags the bottom and drops t
 change. The dot sits on the footprint's top (`partFootprint().y1`), and the drag writes the handle's declared
 param. Both must agree with the param, or the dot is drawn in the wrong place. So the footprint reflows its
 height from that param, the same way the X/Z axes reflow length/width (the baked `bounds.top` is only the
-authoring default). See [shape](../examples/parts/shape/behavior.ts), whose whole size is three face handles.
+authoring default). See [shape](../examples/parts/shape/behavior.oips), whose whole size is three face handles.
 
 ## Where it lives in the stack
 
-`handle` is a field on the SDK `ParamSpec` ([partApi.ts](../src/core/parts/partApi.ts)). It is **baked into
-`pkg.params` automatically**. `meta` (a separate export of [embeddedBehavior](../src/sim/embeddedBehavior.ts))
-serializes the whole `def.params`, the same path that carries `min`/`max`/`arity`. So no build-script or
-generated-file change is needed to carry a handle. The author just adds the field.
-
-Three places read the package's declared handles, not the static `PART_DEFS` table and not `part.type`:
+The package stores `handle` in the parameter's [`ParamSpec`](../src/core/parts/partApi.ts).
+For a catalog part, edit `behavior.oips` and run `npm run build-parts`. The
+following functions read the resulting declarations.
 
 - **`effectiveResize(part)`** derives `{ x, y, z }` from a part's declared `face` handles, and a `path` handle also sets `x` (the static
   building keeps its `PART_DEFS[type].resize` flag). The resize-handle visibility check in
   [controller/gizmo.ts](../src/editor/controller/gizmo.ts) (`pushResizeHandles`) uses it.
-- [handles.ts](../src/render/viewport/handles.ts) does a **kind dispatch** over the part's declared handles
-  (a `path` handle lays out belt dots).
+- [resize.ts](../src/render/scene/resize.ts) lays out the declared resize handles, including the belt dots for a
+  `path` handle. [robot.ts](../src/render/scene/robot.ts) places `rigSize` handles on the posed link.
 - `resizePart(part, axis, sign, newExtent)` in [partGeometry.ts](../src/core/parts/partGeometry.ts) applies a
   face-handle drag. It writes the param `resizeParamKey` finds from the part's declared `face` handles, not a
   fixed `axis → 'length' | 'width'` map. The caller clamps the extent to the param's min/max (`partNumberRange`)
   first. `resizePart` applies the bay snap itself. It has no column handling: `path` rows go through the belt
   functions below.
 
-**There is no scale gizmo, and R is unbound.** A scale gizmo would be a second, weaker resize path: fixed
-param keys, centre-symmetric (wrong for tail-origin conveyors), and none of `resizePart`'s rules (height,
-belt last segment, incline, bay snap). Parts have no transform scale at all (position + rotation + params).
-Size is a param the part rebuilds itself from, so a stretch gesture has nothing to act on. The face handles
-show in every gizmo tool, and **Select (V)** shows them without the move/rotate gizmo. That covers what a
-separate Resize tool would do, which would only be Select minus box-select.
+Choose **Select** to see the face handles without the move or rotate gizmo.
+A drag changes the part's size parameters. This keeps the geometry, snap
+positions and colliders in agreement even on parts whose origin is at one end.
 
 A face-handle drag goes through `resizePart`, which holds the opposite face fixed. For a vertical face it reads
 the origin's place in the height off the footprint before and after, so base-origin parts (fence, shape) and

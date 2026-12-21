@@ -1,38 +1,26 @@
-# Part snap surfaces: the host half of declarative snapping
+# Mounting surfaces
 
-A part advertises a surface that other parts mount onto: the **host** half of declarative snapping. The
-**mover** half is `snap.mounts`, where a device declares *"I land my lens face on a surface of kind `conveyorGuard`."*
-A host is found by the surfaces it declares, not by `part.type`, so a custom stand, bracket or machine frame
-can offer a surface for a sensor to mount on, as a conveyor does. The sibling *gizmo* model is
-[part-gizmos.md](part-gizmos.md).
+A host declares a surface in `snap.surfaces`. A device declares its contact
+point and the surface it accepts in `snap.mounts`. For example, a stand or
+machine frame can accept a conveyor sensor by offering the same rail geometry.
 
-## The contract: a part describes a surface, and the host resolves
+## Declaring a rail pair
 
-Snapping follows the same core rule as geometry, behavior and gizmos: **declare a binding from a fixed set of
-kinds, and never touch the host.** A mount is data the part declares (*where on me the contact sits, which
-kind I seek*), and the host does all neighbour-aware matching. A **surface** is the mirror: a pure description
-of *what this part offers*, in its own local frame:
+This manifest fragment uses two parameters to size the rails in the host's
+local frame.
 
-```js
-// the manifest (rig.json): the part's connectors
-snap: {
-  surfaces: [{ kind: 'conveyorGuard', lengthParam: 'length', widthParam: 'width' }],
-},
+```json
+{
+  "snap": {
+    "surfaces": [
+      { "kind": "conveyorGuard", "lengthParam": "length", "widthParam": "width" }
+    ]
+  }
+}
 ```
 
-```js
-// the behavior
-definePart({
-  params: {
-    length: { type: 'number', default: 2,   min: 0.5, max: 6, handle: { kind: 'face', axis: 'x' } },
-    width:  { type: 'number', default: 0.8, min: 0.2, max: 2, handle: { kind: 'face', axis: 'z' } },
-  },
-})
-```
-
-The host reads that declaration, projects a mounting device's contact onto the surface, and resolves the pose.
-The surface part never sees the device. This is the same host-resolves contract as `SnapMount` and `rest:
-'surfaceBelow'`.
+Declare `length` and `width` as number parameters in the behavior file.
+The host projects the mounting point onto the surface and computes the device pose.
 
 ## How a match happens
 
@@ -61,18 +49,19 @@ The point-to-segment mount math (nearer-rail pick, contact projection, outward n
 `fitRangeParam` auto-fit) is shared verbatim between the conveyor and the declared-surface paths. The host
 descriptor is a rail X-range `[x0, x1]` at `z = ±width/2` either way.
 
-## The surface kinds (a closed set)
+## Surface names and geometry
 
-There are two surface **kinds**:
+`SnapSurface.kind` is a string matched against the moving part's `accepts`.
+Use these names to work with the catalog.
 
-| kind | models | rails | shape |
-|---|---|---|---|
-| `conveyorGuard` | a mountable side rail (a sensor / diverter seat) | two, at `z = ±width/2` | flat, centre-origin along X |
-| `deck` | a rectangular walking surface whose four edges are mount targets (declared by `oip.platform`, [examples/parts/platform/rig.json](../examples/parts/platform/rig.json)) | none: read as a rectangle, with an optional `heightParam` | flat, centre-origin; read by `snapEdgeMount` / `snapEdgeMountInto` ([part-snap-edge-mount.md](part-snap-edge-mount.md), [part-snap-cuts.md](part-snap-cuts.md)), not by `mounts` |
+| Name | Used by | Geometry |
+|---|---|---|
+| `conveyorGuard` | `mounts` for sensors and diverters | Two side rails at `z = ±width/2`. A declared surface is flat and centred along local X. |
+| `deck` | `edgeMount` for [platform edges](part-snap-edge-mount.md) and [stairs](part-snap-stairs.md) | A centred rectangle with four edges. Add `heightParam` for floor fitting or [deck cuts](part-snap-cuts.md). |
 
-Adding a kind is an **engine change**, made only when a real part needs it. The author picks one of the fixed
-kinds and never supplies a raw callback. When a part needs something the kinds can't express, add a kind to the
-engine, as with gizmo handle kinds ([part-gizmos.md](part-gizmos.md#non-goals)).
+A custom host and mover can use a matching name for an existing geometry.
+A new geometry needs a corresponding solver in the [snap engine](part-snap-connectors.md#adding-to-the-model).
+A `face` mount uses the footprint directly.
 
 ## Where it lives in the stack
 
@@ -95,11 +84,8 @@ engine, as with gizmo handle kinds ([part-gizmos.md](part-gizmos.md#non-goals)).
   device seats at the rail's height where it lands.
 - **Explicit-segment surfaces**: surfaces reuse the conveyor's parallel-rail-pair model. Arbitrary mountable
   geometry needs an explicit segment list or a different kind. (The top-face case is the `deck` kind.)
-- **`track` surfaces** (the roller-grid seat): the harder twin. It is coupled to `rollerStations` and
-  neighbour-aware grid resolution, so a "roller-grid" surface kind is more than length + width.
-- **Reverse initiation**: dragging the *host* toward a device does not snap (only device → host), as with
-  conveyors. The mover initiates, and a surface-only part is a passive target.
-- **A narrower kind name**: `conveyorGuard` means *"a mountable side rail at `z = ±w/2` along a bed"*, on any
-  part, not only a conveyor. Reusing it lets the existing sensor mount on any such rail. `sideRail` is a
-  different word: the rig-link field for a below-deck rail ([partPackage.ts](../src/core/parts/partPackage.ts)
-  `RigLink.sideRail`).
+- **Roller grids.** Use `track` to align with roller stations and the gaps between them.
+  The [grid](seam-resolvers.md#the-roller-grid) depends on neighbouring conveyors.
+- **Drag direction.** Drag the device toward the host to initiate the snap.
+- **Naming.** `sideRail` is a [rig link field](../src/core/parts/partPackage.ts)
+  for a rail below the deck. `conveyorGuard` is the surface name for mounting a device.

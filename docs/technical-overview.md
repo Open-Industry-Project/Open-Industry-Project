@@ -1,14 +1,17 @@
 # Technical overview
 
-The technical tour of the codebase. For the layer rules and the core / shell
-split, see [architecture.md](architecture.md); for keyboard shortcuts, press `?` in the editor
-(the panel renders straight from [src/core/keymap.ts](../src/core/keymap.ts), so it is never
-out of date).
+OIP stores a production line as a scene of placed parts. The [simulation engine](unified-engine.md)
+moves products and runs the controllers. The [viewport](renderer-parity.md) draws the resulting poses.
+See [architecture](architecture.md) for the layers shared by the browser and Windows app.
 
 ## Scene format
 
-Flat JSON, placement-as-truth: connectivity is derived from geometry, never stored. It diffs
-cleanly, and a person, a script or an AI agent can read and write it directly:
+The scene records each part's package, position, orientation and parameters. Product transfers
+depend on the positions and shapes of adjacent parts. [Machine port connections](scene-composition.md#machine-ports)
+also record intended alignments so the editor can flag a displaced machine.
+
+This excerpt shows a roller conveyor and a box spawner. Use the editor or the
+[project commands](cli.md) to change a project's `scene.json`.
 
 ```json
 {
@@ -20,123 +23,101 @@ cleanly, and a person, a script or an AI agent can read and write it directly:
     { "id": "pt_2", "type": "part", "packageId": "oip.box-spawner",
       "position": [-1, 2.2, 0], "rotationY": 0,
       "params": { "boxesPerMinute": 8 } }
-  ],
-  "packages": [ ]
+  ]
 }
 ```
 
-In a standalone scene file, `packages` embeds every part package the instances reference, so
-the file is self-contained (elided above). A project's scene carries no copies: the project's
-library holds them (below). Units: meters, radians, m/s, seconds. A conveyor's surface top
-sits at origin y; local +X is the conveying direction (roller/straight beds keep their origin at
-the bed centre, belts at the tail), `rotationY` rotates about world +Y. A scene with an older
-`version` is upgraded on load.
+A standalone scene embeds the referenced packages in `packages`, omitted above.
+A [project](projects.md) keeps them in its own library, including copies of built-in parts.
+The [scene validator](../src/core/scene/scene.ts) requires scene version 4.
+Project files have their own [version and upgrade rules](../src/core/project/project.ts).
 
 ### Scene conventions
 
-What a script or an agent writing `position` / `rotationY` directly needs to know:
+- **Axes and units.** The coordinate system is right-handed, with +Y up and the floor at y = 0.
+  Positions use metres and rotations use radians. The **Length** preference affects display only.
+  Changing [scene **Units**](../src/core/scene/sceneUnits.ts) also changes how compatible conveyors
+  interpret PLC speed commands. The tag stays `REAL`, but imperial scenes use feet per minute
+  and metric scenes use metres per second. Check the program's setpoints when switching units.
+- **`position`** locates the [part origin](../src/core/types/base.ts) in world space. A roller
+  conveyor's origin is at the centre of the bed surface. A belt's origin is at its tail.
+  Run `npm run catalog -- <partId>` to inspect the local footprint, conveyor ends and zone
+  bounds. Add `--params length=4` to inspect a conveyor resized to 4 m.
+- **Zones.** The despawner tests the centre of a product. Its default zone extends 1 m above its
+  origin. If a box disappears before it leaves the conveyor, compare the zone bounds with
+  the conveyor's `front` end.
+- **`rotationY`** is the angle about world +Y. Positive rotation is counterclockwise
+  viewed from above. Local +X points toward world +X at 0, −Z at π/2, +Z at −π/2 and
+  −X at π. [Root poses](../src/core/rig/partRoot.ts) can also include pitch and roll.
+  [Planar transforms](../src/core/transforms.ts) use yaw alone.
+- **Travel direction.** A straight conveyor with positive speed moves product along
+  local +X from `back` to `front`. Looking in that direction, the left guard is on
+  the −Z side and the right guard on +Z. Negative speed reverses travel.
 
-- **Axes and units.** Right-handed, **+Y up** (glTF's and three.js's frame; gravity pulls along -Y).
-  Lengths and positions are metres, angles radians, speeds m/s, whatever Units the scene shows
-  (imperial is display only). The floor is y = 0.
-- **`position`** is where the part's origin sits in world space ([types/base.ts](../src/core/types/base.ts)
-  `PartBase`). Where the origin is inside the part is per package, not a rule: a roller or straight
-  conveyor's is the bed centre, a belt's is its tail, a conveyor's conveying-surface top is at the
-  origin's y, and a despawner's zone stands on its origin. `npm run catalog -- <partId>` prints it
-  for any part: the footprint in part-local coordinates at default params, which end the origin sits
-  at, a conveyor's ends, and each zone's extent (min..max per axis); `--params length=4,...` gives
-  the same at other params, so a resized part's ends need no hand derivation.
-- **Zones act on contact, wherever the box is.** A detection or removal zone (a despawner's mouth)
-  takes a box the moment the box's centre is inside its volume, on a belt or not. The
-  despawner's default zone reaches 1 m up from its origin, so a sink that overlaps a belt's end
-  removes boxes still on the belt: compare the zone's extent with the belt's `front` end in the catalog.
-- **`rotationY`** is radians about world +Y, and 0 aligns the part's local +X with world +X.
-  Positive turns **counter-clockwise seen from above**: local +X goes toward world **-Z**, so
-  `rotationY = π/2` points it at -Z, `-π/2` at +Z and `π` at -X (`partRootQuat` in
-  [partRoot.ts](../src/core/rig/partRoot.ts), and `toWorldXZ` in [transforms.ts](../src/core/transforms.ts),
-  which snapping and footprints use). `rotationX` / `rotationZ` (pitch / roll, optional) are for the
-  rare tilted part; planar tools read `rotationY` only.
-- **Downstream is local +X.** A conveyor carries product toward its local +X while its speed is
-  positive (a negative speed reverses it): it feeds in at its `back` end and discharges at its
-  `front` end. Facing downstream, **left is -Z and right is +Z** (side guards, `sideGuard: 'left'`).
-  So a line running along world +X uses `rotationY = 0` for every conveyor; one turning toward
-  world -Z continues at `π/2`.
-
-A **project** ([src/core/project/project.ts](../src/core/project/project.ts)) is the thin container above that:
-one scene, the ST program that runs it, the project's part library (its own copy of every part the scene uses,
-built-ins included), and JSON control-logic tests. In place of the ST program it may run a module
-compiled outside the app ([projectModule.ts](../src/core/project/projectModule.ts)), and it may carry
-tutorials ([project-tutorials.md](project-tutorials.md)). It
-saves as one document or as a linked folder on disk (File System Access in the browser, the real
-filesystem under Electron). See [projects.md](projects.md) and
-[scene-composition.md](scene-composition.md).
+A project holds one scene, its part library, controller programs and optional
+[tests](project-tests.md) and [tutorials](project-tutorials.md). It can also run an
+[external controller module](../src/core/project/projectModule.ts). Save a project as a single file or
+link it to a folder. See [projects](projects.md) and [scene composition](scene-composition.md).
 
 ## Physics
 
-Boxes are conveyed by physics, not animation: conveyor bodies are static boxes whose contact sets
-a relative surface velocity (Jolt's conveyor-belt contact-listener pattern), so boxes accelerate
-from rest by friction, transfer across snapped junctions, and tumble off ends under gravity. The
-sim steps at a fixed rate in a worker: 60 Hz unless the project sets another (60 to 1000 Hz,
-"Physics rate" in the Inspector with nothing selected; `ProjectMachine.simHz`). The PLC program
-runs on the typed engine, compiled to WebAssembly ([plc-typed-storage.md](plc-typed-storage.md)).
-Its scans run on a worker of their own, beside the physics
-([src/sim/plcThread.ts](../src/sim/plcThread.ts), [DEVICE-IO.md](../src/plc/DEVICE-IO.md)). They run
-inline on the sim worker instead when the run has more than one controller or a named one, when
-the page is not cross-origin isolated, or under `?plcengine=walker`. A run is the same run either
-way. Run/Stop hands the scene over and destroys
-all spawned boxes on stop. [src/sim/world.test.ts](../src/sim/world.test.ts) exercises the full
-conveying acceptance (acceleration to belt speed, seam transfer without snagging or sinking,
-falling off the end, reverse belts) headlessly in Node against the real WASM build.
+The engine selects [guided motion](guided-physics.md) for compatible conveyor layouts
+and [general contacts](physics-migration.md) for scenes that need them. In the contact
+solver a moving surface accelerates cargo through friction. Boxes can transfer between
+beds or tumble over an open end. [Headless tests](../src/sim/world.test.ts) check
+acceleration, seam crossings, falls and reverse travel.
 
-Rollers sit on a world-space pitch grid: offsets derive from world position, not the conveyor
-origin, so snapped neighbours read as one continuous bed. The pitch is the bed's world-phased
-`distribute.maxSpacing`, or 75 mm when it has none
-([rollerGrid.ts](../src/core/conveyor/rollerGrid.ts)).
+The default physics rate is 60 Hz. With nothing selected, set **Physics rate** in the
+Inspector to a whole number from 60 to 1000 Hz. The [simulation clock](sim-clock.md)
+schedules [PLC scans](plc-typed-storage.md) alongside physics. In the script worker, a
+single default controller can scan on a [dedicated thread](../src/sim/plcThread.ts)
+when the page is cross-origin isolated. Named or multiple controllers scan inline.
+Both use the same [I/O rules](../src/plc/DEVICE-IO.md). Stop clears the run's spawned cargo.
+
+The [roller pitch grid](../src/core/conveyor/rollerGrid.ts) uses world coordinates
+so snapped neighbours form one continuous bed. The pitch comes from the bed's
+`distribute.maxSpacing` with world phasing, or defaults to 75 mm.
 
 ## Parts
 
-Every functional part is an SDK part: a portable JS package authored against `@oip/part-sdk`
-([packages/part-sdk/](../packages/part-sdk/)), a declarative rig/geometry plus a deterministic
-behavior script. The bundled `oip.*` set is authored in `examples/parts/`; user parts use the
-same pipeline ([part-authoring-guide.md](part-authoring-guide.md)). `npm run catalog` prints the
-live list: conveyors (roller, belt, flex, curved, spur, turntable, chain transfer), devices
-(diverter, blade stop, sensors, push button, stack light, safety gate), products (box and pallet
-spawners, despawner), machines (gantry, AGV, six-axis robot, pallet dispenser, stretch
-wrapper), structure
-(platform, stairs, rack, fence, guard rail, bollards, floor marking, primitive shapes) and cargo
-(box, pallet, unit load).
+A part package describes its geometry or rig and defines its behaviour in OIP Script
+or JavaScript. The [bundled catalog](../examples/parts/) uses OIP Script.
+Run `npm run catalog` to list the available parts. For custom parts, see the
+[authoring guide](part-authoring-guide.md) and [JavaScript SDK](../packages/part-sdk/).
 
-The only static part types are the Group container, the Annotation (a screen-space note pinned
-to a place; [annotations.md](annotations.md)) and the Building, a warehouse shell tiled from
-real wall/roof/floor GLB modules. Part visuals all render through the generic SDK rig
-renderer ([src/render/parts/sdkPart.ts](../src/render/parts/sdkPart.ts)). A built-in names its
-models by a `/models/` url, and `pinShippedAsset` ([shippedAssets.ts](../src/core/shippedAssets.ts))
-points that at the baked copy, `/part-assets/<sha256>.<ext>`.
+The scene also supports groups, [annotations](annotations.md) and buildings assembled
+from wall, roof and floor modules. The [scene compiler](../src/render/scene/templates.ts)
+builds geometry templates. [Machine instances](../src/render/scene/machine.ts) apply
+each placement's poses and display values. [`pinShippedAsset`](../src/core/shippedAssets.ts)
+resolves each built-in model URL to a versioned copy under `/part-assets/<sha256>.<ext>`.
 
 ## Headless tools
 
-These run from the CLI with real exit codes, so a script, a pre-commit hook or an AI agent can
-use them without a browser:
+The [command-line tools](cli.md) run without a browser and report failures through exit codes.
+
+Use the Jam Detection example to check a project without modifying it.
 
 ```sh
-npm run catalog                    # every part: footprint, PLC signals, params by group (--json, --verbose)
-npm run catalog -- <partId>        # one part in full: each param's range, unit, default and doc line
-npm run edit-part -- <folder> <id> # change a placed part: --params k=v,... (type-checked), --at, --rot, --name
-npm run duplicate-parts -- <folder> <id...> --offset dx,dy,dz  # copy a station: links inside it follow the copies, tags renamed (--rename A=B, --tag-suffix)
-npm run capabilities               # what the ST engine accepts/refuses (probed, not transcribed)
-npm run check-st -- <path...>      # does this ST compile
-npm run validate-project -- <path> # does this document load
-npm run check-wiring -- <path>     # do the tags connect (--strict)
-npm run check-layout -- <path>     # do parts that seat on something actually seat
-npm run test-project -- <folder>   # does the control logic behave
+npm run catalog -- roller-conveyor --params length=4
+npm run validate-project -- examples/projects/jam-detect
+npm run check-st -- examples/projects/jam-detect
+npm run check-wiring -- examples/projects/jam-detect
+npm run check-layout -- examples/projects/jam-detect
+npm run test-project -- examples/projects/jam-detect
 ```
 
-A saved project folder also carries a generated `AGENTS.md` (the scene's tags, parts and test
-format), so an agent editing it reads the names instead of guessing them.
+The first command shows the dimensions of a 4 m roller conveyor. The
+remaining commands validate the example project, compile its program,
+check its wiring and placement, then run its saved tests. Use `npm run capabilities`
+to inspect supported language features. To edit a project folder, use
+`edit-part` to change a placement or `duplicate-parts` to copy a station.
+
+A saved project folder includes a generated `AGENTS.md` listing the scene's tags,
+part IDs and test format.
 
 ## Tests
 
-`npm test` runs the vitest units, including headless physics acceptance. End-to-end coverage is
-standalone Playwright scripts in `e2e/` run with node (`node e2e/box-shot.mjs`);
-`npm run build && npm run gates` runs the curated must-pass list. [AGENTS.md](../AGENTS.md)
-explains the harness conventions.
+`npm test` runs Vitest, including the headless physics checks. Run an individual
+Playwright script with Node, for example `node e2e/verify-first-load.mjs`. Run
+`npm run build && npm run gates` for the required end-to-end checks.
+See [the test harness guide](e2e-and-budgets.md).

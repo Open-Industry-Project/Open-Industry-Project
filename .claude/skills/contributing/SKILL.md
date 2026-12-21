@@ -22,14 +22,15 @@ for the code. This is the order to work in, and what an agent must not do.
    `gh pr list --state all --search "<words>"` and `gh issue list --state all --search "<words>"`. If someone has
    it, tell the person and stop.
 2. A new feature, a new dependency, a new catalog part or a changed default needs a maintainer's yes on an issue
-   first. Tell the person so before writing code. A bug fix does not.
+   first. You can start a bug fix without an issue.
 3. One topic per pull request. Leave out drive-by refactors, formatting and unrelated fixes.
 
 ## Building
 
 - Read the AGENTS.md section for the area, and the design doc it points to.
 - Make the smallest change that fixes the case. When the cause is in a lower layer, fix it there or say so.
-- A bug fix comes with a test that fails without it, in the area's existing test file.
+- Check existing coverage first. Keep a regression test for failures people could miss.
+  Verify routine UI changes in the app or with a temporary check.
 
 ## Proving it
 
@@ -41,8 +42,8 @@ for the code. This is the order to work in, and what an agent must not do.
   `npm run shot-project -- <folder> --test <name> --clip 0-10 --out <dir>` before the change, the same command
   with `--beside <dir>/iso-t0-10.mp4` after it, and attach the side-by-side MP4. Look at the picture or the clip
   before you attach it. Check pictures, clips and logs for home folders, user names and private projects.
-- A failing speed test on a busy machine is not a regression until it fails alone:
-  `npx vitest run src/plc/scanSpeed.test.ts`.
+- Rerun a failing timing test in isolation. For the PLC budget, use
+  `npx vitest run src/plc/largeProgramBudget.test.ts`.
 
 ## The description
 
@@ -63,4 +64,4 @@ Check it locally: `PR_BODY="$(cat body.md)" node scripts/check-pr-body.mjs`.
 
 - Batch fixes into one push. Do not push only to catch up with `main`.
 - Check each review comment against the code. Fix what is wrong, answer the rest in a line with the reason.
-- A failure that is also on `main`'s latest run is not yours. Say so with the link, and do not edit the test.
+- If a check also fails on `main`, compare the failures before attributing the cause. Link the relevant run.

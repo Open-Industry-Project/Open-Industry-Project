@@ -1,41 +1,43 @@
-# Seam resolvers: host-computed cross-part geometry for portable parts
+# How neighbouring parts affect geometry
 
 ## The problem
 
-A custom part authored on the Part SDK sees only **itself**: its params, its rig and its behavior `ctx`. That
-keeps parts portable and deterministic, and it is why a behavior can't read ground truth about the world
-([custom-part-capability-surface.md](custom-part-capability-surface.md#sensing-must-be-discrete)). But some
-conveyor geometry is **cross-part**: it depends on the part's *neighbours*. So the host resolves it at scene-edit
-time, not the part in isolation. Every case has the same shape:
+When parts meet, their dimensions alone cannot determine every detail.
+For example, a guard needs an opening where a second conveyor joins.
+[Scene resolvers](../src/core/scene/sceneResolve.ts) compute these details
+when the layout changes. Each part receives the results for its placement.
 
 | System | Host resolver | What it computes per instance |
 |--------|---------------|-------------------------------|
 | Roller pitch grid | [`core/conveyor/rollerGrid.ts`](../src/core/conveyor/rollerGrid.ts) `resolveRollerGrids` | `{anchor, nudgeLo, nudgeHi}`: roller phase and edge nudges from butted neighbours and curves |
 | Belt guard openings | [`core/guards/guardOpenings.ts`](../src/core/guards/guardOpenings.ts) | rectangular side-guard cutouts where a neighbour snaps in (guards only; the frame never opens) |
-| Rail/guard snap extents | [`core/guards/guardExtents.ts`](../src/core/guards/guardExtents.ts) | per-end rail and guard overrides onto the host's outer wall plane. A spur extends its rails out to the host it joins. A flush-butting straight or belt retracts its rails back to it (retraction only: a gapped mover never grows). Rig movers consume it directly (`rig.ts`/`rigBuild.ts` span remap). Function movers get it through the `guardExtents` param fold (`withSnapExtents`) |
-| Deck-edge structure cut | [`core/structureConnections.ts`](../src/core/structureConnections.ts) → [`core/structureCuts.ts`](../src/core/structureCuts.ts) | a platform's railing gap and deck notch, and a lifted guest's rise flush to the deck, wherever a part whose `edgeMount` declares `opens` / `notch` / `lift` meets a deck edge ([part-snap-cuts.md](part-snap-cuts.md)). The resolver rewrites the rig link list, which both the `world.ts` colliders and the `rig.ts` visual apply ([part-snap-stairs.md](part-snap-stairs.md)) |
-| Per-leg footing | [`core/legRests.ts`](../src/core/legRests.ts) `computeSceneLegRests` | `[x0, x1, dy]` rows (part-local X) where the surface under a legged bed differs from its own floor plane: a platform deck crossing under it (feet stand on the deck), or the warehouse floor past the deck it stands on (overhanging feet reach the ground). Render only, because legs have no colliders. Function belts get it through the `legRests` param fold (`withLegRests`), rig beds directly in `rig.ts`'s leg-station layout. Straight beds only: a curved bed's legs get no footing rows |
+| Rail/guard snap extents | [`core/guards/guardExtents.ts`](../src/core/guards/guardExtents.ts) | per-end rail and guard overrides onto the host's outer wall plane. A spur extends its rails out to the host it joins. A flush-butting straight or belt retracts its rails back to it (retraction only: a gapped mover never grows). Rig links use the resolved span for rendering and collision. Function movers get it through the `guardExtents` param fold (`withSnapExtents`) |
+| Deck-edge structure cut | [`core/structureConnections.ts`](../src/core/structureConnections.ts) → [`core/structureCuts.ts`](../src/core/structureCuts.ts) | a platform's railing gap and deck notch, and a lifted guest's rise flush to the deck, wherever a part whose `edgeMount` declares `opens` / `notch` / `lift` meets a deck edge ([part-snap-cuts.md](part-snap-cuts.md)). The renderer and the simulation use the same modified rig links. |
+| Per-leg footing | [`core/legRests.ts`](../src/core/legRests.ts) `computeSceneLegRests` | `[x0, x1, dy]` rows (part-local X) where the surface under a legged bed differs from its own floor plane: a platform deck crossing under it (feet stand on the deck), or the warehouse floor past the deck it stands on (overhanging feet reach the ground). Render only, because legs have no colliders. Drawn belts use `withLegRests`. Rig beds use the rows in the leg layout. Only straight beds receive footing rows. |
 | Butted guard runs | [`core/guards/guardRuns.ts`](../src/core/guards/guardRuns.ts) `computeGuardRuns` | merged side-guard span overrides for butted collinear guards. Sim only: the merge is a collision concern, and two butted guards already draw as one continuous wall |
 | Sensor-beam guard holes | [`core/guards/guardHoles.ts`](../src/core/guards/guardHoles.ts) `computeSceneGuardHoles` | holes through a bed's side guards where a sensor beam crosses them. Render only: beams aren't physical, so the collider stays whole |
 
-Every one is: **read all parts → compute a small per-instance struct → feed it to the
-geometry evaluator.** The resolvers act on SDK parts through what the packages declare (a
-`worldPhase` array, `sideGuard` links, an `edgeMount`, a `face`/`path` handle, a
-`guardExtents` / `legRests` param), so no part type is special-cased
-(see [architecture.md](architecture.md)).
+## Where a join is possible
 
-Parts only *author* themselves, and the host owns cross-part truth. Behaviors have no "query my
-neighbours" hook. A seam is a host-computed **input**.
+Dragging a conveyor, reading the [line graph](../src/core/flow/lineGraph.ts) and
+checking a layout use the same [snap solver](../engine/part-geometry/src/snap.rs).
+The host passes declared ends, flanks and ports. Rust selects a pair and computes
+the mating pose. A held join restricts the search to its original pair.
 
-## One carrier
+The [spatial queries](../engine/part-geometry/src/spatial.rs) return nearby
+footprints in declaration order so a tied placement stays stable. Sink zones
+share a batch of lane and body bounds. The [lane check](../engine/part-geometry/src/lanes.rs)
+projects actual solid corners into each host's frame. A belt's height depends
+only on the station along its length. One sample per station covers its width.
+Only a possible overhead obstruction requires looking up which products reach the host.
 
-All of them flow through one per-part bundle and one change signature,
-[`core/scene/sceneResolve.ts`](../src/core/scene/sceneResolve.ts). `resolveScene(parts, consumer)` runs the resolvers that
-`consumer` reads and folds each part's outputs into a `ResolvedContext`. Render (`viewSync.ts` →
-`PartVisual.update`) and sim (`world.ts` → `buildPart`) each thread it as a single value, keyed by
-`renderResolvedKey` / `simResolvedKey`. Each key selects only the fields that consumer rebuilds on. Adding another
-effect means adding a field, a resolver and a key contribution. Threading each effect separately takes edits in
-five files, and missing one ships a fully implemented effect wired to nothing.
+## Which changes require a rebuild
+
+[`resolveScene(parts, consumer)`](../src/core/scene/sceneResolve.ts) collects the
+results into one `ResolvedContext` per affected part. The
+[scene factory](../src/render/scene/factory.ts) and
+[script worker](../src/sim/world.ts) use `renderResolvedKey` and `simResolvedKey`
+to decide when to rebuild. Add a field to each key whose consumer reads it.
 
 **The `consumer` argument is a performance contract.** Render reads grid, openings, extents, structConn,
 legRests and holes. Sim reads openings, extents, structConn and guardRun. Under *streamed* motion (a gizmo
@@ -58,15 +60,29 @@ re-derives only when those differ. The key is the exact input set, not a spatial
 missed: anything `derive` was allowed to read is in the key. Parts away from the mover keep their near-set refs
 and skip `derive` entirely. `guardRuns` calls both openings and extents internally, so it gets faster too.
 
+**Conveyor junctions.** Each [belt view](../src/core/conveyor/conveyorBeds.ts) retains the local path, drum
+ends and guard spans for its immutable parameters. Repositioning the belt reuses that profile. For each host,
+[the resolver](../src/core/guards/guardJunctions.ts) sends its profile and the nearby openers that need a
+calculation in one batch. [Rust](../engine/part-geometry/src/guard_junction.rs) checks contact and height,
+then uses the same corners for the host opening, mover rail ends and both mitres. Mounted pushers and curved
+ends use their projected face width. Both queries share hits and misses by the two placement identities.
+Replacing either placement invalidates that pair. A package registry change discards all cached pairs.
+
+The [Rust world](../engine/world/src/contact_scene/conveyor/scene.rs) uses the same cuts, wall shapes
+and merged spans when placing verified belts and straight rollers. A tilted or bent belt keeps its
+authored openings in arc length. A roller measures openings from its tail. Skewed rollers need contact
+physics. When the guided solver rejects a layout, the contact solver reuses its resolved guard geometry.
+Both bind drive speeds and encoder outputs from the verified component definition. A custom definition
+with the same id keeps its own geometry. Unsupported mixed junctions go to the shared planner.
+Run `node scripts/verify-world-conveyors.mjs` to compare the editor and Rust plans and their simulation
+checkpoints on both solvers.
+
 **Incremental broad phase.** `createFootprintIndex` ([`footprintGrid.ts`](../src/core/footprintGrid.ts)) keeps
 the buckets between calls. `sync` re-buckets only parts whose ref changed, and bumps a **version on every cell it
 touches**. A target that hasn't moved reaches the same cells. If none of those cells changed version, nothing
 it can see moved either, so it is reused without gathering neighbours at all. Versions only increase, so a stamp
 cannot collide back to a stale value. `footprintDisc` is memoized per part identity (parts are immutable
 snapshots).
-
-With both, a drag frame's resolve cost stays flat in scene size: it is the real `derive` work around what moved.
-A peer's drag holds close to full frame rate at 480 parts.
 
 **Classification memo.** `isTarget`/`isInfluencer` are not cheap: they build geometry views
 (`bedOf`, `moverShapeOf`, `hostGeom`) to decide what a part is. They are pure in (part, registry), and
@@ -76,7 +92,7 @@ part syncing in) under unchanged refs, and a stale `false` would exclude the par
 own `derive` re-checks the package, which masks a stale `true`, so the test below drives the memo directly to
 cover the direction with no second line of defence.
 
-[`memoLocalized.test.ts`](../src/core/memoLocalized.test.ts) covers the per-target memo, the incremental broad
+[`memoParts.test.ts`](../src/core/memoParts.test.ts) covers the per-target memo, the incremental broad
 phase and the classification memo. It runs a 60-step randomized
 mutation sequence (moves, rotations, resizes, adds, removes) whose incremental stream must equal a full
 recompute at *every* step.
@@ -112,7 +128,7 @@ interface SeamContext {
 ```
 
 The host threads it at both consumers, the sim body build ([`rigBuild.ts`](../src/sim/rigBuild.ts)
-`buildRigBodies`) and the render reflow ([`sdkPart.ts`](../src/render/parts/sdkPart.ts)), from the
+`buildRigBodies`) and the [render templates](../src/render/scene/templates.ts), from the
 `PartInstance`'s own `position`/`rotationY`. So render and collision stay in lockstep.
 
 `worldPhase` is an opt-in flag on `distribute`. When it is set and a `seam` is supplied, copies sit on the **world
@@ -137,25 +153,20 @@ neighbours, so `resolveRollerGrids` produces the per-instance `anchor` and nudge
 - `worldPhase` is a straight bed's distribution only. The spur (`oip.spur-conveyor`) is a *belt* spur with no
   roller array, and a curve has angular rollers, not a linear pitch grid, so it only *anchors* neighbours.
 
-Gated by [`rollerConveyorRigParity.test.ts`](../src/render/parts/rollerConveyorRigParity.test.ts) and
-[`e2e/verify-roller-grid-seam.mjs`](../e2e/verify-roller-grid-seam.mjs): two beds with differently phased origins
-render every roller on one pitch lattice.
+Gated by [`rollerConveyorRigParity.test.ts`](../src/render/parts/rollerConveyorRigParity.test.ts):
+two beds with differently phased origins place every roller on one pitch lattice.
 
-### The grid reaches `geometry()`
+### How drawings use the grid
 
-A part's `geometry()` takes a third argument, `GeometryContext` (`{ deltas, pitch, butt }`), carrying the same
-resolved grid plus whether each end abuts a collinear neighbour. `sdkPart.ts` forwards the whole resolved
-`RollerGrid`, not just `grid.anchor`, because `nudgeLo`/`nudgeHi` answer whether there is anything at that end to
-meet, which end-of-bed geometry needs. The skewed roller bed's seam strip uses it to reach the neighbour's first
-roller at a butt. Why it needs placement, and the re-emit-key trap, are in
-[sdk-geometry-flexibility.md](sdk-geometry-flexibility.md#geometrycontext-the-placement-seam-geometry-needs).
-Gated by `verify-skew-transfer-seam.mjs`.
+The host supplies roller positions, pitch and two flags indicating collinear
+neighbours. The OIP Script `draw` block and JavaScript `geometry()` callback
+can use these values to size a [strip between roller beds](sdk-geometry-flexibility.md#geometrycontext-the-placement-seam-geometry-needs).
 
 ## Resolvers belong to the host
 
 The resolvers `resolveScene` runs are a hardcoded list. Every part reacts to neighbours through what it declares
 (`sideGuard`, `edgeMount`, roller-bed and structure declarations), but only the host's own resolvers compute
-cross-part geometry. A package cannot declare a resolver of its own. Resolvers stay in `core` (no three/DOM/Jolt)
+cross-part geometry. A package cannot declare a resolver of its own. Resolvers stay in `core` (no rendering, DOM or physics bindings)
 to preserve portability and determinism.
 
 ## Non-goals

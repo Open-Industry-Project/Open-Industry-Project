@@ -1,131 +1,150 @@
-# Simulation clock: keeping physics and control logic co-timed
+# Simulation clock
 
-The running editor sim steps in a Web Worker while the page renders on the main thread. This doc states the timing
-guarantee the sim gives and how the code delivers it.
+The [Rust runtime](../engine/runtime/src/lib.rs) schedules Play independently of drawing.
+The browser runs it as Wasm in a Web Worker. The [Windows desktop app](native-desktop.md)
+uses native Rust in the simulation process. The runtime reads elapsed monotonic
+time and chooses how many fixed steps are due.
 
-**There is one clock.** The PLC scan runs inside the sim worker, interleaved with the physics steps
-([src/sim/plcHost.ts](../src/sim/plcHost.ts)). Before each fixed `1/hz` step (the project's step rate, see
-*Step rate* below), the loop latches the program's inputs from the previous step's behavior tag writes, drains however
-many whole scan periods one step of sim time covers, and applies the outputs to the step about to run. The scan
-accumulator is fed the fixed step dt, never wall clock. So the scan and step interleave is a function of the step
-count alone. It is the same at any render frame rate, under main-thread jank, tab throttling or a changed timeScale,
-and it has the same shape as the headless project-test runner ([project-tests.md](./project-tests.md)).
+The runtime accounts for fractional steps and time spent solving when
+setting the next deadline. A fast run groups steps into batches of roughly
+8 ms. Both browser workers round the remaining delay up to a whole
+millisecond. Rounding down can wake the worker before a step is due and
+leave it waiting for another timer.
 
-A scan driven from the render loop would drift from the physics. The browser freezes `requestAnimationFrame` in a
-hidden tab but keeps a worker timer running, so two separate clocks would advance by different amounts, and on
-refocus the skew would lurch the world forward at once.
+In a [linked browser run](../src/sim/webWorld.ts) the editor's frames
+also supply the viewport's poses. At up to 60 steps per real second
+(`simHz × speed`), the [session](../engine/world/src/session.rs) publishes
+the latest pose after each batch that advances the world. At 60 Hz, a
+timer just 1 ms late can leave less than 16 ms between two completed steps.
+Both poses still reach the editor. Faster runs space ordinary editor frames
+at least 16 ms apart. The [desktop worker](../apps/native/headless/src/worker.rs)
+waits for a command or the next deadline. It sends motion independently
+through the [native ring](factory-world.md) and ordinarily spaces editor
+frames at least 50 ms apart. A new motion stream reaches the editor immediately.
 
-## Two kinds of determinism
+Both browser workers [sample two refreshes](../src/sim/workerRefresh.ts)
+about once per second when worker animation frames are available. At matching
+rates the runtime can delay a wake to about one third of the way between
+refreshes. A 59.95 Hz display drifts by one frame every 20 seconds relative
+to a 60 Hz world, so a single sample at Play would soon leave two poses in
+one display interval and none in the next. The runtime ignores stale samples.
 
-1. **Reproducible validation**: "does my PLC logic work". This must repeat bit for bit. `npm run test-project` steps
-   `SimWorld` and the ST engine together headlessly through the tag bus (see [project-tests.md](./project-tests.md)),
-   with no rAF, no worker and no wall clock. The custom-part rules in
-   [src/core/determinism.ts](../src/core/determinism.ts) protect this.
-2. **Live co-timing**: the running editor sim must not drift or lurch relative to itself. It cannot be bit-exact
-   across machines and frame rates (variable dt, GC pauses, display Hz), and it does not need to be. The rule is:
+Some systems deliver even short timers in 15.6 ms increments. When a
+timer is over 4 ms late, both the linked worker and the
+[script worker](../src/sim/worker.ts) listen for matching refreshes for
+eight seconds before trying the timer alone again. A refresh can wake
+the worker first. An independent timer stays armed a quarter of a step
+beyond the expected refresh so Play continues if drawing stops. Commands
+and live trace deadlines can still wake the linked worker earlier.
+Either wake checks elapsed time. A refresh never grants a physics step.
 
-   > **Control logic advances by exactly as much sim time as physics stepped, and under load the sim slows down by
-   > shedding backlog, never by lurching or desyncing.**
+**Physics and the PLC share simulation time.** Each completed step represents
+`1 / simHz` seconds. The [PLC scheduler](../engine/runtime/src/plc.rs) tracks
+releases separately for each controller. Changing the speed multiplier changes
+how often the runtime steps. Each step still covers the same interval.
 
-## Physics owns the clock
+## When a PLC sees an input
 
-Physics is the single source of sim time. PlcHost's `ScanEngine` accumulator is fed exactly `1/hz` before each step,
-so scans and steps interleave in one loop. `timeScale` needs no handling: a sped-up world runs more steps per real
-second, and the scans follow the steps.
+1. On a new world, parts run once before the PLC clock starts. A normally closed
+   input can publish its healthy value before the program first reads it.
+2. At each subsequent step boundary, [PlcHost](../src/sim/plcHost.ts) latches
+   the previous step's part signals and advances the controller clock by one
+   fixed interval. Periodic scans due within that interval read the same device
+   inputs. Event and step tasks are sampled at the boundary.
+3. Parts read the resulting outputs when they next run. Outputs hold between
+   scans. At 60 Hz, a 10 ms period gives one or two scans per interval. A
+   50 ms period gives one scan every three intervals.
+
+In the browser, a single default controller can run on a
+[dedicated PLC worker](../src/sim/plcThread.ts) when shared memory is available.
+Once parts finish writing tags, the simulation worker can request the next
+scans while physics advances. It waits for the result before the next step.
+This is why nothing later in a step may change a part's tags. Multiple
+controllers and the native Windows simulation run the built-in PLC on the
+simulation thread. The [I/O rules](../src/plc/DEVICE-IO.md) are the same.
+
+The [project test runner](../src/sim/projectTestRunner.ts) and input replay
+use the same [fixed step](unified-engine.md#one-fixed-step) without waiting
+for wall time. [Project tests](project-tests.md) schedule inputs and observe
+outputs by step, so the display rate cannot change which scans a test sees.
+
+## Fixed steps and publication
+
+Rust counts completed steps, applies the speed multiplier and discards excess backlog.
+While paused it processes count and time targets in arrival order, yielding after
+about 40 ms of manual stepping. A burst publishes one frame before answering the
+completed requests. Each reply carries its own count and the frame's simulation
+time. A pause breakpoint finishes the triggering step, pauses the run and interrupts
+later requests. A paused edit can publish without advancing time.
 
 | Event | Result |
 |---|---|
 | Tab hidden (no window of the app on screen) | Worker paused, so no steps and no scans. |
-| Slow render frame, GC pause, main-thread jank | Invisible to control logic: the worker never waits on the main thread. |
-| 144 Hz display vs 60 Hz sim | Render cadence does not matter. The watch table re-renders whatever state the frames carry. |
-| Refocus | The worker resyncs its step clock on unpause (`last = now; acc = 0`). There is no banked backlog, so no physics burst and no scan burst. |
-| Step (while paused) | One `1/hz` step through the same scan-then-step path as the loop, so the scans due in it run too. A program scanning every 10 ms at 60 Hz runs one or two scans per Step; one scanning every 50 ms runs on every third Step. |
+| Slow render frame | The worker can keep stepping while the display catches up. |
+| 144 Hz display with a 60 Hz simulation | The viewport can refresh between steps. Watch shows the latest published values. |
+| Refocus | The runtime resets elapsed time and fractional credit on resume. Hidden time produces no physics or scan burst. |
+| Step (while paused) | One fixed step with the same scan timing as Play. |
 | Worker overload (heavy scene and heavy program) | The step loop sheds wall-clock backlog. Physics and control logic slow down as one unit. |
 
-The visibility pause (`EditorController.onAppOnScreen`) saves CPU and stops a hidden tab spawning boxes. It is
-not needed for correctness. Hidden means no window of the app is on screen: the browser reports a window that
-another fully covers as hidden, so a popped-out PLC panel over the main window hides the main document, and the run
-goes on under the panel. A hidden window's timers also slow to one a second, so the panel's value polls run on a
-window that is on screen (`setIntervalOnScreen` in [dialogHost.ts](../src/editor/dialogHost.ts)).
+The visibility pause (`EditorController.onAppOnScreen`) saves CPU and stops a
+hidden tab spawning boxes. A popped-out PLC panel counts as a visible window
+even if it completely covers the editor. The panel polls values from a visible
+window to avoid timer throttling (see [`setIntervalOnScreen`](../src/editor/dialogHost.ts)).
 
 ## The speed ladder: 0.5x to 8x
 
-The toolbar's speed button cycles `0.5, 1, 2, 4, 8` (Shift+click steps back). The loop feeds Jolt the project's
-fixed step dt and runs more steps, so fidelity is the same at every rung: no stretched timestep, no tunnelling, no
-re-tuned friction, and the interleaved scan keeps pace. The ladder is bounded by throughput, not correctness. At
-8x the worker must sustain 480 steps a second at 60 Hz, which on the demo scene takes most of a core, so 8x is the
-last rung a normal machine can honour on a normal scene.
+The toolbar's speed button cycles `0.5, 1, 2, 4, 8` (Shift+click steps back).
+At 8x a 60 Hz world needs 480 steps per real second. If the worker cannot
+keep up, it discards excess wall-clock backlog. Physics and control logic
+slow down together.
 
-Past the machine's limit the loop sheds wall-clock backlog (the worker overload row above). The run stays exact in
-its own time and only advances slower than the number on the button. The risk is that the shortfall goes unnoticed.
-
-So `SimClient.clock` ([src/sim/simClockRate.ts](../src/sim/simClockRate.ts)) measures the achieved rate, sim seconds
-per real second over 500 ms windows. When it stays short of the request, the speed button turns amber and shows the
-measured value beside it (`state.speedActual`). Requesting more than a machine can step is allowed. Hiding the
-shortfall is not.
-
-Only the sustained verdict is shown, never the raw window. A single window swings a few percent on step quantisation
-alone, and more on the loop's own burstiness (banked `acc` repaid in the next tick can read above the requested
-scale). So the reading needs three consecutive short windows and is rounded to 0.1, and the stats overlay shows no
-live rate. The HUD's `phys` is ms per step, and `hz * scale * phys` is the duty the request needs.
-
-To simulate a whole shift and read the numbers, use the unclocked path instead of a bigger multiple:
-`projectTestRunner` steps a bare loop with no wall clock, as fast as the CPU allows.
+[`SimClient.clock`](../src/sim/simClockRate.ts) measures simulation seconds per
+real second over 500 ms windows. After three windows it compares an exponential
+moving average with the requested speed. Below 85% the button turns amber and
+shows the achieved rate rounded to 0.1. The warning clears above 95%.
+For a full shift at maximum throughput, use [`test-project`](project-tests.md).
 
 ## Step rate: 60 to 1000 Hz, set per project
 
-The step is also the I/O latency floor of the embedded PLC. Inputs change only when physics steps, and outputs reach
-the world once per step, so a sensor edge on step N moves an actuator on step N+1: 16.7 ms at 60 Hz, however short
-the scan time. A shorter scan gives finer timer and edge resolution, never faster I/O. The scans inside one step all
-read the same inputs, and only the last one's outputs are applied. The same step quantises where cargo is when a
-sensor sees it (3.3 cm per step at 2 m/s, at 60 Hz).
+The earliest a sensor edge on step N can move an actuator is step N+1, or
+16.7 ms at 60 Hz. A slower task may take longer to respond. A shorter scan
+can improve timer resolution, but parts still report inputs once per step.
+At 2 m/s and 60 Hz a product travels about 3.3 cm between samples.
 
-So the rate is a machine setting, `simHz` ([projects.md](./projects.md)): any whole number from 60 (the default) to
-1000 Hz, set in the Inspector with nothing selected (the scene's own properties) and clamped into that range wherever
-it arrives from (`toSimRate`). A project holds one machine, so the rate is a field of the project
-(`ProjectMachine.simHz`, beside the program and its scan time), and a standalone scene file carries it at its top
-level. It sets how soon an output can follow its input, so a project must step at the same rate wherever it is
-opened, run or tested. Three things follow it:
+Set the rate in the Inspector with nothing selected. A [project](projects.md)
+stores `simHz` alongside the program and scan time. A standalone scene stores
+it at the top level. [`toSimRate`](../src/core/types/base.ts) clamps the rate
+to whole numbers from 60 (the default) to 1000 Hz.
 
-- **The world** (`SimWorld.hz`): the Jolt step, every behavior's `ctx.dt`, kinematic moves, and
-  `simTime = stepCount / hz`. A world keeps its rate for its lifetime, so a change applies on the next run (the
-  Inspector says so when it changes during a run).
-- **The worker loop's catch-up cap**, which is about 50 ms of real time (`3 * timeScale * hz / 60` steps), not a flat
-  3. The loop ticks every 8 ms whatever the rate, so at 240 Hz one late tick already owes three steps. A flat cap
-  would shed real time on every hitch and run the scene slow.
-- **The project test runner**, which reads the project's `simHz` (`projectTestRunner.ts` `prepareScene`). A test
-  stepping at another rate than Play would validate a different machine.
+- **The world** uses `SimWorld.hz` for physics, each behavior's `ctx.dt`,
+  kinematic moves and `simTime = stepCount / hz`. A change applies on the next run.
+- **The runtime's catch-up cap** allows about 50 ms of wall time, with a minimum of three steps
+  (`max(3, ceil(3 * timeScale * hz / 60))`). At 240 Hz one late wakeup can already owe three steps.
+- **The project test runner** reads the project's `simHz` in [`prepareScene`](../src/sim/projectRuntime.ts).
+  A test stepping at another rate than Play would validate a different machine.
 
-**60 Hz is the floor.** A slower step makes the PLC react later and lets fast cargo travel further between contact
-checks, and nothing but the loaded pallet is measured below it. A pallet stands on nine 0.1 m blocks under a load many
-times its own mass. With the true masses the solver cannot hold that up: the blocks sink in until the pallet's top
-board rests on the deck, where the rollers can no longer drive it. So where one moving body rests on another, the
-lower one takes the contact as if it weighed four times the upper one (`STACK_MASS_FACTOR` in
-[conveyorContacts.ts](../src/sim/conveyorContacts.ts), applied in the engine's contact listener). The contact under
-the pallet then only has to hold the pallet. With it 1500 kg and 3000 kg in fifteen cases and 2000 kg in one case ride
-a running roller deck within 1 mm of its top from 20 to 1000 Hz, sink 4 cm at 15 Hz and fall through at 10.
-[palletLoad.test.ts](../src/sim/palletLoad.test.ts) checks those loads from 60 to 1000 Hz, and that the load sinks
-without the factor. The same holds for any heavy body on a lighter one, not only for a pallet.
+**60 Hz is the floor.** Longer steps delay the PLC's response and let fast cargo travel
+further between contact checks. The [pallet load tests](../src/sim/palletLoad.test.ts)
+exercise the [contact solver](physics-migration.md) with 1,500 kg of cases at
+60, 75, 144 and 1000 Hz. At 60 Hz they also vary the starting position, test
+heavier loads and check that removing the roller deck makes the pallet fall.
 
-**1000 Hz is the ceiling** because a 1 ms step matches the shortest scan (`MIN_SCAN_MS`). A faster step lowers no
-I/O latency and only costs CPU. The cost grows linearly with the rate, so the speed ladder above applies at `60 / hz`
-of the multiplier. A scene the worker cannot step in real time sheds backlog and runs slow, and the speed button's
-shortfall readout reports it.
+The [empty pallet test](../src/sim/palletStack.test.ts) starts eight level pallets 2 mm apart.
+At every step it measures each outer runner corner against the deck below it or the floor.
+Overlap must stay below 0.5 mm for all six footprints at 60, 120 and 240 Hz. Checking the
+first impact matters because a stack can recover from a missed contact before it settles.
+At 60 Hz every gap must also stay within 1.5 mm of zero from the first second through the tenth.
 
-What guards the range: the physics invariants and the embedded PLC at a spread of rates
-([simRate.test.ts](../src/sim/simRate.test.ts)), the demo cell's acceptance ladder at a spread weighted toward the
-floor ([demoAcceptance.ts](../src/editor/demo/demoAcceptance.ts), one `demoScenesSim.<rate>hz.test.ts` per rate), and
-[verify-sim-rate.mjs](../e2e/verify-sim-rate.mjs), which proves the Inspector clamps the rate and the live worker
-steps at the chosen rate and keeps up with real time. Moving either bound means re-running that sweep.
+**1000 Hz is the ceiling.** A 1 ms step matches the shortest period in the
+[editor's scan time field](../src/editor/program/stProgram.ts). Configured tasks
+can use shorter intervals. The [scan limit](../src/plc/scanSettings.ts) allows
+up to 64 periodic releases per task per step.
 
-## Why the scan lives in the worker
-
-Everything the PLC's feedback depends on is in the worker: sensing (`castBeam` in
-[src/sim/world.ts](../src/sim/world.ts)) and device motion (behavior-driven inside the sim). So the scan runs there
-too, and the live path and the headless test path share one interleave. Input is sampled every step. Sampling at
-render-frame cadence would let a 30 fps GPU halve the PLC's view of the world.
+Before changing either bound, run the [physics and PLC tests](../src/sim/simRate.test.ts)
+and the [demo acceptance tests](../src/editor/demo/demoAcceptance.ts) at each rate.
 
 ## Multi-user rooms
 
-With Yjs live editing, each peer runs its own real-time sim, and those diverge however good the clocks are. The sims
-are not kept in sync.
+[Collaborative editing](collab.md) synchronizes the design. Each participant
+runs an independent simulation with its own clock and inputs. Use
+[Live share](live-share.md) to watch another participant's run.

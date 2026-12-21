@@ -37,24 +37,27 @@ The declared kinds are also more than mating syntax, so they are the public voca
 connectors. Other readers use the declarations:
 
 - a `conveyorGuard` mount that `opens` cuts the conveyor's guard (`isGuardPusher`);
-- an `edgeMount` that `opens` / `notch`es / `lift`s fuses railings, holes the deck and raises the flight
-  (`structureConnections.ts`, [part-snap-cuts.md](part-snap-cuts.md));
+- an `edgeMount` can open a railing (`opens`), cut the deck (`notch`) or raise a
+  flight of stairs (`lift`). See [deck cuts](part-snap-cuts.md).
 - `checkLayout` reports a part that declares a seat (`mounts`, `track`, `edgeMount`) but has none.
 
 ## One ranking rule
 
-Every (plug, socket) pair the dragged part has against a target is solved, and one rule picks the best
-candidate. A body-overlap snap outranks a non-overlap one, then the lower cost is taken. Exact ties keep the
-earlier pair (the conveyor engine first, then `plugsOf` order). `findSnap` uses the same rule between
-targets.
+The [snap solver](../src/core/snap/snapFeatures.ts) tries every compatible
+plug and socket. It ranks candidates by tier, then by cost within each tier.
 
-So a part declaring several kinds gets the cheapest candidate, not the first kind in a fixed order.
-`snapConnectors.test.ts` pins this on a barrier that both chains and seats on a deck edge. No shipped part
-declares more than one mover-side kind.
+1. Declared port.
+2. Join that resolves a body overlap.
+3. Other eligible snaps.
 
-A mount sees every rail socket of its kind on a host, including a declared `surfaces` entry next to a
-conveyor's implicit guards. A `stairMount` skips a matching surface that has no `heightParam` and tries the
-next one.
+For one target, an exact cost tie keeps the earlier candidate. Conveyor joins
+come first, followed by `plugsOf` order. When comparing targets, `findSnap`
+prefers the smaller rotation for costs within `1e-9`.
+
+A barrier can both chain to another barrier and sit on a deck edge.
+`snapConnectors.test.ts` checks this case. A mount considers each matching
+rail pair, including implicit conveyor guards. An `edgeMount` with `fromFloor`
+skips any deck without a `heightParam` and tries the next matching surface.
 
 ## Refused kinds: ports and rails
 
@@ -112,7 +115,7 @@ by the program, so it has no joins. A part that is not a robot and has a gripper
 is in its script, which is not read, and it has no joins either.
 
 `check-layout --graph` prints it and the agent door serves it as
-`get_line`. It says what the layout offers, not what the program does.
+`get_scene` (`line: true`). It says what the layout offers, not what the program does.
 
 ## Conveyor to conveyor
 
@@ -146,31 +149,7 @@ controller re-solves the held join with `opts.hold`, which keeps a conveyor join
 (`SNAP_CONVEYOR_RELEASE`). It only switches to another join, on the same conveyor or another part, when that
 one is clearly cheaper (`SNAP_SWITCH_MARGIN`, `SNAP_SWITCH_MIN_GAIN`) and the last switch is 140 ms old. Snapping
 reads the conveyor's position and the rotation it had when picked up, never the direction it is moving. The
-end of a drag is small corrections, and there the direction is noise. Gated in a real browser by
-`e2e/verify-conveyor-flank-slide.mjs`.
-
-## Changing the engine: the golden table
-
-`src/editor/snapGolden.test.ts` pins what `findSnap` answers for the real shipped catalog, not synthetic
-packages. This catches a real part losing its declaration while the engine still passes its own tests. The
-spec runs in about 5 seconds and has three parts:
-
-1. **Pairwise:** every part, plus variants that reach branches the defaults don't (an inclined bed, a
-   reversed curve, an even-lane transfer, a tall deck, ...), is dragged to about 180 probe poses around every
-   part as host. The host sits off-axis. The committed form (`__snapshots__/snapGolden.pairwise.txt`) is
-   each pair's snapped-probe count plus a hash of its exact results. The full table is 40k lines, and
-   `SNAP_GOLDEN_DETAIL=<file>` writes it out.
-2. **Demo scene:** every snapping part of the shipped demo is nudged off its authored pose and re-snapped
-   against all 205 parts (`__snapshots__/snapGolden.demo.txt`, in full).
-3. The face-snap toggle off: an ambient `flush` part snaps to nothing.
-
-Synthetic `golden.*` specimens cover the paths no shipped part owns (`edgeMount` along a rim, a declared
-surface host, a two-mount device).
-
-**The rule:** an engine refactor must leave both files unchanged. If a change is deliberate, regenerate with
-`npx vitest run src/editor/snapGolden.test.ts -u`, and in the same commit say which pairs moved and why. A
-failure names the pairs that moved and prints their current lines. It catches a dropped declaration, a 10 cm
-change to a declaration's reach, and a 1 mm change inside the engine.
+end of a drag is small corrections, and there the direction is noise.
 
 ## Adding to the model
 
@@ -180,4 +159,4 @@ change to a declaration's reach, and a 1 mm change inside the engine.
 - **A new shape** is a `Plug` member in `snapConnectors.ts`, a socket resolver and a solver in
   its own `snap*.ts` module beside `snapFeatures.ts`, validation in `partValidate.ts` (`validateSnap`, plus `SNAP_PARAM_REFS` if it names
   params), an owner entry in `SNAP_KIND_OWNER` (bundledPackageData.test.ts, a compile error until you add
-  one), a golden specimen, and this doc.
+  one), coverage in [snapFeatures.test.ts](../src/core/snap/snapFeatures.test.ts), and this doc.

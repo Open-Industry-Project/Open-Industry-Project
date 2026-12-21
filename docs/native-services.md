@@ -1,0 +1,138 @@
+# Windows services and packaging
+
+Open **Settings > Connections** in the [native editor](native-desktop.md)
+to enable local services. Agent connections and Live link both start disabled.
+The Windows confirmation dialog defaults to Cancel. Closing or reloading
+the editor ends the grants, with one exception for an agent switching
+projects. The benchmark page has no service API.
+
+## Editor connections
+
+* **Agent connections** enables [MCP](agent-tools.md) on
+  `http://127.0.0.1:5189/mcp`. Any local program can read, edit and operate the
+  project while enabled. Enable it only on a trusted workstation. The server
+  rejects browser origins, validates the Host header and only dispatches listed
+  tools. It uses the editor's own tool definitions, session, calls and undo paths,
+  including `import_model`, `import_robot`, `list_projects`, `open_project`,
+  `new_project`, `capture_view` and `capture_at_time`. The MCP listener stays
+  active across an editor reload requested by `open_project` or `new_project`.
+  Set `OIP_MCP=0` to prevent enabling MCP.
+* **Live link** serves the [v1 protocol](live-link.md) on
+  `http://127.0.0.1:5190`. Use the token from Settings or request a session
+  token with a JSON POST to `/v1/pair`. Check the requesting page, reported name
+  and requested permissions in the Windows dialog before accepting. Up to
+  three additional requests with the same origin, name and permissions can
+  share a pending decision. Other pairing requests receive HTTP 503 and
+  can retry. Each paired program has its own permissions. Operations that
+  need a permission omitted from `wants` receive HTTP 403.
+  The Settings token starts read-only, with
+  independent grants for writes, forces, run control and module loading. Changing
+  that token disconnects its streams. Removing a paired program revokes its token.
+  Turning the link off clears all grants and tokens. The service exposes
+  program state, variables, change requests, a value stream and
+  [camera images and feeds](live-link.md#cameras).
+  Set `OIP_LIVE=0` to prevent enabling the link.
+* **External PLC** settings in Controller Properties use Rust TCP sockets for
+  the Modbus TCP client and server, S7 and SLMP clients. The desktop
+  [polling service](../apps/native/src/services/plc/poll.rs) runs all three clients.
+  The Modbus server uses the Rust WebAssembly module for frame processing and
+  the register image. MQTT uses a separate outgoing connection. Each endpoint
+  needs Windows approval, including loopback addresses. The approval covers
+  reconnects to that address and port until the page closes or reloads.
+  After Cancel, the client waits until the next Play or the publisher's next
+  start before retrying. Verify the address and port on an isolated test network.
+  Binding a listener to a network interface allows incoming connections on that
+  interface. The native Rust services do not support OPC UA, EtherNet/IP or ADS.
+
+### Desktop polling
+
+The editor sends the point map and initial sensor values at startup. Each
+client binds the map once. Further writes carry only the changed sensors. The
+polling thread takes a snapshot before socket I/O so an update during a split
+write takes effect in the next cycle. The target period is 20 ms with one
+request in flight and a 500 ms reply deadline. Only a complete cycle publishes
+read values. Status messages carry counters and age every 200 ms without
+repeating an unchanged image.
+
+A separate watchdog switches the simulated outputs to false or zero on
+disconnect or after one second without a complete cycle. It restores the
+retained values after a successful poll, even when the PLC returns the same
+values again. This affects only the simulation. The physical PLC and its
+registers are unaffected.
+
+When the simulator serves Modbus TCP, the [Rust register image](../engine/modbus)
+counts effective writes independently of request counters. Repeating a write
+still receives a reply and refreshes the watchdog. The editor reuses the
+previous output table while the values and watchdog are unchanged.
+[The link benchmark](../scripts/bench-plc-links.mjs) exercises both the server
+and Watch in memory.
+
+The Modbus TCP client writes the configured holding register span in blocks
+of up to 123 words using FC16 and reads input registers in blocks of up to
+125 words using FC4. Reserve the entire holding register span for this link,
+including gaps. Unsupplied words start at zero and subsequent cycles retain
+the last supplied values. A late reply is matched by transaction number.
+
+The [S7 client](../engine/s7) negotiates the PDU size and groups points into
+bounded jobs. A bit write leaves the other bits in that byte alone. The client
+checks the job reference before accepting an answer. The
+[SLMP client](../engine/slmp) writes only supplied points and splits a write
+at a gap. It can combine reads across small gaps. An unanswered SLMP request
+closes the stream because a 3E reply has no transaction number.
+
+S7 and SLMP retry a refused job after one second. All three clients retry a
+lost connection after one second using the same approved endpoint. Closing
+or replacing a link retires its session and discards any further updates.
+
+### Service sessions
+
+The [native host](../apps/native/src/services/mod.rs) validates the editor origin
+and launch capability before serving requests. One private event stream carries
+tool requests, Live link requests and what arrives on the sockets. It opens on first use.
+The page posts the values that Live link subscribers follow back to the host.
+The renderer has its own data path. A closed stream or a full event queue retires
+the session and its sockets. Queued socket writes expire with that session.
+Connection prompts appear one at a time. Closing a queued link cancels its
+prompt. Slow Live link subscribers have bounded queues and
+must reconnect if they fall behind.
+
+## Windows x64 packages
+
+Run `npm run native:build` and then `npm run native:package` on Windows x64
+with the Windows SDK installed. MakeAppx validates the manifest and writes an
+unsigned development MSIX under `apps/native/target/packages/`. The package
+includes `oip-native.exe`, `oip-headless.exe`,
+[Chromium](native-desktop.md#chromium) with its licences, `.oip` and
+`.oippart` file associations, and the exact web file list from the staged build.
+Projects using legacy `behavior.js` parts run in Chromium's built-in Web
+Workers. The target PC needs a DirectX 12 driver.
+
+For an installable build, use a trusted code-signing certificate with its private
+key in the current user's Personal certificate store. Pass its exact subject as
+`--publisher` and its certificate thumbprint as `--thumbprint`. SignTool signs
+with SHA-256 and verifies the signature. Each release needs a higher four-number
+version (defaulting to `YYYY.M.D.<run_number>`) and the same package identity and publisher.
+
+```powershell
+npm run native:package -- --publisher "$env:OIP_PUBLISHER" --thumbprint "$env:OIP_THUMBPRINT" --update-url "https://example.invalid/oip/"
+```
+
+Omit `--update-url` for a standalone signed package. Supplying an HTTPS
+directory also generates `oip-native.appinstaller` after signature verification.
+The command never publishes or installs anything. To offer updates, host the
+versioned signed MSIX and descriptor in that directory, publishing the descriptor
+last. Users opt in by installing through the descriptor. Windows App Installer
+checks for a newer package on launch, subject to device policy. Keep prior
+versioned files available during rollout.
+
+## Tests
+
+```powershell
+node --test apps/native/services.test.mjs
+cargo test --release --manifest-path apps/native/Cargo.toml -p oip-native services::
+```
+
+The tests use simulated editor events and ephemeral loopback sockets. They
+also check that an incomplete stage cannot be packaged and failed signing
+preserves the prior package and update descriptor. They do not start a vendor
+runtime or require a certificate.

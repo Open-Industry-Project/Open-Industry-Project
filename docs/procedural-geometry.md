@@ -1,132 +1,119 @@
-# Procedural geometry: the part's second authoring facet
+# Procedural geometry for custom parts
 
-`geometry(g, p, ctx)` emits a part's shape, and most built-ins use it (the conveyor family, rack, platform,
-stairs, fence, safety gate, blade stop, push button). Richer geometry lives in **both** the script and the
-manifest, on one ladder of tiers. Built-ins are custom parts on the public SDK, and one three.js renderer
-serves both shipping surfaces ([architecture.md](architecture.md)). For when a part should be drawn in code at all,
-see [Code or model?](#code-or-model-when-a-part-uses-geometry-and-when-a-glb).
+For parametric boxes, cylinders, frames and visual surfaces, use an OIP Script
+[`geometry` block](part-authoring-guide.md#parametric-rig-links). The Rust compiler produces
+ordinary rig links with size, transform and array bindings. The [shelf rack](../examples/oip-script/shelf-rack)
+uses the same shelf count and spacing for the model and the collision bodies. The
+[blade stop](../examples/oip-script/blade-stop) moves a script-defined frame with a manifest joint.
+The compiler builds links when the part loads or the script changes. Simulation steps
+move the links without rerunning the geometry block.
 
-## A part has two facets, not one
+The [profile rail](../examples/oip-script/profile-rail) combines channel extrusions,
+straight and curved sweeps, and indexed triangle meshes. Its visual surfaces use
+the shared geometry builder. Add separate solid boxes and cylinders where cargo
+must collide. The [accumulation conveyor](../examples/oip-script/accumulation-conveyor)
+marks its moving deck with `conveys`.
 
-A part is **geometry** + **behavior**. They are separate seams that share one script:
+Use an OIP Script `draw` block for placement-dependent meshes and instance
+transforms. The [roller conveyor](../examples/oip-script/roller-conveyor) uses
+its grid and seam flags to place rollers and drive bands. The Rust
+[mesh builder](../engine/drawing/src/builder.rs) evaluates a whole placement
+in one call. Parameter edits reuse the compiled drawing. The [belt transfer](../examples/oip-script/belt-transfer)
+sweeps each rail along a rounded path, lofts the covers and extrudes one slotted
+plate for four placements.
 
-- **Behavior** = controls logic: the `step(ctx)` or `react(ctx)` capability surface (tags, sense, joints, edges,
-  slew). Described in [custom-part-capability-surface.md](custom-part-capability-surface.md).
-- **Geometry** = the part's shape, described here.
+JavaScript parts can compose shapes with `geometry(g, p, ctx)`. The SDK calls
+the same Rust primitives for boxes and lathes. Rust also builds bevelled boxes,
+cylinders, sweeps, lofts and extrusions, transforms vertices and merges meshes.
+`g.surface()` buffers commands until `build()` so individual vertices stay
+local to the callback. Rust generates [fillets, arcs and swept paths](../engine/drawing/src/path.rs)
+and [subtracts closed solids](../engine/drawing/src/csg.rs) for `g.subtract`.
+When a mesh needs normals, Rust weights each adjacent face by its area.
+The [scene compiler](../src/render/scene/templates.ts) combines the script's output with the manifest
+to supply the [Rust viewport](renderer-parity.md) in every host.
+See [Code or model?](#code-or-model-when-a-part-uses-geometry-and-when-a-glb) for when to use a GLB.
 
-Keep them apart even inside one file. The behavior `ctx` must **not** grow geometry methods, and a
-geometry function must **not** read tags or sim state. The same rule keeps `ctx` small. One script,
-**two scoped callbacks**:
+## Geometry and behavior in JavaScript
 
-```
-definePart({
-  params,
-  geometry(g, p, ctx)  // on a param or placement change; deterministic; vertex-budget-capped; no tags
-  step(ctx)            // every sim tick, or react(ctx) when its inputs change; no geometry
-})
-```
+Keep geometry and controls in separate callbacks. Both use the same declared
+parameters. For instance, a conveyor's width determines both its visible deck
+and the surface that carries cargo.
 
-The `ctx` handed to `geometry()` is a `GeometryContext`, worked out by the host from the part's placement: the
-roller grid (`deltas`, `pitch`) and whether each end meets a neighbour (`butt`). It may be empty.
-
-They share one script for correctness: geometry and behavior reference the *same* parameters and dimensions. The
-belt's `width` drives the deck mesh **and** the conveying surface. The six-axis robot's tool-size params drive
-the end-of-arm tool's mesh **and** its grab zone. Split across files or languages, they drift, and the visual
-and the physics disagree.
+- `geometry(g, params, ctx)` returns a mesh description. Its
+  [placement context](sdk-geometry-flexibility.md) can contain the roller grid
+  and flags for each end of the bed. Keep the result deterministic even when
+  that context is empty.
+- `step(ctx)` or `react(ctx)` sends commands to the simulation. Its
+  [behavior context](custom-part-capability-surface.md) provides tag reads,
+  sensing and motion controls.
 
 ## The authoring ladder
 
-Start at the lowest tier that can express the part, and go up a tier only when it can't.
+Choose the simplest representation that describes the part.
 
-| Tier | Form | How authored | Covers |
-|---|---|---|---|
-| 0 | **params** | Inspector | reflow an existing topology (belt longer/wider) via paramgeo |
-| 1 | **manifest links** | GUI + viewport gizmos, edits portable `rig.json` | box / cylinder / cone / frame / mesh / label / leg (a conveying deck is a box with `conveys: true`; the validator refuses the `deck` shape, retired in package format 4; [manifest.d.ts](../packages/part-sdk/manifest.d.ts)) + `sizeParams` / `offsetParams` / `array` (distribute, count). The straight roller conveyor is a rig of this kind, with its rollers drawn on it by `geometry()` code. The belt, curved and spur conveyors declare `geometry: { kind: 'drawn' }` and are Tier 2. |
-| 2 | **geometry function** | code, in the same in-app editor / eject-to-VS-Code flow as behavior | genuinely procedural shapes the manifest can't enumerate: swept/lofted/revolved profiles, the built-in belt's end-drum loop, runtime arc resize |
+| Form | When to use it |
+|---|---|
+| Parameters | Resize an existing shape or change a count in the Inspector. |
+| OIP Script `geometry` | Generate parametric links and repeated solids such as rack shelves. |
+| Manifest links | Edit individual links and joints in the Part Editor or in the [manifest](../packages/part-sdk/manifest.d.ts). Use a box with `conveys: true` for a powered deck. |
+| OIP Script `draw` | Build procedural meshes, such as a belt around end drums, or repeat a mesh across a resolved roller grid. |
+| JavaScript `geometry()` | Use the builder operations in the [JavaScript SDK](../packages/part-sdk/index.d.ts) for custom drawing callbacks. |
 
-Tier 2 is for shapes that are truly procedural. Most built-ins use it to *dress* a Tier-1 rig (below). The
-ladder mirrors the behavior ladder (declarative tags → `rising` → custom logic). **The manifest is the
-declarative subset of the same description a Tier-2 function emits**: one underlying description format, two
-ways to author it. Do **not** fork the model into "links vs function."
-
-Because they are one model, Tiers 1 and 2 **compose**. A `MeshPart` a Tier-2 `geometry()` emits may
-carry `link: '<rigLinkName>'`, attaching that procedural submesh to a Tier-1 rig link's group so it
-follows the link's joint and rest pose (untagged means the rig root). Collision stays with the declarative link
-(a `hidden` box is a collision-only barrier), so the tagged geometry is render-only dressing. The SDK
-**Fence** and **Safety Gate** are the reference: a hidden collision box (a full-span barrier, or a
-swinging leaf) dressed by a `geometry()` wire-mesh grid, with the leaf's mesh following its hinge joint.
+A rig can combine links and procedural meshes. Set a `MeshPart`'s `link` to the
+rig link it should follow. Untagged meshes follow the root. For example, the
+[Fence](../examples/parts/fence) and [Safety Gate](../examples/parts/safety-gate)
+use a hidden collision box and draw the wire grid separately. The gate's grid
+moves with the hinged link.
 
 ## Code or model? (when a part uses `geometry()`, and when a GLB)
 
-The rule lives in one place, the author-facing
-[part-authoring-guide.md "Code or a model? Decide first"](part-authoring-guide.md#code-or-a-model-decide-first):
-build engineered hardware in code, and keep a model only when its look is the asset (textures, detailed CAD-style
-or organic shape, a vendor's model, scenery). It also lists the worked conversions. Three parts still use a
-model: the six-axis robot's arm, the gantry and the AGV (`public/models`). Change the rule there, not here.
+Use [the authoring guide](part-authoring-guide.md#code-or-a-model-decide-first)
+to choose between a procedural shape and a model. The six-axis robot, gantry
+and AGV all use models from `public/models/`.
 
-Two tempting arguments are **not** reasons either way:
-
-- **Load time.** Part GLBs never gate the loading cover (only the building and dock bay do; see the budgets
-  in [optimize-assets.mjs](../scripts/optimize-assets.mjs)), and together they are about 2 MB. Converting
-  one saves bytes nobody waits on, and adds the CPU work of building it.
-- **Draw cost, in the common case.** `geometry()` submeshes join the scene-global pool by geometry content,
-  the same as a GLB's leaves ([rigProcedural.ts](../src/render/parts/sdk/rigProcedural.ts), "Pool opt-in, the function tier's
-  rule"), so identical copies merge and an extra copy costs the same draws in code as from a GLB. The exceptions
-  stay one draw per copy each: a `lamp` submesh, the belt fabric, and anything with `scroll`, `spin` or `squash`.
-  [verify-draw-budget.mjs](../e2e/verify-draw-budget.mjs) holds an extra copy to 3 draws, so count those before
-  adding one.
+Both GLB primitives and procedural meshes can share [instance batches](webgpu-instancing.md)
+across copies, including moving links. A different mesh, render pass or texture page can add a draw.
+[The draw budget](../e2e/verify-draw-budget.mjs) checks identical and differently sized parts separately.
+For load time, [measure a production build](e2e-and-budgets.md). Generating a mesh costs CPU time,
+while loading a model requires a transfer and decoding.
 
 ## The core rule: emit a *description*, never host objects
 
-A Tier-2 geometry function is code whose **output is data**: constructive ops that the host realizes. The ops on
-the `GeometryBuilder` in [index.d.ts](../packages/part-sdk/index.d.ts) are `sweep` a profile along a path,
-`loft` between sections, `sweptPath` (a centreline from straight and curved rows), `fillet`, `arc`, `merge`,
-`box`, `bevelBox`, `cylinder`, `lathe` (the revolve), `extrude`, `transform`, `subtract`, and `surface()` for raw
-`vertex` / `triangle` / `quad` meshes. `subtract(solid, ...cutters)` is the one boolean op: it cuts each cutter
-out of the solid (a bore, a slot, a pocket). Every input must be a closed solid with its faces pointing out, or it
-throws. A cut costs far more than the other ops. Constructive ops produce a buffer-shaped
-`MeshDescription`, and a `geometry()` returns those (or `MeshPart`s that add a material and a rig link). The
-function is handed a description *builder*, **never a `THREE` scene**. In the same way, behavior emits
-*commands* on `ctx` rather than calling the engine.
+The [JavaScript geometry builder](../packages/part-sdk/index.d.ts) produces
+`MeshDescription` objects. A callback returns one description or an array of
+`MeshPart` objects.
+
+- Start with `box`, `bevelBox` or `cylinder` for basic solids.
+- Use `sweep`, `loft`, `lathe` or `extrude` for profiles. Build paths with
+  `sweptPath`, `fillet` and `arc`.
+- Use `merge` and `transform` to assemble meshes. For a bore, slot or pocket,
+  use `subtract(solid, ...cutters)`. Each input must be a closed solid with
+  outward-facing triangles. Boolean cuts cost more than the other operations.
+- For custom topology, `surface()` accepts `vertex`, `triangle` and `quad` calls.
 
 ### Why part code never touches the renderer
 
-A part script never calls three.js directly. The reasons hold however many renderers there are, because this is
-a boundary between core and render, not a portability concern. The same reasons keep gizmos declarative
-([part-gizmos.md](part-gizmos.md)).
+The [part sandbox](part-sandbox.md) gives a script a builder, resolved parameters and a placement
+context. It has no access to the DOM, asset loaders or GPU. The [core evaluator](../src/core/geometry/geometryEval.ts)
+can therefore run the same deterministic geometry function for the editor and headless tools.
+The host can limit vertex and instance counts, cache results and rebuild a shape when a
+[resize handle](part-gizmos.md) changes its parameter.
 
-1. **Sandbox.** Shareable parts must not get a live handle into the renderer, scene graph, DOM or loaders.
-   A description can only produce data. It can never touch the host.
-2. **Determinism.** three.js is a stateful, GPU-bound renderer. Computing geometry stays pure JS in the
-   deterministic core, and talking to the GPU stays downstream, so the simulation is reproducible.
-3. **One definition for physics, collision, snapping and the editor.** Geometry as a description lives in
-   `core/` (which bans `three`), so **one** definition feeds Jolt physics, the collider, drop-raycast,
-   the Inspector and gizmos, and serialization
-   ([collisionShapes.ts](../src/core/geometry/collisionShapes.ts) is the single source of truth). A
-   `THREE.BufferGeometry` feeds only the renderer, so the geometry would be kept twice and drift.
-4. **Validation, caps, caching and editing.** A description can be capped in vertices and instances before it is
-   realized, the same way the determinism guard and spawn caps bound behavior. A host that understands it can
-   instance it and pick a level of detail, and a resize gizmo can drive it. An opaque draw call allows none of
-   these.
+The physical shape comes from the rig or the drawn part's collision declarations.
+Physics and placement share [collision shapes](../src/core/geometry/collisionShapes.ts).
+Decorative detail can change without changing the surfaces that support cargo.
 
-The render adapter (`src/render/`) uses three.js directly, because that is its job. The ban applies only to a
-portable, shareable part script.
+## Mesh descriptions and instance data
 
-## Descriptions are three.js-shaped data
+A `MeshDescription` contains flat arrays of `positions` in part-local metres, triangle
+`indices` with counterclockwise front faces and per-vertex `uvs`. For a multi-material
+part, each `MeshPart` supplies a `desc` and can name a host `finish`, a package
+`material` or a rig `link`. Use `instances` to place repeated copies of one template.
+The [mesh compiler](../src/render/scene/mesh.ts) derives normals, computes bounds and
+packs the vertex data. The [scene table](../src/render/scene/table.ts) assigns a slot
+to each instance. Rust owns the GPU buffers.
 
-There is one renderer on both surfaces, so the description is **not** an abstract cross-engine IR. It is a
-**thin, three.js-shaped data schema**: `BufferGeometry`-style buffers, three.js coordinate and winding
-conventions, three.js material params. The realizer is nearly a pass-through, and authoring feels close to
-three.js.
-
-The rule that stays: **three.js-shaped *data*, not live `THREE` objects.** Emit
-`{ positions, indices, uvs, material: {...} }` (or constructive ops over those), and the host
-instantiates the `BufferGeometry`. That keeps the sandbox, determinism, core visibility and editability, with a
-cheap indirection. Don't add an abstract IR for a second renderer that doesn't exist.
-
-Two more parts of the description:
-
-- **Animated surfaces.** A `MeshPart` declares `scroll` (a scrolling surface, such as belt fabric) `spin` (a
+- **Animated surfaces.** A `MeshPart` declares `scroll` (a scrolling surface, such as belt fabric), `spin` (a
   turning roller) or `squash` (a submesh that compresses while its lamp is lit), and the host animates it.
 - **Guard merges.** A rig link declares `sideGuard: 'left' | 'right'` (package format 4), and `rigGuardSide` in
   [guardOpenings.ts](../src/core/guards/guardOpenings.ts) reads it for any part, so a custom part's guards join the host
@@ -134,21 +121,8 @@ Two more parts of the description:
 
 ## The description is the canonical definition
 
-A built-in is drawn *through* its geometry function. That description is the **canonical** definition of the
-part, and there is no separate render path for it (the belt conveyor and the push button are examples). Each
-host realizes the canonical description.
-
-A description pins dimensions and function, which is what the parity tests check. It does not pin tessellation,
-normals or filtering, so the realized mesh is not byte-identical to any hand-written three.js. Matching that
-exactly would couple the part to three.js again. Don't ship a hand-written render path beside a built-in's
-geometry function: it only adds a second definition to drift from the first.
-
-## Non-goals
-
-- **Raw `THREE` objects in a part script** (live handles). Three.js-shaped *data* only.
-- **Geometry that reads sim or tag state.** The `geometry(g, p, ctx)` callback is driven by params and its
-  placement context, and has no side effects. Coupling between facets goes through shared params, not a
-  back-channel.
-- **An abstract cross-engine IR.** Unnecessary with a single renderer. Keep the description three.js-shaped.
-- **Per-tick geometry rebuild.** Geometry re-runs when its params or its `GeometryContext` change, not every
-  sim tick.
+Keep a built-in's shape in its rig and its `draw` block. Each host reads that same
+definition. For example, the belt conveyor's geometry depends on its parameters and
+placement context. A layout edit can rebuild it. During Play, [belt travel](world-motion.md#conveyor-motion)
+updates the surface using simulation time without drawing the part again
+on every tick.

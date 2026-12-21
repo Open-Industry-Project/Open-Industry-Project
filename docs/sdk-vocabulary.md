@@ -1,49 +1,35 @@
 # Part SDK vocabulary
 
-The words a part is described in, where each is declared, and why. The current package format is 7
-(`PACKAGE_FORMAT` in [src/core/parts/partPackage.ts](../src/core/parts/partPackage.ts)). Stored packages from format 4 on load through
-`PACKAGE_UPGRADES` ([partUpgrade.ts](../src/core/parts/partUpgrade.ts)), which records what each of those formats changed: the renamed words, and from format 6 a program
-param's default rows counted from 1. This page describes only the current words.
+The [package format](../src/core/parts/partPackage.ts) is 7.
+[Stored package upgrades](../src/core/parts/partUpgrade.ts) support formats
+4 and later. Format 7 numbers program rows from 1.
 
-## The test
+## Where to declare each feature
 
-A user, or their agent, should be able to **predict where a thing is declared and what it is called** without having
-seen an example.
+A project part contains `manifest.json` and one behavior file. Catalog
+parts use `rig.json` as their manifest. Start with
+[OIP Script](part-authoring-guide.md#oip-script) for new parts. See the
+[migration guide](javascript-migration.md) for existing JavaScript parts.
 
-## The model
+| Feature | Declaration |
+|---|---|
+| Identity | Manifest fields such as `id`, `name` and `category` |
+| Inspector settings and PLC signals | OIP Script parameters and ports, or JavaScript `definePart({ params })` |
+| Body | Rig links, joints, models and materials in the manifest. OIP Script can add `geometry` links. |
+| Visual detail | OIP Script `draw` or a JavaScript `geometry()` callback |
+| Connections | `snap` and `ports` in the manifest |
+| Behavior | OIP Script logic, components or a controller. JavaScript can use components or callbacks. |
 
-A part is five things, and each lives in one place:
-
-| | What it is | Where it lives |
-|---|---|---|
-| **Identity** | id, name, category, thumbnail | manifest |
-| **Params** | the part's Inspector interface: sizes, speeds, colours, PLC tags | script, `definePart({ params })` (so `ctx.params` is typed from it) |
-| **Body** | what it physically is: links (shape, place, look, physics), drawn submeshes, models, materials | manifest (links, assets, materials) + script `geometry()` (drawn submeshes) |
-| **Connectors** | how it meets other parts, and what meeting does to each | manifest (`snap`) |
-| **Behavior** | what it does each tick: tags, motion, sensing, cargo, lamps | script, `step(ctx)` or `react(ctx)` |
-
-**The one rule an author needs:** the manifest says what the part is (body and connectors). The script says what it
-does (behavior), what the user can set (params), and anything it draws in code. Names the manifest already declares
-(joints, grippers, lamps, servos) may be repeated in the script only to get typed `ctx` bags. The manifest stays the
-source. A servo is a joint the manifest marks `servo`: the word is `servo` in both places, because a joint's `axis`
-is already its direction.
-
-## Principles
-
-1. **One idea, one word. One word, one idea.**
-2. **One place per declaration** (the rule above).
-3. **The same spelling on a link and on a drawn submesh**, so moving a piece from the manifest into `geometry()` does
-   not mean relearning it.
-4. **Look is separate from behavior.** Choosing how something looks never silently changes what it does.
-5. **General before specific.** Connectors are named by what they do, not by the part that first needed them
-   ([part-snap-cuts.md](part-snap-cuts.md)).
+A servo is a joint with a `servo` declaration. JavaScript declarations of
+`joints`, `grippers`, `lamps` and `servos` give typed access to those names
+on `ctx`.
 
 ## Geometry kinds
 
-- **`'rig'`**: links and joints declared in the manifest. A rig's `geometry()` is render-only, and its solids are
-  links.
-- **`'drawn'`**: drawn by the script's `geometry()`, which returns submeshes (`MeshPart` in
-  [partApi.ts](../src/core/parts/partApi.ts)).
+- **`'rig'`** uses links and joints. The links define the solids. Additional
+  meshes drawn by the script are decorative.
+- **`'drawn'`** uses procedural meshes. See [`MeshPart`](../src/core/parts/partApi.ts)
+  for the fields a JavaScript callback can return.
 - **`'cargo'`**: a box, pallet or tote the line carries. A rig with a `cargo` block is cargo too
   ([cargo-bodies.md](cargo-bodies.md)).
 
@@ -146,16 +132,20 @@ a stored part keeps.
 
 ## Behavior
 
-`step(ctx)` runs each tick. The timestep is `ctx.dt`. A part that only answers its inputs has `react(ctx)` in its
-place: it is called on the first tick, when something the host hands it changes, and when its last call asked with
-`ctx.again()`. Otherwise what it last commanded stands. A part has one or the other, not both.
+See [OIP Script execution](oip-runtime.md) for signal timing and component state.
 
-- **`setJoint` / `setGrip` / `setEmissive` next to the `joints` / `grips` / `lamps` bags** are not duplicates: with
-  names declared, a computed name (`'h' + i`) is a type error on the bag, and the setter is its typed spelling.
-- **The three conveying verbs** (`setSurfaceVelocity`, `setArcSurfaceVelocity`, `setSurfaceSpeed`) cover a line, an
-  arc, and each hinged section along its own direction.
+In JavaScript, `step(ctx)` runs each tick. A reactive callback, `react(ctx)`,
+runs on the first tick, on input changes and when a request made with
+`ctx.again()` or `ctx.wakeAt()` becomes due. Its commands remain in effect
+between calls. Choose one callback.
+
+Use `ctx.joints`, `ctx.grips` and `ctx.lamps` for declared names. For computed
+names, use `setJoint`, `setGrip` or `setEmissive`. Conveyor commands include
+`setSurfaceVelocity` for a line, `setArcSurfaceVelocity` for a turn,
+`setSurfaceSpeed` for hinged sections and `setDeckDrive` for a specific deck.
 
 ## How the vocabulary is held
 
-[src/editor/partCensus.test.ts](../src/editor/partCensus.test.ts) records what every shipped part means to the host,
-through the host's own classifiers. A rename that changes what a part does fails it.
+[partCorpus.test.ts](../src/sim/partCorpus.test.ts), [hostFacts.test.ts](../src/editor/hostFacts.test.ts) and
+[bundledPackageData.test.ts](../src/editor/parts/bundledPackageData.test.ts) verify every shipped part's declarations
+and recorded runtime behaviour.

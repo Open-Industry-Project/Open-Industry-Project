@@ -1,16 +1,12 @@
 # Contributing
 
-Thanks for your interest in contributing. This page covers setup, what to run before opening a
-pull request, and a few rules that aren't obvious from the code.
-
-By contributing you agree that your work is licensed under the [MIT License](LICENSE). You're
-responsible for every line you submit, however it was written, including that you have the right to
-submit it under that license.
+By contributing, you agree to license your work under the [MIT License](LICENSE).
+Check that you have the right to submit all code, assets and examples under that license.
 
 ## Before You Build
 
-- **Look at what is open first.** Search the issues and pull requests, open and closed, for the same
-  change under another name. If someone has it, comment there instead of opening a second one.
+- **Check for related work.** Search open and closed issues and pull requests first.
+  If someone has already proposed the change, join that discussion.
 - **Ask before you build** a new feature, a new dependency, a new part in the catalog or a change to
   a default (a key binding, a setting, how a tool behaves). Open an issue, and build it once a
   maintainer agrees. These are the changes most often declined after the work is done. A bug fix
@@ -29,29 +25,54 @@ npx playwright install chromium   # only needed for the e2e tests
 npm run dev                       # landing page at /, editor at /app/
 ```
 
-The desktop app is a separate package with its own install; see
-[apps/desktop/README.md](apps/desktop/README.md). The ST oracles, WSL and the PLC-in-the-loop scripts
-([docs/cli.md](docs/cli.md)) are optional: CI runs them, and you don't need them to contribute.
+The browser and headless project runner use the checked-in WebAssembly modules. Node is enough for normal web
+development, part authoring and project tests. The [Windows desktop app](docs/native-desktop.md) builds native Rust
+libraries and has separate prerequisites.
+
+The ST oracles, WSL and the PLC-in-the-loop scripts in [docs/cli.md](docs/cli.md) are optional.
+
+## Rebuilding the Engine
+
+For changes to the Rust modules, install Rust with Cargo and run
+`rustup target add wasm32-unknown-unknown` once. Run the relevant build from the repository root.
+
+| Change | Command | Output to include with the source |
+|---|---|---|
+| Runtime, kernel, motion, guided or contact physics, PLC compiler | `npm run build-engine` | Generated modules in `src/core/`, `src/sim/` and `src/plc/`, plus the contact Wasm and hash in `engine/contact/` |
+| Renderer or shaders | `npm run build-renderer -- --setup` on first use, then `npm run build-renderer` | WebGPU and WebGL 2 Wasm, bindings and hashes in `engine/renderer/web/` |
+
+Both builds use `engine/motion/` and include the workspace manifest and lockfile in their
+source checks. Run both after changing those shared inputs. The renderer setup installs the
+matching `wasm-bindgen` CLI under `engine/target/`. Include any updated third-party notices
+from the build. The normal `npm run build` packages the existing modules.
+
+`npm test` checks the source and artifact hashes without compiling Rust. To run the checks
+separately, use `npm run build-engine -- --verify-source` and
+`npm run build-renderer -- --verify-source`. For simulation changes, `npm run build-engine -- --test`
+also builds and tests the Rust code and checks [native replay](docs/native-replay.md).
+See [renderer verification](docs/renderer-parity.md) for the GPU checks.
 
 ## Before Opening a Pull Request
 
-Run `npm run check`. It runs every check CI runs that needs no browser, keeps going past a failure,
-and ends with a summary of what failed; `npm run check -- --quick` skips the production build and
-the collab server's tests. CI runs the same checks on every push and pull request. What it runs:
+Run `npm run check` for the checks below. It runs the remaining checks after a failure and
+summarizes failures at the end. For a shorter local run, `npm run check -- --quick` skips
+the production build and the collaboration server's tests.
 
 ```sh
-npm run lint                     # eslint, which also enforces the layer boundaries below
 npm run health                   # lint plus checks for new import cycles and hook dependency warnings
 npm run typecheck                # tsc -b
 npm test                         # vitest unit tests
+npm run test:cli                 # subprocess CLI integration tests
 node scripts/library-corpus.mjs  # listed library parts still run (downloads them, so needs the network)
 node e2e/verify-repo-self-contained.mjs  # no tracked file imports a file the repo doesn't carry
 (cd server && npm ci && npm test)        # the collab server's tests
 npm run capabilities -- --check  # the published ST capability list matches the engine
 npm run build-part-sdk -- --check  # packages/part-sdk matches src/core
-npm run build-parts -- --check   # built parts match their part.js sources
+npm run build-parts -- --check   # compiled parts match their behavior.oips sources
 npm run bake-walls -- --check    # the baked wall lighting is current
 npm run test-project -- examples/projects/start-stop-motor  # the worked example project
+node scripts/check-test-project-package.mjs  # standalone runner matches test-project
+node scripts/audit-deps.mjs      # checks shipped dependencies against the npm registry
 npm run build                    # production build, also checks the asset and JS size budgets
 ```
 
@@ -60,19 +81,17 @@ with [the baseline](scripts/health-baseline.json). A new cycle group or hook war
 findings, run `npm run health -- --update` to remove them from the baseline. This command refuses to accept new findings.
 File length warnings remain advisory.
 
-If your change touches rendering, physics or the editor UI, also run the end-to-end gates with
-`npm run build && npm run gates`. They need a real GPU and a quiet machine, and take a while (on
-Linux without a GPU they fall back to slow software rendering). If you can't run them, say so in
-the PR and a maintainer will run them before merging.
+Prioritize simulation accuracy in permanent tests. For example, check how far a box travels at a
+known belt speed after it settles. Check routine UI changes in the app or run a focused browser
+script directly, such as `node e2e/verify-first-load.mjs`.
 
-A few unit tests measure speed: `src/plc/scanSpeed.test.ts` holds the PLC engine to a minimum
-speed relative to its reference implementation, and some long demo-scene tests have time limits.
-On a slow or busy machine they can fail for reasons unrelated to your change. Before treating one
-as a regression, close other heavy programs and rerun just that file
-(`npx vitest run src/plc/scanSpeed.test.ts`).
+For changes to rendering, physics or essential editor workflows such as saving projects or showing
+live PLC values, also run `npm run build && npm run gates`. These checks need a real GPU and a quiet
+machine. If you can't run them, say so in the PR and a maintainer will run them before merging.
 
-If users or part authors would notice your change, add a line under "Unreleased" in
-[CHANGELOG.md](CHANGELOG.md).
+The PLC budget test measures how compilation and diagnostics scale when a program grows from
+400 to 1,600 stations. Some demo-scene tests also have time limits. On a busy machine, rerun a
+failing timing test in isolation. For the PLC budget, run `npx vitest run src/plc/largeProgramBudget.test.ts`.
 
 If the typecheck passes locally but fails in CI, delete the `.types/` folder and run it again:
 `tsc -b` caches results there and the cache can go stale.
@@ -84,32 +103,29 @@ import which. A lint error about imports usually means the code is in the wrong 
 
 | Layer | What it holds | May import |
 |---|---|---|
-| `src/core/` | simulation, scene and PLC logic with no UI | nothing below: no DOM, three, React or Jolt |
-| `src/sim/` | physics stepping | `core`, `jolt-physics`, `plc` |
-| `src/render/` | the three.js scene | `core`, `three` |
+| `src/core/` | simulation, scene and PLC logic with no UI | nothing below: no DOM, graphics, React or physics bindings |
+| `src/sim/` | part execution, controller integration, physics and frame publication | `core`, Rust simulation modules, `plc` |
+| `src/render/` | scene tables, viewport and input | `core`, asset decoders, Rust renderer |
 | `src/editor/` | the React UI | anything |
-| `src/plc/` | the PLC engine: IEC 61131-3 Structured Text and ladder | `core` |
+| `src/plc/` | IEC languages, compiler bindings and typed PLC execution | `core` |
 | `src/collab/` | Yjs live editing | `core`, `editor`, `yjs` (not `plc`, `sim` or `render`) |
 
 `core` is shared by the browser and desktop app, so it has to stay portable and deterministic.
-Put new code in the lowest layer it fits in: for example, don't import `three` into `core` just
-to compute a matrix. [docs/architecture.md](docs/architecture.md) explains how the browser and
+Keep shared transforms in [affine.ts](src/core/geometry/affine.ts). [docs/architecture.md](docs/architecture.md) explains how the browser and
 desktop versions share the same core.
 
 Outside `src/`: `index.html` (the landing page), `app/` (the editor), `plc/` (the generated PLC
 language page) and `guides/` are the website's pages. Vite builds each one at the URL its folder
-names, which is why they sit at the repo root. `apps/desktop/` is the Electron app, and `server/`
-is the live-collaboration server.
+names, which is why they sit at the repo root. [`engine/`](engine/) holds the Rust sources.
+`apps/native/` is the Windows desktop app and `server/` is the live-collaboration server.
 
 ## Rules to Know
 
 Breaking these causes bugs that the tests won't catch. [AGENTS.md](AGENTS.md), the guide for AI
 coding agents, has the full list with the reasoning behind each one.
 
-- In `src/render/`, don't `dispose()` a geometry, mesh or texture: use `retireGeometry()`,
-  `retireInstancedMesh()` or `retireTexture()` from [src/render/gpuRetire.ts](src/render/gpuRetire.ts).
-  WebGPU render bundles hold references to them, and freeing one early silently blacks out the
-  viewport. Materials are fine to dispose.
+- Update the viewport through [SceneTable](src/render/scene/table.ts). Resolve numeric rows at submission
+  because a table resize can move them. The Rust viewer owns GPU resources and recorded commands.
 - Keyboard shortcuts go in [src/core/keymap.ts](src/core/keymap.ts), never an inline `e.key`
   check, so they show up in the shortcuts panel. Movement keys like WASD use `e.code` so they
   work on non-QWERTY keyboards.
@@ -128,8 +144,9 @@ coding agents, has the full list with the reasoning behind each one.
 - The PLC engine implements a subset of IEC 61131-3, a subset of the PLCopen motion function
   blocks and the PLCopen XML 2.01 exchange format. It is not certified. Vendor systems are
   connection targets, never the specification.
-- Commercial vendor software (an IDE, a PLC runtime, a SCADA) is not used to develop or test this
-  project: its checks use open-source tools only.
+- Develop and test against open-source tools. The [vendor boundary](AGENTS.md#vendor-boundary-copyright-and-eula)
+  permits a limited connection check with a licensed runtime. Ask before starting a vendor
+  service or changing its run mode.
 - Never commit a file a vendor's tool produced, a customer's program, or names or logic taken from
   one.
 - A vendor's product name identifies that product, never a feature of ours. Don't copy a
@@ -149,10 +166,9 @@ npm run preview:slow                # the same, on a throttled connection
 
 ## End-to-End Tests
 
-The `e2e/` folder has about 400 Playwright scripts, each run directly with node (for example
-`node e2e/verify-first-load.mjs`). Each starts its own dev server and shuts it down when done;
-if you're running a lot of them, start one shared server first with `npm run e2e:server` and
-they will all use it.
+Run individual Playwright scripts with Node, for example `node e2e/verify-first-load.mjs`.
+For a batch of development checks, start a shared server with `npm run e2e:server`.
+Checks that need a production build or an isolated server manage their own.
 
 Results can be unreliable if you edit files in `src/` while tests are running, because the dev
 server reloads the page mid-test. For screenshots of the 3D scene, use `cleanShot()` from
@@ -162,18 +178,15 @@ those shots, and `--beside <earlier.mp4>` sets it beside one made before your ch
 
 ## Making Parts
 
-Every catalog part is a package built with the [part SDK](packages/part-sdk/), so adding one
-doesn't change the engine. Start with [docs/part-authoring-guide.md](docs/part-authoring-guide.md),
-and update it if you add something to the SDK. Part scripts must be deterministic: the system
-clock, random numbers, network access and timers are rejected at compile time, so use
-`ctx.simTime` and `ctx.rng()`.
+Start with the [part author's guide](docs/part-authoring-guide.md). Update it when extending
+OIP Script or the [JavaScript part SDK](packages/part-sdk/). Keep part behavior deterministic.
+In JavaScript callbacks, use `ctx.simTime` and `ctx.rng()` for simulation time and random values.
 
-A built-in part's source is its `part.js` (and the `examples/parts/_shared/` modules it imports);
-its `behavior.ts` and `rig.json` are output, rebuilt with `npm run build-parts -- <dir>`. After
-changing a built-in part (anything under `examples/parts/`, or a model or texture a part uses), run
-`npm run parts:record`. Projects keep their own copy of every part version ever shipped, so the
-repo keeps records of each one: it rebuilds the parts, re-bakes changed assets and adds the new
-version's behavior hash and corpus entry. Commit what it writes along with the part.
+For catalog parts, edit `behavior.oips` and `rig.json` directly. The script's `draw` block
+defines the visual geometry. Run `npm run build-parts` to refresh the OIP Script compiler cache.
+After changing a built-in part, model or texture, run `npm run parts:record` and commit the
+generated changes with the source. Each project keeps a copy of the parts it uses. The
+repository keeps a compatibility record for every shipped version.
 
 Quick headless checks, no browser needed: `npm run catalog` (parts and their PLC signals),
 `npm run check-st -- <path...>`, `npm run validate-project -- <path>`,
@@ -184,30 +197,32 @@ Quick headless checks, no browser needed: `npm run catalog` (parts and their PLC
 Read the relevant design doc before making big changes to a system:
 
 - [architecture.md](docs/architecture.md)
+- [Simulation runtime and physics selection](docs/unified-engine.md)
+- [PLC compiler and typed execution](docs/plc-typed-storage.md)
 - [scene-composition.md](docs/scene-composition.md)
 - [collab.md](docs/collab.md)
-- [three-coupling.md](docs/three-coupling.md) (read this before upgrading three.js)
+- [Renderer architecture and parity tests](docs/renderer-parity.md)
 - [cdn-runbook.md](docs/cdn-runbook.md)
+
+## Small fixes and translations
+
+A focused fix for a typo or a confusing label is welcome. For a missing translation, pick a language
+from [the shipped packs](src/editor/locales/) and run `node scripts/i18n-extract.mjs --missing fr`
+with its tag. The command prints the untranslated messages in English. Translate the entries you
+want to contribute in `src/editor/locales/locale-fr.json`, keeping the keys and placeholders intact.
+Include all forms of each plural you translate. Other messages can stay in English.
+
+Run `node scripts/i18n-extract.mjs --missing <tag>` to inspect untranslated entries. If you use AI, review the wording in
+the app and mention the tool in your pull request.
 
 ## AI-Assisted Contributions
 
-This project is developed with AI coding assistants, under human review. [AGENTS.md](AGENTS.md) is
-the guide for agents working in the code, and most of it is useful to people too. Changes are
-judged by verification, not by who typed them: the unit tests, the end-to-end gates, and the PLC
-engine checked against open-source compilers and a real OpenPLC runtime
-([docs/st-conformance.md](docs/st-conformance.md)).
+AI-assisted contributions are welcome. Review the entire change, run the checks above and
+be ready to explain the result. Open issues and pull requests yourself. In the PR, describe
+which tools you used, what they helped with and how you verified the change.
 
-AI-assisted contributions are welcome on the same terms as any other:
-
-- **Say so.** Note in the PR description which tools you used and for what.
-- **You're responsible for the change.** Understand it well enough to explain and defend it in
-  review; "the AI wrote it" isn't an answer to a review question.
-- **Keep it reviewable.** No large generated PRs that nobody has read, and no PRs or issues opened
-  by an autonomous agent. Open an issue first for anything big.
-- **Point your assistant at the contributing skill.**
-  [.claude/skills/contributing/SKILL.md](.claude/skills/contributing/SKILL.md) is the short form of
-  this page for an agent preparing a pull request.
-- **Verify it.** It passes the checks above, and the PR says how you tested it.
+Give your assistant [AGENTS.md](AGENTS.md) and the
+[contributing skill](.claude/skills/contributing/SKILL.md) for repository conventions and the review process.
 
 ## Pull Requests
 

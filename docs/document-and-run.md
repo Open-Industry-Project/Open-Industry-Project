@@ -1,4 +1,4 @@
-# Document and run - what counts as an edit
+# What counts as a document edit
 
 > Related: [scene-composition.md](./scene-composition.md) (the document model),
 > [collab.md](./collab.md) ("shared design, personal run"), [project-tests.md](./project-tests.md).
@@ -7,24 +7,16 @@
 
 **Only authoring writes the document. Operating a device, or the run itself, never does.**
 
-"The document" is what a user saved: the scene's parts and settings, its program, its project. An *edit*
-changes it, and only an edit may produce the consequences of one: an undo step, an autosave, a
-project-folder write, a line in a room's edit feed, and a demo fork (the first edit of the `?scene=demo`
-view makes it a project of the user's own).
-
-The rule is easy to break without deciding to. Each of these breaks it, and the gate below prevents them:
-the walking character's Use saving a gate's `open` and forking the demo; the editor's C doing the same;
-pressing Stop after clicking a moving box forking it; moving a promoted box mid-run becoming an undo step;
-undo after Stop bringing the run's box back as saved content.
+The document contains the saved scene, settings and program. Edits can create an undo step, trigger
+autosave or folder sync, appear in a shared project's edit feed or turn the demo into a personal copy.
+Using a gate, moving live cargo and stopping a simulation must leave the saved design unchanged.
 
 ## The edit gate
 
-What counts as an edit is decided in one place, not by the write path a gesture happens to call.
+`documentOf(scene)` in [storeDocument.ts](../src/editor/store/storeDocument.ts) returns the saved
+design by excluding two kinds of run state.
 
-- **`documentOf(scene)`** ([storeDocument.ts](../src/editor/store/storeDocument.ts), called through
-  `RunOwnership.documentOf`, which the store holds as `run` with its live-cargo seam and designed poses) is the
-  scene minus what the current run owns,
-  the store's one definition of "run-owned". Two things:
+- **Run state** is tracked by `RunOwnership` in the store.
   - **Parts the run owns**: the ids in `LiveCargoHost.runScopedIds()` and their subtrees. A box someone clicks,
     band-selects or picks up mid-run is promoted to a part so the editor can address it. Cargo dropped or
     copied onto a running line is created as one. Stop deletes all of it.
@@ -56,22 +48,20 @@ What counts as an edit is decided in one place, not by the write path a gesture 
 The gate can't see intent. A gesture that writes a real param *is* a document change, and no mechanism can
 tell it from authoring. The rules below cover that half.
 
-## Use operates; the Inspector authors
+## Operating a device and editing its starting state
 
-A device's hand state (the gate's `open`, a blade stop's `active`) is declared with `useParam`. The param is
-the state a run **starts** from, and only the Inspector writes it. Use (C in the editor, E while walking)
-operates the device:
+A device declares a setting such as a gate's `open` or a blade stop's `active` through `useParam`.
+Edit this setting in the Inspector to change the starting state. Press C in the editor or E while
+walking to operate the device.
 
 | When | What Use does | Kept until |
 |---|---|---|
 | Running | `ctx.used()` to the behavior | Stop |
 | Stopped (C in the editor, or E walking) | `ctx.used()` to a **live session** of the behavior (`IdleUseSession`, `controller.useSessions`): the device moves and stays the way a press leaves it | Reset, Play, an edit to that part, or the device coming back to its design |
 
-Stopped, C and E are one model. What a press leaves a device doing is session state, not the
-document, so the Inspector says so ("Operated by Use", `state.usedIds`) and offers Reset. The viewport never
-silently disagrees with it. A live session avoids two failures. Playing a recorded stroke that always comes
-home means a press can't leave a gate open. Rebuilding state by replaying a count of presses fails for a
-device whose response takes time (the E-stop).
+When stopped, both keys operate the same session. A gate can stay open after a press and a timed
+device can complete its stroke. The Inspector shows **Operated by Use** (`state.usedIds`) and offers
+**Reset** to return to the design.
 
 `useParam` parts must `ctx.report` the param with the state they are actually in. The package build refuses
 one that doesn't, the same contract `setpointFor` makes. The Inspector's live readout uses it.
@@ -80,25 +70,21 @@ one that doesn't, the same contract `setpointFor` makes. The Inspector's live re
 store, overlaid on the view-only scene in `editTargetViewScene`, dropped when walk mode ends. (Dock doors stay
 walk-only: a leaf belongs to the building and has no Inspector field to show a held state against.)
 
-## Collab draws the same line its own way
+## Shared projects
 
-In a room each client runs its own sim ([collab.md](./collab.md)), so the bridge keeps its own copy of the rule
-(`authoredCargoView`). While a client runs, cargo the doc doesn't hold never reaches it, and cargo it does hold
-keeps the **doc's pose**, with everything else about the box passing through. Stop re-asserts the doc. A box
-carried by a group this change moved follows it into the doc, so peers see the load move with its group. It
-does not use the store's `runScopedIds`, because "cargo the doc doesn't hold" is the right test from the
-room's side. Pinning by pose keeps one person's physics from teleporting everyone else's boxes.
+Each participant in a [shared project](./collab.md) can run a local simulation. The bridge
+(`authoredCargoView`) excludes cargo absent from the shared document and preserves the designed
+pose of placed cargo. Dragging a running box leaves peers' boxes in place. Editing the box's
+settings or moving its parent group updates the shared document.
 
-Solo and rooms agree on every case. A placed box dragged mid-run is not an edit in either, and a box's settings
-edited mid-run are an edit in both.
+## Saving a project and replaying a run
 
-## Limitations
+A new run starts from the design with fresh part state and PLC memory. A project save excludes live
+cargo and current poses. [Recordings and branches](project-tests.md) let you inspect a run or continue
+from a verified step in a separate simulation.
 
-- A run cannot be saved or resumed. Every Play starts from the document: bodies at rest, the PLC at its
-  initial values, and each part's private state (an AGV's route step, a spawner's count) fresh.
-- Run-owned cargo lives in `scene.parts` beside the document's parts, so selection, the gizmo, the Inspector
-  and the other tools address it by part id. The gate, not a separate run layer, keeps it out of the document.
-  A consumer of `scene.parts` that reads run boxes must handle them itself.
+Run-owned cargo shares `scene.parts` with the design so the Inspector, selection tools and gizmo can
+address it by part id. Consumers that need only the design should use the document view.
 
 ## Gates
 
@@ -107,8 +93,5 @@ edited mid-run are an edit in both.
   carrying its box, on the demo; control: a conveyor moved mid-run does fork.
 - [verify-walk-session.mjs](../e2e/verify-walk-session.mjs) (curated): walking and the editor's C never fork;
   control: an Inspector edit does.
-- [verify-idle-use.mjs](../e2e/verify-idle-use.mjs) (C latches, sweeps, the Inspector's notice and Reset, Play starts
-  from the design, an edit ends the session), [verify-pilot-idle-use.mjs](../e2e/verify-pilot-idle-use.mjs) (E, and
-  C continuing the same session after walk mode).
 - Unit: the "edit gate" and "placed boxes mid-run" blocks in `store.test.ts`; `authoredCargoView` in
   `collab.test.ts`; `IdleUseSession` in `idlePose.test.ts`; the `useParam` report rule in `validatePart.test.ts`.

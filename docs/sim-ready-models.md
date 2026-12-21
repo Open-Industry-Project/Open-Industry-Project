@@ -1,30 +1,30 @@
 # Sim-ready models: a rig carried in a glTF file
 
-A model exported for simulation can say what each of its nodes is: this box is a collider, this one is a conveying
-deck, this node turns about this axis between these limits, this point is a photo-eye. Written in OIP's convention,
-such a model imports as a whole part at once, instead of a rig typed by hand around it.
+Add `extras.oip` to a glTF scene and its nodes to import a complete rig from a
+GLB file. For example, a model can specify the collision boxes, conveying deck,
+joint axes and limits, and sensor positions of a machine.
 
 The convention adds no new meaning. A node's `extras.oip` holds fields of the rig manifest
 ([packages/part-sdk/manifest.d.ts](../packages/part-sdk/manifest.d.ts) `RigLink`, `RigJoint`, `PartPort`), under
 the same names and with the same meaning. The node's place in the tree and its transform supply what a link's
 `parent`, `offset` and `quat` would. The Part SDK is the one reference for what each field does.
 
-A model that describes itself in another author's names is mapped onto this convention by a script outside the
-repository, reading `npm run inspect-glb -- <file> --json` and writing `extras.oip`. Nothing in the tree reads a
-third party's names.
+For models with other metadata, inspect the nodes with
+`npm run inspect-glb -- <file> --json`. Map the fields to `extras.oip` outside
+this repository before importing.
 
 ## The file
 
 A GLB in metres, +Y up, as glTF requires. The scene's `extras.oip` says the file follows the convention:
 
 ```json
-"scenes": [{ "nodes": [0], "extras": { "oip": {
+{ "scenes": [{ "nodes": [0], "extras": { "oip": {
   "v": 1,
   "id": "acme.metal-detector",
   "name": "Metal detector conveyor",
   "origin": "Origin",
   "conveyor": { "bed": "straight", "surface": "belt" }
-} } }]
+} } }] }
 ```
 
 - `v`: the convention's version, 1. The import refuses another.
@@ -112,33 +112,46 @@ behavior uses.
 
 ## The import
 
-- `npm run import-model -- machine.glb [--out <part-folder>] [--id <id>] [--update] [--force] [--json]` writes a
-  part folder: `manifest.json` with the rig, the bounds measured from the drawn meshes, the ports, the conveyor and the
-  materials;
-  the model under `assets/`; and a `behavior.js` that does nothing yet, with a comment listing the joints, beams,
-  zones, lamps and decks (in the order `ctx.setSurfaceVelocity` takes them). It then runs `check-part` on the folder.
-  `--update` rewrites the rig, bounds, ports, conveyor, materials and model of a folder that already holds the part, and keeps
-  its `behavior.js` and the rest of its manifest, so a re-exported model comes back without losing the script.
-  It also keeps the links, joints, ports and materials the author added: it reads the folder's earlier model (the
-  `assets/<sha256>.glb` the manifest names) again, and whatever that model does not make is the author's
-  (`keepAuthored`). A link the model makes comes from the new model, and the output notes one the author had
-  changed, since that change belongs in the model. A name of the author's that the new model now makes too stops the
-  update. When the earlier model is gone, the update stops too; `--force` replaces the whole rig with the new model's.
+Run the importer from the repository root.
+
+```sh
+npm run import-model -- machine.glb --out parts/metal-detector
+```
+
+A new folder contains `manifest.json`, the model under `assets/` and a starter
+`behavior.js`. The script lists joints, beams, zones, lamps and decks but does
+not drive them. The importer runs `check-part` on the resulting folder.
+Use `--json` for a machine-readable report.
+
+To reimport a changed model, pass `--update` with the same output folder.
+The importer keeps the existing `behavior.js` or `behavior.oips`. It compares
+the previous GLB with the manifest to distinguish imported details from links,
+joints, ports and materials you added (`keepAuthored`).
+
+- Change model-derived links in the GLB itself. The importer restores those links
+  from the new GLB and reports any local overrides it replaces.
+- If a new model name conflicts with an authored name, resolve the conflict before
+  retrying. If the original GLB is missing, restore it from a backup.
+- **`--update --force` replaces the entire rig**, including hand-authored links.
+  Back up the part folder first.
+
+The editor has two more import routes.
+
 - Import part in the Parts dock makes a sim-ready GLB a new part and opens it.
-- The `import_model` agent tool does the same when it is given a path and no `id` or `link`.
+- The `import_asset` agent tool does the same when it is given a path and no `id` or `link`.
 
 All three call one pure function, `simReadyPart` in
 [src/core/parts/simReadyRig.ts](../src/core/parts/simReadyRig.ts), on the parsed glTF JSON.
 
 ## Left out
 
-- Behavior: what a machine does is code (`step()`), and the convention carries no logic.
+- Implement machine logic in [OIP Script or JavaScript](part-authoring-guide.md).
 - PLC tags, cycle steps, product definitions and timing tables. The machine's documentation keeps them, and the
   behavior and program are written from it.
 - A friction pair. OIP's contacts take one coefficient, so `friction` is one number. An exporter with a static and
   a dynamic value writes the dynamic one: on a solid as its `friction`. A deck's is the default of the conveyor's
   `frictionParam`, which the import declares at its surface kind's grip: set it after the import with
   `npm run edit-rig -- <part-folder> --defaults <param>=<value>`.
-- The glTF physics extensions (`KHR_physics_rigid_bodies`, `KHR_implicit_shapes`). They are Khronos drafts and are
-  not read; the import says when a file uses them. Everything they would carry can be written in `extras.oip`.
+- The importer reports `KHR_physics_rigid_bodies` and `KHR_implicit_shapes` but
+  does not read them. Declare supported physical features in `extras.oip`.
 - A node's own scale on a moving frame: frames are rigid, and only a collider box takes its node's scale.

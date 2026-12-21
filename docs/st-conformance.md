@@ -1,18 +1,28 @@
-# ST conformance: what this engine is, and what it is not
+# PLC language coverage
 
-This document explains the subset. The published lists are generated: `npm run capabilities` probes the live
-compiler and writes [public/st-capabilities.json](../public/st-capabilities.json) for agents and
-[plc/index.html](../plc/index.html), served at `/plc/`, for visitors (it covers ladder too, see
-[ladder.md](ladder.md)). Every verdict in them comes from `compile()`, and CI fails if either is stale
-(`npm run capabilities -- --check`), so where they disagree with this file, they are right.
+The simulator implements a subset of IEC 61131-3. It is not certified. The [2025 edition](https://webstore.iec.ch/en/publication/68533)
+and its [public preview](https://www.plcopen.org/application/files/6017/5135/9016/info_iec61131-3ed4.0b.pdf)
+identify subjects for the [coverage report](../plc/index.html#coverage). These examples and expected values
+are our own. Counts describe the tests. They cannot establish a percentage of the standard.
 
-oip-web runs a **subset of IEC 61131-3 Structured Text**. It is not a compliant implementation and does not
-claim to be: there is no compliance statement against the standard's feature tables and no PLCopen
-certification, and the missing parts of the configuration layer (below) mean base-level ST is not complete.
+Run `npm run capabilities` to inspect the current engine. Every accepted example runs on the typed controller,
+including those with portability caveats. Each must produce the expected values before and after separate
+Structured Text and PLCopen XML round trips. The [test data](../public/st-capabilities.json) records the inputs, elapsed time,
+restart operations and expected values. One scan means a call to `CompiledProgram.scan`, which offers every
+task one turn. Scheduler tests separately check release times, ordering and event sampling.
 
-The claim it makes is narrower and checkable: **within the subset, a program behaves the way a real IEC
-runtime would**, so ST written against the simulator mostly or fully copy-pastes onto a physical PLC. This
-document is the ledger behind that claim: the subset boundary, the divergences, and how each is checked.
+The [scalar conversion cases](../src/plc/conversionCases.ts) supply a representative input and expected
+tag value for every advertised source and destination pair. [The tests](../src/plc/conversionCases.test.ts)
+check those values before and after ST and PLCopen XML exchange. They also check that unlisted
+conversion pairs are rejected. One value per pair
+cannot establish behavior over a type's entire range.
+
+The [subjects and test traces](../scripts/lib/iec-coverage.mjs) link the [compiler probes](../scripts/capabilities.mjs)
+to the public page at `/plc/`. A missing subject, unexpected refusal, changed output or failed round trip stops
+generation. Use `npm run capabilities -- --write` to regenerate the page and JSON. CI checks both with
+`npm run capabilities -- --check`. The [ladder](ladder.md) and [chart and block diagram](plc-diagrams.md)
+guides cover graphical editing. Round trips use this project's readers and writers. External tests have their
+own coverage and limitations.
 
 ## How the claim is checked
 
@@ -20,7 +30,7 @@ document is the ledger behind that claim: the subset boundary, the divergences, 
 |-------|----------------|-------|
 | Unit suite | Behaviour of each language feature | [src/plc/plc.test.ts](../src/plc/plc.test.ts) |
 | Golden corpus | Expected values derived by hand from IEC 61131-3 and checked against the open-source oracles below, never taken from running our own engine | [src/plc/conformanceCases.ts](../src/plc/conformanceCases.ts) |
-| Differential | The typed engine every program runs on and the AST walker, its reference, agree on everything each holds after every scan | [src/plc/scanEngines.test.ts](../src/plc/scanEngines.test.ts), [docs/plc-typed-storage.md](plc-typed-storage.md) |
+| Scan invariants | Values stay within their declared type after scans, writes and forces | [src/plc/scanEngines.test.ts](../src/plc/scanEngines.test.ts), [docs/plc-typed-storage.md](plc-typed-storage.md) |
 | **External oracle (2nd ed.)** | The goldens themselves are right: the corpus is replayed through MATIEC (`iec2c`), a real IEC compiler | [scripts/oracle-matiec.mjs](../scripts/oracle-matiec.mjs), [.github/workflows/st-oracle.yml](../.github/workflows/st-oracle.yml) |
 | **External oracle (3rd ed.)** | The edition boundary: a 3rd-edition compiler builds what MATIEC refuses only for being old; with `--execute`, every case it compiles is built with g++, run scan by scan and diffed against the goldens, its known gaps listed in `RUN_GAPS` | [scripts/oracle-strucpp.mjs](../scripts/oracle-strucpp.mjs), [src/plc/oracleStrucpp.ts](../src/plc/oracleStrucpp.ts) |
 | **External oracle (interchange)** | Every exported document is valid against PLCopen's own TC6 schema | [scripts/oracle-plcopen.mjs](../scripts/oracle-plcopen.mjs) |
@@ -143,51 +153,87 @@ output builds; it refuses a `STRING` stored into a `WSTRING`. Its runtime has no
 for the type, so those programs compile and then fail to build, and it reads no `WSTRING[n]`. MATIEC refuses
 the mixing cases of an assignment and a comparison that hold no literal, which stay in the replay. A string
 function given one of each is withheld too, since MATIEC's `CONCAT` refuses any WSTRING and so says nothing about
-mixing. Every other WSTRING case is withheld with this diagnosis and held to its goldens on both scan engines,
-and export warns when a program uses the type.
+mixing. The [conformance suite](../src/plc/conformance.test.ts) checks the remaining WSTRING cases
+against their hand-derived results in-process. Export warns when a program uses the type.
 
 ### BCD: the standard disagrees with itself
 
-This engine has the signed pair `BCD_TO_INT` / `INT_TO_BCD`. IEC's normative conversion table defines BCD over
-unsigned integers only (`BCD_TO_USINT` / `_UINT` / `_UDINT` and reverses; packed BCD has no sign, which is why the
-encoder returns 0 for a negative input), and MATIEC implements that set, rejecting `BCD_TO_INT` as a syntax error.
-The informative Annex F uses the signed spelling (`WEIGH`: `INT_TO_BCD(BCD_TO_INT(gross_weight) - tare_weight)`;
-`GRAVEL` likewise), which is the pairing [builtins.ts](../src/plc/builtins.ts) implements; the
-[import oracle](../scripts/oracle-import.mjs) replays both files, and MATIEC fails on its own vendored copy.
-STruC++ 0.6.2 builds the case. So it is an `editionReject`, checked both ways on every push. This engine does not
-provide the unsigned names, so no single BCD spelling compiles both here and on a strict 2nd-edition toolchain:
-**a program bound for such a toolchain needs its BCD calls changed to the unsigned names by hand.**
+Packed BCD uses four bits per decimal digit. The engine supports both the unsigned conversion family and
+the signed pair from Annex F. [MATIEC's conversion library](https://github.com/beremiz/matiec/blob/master/lib/C/iec_std_functions.h)
+uses unsigned integers. Its compiler rejects `BCD_TO_INT`, including in its own copies of the `WEIGH` and
+`GRAVEL` examples. The [import oracle](../scripts/oracle-import.mjs) replays both. STruC++ 0.6.2 builds the
+signed pair, which the conformance corpus checks as an `editionReject`.
+
+- `USINT_TO_BCD`, `UINT_TO_BCD`, `UDINT_TO_BCD` and `ULINT_TO_BCD` produce a bit string of the same width
+  here. Name the width explicitly when it matters. For example, `UINT_TO_BCD_DWORD(12345)` keeps all five
+  digits, while `UINT_TO_BCD(12345)` keeps the last four in a `WORD`. `BCD_TO_UINT` selects the integer
+  result, and `DWORD_BCD_TO_UINT` also requires a `DWORD` input. All four widths work in either direction.
+- `IS_VALID_BCD` checks every digit before conversion. The unsigned decoder returns zero if any digit is
+  greater than nine. The signed `BCD_TO_INT` counts a malformed digit at its raw value, and `INT_TO_BCD`
+  encodes a negative integer as zero. These are simulator choices.
 
 ### What no external compiler can be asked
 
-Some checks cannot go to an external compiler: an out-of-range store is undefined behaviour in C, and a runaway
-loop hangs the replay binary. Those are pinned in-process, on both engines: a loop past `MAX_LOOP_ITERATIONS`, a
-`FOR ... BY 0`, a store outside a subrange and a write outside an array in `builtins.test.ts` ("faults that stop a
-scan"), and the side effect of a call on the decided side of an `AND` in `plc.test.ts` (it needs a FUNCTION
-reaching a global, permissiveness 1). A corpus case whose golden is a fault reaches the external run by shape:
-`npm run st-oracle` reports "expected 0 scan lines, got 1" against its `divergence` field and stays green.
+An out-of-range store is undefined behaviour in C, and a runaway loop can hang an external replay.
+The [PLC tests](../src/plc/plc.test.ts) check watchdog faults, a zero `FOR` step, out-of-bounds writes and the side effects of a call
+on the second operand of `AND` when the first operand already determines the result.
+[Runtime fault tests](../src/plc/rustBlindSpots.test.ts) cover subrange violations.
+When a corpus case expects a fault and the external program completes a scan,
+`npm run st-oracle` reports "expected 0 scan lines, got 1". A recorded `divergence` explains
+a known difference in behavior.
 
 ### Object orientation and references: METHOD, EXTENDS, INTERFACE, REF_TO
 
-IEC's 3rd edition put methods, interfaces and inheritance on function blocks, and added references (`REF_TO`).
-They are implemented in the checker and both scan engines. MATIEC refuses all of it, so
-every OOP case is an `editionReject`; STruC++ 0.6.2 builds each case but the interface variables and the gaps below,
-and `--execute` runs what it builds. Interface variables are checked in-process only.
+The PLC supports classes, methods, interfaces, inheritance and references (`REF_TO`).
+The MATIEC oracle marks its object-oriented cases as `editionReject`. STruC++ 0.6.2 covers the
+function-block and reference cases described below. [In-process tests](../src/plc/oop.test.ts)
+check expected values and faults for classes, namespace lookup, interface variables,
+reference arrays and function-local references.
 
-**The engine implements a subset of IEC 61131-3, a subset of the PLCopen motion function blocks and the PLCopen XML
-2.01 exchange format. It is not certified. A vendor is a connection target, never the specification.** So vendor
-extensions are refused by name, each message naming the IEC form:
+The engine supports subsets of IEC 61131-3, PLCopen motion blocks and PLCopen XML 2.01.
+For unsupported extensions, the diagnostics suggest an alternative where one exists.
 
 | Refused | Message says |
 |---|---|
-| `PROPERTY` (GET / SET) | not part of IEC 61131-3; use a METHOD (or a pair of methods) |
+| `PROPERTY` (GET / SET) | Use separate `PROPERTY_GET` and `PROPERTY_SET` declarations, each ending in `END_PROPERTY`. |
 | `VAR_INST` | not part of IEC 61131-3; declare the variable in the FUNCTION_BLOCK's VAR, where it keeps its value between calls |
 | `REFERENCE TO`, `REF=`, `__ISVALIDREF` | not IEC 61131-3; declare `REF_TO`, give it `REF(place)`, dereference with `^`, compare with `NULL` |
 | `THIS^` | IEC writes `THIS.x`, `THIS.Method()` |
 | `POINTER TO` | not IEC 61131-3; use `REF_TO` |
 | `AND_THEN` | not part of IEC 61131-3; use nested IF statements, or `AND` (which evaluates both sides) |
 | `OR_ELSE` | not part of IEC 61131-3; use IF ... ELSIF statements, or `OR` (which evaluates both sides) |
-| `TYPE B EXTENDS A : STRUCT` | a STRUCT cannot EXTEND another: IEC 61131-3 derives only function blocks and interfaces; declare the base's fields in the struct, or hold the base as one field |
+| `TYPE B EXTENDS A : STRUCT` | a STRUCT cannot EXTEND another. Declare the base's fields in the struct, or hold the base as one field |
+
+**Classes and namespaces.** A `CLASS` has per-instance fields in `VAR` sections and executable code in
+methods. A class can extend one other class and implement several interfaces. A function block can extend
+another function block. Calling an instance as a block (`counter()`) or calling a base body (`SUPER^()`)
+requires a function block. A class field defaults to `PROTECTED` here. Use `VAR PRIVATE` for fields only
+the declaring class can use, or `VAR PUBLIC` to allow access through the instance.
+
+```st
+NAMESPACE Plant
+  CLASS Counter
+    VAR PRIVATE n : DINT; END_VAR
+    METHOD PUBLIC NextValue : DINT
+      n := n + 1;
+      NextValue := n;
+    END_METHOD
+  END_CLASS
+END_NAMESPACE
+
+PROGRAM Main
+  USING Plant;
+  VAR counterA, counterB : Counter; a, b : DINT; END_VAR
+  a := counterA.NextValue();
+  b := counterB.NextValue();
+END_PROGRAM
+```
+
+The two counters keep independent state. Without `USING Plant;`, write `Plant.Counter` for the type.
+`NAMESPACE` scopes types, classes, interfaces, function blocks and functions. Namespaces can nest or use
+a dotted path such as `Plant.Line`. Declare programs, globals and configurations outside them.
+`USING` can import several namespaces at file scope, inside a namespace or after a POU header.
+If two imported namespaces supply the same name, qualify it at the use site. Lookup ignores case.
 
 **THIS and SUPER**: `THIS` with no `^` (`THIS.x`, `THIS.M()`), `SUPER` with one (`SUPER^.M()`, `SUPER^()`), the forms
 STruC++ reads; it refuses `THIS^.x` and `SUPER.M()`.
@@ -202,18 +248,38 @@ STruC++ reads; it refuses `THIS^.x` and `SUPER.M()`.
   derived block runs its own body only (STruC++ generates the same).
 - An interface variable refers to an instance or to nothing (`itf <> NULL`, or `<> 0`); a call through nothing
   faults the scan.
-- A `REF_TO` starts `NULL` and is given `REF(place)`, another reference (`NULL` included) or `NULL`, by assignment
-  or as a block's or method's input. `^` reaches the place: `r^ := r^ + 1`, `p^.id`, `a^[i]`, `drive^.Gain()`
-  (dispatched on the referred instance's class). It compares with `NULL` (`r <> NULL`, `NULL = r`). `REF()` takes a
-  place of exactly the referred type (or a derived block's instance): not a CONSTANT, an expression, a block's
-  output, or a temporary of a method or function the reference outlives. Dereferencing `NULL` faults the scan ("a
-  REF_TO that is NULL was dereferenced"); STruC++'s runtime stops the POU the same way.
-- A method may return a whole structure or named array, by value; an ARRAY of an interface is allowed.
+- A `REF_TO` starts `NULL`. Assign `REF(place)`, another reference or `NULL`, or pass one to a function,
+  function block or method. Dereference with `^` as in `r^ := r^ + 1`, `p^.id`, `a^[i]` or `drive^.Gain()`. The method
+  runs on the referred instance. Dereferencing `NULL` faults the scan. Use `=` or `<>` with `NULL` or with
+  another reference of the same type. Two references are equal when both are null or both point at the same
+  place. To compare the values stored there, check both for null first, then use `r^ = s^`.
+- A reference array (`refs : ARRAY [1..3] OF REF_TO INT;`) starts with each element null. Assign individual
+  elements (`refs[1] := REF(n);`) and dereference by index (`refs[1]^ := 7;`). A whole-array assignment
+  copies the references. Rebinding an element in one array leaves the other array unchanged. This also
+  applies to arrays of interfaces. Functions and methods may return either kind of named array.
+- A reference can point to another reference or an interface variable. With `pp : REF_TO REF_TO INT;`
+  and `pp := REF(p);`, writing `pp^ := REF(n);` changes the target of `p`, while `pp^^ := 6;` writes to
+  `n`. Each `^` checks for null. A reference to an interface variable follows its instance as it changes.
+- `REF()` takes a writable place of the referred type, including an instance of a derived class or block.
+  The checker rejects constants, expressions, block outputs and references that would let a temporary
+  escape its call. A `FUNCTION` can declare a reference in `VAR` or `VAR_TEMP`. It starts null on each call
+  and can refer to a local, the function's copy of an input or the function's result.
+- Functions, function blocks and methods can take references and interfaces as inputs, outputs or
+  in-out parameters. An output (`old => p`) copies the reference or interface into a matching variable.
+  An in-out (`current := p`) reads that variable on entry and can rebind it on return. Functions and methods
+  can also return either type directly. A missing reference result starts as `NULL` on each call.
+- A reference given to another call must point to storage that survives it. The checker conservatively
+  rejects forwarding a function or method's own local reference through an input, in-out or result because
+  it can borrow a temporary. Pass the underlying value as a scalar `VAR_IN_OUT` to change a local in place.
+- Structure fields can hold references and interfaces, including a link to another value of the same
+  structure type. Copying the structure preserves the link. A reference to a temporary cannot be stored
+  in a field that might escape the call.
+- A method may return a structure or named array by value, an interface or a reference to persistent
+  instance storage. Store a returned reference before dereferencing it, for example
+  `ptr := box.Addr(); ptr^ := 7;`. [OOP tests](../src/plc/oop.test.ts) check the lifetime rules.
 
-**Refused by name:** `CLASS`, `NAMESPACE` (PLC code instantiates function blocks, not classes), a reference or an
-interface in a struct field, a FUNCTION declaring a reference, a method returning one, an `ARRAY OF REF_TO` (IEC
-allows it; keep the references as variables of their own), and comparing two references (compare each with
-`NULL`). ABSTRACT, FINAL, OVERRIDE and the access words are enforced. A method named after a standard function
+**Limits.** The checker enforces ABSTRACT, FINAL,
+OVERRIDE and member access. A method named after a standard function
 (`ADD`, `MOVE`) is refused, since a target may read it as the function; export warns about `R` and `S` (the IL
 set/reset operators) as names. Object orientation is not portable to
 targets whose ST has none.
@@ -224,15 +290,43 @@ are withheld from it; no `REF()` of a whole struct or block ("no matching functi
 `NULL <> r`, no `r^.M()`. It builds `REF_TO` an elementary type, `REF()` of an array element or field, a `REF_TO`
 input given `REF()`, a reference or `NULL`, and `r <> NULL`.
 
-**In PLCopen XML**, methods, inheritance and interfaces travel in TC6's `addData`, declared in the file's
+**Property accessors.** A class, function block or interface can declare separate `PROPERTY_GET` and
+`PROPERTY_SET` members. The [public description of edition 4](https://stefanhenneken.net/2025/06/11/iec-61131-3-comparison-of-edition-3-and-edition-4/)
+describes these declarations. Both accessors have the same type. A read calls the getter. An assignment
+calls the setter, which receives the value under the property name. Declare just the getter for read-only
+access. A concrete accessor defaults to `PROTECTED`. Interface signatures are public. Each accessor uses
+the usual method checks for inheritance, access and dispatch. An accessor has no address to give to `REF`.
+
+```iecst
+FUNCTION_BLOCK Gauge
+VAR PRIVATE stored : INT; END_VAR
+PROPERTY_SET PUBLIC Reading : INT
+  stored := LIMIT(0, Reading, 100);
+END_PROPERTY
+PROPERTY_GET PUBLIC Reading : INT
+  Reading := stored;
+END_PROPERTY
+END_FUNCTION_BLOCK
+VAR meter : Gauge; measured : INT; END_VAR
+meter.Reading := 105;
+measured := meter.Reading;
+```
+
+The first scan leaves `measured` at 100. [Accessor tests](../src/plc/properties.test.ts) cover indexed
+instances, an interface and an override that reads the base getter.
+
+**In PLCopen XML**, methods, property accessors, inheritance and interfaces travel in TC6's `addData`, declared in the file's
 `addDataInfo`; each `<data>` holds one element in the namespace `http://www.openindustryproject.org/plcopenxml`,
 with code carried as its ST:
 
 | `<data name=...>` (under `http://www.openindustryproject.org/plcopenxml/`) | where | holds |
 |---|---|---|
 | `functionblock` | the POU's `addData` | `<functionBlock extends="Base" implements="IA,IB" abstract="true" final="true"/>`, each attribute only when it applies |
-| `method` | the POU's `addData`, one per METHOD | `<method name="Run">METHOD ... END_METHOD</method>`: the method's ST, access words and all |
+| `method` | the POU's `addData`, one per method or property accessor | The complete ST declaration, including its access modifier and body. |
+| `fieldaccess` | a function block variable's `addData` | An explicit access modifier on its `VAR` declaration. |
 | `interface` | the project's `addData` | `<interface name="IA">INTERFACE IA ... END_INTERFACE</interface>` |
+| `declaration` | the project's `addData` | the complete ST of a `CLASS`, `NAMESPACE` or file-level `USING` declaration |
+| `using` | the POU's `addData` | the namespaces imported by that POU |
 
 Exported documents still validate against TC6 (free-form `addData`). The importer also reads the addData form
 other tools write (`http://www.3s-software.com/plcopenxml/` names, members as elements), which the export never
@@ -275,6 +369,48 @@ as a TC6 `dataType`; a scalar alias travels in XML as its base type. MATIEC agre
 alias and refuses copies across names or against an in-place array; STruC++ builds the positive cases. A `FUNCTION`
 taking or returning a named array is checked in-process only (MATIEC's C cannot pass an array by value).
 
+**Named type defaults.** An alias, enumeration, subrange or named array can supply its initial value.
+
+```st
+TYPE
+  Amount : INT := 5;
+  Count : Amount;
+  Mode : (Idle, Running, Fault) := Running;
+  Slot : INT(1..3) := 2;
+  Batch : ARRAY [1..3] OF Count := [2(4), 7];
+END_TYPE
+VAR n : Count; extra : Count := 9; row : Batch; END_VAR
+```
+
+Here `n` inherits 5 through the alias, `extra` overrides it with 9 and `row` starts with 4, 4 and 7.
+Defaults also apply to struct fields, array elements and function and method results. The checker validates
+constant expressions, types, subrange limits and element counts even on unused types. PLCopen XML carries
+the default in the data type's `initialValue` and preserves the type name at uses that depend on it.
+
+**Variable-length array parameters.** A `VAR_IN_OUT` parameter on a function, method or function block can
+be declared `ARRAY[*] OF DINT` or `ARRAY[*, *] OF DINT` for two dimensions. All dimensions must be open.
+Each call supplies a writable array of the same rank and element type, including its string capacity.
+Bounds must fit in DINT. Named and anonymous arrays both work. The caller owns the storage.
+Reading an open array before a block has received a binding faults the scan. A restart clears the binding.
+
+```iecst
+FUNCTION IncrementAll : DINT
+VAR_IN_OUT items : ARRAY[*] OF DINT; END_VAR
+VAR i : DINT; END_VAR
+FOR i := LOWER_BOUND(items, 1) TO UPPER_BOUND(items, 1) DO
+  items[i] := items[i] + 1;
+  IncrementAll := IncrementAll + 1;
+END_FOR;
+END_FUNCTION
+```
+
+`LOWER_BOUND` and `UPPER_BOUND` accept fixed arrays too. The dimension number starts at 1.
+The selected bounds are inclusive. An out-of-range subscript or runtime dimension faults the scan.
+Update individual elements of an open array. A whole-array assignment to that parameter is refused.
+The TC6 2.01 exporter preserves the declaration in a derived type name that another reader may not
+understand. See the [executable examples](../src/plc/openArray.test.ts) and the public
+[RuSTy description of open arrays](https://plc-lang.github.io/rusty/technical/internals/05-variable-length-arrays.html).
+
 **Constant array bounds.** A bound may be a named integer CONSTANT or an expression over them
 (`ARRAY [0..ZONES - 1] OF BOOL`). A declaration sees the `VAR_GLOBAL CONSTANT`s and its own POU's earlier
 constants; a `TYPE` or struct field sees only the global ones. A non-constant or backwards bound is refused.
@@ -301,21 +437,35 @@ shared by value.
 **Enumerations and subranges.** `TYPE Mode : (Idle, Running := 10, Fault); END_TYPE` is a type of its own: members
 resolve unqualified, `CASE` selects on them by name, and it never silently becomes an integer. A variable starts at
 its declared value (`m : Mode := Running`); a value from another enumeration is refused. `TYPE Percent : INT
-(0..100); END_TYPE` is enforced on every store: out of range faults the scan (divergence 12).
+(0..100); END_TYPE` is enforced on every store. A value outside the range faults the scan (divergence 12).
+Bounds, defaults and comparisons use exact integers through the full `LINT` and `ULINT` ranges. Without
+an explicit initializer the initial value is zero if the range includes it, otherwise the lower bound.
 
-**`VAR_IN_OUT` binds a place.** An aggregate passes by reference; a scalar is copied in and back out. The argument
-must be a variable of exactly the declared type, since the block writes through it.
+**`VAR_IN_OUT` binds a place.** Functions, methods and function blocks accept writable variables of the
+declared type. An array or struct passes by reference. A scalar is copied in and back out. A function call
+must supply every in-out parameter, even when it omits named inputs. It resolves an indexed destination
+once, before the function runs, and writes scalar results back in declaration order. Partial fields of a bit
+string cannot be passed as function in-out arguments. When a block borrows a call-local array or structure,
+it restores its previous binding on return. This includes arrays forwarded through another in-out parameter.
+
+**Function outputs.** A function can also declare `VAR_OUTPUT` alongside its result. In a named call like
+`total := Measure(value := signal, high => limit);`, `high` is copied to `limit` on return. An output can
+be left unconnected. A connected output needs a writable variable, field or array element of the exact type.
+Positional calls supply only inputs and in-outs. LD and FBD boxes can connect the additional output pins
+alongside the function result. [Graphical function tests](../src/plc/graphicalFunction.test.ts) also cover
+reference outputs and unpowered rungs.
 
 **Every statement ends in `;`**, as the standard and every real compiler require. A block terminator with no `;`
 (`END_IF`) is read as a tolerated input form and written back with it on export
 ([Known permissiveness](#known-permissiveness) item 5).
 
-**Types.** `BOOL`; signed (`SINT`/`INT`/`DINT`/`LINT`), unsigned (`USINT`/`UINT`/`UDINT`/`ULINT`) and bit-string
-(`BYTE`/`WORD`/`DWORD`/`LWORD`) integers kept apart, the 64-bit ones exact over their whole range (see
-[64-bit integers](#64-bit-integers)); `REAL`, `LREAL`, `TIME`, `DATE`, `TIME_OF_DAY`/`TOD`,
-`DATE_AND_TIME`/`DT` (see [Dates and times of day](#dates-and-times-of-day)), `STRING`, `WSTRING`; with width-correct
-two's-complement wrapping, IEC widening, ties-to-even narrowing, truncating integer division and `MOD` taking the
-dividend's sign.
+**Types.** The engine keeps signed (`SINT`/`INT`/`DINT`/`LINT`), unsigned (`USINT`/`UINT`/`UDINT`/`ULINT`)
+and bit-string (`BYTE`/`WORD`/`DWORD`/`LWORD`) families separate. [64-bit integers](#64-bit-integers) are
+exact over their whole range. Other scalar types include `BOOL`, `REAL`, `LREAL`, `STRING`, `WSTRING`, `TIME`,
+[`DATE`, `TIME_OF_DAY`/`TOD` and `DATE_AND_TIME`/`DT`](#dates-and-times-of-day), and the
+[long time types](#long-durations-and-calendar-values) `LTIME`, `LDATE`, `LTOD` and `LDT`.
+Numeric operations use width-correct two's-complement wrapping, IEC widening, ties-to-even narrowing,
+truncating integer division and `MOD` taking the dividend's sign.
 
 **`ANY_NUM` and `ANY_BIT` do not mix.** Arithmetic (`+ - * / MOD`) is on numbers; `AND`/`OR`/`XOR`/`NOT` and
 shifts/rotates on bit strings. `aByte + 1`, `NOT anInt` and `SHR(anInt, 1)` are type errors naming the conversion
@@ -360,19 +510,44 @@ rest of that scan.
 `$L`/`$N`/`$P`/`$R`/`$T` and a four-hex-digit code unit (`$00E9`); a STRING literal keeps its two-digit `$0D`.
 A single quote is an ordinary character in a WSTRING literal, and a double quote in a STRING literal. The string
 library, the comparisons, `MIN`/`MAX`/`LIMIT` and `SEL`/`MUX` take either kind and answer the kind they were
-given. The two never mix: an assignment, a comparison or a call holding one of each is refused, and the message
-names `WSTRING_TO_STRING` or `STRING_TO_WSTRING`. The `<src>_TO_<dst>` family includes `WSTRING` at both ends
+given. A store can widen `STRING` to `WSTRING` or `CHAR` to `WCHAR`, following the
+[edition 4 conversion changes](https://stefanhenneken.net/2025/06/11/iec-61131-3-comparison-of-edition-3-and-edition-4/).
+Narrowing needs an explicit conversion. Comparisons, overloaded string operations and in-out parameters
+still require a common text type. The `<src>_TO_<dst>` family includes `WSTRING` at both ends
 with the same formats and parsing as `STRING`, and a conversion reads text only of the kind its name says
 (`STRING_TO_INT` of a WSTRING is refused). Length and position count UTF-16 code units, so a character outside
 the basic plane counts as two. That count, and refusing the wrong kind of text in a conversion, are this
 engine's rules.
+
+**Characters and Unicode.** `CHAR#'A'`, `WCHAR#"$03A9"` and `UCHAR#'$01F600'` each hold one character.
+The simulator uses an 8-bit value for CHAR, one non-surrogate UTF-16 unit for WCHAR and one Unicode scalar
+for UCHAR. They start at the null character. Explicit conversions such as `CHAR_TO_BYTE`, `WORD_TO_WCHAR`
+and `UCHAR_TO_DWORD` translate character codes. A conversion from a string takes its first character.
+A conversion to a smaller character type substitutes `?` for a character outside the destination range.
+
+`USTRING[6]` holds up to six UTF-8 bytes. For example, storing `USTRING#'😀éx'` in it keeps `😀é`.
+The string functions count Unicode scalar values. `LEN` returns 2 for this example. The simulator accepts
+six hexadecimal digits after `$` in a Unicode literal. These rules are tested in
+[characters.test.ts](../src/plc/characters.test.ts). The TC6 2.01 reader and writer use derived names for
+the extra character and time types. Other readers need to understand these names.
+
+**Partial access.** Within a bit string, `%X` selects a bit, `%B` a byte, `%W` a word and `%D` a double word.
+Numbering starts at zero from the least significant end. For a DWORD called `status`, writing `status.%W1`
+changes bits 16 through 31. The checker rejects an out-of-range field and requires the containing bit string
+to be wider than the selected byte or word. See [partialAccess.test.ts](../src/plc/partialAccess.test.ts).
+
+**Retention.** A new simulation run or Reload starts cold. In the PLC editor, [Warm restart](plc-typed-storage.md#apply-plc-changes)
+applies a compatible edit to a running or paused simulation. This and a warm restart of the compiled controller keep
+`RETAIN` data including array elements and nested block data. `NON_RETAIN` overrides inherited retention.
+See [restart behavior](plc-typed-storage.md#restart) for exclusions and [warmRestart.test.ts](../src/plc/warmRestart.test.ts)
+for the differences between starts.
 
 **`&` is `AND`**, both in IEC's operator table and used by Annex F; it lexes to `AND` everywhere, and export keeps
 the author's spelling. **`0` and `1` are `BOOL` literals** beside `FALSE`/`TRUE` (the standard's examples write
 `Q : BOOL := 0;`), bare literals only: `INT#1`, an integer variable or `2` still need a conversion.
 
 **Literals.** Decimal, based (`16#FF`, `2#1010_1010`, `8#17`), typed (`INT#5`, `REAL#1.5`, `WORD#16#FF`), duration
-(`T#1m30s`, `TIME#500ms`) and exponent (`1.0E-3`), `_` as a digit separator. An untyped literal takes its type from
+(`T#1m30s`, `TIME#500ms`, `LT#2us1ns`) and exponent (`1.0E-3`), `_` as a digit separator. An untyped literal takes its type from
 context (`si : SINT := 127`, `rsi := si + 1`), through a standard function too (`lr := SQRT(2.0)` is an `LREAL` root); a typed literal that does not fit (`INT#40000`) is rejected.
 
 **Assignments and arguments are type-checked** (stores, initialisers, function arguments, block inputs). Only
@@ -381,10 +556,38 @@ IEC's safe widenings are implicit: up a signed chain, up an unsigned chain, up a
 (`write REAL_TO_INT(...)`).
 
 **Standard function blocks.** `TON`, `TOF`, `TP`, `R_TRIG`, `F_TRIG`, `CTU`, `CTD`, `CTUD`, `SR` (set-dominant),
-`RS` (reset-dominant). None is reserved: a user `FUNCTION_BLOCK` of the same name shadows it, as in IEC. Each keeps
+`RS` (reset-dominant), `RTC` and `SEMA`. A user `FUNCTION_BLOCK` of the same name shadows the built-in block. Each keeps
 its inputs between calls, as a user block does: an input a call leaves out has the value the last call gave it
 (`FALSE`, `0` or `T#0s` before any call gave one), so `t(IN := go, PT := T#2s);` then `t(IN := go);` still times
 2 s. Timers: [Timers read the controller clock](#timers-read-the-controller-clock).
+
+**Semaphore.** `SEMA` follows the [non-preemptive MATIEC block](https://github.com/beremiz/matiec/blob/master/lib/sema.txt).
+`gate(CLAIM := take, RELEASE := drop, BUSY => occupied);` sets `occupied` on the claiming call. It stays
+set until release. If both inputs are true, the claim wins. Each instance starts free. To distinguish two
+requests in one scan, read the same instance's `BUSY` before claiming it. The result after a claim is true
+even when it was already busy. This block does not suspend tasks or identify an owner.
+
+**Synchronization.** The [public comparison of editions](https://stefanhenneken.net/2025/06/11/iec-61131-3-comparison-of-edition-3-and-edition-4/)
+describes the names of the operations and assertions. The execution rules below are simulator choices.
+
+`token.ACQUIRE()`, `token.TRY_ACQUIRE()` and `token.RELEASE()` use the same single permit as the
+`SEMA` block pins. The functional forms are `SEMA_ACQUIRE(token)`, `SEMA_TRY_ACQUIRE(token)` and
+`SEMA_RELEASE(token)`. Releasing an available permit leaves it available.
+
+A `MUTEX` has a task owner and a count. Use `gate.LOCK()`, `gate.TRYLOCK()` and `gate.UNLOCK()`,
+or `MUTEX_LOCK(gate)`, `MUTEX_TRYLOCK(gate)` and `MUTEX_UNLOCK(gate)`. Read `gate.OWNER` and
+`gate.LOCK_COUNT` to inspect it. Task numbers start at 1 in declaration order. Zero means free. The
+owner may lock repeatedly and must unlock once per lock. Unlocking without ownership faults the scan.
+
+Tasks run to completion. A try operation returns a `BOOL` indicating success. An unsuccessful try leaves the
+instance unchanged. A request that would block faults the scan so a waiting task cannot hang the simulation.
+Both kinds of restart release all locks and permits, including retained instances.
+See [synchronization tests](../src/plc/synchronization.test.ts).
+
+**Development assertions.** Use `ASSERT(count >= 0);` or `ASSERT(IN := count >= 0);` as a statement.
+The simulator always evaluates the condition. A false condition stops the scan with a fault at the call.
+[Assertion tests](../src/plc/assertion.test.ts) check the fault location and behavior before and
+after ST and PLCopen XML exchange.
 
 **Typed counters.** `CTU_DINT`, `CTU_LINT`, `CTU_UDINT`, `CTU_ULINT` and the same four of `CTD` and `CTUD`: each is
 its plain counter with `PV` and `CV` of the type it names, and the same inputs and outputs. The count stops at the
@@ -396,24 +599,70 @@ publishes a `CV` in its own type and leaves a 64-bit one out, as it does a 64-bi
 **Edge-detecting inputs.** `VAR_INPUT Go : BOOL R_EDGE; END_VAR` in a `FUNCTION_BLOCK` (and `F_EDGE`): inside the
 block `Go` is TRUE only on a call whose argument rose (fell) since the call before, as an `R_TRIG` (`F_TRIG`) of
 its own on that input would say. The first call compares with FALSE. A call that leaves the input out sees no
-edge, since the input keeps what the last call gave it. It is lowered when the block is parsed
-([edgeInputs.ts](../src/plc/edgeInputs.ts)), so both engines run ordinary statements. A METHOD of the block reads
+edge, since the input keeps what the last call gave it. The [Rust compiler](../engine/plc-compiler/src/edge_inputs.rs)
+lowers the qualifier to statements that track the previous argument. A METHOD of the block reads
 the edge its body last worked out. A block that EXTENDS one with an edge input is refused by name: the edge is
 worked out once at the head of the base's body, which a derived body replaces and may or may not run through
 `SUPER^()`. The qualifier is refused anywhere but on a `BOOL` in `VAR_INPUT` of a function block. IEC text export keeps
-it; PLCopen XML has no place for it on a variable, so that export writes a plain `BOOL` and warns.
+it. PLCopen XML carries it in an `edge` entry in the variable’s `addData`. A reader that skips the entry sees a plain `BOOL`, so export warns.
 
 **Standard functions.** `ABS`, `MIN`, `MAX`, `LIMIT`, `SEL`, `MUX`, the real math set
 (`SQRT`/`LN`/`LOG`/`EXP`/`EXPT`/trig, each answering in its input's type: an `LREAL` in an `LREAL`), `TRUNC`, `SHL`/`SHR`/`ROL`/`ROR`, the `<src>_TO_<dst>` family,
-`BCD_TO_INT` / `INT_TO_BCD`, and the functional operators (`ADD`, `SUB`, `MUL`, `DIV`, `MOVE`, and the comparison
+the [BCD conversions](#bcd-the-standard-disagrees-with-itself), and the functional operators (`ADD`, `SUB`, `MUL`, `DIV`, `MOVE`, and the comparison
 chains `GT`/`GE`/`EQ`/`LE`/`LT`/`NE`, `GT(a, b, c)` meaning `a > b AND b > c`). On a duration or a date they take the
 operators' rules (`ADD(t, 5)` refused like `t + 5`; `DIV` truncates like `/`). `ADD` and `MUL` with three or more
 inputs work step by step, as `a + b + c` does: an integer result wraps and a `REAL` one rounds after each step. A
-formal call uses IEC's parameter
-names as MATIEC's library declares them (`LIMIT(MN := 0, IN := x, MX := 10)`, `MID(IN := s, L := 3, P := 2)`,
-`IN1`..`INn`, `K` and `IN0`.. for `MUX`), in any order; MATIEC agrees. STruC++ binds standard-function arguments by
-position (`LIMIT(MX := 9, IN := x, MN := 0)` becomes `LIMIT(9, x, 0)`), so export warns about any written out of
-order; user functions it binds by name.
+formal call uses IEC's parameter names as MATIEC's library declares them (`LIMIT(MN := 0, IN := x, MX := 10)`,
+`MID(IN := s, L := 3, P := 2)`, `IN1` through `INn`, `K` and `IN0` onwards for `MUX`), in any order.
+
+**Named inputs of standard functions.** An omitted input takes its type's initial value on every call.
+For example, `LIMIT(IN := x, MX := 9)` uses a lower limit of zero for an integer `x`. The checker derives the
+type from the function signature and the supplied inputs. An omitted `SEL` selector is false. An omitted
+string is empty. An extensible function includes every input through the highest one named and at least
+its minimum number of inputs. For example, `MUL(IN1 := 2, IN3 := 5)` includes `IN2 := 0`. The engine limits
+each call to 256 omitted inputs to bound memory use. A call must still identify the overload. For example,
+`SHL(N := 1)` gives no bit width, and `SUB(IN1 := DT#2024-01-01-00:00:00)` could subtract a duration or another
+timestamp. The checker rejects both. Array bounds functions require the array and dimension. Positional calls
+require all inputs. STruC++ binds standard function arguments by position, so export warns when a named call
+omits inputs or changes their order.
+
+**String length.** `LEN_MAX(s)` reads the declared capacity of `s`, including a capacity on an array element,
+structure field or function result. `LEN_CODE_UNIT(s)` counts occupied units. For `STRING` and `WSTRING` it
+agrees with `LEN`. For `USTRING` it counts UTF-8 bytes while `LEN` counts Unicode characters. A `USTRING[10]`
+containing `é😀` has capacity 10, uses 6 bytes and holds 2 characters. The engine uses `INT` for these two
+length functions and `DINT` when a declared capacity or literal length exceeds 32767. The distinction follows
+[Stefan Henneken's comparison of IEC editions 3 and 4](https://stefanhenneken.net/2025/06/11/iec-61131-3-comparison-of-edition-3-and-edition-4/).
+
+**Strings and byte arrays.** The same comparison identifies the six conversion names. The calling conventions,
+encodings, padding and error handling below are simulator choices. Each function takes one argument, positional
+or named `IN`. Assign an encoded result directly to a one-dimensional `ARRAY OF BYTE`. A decoder reads an
+array variable of that type and returns a string expression. Both directions use the actual extent, starting at
+the declared lower bound, including through a `VAR_IN_OUT` parameter of type `ARRAY[*] OF BYTE`.
+
+| Encode | Decode | Encoding |
+|---|---|---|
+| `STRING_TO_ARRAY_OF_BYTE` | `ARRAY_OF_BYTE_TO_STRING` | Latin-1, one byte per character |
+| `WSTRING_TO_ARRAY_OF_BYTE` | `ARRAY_OF_BYTE_TO_WSTRING` | UTF-16 little-endian, even buffer size |
+| `USTRING_TO_ARRAY_OF_BYTE` | `ARRAY_OF_BYTE_TO_USTRING` | UTF-8 |
+
+`buf := USTRING_TO_ARRAY_OF_BYTE(USTRING#'é')` writes 195 and 169 into the first two elements of `buf`
+and clears the rest. Exact fits need no terminator. No length prefix or byte-order mark is added. A decoder
+removes trailing zero code units and preserves an encoded byte-order mark as text. Storing the resulting
+string applies the destination's ordinary capacity limit. An undersized byte array, unrepresentable
+character, odd UTF-16 buffer size, malformed encoding or embedded NUL faults the scan. An encoder checks
+its input before writing any bytes. [Conversion tests](../src/plc/stringBytes.test.ts) check the expected
+bytes and strings before and after ST and PLCopen XML exchange.
+
+**Validation and conversion.** `IS_VALID` checks whether a `REAL` or `LREAL` is finite. `IS_VALID_BCD` takes
+`BYTE`, `WORD`, `DWORD` or `LWORD`. Both functions take `IN` and return `BOOL`. Their signatures follow
+[RuSTy's validation functions](https://github.com/PLC-lang/rusty/blob/master/libs/stdlib/iec61131-st/validation_functions.st).
+The typed `TRUNC_` forms target every signed and unsigned integer width. `TRUNC_INT(-3.9)` returns −3,
+and `REAL_TRUNC_INT` and `LREAL_TRUNC_INT` also specify the floating-point input type. A short conversion
+such as `TO_INT(-3.9)` uses the checked input type and rounds to −4. Numeric `TO_` conversions take numeric
+inputs. Other supported short forms target bit strings, `BOOL`, duration and calendar types, `CHAR`,
+`WCHAR`, `STRING` and `WSTRING`. The matching fully typed conversion must exist.
+[Library tests](../src/plc/libraryConversions.test.ts) check these operations and `SEMA` before and after
+ST and PLCopen XML export and import.
 
 **A formal `FUNCTION` call may leave inputs out**: `Scale(v := 5)` gives each omitted input its declared initial
 value, or its type's, fresh each call. MATIEC agrees. STruC++ refuses an omitted input with no declared initial
@@ -423,17 +672,61 @@ short).
 **Identifiers are case-insensitive**: names colliding only in case are duplicates, and the declared spelling is
 what the watch table and tag bindings see.
 
+### Generic functions
+
+Choose **New → Generic function** in the PLC organizer or write a `FUNCTION` with a family name in
+a parameter declaration. The [InBand example](../examples/plc/generic-functions.st) uses the same
+function for a parcel count and a conveyor speed. A function can also return the inferred type.
+
+```iecst
+FUNCTION Twice : ANY_NUM
+VAR_INPUT x : ANY_NUM; END_VAR
+Twice := x + x;
+END_FUNCTION
+
+VAR pieces : INT; speed : REAL; END_VAR
+pieces := Twice(21);
+speed := Twice(1.25);
+```
+
+The family names follow the [public PLCopen overview of generic types](https://plcopen.org/system/files/downloads/plcopen_safety_part_1_version_2.10.pdf#page=24).
+Using them to write user functions and choosing types at each call are OIP authoring rules.
+The [family definitions](../src/plc/genericTypes.ts) include the simulator's Unicode character and string types.
+
+- `ANY_NUM` covers integers and reals. Use `ANY_INT`, `ANY_SIGNED`, `ANY_UNSIGNED` or `ANY_REAL` for a narrower set.
+  `ANY_BIT` includes `BOOL` and the bit strings. `ANY_MAGNITUDE` adds durations to the numeric types.
+- `ANY_DURATION` covers durations and `ANY_DATE` covers calendar types. `ANY_CHARS` combines
+  `ANY_CHAR` and `ANY_STRING`. `ANY_ELEMENTARY` covers every scalar.
+- `ANY_DERIVED` preserves named structures, enumerations, arrays and subranges. A plain scalar alias
+  resolves to its underlying type. `ANY` accepts both elementary and supported named types.
+  Use `ARRAY[*] OF ANY_NUM` in a `VAR_IN_OUT` to infer the element type from the caller's array.
+  A declared type with the same name as a family takes precedence.
+
+Every occurrence of one family in a function shares a type, including the result and local variables.
+Different families bind independently. At least one argument must establish each type. A named output
+destination can supply it too. The result's destination and a `NULL` reference supply no type.
+Ordinary widening rules apply to values. For example, an `INT` and a `DINT` select `DINT`, while a
+bare `1` alongside a `UINT` can take the type `UINT`. Writable arguments and reference targets must
+match exactly. Give a literal an explicit type such as `UINT#1` to fix its width.
+
+The checker validates the body for each combination used by calls, including calls from LD, FBD and
+SFC. A body can therefore have a type error that only appears when a particular type is used. One
+concrete body per combination is shared by all callers. A program can produce up to 4096 such bodies.
+The project retains the generic source. IEC text and PLCopen XML exports contain the concrete functions
+and their calls, with unused templates omitted. For a standalone library with an explicit list of
+types, use [specialize-st](cli.md#specializing-a-function-library).
+
 ### 64-bit integers
 
 `LINT`, `ULINT` and `LWORD` are exact over their whole range: literals, arithmetic, comparisons, bit operations,
 shifts, bit access (`w.63`), conversions, `CASE`, `FOR`, arrays, structures, function blocks and functions. A
-JavaScript number holds a whole number exactly only up to 2^53, so a value of one of these types is never a number
-inside the engine: it is a bigint in the walker and an `i64` in a WebAssembly body, and the oracle holds the two
-together ([int64.test.ts](../src/plc/int64.test.ts), which also runs programs made at random on both).
+JavaScript number loses integer precision beyond 2^53. WebAssembly bodies use `i64` and the JavaScript
+host uses bigint for full-width values. [Integer tests](../src/plc/int64.test.ts) exercise the boundaries.
 
 - **Literals.** A whole-number literal past 32 bits is a `LINT`, and a `ULINT` past 2^63 - 1. One past 2^64 - 1 is
   refused. `LINT#`, `ULINT#` and `LWORD#` typed literals and based literals (`16#FFFF_FFFF_FFFF_FFFF`) keep every
-  digit.
+  digit. Numeric `CASE` labels and range endpoints retain all 64 bits, including values above 2^53.
+  A negative label cannot match an unsigned selector by wrapping.
 - **Overflow wraps** at 64 bits, as it does at every width. The least `LINT` divided by -1 wraps to itself.
 - **Widening.** Each family gains its 64-bit member (`DINT` into `LINT`, `UDINT` into `ULINT`, `DWORD` into
   `LWORD`), and a 64-bit integer goes into a real without a conversion, rounding to the nearest value the real
@@ -441,12 +734,14 @@ together ([int64.test.ts](../src/plc/int64.test.ts), which also runs programs ma
 - **Outside the engine a value is a number or its digits.** The watch table, `get`, a saved value and an agent's
   read give a 64-bit integer as a number while a number holds it exactly, and as its decimal digits in a string past
   2^53, so nothing meets a bigint (which JSON refuses). `BigInt(value)` is exact from either form, and a write takes
-  either. The editor shows the digits unquoted. A value typed into the Watch dock or held by a force travels to the
-  simulation as a number, so it is exact up to 2^53 and refused past it.
-- **A 64-bit variable is not wired to a part or a protocol client.** A scene tag carries a
-  number or a text, and every protocol here a number. Such a variable is left out of the program's inputs, outputs and wirable tags, the Inspector and the
-  Problems panel say why a tag naming one connects to nothing, the OPC UA server does not publish it, and a
-  long-word address (`%IL0`) is refused. Convert it into a `DINT` or an `LREAL` variable and wire that.
+  either. The editor shows the digits unquoted. Watch writes and forces preserve exact values across the full
+  range of the variable, including individual array elements. Send quoted decimal digits through agent tools and
+  the live link outside ±9,007,199,254,740,991. A `STRING` of digits keeps its original text.
+- **64-bit integer variables and long-word addresses stay local.** The scene and protocol clients
+  carry numbers with limited integer precision. The program omits these points from its scene inputs,
+  outputs and wirable tags. The local program API accepts exact decimal strings at an address such as
+  `%IL0` and rejects unsafe numeric integer writes there. For a part, convert the value into a `DINT`
+  that can hold it or an `LREAL` with the required precision, and wire that variable by name.
 
 Three rules are this engine's own, where IEC asks for a conversion and so defines nothing (divergences 13 to 15).
 
@@ -467,6 +762,14 @@ an IF...", "a TOF and a TP inside an IF...") replay through MATIEC; the ladder c
 rung...") is held in-process. In a `CONFIGURATION` each task reads the clock at its scans' release times, so a task
 that sheds scans has its timers fall behind with it, as `shortestHeldIntervalSec` warns. `ET` is not truncated to
 whole milliseconds (divergence 5).
+
+**Real-time clock.** `RTC` samples its preset `PDT` (a `DT`) on each rising edge of `IN`. Its `CDT` output is
+that preset plus elapsed controller time. Changing `PDT` while `IN` stays true affects only the next rising edge.
+`Q` follows `IN` and indicates when `CDT` is valid. These pins and the edge rule follow
+[PLCopen's public IEC material](https://www.plcopen.org/download_file/force/b4717647-794e-4574-a79a-68b4aea71e04/342/#page=40).
+Like the [Beremiz RTC](https://github.com/beremiz/beremiz/blob/master/plcopen/Additional_Function_Blocks.xml),
+the block shows the underlying clock when disabled. Here that clock starts at the Unix epoch and advances
+only with simulation time. Both warm and cold restart reset it. A result outside the `DT` range faults the scan.
 
 ### Dates and times of day
 
@@ -503,22 +806,104 @@ whole milliseconds (divergence 5).
   `TOD#24:00:00`, which MATIEC builds), is refused; a result outside it faults the scan (divergence 9).
 - **Checked.** MATIEC replays the literal, operator, function, split, ordering and `*_TO_STRING` cases and agrees;
   STruC++ builds them all except `SUB(DATE, DATE)`, which it types as a `DATE` (known gap `sub-date-date`).
-- **Not here**: 64-bit `LDATE`/`LTOD`/`LDT`, and a function that reads the date: IEC has none, so a program that
-  needs "now" cannot be portable.
+- **Current date.** The controller clock measures simulation time. A program that needs the current date must
+  receive it as an input.
+
+### Long durations and calendar values
+
+`LTIME`, `LDATE`, `LTIME_OF_DAY` (`LTOD`) and `LDATE_AND_TIME` (`LDT`) hold signed 64-bit counts of
+nanoseconds. A one-nanosecond difference survives storage, comparison and subtraction even on a modern date.
+
+```iecst
+VAR
+  stamp : LDT := LDT#2024-02-29-00:00:00.000000001;
+  later : LDT;
+  elapsed : LTIME;
+END_VAR
+later := stamp + LT#2us1ns;
+elapsed := later - stamp;
+```
+
+- **Durations.** `LT#` and `LTIME#` take `d`, `h`, `m`, `s`, `ms`, `us` and `ns`. Every component must
+  represent whole nanoseconds. `T#` and `TIME#` still take units down to `ms`. `LTIME` supports addition,
+  subtraction, multiplication and division by a number, including `ADD_LTIME`, `SUB_LTIME`, `MUL_LTIME` and
+  `DIV_LTIME`. The engine truncates fractional nanoseconds after scaling, wraps duration overflow at 64 bits,
+  and faults on division by zero. A literal outside the signed range fails to compile.
+- **Calendar values.** `LD#2024-02-29` and `LDATE#2024-02-29` denote midnight UTC. `LTOD` counts from midnight
+  to the last nanosecond of the day. `LDT` counts from 1970-01-01 UTC through 2262-04-11-23:47:16.854775807.
+  A literal may use the full type name and up to nine fractional second digits. Add or subtract an `LTIME`
+  from an `LTOD` or `LDT`, or subtract two values of one calendar type to obtain an `LTIME`. A calendar result
+  outside its range faults the scan.
+- **Components.** `CONCAT_DATE(year, month, day)` and `CONCAT_TOD(hour, minute, second, millisecond)` take
+  integer components. `CONCAT_DT` takes all seven in that order. `CONCAT_LDATE`, `CONCAT_LTOD` and `CONCAT_LDT`
+  use the same inputs. Add an `LTIME` for finer resolution. Invalid components fault the scan.
+  `CONCAT_LDATE_LTOD` joins a date and a time of day. `LDT_TO_LDATE` and `LDT_TO_LTOD` split them again.
+  `CONCAT_DATE_LTOD` joins a short `DATE` to an `LTOD` and preserves every nanosecond in the `LDT`.
+  `DAY_OF_WEEK` reads a `DATE` and returns a `SINT` from 0 for Sunday to 6 for Saturday.
+- **Conversions.** Convert durations explicitly between widths. For example, `TIME_TO_LTIME(T#2ms)` is
+  `LT#2ms`, and `LTIME_TO_LINT(LT#2ms)` is `2000000`. Timer inputs still take `TIME`. Conversion to a short
+  duration or calendar type can lose precision because it stores milliseconds in a floating-point value.
+  `LTIME_TO_STRING`, `LDT_TO_STRING` and their counterparts preserve all digits as literals.
+- **Exchange.** A watch value uses the [64-bit integer](#64-bit-integers) representation, and the editor
+  formats it as a literal. These variables cannot connect directly to part I/O. PLCopen XML 2.01 carries
+  the types by name, such as `<derived name="LTIME"/>`. The receiving tool must recognise those names.
+  [Long time tests](../src/plc/longTime.test.ts) check exact values, faults and ST and PLCopen XML round trips.
+  The external compiler checks above cover the short forms. Check the receiving tool's support for the
+  long types and numeric component functions before exporting.
 
 ### Tasks and programs
 
 A file can declare `PROGRAM`s and a `CONFIGURATION` that runs them.
 
-- **`PROGRAM ... END_PROGRAM` is a POU.** A `CONFIGURATION` (one `RESOURCE`, or tasks and instances directly inside)
-  declares `TASK`s and instances, `PROGRAM Line1 WITH Fast : Merge;`; one type may run as several instances with
-  their own state.
-- **Each task scans on sim time, on its own `INTERVAL`**, one accumulator per task
-  ([scanEngine.ts](../src/plc/scanEngine.ts)), shared by the live sim and the project-test runner. Scans one step
-  makes due run in the order they came due; tasks due together run by `PRIORITY` (0 first), then declaration order.
-  An instance with no task runs once per step after the periodic scans (IEC's lowest priority). A scan takes no sim
-  time, so nothing preempts mid-scan: the interleaving is deterministic, and a bug that needs preemption between two
-  statements does not show.
+- **`PROGRAM ... END_PROGRAM` is a POU.** A `CONFIGURATION` declares tasks and instances directly or inside
+  one or more `RESOURCE` blocks. `PROGRAM Line1 WITH Fast : Merge;` runs one instance of `Merge` on `Fast`.
+  Each instance has its own state. Tasks belong to a resource, so two resources may each have a task named
+  `Fast`. The scheduler shows them as `LineA.Fast` and `LineB.Fast`. Resources share one clock, global
+  namespace and set of instance names. A resource's `ON` type is descriptive.
+- **Periodic tasks** run at their `INTERVAL` in simulation time. The simulator and project tests share the
+  [scheduler](../src/plc/scanEngine.ts). Scans run in release order. Tasks released together run by
+  `PRIORITY` (0 first), then declaration order. A scan takes no simulation time and runs without preemption.
+- **Event tasks** such as `TASK Rising(SINGLE := Go, PRIORITY := 1);` run on a rising BOOL edge. The source
+  may be a global, direct address or program output. This engine samples event-only tasks once per positive
+  simulation step, after all periodic scans, in priority and declaration order. The initial sample is compared
+  with FALSE. A pulse entirely between samples is missed. The task clock advances even while idle, so a timer
+  measures the elapsed time between calls. Programs with no task run once at the end of each step.
+- **Combined releases.** `TASK Check(SINGLE := Go, INTERVAL := T#20ms, PRIORITY := 1);` runs every 20 ms
+  and on rising edges of `Go`. A step-end edge between deadlines adds a scan and leaves the periodic
+  deadlines in place. At a deadline that coincides with the end of a step, the scheduler samples the edge
+  during the periodic release and runs the task once. A manual `scan(dt)` runs one pass over the tasks,
+  including each periodic task once. Use the scheduler to release tasks by elapsed time.
+- **Function blocks on their own tasks.** `PROGRAM Line WITH Slow : Worker(counter WITH Fast, seen => total);`
+  runs `Line.counter` on `Fast`. The block uses that task's clock and the instance stored in `Line`.
+  The program on `Slow` can read `counter.n` without calling the block. Each task runs its programs first,
+  then its associated blocks in declaration order. When tasks coincide, their priorities therefore determine
+  which value the program reads. The block must be a local `VAR` of the program, require no `VAR_IN_OUT`
+  arguments and have just one task in the same resource. Calling it in the program is an error.
+  [Tests](../src/plc/taskBlock.test.ts) cover timing, shared storage and exchange.
+- **Named connections** such as `PROGRAM Line1 WITH Fast : Merge(Enable := Go, Speed := 2, Done => Ready);`
+  copy inputs immediately before that instance runs and outputs immediately after it. A later program may
+  read `Line1.Done` in the same scan. An output may drive another instance's input. Each destination
+  takes one source. A receiving subrange checks literals at compile time and incoming values before each
+  copy. An out-of-range value faults the scan and leaves the destination unchanged.
+  [Parcel check](../examples/plc/parcel-check.st) connects two programs and sets a per-instance threshold.
+  Arrays, structures and enumerations require matching types. Arrays and structures
+  are copied as values and cannot contain function-block instances. A named global or direct address can provide a trigger or
+  carry a connection. The program pin provides the type of an undeclared address, checked against its width.
+  PLCopen XML carries task triggers in `single` and keeps resource boundaries. Pin connections, `PROGRAM RETAIN`,
+  block task assignments and non-default resource types use the project's `addData` entries. Use IEC text
+  when exchanging these with a reader that ignores those entries.
+- **In-out connections.** A `PROGRAM` with `VAR_IN_OUT amount : INT; END_VAR` requires a binding on
+  every instance. Supply a writable global or one of its structure fields, optionally qualified by the
+  resource that declares it. In `PROGRAM Line : Accumulate(amount := Cpu.stats.total);`, a write to
+  `amount` immediately changes `stats.total`, even within the same scan. The global owns the initial
+  value, retention and watch entry. The types must match, including string capacity, subranges and array
+  bounds. Structures, fixed arrays and function-block instances can be shared this way. Array elements,
+  nested fields, literals, expressions, direct addresses and another program's pins cannot supply a binding.
+  [Connection tests](../src/plc/programInOut.test.ts) cover writes, addresses and exchange.
+- **References and interfaces.** An in-out pin of type `REF_TO` or an interface type can share a whole
+  global of the same type inside the controller. Rebinding the pin changes the global. These slots stay
+  off the tag, watch and force surfaces and start empty on both warm and cold restarts, even under `RETAIN`.
+  [Binding tests](../src/plc/programBinding.test.ts) cover fields, references, dispatch and restart.
 - **Names.** An instance's variables are `Instance.Name` in the watch table, on tags and in `get`/`setInput`; globals
   keep bare names. Without a `CONFIGURATION`, the implicit program or a lone `PROGRAM` runs on the scene's scan time
   with bare names.
@@ -549,15 +934,53 @@ STruC++ 0.6.2 builds all of it except `VAR_EXTERNAL CONSTANT` (it demands an ini
 instance kept as a `VAR_GLOBAL` ("scalar globals only for now"), which export writes when top-level code shares
 variables with another POU; MATIEC compiles and agrees with that export.
 
-**Not supported**, each refused by name: event tasks (`SINGLE`), instance wiring in the `CONFIGURATION`
-(`PROGRAM A WITH T : P (start := go)`), more than one `RESOURCE`, `WITH` on a function-block instance.
+Program connections exclude computed expressions.
 
-**In a project, the tasks are data.** A scene's program can carry a controller table
+### Access paths and configured initial values
+
+Put `VAR_ACCESS` and `VAR_CONFIG` after the program instances and resources in a configuration.
+For example, this program starts with 41 and reports 42 through both names after the first scan.
+
+```iecst
+PROGRAM Worker
+VAR n : INT; END_VAR
+n := n + 1;
+END_PROGRAM
+CONFIGURATION Cell
+  RESOURCE CPU ON PLC
+    PROGRAM Line : Worker;
+  END_RESOURCE
+  VAR_ACCESS Count : CPU.Line.n : INT READ_ONLY; END_VAR
+  VAR_CONFIG CPU.Line.n : INT := 41; END_VAR
+END_CONFIGURATION
+```
+
+An access name shares the original variable's storage. The simulator defaults to read-only access.
+`READ_WRITE` permits updates to writable storage. The named type and capacity must match the target.
+For a named subrange, repeat the type name in both the access declaration and the initializer. Writes
+through the alias must be exact integers within the declared range. A rejected write leaves the value unchanged.
+Paths may include a resource, program instance, nested block, structure fields and constant array indices.
+
+As a convenience, one access name can expose the scalar members of a structure or array. For example,
+`PublicRow : CPU.Unit1.channels : Row READ_WRITE;` lets a client read `PublicRow[2].n` and write
+`PublicRow[2].flags[-1]`. Each field or element is addressed separately. The alias has to match the
+target type, including array bounds, and every member must be writable for `READ_WRITE`. An array
+with more than 512 elements supports individual lookups without listing every element in the watch table.
+Use separate scalar access declarations for readers that only support scalar paths.
+
+An initializer can set individual values or supply an array or record. It applies after declaration defaults
+and contributes to the cold-start state. Retained values take precedence on a warm restart.
+A configuration can also complete an incomplete address separately for each instance.
+PLCopen XML uses `accessVars` and `configVars`. [Tests](../src/plc/configurationPaths.test.ts) cover
+restart, addressing, access direction and exchange.
+
+**In a project**, event tasks, multiple resources, instance retention, block task assignments and named connections stay in the source
+`CONFIGURATION`. A scene's program can also carry a periodic controller table
 ([core/controller.ts](../src/core/controller.ts)): tasks (name, `intervalMs`, `priority`) and instances (name,
 PROGRAM `type`, `task`), stored beside the program like the scan time, through the project file, folder manifest,
 scene file and collaboration room. The ST keeps the `PROGRAM`s and top-level code and no `CONFIGURATION`; the engine
 appends the one the table stands for ([plc/controller.ts](../src/plc/controller.ts)), so one checker serves both and
-a table's problems are reported as the controller's. With no table, a single task at the scan time runs the
+a table's problems are reported as the controller's. With neither a table nor a `CONFIGURATION`, a single task at the scan time runs the
 top-level code and each `PROGRAM`. Import .st turns a `CONFIGURATION` into the table when it can hold it; export
 writes the table back as a `CONFIGURATION`.
 
@@ -568,28 +991,32 @@ wired to a terminal, so the same program runs in the simulator and, exported as 
 
 - **The address is the key on the tag surface.** `%I` is an input and `%Q` an output wherever declared, under its
   canonical address ([core/io/iecAddress.ts](../src/core/io/iecAddress.ts): upper case, bit size written, no leading
-  zeros, so `%i100.0` and `%IX100.0` are one point). The watch table and code keep the name. An address is never
+  zeros, so `%i100.0` and `%IX100.0` are one point). For an `AT` declaration the watch table keeps the name. An address is never
   qualified by an instance or scoped to a cell.
+- **A direct operand needs no declaration.** For example, `%QX0.1 := %IX0.0;` copies an input bit to an
+  output. An `AT` declaration in scope gives the point its type and storage. Otherwise this engine uses
+  `BOOL`, `BYTE`, `WORD`, `DWORD` or `LWORD` by width and lists the canonical address in the watch table.
+  Repeated uses share one point across POUs. To share a named point, declare it in `VAR_GLOBAL`.
+  Direct `%I` operands are read-only, including for block outputs, in-out arguments and `REF`.
+  ST and PLCopen XML preserve the operands without adding declarations.
 - **Where:** a plain `VAR` in a `PROGRAM` (including code outside every POU) and `VAR_GLOBAL`, as IEC's grammar
   puts them. Refused: a located `VAR_INPUT`/`VAR_OUTPUT` (the address says the direction), and one in a
   `FUNCTION_BLOCK` or `FUNCTION` (instantiated many times; an address is one point).
-- **Shapes:** `%I`/`%Q` with `X` (`byte.bit`, bit 0-7, the default), `B`, `W` or `D`. Bit: `BOOL`; byte: `BYTE`,
-  `SINT`, `USINT`; word: `INT`, `UINT`, `WORD`; double word: `DINT`, `UDINT`, `DWORD`, `REAL`. Deeper hierarchies
+- **Shapes.** `%I`/`%Q` use `X` (`byte.bit`, bit 0-7, the default), `B`, `W`, `D` or `L`. A bit holds `BOOL`,
+  a byte holds `BYTE`, `SINT` or `USINT`, a word holds `INT`, `UINT` or `WORD` and a double word holds `DINT`,
+  `UDINT`, `DWORD` or `REAL`. Long words hold `LINT`, `ULINT`, `LWORD` or `LREAL` and stay local. Deeper hierarchies
   (`%IX1.2.3`) are refused by name: OpenPLC's and MATIEC's runtimes use two levels.
 - **One point, one variable.** Two variables at one address are refused (as both compilers do), and so is a
   `PROGRAM` with located variables run as more than one instance, which would make scan order decide the output
   (this engine's rule).
-- **Memory (`%M`)** is storage the program keeps: same shapes, types and homes, by name, never on the tag surface
-  (`pou.ts` `locatedBindings` leaves it out; no part or external controller reaches it). OpenPLC keeps a SCADA's
-  values at `%MW` / `%MD`. **Two memory variables sharing bytes are refused** (`%MW0` and `%MX1.2`; `%MWn` is bytes
-  2n and 2n+1, two bits of one byte two places): IEC leaves overlap to the implementation and targets differ, so this
-  rule is this engine's.
-- **`AT %I*` / `%Q*` is a plain variable.** The I/O configuration that completes it here is the scene's wiring,
-  which binds by name, so the variable is ordinary wherever declared (`Decl.linked` keeps what was written); IEC's
-  `VAR_CONFIG` is read by no target here, so export writes it plain. A full address on a struct field is refused.
-- **Not supported**, refused by name: 64-bit (`L`) addresses and a direct address in code (`Q := %IX0.0;`).
+- **Memory (`%M`)** follows the same rules for shapes, types and declarations. Code and the local program API
+  can access it by address. It stays off scene wiring. **Two memory variables sharing bytes are refused**,
+  for example `%MW0` and `%MX1.2`. Here `%MWn` starts at byte 2n, `%MDn` at 4n and `%MLn` at 8n.
+  Two bits of one byte are separate places. IEC leaves overlap to the implementation.
+- **Incomplete addresses** such as `AT %I*` or `AT %Q*` can be completed in `VAR_CONFIG`. Without such a binding,
+  the scene connects by name. A full address on a struct field declaration is refused.
 
-**Checked against both compilers.** MATIEC compiles and agrees on the located cases, and both refuse what this engine
+**Checked against both compilers.** MATIEC compiles and agrees on the located declarations in the oracle suite, and both refuse what this engine
 refuses: a located `VAR_INPUT`, one in a function block, a type that does not fit the address, two variables at one
 address. Also: MATIEC refuses a `VAR` block mixing located and ordinary variables, STruC++ takes it, so this engine
 does and export warns (permissiveness 4); an initial value on a located variable and a memory address compile in
@@ -600,12 +1027,12 @@ both; the tier-2 harness backs each address with storage in `LOCATED_VARIABLES.h
 
 | Area | Missing |
 |------|---------|
-| Types | `WCHAR` and `CHAR`; `LDATE`/`LTOD`/`LDT` and `LTIME` (the type and an `LTIME#` / `LT#` literal are each refused by name); a default value on an alias, enumeration or array `TYPE` declaration (`TYPE Count : INT := 5;`; a `STRUCT` field's default is supported) |
-| Declarations | `VAR_ACCESS`, `VAR_CONFIG`, `RETAIN`/`NON_RETAIN` (accepted, no effect), 64-bit (`L`) located variables (no I/O point here is 64 bits wide: see [64-bit integers](#64-bit-integers)), and a direct address used in code (see [Located variables](#located-variables)) |
-| Configuration | event tasks (`SINGLE`), instance wiring in the `CONFIGURATION`, more than one `RESOURCE`, `WITH` on a function-block instance (see [Tasks and programs](#tasks-and-programs)) |
-| Statements | FB calls as expressions; leaving an input out of a formal call to a standard function (MATIEC takes it; every input is asked for here) |
-| Library | `SEMA`, `RTC` and any function that reads the date (the simulator runs on simulated time and never reads the wall clock, and IEC has no such function), and the case-mapping/trim string extensions vendors add on top of IEC's nine |
-| 3rd edition | `CLASS`, `NAMESPACE`, an `ARRAY OF REF_TO`, a reference or an interface in a struct field, and a FUNCTION declaring a `REF_TO`. Each is rejected by name with a substitute where one exists, rather than as a syntax error. `METHOD`, `EXTENDS`/`IMPLEMENTS`, `INTERFACE`, `ABSTRACT`/`FINAL` and `REF_TO` are implemented: see [Object orientation](#object-orientation-and-references-method-extends-interface-ref_to) |
+| Declarations | Saving live memory to disk or transferring it between incompatible layouts. A warm download requires a [compatible edit](plc-typed-storage.md#apply-plc-changes). |
+| Configuration | A program in-out connection requires a matching writable global or global field. Grouped access aliases expose individual leaves. See [Tasks and programs](#tasks-and-programs). |
+| Statements | Using an FB call as an expression. Call the instance and read its named outputs. |
+| Library | Reading the host wall clock. The simulator clock advances with simulation time. |
+| References | Program reference and interface pins require a permanent in-out binding. A temporary cannot escape its call. |
+| Concurrent execution | Preemption, waiting queues and blocking a task until another task releases a lock. |
 | Vendor extensions | `PROPERTY`, `VAR_INST`, `REFERENCE TO` / `REF=` / `__ISVALIDREF`, `POINTER TO`, `THIS^`, `AND_THEN`, `OR_ELSE` and `STRUCT EXTENDS`: refused by name, each message naming the IEC form (same section) |
 
 ## Deliberate divergences
@@ -623,8 +1050,8 @@ Each is exercised by a corpus case carrying a `divergence` note.
    letting a made-up value drive the scene. A fault stops the program; the others are a subscript outside its
    dimension, a loop that does not end within the scan (the watchdog), a store outside a subrange, dereferencing
    `NULL` or calling through an interface that holds nothing, method calls nested deeper than 64, and a calendar
-   value out of range. The two with a code of their own, subscript and watchdog, are the table at the top of
-   [src/plc/faults.ts](../src/plc/faults.ts); the PLC panel shows each fault on its instruction.
+   value out of range. Failed assertions and synchronization errors also stop the scan. The PLC panel shows
+   each [fault](../src/plc/faults.ts) on its instruction.
 5. **A timer's `ET` is not truncated to whole milliseconds.** `TIME` has ms resolution on real hardware; this clock
    counts whole nanoseconds of sim time (MATIEC's `__CURRENT_TIME` resolution), and a step is rarely whole
    milliseconds (60 Hz is 16.67 ms). A timer reaches `PT` on the scan whose clock is at least `PT` past its start.
@@ -655,8 +1082,8 @@ Each is exercised by a corpus case carrying a `divergence` note.
 12. **A subscript outside its dimension, or a store outside a subrange, faults the scan**, naming the value and range
     (`250 is outside Percent (0..100)`). IEC requires a subscript in range but says nothing of what a runtime does
     otherwise; MATIEC checks neither and reads past the array, which hides the bug until much later. The
-    read and the subrange store are corpus cases; the out-of-range write is pinned in `builtins.test.ts` (undefined
-    behaviour in C).
+    read and the subrange store are corpus cases. The [PLC tests](../src/plc/plc.test.ts) check the
+    out-of-range write in-process because it is undefined behaviour in C.
 13. **An operation whose result is a 64-bit integer converts both operands to that type first.** IEC does not
     define an operation across the signed and unsigned families. The result type is the wider one (rule 1 for a
     tie), and at 64 bits there is nothing wider to work in, so each operand is reinterpreted as the result type and
@@ -714,19 +1141,19 @@ portability failure as a divergence, pointed the other way.
    - an interface base in the `__SYSTEM` namespace (`EXTENDS __SYSTEM.<name>`, a runtime's root interface no program
      declares) and `PUBLIC` / `ABSTRACT` on an interface's methods;
    - `AT %I*` / `%Q*` (see "Located variables"), written plain on export;
-   - a library namespace on a TYPE (`JsonLib.Parser`, `EXTENDS MyLib.Base`), where a dotted name cannot be a place:
-     dropped by the parser (`typeName`), kept by the export. The engine has no libraries, so a program declares
-     every type it names;
-   - `VAR PERSISTENT` (as retention; PLCopen `persistent`, IEC `RETAIN`), a STRING capacity as a constant or in
-     parentheses (`STRING(MAX_LEN)`, `STRING(80)`: folded like an array bound, exported as `STRING[20]`), and an
-     enumeration declared inline (`m : (Idle, Run)`, which is IEC; MATIEC parses but cannot generate it). A method
-     called on a block call (`fb(a := 3).Get()`) is not taken;
-   - an enumeration with a base type (`(Idle, Run) UINT`): values are held as INT, so one INT cannot hold is
-     refused; export leaves the word out;
+   - in files without `NAMESPACE` or `USING`, a library prefix on a type (`JsonLib.Parser`,
+     `EXTENDS MyLib.Base`). The parser looks up the unqualified name. Programs that declare or import
+     namespaces resolve qualified names in those scopes;
+   - `VAR PERSISTENT` (retention, exported as `RETAIN`), a STRING capacity written as a constant
+     expression or in parentheses (`STRING(80)` exports as `STRING[80]`), and an inline enumeration
+     (`m : (Idle, Run)`, which MATIEC parses but cannot generate). Calling a method on a block call
+     (`fb(a := 3).Get()`) is rejected.
+   - An enumeration with a base type (`(Idle, Run) UINT`). The engine stores values as INT and
+     rejects those outside its range. Export omits the base type.
 
-   and `canonicalSyntax` ([exportText.ts](../src/plc/exchange/exportText.ts)), a lexical pass both exports run first, writes
-   each in the strict form. The corpus group "tolerated input forms" proves it: the oracles render each case through
-   that pass, and MATIEC and STruC++ build the result and agree with the goldens.
+   Both exports use [`canonicalSyntax`](../src/plc/exchange/exportText.ts) to normalize input.
+   The “tolerated input forms” corpus compares the normalized cases with expected results
+   from the open-source compilers.
 
 `VAR s : STRING[16]` is not a permissiveness: it is the standard's spelling (see
 [Editions](#editions-matiec-and-struc)).
@@ -749,10 +1176,11 @@ puts it. `iec-text` otherwise rewrites nothing beyond `canonicalSyntax`'s strict
 - **The exporter is what the oracle verifies**: `scripts/oracle-matiec.mjs` renders the corpus through
   `renderIecText`, the function the Export button calls, so CI compiles the artifact users receive.
 - **A program that does not compile is refused.**
-- **Both targets are checked by something that is not us**: the `.st` by MATIEC, the XML against PLCopen's TC6
-  schema (`npm run st-oracle:xml`, pinned by commit from Beremiz, which OpenPLC's editor is built on). The namespace
+- **Independent checks** use MATIEC for `.st` and the PLCopen TC6 schema for XML
+  (`npm run st-oracle:xml`, pinned to a Beremiz commit). The namespace
   is the published schema's, `tc6_0201`. The schema holds element order (`resource` before the globals) and that
-  standard function-block instances are derived types.
+  standard function-block instances are derived types. The check covers the exportable corpus and all accepted
+  examples in the published report. It uses .NET on Windows and `xmllint` in CI.
 - **The syntactic pass respects comments**: the POU peeler skips trivia by the lexer's rules, and the corpus carries
   a commented case.
 
@@ -762,23 +1190,25 @@ enforces them), a name colliding with an IL operator, instances in arrays or str
 (which do not build for OpenPLC), a `VAR` block mixing located and ordinary variables, a `FOR` loop writing its own
 bound, a standard function's arguments out of order, and a variable named after an SFC keyword or `dt`.
 
-### A compiler taking the file is not an editor taking it
+### Importing into the OpenPLC editor
 
-OpenPLC's editor never hands an imported file to its compiler: it reads it into its own project model and compiles
-ST it regenerates. `npm run st-oracle:openplc` ([scripts/oracle-openplc.mjs](../scripts/oracle-openplc.mjs)) runs
-that editor's reader, transpiler and build, at a pinned commit, on every exported case through both ways in (File >
-Import PLCopen XML, and a project folder of `.st`/`.dt` files, as `openplc-cli` reads), and replays the result
-against the goldens. It runs natively on Windows.
+OpenPLC imports the file into its own project model and regenerates ST before compiling.
+[`npm run st-oracle:openplc`](../scripts/oracle-openplc.mjs) runs the reader, transpiler and build
+from a pinned commit. It checks both PLCopen XML import and project folders with `.st` and `.dt`
+files, then compares the results to the expected values. The check runs natively on Windows.
 
 The export writes ST bodies in `xhtml:p`, as OpenPLC and a current Beremiz do; OpenPLC reads no other element, and
 an equally valid `<xhtml xmlns="…xhtml">` arrives empty without warning. The editor's other limits are recorded in
 the script with their diagnosis:
 
 - its XML reader takes a starting value only from `<simpleValue>` (so `[1, 2, 3]` and `(x := 1)` start at zero) and
-  instances only from inside a `<task>` (a task-less instance never runs);
-- its POU reader keeps a declaration only on a line of its own below `VAR` (`VAR a : INT; END_VAR` loses the
-  section) and refuses a one-line struct type; the `.st` export is the author's text verbatim, so the project-folder
-  door stops here;
+  instances only from inside a `<task>` (a task-less instance never runs).
+- the XML reader drops the `CONSTANT` qualifier. When constant and mutable locals occupy separate
+  `<localVars>` groups, it drops both groups. The oracle compares declarations after import, even
+  when a scan would give the same numbers.
+- The POU reader expects each declaration on its own line below `VAR`. It drops a section such
+  as `VAR a : INT; END_VAR` and rejects a one-line struct type. Use separate lines in the source
+  before exporting a project folder.
 - a plain alias type (`TYPE Count : INT; END_TYPE`) has no place in its model, and the XML reader throws on one.
 
 Each loses data silently and is OpenPLC's to fix; the gate shows when they are. Our own importer reads the text of
@@ -792,16 +1222,15 @@ sharing its trivia mask so a keyword inside a comment is never mistaken for the 
 
 | The file has | What happens |
 |---|---|
-| one `PROGRAM`, one task, one instance: a `CONFIGURATION` / `RESOURCE` / `PROGRAM` wrapper | peeled: the POUs and the program body are the program here, under bare names |
+| one `PROGRAM`, one periodic task and one instance with no connections or retention | the wrapper is removed and the program runs under bare names |
 | its `TASK (INTERVAL := T#40ms)` | **adopted** as the editor's scan time; it is the cycle the author designed against |
 | its `VAR_GLOBAL` on the configuration | hoisted to the top of the file |
-| more than one `PROGRAM`, task, instance or `RESOURCE` | **kept as written**: this engine runs the controller, so nothing is peeled or dropped |
+| more than one `PROGRAM`, task, instance or `RESOURCE`, or an event task, wired instance or `PROGRAM RETAIN` | **kept as written** with the `CONFIGURATION` |
 | `AT %IX0.0` / `AT %QW4` | **kept as written**: the scene binds the variable by its address |
 | `AT %MW0` / `AT %MX0.0` | **kept as written**: memory the program keeps |
-| `AT %I*`, `RETAIN`, an event task, instance wiring, several RESOURCEs | **named in `notes`**, never silently dropped |
+| `AT %I*`, `RETAIN` | **named in `notes`** |
 
-Anything the subset cannot hold is reported: a program that quietly means something other than its author wrote is
-worse than one that refuses.
+Review the import notes for unsupported constructs and changes to the program.
 
 **The round trip**: every corpus case is exported and imported again and must come back text for text with no notes
 ([importText.test.ts](../src/plc/exchange/importText.test.ts)); a file this editor wrote imports as a no-op.
@@ -815,10 +1244,10 @@ like the ST lexer, so this layer has no runtime dependency.
 
 **Order cannot survive**: PLCopen keeps data types and POUs in separate containers, so a `TYPE` between two blocks
 loses its position (a forced loss, like the `VAR_GLOBAL` hoist). **The wrong file is refused**: XML that does not
-parse, or has no `<project>` root, throws. What the subset has no answer for is named, never dropped: an `LD` body is
-read as the LADDER section that draws it ([ladder.md](ladder.md)), but an `FBD`/`SFC`/`IL` body, or a ladder a rung
-here cannot express, is left out with a note to rewrite it in ST or LD on the source toolchain. Tolerated input
-forms come in as written ([Known permissiveness](#known-permissiveness) item 5).
+parse, or has no `<project>` root, throws. The importer reads [LD](ladder.md) and
+[SFC and FBD](plc-diagrams.md) bodies as editable diagrams. It leaves out an unsupported graph or an IL body
+and reports the reason in a note. Tolerated input forms come in as written
+([Known permissiveness](#known-permissiveness) item 5).
 
 ### The import direction has its own oracle
 

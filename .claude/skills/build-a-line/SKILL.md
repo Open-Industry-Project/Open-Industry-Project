@@ -3,38 +3,33 @@ name: build-a-line
 description: Build or change a simulated production line in Open Industry Project (conveyors, sensors, spawners, a PLC program in IEC 61131-3 Structured Text) and prove it works with project tests. Use when asked to lay out a line from a spec, wire parts to a PLC program, add a lane or station, or write tests for a line, whether through the desktop app's MCP tools (oip) or the repo's headless CLIs.
 ---
 
-# Building a line that is proven to work
+# Building and testing a line
 
-A line is done when a test that would fail without your logic passes. A program that compiles is not that, and
-neither is a line that loads. Work in the order below. Each step has a check, so a mistake shows up at the step
-that made it.
+Read the generated project guide first. Use `get_guide` over MCP or open the project
+folder's `AGENTS.md` for tag directions, part dimensions and project file formats.
 
-The facts about this project (its tags and their direction, the extents of its parts, the manifest and test format)
-are in its generated guide: `get_guide` over MCP, or the project folder's `AGENTS.md`. Read the guide first. This
-skill is the procedure only.
+Check the layout, wiring and behavior in turn. Include a test that fails if the required
+control logic is missing.
 
 ## MCP or CLI: the same steps
 
 | Step | MCP (desktop app open) | CLI (repo checkout, project folder) |
 |---|---|---|
 | What the person means | `get_context` (their selection, the POU and line they are on, and whether they kept or reverted your last edits) | (none: a folder has no person in it) |
-| Learn the parts | `list_catalog`, `get_package` | `npm run catalog`, `npm run catalog -- <id>` (a project's own part: add `--project <folder>`) |
-| Place | `add_part` (with `onto`, placed and seated in one step), `snap_part` | `npm run add-part -- <folder> <id> --params ...`, `npm run snap-part -- ... --project <folder> --write` |
-| Retune or move | `update_part` | `npm run edit-part -- <folder> <partId> --params ...` (`--at x,y,z` moves it, `--rot <deg>` turns it) |
-| Teach a robot by position | `solve_robot_pose`, `get_robot_pose` | `npm run solve-robot-pose -- <folder> <robotId> --at x,y,z --from <n>` (or `--start <row>`: keeps that arm configuration), then `edit-part` on its `waypoints` |
-| Take out | `delete_parts` | `npm run remove-part -- <folder> <partId...>` |
-| Copy a station | `duplicate_parts` (offset + tag renames) | `npm run duplicate-parts -- <folder> <ids> --offset x,y,z --rename Old=New` |
-| Program | `set_program`, or one POU with `set_pou`; `check_program` checks without keeping | write `plc/*.st`, list it in `project.json`, then `npm run check-st -- <folder>` |
-| Rename a tag | `rename_tag` (moves the wiring too; `set_program` does not) | `npm run rename-tag -- <folder> <from> <to>` |
-| Scan timing | `set_task` | edit `controller` in `project.json` |
-| Hand off to a real PLC | `assign_io`, `get_io_list` | `npm run assign-io -- <folder>`, `-- <folder> --export` |
-| Read what feeds what | `get_line` | `npm run check-layout -- <folder> --graph` |
+| Learn the parts | `get_catalog`, `get_catalog({ id })` | `npm run catalog`, `npm run catalog -- <id>` (a project's own part: add `--project <folder>`) |
+| Place, snap, edit, copy, remove | `apply_edits` (atomic batch: `add` with `ref`/`onto`/`port`, `update` + `onto`/`near`/`port`/`snap`, `duplicate`, `delete`, `set_program`, `rename_tag` in one undo step) | `npm run add-part`, `snap-part --write`, `edit-part`, `duplicate-parts`, `remove-part` |
+| Teach a robot by position | `robot_pose` (pass `target` for IK, omit for FK), then `apply_edits` `update` on its `waypoints` | `npm run solve-robot-pose -- <folder> <robotId> --at x,y,z --from <n>`, then `edit-part` on its `waypoints` |
+| Program | `set_program` (whole or one `pou`), `get_program` (`pou="list"` or `checkSource` to dry-run) | write `plc/*.st`, list it in `project.json`, then `npm run check-st -- <folder>` |
+| Rename a tag | `apply_edits` with `op: "rename_tag"` (moves wiring too) | `npm run rename-tag -- <folder> <from> <to>` |
+| Scan timing & controllers | `configure_controller` (`set_task`, `assign_parts`, `set_runs_on`, `run_instance`, `assign_io`), `get_controllers` | edit `controller` in `project.json`, `npm run assign-io -- <folder>` |
+| Read what feeds what | `get_scene({ line: true })` | `npm run check-layout -- <folder> --graph` |
 | Check | `get_problems` | `npm run check-wiring -- <folder> --strict`, `npm run check-layout -- <folder> --strict` |
-| Test | `run_test`, `save_test` | `npm run test-project -- <folder>` (exit 1 = a check failed, 3 = could not run) |
-| See what happened | `capture_view`, `run` + `trace_tags` / `get_cargo` (live, wall-clock); at a known sim time, `run_test` with `cargo` and `trace` | `npm run check-flow -- <folder> --test <name>` (the drops, tips and stalls a test's run had), `test-project --cargo 5,10`, `test-project --trace Step` (every change of a tag, with its time; `--between 220,230` prints that stretch of a long run), `npm run shot-project -- <folder> --test <name> --at 5,10` (pictures at those sim times) or `--when Step=9` (at the first step a tag condition holds), `--clip 0-10` (an MP4 of that stretch) |
+| Test | `run_test` (`listOnly: true` lists kept specs), `manage_test` (`save`, `delete`, `from_run`) | `npm run test-project -- <folder>` (exit 1 = a check failed, 3 = could not run) |
+| See what happened | `capture_view` (optional `time`), `control_sim` + `trace_tags` / `get_cargo` / `inspect_recording`; deterministic snapshots with `run_test` (`cargo`, `trace`) | `npm run check-flow`, `test-project --cargo --trace`, `npm run shot-project` |
 | Files written in the folder | `sync_folder` (loads them now, says what loaded and whether that stopped the run) | (none: the CLIs read the folder) |
 
-A line needs a part the catalog lacks: that is the `make-a-part` skill. Look at what you built (`capture_view`, or
+For a missing part use the `make-a-part` skill. Start with OIP Script. Its `geometry` block makes links and solids and
+its `draw` block visual meshes. Use the JavaScript Part SDK for custom callbacks. Look at what you built (`capture_view`, or
 `npm run shot-project -- <folder>`)
 before you call it done: a test cannot see a sensor mounted on the wrong side or a model floating above its stand.
 
@@ -43,8 +38,8 @@ a hand-written pose or param skips them.
 
 ## 1. Lay out
 
-- Parts that mate are seated with the snap: a conveyor onto a conveyor, a device onto its host (`add_part`'s `onto`,
-  `snap_part` / `snap-part --write`). The snap also fits params and sets the parent, which a typed pose does not. A
+- Parts that mate are seated with the snap: a conveyor onto a conveyor, a device onto its host (`onto` on `add` or
+  `update` in `apply_edits`, or `snap-part --write`). The snap also fits params and sets the parent, which a typed pose does not. A
   part is a volume, and its origin is not always its centre: a belt's origin is its tail, a roller conveyor's is
   its centre.
 - A part that mates with nothing (a robot beside the line, a spawner over a belt, a sink) is placed by
@@ -52,12 +47,12 @@ a hand-written pose or param skips them.
 - A robot needs room for its whole motion, not only its base: its idle pose, every waypoint and the moves between
   them, with the load it carries hanging under the tool. The run moves an arm, and what it holds, through a
   conveyor's frame or guard without stopping, so a test does not show it.
-  `check-layout` warns, and `solve_robot_pose` / `solve-robot-pose` answer `passesThrough` for each pose you teach.
+  `check-layout` warns, and `robot_pose` / `solve-robot-pose` answer `passesThrough` for each pose you teach.
   An imported arm often idles lying flat at the height of the conveyors: teach its `pose` row clear of them.
 - A plain Move swings the joints, and the tool strays from the straight line between two waypoints. Where the tool
   must keep to a line (lowering into a case or a slot, lifting out of one), make that Move a straight line: corner 2
   (3 to blend), the Inspector's Path "Straight". Teach the point above and the point inside, not via points between.
-- After seating a run, read the line's graph (`get_line`, `check-layout --graph`): each join you meant should be
+- After seating a run, read the line's graph (`get_scene({ line: true })`, `check-layout --graph`): each join you meant should be
   there, in the direction cargo travels, with each spawner on its conveyor (`feeds`) and each sink on its lane
   (`sinks`). The parts nothing feeds, and those that feed nothing, should be only the ones a person serves, or a robot whose jobs are not taught yet: a taught job shows as `picks`
   and `places`, so a job whose pick or place is missing from the graph is not over the conveyor you meant.
@@ -95,7 +90,7 @@ a hand-written pose or param skips them.
 - A part reads the outputs the last scan of a step left, so a one-scan pulse can be missed. Hold a request to a
   part (a spawner's run tag, a robot's start) until it answers: its count moves, or its busy or done tag changes.
 
-## 3. Test so that a wrong program fails
+## 3. Check that the test detects incorrect behavior
 
 - Assert what happened physically, not only the tags. Use `passed` probes with a `color` filter for "boxes went
   down this lane", and `count` with `always` + `max: 0` for "nothing ever reached the floor". On a divert or a turn,
@@ -103,10 +98,10 @@ a hand-written pose or param skips them.
 - Prefer windows (`from` / `until`), tag-against-tag checks (`"max": {"tag": "Sorted1"}`) and `notEquals` over an
   exact count at an exact time. An exact count breaks when an unrelated change moves an arrival by a tenth of
   a second.
-- **Prove the test is not vacuous.** Withhold the stimulus your logic depends on (the Start press, a colour), or
+- **Check the failure case.** Withhold the stimulus your logic depends on (the Start press, a colour), or
   break one rung, and confirm the test fails. Pick a stimulus that really gates the behaviour: if the program
   starts on its own, withholding Start proves nothing.
-- Keep the passing spec in the project (`save_test`, or `tests/<name>.test.json` listed in the manifest's `tests`).
+- Keep the passing spec in the project (`manage_test` with `action: "save"`, or `tests/<name>.test.json` listed in the manifest's `tests`).
 
 ## 4. A change request
 

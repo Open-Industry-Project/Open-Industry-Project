@@ -1,16 +1,21 @@
 # Part author's guide
 
 This guide covers building a custom part for OIP, from a blank box to a PLC-connected machine you can hand
-to someone as a single file. Every built-in part is authored on this same SDK
-([architecture.md](architecture.md)), so [`examples/parts/`](../examples/parts/) is a library of worked
-examples: whatever you are building, a shipped part already does something like it.
+to someone as a single file. Start with [OIP Script](#oip-script) for PLC tag logic,
+physical devices, [conveyor drives](#combining-devices-and-logic), [catalog controllers and drawings](#reusing-a-catalog-controller-or-drawing),
+[parametric rig links](#parametric-rig-links) and [procedural meshes](#procedural-meshes).
 
-The step-by-step part guides on the site start before this one. Four guides take one blade stop from a model to a part
-that stops product, all through the app's own UI and with no code in the part: [a part from your own model](https://www.openindustryproject.org/guides/part-model/),
-[a piece that moves on a PLC command](https://www.openindustryproject.org/guides/part-motion/) (Split into pieces, a
-joint, PLC control Two positions), [its state back to the PLC](https://www.openindustryproject.org/guides/part-feedback/)
-and [stopping product](https://www.openindustryproject.org/guides/part-product/) (a collider under the moving node).
-Their pages are `guides/part-*/`, each followed by its `e2e/guide-part-*.mjs`.
+The [JavaScript SDK](#components) is frozen at Part SDK level 63. Existing JavaScript parts
+still run in compatibility mode, and no new JavaScript APIs will be added. Write new parts
+(including Community library submissions) in OIP Script. For routine edits on an existing
+JavaScript part, keep its language until you migrate it with the [migration guide](javascript-migration.md).
+
+To build a blade stop in the editor without writing code, follow these four guides.
+
+1. [Import a model](https://www.openindustryproject.org/guides/part-model/).
+2. [Move the blade with a PLC command](https://www.openindustryproject.org/guides/part-motion/).
+3. [Report the blade position to the PLC](https://www.openindustryproject.org/guides/part-feedback/).
+4. [Add a collider to stop a product](https://www.openindustryproject.org/guides/part-product/).
 
 The API reference is the generated SDK in [`packages/part-sdk/`](../packages/part-sdk/), the same types the
 in-app editor uses for autocomplete. This guide is the overview; those files have the details:
@@ -22,27 +27,27 @@ in-app editor uses for autocomplete. This guide is the overview; those files hav
 - [`manifest.schema.json`](../packages/part-sdk/manifest.schema.json): the manifest as JSON Schema. Put
   `"$schema": "<path>/manifest.schema.json"` at the top of a `manifest.json` and VS Code completes and checks it.
 
-A part on disk is a folder with `manifest.json` and `behavior.js`. Name yours that way. The loader also
-reads `rig.json` and `behavior.ts`, the older names the built-ins in `examples/parts/` use (the `.ts` holds
-plain JS); read a linked `rig.json` / `behavior.ts` as the `manifest.json` / `behavior.js` you would write.
-In a folder that also has a `part.js`, those two files are built from it
-([Writing a part as one `part.js`](#writing-a-part-as-one-partjs)), so read the `part.js`. The other examples are
-hand-written and edited in place.
+A part on disk is a folder with `manifest.json` and one behavior file. Choose `behavior.oips`
+for [OIP Script](#oip-script) or `behavior.js` for JavaScript. The catalog uses
+`rig.json` as its manifest. The loader also reads plain JavaScript from `behavior.ts`.
+When a JavaScript folder contains a [part.js](#writing-a-part-as-one-partjs), edit that
+source and rebuild its two output files. Edit other parts directly.
 
-The SDK is pre-1.0 and can break between releases. See
-[Stability](../packages/part-sdk/README.md#stability) in the SDK README.
+Before opening parts in another app version, check
+[SDK compatibility](../packages/part-sdk/README.md#stability).
 
 ## What a part is
 
 A part is one portable, deterministic package:
 
-- **Geometry**, in the manifest: a rig of links and joints, or shapes drawn by a `geometry(g, params)`
-  function (`kind: 'drawn'`) for swept and lofted forms.
-- **What it is to a reader**, in the manifest: `name`, `category`, and two optional lines of text. `description`
-  says what the part is and does, in a sentence or two; the catalog, the Inspector and an agent choosing a part
-  show it. `attribution` is the credit and licence owed for work in the part that is someone else's
-  (`"Model: Acme Conveyors, CC BY 4.0"`); it is shown wherever the part is and kept through edits and copies.
-- **What it is to the host**, declared in the manifest:
+- **Geometry** can be a rig of links and joints. Declare joints in the manifest and links in the
+  manifest or OIP Script. Use `draw` for procedural meshes. JavaScript parts can draw with `geometry(g, params)`.
+- **Catalog information** in the manifest includes `name`, `category` and two
+  optional text fields. Use `description` for a sentence or two about the part's
+  purpose. The Catalog, Inspector and agent tools display it. Use `attribution`
+  for required credits and licence details, for example
+  `"Model: Acme Conveyors, CC BY 4.0"`. These credits survive edits and copies.
+- **Connections** in the manifest include the following fields.
   - `conveyor`: what kind of conveyor it is, what cargo rides on, which params are its speed and reverse flag.
   - `commsParam` (optional, and usually left out): a boolean that switches its PLC link. Without one, each tag
     field that names a tag is connected and an empty one is not, which is how the built-in parts work.
@@ -67,7 +72,16 @@ A part is one portable, deterministic package:
     made where the positions stand as the run starts (joints, a pose the script sets, an inclined rig), each
     turned about the vertical as its position is; a position that is tilted gets an upright item. Without
     `startsFull` a run starts with the cargo parts standing in the positions, parented to the part (Fill places
-    them). `ctx.dispense(link)` asks for one item (requests are counted) and `ctx.magazine(link)` gives `count`,
+    them). An OIP Script rig can use a magazine even when its behavior is `passive;`. The
+    `dispense` input identifies the part and magazine link. Each request releases one item when the
+    outlet clears. Rust binds independent magazines, moving parent joints and rigid
+    stock. The per-part limit of eight cargo creations per step applies to all its sources
+    together. A component spawner or feed controller goes first, then the magazine links
+    in declaration order. Remaining items wait for the next step. The limit applies only
+    to cargo creation. The [I/O budgets](oip-runtime.md#budgets) are separate.
+    Run `node e2e/verify-oip-magazine.mjs` to check filling, dispensing and advancing a queue
+    on the linked browser worker. Add `--production` after `npm run build` to test the production editor.
+    In JavaScript, `ctx.dispense(link)` asks for one item (requests are counted) and `ctx.magazine(link)` gives `count`,
     `capacity`, `empty`, `full`, `blocked`, `busy`, `dispensed`, `front` and `going`; it is null only for a link
     that is not a magazine. `moveTime` is how long the items left take to move one position after one has gone out;
     without it they move at `speed`. A magazine that starts full reports the amount it starts with from the first tick;
@@ -80,17 +94,754 @@ A part is one portable, deterministic package:
     part editor a node's Magazine section adds one, sized to its product, sets it up, and tries it (Test
     dispense); PLC control: Dispense tag writes the behavior.
 
-  A part that declares none of these is not a conveyor, is always connected, connects to nothing, and
-  stores nothing.
-- **Behavior**: one JS script calling `definePart({ params, step(ctx) { … } })`, run every fixed sim tick, or
-  with `react(ctx)` in place of `step`, called only when its inputs change ([`react`](#react-a-part-that-only-answers-its-inputs)).
-  No imports, no DOM, no network; everything comes in through `ctx`.
-- **Params**: the schema you declare in `definePart` is baked into the package, so the Inspector renders your
+- **Behavior** is one script. OIP Script can combine geometry, tag logic and physical devices. JavaScript
+  uses `definePart` with components, a fixed-tick `step(ctx)` or a
+  [`react(ctx)`](#react-a-part-that-only-answers-its-inputs) callback for input changes.
+  A shipped script has no imports, DOM or network access.
+- **Params**: the schema you declare in the behavior is baked into the package, so the Inspector renders your
   fields without running your code.
 
 The same package loads in the browser, the desktop app and a shared scene. Behaviors must be deterministic. Use
 `ctx.simTime`, `ctx.dt` and `ctx.rng()` (a seeded PRNG) where you would reach for `Date` or `Math.random`
 ([Ground rules](#ground-rules)).
+
+## OIP Script
+
+Keep joints, beams, lamps and any hand-authored links in `manifest.json`. Write
+[parametric links](#parametric-rig-links) and behavior in `behavior.oips`. Use an empty
+`links` array in the manifest when the script creates every link.
+
+OIP Script supports [array I/O](#array-inputs-outputs-and-feedback), [procedural meshes](#procedural-meshes),
+[typed functions and fixed-size values](#functions-and-fixed-size-values),
+[spatial math](#spatial-math), named controllers, reusable drawings, arrays of numeric rows,
+product attributes, unit loads and banks of lamps. The [catalog sources](../examples/parts/) pair a `behavior.oips` file with a `rig.json`.
+A project folder calls that second file `manifest.json`.
+
+The Rust compiler checks the declarations and emits component instructions, controller
+bindings and geometry data. Each example below includes a test sequence.
+
+| Example | What its checkpoints verify |
+|---|---|
+| [Tracked roller conveyor](../examples/oip-script/roller-conveyor) | Use the four corners of a rotated case to stop a skewed roller bed and release the case on command. |
+| [Accumulation conveyor](../examples/oip-script/accumulation-conveyor) | Start and stop a driven deck with a photoeye, release command and travel encoder. |
+| [Inline checkweigher](../examples/oip-script/checkweigher) | Weigh moving cases on a load-cell belt and send one settled result per case to the PLC. |
+| [Two-platform pallet scale](../examples/oip-script/pallet-scale) | Measure the load on each platform and permit release after both readings settle within the imbalance limit. |
+| [Belt transfer](../examples/oip-script/belt-transfer) | Start and stop a belt with swept rails, tapered covers and slotted plates. |
+| [Profile rail](../examples/oip-script/profile-rail) | Resize a channel extrusion, swept rails and an indexed brace. |
+| [Cycle counter](../examples/oip-script/cycle-counter) | Accept a rising request while idle, count once and cancel on reset. |
+| [Alarm memory](../examples/oip-script/array-io) | Latch 10,000 independent alarms, keep them on with output feedback and clear them on reset. |
+| [Sensor debounce](../examples/oip-script/sensor-debounce) | Filter brief changes on `Raw` and clear `Detected` on loss of signal. |
+| [Actuator cycle](../examples/oip-script/actuator-cycle) | Command one stroke, reverse at the end limit and cancel on conflicting feedback. |
+| [Conveyor interlock](../examples/oip-script/conveyor-interlock) | Gate run and speed commands on downstream readiness and limit forward speed. |
+| [Speed ramp](../examples/oip-script/speed-ramp) | Limit a bidirectional drive command, reverse through zero and coast to a stop when disabled. |
+| [Batch sequence](../examples/oip-script/batch-sequence) | Fill, mix on a timer, drain and count completed batches. Abort takes priority. |
+| [Diffuse sensor](../examples/oip-script/diffuse-sensor) | Bind a physical beam and lamp, invert the PLC output and rebind the tag. |
+| [Blade stop](../examples/oip-script/blade-stop) | Move a physical stop through its stroke, reverse it and rebind the command. |
+| [Shelf rack](../examples/oip-script/shelf-rack) | Change the number, spacing and dimensions of the shelves and check the post positions. |
+
+Run these commands from the repository root. The first returns the compiler's
+syntax, types, limits, diagnostic codes and example folders as JSON.
+
+```sh
+npm run check-part -- --capabilities
+npm run check-part -- examples/oip-script/cycle-counter --test examples/oip-script/cycle-counter/sequence.json --json
+```
+
+Here is a smaller counter. A rising edge starts a cycle while idle. Holding the request
+high through the end of the cycle leaves the counter at one until the next rising edge.
+
+```text
+oip Cycle {
+  input request: bool = "Request";
+  output busy: bool = "Busy";
+  output cycles: dint = "Cycles";
+  param duration: number = 0.5;
+
+  state count: number = 0;
+  edge start = rising(request);
+  timer done = after(duration, in(working));
+  machine idle {
+    idle -> working when start;
+    working -> idle when done;
+  }
+  next count = start && in(idle) ? count + 1 : count;
+  write busy = in(working);
+  write cycles = count;
+}
+```
+
+The name after `oip` identifies the logic component. Each placement has its own state.
+
+- `input` and `output` create tag parameters in the Inspector. The quoted string gives
+  the initial tag binding. Port types are `bool`, `real` (also spelled `number`), `int`
+  and `dint`. All numeric types use `number` in expressions. Each output needs a
+  writer. Use `driven(request)` to check whether a controller drives an input.
+- `state` declares private memory initialized with a boolean, number or [fixed-size value](#functions-and-fixed-size-values).
+  `param` can also
+  take a quoted `string`, `color` or `enum`. An enum requires `options` containing its default.
+  Put Inspector options after the default, as in
+  `param length: number = 2 { label: "Length", unit: "m", min: 0.1, handle: {kind: "face", axis: "x"} };`.
+  Use `attribute: true` on a boolean, number or string to mark a product, for example
+  `param code: string = "00145" { attribute: true };`.
+  The Inspector lists ports and parameters in source order. A part with a complete manifest
+  and only settings can declare `passive;` to skip simulation callbacks. Use `//` for a comment.
+- Expressions support parentheses, arithmetic (`+ - * /`), comparisons (`== != < <= > >=`),
+  boolean operations (`! && ||`) and selection (`condition ? yes : no`).
+- Use `abs(value)`, `min(a, b)`, `max(a, b)` and `clamp(value, low, high)` for numeric
+  limits. Supply the smaller bound first in `clamp`. The lower bound is checked first.
+- `dt()` gives the duration of one simulation step in seconds. The expression
+  `approach(current, target, maxDelta)` moves toward the target by at most
+  `abs(maxDelta)` and lands exactly on the target on the last step. For example,
+  `next speed = approach(speed, request, acceleration * dt());` changes speed in
+  metres per second at the requested acceleration in metres per second squared.
+  Store the result in a `state` field to continue moving while inputs stay constant.
+- Each simulation step evaluates edges (`rising`, `falling`) and timers once, after their dependencies.
+  For example, `edge readNow = rising(acquired);` fires on the step when
+  `timer acquired = after(0.12, present);` becomes true. Use state to break feedback cycles. The timer
+  `after(seconds, condition)` resets when the condition is false. Its duration is a
+  positive literal or number parameter. The timer above begins counting on the step
+  after the machine enters `working`.
+- `machine idle` starts in `idle`. At most one transition fires per step. The first
+  true condition for the current mode wins. All `next` expressions and transition
+  conditions see the old state. They commit together, then `write` reads the new state.
+
+Save the file in a linked project folder while the simulation runs. The desktop app
+and browsers with file notifications check the save as it arrives. Other browsers
+check the folder once a second. Try changing
+`count + 1` to `count + 2`. The next accepted request adds two to the existing count.
+An invalid save reports its location and leaves the current behavior running. A compatible
+edit keeps fields with matching names and types, edge history with matching direction,
+elapsed timer time and the active mode by name. New fields take their initial values.
+Changing the component name starts fresh. Changes to the part's public parameters
+or tag declarations can require a scene reload.
+
+To measure a live edit in Chromium, run `node e2e/verify-browser-folder-sync.mjs --timing`.
+It writes 12 changes to a linked browser folder and reports the time from each write
+to the first frame with the new tag value. Add `--poll-only` to measure the fallback.
+
+### Array inputs, outputs and feedback
+
+Use a scalar declaration for a single signal. For a row of identical channels, bind
+one array to a tag name in the Inspector. The Inspector shows up to 100 properties
+per page. Filter by key, label or group across all pages to reach a particular
+port. The [alarm memory example](../examples/oip-script/array-io)
+holds each lamp on until a reset, even after the sensor turns off.
+
+```oip
+oip AlarmMemory {
+  input eyes: [bool; 10000] = "Eye";
+  input reset: bool = "Reset";
+  output lamps: [bool; 10000] = "Lamp";
+  state latch: [bool; 10000] = [false; 10000];
+
+  for i in 0..len(latch) {
+    next latch[i] = !reset && (eyes[i] || previous(lamps)[i]);
+    write lamps[i] = latch[i];
+  }
+}
+```
+
+The three editable names cover `Eye[0]` through `Eye[9999]`, `Reset` and
+`Lamp[0]` through `Lamp[9999]`. To connect the array ports to Structured Text,
+declare `Eye : ARRAY[0..9999] OF BOOL;` in `VAR_OUTPUT` and
+`Lamp : ARRAY[0..9999] OF BOOL;` in `VAR_INPUT`. Rename a base once to rewire
+all its elements. Physical components take individual scalar signals.
+
+`driven(eyes)[i]` tests the connection of one input. `previous(lamps)[i]` reads
+this placement's previous output, initially false or zero. Bind that output to a
+nonempty name. Each referenced feedback array uses one input slot per element.
+The compiler also accepts independent scalar declarations for each channel.
+
+During a scan, `next` reads the preceding state. All updates commit together
+before `write` reads them. With multiple indexed assignments to the same element,
+the last assignment in execution order wins within its phase. Untouched state
+elements hold their values. Untouched output elements clear to false or zero.
+State can contain records, for example `next lanes[i].open = eyes[i];`.
+
+To count arrivals independently, open **Edit behavior** on a new part and
+replace `passive;` with the `laneCounter` completion. Type the lane count
+once while all four sizes are selected. The snippet stores one `Lane` record
+per eye. The `next` assignments compare the input with the old `blocked`
+field. Then `write` adds one to `previous(counts)[i]` only on the first
+blocked step. A continuously blocked eye counts once. The same script is
+available as `snippets.laneCounter` in `check-part --capabilities`.
+
+Run the included sequence to check the first and last lamps and the shared reset.
+
+```sh
+npm run check-part -- examples/oip-script/array-io --test examples/oip-script/array-io/sequence.json --checks-only --json
+```
+
+Logic scripts accept up to 4 MiB of UTF-8 source, 1,048,576 tokens, 32 expression
+levels and 64 machine modes. Inputs including feedback, outputs, stored fields,
+registers and compiled instructions each have a limit of 1,048,576. The total
+field name budget is 32 MiB. Each direction also has a 32 MiB
+[port binding budget](oip-runtime.md#budgets) for the resolved tag names.
+A logic program must write at least one output of its own.
+Loops must fit within 16,777,216 units of work per scan. Use
+`npm run check-part -- --capabilities` for the compiler's exact limits.
+
+### Functions and fixed-size values
+
+For a worked example, open the [tracked roller conveyor](../examples/oip-script/roller-conveyor/behavior.oips).
+A tracker supplies the case centre and yaw. The script rotates four corners and projects them
+onto the direction of travel. The drive holds when the first corner reaches the stop line.
+The margin must allow for the next step and the braking ramp. Test the example with
+`npm run check-part -- examples/oip-script/roller-conveyor --test examples/oip-script/roller-conveyor/sequence.json`.
+
+This smaller example averages the three most recent readings, starting with zeros.
+
+```oips
+oip Filter {
+  input sample: real = "Sample";
+  output average: real = "Average";
+  state recent: [number; 3] = [0, 0, 0];
+
+  fn mean(data: [number; 3]) -> number {
+    let sum = 0;
+    for i in 0..len(data) {
+      sum = sum + data[i];
+    }
+    return sum / len(data);
+  }
+
+  next recent = [sample, recent[0], recent[1]];
+  write average = mean(recent);
+}
+```
+
+- A function takes typed arguments by value and ends with one `return`. Pass inputs,
+  parameters, state and `dt()` explicitly. A function can call another function.
+  Recursive calls are rejected. A local declared with `let` takes its type from the
+  expression, or you can specify it with `let total: number = 0;`.
+- Declare a record before using its type. For `record Corner { x: number, z: number }`,
+  construct a value with `Corner(2, 4)` in field order and read `corner.z`.
+  Inside a function you can assign a local, a field or an indexed element.
+  An assignment to an argument changes only the local copy.
+- `[Corner; 4]` means exactly four corners. Indices start at zero. A constant index
+  outside the array is a compile error. A fractional or out-of-range dynamic index
+  reads false or zero and ignores writes. Use nonnegative integer literals or
+  `len(array)` for loop bounds. The end is exclusive. The range must have at least
+  one iteration and its upper bound cannot exceed 1,048,576. The loop index is
+  read-only. Locals inside a function loop are private to each iteration.
+- Use literal values, arrays, repetitions and constructors to initialize `state`.
+  Update a whole value, a field or an indexed element with `next`.
+  On a compatible edit, the simulator restores each scalar
+  by its name, field path, index and scalar type. Reordering record fields keeps their
+  values. A new field starts at its declared initial value.
+- A fixed-size logic value can contain up to 1,048,576 scalars in eight levels.
+  A record constructor takes one value for each declared field in order.
+  A logic function accepts up to 16 arguments. At most 64 local names can
+  be in scope at once, including arguments and loop indices. Both calls
+  and loops can nest eight levels. The compiler limits expansion to
+  16,777,216 visits.
+
+### Spatial math
+
+Use these functions in logic expressions. The `geometry` block has its own parameter
+binding rules. All angles passed to trigonometry and rotations are in radians.
+
+| Operation | Meaning |
+|---|---|
+| `sqrt(x)`, `sin(x)`, `cos(x)` | Square root (zero for a negative input), sine and cosine. |
+| `vec3(x, y, z)`, `quat(x, y, z, w)` | A vector and a quaternion with the scalar last. Access components with `.x`, `.y`, `.z` and, on a quaternion, `.w`. |
+| `mat3(a, b, c)` | Three vector rows. `m[1][2]` is the second row's third element. |
+| `add(a, b)`, `sub(a, b)`, `scale(a, k)` | Component arithmetic on matching vectors, matrices or quaternions. The scale factor is a number. |
+| `dot(a, b)`, `cross(a, b)` | Dot and right-handed cross products of vectors. |
+| `length(v)`, `normalize(v)` | Magnitude and unit vector or quaternion. A zero vector stays zero. A zero quaternion normalizes to the identity. |
+| `transform(m, v)`, `transpose(m)` | Multiply a matrix by a column vector or transpose a matrix. |
+| `axisAngle(axis, angle)`, `rotate(q, v)`, `rotationMatrix(q)` | Build a right-handed rotation, rotate a vector or get the rotation matrix. A zero axis gives the identity. |
+| `mul(a, b)` | Compose two matrices or two quaternions. Apply `b` first. |
+
+### Parametric rig links
+
+Use a `geometry` block in `behavior.oips` for solids, pivot frames and visual surfaces.
+Keep the rig's `bounds`, `joints` and any hand-authored links in `manifest.json`.
+When the script supplies every link and the rig has no joints, the manifest's
+`geometry` can be as small as `{ "kind": "rig", "links": [], "joints": [] }`.
+
+This script stacks three 40 mm thick shelves. The first shelf's top sits at
+`pitch` metres above the part origin. Change `levels` or `pitch` on a placement
+to change its shelf count or spacing.
+
+```text
+oip Shelves {
+  param levels: number = 3;
+  param pitch: number = 0.5;
+  param span: number = 1.2;
+  param depth: number = 0.6;
+
+  geometry {
+    box "shelf" (span, 0.04, depth) at (0, pitch - 0.02, 0)
+      repeat levels by (0, pitch, 0) color (0.88, 0.26, 0.04) metalness 0.45;
+  }
+}
+```
+
+The [complete rack](../examples/oip-script/shelf-rack) adds posts and makes the
+footprint follow the same parameters. Check its default and resized dimensions with
+`npm run check-part -- examples/oip-script/shelf-rack --test examples/oip-script/shelf-rack/sequence.json --json`.
+
+- Use one block with up to 64 named links. Names must be unique across both files.
+  A manifest joint can move a link declared in the script.
+- `box "plate" (x, y, z)` gives full extents in metres. `cylinder "pin" (radius, height)`
+  runs along local Y. Both are solid by default. Add `visual` for decoration or
+  `throughDeck` for a solid that passes through a conveyor deck.
+- `frame "pivot"` has no shape. All three kinds accept `parent "name"`, a local
+  offset `at (x, y, z)` in metres and `rotate (x, y, z)` in XYZ radians. Y is up.
+  Omitted offsets and rotations are zero.
+- For a box or cylinder, `repeat 2 by (0, 0, width - 0.1) centered` places a pair
+  symmetrically about the link offset. Omit `centered` to place the first copy
+  at the offset. Use an integer literal or number parameter from 1 to 256.
+- Each dimension, offset, angle or repeat step accepts a literal or a single number
+  parameter with a constant scale and offset, such as `-span / 2 - 0.02`. Size
+  defaults must be positive. Use literals from 0 to 1 for `color (r, g, b)`,
+  `roughness` and `metalness`.
+
+The compiler turns each shape into a rig link when it builds the part. Rendering
+and collision use the same parameter bindings. The geometry block runs only at
+build time. Edit generated links in `behavior.oips`. Saving the project keeps
+them out of the manifest so they are built only once. Changing just the color,
+roughness or metalness preserves contacts on a passive rack and keeps a moving
+actuator's travel and hand setting. Changing a collider rebuilds the affected rig.
+
+A box marked `conveys` carries cargo at the surface velocity of the drive. Set the
+manifest's `conveyor` field to describe the bed and its surface. The
+[accumulation conveyor](../examples/oip-script/accumulation-conveyor) uses a straight belt.
+
+#### Profiles and meshes
+
+The [profile rail](../examples/oip-script/profile-rail) uses these visual shapes.
+For collision add separate solid links. Shapes accept the same transforms, finishes
+and `repeat` as boxes. The renderer rebuilds the mesh when dimensions change.
+
+- `extrude "tab" ((0,0),(0.1,0),(0,0.1)) from -0.01 to 0.01 axis z;`
+  closes the profile and extrudes it along X, Y or Z. The default axis is Z.
+- `sweep "rail" ((-0.02,-0.02),(0.02,-0.02),(0,0.02)) along ((0,0,0),(1,0,0));`
+  follows a polyline. For straight runs and bends, replace `along` and the points with
+  `rows ((0.5,0,0),(90,1,0.2))`. Each row gives extent, radius and vertical rise.
+  A zero radius uses metres of straight travel. Otherwise the extent is degrees of
+  turn, with a positive radius turning from +X toward -Z.
+- `mesh "fin" ((0,0,0),(1,0,0),(0,1,0)) triangles ((0,1,2));`
+  uses zero-based counterclockwise indices. Optionally append `uv ((0,0),(1,0),(0,1))`
+  before the semicolon for one texture coordinate per vertex.
+
+### Procedural meshes
+
+Use `draw` for visual geometry that depends on dimensions or on the placement's
+roller grid. Rust runs the drawing when its inputs change, outside the simulation
+step. Keep joints, conveyor surfaces and the collision shapes of a rig in the rig or the
+[`geometry` block](#parametric-rig-links). A mesh can follow a rig link. This example
+puts a row of turned pins on a solid base. Its manifest needs a rig with empty
+`links` and `joints` arrays.
+
+```oips
+oip PinRail {
+  param count: number = 5 { min: 1, max: 32, step: 1 };
+  geometry {
+    box "base" (0.1 * count, 0.02, 0.08);
+  }
+  draw {
+    mesh pins { link: "base", finish: "frame", instanced: true };
+    lathe pins("y", 12, 0, true, [[0, 0], [0.01, 0], [0.01, 0.05], [0, 0.05]]);
+    for i in 0..count {
+      let x = (i - (count - 1) / 2) * 0.1;
+      instance pins(vec3(x, 0.01, 0));
+    }
+  }
+}
+```
+
+Choose one `draw` block or one [named drawing](#reusing-a-catalog-controller-or-drawing).
+The parts in [examples/parts](../examples/parts/) draw themselves this way. Read the
+[light curtain](../examples/parts/light-curtain/behavior.oips) for a small drawing, the
+[fence](../examples/parts/fence/behavior.oips) for functions and loops, and the
+[rack](../examples/parts/rack/behavior.oips) for a large one.
+
+#### Meshes
+
+Declare a mesh in the outer block before its first use. Meshes appear in declaration
+order. Each one costs a draw call, so put all the pieces of one material on one mesh.
+Every option can be left out.
+
+| Option | Effect |
+|---|---|
+| `link: "arm"` | The mesh moves with this rig link. |
+| `finish: "frame"` | A finish of the host: `frame`, `guard`, `leg`, `bolt`, `gapfill`, `roller`, `belt`, `tread`, `deck` or `mesh`. |
+| `material: "steel"` | A material that the `materials` list of the manifest declares, in place of a finish. |
+| `colorParam: "color"` | A color parameter tints the mesh. |
+| `castShadow: false`, `doubleSided: true` | Switch the shadow off, or show the back of each face. |
+| `omitEmpty: true` | Leaves out a mesh with nothing on it, or an instance bank with no placements. Without it an empty mesh is an error. |
+| `instanced: true` | The mesh is a template. Each `instance` adds a copy. |
+| `spin: 0.024` | Turns a roller of radius 24 mm about its local negative Z axis at the conveyor speed. `spin: { radius: 0.04, speed: "rollerSpeed" }` follows a reported value or a parameter instead, with an optional `axis` and `center` as `[x, y, z]`. Use the `roller` finish or a material with object-space grain. |
+| `scroll: { tilesPerMeter: 16 }` | Moves the texture along U at the conveyor speed, or at a named `speed`. |
+| `lamps: [{ name: "ready", emissive: [0, 1, 0] }]` | Lights the mesh with the lamp of that name. `offColor` and `opacity` are optional. |
+| `collision: "box"` or `"hull"`, `friction: 0.4` | Makes the mesh solid in a part without a rig. One box or convex hull goes around everything on the mesh, so give each solid its own mesh. An `instanced` mesh cannot be solid. |
+
+`mesh bays[4] { link: "bay{i}" };` declares four meshes with their number in place of
+`{i}` in every text. Draw on one with `box bays[k](size, center);`. A mesh is also a value:
+`let body = solid ? block : hollow;` names one of two, and a function can take an argument
+of type `mesh`. To give a mesh different options for different settings, declare two with
+`omitEmpty: true` and draw on one of them.
+
+#### Shapes
+
+Optional arguments go by position, so write `[]` for no holes before a bevel.
+
+- `box name(size, center);` takes two `vec3` values in metres. `bevelBox name(size, center, 0.003, ["y-"]);`
+  cuts its edges at 45 degrees. The sides in the optional list keep square edges.
+- `lathe name(axis, segments, startAngle, smooth, profile, center);` turns a list of
+  radius and axial coordinate pairs around `"x"`, `"y"` or `"z"`. Angles are
+  radians. List the profile from low to high on the axis, or the faces point inward.
+  Six segments with `smooth` false make the head of a bolt. The optional `center` moves it.
+- `sweep name(section, path, caps, frame);` carries a closed section along a path.
+  Give 3 to 64 `[up, width]` pairs. They run counterclockwise when the first number
+  points right and the second up, or the faces point inward. Ends are open by
+  default. Pass `true` to cap them. The default frame is `"level"`. Use
+  `"transport"` for a section that follows a bend into a vertical run.
+- `loft name([sectionA, sectionB], path, true, "transport");` blends sections
+  by distance. Match point counts and start at corresponding corners. With an
+  explicit path you can also give one section per point. Caps and frame work as
+  in `sweep`.
+- `extrude name("z", from, to, outline, [hole], bevel, [0, 2]);` makes a plate between
+  distinct positions along an axis. Supply the outline and each hole as a list of
+  coordinate pairs in either direction: y and z for the axis `"x"`, x and z for `"y"`,
+  x and y for `"z"`. One array can hold all holes. They default to `[]` and the bevel to zero. The last list names outline
+  edges that the bevel leaves square. Edge 0 joins the first two points.
+- For a custom surface add points with `vertex name(point);` or `vertex name(point, u, v);`.
+  Give `triangle name(a, b, c);` and `quad name(a, b, c, d);` either zero-based
+  indices or inline `vec3` points. An index counts the `vertex` commands and the inline
+  points on that mesh, not the corners of its solids. Faces that share a vertex shade as
+  one smooth surface. Wind front faces counterclockwise.
+- `place (position, rotation, scale) { ... }` moves everything drawn inside the braces, on
+  every mesh. Blocks can nest. Use it for a piece that is easier to describe at the origin.
+  It cannot hold an `instance`: give each instance its own transform.
+- `transform name(position, rotation, scale);` moves what is already on one mesh. Its
+  instances stay in place.
+- `instance name(position, rotation, scale);` adds a copy of an `instanced` mesh.
+
+A position is a `vec3`, a rotation a unit `quat` and a scale a positive `vec3`. `place`,
+`transform` and `instance` need the position. You can give either of the others on its
+own, and a lone `vec3` is a scale. Write a rotation as `axisAngle(vec3(0, 1, 0), angle)`.
+
+Sections, outlines and holes close by themselves. Do not repeat the first point. A lathe
+profile stays open: start and end it on the axis, or repeat the first point to close a ring.
+
+#### Paths
+
+For a sweep or loft, pass a list of 2 to 256 points such as
+`[vec3(0,0,0), vec3(length,0,0)]`, or write one of these calls in its place.
+
+- `fillet(points, radius, 6)` rounds corners in the XY plane. A corner uses at most half of
+  each leg beside it, so a radius that needs more becomes smaller. `arc(center, radius, startAngle, endAngle, 8)`
+  samples an XY arc in radians around a `vec3` center. The last argument in
+  each call is the optional number of segments, from 1 to 256. The examples show the
+  defaults. For another plane, put the sweep in a `place` block and turn it.
+- `sweptPath([[1,0,0],[90,0.5,0.2]], 10)` starts with a straight metre,
+  then turns 90 degrees on a 0.5 m radius while rising 0.2 m. Each of up to
+  64 rows gives extent, signed radius and rise. Extent is metres on a straight
+  (zero radius) or degrees on a turn. A positive radius turns +X toward -Z.
+  Keep its magnitude below 1,000 m and the total turn at or below 32 revolutions.
+  The optional angular step defaults to 10 degrees, with a minimum of one degree.
+
+The [belt transfer](../examples/oip-script/belt-transfer/behavior.oips) shows
+a filleted rail, tapered covers and four instances of one slotted plate.
+
+#### Logic in a drawing
+
+This row of posts has a different number of bolts for each style. The function draws one post.
+
+```oips
+oip PostRow {
+  param count: number = 4 { min: 1, max: 40, step: 1 };
+  param style: enum = "round" { options: [{ value: "round", label: "Round" }, { value: "square", label: "Square" }] };
+  draw {
+    mesh posts { finish: "frame" };
+    mesh bolts { finish: "bolt" };
+    let around = style == "round" ? 3 : 4;
+
+    fn post(x: number) {
+      if style == "round" { lathe posts("y", 16, 0, true, [[0, 0], [0.03, 0], [0.03, 1], [0, 1]], vec3(x, 0, 0)); }
+      else { box posts(vec3(0.06, 1, 0.06), vec3(x, 0.5, 0)); }
+      for i in 0..around {
+        let angle = 2 * pi * i / around;
+        lathe bolts("y", 6, 0, false, [[0.01, 0], [0.01, 0.008], [0, 0.008]],
+          vec3(x + 0.06 * cos(angle), 0, 0.06 * sin(angle)));
+      }
+    }
+
+    for i in 0..count { post(i * 0.5); }
+  }
+  passive;
+}
+```
+
+- `let` declares a local that you can assign again. `if`, `else if` and `else` work on any
+  condition. `while test { ... }` repeats while its test holds.
+- `for i in 0..count` evaluates both ends once, rounds them down and may run zero times.
+  `for side in [-1, 1]` takes each element of a list in turn.
+- `fn name(x: number, m: mesh) { ... }` draws and can assign the locals above it.
+  `fn height(i: number) -> number { ... return y; }` computes a value and draws nothing.
+  Declare a function in the outer block above its first call. A function cannot call
+  itself. Each call compiles the body again, so prefer a loop to a long list of calls.
+- `[0; 8]` is a list of eight zeros. A list holds at most 128 numbers. An index can be
+  computed. One that is outside the list or not whole reads zero, so write `floor(i / 2)`.
+  Assigning there is an error, and so is a plain number outside the list.
+- An argument or a result that is a list has a type such as `[number; 8]`, or
+  `[[number; 2]; 4]` for four points. An argument for an axis has type `number`.
+- A `let` in a block cannot use the name of a local outside the block. An argument can.
+- The drawing reads number, boolean, enum and color parameters. Compare an enum with the
+  text of an option. `opacity(tint)` gives the alpha of a color parameter from 0 to 1.
+  `hingeTurns(points)` gives the turn in radians at the start of each section of a
+  `flexPath` parameter.
+- `floor`, `ceil`, `tan`, `atan2(y, x)`, `hypot(x, y)` and `mod(a, b)` (remainder) work here in
+  addition to `pi`, the [functions of the logic](#functions-and-fixed-size-values) and the
+  [spatial math](#spatial-math). To round, write `floor(x + 0.5)`. A drawing cannot read
+  live tags, simulation state or time.
+
+The [roller conveyor](../examples/parts/roller-conveyor/behavior.oips) uses
+`gridCount()`, `gridPitch()` and `gridPoint(i)` for the host's shared roller spacing.
+A missing grid gives zero count and pitch. An out-of-range point gives a zero vector.
+The script lays out a centered fallback for previews and uses `buttHead()` and
+`buttTail()` to cover seams where beds meet.
+
+#### Errors and limits
+
+`check-part` checks references and runs the drawing with default parameters. One command
+that fails removes the whole drawing, so check the ends of every parameter's range as well.
+A size or a scale must be positive, a triangle needs an area, and an assigned index must be
+inside its list. The message names the line.
+
+See `draw.limits` in `check-part --capabilities` for compiler and execution limits.
+One drawing can declare 64 meshes. Each can hold 200,000 vertices, and all of them
+together 800,000. One evaluation allows four million instruction steps, including profile
+and transform work, and 65,536 instances. The view rebuilds geometry
+on a drawing edit. A compatible logic-only save keeps the existing mesh.
+
+### Physical devices
+
+Start with the [diffuse sensor rig](../examples/oip-script/diffuse-sensor/manifest.json).
+Its `lens` link declares a beam pointing along local +Z. The `led` link declares a lamp.
+
+```text
+oip Eye {
+  output detected: bool = "Detected";
+  param maxRange: number = 2;
+  param bracketDrop: number = 0.02;
+  param showBeam: bool = true;
+  param normallyClosed: bool = false;
+  param mark: string = "";
+  write detected = beam("lens", maxRange, normallyClosed, mark);
+  lamp "led" = detected;
+}
+```
+
+`beam` takes the rig name and a nonnegative range parameter in metres. The two trailing
+parameters are optional. A nonempty mark filters hits. The lamp follows a matching hit,
+even when `normallyClosed` inverts the signal sent to the PLC. Omit the lamp line if
+the sensor has no indicator.
+
+The [blade stop manifest](../examples/oip-script/blade-stop/manifest.json) declares a prismatic
+joint named `raise` on the frame `bladeRoot`. This smaller version of the
+[script](../examples/oip-script/blade-stop/behavior.oips) also publishes the blade's position.
+
+```text
+oip Stop {
+  input up: bool = "Raise";
+  output height: real = "Height";
+  param width: number = 1.524;
+  param active: bool = false;
+  param raiseHeight: number = 0.04;
+  param airPressureHeight: number = 0.07;
+  joint "raise" = move(up, stroke(raiseHeight, airPressureHeight, -0.12), 0.15, active);
+  write height = position("raise");
+
+  geometry {
+    frame "bladeRoot" at (0, airPressureHeight - 0.07, 0);
+    box "collider" (0.03, raiseHeight + 0.15, width)
+      at (0, -0.5 * raiseHeight - 0.125, 0) parent "bladeRoot" throughDeck;
+  }
+}
+```
+
+`move` takes a boolean input, stroke, positive travel time in seconds and an optional
+boolean hand setting. When the input is undriven, Use toggles the hand setting for
+the current session. A driven input takes control. The stroke may be a literal, a number
+parameter, or `stroke(end, start, offset)`, which computes `end - (start + offset)`.
+The example moves from 0 to 0.09 m in 0.15 s. `position` writes the joint displacement
+after movement in metres or radians. Its REAL output and write may both be omitted.
+For feedback, use an independently driven joint whose limits allow the full travel
+from zero to the signed stroke. The validator checks the limits with placement parameters.
+
+Match rig names exactly. `check-part` reports the line and column of an unknown
+beam, lamp, joint, gripper, zone or load cell.
+
+### Motion and contact feedback
+
+Give the [indexer](../examples/equipment-evaluation/02-index/behavior.oips)
+one revolute joint named `index` with limits covering the command interval.
+A slide uses metres and a hinge uses radians.
+
+```text
+param speed: number = 1.3;
+input demand: real = "TargetRad";
+output actual: real = "AngleRad";
+output reached: bool = "InPosition";
+component positionDrive { joint: "index", min: 0, max: 4.712389, speedParam: "speed",
+  targetTagParam: "demand", positionTagParam: "actual", inPositionTagParam: "reached" };
+```
+
+The joint starts at zero. It follows the target at a bounded speed, holds when
+undriven and reports incomplete for out-of-range commands. For a local target
+replace `targetTagParam` with `targetFrom` naming a REAL output. Local feedback
+uses the last completed step. A repeated box on the moving link follows the
+joint. A single non-repeated conveying box or frame can also move with a joint.
+Use a linear or roller surface and provide clearance throughout the stroke.
+Automatic fixed seam cuts do not follow moving machinery.
+
+A solid box with `"loadCell": true` supports
+`component contact { link: "shoe", tagParam: "touch" };`. Its BOOL output senses
+direct contact with loose cargo on any face. The SDK equivalent is `ctx.contact("shoe")`.
+Combine it with a travel check or timer to monitor obstruction. It does not
+apply a force limit to a kinematic joint. Add `holdingTagParam: "held"` to a
+`gripper` component for a BOOL that reports actual grip occupancy. A nearby
+load can trip a beam before it is held.
+
+### Reading and changing cargo
+
+The [reader](../examples/equipment-evaluation/05-reader/behavior.oips)
+checks an identifier, writes an acceptance mark and verifies it at a second beam.
+The [filler](../examples/equipment-evaluation/06-fill/behavior.oips) updates
+gross mass and checks it on a scale.
+
+```text
+param key: string = "uid";
+output raw: dint = "RawID";
+output valid: bool = "ValidID";
+component cargoMark { beam: "eye", markParam: "key", tagParam: "raw", validTagParam: "valid" };
+```
+
+Use BOOL, INT, DINT or REAL. For a write, add `enableTagParam` (BOOL input)
+and `valueTagParam` (input matching the output type) or use `enableFrom` and
+`valueFrom` with local outputs. The beam's own range selects the hit.
+The reading precedes the write. Declare `validTagParam` to distinguish an
+absent or incompatible value from a valid zero or false. A write can create
+a missing mark. Keep barcode labels with leading zeroes on the text scanner.
+
+Use `cargoMass` with a REAL output and omit `markParam` for gross kilograms.
+Only loose, independent rigid products accept changes from 0.01 through
+2000 kg. Invalid writes leave the body unchanged. A mass update assumes
+uniform density and preserves shape, pose, velocity and product identity.
+
+### Weighing a load
+
+Set `"loadCell": true` on a single solid box link in the manifest. The same link
+can have `"conveys": true` for a weigh belt. Give each weighing platform its own
+link and bind its name to a REAL output.
+
+```text
+oip Scale {
+  output raw: real = "RawKg" { unit: "kg" };
+  component loadCell { link: "deck", tagParam: "raw" };
+}
+```
+
+`RawKg` reports the vertical support force in kilograms equivalent. It includes
+the weight of a stack, retains the reading when a case sleeps and accounts for
+other supports under a case crossing a seam. A landing can produce a brief peak.
+Use `previous(raw)` in local logic to read the last sample, initially zero.
+The [checkweigher](checkweigher.md) uses photoeyes to exclude shared loads and
+averages a stable interval before grading each case. The [pallet scale](pallet-scale.md)
+uses two independent cells on one part to check balance before releasing a load.
+
+### Reusing a catalog controller or drawing
+
+Start from a copy of a part with the right rig. Keep its parameter names, types, tag
+directions and rig bindings. Use `npm run check-part -- --capabilities` to get the
+required fields under `controllers.kinds` and `drawings.kinds`. Compiler diagnostics
+point to the declaration with an unknown name or missing field.
+
+- `controller gantry;` binds the X, Y and Z servos, gripper and vacuum lamp on the
+  [gantry](../examples/parts/gantry/behavior.oips). One controller owns all tick
+  behavior. It cannot share a script with a second controller, `passive`, arbitrary
+  logic, or a component list. Change its route, tag bindings or motion settings
+  through parameters. Use components and logic when you want to author the sequence.
+- `drawing bladeStop;` draws the meshes of a catalog part, named by its folder in camel
+  case. Keep the parameters, materials and link names of that part. To change the shape,
+  copy the `draw` block of the [blade stop](../examples/parts/blade-stop/behavior.oips)
+  in its place and edit it. The belt, curved and spur conveyors have a named drawing only.
+  Write a `geometry` block for your own links. A change to another drawing rebuilds the
+  part's physical geometry.
+- `param waypoints: numberList = [[0, 0, 0]] { arity: 3, columns: ["X", "Y", "Z"] };`
+  supplies a table to a controller or a drawing. Each entry has the declared number
+  of finite numbers. The [robot](../examples/parts/six-axis-robot/behavior.oips)
+  includes tables for joint limits, poses, patterns and jobs.
+- A [unit load](../examples/parts/unit-load/behavior.oips) uses a `unit` declaration
+  to describe the pallet and cases, when to join them and which film to draw.
+  The [box spawner](../examples/parts/box-spawner/behavior.oips) exposes product
+  settings and an optional conveyor interlock.
+- The [stack light](../examples/parts/stack-light/behavior.oips) uses
+  `component lampBank` to map an integer mask to a list of lamps. Bit zero selects
+  the first lamp. `countParam` selects the number of visible lamps and
+  `testSeconds` enables a timed manual lamp test.
+
+The controller names are `agv`, `gantry`, `robot`, `camera`, `boxFeed`, `palletFeed`,
+`dispenser`, `wrapper`, `button`, `scanner`, `turntable` and `flex`. The scanner can
+publish a `string` output. General logic ports retain the numeric and boolean types
+above. Controller ports follow the controller's own signature.
+
+### Combining devices and logic
+
+Mix up to 64 device declarations with one logic program. Each device uses the field
+names of its [SDK component](#components). In `component` blocks use unquoted field
+names, double-quoted parameter names and literal values. Run
+`npm run check-part -- --capabilities` for the required and optional fields of each
+kind in `components.kinds`. Use `beam`, `lamp`, `move` and `position` as shorthand
+for common devices.
+
+The [accumulation conveyor](../examples/oip-script/accumulation-conveyor/behavior.oips)
+uses this part of its program.
+
+```text
+write occupied = beam("eye", range);
+lamp "led" = occupied;
+write permit = (!driven(enable) || enable) && (release || !previous(occupied));
+component surfaceDrive {
+  speedParam: "speed", accelTimeParam: "ramp", decelTimeParam: "ramp",
+  runFrom: "permit", runningTagParam: "running"
+};
+component encoder { distanceTagParam: "travel", pulseTagParam: "pulse", pitchParam: "pitch" };
+```
+
+A case blocks the eye on step N. On N+1, `previous(occupied)` reads that sample
+and the logic clears `permit`. On N+2, `runFrom` sees the cleared permit and
+the drive starts decelerating. Allow for both steps and the ramp when positioning
+the beam. Hold Release to let the case pass. Enable defaults to running when no
+controller drives it.
+
+Each connection reads this placement's previous output, initially false or zero.
+Give each connected output a nonempty tag, with one writer on this part. Local
+feedback stays independent across placements even if the tag names match.
+Give each placement distinct tags when the PLC should monitor them separately.
+Use `runTagParam` for a PLC run input instead of `runFrom`.
+
+| Device | Component kind |
+|---|---|
+| Belt or rollers, encoder | `surfaceDrive`, then optional `encoder` |
+| Photoeye, laser, color sensor, light curtain | `presence`, `distance`, `color`, `curtain` |
+| Lamp, two-position joint, safety gate, transfer | `indicator`, `jointActuator`, `gate`, `transfer` |
+| Cylinder and grip | `cylinder`, `gripper` |
+| Cargo source and sink | `spawner`, `despawner` |
+
+Only one drive or transfer may own the surface. Each joint, gripper, lamp and
+output has one writer. A `whenExtended` interlock names an earlier cylinder.
+A compatible script save keeps drive speed, encoder travel, joint position and
+named logic state. Changing physical dimensions rebuilds the affected bodies.
+
+A built-in OIP Script part has `rig.json` and `behavior.oips` under `examples/parts/`.
+See [despawner](../examples/parts/despawner). Run `npm run build-parts` to refresh
+the compiler cache and `npm run parts:record` after changing a catalog part.
+In a project folder, use `manifest.json` with the same script. The editor compiles changes directly.
 
 ## The authoring loops
 
@@ -106,29 +857,31 @@ nodes in the Inspector to reshape, add or move links (gizmo drags work and are u
 - `leg` and `label` are authored in the manifest. The selector shows them but can't construct one.
 - Select the part itself to set its **Name** and **Category**.
 
-**Edit behavior** opens the in-app editor, with the full SDK types and live validation; Apply commits to the
-running catalog. Browser-authored parts persist in your project. A structurally invalid rig edit is blocked
+**Edit behavior** opens the in-app editor with live validation. OIP Script
+completions include scalar and array ports, records, loops and local feedback.
+Compiler errors show the same codes as `check-part`. Select an error to move
+to its location. Apply commits to the running catalog. Browser-authored parts
+persist in your project. A structurally invalid rig edit is blocked
 and never registered: the last working version stays live, and the diagnostics show as a toast, a ⚠ badge
 on the catalog card, and a strip in the Inspector.
 
 ### On the desktop
 
-A project keeps its parts in its folder as `parts/<part>/manifest.json` + `behavior.js`. Any part's *Open in
-external editor* opens that `behavior.js` (a built-in first becomes this project's own copy; other projects
-keep the built-in). Saves in your IDE come back into the app: placed instances rebuild, and a running sim
-swaps the behavior live. Edits made in the app are written to the same files. *File > Import Parts from
+A project keeps each part in `parts/<part>/`. *Open in external editor* opens
+its `behavior.js` or `behavior.oips` (a built-in first becomes this project's own copy and other projects
+keep the built-in). A save in your IDE updates the placed instances. A running
+simulation keeps compatible state and contacts. A collider change rebuilds the
+affected bodies. Edits made in the app are written to the same files. *File > Import Parts from
 Folder…* copies parts from another folder into the open project.
 
-A project's copy of a built-in records the version it was copied from (`origin.app` in its `manifest.json`,
-written by the app). When a later app ships a changed built-in, the catalog card says *Updated* and you
-choose: the app's new version, or the project's.
+The manifest's `origin.app` records the version of a built-in copied into the
+project. If an app update changes that part, select **Update** on its Catalog
+card to review the changes. The project keeps its copy until you accept.
 
 ### Writing a part as one `part.js`
 
 A part folder can hold one more file, `part.js`, that the folder's `manifest.json` and `behavior.js` are built from.
 Use it when the rig follows the params: you write the rig as code, and the build works out the manifest's param refs.
-Most built-ins are written this way, so their `part.js` files are worked examples
-([safety-gate](../examples/parts/safety-gate/part.js), [belt-conveyor](../examples/parts/belt-conveyor/part.js)).
 
 One `definePart` holds the whole part:
 
@@ -163,9 +916,7 @@ a `part.js` or anything else under `parts/`.
 
 **Building and checking it**, from an oip-web checkout:
 
-- `npm run build-parts -- path/to/parts/my-part` writes `manifest.json` and `behavior.js` beside the `part.js`. A
-  bare name (`belt-conveyor`) means a folder in this repo's `examples/parts/`, where the two files are named
-  `rig.json` and `behavior.ts`.
+- `npm run build-parts -- path/to/parts/my-part` writes `manifest.json` and `behavior.js` beside the `part.js`.
 - `npm run build-parts -- --check path/to/parts/my-part` writes nothing, and fails when either file differs from
   what the `part.js` builds.
 - `npm run check-part -- path/to/parts/my-part` builds the part in memory and checks the build
@@ -188,7 +939,7 @@ Right-click a placed part → *Open Part Editor* to isolate it, then press Play.
 ### Sharing
 
 Every custom-part card has a **⤓ download** button that saves the part as `<id>.oippart`; the Parts dock's
-**⤒ Import part** loads one. The file is the part folder zipped (`manifest.json`, `behavior.js`, models in
+**⤒ Import part** loads one. The file is the part folder zipped (`manifest.json`, `behavior.oips` or `behavior.js`, models in
 `assets/`), so unzipping gives an editable folder and zipping a folder gives an importable file. It is
 validated again on import. This is also how you move a part between the browser and desktop. Older
 `.part.json` files still import.
@@ -206,6 +957,69 @@ the folder reads as a project again ([projects.md](projects.md#the-folder-is-the
 ## Verify it headless
 
 These commands run from an oip-web checkout in seconds, with real exit codes.
+
+### Component checkpoints
+
+Use checkpoints to test OIP Script logic, declarative components in either language or the rig links of a passive
+OIP Script part. To validate a drawing or cargo part with no links or components, omit the sequence.
+To exercise a named OIP Script controller (`controller button;`, for example) or a JavaScript callback,
+place the part in a project and run `npm run test-project -- my-test` or the agent tool `run_test`.
+
+To check a blade stop in isolation, save this as `blade.json`.
+
+```json
+[
+  { "params": { "tag": "Up" }, "inputs": { "Up": false }, "expect": { "joints.raise": 0 } },
+  { "steps": 3, "inputs": { "Up": true }, "expect": { "joints.raise": 0.03 } },
+  { "params": { "tag": "Next" }, "inputs": { "Next": true }, "expect": { "joints.raise": 0.04 } },
+  { "steps": 10, "inputs": { "Next": false }, "expect": { "values.active": false } }
+]
+```
+
+```sh
+npm run check-part -- examples/parts/blade-stop --test blade.json --no-trial --json
+```
+
+Each checkpoint patches the previous parameters, supplies the complete set of
+driven inputs and runs a positive integer number of physics steps (default one).
+Omitting a driven signal releases it. The third checkpoint rewires the blade
+mid-stroke. See [component edits](unified-engine.md#component-edits-during-a-run)
+for the state a live edit keeps.
+
+For OIP Script the CLI and agent submit the complete sequence to the Rust world. Both report
+`test.backend` as `linked` for a sequence it can run. A compatible parameter
+edit preserves typed state, actuator travel and drive ramps. A wiring change
+keeps previous samples by tag name. Changing geometry or another setting that
+rebuilds the behavior clears its previous output image. The `general` scene host
+handles JavaScript components and sequences that require other state transfers,
+such as changing a joint's stroke. Both hosts budget 64 MiB for a trial report,
+including the resolved port table and geometry repeated at each checkpoint.
+
+Omit `expect` in the full CLI report to inspect the available outputs. Match any subset of `tags.NAME`,
+`values.NAME`, `joints.NAME` and `lamps.NAME`. Numbers use an absolute tolerance of
+0.000001. A missing output, failed assertion or invalid checkpoint fails the check.
+The JSON report includes `test.hz`, `test.samples` and `test.failures`. Each sample
+lists the cumulative step, resolved component ports and observed values by default.
+For a large bus, add `--checks-only` to keep just the readings named in each `expect`.
+The [CLI](cli.md) also tries loads on a conveying deck. Use
+`--trial-input 'drives[9999]'` to drive one BOOL input element by its parameter
+name and zero-based index. Its other elements stay FALSE. With no selection,
+a stopped load gets up to 32 independent trials across the BOOL inputs.
+`--no-trial` skips the conveying-load trial.
+
+An [agent](agent-tools.md) can pass `manifest`, `behavior` and `sequence` from
+`get_part_sdk({ example: "array-io" })` directly to `check_part`. The check runs in
+a separate worker and returns counts and failures without changing the open project.
+Both this summary and `--checks-only` count all assertions in `test.checks`, report
+the first 20 mismatches and count additional mismatches in `test.omitted`.
+
+For links generated by OIP Script and hand-authored links on passive OIP Script parts,
+`links.NAME.copies` gives the number of instances.
+Check local coordinates with `offset.x`, `offset.y`, `offset.z` and repeat spacing
+with the corresponding `step` fields. A box has `size.x`, `size.y` and `size.z`.
+A cylinder has `radius` and `height`. For example, the
+[rack sequence](../examples/oip-script/shelf-rack/sequence.json) checks
+`links.shelf.size.x` and `links.shelf.step.y` after resizing.
 
 ### 1. Does it load?
 
@@ -342,43 +1156,40 @@ For maintainers: `npm run sdk-usage` counts how many first-party parts use each 
 
 ### Code or a model? Decide first
 
-Build engineered hardware in code (rig primitives and `geometry()`) when either holds:
+Use rig primitives, OIP Script `geometry` or `draw`, or a JavaScript `geometry()`
+callback for hardware described by dimensions. A plate, rail or bracket is easier
+to resize when the drawing and collider share the same parameters. This also
+keeps snap positions in sync as the dimensions change.
 
-- You could describe it: plates, rails, tubes, brackets, bolts, housings of boxes and cylinders. Code stays
-  readable, diffable and testable, and anyone can change it, including an agent that can read a GLB but not
-  edit one.
-- Code needs its shape: a param changes it (a length, stroke, lane count), something depends on its dimensions
-  (a snap, a mating part), or the rig would otherwise need the model's node names and scale factors.
+Keep a model for details such as the robot arm's baked textures or building
+scenery. Use original assets or ones you have permission to use.
 
-Keep a model when its appearance is the asset: a photo texture, baked detail maps (a robot arm), a vendor's
-CAD, building scenery.
-
-Worked conversions from GLB to code: the conveyor roller (`rollerTemplate` in
-[_shared/rollerBed.js](../examples/parts/_shared/rollerBed.js)), the Blade Stop
-([blade-stop](../examples/parts/blade-stop/part.js)), the chain-transfer lane
-([chain-transfer](../examples/parts/chain-transfer/part.js)), the Push Button
-([push-button](../examples/parts/push-button/part.js): housing, bezel, slotted bolts, a lit cap on
+Worked conversions from GLB to code include the conveyor roller (`tube` in
+[rollers.rs](../engine/drawing/src/belt/rollers.rs)), the Blade Stop
+([blade-stop](../examples/parts/blade-stop/behavior.oips)), the chain-transfer lane
+([chain-transfer](../examples/parts/chain-transfer/behavior.oips)), the Push Button
+([push-button](../examples/parts/push-button/behavior.oips): housing, bezel, slotted bolts, a lit cap on
 the link the press moves), the six-axis robot's suction tool
-([six-axis-robot](../examples/parts/six-axis-robot/part.js), built at the size the tool params ask for; the
+([robotTools.ts](../src/core/robot/robotTools.ts), built at the size the tool params ask for. The
 arm keeps its model), and the diverter, built from `divertDistance`
-([diverter](../examples/parts/diverter/behavior.ts)). The cargo box and pallet are drawn by the host:
+([diverter](../examples/parts/diverter/behavior.oips)). The cargo box and pallet are drawn by the host:
 [cargoBoxMesh.ts](../src/render/parts/cargoBoxMesh.ts) and [palletMesh.ts](../src/render/parts/palletMesh.ts),
 textured by [build-box-textures.mjs](../scripts/build-box-textures.mjs) and
 [build-pallet-textures.mjs](../scripts/build-pallet-textures.mjs).
 
-To convert a model, take its numbers with `npm run inspect-glb`, prove the result renders the same
-(`npm run shot-part` before and after, diffed pixel for pixel; match what renders, since a GLB can carry
-geometry that never draws), and pin its dimensions in a test.
+When converting one of the project's models, inspect its dimensions with
+`npm run inspect-glb`. Compare `npm run shot-part` images before and after
+conversion and test the dimensions that matter for placement and simulation.
 
-Don't copy a manufacturer's product. Design a generic housing of the same kind and keep only its interface,
-the numbers the rest of the app is placed against. The sensor housings
-([sensorPhotoeye.js](../examples/parts/_shared/sensorPhotoeye.js), and the laser's in
-[its part.js](../examples/parts/laser-sensor/part.js)) keep the height, footprint, lens face and materials,
-not the vendor's styling, and tests pin that interface against the drawn geometry
-(`diffuseSensorRigParity.test.ts`).
+Use generic designs for new hardware. For example, the
+[diffuse](../examples/parts/diffuse-sensor/behavior.oips),
+[colour](../examples/parts/color-sensor/behavior.oips) and
+[laser](../examples/parts/laser-sensor/behavior.oips) sensor housings define a
+mounting height, footprint and lens face. `diffuseSensorRigParity.test.ts`
+checks these against the rendered geometry.
 
-Load time and draw cost are not reasons either way; see
-[procedural-geometry.md](procedural-geometry.md#code-or-model-when-a-part-uses-geometry-and-when-a-glb).
+See [procedural geometry](procedural-geometry.md#code-or-model-when-a-part-uses-geometry-and-when-a-glb)
+for how to compare load time and draw cost.
 
 ### The smallest conveyor
 
@@ -607,8 +1418,9 @@ A rig is a flat list of links, each `{ name, parent?, shape, offset, rotation?|q
   value × `multiplier` (default 1) + `offset` (default 0), held to its own limits, everywhere the leader is posed.
   A gripper's second finger is the usual case: the behavior commands only the leader, and `ctx.setJoint` on the
   follower changes nothing. The leader may follow another in turn (a sorter's wheels following wheel 1, which
-  follows the drive), as long as the chain ends at a joint that follows none. The gizmo and the PLC panel leave a
-  follower out. A follower may gear to a servo that turns without end (`modulo`): a pinion on a rotor, a film roll on
+  follows the drive), as long as the chain ends at a joint that follows none. A follower may precede
+  its leader in the manifest. Each follower receives the value after its leader's limits are applied.
+  The gizmo and the PLC panel leave a follower out. A follower may gear to a servo that turns without end (`modulo`): a pinion on a rotor, a film roll on
   a wrapper's arm. A revolute follower of one whose limits cover a turn turns on at the ratio through every turn, not
   held to them. A prismatic one, and a revolute one limited to less than a turn, runs from its `min` to its `max` and
   starts again at `min`, its limits one pitch of what it moves: the slats of a slat conveyor, a helix of slats turned
@@ -643,9 +1455,9 @@ Shape kinds:
 | `label` | canvas text plane (`text`, `textParam`, or `textFrom` for a live caption the behavior publishes with `ctx.display`) |
 | `leg` | the app's trestle leg row, host-built |
 
-There is no chain or roller shape kind. Draw a chain lane in `geometry()` with a scrolling `MeshPart.scroll` (as
-[chain-transfer](../examples/parts/chain-transfer/part.js) does) and a roller bed as an instanced bank with
-`spin` (shared code in [_shared/rollerBed.js](../examples/parts/_shared/rollerBed.js)).
+There is no chain or roller shape kind. Draw a chain lane as a mesh with a `scroll` (as
+[chain-transfer](../examples/parts/chain-transfer/behavior.oips) does) and a roller bed as an instanced bank with
+`spin` (see the [roller conveyor drawing](../examples/parts/roller-conveyor/behavior.oips)).
 
 #### Mesh links
 
@@ -711,7 +1523,7 @@ Every field is data the host reads; no field changes what another means.
 | `beam` | a sensor ray the behavior reads with `ctx.sense`. Every photoelectric sensor is this one ray: a diffuse eye, a retro-reflective eye and a through-beam pair all report the first target between the lens and the end of the range, so set the range to the reach (diffuse) or to the reflector or receiver (the other two), and draw the reflector or receiver as an ordinary link if the model has none. Cast from where its link stood at the end of the last step, so an eye on a moving link moves with it ([stretch-wrapper](../examples/parts/stretch-wrapper/)'s carriage eye). It sees cargo, the walking pilot, and a box the pilot carries. It meets cargo where its collider is solid: an eye at block height sees a pallet's blocks and through its fork channels, so place an eye that must see every pallet at deck height, or far enough into a block for the pallet's stopping place. Length is the static `range`, or the `number` param named in `rangeParam` (what it senses and draws; a mount's `fitRangeParam` usually names the same one). `showParam` names a boolean that hides the drawn line. The host reads no param by its name: a param called `maxRange` does nothing until a beam names it. `axis` is the link-local direction (default +Z); `tint: 'hit'` colours a blocked beam with the cargo's tint instead of red (the colour sensor). With an `array` the link is a row of beams, one ray a copy: a light curtain is one link whose `array.pitch` fits as many rays as its height param allows, and a curtain of a fixed height is `array: { copies, step }`. `ctx.sense(name)` reads the row as one beam (its nearest hit, clear when every ray is clear) and `ctx.sense(name, i)` reads one ray. A placed part's pitch and roll turn its beams, zones and bodies with it, so an eye tilted to look down senses down. |
 | `camera` | a camera looking along the link's local +Z (local +Y up in the picture): `{ fovDeg, width, height, fps, near?, far? }`. `fovParam`, `widthParam`, `heightParam` and `fpsParam` each name a `number` param that sets the matching one of the first four. The host renders the scene from there, without the editor's overlays, only while a program outside the app asks for pictures over the live link ([live-link.md](live-link.md), "Cameras"). The behavior cannot read it: a vision program finds what it finds outside the app and writes its result to the PLC (MQTT, OPC UA or the live link). Render-only. See [vision-camera](../examples/parts/vision-camera/) |
 | `zone` | a cargo volume for `ctx.zone` / `ctx.despawn`: `{ size, sizeParams?, counts? }`, a box centred on the link and turned with it. It holds a body while the body's centre is inside (`counts: 'centre'`, the default: a sink, a counter) or while any of the body is (`counts: 'overlap'`: a detector head, a reader, a light curtain). Never counts the pilot or a box the pilot carries |
-| `loadCell` | this box link is a weighing platform, read with `ctx.weight` in kg. The host measures the force from the physics: each body resting on the link and everything stacked on it, at its own mass and with its vertical acceleration, so a landing or a lift starting reads high for a moment. A load on the link alone counts in full, even hanging past its edge; one that also rests on something else (a case crossing onto it, a pallet bridging two scales) is shared by where its centre of gravity falls between the two. Works on a `conveys` deck (a weigh belt) or a plain solid box (a platform scale) |
+| `loadCell` | A solid box link used as a weighing platform. Read it in kg with [`component loadCell`](#weighing-a-load) or `ctx.weight`. A load resting only on this link counts in full even if it overhangs. A load bridging two supports divides its weight according to its centre of gravity. |
 | `grip` | a gripper link's pickup volume: `{ zone: { size, offset?, sizeParams? } }` (an oriented box in the link's frame) or `{ radius, radiusParams? }` (a reach past the link's extents; default 0.2 m). Any link can be commanded to grip; this sizes what it takes. Add `forks: { spread \| spreadParam, bladeWidth, bladeThickness }` for a fork gripper whose blades run along the link's +X; taking a pallet through a face its blades don't fit is reported on the part ([agv](../examples/parts/agv/)) |
 
 | Lamps | |
@@ -742,7 +1554,9 @@ More fields, each documented in [`manifest.d.ts`](../packages/part-sdk/manifest.
   `maxInclineDeg` (its clamp, default 30).
 - `geometry: { kind: 'cargo', cargoKind: 'box' | 'pallet' | 'tote', size }` makes the part cargo (one dynamic body
   on the built-in cargo pipeline), as [box](../examples/parts/box/) and the Containers library's
-  [tote](../libraries/containers/tote/) do.
+  [tote](../libraries/containers/tote/) do. Box geometry can declare an enum
+  parameter named `cargoModel` with values `rigid` and `softParcel`. The
+  latter opts into the [experimental deformable shell](cargo-bodies.md#soft-parcels).
 - **Cargo with its own shape:** a top-level `cargo: { friction?, massParam?, colorParam? }` on a `rig` makes the rig
   one dynamic body, as the [drum](../libraries/containers/drum/) does ([cargo-bodies.md](cargo-bodies.md)). Its collider is
   the rig's colliding links at rest: a box link is a box, and a cylinder link stays round, so a drum on its side
@@ -763,8 +1577,8 @@ More fields, each documented in [`manifest.d.ts`](../packages/part-sdk/manifest.
   names that differ only in case share one. A part with no category is Equipment. `check-part` warns when a name is
   a letter or two off a standard one (`Device`), since that makes a separate tab.
 
-A roller bed draws its rollers in `geometry()` on the grid `ctx.deltas` hands it; that is how
-[roller-conveyor](../examples/parts/roller-conveyor/part.js) skews its bank so cargo tracks across the bed
+A roller bed draws its rollers in a `draw` block on the grid that `gridPoint` gives. That is how
+[roller-conveyor](../examples/parts/roller-conveyor/behavior.oips) skews its bank so cargo tracks across the bed
 and squares against a side guard. See [sdk-geometry-flexibility.md](sdk-geometry-flexibility.md).
 
 **A gripper lifts every cargo body inside its volume**, each held at its own captured offset, so the group
@@ -789,8 +1603,8 @@ from params to meshes, rerun on a param edit and never per tick.
 Basic ops: `g.sweep(profile, path)`, `g.fillet`, `g.arc`, `g.box`, `g.merge`, and raw `g.surface()` as the
 escape hatch.
 
-Solid-shape ops for engineered hardware (the [push-button](../examples/parts/push-button/part.js) and
-[blade-stop](../examples/parts/blade-stop/part.js) are built from them):
+Solid-shape ops for engineered hardware. A `draw` block has the same shapes. The
+[push-button](../examples/parts/push-button/behavior.oips) and [blade-stop](../examples/parts/blade-stop/behavior.oips) are built from them:
 
 - `g.bevelBox(size, center, bevel, square?)`: a machined block, edges chamfered except where it sits flush.
 - `g.lathe(profile, { axis, segments, smooth })`: anything turned (a knob, bezel, roller, or a hex bolt with
@@ -809,6 +1623,7 @@ Solid-shape ops for engineered hardware (the [push-button](../examples/parts/pus
   slot, a pocket). The cut is lined in the solid's material, a lathed surface stays round, and a cut solid can
   be cut again. Every input must be closed and outward-facing (a sweep or loft needs `caps` and a
   counter-clockwise section), or it throws. Make a through-cut a little longer than the wall.
+  The solid and the combined cutters each have a budget of 200,000 vertices and 1,200,000 indices.
 - `g.cylinder(radius, height, center?, { axis, segments })`: the closed cylinder a bore needs.
 
 These ops always produce closed, outward-facing solids, flat where faces meet and round around a lathe.
@@ -843,7 +1658,7 @@ Return `MeshPart`s with a `finish` (host material) or a package `material` id, `
 channel, `instances`, and `lamps: [{ name, emissive, offColor?, opacity? }]` (spelled like a link's, at most
 one, since a submesh is one material). A lamp lights when the behavior sets `ctx.lamps[<name>]`; with a
 `colorParam`, that param sets both the unlit colour and the glow (the
-[push-button](../examples/parts/push-button/part.js)'s cap).
+[push-button](../examples/parts/push-button/behavior.oips)'s cap).
 
 #### Things that move at a drive speed
 
@@ -875,15 +1690,14 @@ still strip draws its belt this way, a millimetre proud of the model's.
 A third channel follows a lamp: `squash: { amount, lamp }` compresses the submesh along its link's Y by
 `amount` (0..1] while the lamp is lit, anchored at its lowest point, and eases back when the lamp goes dark or
 the sim stops. On an `instances` bank of suction cups the whole bank collapses about the rims, so the lips stay
-on the load ([six-axis-robot](../examples/parts/six-axis-robot/part.js)). Rig parts only, not with `spin`.
+on the load ([robotTools.ts](../src/core/robot/robotTools.ts)). Rig parts only, not with `spin`.
 
 An animated submesh never merges with its twins across parts. Examples:
-[chain-transfer](../examples/parts/chain-transfer/part.js) (scrolling chain) and the roller parts, whose
-tubes, axle stubs and drive bands come from [_shared/rollerBed.js](../examples/parts/_shared/rollerBed.js), joined into
-[roller-conveyor](../examples/parts/roller-conveyor/part.js),
-[curved-roller](../examples/parts/curved-roller/part.js),
-[spur-roller-conveyor](../examples/parts/spur-roller-conveyor/part.js) and
-[turntable-conveyor](../examples/parts/turntable-conveyor/part.js).
+[chain-transfer](../examples/parts/chain-transfer/behavior.oips) scrolls a chain and the
+[roller conveyor](../examples/parts/roller-conveyor/behavior.oips) draws its own tubes, axle stubs and drive bands.
+The [curved roller](../engine/drawing/src/belt/curve.rs) and
+[spur roller](../engine/drawing/src/belt/junction.rs) share [roller templates](../engine/drawing/src/belt/rollers.rs).
+The [turntable](../examples/parts/turntable-conveyor/behavior.oips) drives its rollers with `rollerSpeed`.
 
 #### Making a submesh solid: the two `collision` channels
 
@@ -906,7 +1720,9 @@ the same field (its default is 0.6). A side guard never has friction, and a `con
 ```js
 // a slide chute's plate: a carton starts sliding at about 10 degrees
 parts.push({ desc: plate, collision: 'hull', friction: 0.06, material: 'steel' })
-``` Example: [shape](../examples/parts/shape/behavior.ts), whose box/cylinder/cone/ramp
+```
+
+Example: [shape](../examples/parts/shape/behavior.oips), whose box/cylinder/cone/ramp
 primitives are each one convex, hulled submesh.
 
 #### Repeated hardware: `MeshPart.instances` (instanced templates)
@@ -917,7 +1733,7 @@ When a submesh is many copies of one small shape (leg pieces, bolts, railing pos
 content, so the same template across different parts merges into one pool. Keep `desc` a unit shape and put
 each piece's size in its `scale` (as the built-in legs' `unitBox` does) so differently sized uses share it.
 It is render-only, on the part root. (Tier 1's `array` repeats a primitive; `instances` is the Tier 2
-equivalent for arbitrary geometry and transforms.) Example: [bollards](../examples/parts/bollards/behavior.ts),
+equivalent for arbitrary geometry and transforms.) Example: [bollards](../examples/parts/bollards/behavior.oips),
 one unit-cylinder template drawn as a row of scaled posts.
 
 **Never mirror an instance with a negative `scale` component.** It reverses that copy's triangle winding, so
@@ -933,10 +1749,10 @@ transform). Only `finish: 'belt'` banks read it: `[uMul, uAdd, vMul?, vAdd?]`.
 - The u pair (metres) rebuilds belt-loop arc length from the template's local `u` (`u·uMul + uAdd`). The
   straight belt conveyor's scrolling bed is two pooled unit templates (a 1 m strip and a drum-wrap band) with
   the weave continuous across pieces; see the bed section of
-  [belt-conveyor](../examples/parts/belt-conveyor/part.js).
+  [belt-conveyor](../engine/drawing/src/belt.rs).
 - The v pair (default `[1, 0]`) remaps cross-belt `v` (`v·vMul + vAdd`) for an instance that is a slice of the
   belt width, as the spur conveyor's staircased strips do
-  ([spur-conveyor](../examples/parts/spur-conveyor/part.js)).
+  ([spur-conveyor](../engine/drawing/src/belt/spur.rs)).
 
 #### Dressing a rig link: `MeshPart.link` (Tier 1 × Tier 2)
 
@@ -944,9 +1760,9 @@ A `kind: 'rig'` part's `geometry()` may tag a `MeshPart` with `link: '<rigLinkNa
 that link, so procedural geometry follows the link's joint and rest pose. Untagged submeshes sit on the rig root.
 Rig links still own their colliders, so `geometry()` here is render-only. The usual pattern is a `hidden` box
 link (collision only) dressed by a procedural mesh. The SDK **Fence** and **Safety Gate** do this: a hidden
-collision box (a full-span barrier, or a swinging leaf) plus a wire-mesh grid and e-stop from `geometry()`,
+collision box (a full-span barrier, or a swinging leaf) plus a wire-mesh grid from a `draw` block,
 with the leaf's mesh tagged `link: 'leaf'` so it swings with the hinge. See
-[fence](../examples/parts/fence/part.js) and [safety-gate](../examples/parts/safety-gate/part.js).
+[fence](../examples/parts/fence/behavior.oips) and [safety-gate](../examples/parts/safety-gate/behavior.oips).
 
 `hidden` hides a link and everything attached to it, so the dressing can't go on the hidden box itself. For a
 solid that moves and carries its own look, make the link a `frame` with `collision: { box: [x, y, z] }` and tag
@@ -1032,7 +1848,7 @@ beds share one world pitch grid, so `deltas` also locates the neighbour's roller
 head is `deltas[last][0] + pitch`. `butt` says whether anything is there at all. The shipped case is the roller
 conveyor's seam strip: a skewed bed ends in a cross member, not a roller, so at a butt it draws a strip from its
 end to the neighbour roller's face, and none at a free end
-([roller-conveyor](../examples/parts/roller-conveyor/part.js)).
+([roller-conveyor](../examples/parts/roller-conveyor/behavior.oips)).
 
 Every field is optional. The host always passes an object, and it is empty when the host resolved nothing (a
 headless build, a part away from any placement), so write the placement-free geometry first and let `ctx` refine it. Stay deterministic: same `(params, ctx)`, same mesh.
@@ -1048,7 +1864,7 @@ The manifest's `snap` declares how the part connects to others:
   the bracket's travel (the photo eye's `bracketDrop`).
   - `accepts: 'face'` seats on a face of any part's footprint box. Every part advertises its four side faces and
     its top, and the seat is 2-D: it slides over the face with the drag, clamped to it (a push button or HMI panel
-    on a cabinet's flank, or on a console's desk; see [push-button/part.js](../examples/parts/push-button/part.js)).
+    on a cabinet's flank, or on a console's desk; see [push-button](../examples/parts/push-button/behavior.oips)).
     A drop over the host, at its top or above, takes the top: the device lies with local +Z up (`face: 'out'`), at
     the quarter turn about the host nearest its yaw. A drop beside the host, or under its top, takes the nearest
     side. A conveyor has no top face, since its top is the bed.
@@ -1087,7 +1903,7 @@ change must keep unchanged.
 **`flush: true`** is ambient face-flush for parts that get tiled: dragged near another part, the footprint seats
 flush against that part's nearest face (90°-stepped orientation, slide and corner-flush along the face, height
 untouched). With Shift-drag duplicate it makes rows fast; see
-[rack](../examples/parts/rack/part.js). Flush engages within 0.75 m, so it belongs only on parts
+[rack](../examples/parts/rack/behavior.oips). Flush engages within 0.75 m, so it belongs only on parts
 bigger than that (a 5.4 × 1.1 rack, not a 0.6 × 0.4 box, which would jump flush from 0.7 m away).
 
 A part with no snap declarations never snaps on its own. Users can still place any part against any face: during
@@ -1121,17 +1937,18 @@ STEP to GLB: it reads the file's units, turns its up axis into +Y, and sets the 
 - **Merge by colour**: a handful of meshes instead of one per solid. Turn it off to keep each solid as a named
   node you can split out.
 
-Converting took 1 to 2 s per MB of STEP on a 2020s desktop, depending on the geometry, whatever the choices
-above: nearly all of it is reading the file's solids, before any of them is skipped or meshed. A STEP, USD or robot
-import shows how long it has been going while it runs, and **Cancel** stops it with nothing imported. A very large
-assembly (a 185 MB one, for example) is more than the converter can hold and is refused at the end of the wait:
-export it in smaller pieces. Headless, `npm run import-model -- model.step` runs the same conversion to
-`model.glb`, with the same choices as options (`--up z|y`, `--detail coarse`, `--min-part-mm <n>`, `--no-merge`)
-and the up axis guessed from the header when `--up` is not given.
+The converter reads all the solids before filtering small parts or reducing
+detail. If an assembly exceeds the converter's memory limit, export it in
+smaller pieces. **Cancel** stops a STEP, USD or robot import without adding
+anything to the project.
+
+For headless conversion, `npm run import-model -- model.step` writes
+`model.glb`. Options include `--up z|y`, `--detail coarse`, `--min-part-mm <n>`
+and `--no-merge`. Without `--up` the converter infers the axis from the header.
 
 A model exported for simulation can say what each node is: a collider, a conveying deck, a joint and its limits, a
 beam, a zone, a port. Written in the node's `extras.oip` with the rig's own field names, it imports as a whole part
-at once (Import part, `import_model` without a part named, or `npm run import-model -- model.glb`):
+at once (Import part, `import_asset` without a part named, or `npm run import-model -- model.glb`):
 [sim-ready-models.md](sim-ready-models.md) is the convention, for an exporter or a script that maps another one.
 
 It also reads **USD** (`.usd` / `.usda` / `.usdc` / `.usdz`). A USD model is often several files: a model file
@@ -1145,7 +1962,7 @@ the model on the node's origin like STEP. The choices:
 
 - **Detail**: reduced simplifies each mesh to about a quarter of its triangles. Models made for rendering are
   often far heavier than a simulation needs: a 2 m roller conveyor came in at 290k triangles (72k reduced), a
-  cardboard box at 15k. Cargo spawned by the hundred needs reduced.
+  cardboard box at 15k. Use reduced detail for hundreds of spawned items.
 - **Texture size**: the longest side of each texture, 512 to 2048 px (1024 by default).
 - **Merge by material** (on by default): one mesh per material, so a model of hundreds of parts draws in a
   handful of calls. Turn it off to keep the model's prim tree instead: a node per prim on the way to each mesh,
@@ -1154,12 +1971,14 @@ the model on the node's origin like STEP. The choices:
   below). Copies of one mesh the reader draws instanced keep the first copy's prim, the others filed beside it as
   `<name>#2`, `<name>#3`.
 
-What it leaves out: physics values (mass, friction, colliders and joints: give the part its own), animation, lights, and
-geometry other than meshes and the basic shapes (curves, points). A model's own licence travels with it and the
-import does not record it: one that asks for credit (CC BY) still does, so write the credit in the manifest's
-`attribution`. The reader runs only in the app (the
-browser or the desktop app), not in `import-model`; an agent uses `import_model`, which reads a `.usd` model file
-with the layers and images under its folder. Convert anything else first:
+The reader skips physics settings, animation, lights, curves and points.
+Define mass, friction, colliders and joints in the part. The importer does
+not record the model's licence. Add required credits to the manifest's
+`attribution` field.
+
+The USD reader runs in the browser and desktop editor. The `import_asset` agent
+tool reads a `.usd` file with layers and images under its folder. The
+`import-model` CLI does not read USD. For other file formats, convert to GLB first.
 
 - `.gltf` + separate files → `npx gltf-transform copy model.gltf model.glb` (in this repo's devDependencies).
 - OBJ → `npx gltfpack -i model.obj -o model.glb` (also in the devDependencies).
@@ -1198,7 +2017,7 @@ one GLB, a node per link, drawn by that link (`node`).
   root and the tool, with waypoints, jobs and the PLC tags in its Inspector. It carries the app's tools (vacuum
   plate or clamp gripper, picked in its Inspector's Tool), mounted along the frame's +Z (the outward direction of
   `tool0` and of a TCP frame). A description whose flange normal is another axis (its documentation says so, or the
-  tool shows inside the wrist) is imported with that axis: `import-urdf --tool-axis +y`, or `import_robot`'s `toolAxis`. An arm whose URDF has a hand (a single sliding joint beside the arm) grips with that
+  tool shows inside the wrist) is imported with that axis: `import-urdf --tool-axis +y`, or `import_asset`'s `toolAxis`. An arm whose URDF has a hand (a single sliding joint beside the arm) grips with that
   hand, its finger opening and closing with the grip, and its Tool offers "Its own hand" first. Picking another tool
   takes the hand off: the hand's links are `showParam: 'tool=hand'` (`robot.hand` in the declaration), and the app's
   tool mounts on the link the hand was fixed to. A hand that is part of the arm's last moving link cannot come off,
@@ -1638,7 +2457,7 @@ says everything. It is user-facing copy: plain hyphens, no em dashes.
 
 ```js
 randomSize: { type: 'boolean', default: false, label: 'Random size',
-  desc: 'Give each box a random size and IGNORE the three dimensions above. The random range is fixed by the part, not derived from them.' },
+  desc: 'Choose each box size from a fixed range, ignoring the three dimensions above.' },
 ```
 
 Every first-party part documents every visible param, enforced by `bundledPackageData.test.ts` with no opt-out
@@ -1663,7 +2482,7 @@ Every first-party part documents every visible param, enforced by `bundledPackag
   outline when an `'x'` and a `'z'` handle share the link (the six-axis EOAT resize).
 - `{ kind: 'flexPath', lengthParam, sections, maxHingeDeg?, infeedBrakeParam?, dischargeBrakeParam?, scissor? }`
   on a `numberList` of `[x, z]` control points is the flex conveyor's bed of hinged sections, dragged point by
-  point ([flex-conveyor](../examples/parts/flex-conveyor/part.js) and the type's docs in `index.d.ts`).
+  point ([flex-conveyor](../examples/parts/flex-conveyor/behavior.oips) and the type's docs in `index.d.ts`).
 
 **Guard openings.** Authored side-guard openings live in the `guardOpenings` param, a param kind of its own
 whose key is fixed. Rows are `[start m, end m, side ±1/0]`, measured from the tail, on either tier.
@@ -1672,17 +2491,16 @@ viewport" under the table): drag along a guard to cut an opening, drag its edge 
 depends on the tier: a `drawn` belt cuts its own guard ribbon in `geometry()` (rows arrive in arc length along
 its path), while on a `rig` part the host splits the `sideGuard` links, folding the rows in with the
 neighbour-derived openings so mesh and collider cut together. See
-[roller-conveyor](../examples/parts/roller-conveyor/part.js) (rig) and
-[belt-conveyor](../examples/parts/belt-conveyor/part.js) (drawn).
+[roller-conveyor](../examples/parts/roller-conveyor/behavior.oips) (rig) and
+[belt-conveyor](../engine/drawing/src/belt/steel.rs) (drawn).
 
 **Leg footing.** `rest: 'surfaceBelow'` marks a param the host fills with the drop height (what auto-grows
 conveyor legs). A legged part may also declare a `legRests` numberList (`[x0, x1, dy]` rows, arity 3, default
 `[]`) for per-leg footing. Where a platform deck crosses under the bed (or the bed overhangs the deck it stands
 on), the host fills in the intervals of local X whose surface below differs from the part's floor plane (`dy`
 metres above it; negative = down to the warehouse floor). Your `geometry()` places each leg's foot at
-`-standHeight + dy` for the row covering its station and drops a leg squeezed under ~5 cm. Copy the
-consumption from [belt-conveyor/part.js](../examples/parts/belt-conveyor/part.js) (`restDyAt` /
-`placeLeg`).
+`-standHeight + dy` for the row covering its station and drops a leg squeezed under ~5 cm. See `stands` in the
+[belt support drawing](../engine/drawing/src/belt/supports.rs).
 
 **Spur conveyors** (a splayed bed merging onto a line at an angle) are declared on the length `face` handle:
 `{ kind: 'face', axis: 'x', angleFrontParam: 'angleFrontDeg', angleBackParam: 'angleBackDeg', sideGap? }` names
@@ -1694,12 +2512,13 @@ so the frame reaches the host's wall across the junction (render and collision).
 the host's bed edge at a side merge; the default (2 × the frame-flange gap) suits both shipped spurs. Override
 it only for a bed with hardware past its mated face, and keep it well under the 0.15 m contact tolerance the
 opening and extents resolvers use, since a large gap leaves a visible dead strip and brings the merge close to
-dropping. Copy the shape from [spur-conveyor/part.js](../examples/parts/spur-conveyor/part.js).
+dropping. See the [spur's handle declaration](../examples/parts/spur-conveyor/behavior.oips) and
+[bed drawing](../engine/drawing/src/belt/spur.rs).
 
 `guardExtents` isn't spur-only. A straight or belt conveyor that declares it gets the same rows when its end
 merges flush onto another conveyor's side; there the overrides retract its rails and guards to the host's outer
-wall plane (the host's frame never opens), so the frames butt instead of interpenetrating. Copy the consumption
-from [belt-conveyor/part.js](../examples/parts/belt-conveyor/part.js) (`sideArcSpan`).
+wall plane (the host's frame never opens), so the frames butt instead of interpenetrating. See how `Frame::new` projects the extents onto
+the end tangents in the [belt frame drawing](../engine/drawing/src/belt/steel.rs).
 
 At such a junction, a part that also declares a hidden `guardMitres` numberList (`[x, c, side ±1]` rows) is told
 how to cut each guard end that meets the other conveyor's guard: at outward distance `d` from the guard's inner
@@ -1708,9 +2527,8 @@ closes like a picture frame. It is visual only (colliders keep square ends; carg
 and rows arrive on opening ends and extents ends alike. Its twin `railCuts` (same rows, mover ends only) fits the
 frame rails: since the host's frame never opens, a mover's rail is cut to stop against it (the wall on the host
 frame's outer face, the top flange a flange width further out), with `c` the slope of that face across the rail
-(0 at a square T, where only the flange steps back). Copy the helpers from
-[_shared/guardMitre.js](../examples/parts/_shared/guardMitre.js). A rig guard or rail box needs neither: the host
-cuts it.
+(0 at a square T, where only the flange steps back). See the [spur guard and rail cuts](../engine/drawing/src/belt/junction.rs).
+The host cuts rig guard and rail boxes itself.
 
 **Facts the host fills in.** A part never sees the scene, so the host works out what its surroundings mean for it and
 hands each fact to a `drawn` part as a numberList param of a fixed name. Your `geometry()` reads it, and the sim
@@ -1734,21 +2552,23 @@ fact your part's own declarations say it needs and it doesn't take
 **Guard height.** The host builds a belt's and a curve's guard colliders, places a sensor beam's hole and puts the
 opening handles at the height of the part's `guardHeight` number param, in metres above the conveying surface
 ([src/core/guards/guardHeight.ts](../src/core/guards/guardHeight.ts)). A part that draws guards of a height the
-user can set declares the param under that name and draws to it:
-[_shared/guardHeight.js](../examples/parts/_shared/guardHeight.js) (`guardHeightParam`, `guardHeightOf`), used by
-every first-party conveyor. A part without the param has the 0.15 m guard. A hole's `y` arrives already pulled under
+user can set declares the param under that name and draws to it. See the
+[guard sections and sensor panels](../engine/drawing/src/belt/steel.rs).
+A part without the param has the 0.15 m guard. A hole's `y` arrives already pulled under
 the top return of a guard that tall, and a beam above the guard cuts nothing. A photo eye's housing stands 0.145 m
-above the surface, so a lower guard leaves its top return off at each hole panel (`EYE_CLEAR`).
+above the surface, so a lower guard leaves its top return off at each hole panel (`GUARD_EYE_CLEAR`).
 
 A spur takes end joins only (it is itself the merge), so no conveyor end opens its guards. Only a device mounted on
 one does, through `guardGaps`. Build each solid run of a gapped guard as its own `collision: 'box'` part, so the
-collider stops at the gap as the mesh does: [_shared/guardGaps.js](../examples/parts/_shared/guardGaps.js)
-(`guardGapsParam`, `guardGapRuns`), used by both spurs. A `rig` part takes none of these params: the host cuts its
+collider stops at the gap as the mesh does. Both spurs share this [guard drawing](../engine/drawing/src/belt/junction.rs).
+A `rig` part takes none of these params: the host cuts its
 guard and rail links itself.
 
 ## Behavior: the `ctx` surface
 
-Besides `params` and the required `step(ctx)` (or `react(ctx)` in its place, below), `definePart` declares:
+For a JavaScript callback, declare `params` and either `step(ctx)` or
+[`react(ctx)`](#react-a-part-that-only-answers-its-inputs). A part can also
+use [components](#components). Optional `definePart` fields include the following.
 
 - `joints`, `grippers`, `lamps`, `servos`: typed name lists for `ctx.joints` / `ctx.grips` / `ctx.lamps` /
   `ctx.servos`;
@@ -1771,14 +2591,16 @@ never share one. There is no `ctx.state`.
 | Servos | `servos.name` (a joint the manifest marks `servo`; `servo(name)` for a computed name): `power(on)`, `moveAbsolute(pos, { velocity, accel?, decel?, direction? })`, `moveRelative`, `moveVelocity(v)`, `follow(setpoint)`, `halt`, `stop` / `releaseStop`, `reset`, `home`; reads `position`, `velocity`, `state`, `inPosition`, `error`, `done(id)` / `aborted(id)`. See [Servos](#servos-let-the-host-run-the-motion) |
 | Grippers | `grips.name = bool` (`setGrip(name, on)` for a computed name), `measured.grips` (true = actually carrying). If something takes the load out of a closed gripper (the walking pilot, a drag), it drops its whole load, reads false, and stays open until you command it false again |
 | Mobility | `drive(forward, turn)` moves the live root; steer closed-loop off `position` / `forward` |
-| Sensing | `sense(beam)` → `{ hit, distance, color }` (hits cargo and the walking pilot, whose `color` is a mid grey that reads as no colour), `zone(name, filter?)` → cargo count (never the pilot or a box it carries; `{ part }` counts one product, `{ kind }` one kind; `{ part: 'oip.unit-load' }` counts each load once, where its pallet is), `zoneAge(name, filter?)` → that cargo's summed age (s), `weight(link)` → kg on a `loadCell` link |
-| Cargo | `spawn({ part, params, color, mass, offset, base, yaw, marks })` makes a product: the cargo part `part` names, as if placed, with `params` over its own, `yaw` how far it is turned about the vertical from the part's heading (radians) and `marks` the facts it starts with (a label's code, a destination) ([spawner](../examples/parts/box-spawner/behavior.ts)). The point (the part's pose + `offset`) is where the item's own origin goes: a cargo part's centre. With `base: true` it is where the item's underside stands instead, whatever the product, so one point serves boxes, totes, pallets and loads of any height. A unit load spawns as the load it stacks itself, its pallet's underside at the point (`spawn({ part: 'oip.unit-load', params: { courses: 3, wrapped: true } })`); its `mass` param is the whole load's. The other form, `spawn({ kind, size, ... })` (`kind` `'box'`, the default, `'pallet'` or `'tote'`), makes a bare body. At most 8 a tick, the rest dropped. `despawn(zone)`. See cargo conservation below |
+| Sensing | `sense(beam, index?)` → `{ hit, distance, color, marks? }` (hits cargo and the walking pilot, whose `color` is a mid grey that reads as no colour), `zone(name, filter?)` → cargo count (never the pilot or a box it carries; `{ part }` counts one product, `{ kind }` one kind; `{ part: 'oip.unit-load' }` counts each load once, where its pallet is), `zoneAge(name, filter?)` → that cargo's summed age (s), `weight(link)` → kg on a `loadCell` link, `contact(link)` → loose cargo touching any face of that link |
+| Cargo | `spawn({ part, params, color, mass, offset, base, yaw, marks })` makes a product: the cargo part `part` names, as if placed, with `params` over its own, `yaw` how far it is turned about the vertical from the part's heading (radians) and `marks` the facts it starts with (a label's code, a destination) ([spawner](../examples/parts/box-spawner/behavior.oips)). The point (the part's pose + `offset`) is where the item's own origin goes: a cargo part's centre. With `base: true` it is where the item's underside stands instead, whatever the product, so one point serves boxes, totes, pallets and loads of any height. A unit load spawns as the load it stacks itself, its pallet's underside at the point (`spawn({ part: 'oip.unit-load', params: { courses: 3, wrapped: true } })`); its `mass` param is the whole load's. The other form, `spawn({ kind, size, ... })` (`kind` `'box'`, the default, `'pallet'` or `'tote'`), makes a bare body. At most 8 a tick, the rest dropped. `despawn(zone)`. See cargo conservation below |
 | Product state | See below |
 | Lamps | `lamps.name = bool` (`setEmissive(name, on)` for a computed name) |
 | PLC tags | `readTag` (BOOL) / `readNumber` (INT/REAL), `writeTag` (a boolean or a number; `writeNumber` takes only a number), `readText` / `writeText` (a `STRING` tag), `rising` / `falling` edges |
 | Ownership | `tagDriven(name)`: is the tag an attached program's output (a controller owns it)? |
 | Interaction | `used()`: one-tick pulse on pilot Use |
 | Reactive parts | `again()`: in `react`, call me on the next tick too |
+| Joint motion | `moveJoint(name, target, maxDelta, { initial?, scale? })` for a declared non-servo joint (see `react` below) |
+| Speed ramp | `rampSpeed(target, ratedSpeed, accelTime, decelTime, initial?)` returns the drive speed for this tick |
 | Encoder | `countTravel({ speed, encoderTag?, pulseTag?, pulseEvery? })`: the host counts a surface's travel on every tick until the next call (see `react` below) |
 | Readouts | `report(param, value)`: a param's effective value (the Inspector's live readout; see `setpointFor`); `display(name, value)`: a live caption for a `label` link's `textFrom` |
 | Randomness | `rng()`: deterministic, seeded from the instance's params (identical params = identical stream; add a `seed` param to decorrelate) |
@@ -1831,6 +2653,349 @@ a body late and lets go half a body early.
   pallet, with the layer that fits the footprint. That is also what `ctx.spawn` makes of one, so a spawner set to a unit
   load feeds a line loaded pallets, wrapped or not as its settings say.
 
+### Components
+
+Declare reactive behavior in a `components` list in place of `init`, `step` and
+`react`. Geometry and parameter definitions work as usual. A part can combine
+beam readings (SDK level 44), indicators and two-position actuators (level 45),
+conveyor drives and encoders (level 46), and gates, transfers, color sensors
+and light curtains (level 47).
+SDK level 62 adds `{ kind: 'loadCell', link: 'deck', tagParam: 'raw' }`.
+Declare `raw` as a REAL output and set `loadCell: true` on the solid box named
+`deck`. The [weighing rules](#weighing-a-load) also apply to JavaScript parts.
+The engine validates and binds them at load time. A part wakes when an input
+changes and keeps running while any of its actuators is moving.
+
+For example, on a rig with a prismatic joint named `lift` and a lamp named
+`green`, the same PLC bit can command motion and light the indicator.
+
+```js
+definePart({
+  joints: ['lift'],
+  lamps: ['green'],
+  params: {
+    raise: { type: 'tag', dir: 'in', stType: 'BOOL', default: 'Raise' },
+  },
+  components: [
+    { kind: 'jointActuator', joint: 'lift', tagParam: 'raise', travelSeconds: 0.25, stroke: 0.12 },
+    { kind: 'indicator', lamp: 'green', tagParam: 'raise' },
+  ],
+})
+```
+
+The indicator follows the input bit. The joint starts at its commanded position,
+then travels between zero and `stroke` in `travelSeconds` at constant speed.
+Reversing midway starts from the current position. Each joint accepts one actuator.
+Use metres for a prismatic joint and radians for a revolute joint. To compute
+the stroke from parameters, pass `{ endParam, startParam, startOffset }`. The
+engine subtracts the starting value plus its offset from the end value. Both
+starting fields are optional and default to zero.
+
+An actuator's optional `activeParam` names a Boolean hand setting. On an
+interactive part, Use flips that setting. A controller driving the tag takes
+precedence. When it releases the tag, the actuator holds the last command.
+See [Blade Stop](../examples/parts/blade-stop/behavior.oips) for a working example.
+
+In SDK level 53, `positionTagParam` optionally names a REAL output tag parameter.
+It reports the signed displacement in metres or radians after the actuator moves,
+just like [OIP Script's `position`](#physical-devices). The value holds while the actuator rests.
+
+#### Logic with memory, edges and timers
+
+SDK level 51 adds `logic`. For example, a station starts a cycle on a rising
+request, stays busy for half a simulation second and counts accepted requests.
+The request can stay high without starting another cycle.
+
+```js
+definePart({
+  params: {
+    request: { type: 'tag', dir: 'in', stType: 'BOOL', default: 'Request' },
+    busy: { type: 'tag', dir: 'out', stType: 'BOOL', default: 'Busy' },
+    count: { type: 'tag', dir: 'out', stType: 'DINT', default: 'Count' },
+    duration: { type: 'number', default: 0.5 },
+  },
+  components: [{
+    kind: 'logic', name: 'cycle',
+    state: { accepted: 0 },
+    edges: { start: { on: 'rising', when: ['input', 'request'] } },
+    timers: { dwell: { seconds: ['param', 'duration'], when: ['in', 'working'] } },
+    machine: {
+      initial: 'ready',
+      states: {
+        ready: [{ when: ['edge', 'start'], to: 'working' }],
+        working: [{ when: ['timer', 'dwell'], to: 'ready' }],
+      },
+    },
+    next: {
+      accepted: ['if', ['and', ['in', 'ready'], ['edge', 'start']],
+        ['+', ['state', 'accepted'], 1], ['state', 'accepted']],
+    },
+    outputs: { busy: ['in', 'working'], count: ['state', 'accepted'] },
+  }],
+})
+```
+
+Run [component checkpoints](#component-checkpoints) with `Request` high for
+one step. Expect `tags.Busy` to be true and `tags.Count` to be 1. At 60 Hz the
+next 30 steps finish the cycle. A low step followed by a high step starts
+cycle 2.
+
+The expressions are data. Each operator comes first in its array. The checker
+resolves references, verifies operand types and checks tag directions before
+the part runs.
+
+| Expression | Result |
+| --- | --- |
+| `true`, `false`, a finite number | A literal. A local's initial value declares its type. |
+| `['param', key]` | A boolean or number parameter. |
+| `['input', key]`, `['driven', key]` | A driven input's value, or whether a controller drives it. An undriven input reads false or zero. |
+| `['previous', key]` | The preceding step's value of a named output on this part. |
+| `['state', name]`, `['in', name]` | The value of a local, or a boolean test of the current machine state. |
+| `['edge', name]`, `['timer', name]` | A one-step pulse or a timer's done bit. |
+| `['not', a]`, `['and', a, b]`, `['or', a, b]` | Boolean operations. |
+| `['+', a, b]` and `-`, `*`, `/` | Number arithmetic. A nonfinite result, including division by zero, gives zero. |
+| `['<', a, b]` and `<=`, `>`, `>=` | Number comparisons. Use `==` or `!=` for two values of the same type. |
+| `['if', condition, yes, no]` | One of two values of the same type, selected by a boolean. |
+
+On each step the part samples edges, then timers, in declaration order.
+An edge starts with a previous value of false. Choose `rising` or `falling`.
+A timer adds one step of simulation time while its condition holds, saturates
+at the given positive number of seconds and resets on false. Its duration can
+be a literal or a number parameter. Conditions can refer to earlier samples.
+
+All `next` expressions and transition conditions see the same prior locals and
+machine state. The first true transition out of that state wins. At most one
+transition runs per step, even in a cycle. Locals omitted from `next` hold their
+values. Outputs read the updated locals and machine state. The engine sleeps
+when inputs and memory are stable, pulses have cleared and no timer is counting.
+
+Give each logic component a unique name and at least one output. Use BOOL for
+booleans and INT, DINT or REAL for numbers. Each component can use up to 64 machine
+states. Inputs, outputs, stored fields (locals, edges, timers and the current
+machine state combined), registers and instructions each have a limit of 1,048,576.
+During a compatible live edit the engine matches components by name, locals by
+name and type, edges by name and direction, and timers by name. The active
+machine state survives a reorder by name. New or incompatible fields start at
+their declared defaults.
+
+#### Arrays in logic components
+
+SDK level 61 lets a single rule update a whole array. This sorter latches a
+zone when its photoeye sees a case and the PLC selects that lane. The latch
+holds when the PLC selects another lane. A clear eye, a blocked zone or a
+global reset clears it.
+
+```js
+const zones = 256
+definePart({
+  params: {
+    eyes: { type: 'tag', dir: 'in', stType: 'BOOL', length: zones, default: 'Eye' },
+    block: { type: 'tag', dir: 'in', stType: 'BOOL', length: zones, default: 'Block' },
+    reset: { type: 'tag', dir: 'in', stType: 'BOOL', default: 'Reset' },
+    lane: { type: 'tag', dir: 'in', stType: 'DINT', default: 'Lane' },
+    divert: { type: 'tag', dir: 'out', stType: 'BOOL', length: zones, default: 'Divert' },
+  },
+  components: [{
+    kind: 'logic', name: 'sorter',
+    state: { latched: { length: zones, initial: false } },
+    next: {
+      latched: ['each', ['and',
+        ['not', ['or', ['input', 'reset'], ['input', 'block', ['index']]]],
+        ['and', ['input', 'eyes', ['index']],
+          ['or', ['state', 'latched', ['index']], ['==', ['input', 'lane'], ['index']]]]]],
+    },
+    outputs: { divert: ['each', ['state', 'latched', ['index']]] },
+  }],
+})
+```
+
+The Inspector edits one base name per tag array. The PLC sees `Eye[0]` through
+`Eye[255]`, and likewise for `Block` and `Divert`. Set `length` to a positive
+integer up to 1,048,576. Each element counts toward the component's storage
+and I/O limits. For array state, `initial` supplies one boolean or number for
+every element.
+
+Use one of these assignments for an array in `next` or `outputs`.
+
+- `['each', expression]` runs the expression for every element of the target.
+  Only the expression inside `each` can use `['index']`, the zero-based position.
+  All `next` expressions read the preceding state. Outputs read the updated state.
+- `['setAt', index, value]` writes a single element. For example,
+  `['setAt', ['input', 'lane'], true]` sets the selected lane. Other state
+  elements hold their values. Other output elements are false or zero.
+
+To read an array, supply a numeric index as the third argument to `input`,
+`driven`, `previous` or `state`. For example, `['input', 'eyes', ['input', 'lane']]`
+reads the selected eye. A fractional or out-of-range index reads false or zero
+and writes nothing. Physical components still take scalar tags.
+
+In a TypeScript generator, use `LogicExpression<string, true>` for an expression
+that contains `['index']` and `LogicAssignment` for the full assignment.
+
+#### Cylinders, grippers and cargo
+
+SDK level 48 lets a cylinder control several components on the same part.
+Declare the cylinder first. A gripper, indicator or spawner can name its joint
+in `whenExtended`. The condition becomes true on the step that reaches full
+extension and false on the first step back. Without it, each works independently.
+
+```js
+components: [
+  { kind: 'cylinder', joint: 'slide', tagParam: 'move', strokeParam: 'stroke',
+    extendTimeParam: 'outSeconds', retractTimeParam: 'backSeconds' },
+  { kind: 'gripper', gripper: 'hand', tagParam: 'close', lamp: 'holdingCommand',
+    whenExtended: 'slide' },
+  { kind: 'indicator', lamp: 'ready', tagParam: 'enabled', whenExtended: 'slide' },
+]
+```
+
+Declare the joint in `joints`, the grip link in `grippers` and the lamps in
+`lamps`. The three command parameters above name BOOL inputs. The grip lamp
+shows the close command even if the hand is empty. The cylinder starts at
+zero and moves at constant speed. Give it a positive stroke and positive
+travel times in seconds. The return time defaults to the extension time.
+`activeParam` enables the same hand control as a joint actuator. Optional
+`homeLamp` and `awayLamp` show whether the cylinder is at home or away,
+including during travel. See the [diverter](../examples/parts/diverter/behavior.oips).
+
+```js
+components: [
+  { kind: 'spawner', productParam: 'product', intervalParam: 'seconds',
+    offset: [0, 0.5, 0], runTagParam: 'run', countTagParam: 'made' },
+]
+```
+
+A spawner requests the product named by a string parameter at a local offset
+in metres. It requests one immediately on enable, then one per interval
+(positive seconds, at most one per step). Disabling resets the timer.
+An empty product disables it. A blank or omitted BOOL run tag permits it.
+The `spawned` display and optional INT count tag count requests.
+
+A [despawner](../examples/parts/despawner/behavior.oips) removes all cargo in
+its named rig `zone` unless its optional BOOL `blockTagParam` is true.
+`countOnlyParam` names a product string that filters the statistics alone.
+The `count`, `rate` and `cycle` displays give total items, items per minute
+since simulation start and mean age at removal in seconds. The corresponding
+optional outputs are `countTagParam` (INT), `rateTagParam` and `cycleTagParam`
+(REAL). A part can have one spawner and one despawner.
+
+#### Gates, transfers and optical sensors
+
+SDK level 47 adds four components. Parameter fields name entries in `params`.
+Declare the named joints and lamps on the part and supply the corresponding
+links in its rig. These examples come from the shipped parts.
+
+```js
+components: [
+  { kind: 'gate', joint: 'swing', tagParam: 'tag', activeParam: 'open',
+    angleParam: 'openAngle', speedParam: 'openSpeed', normallyClosedParam: 'normallyClosed' },
+],
+
+components: [
+  { kind: 'transfer', joint: 'lift', tagParam: 'popupTag', activeParam: 'raised', stroke: 0.095,
+    timeParam: 'raiseTime', speedParam: 'speed', setpointTagParam: 'speedTag',
+    fpm: { enabledParam: 'fpmUnits', speedParam: 'speedFpm', setpointTagParam: 'speedFpmTag' } },
+],
+
+components: [
+  { kind: 'color', beam: 'lens', rangeParam: 'maxRange', tagParam: 'colorTag',
+    colorsParam: 'colors', toleranceParam: 'tolerance', lamp: 'led' },
+],
+
+components: [
+  { kind: 'curtain', beam: 'beams', rangeParam: 'width', tagParam: 'tag',
+    mutingTagParam: 'mutingLampTag', clearLamp: 'ossd', stopLamp: 'stop', mutingLamp: 'muting' },
+],
+```
+
+- [Gate](../examples/parts/safety-gate/behavior.oips) starts at zero and moves to
+  the opening angle in degrees at the given degrees per second. Its BOOL output
+  follows the commanded state, inverted when normally closed. A controller
+  driving that signal overrides the hand setting until it releases the signal.
+- [Transfer](../examples/parts/chain-transfer/behavior.oips) lifts through `stroke`
+  metres in the specified seconds (minimum 0.01). The BOOL input switches the
+  surface from forward to sideways immediately. It retains the last command
+  on release. A part can have one transfer or one surface drive. The optional
+  FPM settings select the alternate speed and REAL setpoint.
+- [Color](../examples/parts/color-sensor/behavior.oips) takes a color list and a
+  tolerance in RGB steps from 0 to 255. The INT output is the closest palette
+  index starting at one, with ties going to the earlier entry. Zero means
+  clear or unmatched. The lamp indicates any hit in range.
+- [Curtain](../examples/parts/light-curtain/behavior.oips) reports clear on its
+  BOOL output when no ray is blocked in range. The clear and stop lamps follow
+  that output, including a controller override. The muting input only lights
+  its own lamp.
+
+#### Drives and encoders
+
+Give the part a conveying deck, for example a box link with `conveys: true`.
+This belt starts at 0.6 m/s. Its odometer counts signed travel in metres. The
+pulse output turns on for one tick per 0.05 m of travel in either direction.
+
+```js
+definePart({
+  params: {
+    rate: { type: 'number', default: 0.6 },
+    run: { type: 'tag', dir: 'in', stType: 'BOOL', default: '' },
+    distance: { type: 'tag', dir: 'out', stType: 'REAL', default: 'Distance' },
+    pulse: { type: 'tag', dir: 'out', stType: 'BOOL', default: 'Pulse' },
+    pitch: { type: 'number', default: 0.05 },
+  },
+  components: [
+    { kind: 'surfaceDrive', speedParam: 'rate', runTagParam: 'run' },
+    { kind: 'encoder', distanceTagParam: 'distance', pulseTagParam: 'pulse', pitchParam: 'pitch' },
+  ],
+})
+```
+
+One drive commands the part's conveying surface. An optional encoder follows
+the drive. Either encoder output may be omitted. Pulses require `pitchParam`
+in metres or `pitchUnit: 'in'` for inches. The host counts through sleeping ticks.
+
+- A bound REAL `setpointTagParam` replaces the authored speed. A BOOL
+  `runTagParam` gates it while a controller owns that tag. A controlled drive
+  starts from rest. The part reports its effective speed to the Inspector.
+- `accelTimeParam` and `decelTimeParam` give seconds between rest and rated
+  speed. Both default to zero. `ratedSpeedParam` defaults to the magnitude of
+  the authored speed. `runningTagParam` reports movement and `velocityTagParam`
+  reports 30 at rated speed. An optional Boolean `reverseParam` flips the result.
+- The default surface is linear. A `roller` surface takes `skewParam` in degrees.
+  An `arc` takes `innerRadiusParam` and `widthParam` in metres. It turns about
+  the part origin and counts travel at the centreline.
+- See [the shared conveyor declarations](../examples/parts/belt-conveyor/behavior.oips)
+  for a complete example with switchable feet-per-minute settings.
+
+#### Beam components
+
+For a rig with a beam link named `front`, this example reports both presence and
+distance from the same cast.
+
+```js
+definePart({
+  params: {
+    limit: { type: 'number', default: 2 },
+    seen: { type: 'tag', dir: 'out', stType: 'BOOL', default: '' },
+    metres: { type: 'tag', dir: 'out', stType: 'REAL', default: '' },
+  },
+  components: [
+    { kind: 'presence', beam: 'front', rangeParam: 'limit', tagParam: 'seen' },
+    { kind: 'distance', beam: 'front', rangeParam: 'limit', tagParam: 'metres' },
+  ],
+})
+```
+
+Set the beam's `rangeParam` to `limit` in the rig as well. A component can ignore
+hits beyond its limit, but it cannot extend the cast. An empty tag name disables
+the write. Readings run in list order. The last write to a tag or lamp wins.
+
+- `distance` writes metres, or the limit on a clear beam.
+- `presence` writes a Boolean. An optional `markParam` names a string parameter
+  that selects a required truthy cargo mark. An empty mark accepts any target.
+  A Boolean `normallyClosedParam` inverts the output. When a controller drives
+  the presence tag, the part reads it for the lamp and skips the write.
+- Either reading accepts a `lamp` from the part's `lamps` list. It shows an
+  in-range detection before inversion.
+
 ### `react`: a part that only answers its inputs
 
 `step(ctx)` runs on every tick. A photo-eye, a lamp or a stop has nothing to do on most of them: it reads a beam or
@@ -1874,11 +3039,73 @@ Two rules:
   different (another part's tag changed the table it shares), so do not count calls as events. Detect an event the
   usual way, with `ctx.rising` / `ctx.falling` or by keeping the last value.
 
-Some inputs are not compared, so a part that has them is called on every tick: a load cell (`ctx.weight`), a zone's
-marks (`ctx.marked`), and a zone read with a filter (`ctx.zone(name, { part })`, `ctx.zoneAge` with one). A part
-with a servo is too, since the host moves the servo. A part with a magazine is called on every tick while an item
+**Use `ctx.clock()` for elapsed time across skipped calls** (SDK level 49).
+The first read starts a clock at `ctx.dt` seconds. It adds `ctx.dt` once per simulation step,
+even while the part waits. Multiple reads in a step return the same value. Each part has
+one clock. Supply the same positive period on every read to wrap at that period.
+For example, `ctx.clock(1) < 0.5` is true for the first half of each second.
+The clock alone never wakes the part.
+
+**Use `ctx.wakeAt(seconds)` for a deadline** (SDK level 50). Read the clock first.
+The example below runs on the first step and at each half-second transition.
+
+```js
+react(ctx) {
+  const phase = ctx.clock(1)
+  ctx.lamps.low = phase < 0.5
+  ctx.wakeAt(phase < 0.5 ? 0.5 : 1)
+}
+```
+
+The target is a reading of that clock, in seconds. It must be finite, nonnegative and
+at most the period if the clock wraps. A target equal to the period wakes the part
+on the step that wraps. A target already reached requests the next step. The earliest
+request in one call wins. An input change can wake the part sooner. Every call clears
+the previous request, so request the deadline again if it still matters.
+The [flex conveyor](../examples/parts/flex-conveyor/behavior.oips) waits for its release
+time only while a case is ready to leave.
+
+A part that reads only `ctx.zone(name)` can wait while cargo ages in the zone. Reading
+`ctx.zoneAge`, `ctx.marked` or a filtered count also subscribes to zone details. The host
+calls the part each tick while those details include product or mark tables.
+A load cell or a servo keeps a part running every tick. A part with a magazine is called on every tick while an item
 is moving or a request waits, and once more whenever the magazine's state changes, so the tags it writes from
 `ctx.magazine` stay current.
+
+**A constant-speed actuator can use `ctx.moveJoint`.** Declare the joint in the rig and in the part's
+`joints` list. Call the method each time the part runs. For example, a lift travelling at 0.3 m/s
+starts at zero and reverses from its current position whenever the input changes.
+
+```js
+react(ctx) {
+  const target = ctx.readTag(ctx.params.raiseTag) ? 0.1 : 0
+  ctx.moveJoint('lift', target, 0.3 * ctx.dt, { initial: 0 })
+}
+```
+
+The host stores the position and requests the next tick while the joint makes progress.
+The first call starts at the target unless you supply `initial`. Each tick moves by at most the
+absolute value of `maxDelta`. Repeated calls for the same joint start from the same position that
+tick, and the last command wins. A zero step holds position. Omitting a call retains the stored
+position for a later move. The optional `scale` multiplies the output only, so you can move from
+0 to 1 and scale the result to the physical stroke. Use a servo for acceleration and braking.
+
+**A conveyor can use one speed ramp per part.** Call `ctx.rampSpeed` from `react` or `step` with
+signed target speed and positive rated speed in m/s. The next two arguments give the time in
+seconds from rest to rated speed and back. Zero seconds makes that change instantaneous.
+
+```js
+const target = ctx.readTag(ctx.params.runTag) ? ctx.params.speed : 0
+const v = ctx.rampSpeed(target, 2, 0.5, 0.25)
+ctx.setSurfaceVelocity({ x: ctx.forward.x * v, y: 0, z: ctx.forward.z * v })
+```
+
+The example accelerates at 4 m/s^2 and brakes at 8 m/s^2. A reversal brakes to zero before
+accelerating in the other direction. The first call starts from rest unless you supply a fifth
+argument, the initial speed. For an already running belt pass the target as its initial speed.
+Repeated calls start from the same speed within a tick. Keep calling from `react` while the speed
+changes. The host requests those ticks automatically. Use the returned speed for motion,
+feedback and travel so they agree throughout the ramp.
 
 **An encoder does not need the next tick.** A conveyor's encoder follows from its speed, so the part gives the host
 the speed and the host counts:
@@ -1894,11 +3121,33 @@ that speed, until the part is called again. So a conveyor at a steady speed wait
 its encoder goes on counting. Call it on every call while the count should run, with the speed as it is now: a
 call that leaves it out stops the count, and the two tags are then no longer written. The count carries on from
 where it stood whatever the speed becomes, and a part called on every tick gets the same count as one that waits
-([conveyorDrive.js](../examples/parts/_shared/conveyorDrive.js)).
+([the belt drive](../examples/parts/belt-conveyor/behavior.oips)).
 
 A line of several hundred parts then costs what its busy parts cost. Measured on a 420-part sorter line, writing
 the photo-eyes, chutes and sorter sections as reactive parts left out 77% of the part calls and took the step from
 7.8 to 5.8 ms, with every value the parts and the PLC exchanged unchanged.
+
+### Array tags in JavaScript callbacks
+
+In SDK level 60, add `length` to a tag parameter to declare a zero-based array.
+The Inspector edits the base name. A callback addresses each element with the
+same spelling as the PLC. For declarative logic, see
+[arrays in logic components](#arrays-in-logic-components).
+
+```js
+definePart({
+  params: {
+    eyes: { type: 'tag', dir: 'in', stType: 'BOOL', length: 32, default: 'Eye' },
+    lamps: { type: 'tag', dir: 'out', stType: 'BOOL', length: 32, default: 'Lamp' },
+  },
+  react(ctx) {
+    for (let i = 0; i < 32; i++) {
+      const suffix = '[' + i + ']'
+      ctx.writeTag(ctx.params.lamps + suffix, ctx.readTag(ctx.params.eyes + suffix))
+    }
+  },
+})
+```
 
 ### A sensor on a watched PLC: show the PLC's value
 
@@ -2137,7 +3386,7 @@ two or more joints and declares no robot.
 definePart({
   robot: { gripper: 'gripper', lamp: 'vacuumLamp' },
   params: { /* waypoints, jobs, speed, accel, commandTag, indexTag, executeTag, doneTag ... */ },
-  step(ctx) { ctx.robot.step() },
+  react(ctx) { ctx.robot.step() },
 })
 ```
 
@@ -2246,7 +3495,7 @@ definePart({
   tools' grip point, and two finger links at the frame's origin on a `cosmetic` sliding joint (the `gripJoint`) and
   its `mimic`, which the clamp's paddles ride. The tools draw in six materials of their own, which the manifest's
   `materials` must declare by these ids: `eoatPaint`, `eoatRail`, `eoatSteel`, `eoatCup`, `eoatPlastic`, `eoatLens`
-  (copy them from the six-axis robot's `part.js`; `check-part` refuses a part that leaves one out). The six-axis
+  (copy them from the six-axis robot?s `behavior.oips`; `check-part` refuses a part that leaves one out). The six-axis
   robot carries all of it.
 - **A hand of its own**: `hand: { gripper, gripJoint }` is a second gripper and finger, the arm's own, used in place
   of `gripper` and `gripJoint` while the `tool` param is `'hand'` (which it must offer). The hand's links take
@@ -2266,8 +3515,8 @@ The six-axis robot, gantry and AGV all use this pattern:
   Execute is taken; on the gantry and the AGV, true while idle);
 - device tags (vacuum, forks) drive effectors.
 
-Copy it from [six-axis-robot/part.js](../examples/parts/six-axis-robot/part.js). Parts write PLC inputs
-and read PLC outputs; the scene's ST program owns the logic.
+See [six-axis-robot/behavior.oips](../examples/parts/six-axis-robot/behavior.oips). Parts write PLC inputs
+and read PLC outputs. The scene's ST program owns the logic.
 
 Put an effector's pose in the waypoint row, not a second tag, when the row decides it. The AGV's rows are
 `[x, z, headingDeg, forkHeight]`, so picking off a 1 m deck and placing on a 1.6 m rack beam are the same command
@@ -2296,24 +3545,23 @@ and opening mid-stroke drops it in mid-air.
 
 ## Ground rules
 
-The sandbox enforces the first three. The rest keep a part correct and portable.
+For OIP Script, see the [compiler and runtime budgets](oip-runtime.md#budgets).
+The following rules apply to JavaScript callbacks.
 
-- Be deterministic. `Date`, `Math.random`, `fetch` and timers are rejected at load. The same inputs give the same
-  sim on every run. A `window`, `document` or `process` you declare yourself (`let window = 0`) is your own variable and is not
-  rejected; a variable named `Date`, `fetch` or a timer is.
-- Loops are budgeted. One call into your part (a `step`, a `geometry` build, `init`) may run 10 million loop
-  iterations; past that it is stopped with an error naming the cause. The limit is counted, not timed, so it
-  fails at the same point on every machine.
-- What `ctx` hands you is yours. `ctx.sense()` returns a fresh copy each call, and bad commands are ignored (a
-  non-finite `setSurfaceVelocity`, a non-positive `spawn` size).
-- Command, don't accumulate blindly. Drive joints and velocities every tick from params, tags and `simTime`, and
-  use `measured.*` for closed-loop feedback.
-- Sense what the real machine senses. A real machine has photo-eyes, encoders, position switches and load cells,
-  not a volume that counts boxes. Build it from `beam`s, a conveyor's encoder tag, `measured.joints` and `loadCell`
-  links, coordinated in the behavior or the PLC program as on the real machine, and act on the body a sensor sees
-  (`markHit`). A `zone` suits what happens to whatever stands in a place: a sink, a wrapper's turntable.
-- Parts see only themselves. There is no scene query: facts about other parts arrive as host-computed inputs
-  (beams, zones, `rest` params, tag values), which keeps a part portable and the sim's inputs explicit
-  ([seam-resolvers](seam-resolvers.md)).
-- Geometry functions run at author time: `geometry(g, params, ctx)` runs on load, on param edits and when its
-  placement `ctx` changes, never mid-sim. Stay within the vertex budget.
+- Use `ctx.simTime`, `ctx.dt` and `ctx.rng()` for reproducible behavior.
+  The [source check](../src/core/determinism.ts) restricts system time,
+  unseeded randomness, network access and timers.
+- Keep work bounded. The [loop guard](../src/core/loopGuard.ts) allows
+  10 million instrumented iterations per call, including `init`, `step` and
+  `geometry`. It cannot bound recursion or memory use. See the
+  [sandbox limits](part-sandbox.md#what-it-does-not-stop).
+- Use finite values and positive dimensions. The host ignores a non-finite
+  `setSurfaceVelocity` command or a `spawn` request with a non-positive size.
+- Drive joints and velocities from parameters, signals and simulation time.
+  Use `measured` for feedback. A reactive part retains its commands while it sleeps.
+- Model the measurements a controller receives. For example, use a beam to
+  detect a case and `markHit` to label it. Use a zone for operations that apply
+  to everything in a volume, such as removing products at a sink.
+- Keep `geometry(g, params, ctx)` independent of live signals. The host can
+  rebuild the mesh on load, a parameter edit or a change to the resolved
+  [placement context](seam-resolvers.md).

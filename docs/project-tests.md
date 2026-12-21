@@ -3,28 +3,16 @@
 > Related: [projects.md](./projects.md) (the project folder these tests live in),
 > [src/plc/DEVICE-IO.md](../src/plc/DEVICE-IO.md) (the tag table assertions read).
 
-## Why
+## What project tests check
 
-A project can be a git repo (folder layout + `npm run validate-project`), but validation only
-proves a project *loads*, not that its control logic still *works*. Project tests add what this
-stack can offer cheaply: **run the scene headless for N simulated seconds and assert on
-PLC/behavior tags**. That is a regression suite for factory logic, runnable in CI on every PR to a
-factory repo.
+`npm run validate-project` checks that a project loads. A project test runs the scene for a specified
+duration in simulated time. It can drive inputs, operate devices, inject faults and check PLC tags
+and physical outcomes. For example, check that a box reaches a sensor before checking that its beam
+clears. Use [the runner](#the-runner) locally or in CI.
 
-The runner is built from pieces the unit suite already covers:
-
-- `SimWorld(Jolt, scene)` runs full physics + part behaviors headless in Node
-  ([conveyorComms.test.ts](../src/sim/conveyorComms.test.ts) is the exact pattern: build
-  world, `step()`, drive `setBehaviorInputTags`, read `frame().tags`).
-- The ST engine runs headless (`src/plc/`), and the tag bridge connects the two
-  ([tagBridge.test.ts](../src/sim/tagBridge.test.ts)).
-- Determinism is a design invariant (fixed timestep, seeded rng, the `partScript` shims), so
-  a passing run passes everywhere. Across machines this is checked only coarsely: CI on Linux
-  reproduces the part-corpus digests recorded on Windows, rounded to the millimetre
-  ([part-sources.md](part-sources.md#gates)). Bit-exact float determinism of the WASM Jolt build
-  across machines is not verified.
-
-The harness is *glue* over these, not new machinery.
+Tests use a fixed time step and seeded randomness. CI compares Linux runs with
+[part-corpus results](part-sources.md#gates) recorded on Windows and rounded to the millimetre.
+This comparison alone cannot establish bit-for-bit agreement across machines or physical accuracy.
 
 ## The spec format
 
@@ -78,6 +66,9 @@ that document splits on load (docs/projects.md "Splitting an older project"), an
 }
 ```
 
+To stop, restart or disconnect a virtual PLC, add [timed actions](#saving-a-recorded-run-as-a-project-test)
+alongside the checks. The same actions can be written by hand or captured during a run.
+
 Every check has exactly one **source**, one **temporal** mode, and one **predicate**.
 
 | source | reads |
@@ -125,7 +116,9 @@ next, and is judged where it ends, so the window picks the cycles that finish in
 true twice for there to be an interval; once, or never, fails the check.
 
 The checks are judged on samples. One is taken after each sim step (1/60 s), and one at each scan of the program
-that changed a value a check or the trace reads, at the time that scan ran. A program scans every 10 ms by default,
+that changed a value a check or a named trace reads, at the time that scan ran. With `--trace all` and
+`--context`, only the checked tags are observed between steps. The other tags update at the step boundary.
+A program scans every 10 ms by default,
 so a step can hold two scans, and a value the program holds for a single scan is still seen: `lasts` and `every`
 measure a program's own variables to the scan. A part's tags and the probes change only with the step. The scans
 are read once every tag the checks name has appeared, so a state in the run's first scans, before that, is seen at
@@ -252,7 +245,7 @@ Things worth knowing:
   "equals": 1 }`.
 
 Probes are pure over one step's `BoxFrame` ([core/project/projectProbe.ts](../src/core/project/projectProbe.ts)), so
-they unit-test against a hand-built frame with no Jolt and no scene. The one piece of state is a
+they unit-test against a hand-built frame without a physics module or scene. The one piece of state is a
 latch: `BoxFrame.basePoses` only carries a mobile part that *drove* that step, so an AGV that
 arrives and stops would fall out of the frame exactly when an `at`-mode arrival check reads it.
 
@@ -351,7 +344,7 @@ only way it can tell a lost device from a quiet one when inputs hold. A status t
 is refused like any other fault that would touch nothing. A network loss with no `part` acts on every device
 whose tags it can find; a scene with none is refused.
 
-**A fault names the device, not its tags.** The runner (`resolveFaults` in editor/project/projectTestRunner.ts)
+**A fault names the device, not its tags.** The runner (`resolveFaults` in sim/projectTestRunner.ts)
 finds the tags through what the package declares: its `'tag'` params with a `dir`, read the way the sim
 reads them (the param's default when the scene leaves it unset). Renaming a tag in the Inspector does not break the test. The flip side:
 a part that speaks tags through anything else (a plain string param, a fixed name) cannot be faulted, and
@@ -382,14 +375,17 @@ can name it.
 **Pair every fault with a recovery check.** Fault handling that latches forever passes every "it stops"
 check. Assert what happens after `until` too: the line restarts, or it deliberately stays down until a reset.
 
-Worked example: [`examples/projects/start-stop-motor/`](../examples/projects/start-stop-motor/). Its
-`plc/program.st` monitors the motor's Running feedback and latches `MotorFault` when Run gets no answer for
-500 ms, or at once when the `IoFault` connection bit is set; Reset is evaluated before the fault conditions,
-so it cannot clear a fault that is still present. `tests/motor-fault.test.json` kills the motor (and checks
-it does not restart by itself when the fault clears, only after Reset); `tests/feedback-lost.test.json`
-breaks the feedback wire while the motor really runs; `tests/comms-loss.test.json` drops the network and
-presses Reset mid-loss. Remove the monitor and the first two fail. Ignore `IoFault`, or evaluate Reset after the
-fault conditions, and the third fails.
+In the [start/stop example](../examples/projects/start-stop-motor/), the
+[OIP Script motor](../examples/projects/start-stop-motor/parts/demo.motor/behavior.oips)
+echoes its `Run` command on `Running`. The PLC program in `plc/program.st` latches `MotorFault`
+when `Run` gets no answer for 500 ms or as soon as the `IoFault` connection bit is set.
+It evaluates Reset before the fault conditions so a fault that is still present stays active.
+
+`tests/motor-fault.test.json` disables the motor and checks that it needs Reset to restart after the fault clears.
+`tests/feedback-lost.test.json` breaks the feedback wire while the motor runs.
+`tests/comms-loss.test.json` drops the network and presses Reset during the outage.
+Remove the monitor and the first two fail. Ignore `IoFault` or evaluate Reset after
+the fault conditions and the third fails.
 
 Jam worked example: [`examples/projects/jam-detect/`](../examples/projects/jam-detect/) has a belt, an infeed
 and a photo eye. `plc/program.st` latches `JamAlarm` when the eye stays blocked for 2 s while the belt runs, and stops
@@ -400,8 +396,24 @@ reset with a box standing at the eye), or delete the fault from the test, and it
 
 ## The runner
 
+The editor sends a project snapshot to its test worker. For OIP Script projects,
+the [shared Rust loader](../engine/world/src/project/file.rs) binds the project
+once. Each [saved trial](../engine/world/src/trials.rs) starts a fresh world.
+Scheduled inputs and faults override the same indexed signals the PLC and parts
+read. A fast PLC can release several scans in one physics step. The observer
+samples intervening changes in release order so a pulse can satisfy a check
+even if it is gone by the next frame.
+
+The editor formats the observer's result with the two operands it saw at the
+decision point. A flow event can explain a failed check and never changes a
+verdict. The linked world can return traces and cargo snapshots. The
+[script-capable host](../src/sim/projectTrials.ts) handles JavaScript callbacks,
+external program modules, uses of individual hand-device links and layouts
+the linked world cannot bind. If a linked trial fails during execution, the
+runner reports that error and continues with the next test.
+
 ```
-npm run test-project -- <project-folder> [--only <file-name-or-path>] [--module <file.wasm> [--manifest <file.json>]] [--trace <tag,tag,...|all>] [--between <from>,<to>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json] [--junit <file.xml>]
+npm run test-project -- <project-folder> [--only <file-name-or-path>] [--module <file.wasm> [--manifest <file.json>]] [--list] [--trace <tag,tag,...|all>] [--between <from>,<to>] [--cargo <t,t,...>] [--context <seconds>] [--jobs <n>] [--json] [--junit <file.xml>]
 ```
 
 | exit | meaning |
@@ -411,32 +423,35 @@ npm run test-project -- <project-folder> [--only <file-name-or-path>] [--module 
 | 2 | usage / IO: bad arguments, no such folder, `--only` matching no test (it lists the tests there) |
 | 3 | the project failed to load (a missing program file, a broken part) or a test could not run (an invalid spec, a fault the scene cannot apply, a jam that caught nothing): not a verdict on the program. It outranks 1, so a mutation script that reads 1 as "caught" is never fooled by a broken copy |
 
-`--only` picks by name, exact first: the test's file name with or without `.test.json` (`--only sort` or
-`--only sort.test.json`), or its exact `name`. Only when nothing matches exactly does it fall back to a substring of
-either, and when that picks several it lists them before running them all, so `--only lane2-full` runs that test and
-not `lane2-full-logic` too. A path to a spec file (`--only controls/no-start.test.json`, from the project folder or
-the working directory) runs that file alone, wherever it is: a control test kept out of `tests/` so that a plain run
-stays green is run this way. A report leads with the file name. A manifest that lists its tests is what the app runs, and a `tests/*.test.json` it does not list is run
-too, with a note that the app will not run it until it is listed. `--list` lists each such file in the manifest
-before the run.
+Each test starts a fresh simulation using the same [physics plan](guided-physics.md)
+as Play. Supported lines run directly in Rust. Machines that need general 3D
+contact use the Rust contact module. `check-flow` uses the same rules, including when a live
+interaction requires the engine to create general contact bodies mid-run.
 
-**`--module prog.wasm` runs a [controller module](controller-module.md) in place of the project's program**, with
-its manifest beside it (`prog.json`) or named by `--manifest`. It is checked as Play checks one, and one that does not
-conform is exit 3 with the reason. The project's folder is not changed. This is how a compiler's CI tests each build of
-a program against a line that stays the same.
+`--only` first looks for an exact test name or file name, with or without `.test.json`. If none
+matches, it lists and runs all substring matches. For example, `--only lane2-full` selects an exact
+match without also running `lane2-full-logic`. To run one file directly, pass its path relative to the
+project folder or the working directory, as in `--only controls/no-start.test.json`.
 
-**`--junit report.xml` also writes the results as JUnit XML** (core/project/junitReport.ts), which GitHub, GitLab,
-Jenkins and Azure show without a plugin: a test case per test, a failed check as a failure, a test that could not run
-as an error, and each test's checks as its output.
+The editor runs only tests listed in the manifest. The CLI also runs unlisted `tests/*.test.json`
+files and reports them. **`--list` writes to `project.json`.** It registers unlisted files in the manifest
+before starting the run.
+
+`--module prog.wasm` substitutes a [controller module](controller-module.md) for the current run
+without changing the project program. Supply `prog.json` beside the module or name it with
+`--manifest`. The same checks as Play apply. An invalid module produces exit code 3.
+
+`--junit report.xml` writes one JUnit test case per test. Failed checks appear as failures and
+tests that could not run appear as errors. Each case includes its checks as output.
 
 Part code runs sandboxed, as in the app: the runner locks the realm down before any part is built
 ([part-sandbox.md](part-sandbox.md)).
 
 ### The standalone runner
 
-`packages/test-project` is the same command with everything it needs in one file, for a CI that has no checkout of
-this repository: `npm run build-test-project` writes `packages/test-project/dist/oip-test-project.mjs`, with the
-license texts of the third-party code in it beside it. It needs Node 22 or later and nothing else:
+Run `npm run build-test-project` to create `packages/test-project/dist/oip-test-project.mjs`
+and the bundled dependencies' licenses. The JavaScript file runs with Node.js 22 or later and
+does not require a checkout of this repository.
 
 ```
 node oip-test-project.mjs <project-folder> --module build/program.wasm --junit results.xml
@@ -454,18 +469,19 @@ for one tilted on a cross slope, such as a chute falling away from a sorter. A s
 to see a case turn through a divert. It is the headless answer to "where
 are the boxes", which is what you need to place a `count` zone or a `passed` gate, and close-together times follow a
 box that tips or falls. `--json` carries it as `cargo` per test, and the agent's `run_test` takes the same times as
-`cargo` (core/project/projectProbe.ts `CargoSnapshots` serves both).
+`cargo`. Samples are sorted by requested time, including duplicate requests. A request at zero
+observes the first completed step. Velocity uses the difference from the preceding step's centre and
+is absent on a body's first appearance.
+Deforming parcels also report `shellBounds` with `min` and `max` as world `[x, y, z]` in metres, rounded to 0.1 mm.
+Subtract `min[1]` from `max[1]` for the current vertical span. Tilt affects this measurement. Rigid cargo omits
+the field, including a parcel while held rigidly.
 The `touching` column names what each body's shape is within 5 mm of (sim/cargoContacts.ts), not what carries it: a
-body riding one deck also lists a second deck or a frame that lies up to 5 mm under it. The distance is the square
-faces', as the physics pushes on them, not Jolt's rounded-edge distance, which puts a corner that holds a box up to
-tens of millimetres away.
+body riding one deck also lists a second deck or a frame that lies up to 5 mm under it. The query uses the actual collision geometry and includes stationary bodies.
 
-**Why a check failed is printed with it.** A failed check says what was wrong; the cause is in the other tags
-just before (a stop went on, an eye saw a box). The run is deterministic, so a failed test is run a second time
-with a `TraceRecorder` (core/project/projectTest.ts) recording every tag that changes in the `--context` seconds (default
-3; 0 turns it off) before each check's `failedAt`, and those are listed under the check: each tag's value coming
-in, then each change with its time. Changes, not samples, because an encoder changes every step and a button once;
-a tag that changes too often to read is cut to its first and last changes. `--trace` follows chosen tags (or
+**Why a check failed is printed with it.** A failed test runs a second time to show the tag changes leading up
+to each check's `failedAt`. The `--context` window defaults to 3 seconds. Set it to 0 to turn this off.
+Each row starts with the value held going into that window, followed by each change and its time.
+The terminal abbreviates long rows. `--trace` follows chosen tags (or
 `all`) through the whole run instead, and names any it never saw published. With `--between 220,230` the printed
 trace covers those sim seconds only: each tag's value going in, then every change in them. `--json` prints the verdicts, the
 lead-up of each failed check and the trace as one object, for an agent to read rather than scrape. This is how an
@@ -474,9 +490,13 @@ agent that cannot look at a running scene sees what the program did.
 **Each test says how fast it ran**: `ran 720s in 72.8s, 9.9x real time (sim 45.3s, checks 27.1s, setup 0.4s)`, and
 `--json` carries the three times as `timing` per test, in milliseconds. `sim` is the physics steps and the program's
 scans, `checks` is reading each step's values and judging them, and `setup` is building the world and the program.
-A step's sample holds only the tags the checks and the trace read, each looked up where it is, once every checked
-tag has appeared. Before that, and for `--trace all`, it holds every tag of the line, which on a large line costs
-more than the step itself. A frame of the cargo is built only for a run with a probe, a jam or `--cargo`.
+Supported projects run in the linked Rust world, including `--trace`, `--context` and `--cargo`. Its
+[trial observers](../engine/world/src/trials/) bind the names read by assertions and traces before stepping.
+Use a named trace such as `--trace 'Totals[9999]'` to follow a specific element of a large PLC array.
+`--trace all` lists the public tag table, including block outputs. PLC arrays longer than 512 elements
+remain accessible by name and individual tags published by parts still appear.
+The script host runs tests that need JavaScript callbacks or a controller module. Both paths return
+the same trace and cargo formats. The JSON report sets `timing.linked` for linked runs.
 
 **Tests that would take long run several at a time**, each on a worker thread that opens the folder again
 (scripts/lib/projectTestWorker.mjs). A worker takes about as long to open the folder as the command took to start,
@@ -487,7 +507,7 @@ folder's order.
 
 `test-project` runs the project's tests: the specs `project.json` lists under `tests`, plus every `tests/*.test.json`
 it does not list (all of them, when it lists none). Per test: load the project (same codec + part baking
-as `validate-project`), then `runProjectTest(Jolt, project, spec)` builds a `SimWorld`, compiles the
+as `validate-project`), then `runProjectTest(contacts, project, spec)` builds a `SimWorld`, compiles the
 scene's ST program (`LocalPlcLink`), and steps both forward at that scene's fixed step rate
 (`simHz`: 60 Hz unless the scene names another, up to 1000; the same rate the editor's Play uses), evaluating
 the checks. Exit codes as in the table above. Same vite-`ssrLoadModule` shape as `validate-project.mjs`.
@@ -534,10 +554,14 @@ the report says who covers it (`Lane1Blocked: nothing in the scene writes it; wr
 The dock applies the same rule (`coverByTests`, core/project/projectTestTags.ts) to the tests the project keeps, and
 drops the covered row.
 
-This is the same path every part uses (the whole catalog is authored on the SDK,
-[architecture.md](architecture.md)), so the runner needs no special path for tests. Layering: the pure evaluator
-is `core/project/projectTest.ts` (temporal/predicate logic, unit-tested); the runner is `editor/project/projectTestRunner.ts`
-(the only layer that may import both `sim` and `plc`, same as `controller.ts`).
+The editor, command line and standalone viewer share the [project runner](../src/sim/projectTestRunner.ts).
+The [Rust scheduler](../engine/observations/src/schedule.rs) orders inputs, fault boundaries,
+device presses and recorded actions. Equal times keep their file order within each phase.
+The runner delivers a press before the scan and a recorded write after it.
+[Rust checks](../engine/observations/src/checks.rs) compare each sampled tag or probe and track
+time windows across scans and steps. A branch keeps open intervals and the first decisive sample.
+[TestEvaluator](../src/core/project/projectTest.ts) binds the names and formats the verdicts.
+A caller can bind a motion reader to inspect a test without changing its inputs or verdict.
 
 Worked example: [`examples/projects/start-stop-motor/`](../examples/projects/start-stop-motor/) is a
 start/stop seal-in circuit with `tests/start-stop.test.json` asserting the momentary Start latches
@@ -561,7 +585,7 @@ listed too, for the reader to weigh; a fact never fails a test and never changes
 | `lost` | a body is culled below the world (it fell off the edge of the ground) | the same |
 | `tipped` | a body's up axis passes 40 degrees from vertical; again only after it has righted itself (under 20) | the conveyor under it, the angle |
 | `flicker` | a sensor beam's raw hit (before any normally-closed inversion) reads clear for under 100 ms between two blocked periods by the same body. A short gap between two different boxes is not one; repeats within 1 s are one record with a `count` | the sensor part and beam link, the gap, and the part's BOOL tags that toggled during it (what the program saw) |
-| `stalled` | a box sits still (within 1 cm) for 1 s on a conveyor whose live commanded speed is not zero. One fact per conveyor per stall: boxes backing up one after another are one record (`boxes` = the most at once) until the conveyor has held none for 2 s; reported when it starts and again, same `id`, with its `duration` when it ends (`ongoing` when the run ended first) | the conveyor, its speed, and `against`: what each box touched when it stopped, other than the conveyor's own decks, the floor and other cargo (another conveyor's deck at a seam, a machine's collider in the lane, named with its link) |
+| `stalled` | A box stays within 1 cm for 1 s while the surface under it runs. On a flex conveyor, each case uses the speed of its supporting zone. Boxes backing up on the same conveyor share one record until no box has stalled for 2 s. The same `id` gains a `duration` at the end, or `ongoing` if the run ends first. | The conveyor, the first stalled box’s surface speed, the peak simultaneous count (`boxes`) and the solids each box touched when it stopped (`against`). Contacts exclude the conveyor’s own decks, the floor and other cargo. |
 | `failed` | a robot's job ends on a failed step: a checked Grip that held nothing 0.3 s after it closed, a Wait for whose limit ran out, a Move to a waypoint the robot lacks. The robot's Fault tag says only that it failed | the robot, the job and step (both counted from 1), and why |
 
 Each record is `{ id, kind, t, at: [x, y, z], cargo?, cargoPart?, part?, ...detail, message }` (`FlowFact` in
@@ -580,9 +604,9 @@ Where they show up:
   up to its earliest failing check are listed right after that check's lead-up, under `physical facts before the
   failure`. `--json` carries `facts` per test.
 - **`npm run check-flow -- <project-folder> [--test <name>] [--seconds 30] [--input <tag>=<value>[@<t>]]... [--json]`**
-  runs the scene and its own program and lists the facts grouped by kind. `--test` takes a test's timeline (its
-  inputs, uses, faults and duration, not its checks), so the facts a `test-project` summary counts are listed with
-  `--test <its file>`. An `--input` sets a program input the way a test's `inputs` do (e.g.
+  runs the scene and its own program and lists the facts grouped by kind. `--test <file>` uses the test's
+  inputs, uses, actions, faults and duration without evaluating its checks. Shortening the run with `--seconds`
+  skips events that start after the last simulated input step. An `--input` sets a program input the way a test's `inputs` do (e.g.
   `--input Start=true@0.5 --input Start=false@1`), on top of the test's when both are given. Exit 0 whatever the facts, 2
   usage, 3 the project does not load or cannot run.
 - **The running app**: the sim worker ships the facts its steps collected on each posted frame (`flowFacts` on the
@@ -607,40 +631,78 @@ The view stays at the live pause until you choose a sample. Selecting an event r
 rewind button, a coloured timeline marker or the slider to pause and seek. The amber Replay label
 shows how far back you are and stays visible across dock changes. The camera stays movable. Step between samples or play back at
 0.1× to 2×. **Return to live** restores the paused present. Resume continues from there. Only the viewport
-and **Recorded Watch values** show history. The controller, external links and ordinary Watch remain live.
+and the replay controls show history. The controller, external links and ordinary Watch remain live.
 Stop keeps the recording until the next run, project change or part definition session. Replay uses the
 current scene, so review before editing the layout.
+
+**Inspect simulation step** opens the replay inspector. While you drag the slider the viewport shows
+samples. When you stop, a worker reconstructs the nearest physics step and checks the run through
+the next recorded checkpoint or the end. The step number appears when verification succeeds.
+You can step in either direction one physics tick at a time. The inspector shows the sampled
+Watch values beside the reconstructed PLC values. Without a Watch selection it lists up to
+64 PLC variables. **Pin values** keeps one column for comparison across steps or branches
+until you clear it or leave replay. If input capture ended, or verification fails, the available samples still play.
+
+**Create branch** continues from a verified step in an isolated simulation. This starts after the
+selected step and before commands logged at that boundary. Later inputs from the original run
+are excluded. Use **Step** or **Play branch** to advance. The branch can run past the recording.
+For a single local PLC, pause the branch and open **Branch program** to try a compatible edit.
+**Apply to branch** keeps the existing memory and wiring. The project program and live PLC
+remain unchanged. **Back to recording** returns to the step you branched from. Seeking elsewhere,
+leaving replay or resuming the original run discards the branch. Exports use the original recording.
 
 The recorder targets 20 samples per second, skipping samples when busy. A dedicated worker encodes the
 Live Share frame format with snapshots every five simulation seconds. Whole segments expire after ten
 simulation minutes or when the estimated packet storage exceeds 64 MiB (16 MiB with a coarse primary
 pointer). This budget excludes worker and playback scratch space. Poses interpolate between samples.
 Values hold until their next sample. Gaps hold the last frame. The first 64 Watch names are selected
-when recording starts. Values come from the editor's latest PLC update and can miss short pulses.
+when recording starts. The **Recorded Watch values** table uses the editor's latest PLC update
+at each sample and can miss short pulses.
 Use a breakpoint for a specific transition. Events continue to be logged with recording off.
 
 Beside the sampled frames, the recording keeps every change of a tag between the parts and the controllers,
 exact to the step (`src/core/live/tagChanges.ts`). That covers what the parts are handed (the program's outputs and
-the links' values) and what each part writes (sensors, feedback). The sim worker logs a change on the step it happens
-(`BehaviorBus`, only the app's worker turns this on) and ships the batch with each frame, so a pulse one step long is
-kept. The demo cell changes about nine such tags a simulated second, so the history is small. It is capped at 500,000
+the links' values) and what each part writes (sensors, feedback). The [Rust session](../engine/world/src/session/tags.rs)
+and the script host's `BehaviorBus` capture each transition at the step boundary. The editor and
+[`record-project`](cli.md) retain one-step pulses between samples. Both hosts send batches
+of at most 16,384 changes before the next frame when a large bank changes together.
+Long names and text values can make a batch smaller. The history is capped at 500,000
 changes. When older frames expire, or past the cap, the oldest changes are folded into the values they left, and the
-history says from which time it is exact. With recording off only the latest value of each tag is kept, so the history
-is exact again from the moment recording resumes. The program's own variables are not in it: the Watch sample covers
-those, and `trace_tags` follows them scan by scan. The person's **Recorded Watch values** table still shows samples.
+history says from which time it is exact. When recording resumes, the Rust session supplies the current
+values as a new baseline. The script host retains the latest values while recording is off.
+
+The same Watch selection also has a scan history. The controller checks the selected variables
+after each completed scan, including several releases in one physics step. The agent tool
+`inspect_recording` lists the exact intervals in `scans.ranges`. Ask `inspect_recording` with `signal` and
+`source: "plc"` to read one of them. A concurrent `trace_tags` can watch different variables.
+The recording retains up to eight intervals, 100,000 changes and two million UTF-16 units of names
+and text in the changes. A program replacement or restarting capture starts a new interval.
+Each publication holds up to 4,096 changes and 65,536 UTF-16 units. Overflow discards that batch,
+counts the lost changes in `changesOmitted` and starts a new interval at the next baseline.
+An unsupported or oversized selection sets `unavailable`. Coverage ends at the last observed
+controller boundary, which can precede the last physics frame.
 
 **Save recording** downloads the retained range. Choose **Save clip** to set the start and end in seconds.
+The 128 MiB file limit includes the header, frame packets and any replay inputs. If the selected
+range exceeds it, choose a shorter clip or leave **Include replay data** off.
 The local `.oiprec` file contains a JSON header followed by binary frames, including sampled signals and
 the available events in range. The header's `tags` holds the exact tag history for the clip: `exactFrom`, `start` (each
 tag's value at the clip's start) and `changes`, as `[time, tag, value, part?]` rows with `part` present when a part
-wrote the tag. It contains no scene assets or resumable physics state. From the repository
+wrote the tag. The optional `scans.ranges` contains the selected PLC values at each retained
+interval's start (`initial`), its `from` and `to`, any `missing` names and the changes
+as `[time, scan, tag, value]`. Each scan number counts releases in execution order starting
+at one when capture begins. Clipping updates the initial values and preserves the scan numbers.
+Special REALs use `{"real":"-0"}` and the same form for NaN and both infinities.
+The ordinary recording contains no scene assets or resumable physics state. From the repository
 root, run `node scripts/read-recording.mjs run.oiprec` to print a summary and one JSON line per sample, with each
 tag change as a line of its own (`"change": true`) before the first sample after it.
-Add a cargo id as the last argument for just that trajectory and Watch values.
+Each selected variable change has its own line with `scan` and a zero-based `range`.
+Add a cargo id as the last argument for just that trajectory and Watch values. For a deforming parcel the sample
+includes `shellBounds` beside `position` in either listing. The same field appears in replayed cargo state.
 
 ### Saving a recorded run as a project test
 
-Give the agent tool `save_run_as_test` a name and explicit checks, for example
+Give the agent tool `manage_test` (`action: "from_run"`) a name and explicit checks, for example
 
 ```json
 {
@@ -650,7 +712,7 @@ Give the agent tool `save_run_as_test` a name and explicit checks, for example
 }
 ```
 
-Use `get_run_inputs` to choose times for the recording at hand. The agent tool divides completed
+Use `inspect_recording` (`includeInputs: true`) to choose times for the recording at hand. The agent tool divides completed
 step counts by the recorded rate. It requires that rate when creating a test. Duration defaults to
 the recorded prefix. A longer duration runs on without new interventions. If capture cut off early,
 extending past the cutoff requires `allowPartial`. The test uses the project's current program,
@@ -666,18 +728,36 @@ for completed steps and precede the next physics step.
 | `writePlcVars` | `values` maps variable names to one-time values |
 | `forceTag` | `name` and `value` for a single manual write |
 | `setForces` | `forces` replaces the full held table. An empty object releases all forces |
+| `controlMachinePlc` | `name` is the virtual PLC name. Choose `stop`, `start`, `restart`, `disconnect` or `connect` for `action` |
 | `freezeBody`, `holdBody` | Authored cargo `partId` and a boolean `frozen` or `held` |
 | `moveBody` | Authored cargo `partId`, `position` and `rotation` (unit quaternion or null) |
 | `setHoldTarget` | Authored cargo `partId`, `position` and `rotationY` |
 | `setPilotBody` | `position` as an XYZ triple in metres, or null to leave |
 
 PLC action values are booleans, finite numbers or strings. The runner refuses a missing target.
+Use the exact virtual PLC name from **Machine PLC**. In a run with virtual PLCs, `$project`
+addresses the project PLC. For example, a test can interrupt traffic
+on a receiver's network while the receiver keeps scanning.
+
+```json
+{
+  "actions": [
+    { "at": 2, "type": "controlMachinePlc", "name": "ReceiverPLC", "action": "disconnect" },
+    { "at": 5, "type": "controlMachinePlc", "name": "ReceiverPLC", "action": "connect" }
+  ]
+}
+```
+
+`stop` suspends scans and `start` resumes them with the saved PLC state. `restart` resets
+the PLC to its initial state and starts scanning again. The operation applies to all programs
+on that virtual PLC. The other controllers and the simulation clock keep running.
+
 Runtime body IDs, external process images, dispenser commands and mid-run scene or program changes
 are reported as unsupported. Inspect the first 50 omissions and the total before choosing
 `allowPartial: true` to test just the supported interventions.
 
 **Deterministic replay check.** Run `node e2e/verify-reproduce.mjs` to capture a minute of the
-palletizing demo in Chromium and reproduce it in locked-down Node with the same single-thread Jolt build.
+palletizing demo in Chromium and reproduce it in locked-down Node with the same Rust Wasm build.
 The live PLC has its own worker. Node scans inline. Add `--bench` for alternating headless measurements
 with and without input capture. These timings exclude compilation, rendering and browser messaging.
 
@@ -699,7 +779,7 @@ The log reserves an estimated 64 MiB for inputs and checks in addition to the st
 that limit, switching off recording or attaching an external controller module ends capture and keeps
 the prefix. Restart to capture from the beginning. The visual timeline and `.oiprec` export remain
 independent. The input log stays in memory and is left out of a saved recording unless **Include replay data** is
-ticked (or the agent passes `replay: true` to `export_recording`).
+ticked.
 
 **What was done by hand.** The worker notes each intervention at the step it took effect: a box frozen, held, moved,
 picked up or put down, a button or dispenser operated, a variable forced or written
@@ -707,7 +787,7 @@ picked up or put down, a button or dispenser operated, a variable forced or writ
 person walking are not noted. The replay strip marks them with a diamond, apart from the events' dots, and repeats of
 one action on one target within a second are one mark (a drag is many moves). An event on the same box or part after
 one says so under its details (**After: Froze Case 2 at 2.03 s**), and so do `get_simulation_events` and
-`inspect_event`. When input capture stops (the input log's limit, a compiled controller module, a fault, or recording
+`get_simulation_events`. When input capture stops (the input log's limit, a compiled controller module, a fault, or recording
 turned off), the strip says **Exact replay until** that time, with the reason on hover, and hatches the track after it.
 
 **A replayable recording.** With **Include replay data**, the file's header also holds `replay`: the app build it was
@@ -716,15 +796,13 @@ file only where the program may go. The log runs from the start of the run to th
 clip's end, at most a simulated second past it, so the whole clip replays and the replay is still checked at its end.
 `npm run replay-recording -- run.oiprec` replays it locked down, without the editor, and prints `verified`, the
 checkpoints checked and the first mismatch; it exits 1 when the replay does not match. Add `--at 14.8,14.825` for the
-state at those times, as `get_state_at_time` gives it (`--include`, `--variables`, `--match`, `--cargo`, `--parts`,
+state at those times, as `inspect_recording` (`times`) gives it (`--include`, `--variables`, `--match`, `--cargo`, `--parts`,
 `--window`). A file saved on another build can replay differently: the answer says `sameBuild: false`, and a mismatch
 then names the build as the likely reason. `read-recording` lists the replay data's build, length and input count, never
 its contents.
 
 The reproduction gate exercises the agent bridge before and after Stop. It checks a timer edit
 against the original run and verifies that the next Play and a project change clear the log.
-Add `--threaded` to exercise multithreaded Jolt in Chromium. For a larger headless measurement,
-set `OIP_REPLAY_SCALE=1` and run `npm test -- replayScale --silent=false`.
 
 An event's actions open from the **⋯** button at the end of its row or
 by right-clicking it. Ignore its kind on one component, on a particular sensor beam when available,
@@ -758,6 +836,8 @@ Search across inputs, outputs and internal names. Suggestions include the declar
 connected components and the current value during a run. Arrow keys move through the matches,
 Enter selects one and Escape closes the list. The picker shows up to 60 matches at a time.
 It resolves capitalization and single-instance aliases to the controller's watch keys.
+For compact arrays the picker shows one example per column and its declared index range.
+Type a specific cell such as `Eye[9999]` or `Cells[-1].Ready` to watch that element and find its connected components.
 
 - Choose a PLC change, rising edge or falling edge to compare consecutive samples. Edges require
   Boolean values. An initial value alone does not count as an edge.
@@ -836,29 +916,24 @@ A test runs real physics, so a program that is right on paper can still meet wha
 The editor runs a project's tests in place: run all, red/green per check (`sim.runTests`,
 `TestResultsOverlay.tsx`). The agent's `run_test` uses the same run. Run Project Tests is in the Simulation menu
 on the desktop, the Project menu in a browser, and the command palette.
+Play and the test batch compile the same [physics plan](guided-physics.md)
+from the open project and its part library.
 
-New Project Test… beside it is where a test starts for a person
-([AddToProjectDialog.tsx](../src/editor/components/AddToProjectDialog.tsx)). Copy prompt puts on the clipboard a
-prompt for an AI assistant that has no connection to the app: the guide's "Writing tests" section and the open
-project's parts, tags, program and test names. The assistant's answer is pasted into the dialog, or a `.json` file
-is dropped on it. The dialog checks it as `save_test` does, warns of an input the program would not receive and of a test it
-would replace, and keeps it in the project. When a run is over, the bin beside a test's name in the results removes
-that test from the project, after asking. Keeping or removing a test is not an undo step.
+Choose **New Project Test…** to open the [test dialog](../src/editor/components/AddToProjectDialog.tsx).
+Paste a test or drop a `.json` file. The dialog validates it like `manage_test` (`action: "save"`) and warns about unreachable
+inputs and existing tests it would replace. **Copy prompt** includes the test format, scene details,
+PLC tags, program text and test names. Review that content before sharing it with an assistant.
+After a run, the bin beside a test name removes it after confirmation. Adding or removing a test
+creates no undo step.
 
-They run in a worker of their own (`projectTests.worker.ts`), started for the run and ended with it, so the editor
-stays live while a long test steps. The worker gets a copy of the project, with every part the page has registered
-that the project does not hold itself, since a worker starts with no parts. Where a worker cannot start, the tests
-run on the page (`projectTestsLoop.ts`, the loop the worker runs), which blocks it for each test.
-Closing the overlay stops the run: its worker is ended in the middle of the test it is on (`runProjectTests`'
-`signal`). `verify-project-tests-ui.mjs` checks that the worker ran, and that closing ends it.
+The editor starts a dedicated worker (`projectTests.worker.ts`) with a copy of the project and any
+additional registered parts. Closing the results overlay cancels the run and terminates the worker.
+If the worker cannot start, the same loop (`projectTestsLoop.ts`) runs on the page and blocks the
+editor during each test. `verify-project-tests-ui.mjs` checks worker startup and cancellation.
 
-## Not building
+## Test limits
 
-- **Scripted tests** (JS test files): JSON keeps tests declarative, diffable, and inert. If a
-  case can't be expressed, grow the check table instead.
-- **A full temporal logic** (until/release operators, nested quantifiers): three primitives
-  cover start-up, invariant and liveness, the usual acceptance-test cases. A window (`from` / `until`) and a
-  right-hand tag or probe are as far as it goes: no check refers to another check, and no window is bounded by an
-  event ("until Start is pressed"); write the time the test's own input is scheduled at.
-- **UI-driven tests** (click-through recording): out of scope; this tests control logic, not
-  the editor.
+Tests use declarative JSON. A check can compare a tag or probe against another value, tag or probe.
+Checks are independent. A time window uses simulated seconds, so to check behavior until a button
+press, use the scheduled time of that input as `until`. Tests can replay operator actions in the
+simulation. They do not drive the editor UI.

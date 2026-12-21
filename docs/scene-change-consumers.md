@@ -1,77 +1,75 @@
-# Scene-change consumers: an edit costs what it touches
+# Scene-change consumers
 
-## Why
-
-A stopped scene changes on every pointer-move of a drag, every step of an Inspector scrub and every step of a
-collaborator's drag: the store hands the controller a new scene about 60 times a second, and the controller hands it
-to the view (`syncScene`). Everything that reacts to an edit runs on that path. A reaction that re-derives from the
-whole scene is correct but expensive: an edit's cost grows with the scene, not with what it changed. This model
-makes each reaction declare what it reads, so the cost is scoped from the start.
-
-For example, a robot's tool-size drag changes only the robot. A whole-scene reaction would still rebuild the cargo
-frame twice per move (`unitDressings` is O(loads × rows)) and re-cast every sensor's beam against every box, none of
-which read the robot.
+During a drag, an Inspector scrub or a collaborator's edit, the controller can send
+a new scene to the view about 60 times a second. Each viewer update should touch
+only the data it depends on. Resizing a robot tool, for example, should leave the
+cargo frame and sensor readings unchanged.
 
 ## The model
 
-**A delta per sync.** [`core/scene/sceneDelta.ts`](../src/core/scene/sceneDelta.ts): `syncScene` records every part it added,
-removed or updated (a new object, or a changed neighbour-derived context), plus a part shown or hidden without an edit
-of its own (a hidden parent), with the version before and after. The delta is `full` (fail open: everything changed)
-on a load, on the first sync, and when the package registry moved since the last sync, because a package edit changes
-parts under unchanged references. Positions are world-space even under a parent (soft parenting), so moving a group
-rewrites every descendant: a part's pose changes only with its own object.
+[Factory.sync](../src/render/scene/factory.ts) builds a [SceneDelta](../src/core/scene/sceneDelta.ts)
+with the previous and next versions of each part added, removed or updated.
+A part can also change because a neighbour moved or a parent became hidden.
+Moving a parent updates the world coordinates of all its descendants. Loading
+a scene, changing the package registry or refreshing a package requests a full
+update because existing part references can now resolve to different geometry.
 
-**Consumers that say what they read.** [`viewSceneConsumers.ts`](../src/render/viewport/viewSceneConsumers.ts):
-each reaction the view runs after a sync is a `SceneConsumer` registered in `RenderView.createSceneConsumers`:
+[Scene consumers](../src/render/viewport/viewSceneConsumers.ts) run in registration
+order after the view has updated its entries.
 
-- `reads`: a predicate over parts, checked against each changed part's version before and after (a part that stops
-  being read changed what was read). The consumer runs only when the delta touches it.
-- `'self'` instead of a predicate, only for a consumer that memoizes on its own input at a cheap per-part compare, and
-  only where no predicate can say what it reads. Say why at the registration.
-- `audit()`: at idle, does the retained output equal a from-scratch derivation? A `reads` that misses a dependency
-  then fails a gate instead of leaving stale pixels. The audits run inside
-  `view.auditMergeCoherence()` as `sceneConsumer:<name>` checks, so every gate that already calls it covers them.
+- `reads` checks both versions of each changed part. Checking the previous version
+  catches removals and changes that make a part stop matching.
+- `apply(delta)` runs when a matching part changes or the delta requests a full update.
+- `reads: 'self'` runs on every sync. Reserve it for a consumer that can compare its
+  own cached inputs efficiently and whose dependencies cannot be expressed by a
+  part predicate. Explain the dependency at registration.
+- `audit()` compares the retained output with a fresh calculation at idle.
+  `view.auditMergeCoherence()` calls these checks through `Factory.audit()`.
 
-| Consumer | Reads | Audit |
+| Consumer | Dependencies | Audit |
 |---|---|---|
-| `idleCargoFrame` | `'self'`: `memoizeAuthoredCargoFrame` keys on the cargo and unit-load parts, every parent edge and the registry. Hiding a group changes which cargo it draws without touching a cargo part, which no part predicate could say | the kept frame equals `buildAuthoredCargoFrame` of the scene now |
-| `sensorBeams` | parts whose package draws a beam (`drawsSensorBeam`). The cargo frame, the beams' other input, flags them itself when it is a new frame | re-probe every beam and diff `sensorBeamDebug()`: a beam that moves was stale |
+| `idleCargoFrame` | `memoizeAuthoredCargoFrame` tracks cargo, unit loads, parent edges and the registry. It uses `'self'` because even a group without cargo geometry can hide a load or change its membership. | Compare the retained frame with `buildAuthoredCargoFrame`. |
+| `sensorBeams` | `drawsSensorBeam` identifies parts with beams. A changed cargo frame can also invalidate readings. | Compare each reading with a fresh probe in `beams.audit`. |
 
-## Adding one
+## Adding a consumer
 
-Anything that reacts to a scene edit in the view goes in this list rather than straight into `syncScene` or
-`onStoreChange`: declare `reads`, write the audit. A pure derivation of parts (a resolver, a frame) stays a
-`memoizeByParticipants` / `memoizeLocalized` memo ([seam-resolvers.md](seam-resolvers.md)) and is called from a
-consumer. Getting `reads` too narrow is the failure that matters, because it is silent: the cargo frame depends on the
-parent edges of non-cargo parts (`unitMembers` walks descendants through them), which is easy to miss. Write the
-audit first.
+Register the reaction in [Factory](../src/render/scene/factory.ts). Write the idle
+audit first so it catches stale output when `reads` misses an indirect dependency.
+For a pure calculation over parts, call a `memoizeByParticipants` or
+`memoizeLocalized` function from the consumer. See [seam resolvers](seam-resolvers.md).
 
-## Scoped elsewhere, with the same rule
+[SceneTable](../src/render/scene/table.ts) sends updates for affected rows.
+Structural changes can shift numeric rows, so keep the instance and resolve its
+row when submitting. The table audit checks batch ranges, occupancy and the active
+triangle count.
 
-These skip work an edit did not cause. They are listed so a change to them keeps doing so.
+## Checking interactive edits
 
-- The instance pool's dirty-scoped path (`tryUpdateParts`) rewrites only the changed parts' rows. It leaves a scoped
-  poison, distinct from a drag's. No re-bake is guaranteed after it, so at idle `auditCoherence` checks each merged
-  row against its source (`auditRows`) instead of failing on the sentinel. The row audit is what checks this path:
-  a full pool rebuild would hide a wrong row, so the audit must not depend on one happening.
-- `SimBoxes.apply` returns early for the frame it already holds, so a memoized idle frame is not repacked per edit.
-- `flowArrowSignature` caches per part object and registry revision; `syncScene` asks it of every part on every sync.
-- `refreshTickRegistries` bumps `probeRegistryRev`, which re-casts every beam, only when the set of probe callbacks
-  changed, not on any part's structure bump (a robot's cup bank re-counting).
-- The controller's idle-pose preview caches each part's `idleKey`, which carries the part's whole behavior source.
+[The interaction budget](../e2e/verify-interaction-budget.mjs) streams six edits
+through `store.setTransient`, one step per frame. It tests the original scene,
+twice the equipment and twice the equipment with twice the cargo. Each stream
+must avoid storage writes and pass the scene and sensor audits.
 
-## The gate
+| Edit | Expected sensor work |
+|---|---|
+| Robot tool size or conveyor speed | No sensor probes |
+| Box position | Probe affected sensors without a full pass |
+| Sensor position | Probe only the moved sensor, at most once per step |
+| Conveyor position or rack length | Match the readings from fresh probes |
 
-[`e2e/verify-interaction-budget.mjs`](../e2e/verify-interaction-budget.mjs) streams three edits through
-`store.setTransient`, one step per frame as a drag sends them (the robot's tool size, a conveyor's speed, a conveyor's
-pose), at 1x, 2x, and 2x with twice the cargo. It asserts that the per-step cost does not grow with the scene, that a
-stream of a beam-less part runs no beam probe pass, that streams write nothing, and that the consumers and the pool
-audit clean afterwards. A whole-scene reaction, such as the cargo frame without its memo, fails the growth check
-at every scale and runs a probe pass on every step.
+The gate checks median time per step, normalized by cargo row count for box
+moves. Some work still scales with scene size, including the part reference
+checks, `resolveScene` classification and structure connections, and the
+controller's idle pose loop. Profile these on a production build with
+`node e2e/probes/stream-edit-profile.mjs`.
 
-## What is O(scene) per sync
+## Procedural geometry inputs
 
-These read the scene, not the delta: the `syncScene` entry loop itself (a reference compare per part),
-`resolveScene`'s per-part classification and structure connections, and the controller's idle-pose loop over every
-rig. Each is a cheap per-part step that stays well inside a frame on a large scene and passes the gate. Profile them
-on a prod build under `setTransient` with `node e2e/probes/stream-edit-profile.mjs`.
+[GeometryInputs](../src/core/geometry/geometryInputs.ts) records the parameter
+names a drawn part or procedural rig reads while emitting meshes and setting up
+materials. A wiring change skips that work when the drawing never reads the tag.
+A drawing that labels a signal with its name still updates. Each emission replaces
+the read set, so conditional branches follow the current parameters. Listing keys
+makes the entire parameter object a dependency. The rig's source and seam context
+also invalidate the result. Animation still receives the latest parameter values
+on a cache hit.

@@ -1,74 +1,40 @@
-# SDK geometry flexibility: render flags + the geometry context
+# Render flags and placement context
 
-Two general SDK capabilities let a part author geometry the engine would otherwise have to hard-code for
-it: render-only flags on `MeshPart`, and a `GeometryContext` that hands `geometry()` the placement-dependent
-seam it cannot compute from params. The Roller Conveyor's skew (angled rollers, and a seam strip at a butted
-end) uses both, and it is authored entirely in the part. Related reading:
-[procedural-geometry.md](procedural-geometry.md) (the authoring ladder),
-[architecture.md](architecture.md) (built-ins are custom parts),
-[seam-resolvers.md](seam-resolvers.md) (world phase).
+A part can use its resolved placement to draw a mesh that meets a neighbour.
+The host supplies grid data through [`GeometryContext`](../src/core/parts/partApi.ts).
+OIP Script exposes that data to a [`draw` block](part-authoring-guide.md#procedural-meshes).
+A JavaScript part receives it as the third argument to `geometry(g, params, ctx)`.
 
-## The rule
-
-> The engine may contain only **general, composable capabilities that any part can use**, never code
-> keyed to one specific part.
-
-A part that can only be built because the engine hard-codes *its* geometry is not a reference an SDK
-author can follow. So nothing named `roller` or `skew` lives in the engine. Roller parts draw their whole bed
-as instanced banks with `spin` (`examples/parts/_shared/rollerBed.js`). The rig keeps only general features:
-`worldPhase`, `inclineParam` and the `leg` trestle.
+The [straight roller conveyor](../examples/parts/roller-conveyor/behavior.oips) draws its own instanced banks
+with `spin`. Its rig supplies `worldPhase`, `inclineParam` and the `leg` trestle. The curved and spur
+conveyors use [shared roller templates](../engine/drawing/src/belt/rollers.rs) through named drawings.
 
 ## Why the roller bed stays on the rig tier
 
-Converting a straight roller bed to a `kind: 'drawn'` part (like the Spur Roller) would lose two things:
-
-- **World phase.** Butted straight beds must drop rollers on one shared *world* pitch grid
-  ([seam-resolvers.md](seam-resolvers.md#the-roller-grid)). That depends on the part's world position, which
-  `geometry(g, params)` never sees (`core/geometry/geometryEval.ts`). The rig array-link path resolves it. The Spur can be
-  `drawn` because a spur never butts into a continuous run.
-- **Incline and legs.** `inclineParam` (whole-bed tilt of render **and** collision, `conveyor-incline.md`)
-  and the `leg` trestle are host-resolved rig features with no equivalent for a `drawn` part.
-
-So the bed is a rig part with a composed `geometry()`, and that `geometry()` needs the two capabilities below.
+The straight bed uses a rig link to distribute rollers on a
+[shared pitch grid](seam-resolvers.md#the-roller-grid). Two adjacent beds can have
+identical parameters but different offsets from the grid. Their world positions
+determine where the rollers go. The rig also supplies `inclineParam` for tilting
+the model and collision surfaces together, and `leg` for the trestles.
 
 ## Render-only mesh properties on `MeshPart`
 
-```ts
-interface MeshPart {
-  // …
-  castShadow?: boolean    // default true; false = a render-only decal/dead-plate that casts nothing
-  doubleSided?: boolean   // default false; render both faces (thin sheets, backs of open panels)
-}
-```
-
-Both are honoured in `buildFunctionMesh` and the rig `realizeProceduralGeometry` path. `castShadow` threads into
-`shadowMesh(geo, mat, castShadow)`. `doubleSided` gives the submesh its own `DoubleSide` material instance, because
-shared role materials must not be flipped for every part. `colorParam` follows the same own-instance rule. Decals,
-dead-plates, thin sheets and the backs of wire panels use these flags. The skewed roller bed's seam strip is a few lines of
-author `surface()` code with both set.
+Use `castShadow: false` for details that should cast no shadow. Use
+`doubleSided: true` for surfaces visible from either side. The
+[scene compiler](../src/render/scene/finishes.ts) combines these properties
+with the finish and opacity to set the render flags for each surface. The
+roller conveyor uses both properties on the strip between beds.
 
 ## `GeometryContext`: the placement seam `geometry()` needs
 
-Butted roller beds read as one bed because both sit on the shared world pitch grid. The pair straddling a
-seam is always exactly one pitch apart, so the clear gap there is `pitch − 2R` (27 mm) **whatever the phase**.
-A skewed bed's rollers run wall to wall at an angle, which leaves a corner of each end, `width × tan(skew)` long,
-that no full roller reaches. Shorter rollers fill it, mounted on a cross member across the bed end. So a skewed bed
-ends in that cross member, not a roller, and at a butt it draws a full-width *strip* from its end toward the
-neighbour. The neighbour's
-first roller is wherever the grid put it, so a strip of fixed width leaves bare deck that depends on the phase, up
-to `pitch − R` (51 mm). That is nearly twice a normal gap, and it looks fine at some positions and wrong at
-others.
+The example has a 75 mm roller pitch and 24 mm roller radius. On a straight run
+the gap between adjacent rollers is `75 − 2 × 24 = 27 mm`. With skewed rollers,
+a cross member closes the end of the bed. Depending on the grid offset, the
+gap between the cross member and the next roller can reach `75 − 24 = 51 mm`.
+A fixed strip could overlap a roller near the joint.
 
-Neither the params nor a fixed constant can fix it:
-
-- **Params can't.** The phase depends on where the bed sits in world X, which `geometry(g, params)`
-  cannot see.
-- **A fixed width can't either.** A strip a constant `R` wide bounds the gap correctly. But at the phases
-  where the neighbour's first roller straddles the seam, the strip then sits *on top of* that roller (its top
-  is 1 mm above the roller crown), which looks worse than the gap.
-
-So `geometry()` takes a third argument, `ctx: GeometryContext` (`core/parts/partApi.ts`), carrying the host-resolved
-seam:
+The drawing uses the next grid position and the presence of a neighbour to
+size a strip for that joint. JavaScript receives these values in this form.
 
 ```ts
 export interface GeometryContext {
@@ -78,23 +44,16 @@ export interface GeometryContext {
 }
 ```
 
-`deltas` and `pitch` give the phase. The next grid line past the head is `last + pitch`, and because collinear
-beds share one grid, that is where the neighbour's first roller sits. `butt` comes straight off the resolved
-`RollerGrid`. The resolver already computes it to suppress that end's edge nudge. It answers the one question the
-grid alone can't: whether there is anything out there to meet. The strip runs to the neighbour roller's face,
-bounded by `R`, and only at a butt. A free end draws none.
+For two collinear beds on the same grid, the next roller centre past the head
+is `deltas[last][0] + pitch`. At the tail it is `deltas[0][0] − pitch`. A skewed
+bed extends the strip toward the next roller face by at most one radius and
+only where the corresponding `butt` flag is set. In OIP Script the tests are
+`buttHead()` and `buttTail()`. Leave the ends clear when placement data is
+unavailable, for example during a headless part check.
 
-Every field is optional and the object may be empty. A part that ignores `ctx` is unaffected, and every
-placement-free caller (parity tests, headless probes) gets the placement-free geometry. Determinism is over
-`(params, ctx)`.
+[Render templates](../src/render/scene/templates.ts) derive the flags from
+the resolved grid and include them in the drawing cache key. Adding a neighbour
+can require a new strip even if all the roller positions stay the same.
 
-**Plumbing.** The rig resolves the bed grid once per refresh, so the strip and the rollers
-are drawn against the same grid. The seam is part of `realizeProceduralGeometry`'s re-emit key. A part's first
-refresh runs before the scene resolve hands the rig its grid, so `butt` is the only thing that changes on the
-pass that learns the bed has a neighbour. Leave it out of the key and that pass early-outs on an unchanged key,
-and the seam geometry never appears.
-
-Gated by [e2e/verify-skew-transfer-seam.mjs](../e2e/verify-skew-transfer-seam.mjs), which sweeps a butted pair
-through a whole pitch on the rendered bed, plus the `seam strip across a butt` unit block in
-`rollerConveyorRigParity.test.ts` for the part's own arithmetic. Both gates find the part-authored strip by its
-material (the one double-sided, shadow-off mesh in the part's group).
+[The unit test](../src/render/parts/rollerConveyorRigParity.test.ts) checks
+both ends and the free-standing case.

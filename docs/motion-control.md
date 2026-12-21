@@ -1,29 +1,33 @@
-# Motion control: servos, and PLCopen motion blocks
+# Servo axes and PLCopen motion blocks
 
-How a simulated axis moves, how a part and a PLC program drive one, and the rules it follows. Read this before
-changing [src/core/motionAxis.ts](../src/core/motionAxis.ts) or adding a motion block.
+This guide describes how parts and PLC programs drive a simulated axis. The model is shared by
+[the Rust kernel](../engine/axis/src/lib.rs) and [the TypeScript API](../src/core/motionAxis.ts).
 
-## The kernel: one axis model for everything that moves
+## The axis model
 
-[src/core/motionAxis.ts](../src/core/motionAxis.ts) is a single-axis servo: PLCopen's state machine (Disabled,
-Standstill, DiscreteMotion, ContinuousMotion, Stopping, ErrorStop, Homing), command ids that become a block's Done /
-CommandAborted, and a trapezoidal motion profile. Pure plain-number state in `core/`, stepped on the sim clock.
-
-Two kinds of host drive it:
+An axis has PLCopen's single-axis states (Disabled, Standstill, DiscreteMotion, ContinuousMotion, Stopping,
+ErrorStop, Homing), command ids that determine Done and CommandAborted, and a trapezoidal motion profile.
+Two hosts use this model.
 
 - **A part's servo joints.** A rig joint with `servo: { maxVelocity, maxAccel, ... }` in the manifest is a servo; the
   behavior commands it through `ctx.servos.<name>` and the host steps it after `step()` and poses the joint
   ([part-authoring-guide.md](part-authoring-guide.md), "Servos"). The gantry uses it.
-- **A PLC program's motion blocks**, below.
+  [MotionRows](../src/core/motionRows.ts) stores servo state in a shared buffer per rig.
+- **A PLC program's motion blocks.** The browser and desktop run the same Rust
+  [channel](../engine/axis/src/channel.rs) and [profile](../engine/axis/src/profile.rs).
+  The channel keeps a scan baseline and its current sample. Each tracks its own place in one queue
+  of buffered moves so sampling cannot consume a move the baseline still needs.
 
-## The specification: a subset of PLCopen motion, and this document
+A stationary axis with no profile requires no sample unless a released stop needs to reach Standstill.
+Servo scripts still run on their normal ticks because they can observe status or issue commands on any tick.
 
-The blocks implement a subset of the PLCopen Function Blocks for Motion Control (version 2.0, single axis). No
-compliance statement has been filed and it is not PLCopen-certified. From PLCopen they take the block names, inputs and
-outputs, the state diagram, and the rules for Execute / Done / Busy / Active / CommandAborted / Error. Where PLCopen
-leaves a choice to the implementation (the contents of `AXIS_REF`, error numbers, the shape of a move, what happens at
-a software limit, how a virtual axis homes), the choice is this engine's and is written down below. That text is the
-specification, and the tests hold the code to it:
+## Scope and verification
+
+The engine implements a subset of PLCopen Function Blocks for Motion Control version 2.0 for
+a single axis. It is not certified. The block names, inputs, outputs, state transitions and
+Execute, Done, Busy, Active, CommandAborted and Error behavior follow this subset. The engine
+defines the contents of `AXIS_REF`, error numbers, move profiles, software-limit behavior
+and virtual homing. The following tests check these choices.
 
 - [motionAxis.profile.test.ts](../src/core/motionAxis.profile.test.ts) checks the kernel's profile sample by sample
   against its closed-form kinematics. Each expected trajectory is written as an acceleration curve, with the length of
@@ -32,9 +36,9 @@ specification, and the tests hold the code to it:
   slack allowed is on the tick a move completes.
 - [motionAxis.test.ts](../src/core/motionAxis.test.ts) sweeps hundreds of seeded random moves: every move ends
   exactly on target, never overshoots, and keeps velocity and acceleration within the limits it was given.
-- [plc/motionBlocks.test.ts](../src/plc/motionBlocks.test.ts) runs the blocks on both engines: the handshake and when
-  each output changes, the error ids, the axis state, the scan timing, and that every `AXIS_REF` setting reaches the
-  kernel.
+- [PLC motion block tests](../src/plc/motionBlocks.test.ts) check the handshake, output timing,
+  error IDs, axis state and `AXIS_REF` settings. They compare the controller's position and velocity
+  with the motion kernel at each scan.
 
 ### The profile
 
@@ -89,15 +93,16 @@ until its turn.
 
 A program may use `MC_Power`, `MC_MoveAbsolute`, `MC_MoveRelative`, `MC_MoveVelocity`, `MC_Halt`, `MC_Stop`,
 `MC_Reset`, `MC_Home`, `MC_ReadActualPosition`, `MC_ReadActualVelocity` and `MC_ReadStatus` on an `AXIS_REF`, with
-PLCopen's inputs and outputs, in both engines. Scope: a subset of PLCopen motion version 2.0, single axis, trapezoidal
-moves (a block's Jerk input is accepted and ignored), BufferMode Aborting and Buffered. Not here: jerk-limited moves,
-the four Blending modes, direction-restricted power, gearing, cams, groups, CNC, kinematics.
+PLCopen's inputs and outputs. This subset of PLCopen motion version 2.0 supports one axis,
+trapezoidal moves and the Aborting and Buffered modes. The blocks accept and ignore `Jerk`.
+Unsupported features include jerk-limited moves, the four Blending modes, direction-restricted
+power, gearing, cams, groups, CNC and kinematics.
 
 ### AXIS_REF
 
-PLCopen leaves the axis's contents to the implementation; this engine's:
+The engine defines the following fields for each axis.
 
-| Field | Type | |
+| Field | Type | Meaning |
 |---|---|---|
 | `State` | `AXIS_STATE` | the PLCopen state: `Disabled` 0, `Standstill` 1, `Homing` 2, `DiscreteMotion` 3, `ContinuousMotion` 4, `SynchronizedMotion` 5 (never entered here), `Stopping` 6, `ErrorStop` 7 |
 | `SetPosition`, `SetVelocity` | LREAL | the profile's set point |
@@ -141,7 +146,7 @@ A block's `ErrorID` (and `AXIS_REF.ErrorID`) is this engine's own number (`MOTIO
 
 ### Scan timing
 
-How a scan's calls meet the axis ([MotionChannel](../src/plc/motionChannel.ts)):
+The [channel](../engine/axis/src/channel.rs) applies these timing rules.
 
 - the axis is sampled once per scan, by whichever block call comes first in it;
 - a command given in a scan acts in that scan: it replans from the axis's state at the start of the scan and the scan's
@@ -153,17 +158,15 @@ How a scan's calls meet the axis ([MotionChannel](../src/plc/motionChannel.ts)):
 
 ### How it is built
 
-From the bottom:
-
-- **`AXIS_KERNEL`** ([runtime.ts](../src/plc/runtime.ts) for the walker, [typed/blocks.ts](../src/plc/typed/blocks.ts)
-  for the arena) is the one native block: scalar inputs (a command number and its numbers, the axis's software limits,
-  limit deceleration) and scalar outputs (command ids, state, set position and velocity), over a
-  [MotionChannel](../src/plc/motionChannel.ts) per instance that holds the plan (the walker in a private field, the
-  typed engine in a map keyed by the instance's arena address). It is a builtin only because its state is the host's;
-  `USER_FB_TYPES` keeps it out of every picker and catalog.
+- **`AXIS_KERNEL`** accepts a command, motion parameters and software limits. It writes command ids, state,
+  position and velocity into the arena. The browser [Wasm binding](../src/plc/typed/blocks.ts) and
+  [native host](../engine/plc-host/src/motion.rs) key each plan by its block address. All tasks and forced
+  versions of a controller share the same channels.
+- **Local checkpoints** save the Rust channels alongside the PLC arena, forces and task clocks.
+  Each channel includes its last timestamp, baseline, sample, elapsed profile time, limits and buffered commands.
+  A branch restores these into a fresh controller running the same code. Both cold and warm restarts clear the plans.
 - **The blocks and `AXIS_REF` are Structured Text** ([plc/motionPrelude.ts](../src/plc/motionPrelude.ts)): ordinary
-  user function blocks taking `Axis : AXIS_REF` as VAR_IN_OUT, which both engines run and the engine oracle
-  compares.
+  user function blocks taking `Axis : AXIS_REF` as VAR_IN_OUT.
 - **Merged when named.** `parse` ([parser.ts](../src/plc/parser.ts)) merges the library into an IEC program that names
   any of it, a fresh parse for every program (the checker rewrites the nodes it checks), each definition marked
   `library`. A program that defines its own `MC_Power` keeps it.

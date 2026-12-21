@@ -79,6 +79,14 @@ and deck relief textures (`TreadPlate.webp`, `TreadPlateNormal.webp`,
 [scripts/build-diverter-textures.mjs](scripts/build-diverter-textures.mjs), lettering included: it is a
 stroke font defined in that script, not a system or third-party font.
 
+The [equipment bake](scripts/bake-equipment.mjs) uses the project's original
+robot and AGV assets. Its identification plates and safety symbols use
+original shapes. The [steel](scripts/build-steel-texture.mjs) and
+[fabric](scripts/build-belt-texture.mjs) generators draw their own finishes.
+The [building generator](scripts/build-warehouse-textures.mjs) uses the
+project's roof and door sheets in `assets/building-bake/` and draws the
+wall panels procedurally.
+
 The same applies to the rest of the media this repository ships, all first-party and under the
 same [LICENSE](LICENSE):
 
@@ -88,7 +96,7 @@ same [LICENSE](LICENSE):
 - the landing page's images and videos under `public/landing/`, `.github/readme-hero.jpg` and
   `scripts/brand/oip-logo-horizontal-inv.png`
 - the app icons and logos: `public/icons/`, `public/oip-icon.svg`, `public/oip-logo.svg`, the favicons,
-  `apple-touch-icon.png`, `.github/OIP-LOGO-*.svg` and the desktop app's `apps/desktop/oip-logo.ico`
+  `apple-touch-icon.png` and `.github/OIP-LOGO-*.svg`
 - `public/og-image.jpg`, the `public/sim-loop.*` videos and `public/sim-loop-poster.jpg`
 - the desktop splash image `scripts/assets/oip-splash.png`
 - the guide images under `guides/*/img/`, which are captures of this app, except where a guide
@@ -129,33 +137,29 @@ The primary ones:
 
 | Package | License |
 |---|---|
-| three (three.js) | MIT |
-| jolt-physics | MIT (a local fork, see below) |
+| [Parry 3D](https://github.com/dimforge/parry) | Apache-2.0 |
+| [wgpu](https://github.com/gfx-rs/wgpu) | MIT OR Apache-2.0 |
 | react, react-dom | MIT |
 | yjs, y-codemirror.next, y-indexeddb | MIT |
 | @hocuspocus/provider | MIT |
 | @codemirror/* , @lezer/highlight, @lezer/javascript | MIT |
-| three-mesh-bvh | MIT |
 | fflate (project archives, a lazy chunk) | MIT |
 | workbox-window (the PWA service worker's page side, via vite-plugin-pwa) | MIT |
 | workbox-core, -routing, -strategies, -precaching, -expiration, -cacheable-response, -range-requests (the service worker itself, `sw.js` + `workbox-*.js`) | MIT |
 | ses (SES lockdown, the part sandbox), with its @endo/* dependencies | Apache-2.0 |
-| meshoptimizer decoder (inside three.js addons; Copyright Arseny Kapoulkine) | MIT |
-| Draco decoder (via three.js addons) | Apache-2.0 |
+| meshoptimizer decoder (meshoptimizer, Copyright Arseny Kapoulkine) | MIT |
+| Rust libm 0.2.16 (portable math for part scripts, machine poses and guided physics) | [MIT and upstream notices](engine/motion/libm-LICENSE.txt) |
+| Draco decoder (draco3dgltf) | Apache-2.0 |
 | occt-import-js (STEP import: Open CASCADE Technology compiled to WebAssembly, a lazy worker chunk) | LGPL-2.1 |
-| @huggingface/usd-web-viewer (USD import: a USD reader in Rust compiled to WebAssembly, a lazy worker chunk; its `THIRD_PARTY_LICENSES` lists the Rust crates inside) | MIT (the crates inside: each used under MIT) |
+| @huggingface/usd-web-viewer (the local-only worker in `vendor/usd-reader` composes USD in Rust via WebAssembly on demand. Its `THIRD_PARTY_LICENSES` lists the Rust crates inside) | MIT (the crates inside: each used under MIT) |
 | meshoptimizer simplifier (USD import's reduced detail, a lazy chunk; Copyright Arseny Kapoulkine) | MIT |
 | yaml (the YAML files a xacro robot description reads, a lazy chunk) | ISC |
 
 This list covers the primary redistributed runtime dependencies (the generated
 file has all of them); build-only tooling is not bundled into the shipped artifact.
 
-Some third-party code ships inside another package, where a per-package list cannot
-see it and minification strips its own license header from the bundle:
-
-- in three, the meshoptimizer decoder (`three/addons/libs/meshopt_decoder.module.js`,
-  MIT, Copyright Arseny Kapoulkine)
-- in ses, portions adapted from V8 (BSD-3-Clause)
+The ses package includes portions adapted from V8 (BSD-3-Clause).
+Minification can strip the attribution from bundled code.
 
 The build reads the leading comment of every shipped
 source file and keeps each copyright header whose holder the package's own license
@@ -169,11 +173,9 @@ from those files and lists them too.
 `npm run build` (`scripts/optimize-assets.mjs`), are build-time tools only and
 none of their code is in the bundle.
 
-The Draco decoder is Google's Apache-2.0 build, redistributed inside the three.js
-package (`node_modules/three/examples/jsm/libs/draco/`) and emitted into the
-bundle by `DRACOLoader`. three's own LICENSE is MIT and does not cover it, and no
-license file sits beside the decoder, so the generated `THIRD_PARTY_LICENSES.txt`
-carries the Apache-2.0 text for it explicitly.
+The model worker loads Google's Draco decoder from `draco3dgltf`. Its npm
+package has no copy of the Apache license. The generated
+`THIRD_PARTY_LICENSES.txt` includes the attribution and the Apache-2.0 text.
 
 occt-import-js is the one non-permissive library the web app ships. It and the Open
 CASCADE Technology kernel inside it are LGPL-2.1, and it is used unmodified from npm:
@@ -197,98 +199,39 @@ WebAssembly file, and it and its emscripten loader run only in a worker of their
 (`src/editor/stepImport.worker.ts`, built as a separate chunk) that talks to the app
 by messages and is fetched only when someone imports a STEP file.
 
-### jolt-physics is a local fork, not the upstream package
+### Rust WebAssembly modules
 
-`jolt-physics` does not come from npm here. It is a local build, version
-**`1.1.1-oip.19`**, installed from `vendor/jolt-physics-1.1.1-oip.19.tgz` through a
-`file:` dependency in `package.json`. No such version is published on npm.
+The [contact library](engine/contact/Cargo.toml) uses Parry for shapes,
+mass properties, collision geometry and spatial queries. [OIP's renderer](engine/renderer/Cargo.toml)
+uses wgpu and wasm-bindgen. The [PLC motion channel](engine/axis/Cargo.toml)
+uses Serde and Postcard to save and restore motion plans. The license inventories for
+[motion](engine/axis/third-party.json), [physics](engine/contact/third-party.json),
+[recording](engine/recording/third-party.json), [component binding](engine/components/third-party.json),
+[simulation](engine/world/third-party.json) and [rendering](engine/renderer/third-party.json)
+are generated from the locked Cargo graphs for the browser target, including
+both graphics backends. The [collector](scripts/lib/rust-licenses.mjs) reads
+the crate notices, attributes the source packages and shares identical license
+texts. A build with a different lock file requires a fresh inventory.
 
-The vendored `package.json` names the version and the fork in its `description`, but
-keeps upstream's `repository` and `homepage` fields. Those point at
-<https://github.com/jrouwe/JoltPhysics.js>, which has no `1.1.1-oip.19` and none of the
-changes listed here.
+The app includes notices for the modules it uses in `THIRD_PARTY_LICENSES.txt`.
+The standalone project-test runner includes the physics and motion dependencies.
+Rebuild the modules and notices with `npm run build-engine` and `npm run build-renderer`.
 
-**The fork's source is in this repository:** upstream commit `c43eabb` (Jolt 5.7.0, three
-commits after the `1.1.1` tag) plus the fourteen patches
-in `vendor/jolt-physics-src/`, which `node scripts/jolt-src.mjs <dir>` applies to a fresh
-upstream clone.
-
-- **Upstream:** JoltPhysics.js by Jorrit Rouwe (MIT), a WASM build of Jolt Physics.
-- **License:** unchanged. The MIT text travels with the binary inside the tarball at
-  `package/LICENSE`, and is also tracked at `vendor/jolt-physics/LICENSE`.
-- **What diverges:** the build exposes a native `ConveyorContactListener` to
-  JavaScript, so a conveyor's surface velocity is applied in the physics step rather
-  than from JS. The engine uses that listener, the fork's body snapshot and its conveyor
-  seams (`src/sim/conveyorFacets.ts`, `src/sim/cargoRegistry.ts`,
-  `src/sim/conveyorSeams.ts`), so the app needs this build and does not run on the
-  upstream one.
-- **What the fourteen commits touch**, against that upstream commit (1614 insertions and 7 deletions in
-  8 files):
-  `JoltJS.h` (+755/-5, the listener, `ConveyorSeams`, which removes the edge between two conveyor bodies as Jolt does
-  inside one, and `BodySnapshot`, a batched reader for body positions
-  and rotations with active and newly sleeping body tracking, and a step that returns its error flags and a temp allocator that falls back to malloc),
-  `JoltJS.idl` (+37/-1, the bindings that expose them to JavaScript),
-  `CMakeLists.txt` (+10/-1: sizes the thread pool to the machine, applies the patches), and a `patches/` directory that applies
-  three patches to the Jolt C++ source the build pulls in: friction at the center of
-  pressure (a body resting on several conveying surfaces is gripped by each in proportion to the weight it bears there),
-  contact along parallel edges (two cylinders side by side touch along a line, not at one point of it), and a linear
-  cast on a fall (a body falling faster than speculative contacts reach is cast along its path). The shipped
-  single-threaded builds are also compiled with SIMD, a build option rather than a source
-  change (`vendor/README.md`).
-- **Rebuilding:** see [vendor/README.md](vendor/README.md). The `patches/README.md` that
-  the first patch adds explains the three Jolt patches.
-- **Traceability:** the `-oip.N` suffix is applied when the tarball is packaged, and
-  the fork's own `package.json` reads `1.1.1`. So `-oip.19` does not name a commit of
-  the fork.
-
-Only the built tarball lives here. MIT requires the copyright notice to travel with it,
-which it does. MIT does not require publishing the modifications, and they are
-published anyway so anyone can rebuild the binary.
-
-The desktop shell (`apps/desktop/`) adds its own dependencies, installed from its
-own `package.json` and loaded by the main process, not the web bundle:
-
-| Package | License |
-|---|---|
-| electron | MIT |
-| node-opcua-client, node-opcua-server, node-opcua-certificate-manager (and the node-opcua packages they depend on) | MIT |
-| electron-updater | MIT |
-| koffi (the FFI that loads libplctag) | MIT |
-| libplctag 2.7.3 (native library: `plctag.dll` / `libplctag.so` / `libplctag.dylib`) | MPL-2.0 OR LGPL-2.0-or-later (distributed here under MPL-2.0) |
-
-libplctag is not an npm package. It is the upstream release binary, shipped
-unmodified: `scripts/fetch-libplctag.mjs` downloads the pinned v2.7.3 release
-archive for the platform from <https://github.com/libplctag/libplctag/releases>,
-checks it against a pinned SHA-256 before using it, and writes the MPL-2.0 text
-beside it (`apps/desktop/vendor/libplctag/`). Its source code is at
-<https://github.com/libplctag/libplctag/tree/v2.7.3> (tag `v2.7.3`); the generated desktop licenses file names the same tag.
-
-The desktop app carries their complete license texts the same way, generated from the
-shell's production dependency tree before packaging (`scripts/desktop-licenses.mjs`,
-`THIRD_PARTY_LICENSES.desktop.txt`): about 160 packages, almost all MIT, plus a few
-under BSD-3-Clause, Apache-2.0, ISC, 0BSD, BlueOak-1.0.0, Python-2.0 and the Unlicense.
-Electron's own license and Chromium's (`LICENSE.electron.txt`, `LICENSES.chromium.html`)
-sit beside the executable. Electron (the version `apps/desktop/package-lock.json` pins,
-currently 45.5.0) includes Chromium's build of FFmpeg as
-`ffmpeg.dll` / `libffmpeg.so`, which is LGPL-2.1-or-later. It is shipped unmodified, as
-Electron releases it; its source is Chromium's `third_party/ffmpeg` at the Chromium version
-that Electron release is built on (Chromium 156.0.8078.109 for Electron 45.5.0:
-<https://chromium.googlesource.com/chromium/third_party/ffmpeg/>, at the revision pinned by
-that Chromium's `DEPS`), and Electron publishes the matching binaries as the `ffmpeg-v<version>-*`
-assets of each release at <https://github.com/electron/electron/releases>. The desktop app
-shows all of it under **Help > Third-Party Licenses**.
+The Windows desktop app (`apps/native/`) draws its interface with the
+[Chromium Embedded Framework](https://github.com/chromiumembedded/cef) 158.0.7 (CEF), which is
+BSD-3-Clause and contains Chromium 158.0.8127.108. `scripts/lib/nativeCef.mjs` downloads CEF's own
+release archive, checks it against a pinned SHA-256 and puts Chromium beside the executable. CEF's
+license (`LICENSE-CEF.txt`) and those of Chromium and the libraries inside it
+(`LICENSES-Chromium.html`) go with it into every build and package. The files are unmodified except
+for CEF's starter program `bootstrap.exe`, which becomes `oip-native.exe` with our icon and our name
+in its version details. `libcef.dll` includes Chromium's build of FFmpeg, which is
+LGPL-2.1-or-later. Its source is Chromium's `third_party/ffmpeg`
+(<https://chromium.googlesource.com/chromium/third_party/ffmpeg/>, at the revision pinned by the
+`DEPS` of that Chromium version). The Rust bindings, the
+[cef crate](https://github.com/tauri-apps/cef-rs), are Apache-2.0 OR MIT.
 
 The live-collaboration server's dependencies (`server/package.json`) are not listed here: it
 runs as a hosted service, and neither the web app nor the desktop app redistributes it.
-
-node-opcua speaks OPC UA both ways: as a client for the External PLC link's OPC UA mode
-(`apps/desktop/opcUaIo.cjs`), and as the simulated PLC's own OPC UA server, which a SCADA or HMI
-connects to (`apps/desktop/opcUaServer.cjs`).
-
-The ADS link (`apps/desktop/adsIo.cjs`) calls Beckhoff's `TcAdsDll.dll` through koffi, but the app
-does not ship it. The DLL is loaded from the TwinCAT installation already on the machine (or, when
-`OIP_TCADSDLL_PATH` is set, from that path only), under Beckhoff's own license terms, and is absent when
-TwinCAT is not installed.
 
 ---
 
@@ -315,8 +258,7 @@ under the GPL, and nothing in the importing file would show it.
 | MATIEC, PLCopen TC6 schema | their own terms | The IEC conformance oracles (`npm run st-oracle`, `:xml`). Fetched and run the same way, never shipped. |
 | ffmpeg-static | GPL | Build-only devDependency; nothing it produces is linked into the bundle. |
 | [snap7](https://snap7.sourceforge.net/) (through [python-snap7](https://github.com/gijzelaerr/python-snap7) 2.x) | LGPL-3.0 (python-snap7: MIT) | Installed by hand into `.s7-loop/` (gitignored) and run as a **separate S7 server process** by `npm run s7-loop`. Never linked, never redistributed. |
-| libplctag's `ab_server` | MPL-2.0 OR LGPL-2.0-or-later | The upstream release's EtherNet/IP test simulator, fetched beside the library by `scripts/fetch-libplctag.mjs` and run as a **separate process** by the EtherNet/IP tests. electron-builder leaves it out of the installer. |
-| [Eclipse Mosquitto](https://mosquitto.org/) | EPL-2.0 OR EDL-1.0 | An MQTT broker and its command-line clients, from the machine's own install, run as **separate processes** by `e2e/verify-mqtt-electron.mjs` and `src/editor/links/mqttLive.test.ts`. Never linked, never redistributed. |
+| [Eclipse Mosquitto](https://mosquitto.org/) | EPL-2.0 OR EDL-1.0 | An MQTT broker and its command-line clients, from the machine's own install, run as **separate processes** by `src/editor/links/mqttLive.test.ts`. Never linked, never redistributed. |
 
 Running a GPL program is unrestricted, and a GPL compiler's license does not reach what it compiles, so our
 exported ST stays ours.
