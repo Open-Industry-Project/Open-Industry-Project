@@ -1,10 +1,28 @@
 {
   "note": "written by scripts/bake-wall-lighting.mjs; `npm run bake-walls -- --check` compares against it",
   "atlas": [
-    2048,
+    1024,
     1024
   ],
-  "texelsPerMetre": 21.833,
+  "tile": 256,
+  "texelsPerMetre": {
+    "Wall_A/Wall_01": 20.499,
+    "Wall_A/Framing_01": 7.828,
+    "Wall_B/Wall_01": 20.499,
+    "Wall_B/Framing_01": 5.972,
+    "Eaves": 19.65,
+    "Wall_C/Framing_01": 30.997,
+    "Wall_D/Wall_01": 20.499,
+    "Wall_D/Framing_01": 15.646,
+    "Roof_A_Wall/Framing_01": 30.997,
+    "Dock_Wall_A/Wall_02": 20.999,
+    "Dock_Wall_A/Framing_01": 15.646,
+    "Dock_Wall_A/DockDoor": 14.944,
+    "Dock_Wall_B/Wall_02": 20.499,
+    "Dock_Wall_B/Framing_01": 15.646,
+    "Dock_Wall_B/DockDoor": 6.256,
+    "Personnel_Door": 37.207
+  },
   "range": 4,
   "clippedFraction": {
     "nz": 0,
@@ -12,19 +30,19 @@
     "pz": 0,
     "nx": 0
   },
-  "inputs": "95dc17851958b89d883926a36518ce1a803c62ed3a55728ff1fe8d255541481c",
+  "inputs": "74de2dc79fb8f21e183a5848629cd14aa3a9c552909209a5ddac96b2c7f9e947",
   "outputs": {
-    "public/models/building/Wall_A.glb": "35f2c5efc37189a94072640bf24ff7b049b62ba8c90872c587ed51eecaa3d138",
-    "public/models/building/Wall_B.glb": "12145bfe04b831e681e24c1862e70aa67cb4698ad5ff71851052b3adb84e0189",
-    "public/models/building/Wall_C.glb": "09ff3a053f50b3e6e119352fd23588b4226f66e23c78bca66bd3f25732ea0cac",
-    "public/models/building/Wall_D.glb": "a0ee6aebc6891017cf9582cc6abdd5766bed1daf3240eca2470875ee252ad7fb",
-    "public/models/building/Roof_A_Wall.glb": "fff2e1eb60c61c30e1ceb932f73db66b46346b39256b9702b87adaa6ca64543d",
-    "public/models/building/Dock_Wall_A.glb": "f5b198c734be0c052b0c29f10ffbe79c1f829496a7f0dc1ebe9761aa77b18148",
-    "public/models/building/Dock_Wall_B.glb": "7293f96964e611da3882886177a121416ec78de4d71ec4da01f6eb300d0a5fee",
-    "public/models/building/Personnel_Door.glb": "1c3366ae9ac2e661b6b03b3d11dec5692787a4f91eb8266ac72b4d9b5236f6e3",
-    "public/models/building/lightmaps/walls-nz.webp": "401437a88adcf6ecf806d976b33a1616f30afb935140a207006eba7d0cc61b98",
-    "public/models/building/lightmaps/walls-px.webp": "2b0aaca46a16c48e9c486b63f9e9764f9874bd4318e49cbf1d5730f9ff8dcd4f",
-    "public/models/building/lightmaps/walls-pz.webp": "86f5a6622b7ac70ff86d2adbf36e60b2915f589c0b6638facf6a531ef7c5e885",
-    "public/models/building/lightmaps/walls-nx.webp": "2bce084d997deab6b452bbf031a63fce1840d89c6f37a1a1d7a1576a62a32515"
+    "public/models/building/Wall_A.glb": "55006e10df22e28be7667cd9778c911d13bc32700c39cb8d37fd072e96c9715a",
+    "public/models/building/Wall_B.glb": "cd2c02c2bf01746bd573814a91940444e114ebe3cd5b7d802de02e8ad6230f1b",
+    "public/models/building/Wall_C.glb": "3fca6927f42c445d3bd1e6839e7ad3c59dde7abf579f6591e428297e1ca6097a",
+    "public/models/building/Wall_D.glb": "aa8c68a9e8139c01d1a081d4b88b2afd7a3a42239f03337b86cdd1a76da78c0e",
+    "public/models/building/Roof_A_Wall.glb": "8f2a56c01aa14cac2cc83e0f3ac6fc19a0e628eebb6654e42fe78b1d39472dc6",
+    "public/models/building/Dock_Wall_A.glb": "7906e6b73efae7cfec801238aabd3c3b07b4364ca9b63d269ee27856a9350874",
+    "public/models/building/Dock_Wall_B.glb": "11dc00f8ed37b71475b3fb9d4929576606afbae5d96b4a7b639794b26e549aa2",
+    "public/models/building/Personnel_Door.glb": "f3f505ebca85b79b34f1f59df69dc5b172c22a43a410fbcad3f65788c8797317",
+    "public/models/building/lightmaps/walls-nz.webp": "518d886465bbe5a79247298233cb17d0ca2bba89b72b22915fb664f2ab7fa78c",
+    "public/models/building/lightmaps/walls-px.webp": "281307e496e914ebc74b90887c306771199a04735a393007083ae7e4bf3b5148",
+    "public/models/building/lightmaps/walls-pz.webp": "431e3c55f60c152e605f70e0fd770fa7784353b052245b86502f0512baa61154",
+    "public/models/building/lightmaps/walls-nx.webp": "32e5e95041b39b022729df8aeab711fddf9deb9e058d3e9e034d568995acbfb9"
   }
 }
