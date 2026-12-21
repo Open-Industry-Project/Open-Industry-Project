@@ -46,6 +46,9 @@ enum Pass {
     Shadow,
     MirrorFront,
     Mirror,
+    DepthFront,
+    DepthOpaque,
+    DepthMask,
     Flat,
     Front,
     Opaque,
@@ -58,6 +61,10 @@ enum Pass {
 impl Pass {
     fn mirror(self) -> bool {
         matches!(self, Self::Mirror | Self::MirrorFront)
+    }
+
+    fn depth(self) -> bool {
+        matches!(self, Self::DepthFront | Self::DepthOpaque | Self::DepthMask)
     }
 }
 impl Pipelines {
@@ -134,6 +141,7 @@ impl Pipelines {
         let blend = matches!(pass, Pass::Blend | Pass::Indicator);
         let flat = pass == Pass::Flat;
         let mirror = pass.mirror();
+        let depth = pass.depth();
         let reverse_z = format.is_some() && !mirror;
         let color = [format.map(|format| wgpu::ColorTargetState {
             format,
@@ -145,6 +153,8 @@ impl Pipelines {
                 "Shadow casters"
             } else if mirror {
                 "Reflected equipment"
+            } else if depth {
+                "Depth camera"
             } else if blend {
                 "Translucent"
             } else {
@@ -159,6 +169,10 @@ impl Pipelines {
                     } else {
                         "mirror_vertex"
                     }
+                } else if matches!(pass, Pass::DepthFront | Pass::DepthOpaque) {
+                    "depth_vertex"
+                } else if pass == Pass::DepthMask {
+                    "depth_mask_vertex"
                 } else if flat {
                     "plain_vertex"
                 } else if repeated {
@@ -177,8 +191,11 @@ impl Pipelines {
                 } else {
                     wgpu::FrontFace::Ccw
                 },
-                cull_mode: matches!(pass, Pass::Flat | Pass::Front | Pass::MirrorFront)
-                    .then_some(wgpu::Face::Back),
+                cull_mode: matches!(
+                    pass,
+                    Pass::Flat | Pass::Front | Pass::MirrorFront | Pass::DepthFront
+                )
+                .then_some(wgpu::Face::Back),
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -212,6 +229,10 @@ impl Pipelines {
                     } else {
                         "mirror_shade"
                     }
+                } else if matches!(pass, Pass::DepthFront | Pass::DepthOpaque) {
+                    "depth_solid"
+                } else if pass == Pass::DepthMask {
+                    "depth_mask"
                 } else if pass == Pass::Floor {
                     "polished"
                 } else if flat {
@@ -260,6 +281,25 @@ impl Pipelines {
                         pass,
                         false,
                     ),
+                    repeated: Default::default(),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn depth(device: &wgpu::Device, shader: &wgpu::ShaderModule) -> Self {
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        Self {
+            format: Some(format),
+            reflections: false,
+            kinds: Vec::new(),
+            materials_dirty: false,
+            shader: shader.clone(),
+            passes: [Pass::DepthFront, Pass::DepthOpaque, Pass::DepthMask]
+                .into_iter()
+                .map(|pass| Stage {
+                    pass,
+                    pipeline: Self::pipeline(device, shader, 1, Some(format), pass, false),
                     repeated: Default::default(),
                 })
                 .collect(),
@@ -357,6 +397,14 @@ struct Bindings {
 
 impl Geometry<'_> {
     fn includes(&self, pass: Pass, i: usize, pipelines: &Pipelines) -> bool {
+        if pass.depth() {
+            return match pass {
+                Pass::DepthFront => matches!(self.primary.kinds[i], Pass::Flat | Pass::Front),
+                Pass::DepthOpaque => matches!(self.primary.kinds[i], Pass::Opaque | Pass::Floor),
+                Pass::DepthMask => self.primary.kinds[i] == Pass::Mask,
+                _ => false,
+            };
+        }
         if !pass.mirror() {
             return pipelines.kinds[i] == pass;
         }
@@ -383,11 +431,22 @@ impl Geometry<'_> {
             groups.repeated.resize(self.scene.draws.len(), None);
         }
         for stage in &pipelines.passes {
-            let flat = stage.pass == Pass::Flat;
+            let flat = matches!(stage.pass, Pass::Flat | Pass::DepthFront | Pass::DepthOpaque);
+            let depth_mask = stage.pass == Pass::DepthMask;
             let maps = maps.filter(|_| !flat);
             let bind =
                 |layout: &wgpu::BindGroupLayout, page: usize, finish: Option<&wgpu::Buffer>| {
-                    let mut inputs = if flat { &entries[..2] } else { entries }.to_vec();
+                    let mut inputs = if flat {
+                        entries[..2].to_vec()
+                    } else if depth_mask {
+                        entries
+                            .iter()
+                            .filter(|b| matches!(b.binding, 0 | 1 | 6 | 7 | 8))
+                            .cloned()
+                            .collect()
+                    } else {
+                        entries.to_vec()
+                    };
                     if crate::DIRECT {
                         inputs.retain(|b| !matches!(b.binding, 1 | 6));
                     }
@@ -529,7 +588,8 @@ impl Geometry<'_> {
         let mut draw_count = 0;
         let format = pipelines.format;
         let mirror = pipelines.passes.first().is_some_and(|p| p.pass.mirror());
-        let camera = crate::DIRECT && format.is_some() && !mirror && self.spans.clustered();
+        let depth = pipelines.passes.first().is_some_and(|p| p.pass.depth());
+        let camera = crate::DIRECT && format.is_some() && !mirror && !depth && self.spans.clustered();
         let view = if camera {
             crate::direct::View::Camera
         } else if format.is_none() {
@@ -557,6 +617,8 @@ impl Geometry<'_> {
                     }),
                     sample_count: if mirror {
                         crate::floor::SAMPLES
+                    } else if depth {
+                        1
                     } else if format.is_some() {
                         self.scene.samples
                     } else {

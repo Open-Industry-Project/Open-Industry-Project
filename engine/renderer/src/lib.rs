@@ -593,6 +593,7 @@ pub struct Renderer {
     links: body_poses::BodyPoses,
     targets: Targets,
     feed: Option<capture::Feed>,
+    depth: Option<capture::Depth>,
     motion_time: f32,
     grid: [f32; 2],
     environment: Environment,
@@ -811,6 +812,7 @@ impl Renderer {
             scene,
             targets,
             feed: None,
+            depth: None,
             motion_time: 0.,
             grid: [0.; 2],
             environment: Environment::default(),
@@ -844,6 +846,22 @@ impl Renderer {
         self.rebuild(false);
     }
 
+    pub(crate) fn bundle_geometry(&self) -> bundles::Geometry<'_> {
+        bundles::Geometry {
+            primary: &self.assets.surface_passes,
+            reduced: &self.tables.reduced,
+            spans: &self.tables.spans,
+            device: &self.device,
+            scene: &self.scene,
+            vertices: &self.assets.vertices,
+            indices: &self.assets.indices,
+            visible: &self.tables.visible,
+            culling: self.tables.culling.as_ref(),
+            instances: &self.tables.instances,
+            appearances: &self.tables.appearances,
+        }
+    }
+
     fn rebuild(&mut self, visibility_only: bool) {
         let geometry = bundles::Geometry {
             primary: &self.assets.surface_passes,
@@ -868,6 +886,9 @@ impl Renderer {
             .floor
             .as_ref()
             .map(|f| self.assets.surface(&geometry, &f.passes));
+        if let Some(depth) = &mut self.depth {
+            depth.invalidate();
+        }
         if DIRECT && self.tables.spans.rows_changed {
             self.tables.shadows = self.assets.shadow(&geometry);
             self.tables.spans.rows_changed = false;
@@ -880,6 +901,9 @@ impl Renderer {
         self.picking.layout(&self.scene);
         if let Some(t) = &mut self.tools {
             t.invalidate();
+        }
+        if let Some(depth) = &mut self.depth {
+            depth.invalidate();
         }
         self.tables = self.assets.tables(&self.device, &self.scene, &self.picking);
         // The replacement buffer already includes all changes in the CPU mirror.

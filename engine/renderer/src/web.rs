@@ -6,7 +6,9 @@ use std::sync::{
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{
     HtmlCanvasElement,
-    js_sys::{Array, Float32Array, Float64Array, Function, Promise, Uint8Array, Uint32Array},
+    js_sys::{
+        Array, Float32Array, Float64Array, Function, Promise, Uint8Array, Uint16Array, Uint32Array,
+    },
 };
 
 // WebGL fence status advances on a later browser task. A paused view
@@ -210,6 +212,27 @@ impl Viewer {
 
     pub fn capture(&mut self, camera: &[f32], width: u32, height: u32) -> Result<Promise, JsValue> {
         self.preview(camera, width, height, &[])
+    }
+
+    pub fn capture_depth(
+        &mut self,
+        camera: &[f32],
+        width: u32,
+        height: u32,
+        far: f32,
+        noise: f32,
+        seed: u32,
+    ) -> Result<Promise, JsValue> {
+        let vp: [f32; 16] = camera
+            .try_into()
+            .map_err(|_| "Expected a 4x4 camera matrix")?;
+        let mm = self
+            .renderer
+            .capture_depth(vp, width, height, far, noise, seed)?;
+        Ok(wasm_bindgen_futures::future_to_promise(async move {
+            let values = mm.await?;
+            Ok(Uint16Array::from(values.as_slice()).into())
+        }))
     }
 
     pub fn preview(

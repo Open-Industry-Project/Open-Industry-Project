@@ -2239,3 +2239,149 @@ fn shadow_storage_requires_populated_batches_and_small_maps() {
     }
     assert!(!eligible(&scene, 2048));
 }
+
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn depth_capture_measures_view_axis_millimetres_and_skips_cues() {
+    pollster::block_on(async {
+        let gpu = wgpu::Instance::default();
+        let (_, device, queue) = crate::open_device(&gpu, None).await.unwrap();
+
+        // Build an overhead reversed-Z perspective matrix matching engine/scene-mesh/src/camera.rs:
+        // eye at (0, 2, 0), looking straight down (-Y), up = (0, 0, -1), right = (1, 0, 0).
+        let perspective_down = |eye_y: f32, fov_deg: f32, width: u32, height: u32, near: f32, far: f32| -> [f32; 16] {
+            let tan = (fov_deg * std::f32::consts::PI / 360.0).tan();
+            let aspect = width as f32 / height as f32;
+            let depth = near / (far - near);
+            // view maps (x, y, z) -> (x, -z, y - eye_y), so -view.z = eye_y - y (distance down).
+            // proj * view (column-major):
+            [
+                1.0 / (tan * aspect), 0.0, 0.0, 0.0,
+                0.0, 0.0, depth, -1.0,
+                0.0, -1.0 / tan, 0.0, 0.0,
+                0.0, 0.0, depth * (far - eye_y), eye_y,
+            ]
+        };
+
+        // Unit horizontal quad in XZ plane (y = 0, facing +Y = CCW when viewed from +Y).
+        let quad = [
+            Vertex { position: [-0.5, 0.0, -0.5], normal: [0.0, 1.0, 0.0], uv: [0.0, 0.0], light_uv: [0.0, 0.0], tint: u32::MAX },
+            Vertex { position: [-0.5, 0.0, 0.5], normal: [0.0, 1.0, 0.0], uv: [0.0, 1.0], light_uv: [0.0, 0.0], tint: u32::MAX },
+            Vertex { position: [0.5, 0.0, 0.5], normal: [0.0, 1.0, 0.0], uv: [1.0, 1.0], light_uv: [0.0, 0.0], tint: u32::MAX },
+            Vertex { position: [0.5, 0.0, -0.5], normal: [0.0, 1.0, 0.0], uv: [1.0, 0.0], light_uv: [0.0, 0.0], tint: u32::MAX },
+        ];
+        let bytes = packet();
+        let mut upload = Upload::parse(&bytes).unwrap();
+        upload.vertices = Cow::Owned(quad.to_vec());
+        upload.indices = Cow::Owned(vec![0, 1, 2, 0, 2, 3]);
+        // 2x2 mip pyramid (16 + 4 bytes/layer): layer 0 solid white, layer 1 alpha 0 on left and 255 on right.
+        upload.resolution = 2;
+        upload.scene.dimension = 2;
+        upload.scene.layers = 2;
+        let texels = [
+            255u8, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255,
+            255, 255, 255, 0,   255, 255, 255, 255,
+            255, 255, 255, 0,   255, 255, 255, 255,
+            255, 255, 255, 128,
+        ];
+        upload.texels = &texels;
+
+        let placed = |x: f32, y: f32, sx: f32, sz: f32, alpha: f32| Instance {
+            model: [
+                sx, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0,
+                0.0, 0.0, sz, 0.0,
+                x, y, 0.0, 1.0,
+            ],
+            color: [1.0, 1.0, 1.0, alpha],
+        };
+        let scene = &mut upload.scene;
+        scene.draws = (0..5)
+            .map(|i| Draw {
+                first_index: 0,
+                index_count: 6,
+                first_instance: i,
+                instance_count: 1,
+                sphere: [0.0, 0.0, 0.0, 1.0],
+            })
+            .collect();
+        // 0: opaque belt at y = 0.0 (2000 mm from camera at y = 2.0), narrower than full FOV so edges miss.
+        // 1: opaque box top at y = 1.2 (800 mm), centred.
+        // 2: translucent cue (flags = 128) at y = 1.6 (400 mm), must be ignored by depth camera.
+        // 3: editor indicator (flags = 512 | 4 | 128) at y = 1.8 (200 mm), must be ignored.
+        // 4: alpha-masked cutout (layer 1) at y = 1.5 (500 mm) covering x in [0.14, 0.34] (left transparent, right opaque).
+        scene.instances = vec![
+            placed(0.0, 0.0, 2.0, 2.0, 1.0),
+            placed(0.0, 1.2, 0.4, 0.4, 1.0),
+            placed(0.0, 1.6, 0.6, 0.6, 0.4),
+            placed(0.0, 1.8, 0.6, 0.6, 1.0),
+            placed(0.24, 1.5, 0.2, 0.4, 1.0),
+        ];
+        scene.surfaces = vec![
+            Surface { flags: 32, ..Surface::zeroed() },
+            Surface { flags: 32, ..Surface::zeroed() },
+            Surface { flags: 128, ..Surface::zeroed() },
+            Surface { flags: 512 | 4 | 128, ..Surface::zeroed() },
+            Surface { albedo: 1, flags: 0, ..Surface::zeroed() },
+        ];
+
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let mut r = crate::Renderer::new(device, queue, format, upload, 64, 64)
+            .await
+            .unwrap();
+
+        assert!(r.capture_depth(IDENTITY, 0, 64, 50.0, 0.0, 1).is_err());
+        assert!(r.capture_depth(IDENTITY, 64, 64, 0.0, 0.0, 1).is_err());
+        assert!(r.capture_depth(IDENTITY, 64, 64, 50.0, 0.2, 1).is_err());
+
+        let (w, h) = (80u32, 60u32);
+        let vp = perspective_down(2.0, 60.0, w, h, 0.05, 50.0);
+        let before = r.texture_bytes();
+        let frame = r.capture_depth(vp, w, h, 50.0, 0.0, 1).unwrap().await.unwrap();
+        assert_eq!(frame.len(), (w * h) as usize);
+        assert_eq!(r.texture_bytes(), before + u64::from(w) * u64::from(h) * 8);
+        let at = |buf: &[u16], x: u32, y: u32| buf[(y * w + x) as usize];
+
+        // Centre pixel hits the box top at 800 mm (cues and indicators at 400 / 200 mm skipped).
+        assert_eq!(at(&frame, 40, 30), 800);
+        // Left of box (x = 18 -> world x ≈ -0.64 m at y=0, inside 2 m belt) hits belt at 2000 mm.
+        assert_eq!(at(&frame, 18, 30), 2000);
+        // Corner pixel (0, 0) lies outside the 2 m belt -> 0 (no return).
+        assert_eq!(at(&frame, 0, 0), 0);
+        // Alpha-cutout quad at y=1.5 (500 mm) spans world x in [0.14, 0.34]:
+        //   pixel x = 58 projects to world x ≈ +0.18 at y=1.5 (transparent left half -> sees belt 2000 mm)
+        //   pixel x = 70 projects to world x ≈ +0.30 at y=1.5 (opaque right half -> reads 500 mm)
+        assert_eq!(at(&frame, 58, 30), 2000);
+        assert_eq!(at(&frame, 70, 30), 500);
+
+        // Repeat capture reuses target allocation.
+        let again = r.capture_depth(vp, w, h, 50.0, 0.0, 1).unwrap().await.unwrap();
+        assert_eq!(r.texture_bytes(), before + u64::from(w) * u64::from(h) * 8);
+        assert_eq!(frame, again);
+
+        // Tighter far plane (1.5 m) keeps the 800 mm box and zeroes the 2000 mm belt.
+        let vp_near = perspective_down(2.0, 60.0, w, h, 0.05, 1.5);
+        let clipped = r.capture_depth(vp_near, w, h, 1.5, 0.0, 1).unwrap().await.unwrap();
+        assert_eq!(at(&clipped, 40, 30), 800);
+        assert_eq!(at(&clipped, 18, 30), 0);
+
+        // Moving the box up 0.25 m via pending update is immediately reflected in depth capture.
+        let moved_box = placed(0.0, 1.45, 0.4, 0.4, 1.0);
+        r.update(&[1], bytemuck::cast_slice(&[moved_box])).unwrap();
+        let after_move = r.capture_depth(vp, w, h, 50.0, 0.0, 1).unwrap().await.unwrap();
+        assert_eq!(at(&after_move, 40, 30), 550);
+
+        // Relative noise spreads uniform plane readings around the true distance.
+        let noisy = r.capture_depth(vp, w, h, 50.0, 0.01, 7).unwrap().await.unwrap();
+        let noisy2 = r.capture_depth(vp, w, h, 50.0, 0.01, 8).unwrap().await.unwrap();
+        assert_ne!(noisy, noisy2);
+        let noisy_ref = noisy.as_slice();
+        let box_samples: Vec<f64> = (26..34)
+            .flat_map(|y| (36..44).map(move |x| at(noisy_ref, x, y) as f64))
+            .collect();
+        let mean = box_samples.iter().sum::<f64>() / box_samples.len() as f64;
+        assert!((mean - 550.0).abs() < 10.0, "mean={mean}");
+    });
+}

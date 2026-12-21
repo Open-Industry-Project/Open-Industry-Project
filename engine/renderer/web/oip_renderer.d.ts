@@ -9,6 +9,7 @@ export class Viewer {
     body_poses(rows: Uint32Array, positions: Float32Array, rotations: Float32Array): void;
     buffer_bytes(): number;
     capture(camera: Float32Array, width: number, height: number): Promise<any>;
+    capture_depth(camera: Float32Array, width: number, height: number, far: number, noise: number, seed: number): Promise<any>;
     static create(canvas: HTMLCanvasElement, bytes: Uint8Array, copies?: number | null, resolution?: number | null, shadow_size?: number | null, reflections?: boolean | null, ambient_occlusion?: boolean | null): Promise<Viewer>;
     deform(draw: number, vertices: Float32Array, sphere: Float32Array): void;
     device_lost(): boolean;
@@ -82,6 +83,7 @@ export interface InitOutput {
     readonly viewer_body_poses: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly viewer_buffer_bytes: (a: number) => number;
     readonly viewer_capture: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly viewer_capture_depth: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly viewer_create: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
     readonly viewer_deform: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly viewer_device_lost: (a: number) => number;
@@ -118,13 +120,13 @@ export interface InitOutput {
     readonly viewer_texture_layer: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly viewer_timings: (a: number) => number;
     readonly viewer_update: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly __wasm_bindgen_func_elem_2510: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_1192: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_1192_4: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_1192_5: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_2512: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_1193: (a: number, b: number, c: number) => void;
-    readonly __wasm_bindgen_func_elem_1193_3: (a: number, b: number, c: number) => void;
+    readonly __wasm_bindgen_func_elem_2538: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_1220: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_1220_4: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_1220_5: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_2540: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_1221: (a: number, b: number, c: number) => void;
+    readonly __wasm_bindgen_func_elem_1221_3: (a: number, b: number, c: number) => void;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_export3: (a: number) => void;

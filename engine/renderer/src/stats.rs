@@ -56,6 +56,7 @@ impl Renderer {
                 .feed
                 .as_ref()
                 .map_or(0, |f| f.texture_bytes(self.scene.samples))
+            + self.depth.as_ref().map_or(0, |d| d.texture_bytes())
             + self.assets.floor.as_ref().map_or(0, |f| f.texture_bytes())
             + mask as u64 * self.targets.size.width as u64 * self.targets.size.height as u64 * 4
             + shadow * shadow * 4

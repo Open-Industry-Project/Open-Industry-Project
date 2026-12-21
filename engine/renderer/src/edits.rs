@@ -163,6 +163,9 @@ impl Renderer {
                 t.trim(&self.device, self.scene.instances.len());
             }
         }
+        if let Some(depth) = &mut self.depth {
+            depth.invalidate();
+        }
         self.tables = self.assets.tables(&self.device, &self.scene, &self.picking);
         self.pending.replace_tables(clear);
         if clear {

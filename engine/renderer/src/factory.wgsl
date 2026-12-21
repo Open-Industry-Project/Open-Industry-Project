@@ -505,3 +505,81 @@ fn plain_vertex(@location(0) pos: vec3f, row: Row) -> Plain {
 fn plain_shade(p:Plain) -> ViewPixel {
     return view_pixel(display(p.rgb,1.),p.pos);
 }
+
+@vertex
+fn depth_vertex(@location(0) pos: vec3f, row: Row) -> @builtin(position) vec4f {
+    let item = instance_of(row);
+    let clip = submitted(camera.vp * (item.model * vec4f(pos, 1.)), row);
+    return select(vec4f(2., 2., 2., 1.), clip, item.color.a >= .49);
+}
+
+// Perspective projection puts view-axis distance in clip.w (= 1 / pos.w).
+// Pack 1/16 mm big-endian into RGB (0..1048 m), with alpha 1 for a hit.
+fn pack_depth(pos: vec4f) -> ViewPixel {
+    let d = 1. / max(pos.w, 1e-8);
+    let q = u32(clamp(floor(d * 16000. + .5), 0., 16777215.));
+    let c = vec4f(f32((q >> 16u) & 255u), f32((q >> 8u) & 255u), f32(q & 255u), 255.) / 255.;
+    return view_pixel(c, pos);
+}
+
+@fragment
+fn depth_solid(@builtin(position) pos: vec4f) -> ViewPixel {
+    return pack_depth(pos);
+}
+
+struct DepthMask {
+    @builtin(position) pos: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) coord: vec3f,
+    @location(2) alpha: f32,
+    @location(3) @interpolate(flat) flags: u32,
+    @location(4) @interpolate(flat) layer: u32,
+}
+
+@vertex
+fn depth_mask_vertex(
+    @location(0) pos: vec3f,
+    @location(2) uv: vec2f,
+    @location(4) tint: vec4f,
+    row: Row,
+) -> DepthMask {
+    let item = instance_of(row);
+    let mat = material_of(row);
+    let world = item.model * vec4f(pos, 1.);
+    var texcoord = uv;
+    let layer = mat.albedo & 255u;
+    if ((mat.flags & 256u) != 0u) {
+        texcoord = uv * unpack2x16float(mat.lighting) + unpack2x16float(mat.intensity);
+        if ((mat.flags & 0x18000000u) == 0x10000000u) {
+            let rate = f32(bitcast<i32>(mat.albedo) >> 8u) / 65536.;
+            texcoord.x += fract(rate * camera.raster.w);
+        }
+    }
+    var coord = vec3f(0.);
+    if ((mat.flags & 0x08000000u) != 0u) {
+        let scale = unpack2x16float(mat.lighting);
+        coord = select(pos, world.xyz, (mat.flags & 0x10000000u) != 0u) * scale.x;
+    }
+    var clip = submitted(camera.vp * world, row);
+    if (item.color.a < .49) { clip = vec4f(2., 2., 2., 1.); }
+    let alpha = select(item.color.a, item.color.a * tint.a, (mat.flags & 1u) != 0u);
+    return DepthMask(clip, texcoord, coord, alpha, mat.flags, layer);
+}
+
+@fragment
+fn depth_mask(p: DepthMask, @builtin(front_facing) front: bool) -> ViewPixel {
+    let du = dpdx(p.uv);
+    let dv = dpdy(p.uv);
+    let tx = dpdx(p.coord);
+    let ty = dpdy(p.coord);
+    var alpha = p.alpha;
+    if ((p.flags & 0x08000000u) != 0u) {
+        alpha *= projected_tile(p.coord, tx, ty, p.layer).a;
+    } else if (p.layer > 0u) {
+        alpha *= textureSampleGrad(maps, tiles, p.uv, p.layer, du, dv).a;
+    }
+    if (((p.flags & 32u) != 0u && !front) || ((p.flags & 64u) != 0u && front) || alpha < .49) {
+        discard;
+    }
+    return pack_depth(p.pos);
+}
