@@ -2,7 +2,7 @@
   "name": "oip-web-collab-server",
   "private": true,
   "license": "MIT",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "type": "module",
   "description": "Self-hosted Hocuspocus (Yjs) backend for oip-web live collaborative editing.",
   "scripts": {

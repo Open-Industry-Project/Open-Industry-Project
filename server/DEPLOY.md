@@ -1,38 +1,22 @@
 # Deploying the collab server to Azure
 
-The collab backend (`server/index.mjs` - Hocuspocus + Yjs + SQLite) is a small
-**always-on WebSocket server**. On Azure that means a **B-series VM**: it's the only
-Azure compute shape that gives SQLite a real block-device disk. (Container Apps /
-App Service only offer SMB-backed storage, which fights SQLite - see `docs/collab.md`.)
+Run the [collaboration server](index.mjs) as a single always-on Node process.
+Hocuspocus keeps active Yjs documents in memory. Multiple replicas would need a
+way to synchronize them. Keep SQLite and the part assets on a persistent local disk.
 
-One VM, one instance. Do **not** run multiple replicas: the Yjs documents live in
-memory per process, so multi-instance would need sticky sessions + a shared backend,
-which this project's scale does not call for.
-
-## What it runs on
-
-| Item |
-|---|
-| `Standard_B1s` VM (1 vCPU, 1 GiB) |
-| 30 GB Standard SSD OS disk |
-| Standard public IP |
-
-The price depends on the region and changes over time; the Azure pricing calculator has the current figure.
-
-Egress is negligible (Yjs deltas are a few KB). `Standard_B2ats_v2` (2 vCPU burstable, AMD) is a cheap upgrade where
-available - swap the `--size` below.
+This example uses an Azure `Standard_B1s` VM (1 vCPU, 1 GiB RAM), a 30 GB Standard SSD
+and a public IP. Adjust the size for your workload.
 
 ## Prerequisites
 
 - `az` CLI logged in (`az login`) to the right subscription.
-- A subdomain you control. We'll use `collab.openindustryproject.org` (DNS for the domain
-  is on Cloudflare, and `www` is Cloudflare Pages; this is just one extra A record there).
-
----
+- A subdomain you control. Replace `collab.example.org` below with your own host.
+  Set the same hostname in the Caddy site block of a local copy of
+  [cloud-init.yaml](cloud-init.yaml) before provisioning.
 
 ## 1. Provision the VM
 
-Run from the `server/` directory (so `--custom-data` finds `cloud-init.yaml`):
+Run these commands from the directory containing your copy of `cloud-init.yaml`.
 
 ```bash
 az group create -n oip-collab -l eastus
@@ -52,154 +36,145 @@ az vm create \
 az vm open-port -g oip-collab -n oip-collab-vm --port 80,443 --priority 1001
 ```
 
-Note the `publicIpAddress` from the output.
+Note the VM's `publicIpAddress`. Set the following variables in your local shell,
+substituting your VM address and domain.
 
-> Before deploying code, **edit the domain** in the VM's `/etc/caddy/Caddyfile` if you
-> aren't using `collab.openindustryproject.org` (cloud-init wrote the default). SSH in
-> with `ssh azureuser@<publicIpAddress>`.
+```bash
+HOST='azureuser@<publicIpAddress>'
+DOMAIN=collab.example.org
+```
 
 ## 2. Point DNS at the VM
 
-In Cloudflare DNS, add an **A record** with proxy status **DNS only** (unproxied: the
-WebSocket and Caddy's TLS go straight to the VM; see
-[docs/cdn-runbook.md](../docs/cdn-runbook.md)):
-
-```
-collab   A   <publicIpAddress>   (DNS only)
-```
-
-Wait for it to resolve (`nslookup collab.openindustryproject.org`) before the next step -
-Caddy can't get a TLS cert until the name points here.
+Add an A record pointing the subdomain to the VM's public IP. For the
+[Cloudflare configuration](../docs/cdn-runbook.md), choose **DNS only**.
+Caddy on the VM handles TLS and WebSocket upgrades. Check that
+`nslookup "$DOMAIN"` returns the VM address and that cloud-init has finished.
 
 ## 3. Deploy the app code
 
-From your machine, in the repo root. We ship only `server/` and skip `node_modules` and
-the local dev DB (the live DB lives at `/var/lib/oip-collab` on the VM):
+From the repository root, run [deploy.sh](deploy.sh) with the host and domain
+you set above. It uploads `server/`, installs production dependencies, installs the
+backup timer, restarts the service and checks the WebSocket handshake. Enable
+the service at boot on the first deployment.
 
 ```bash
-rsync -az --delete \
-  --exclude node_modules --exclude '*.sqlite' \
-  server/ azureuser@<publicIpAddress>:/tmp/server/
-
-ssh azureuser@<publicIpAddress> '
-  sudo rsync -a --delete --exclude node_modules /tmp/server/ /opt/oip-web/server/ &&
-  sudo chown -R oip:oip /opt/oip-web/server &&
-  cd /opt/oip-web/server &&
-  sudo -u oip env HOME=/opt/oip-web npm ci --omit=dev &&
-  sudo systemctl enable --now oip-collab.service
-'
+HOST="$HOST" DOMAIN="$DOMAIN" bash server/deploy.sh
+ssh "$HOST" 'sudo systemctl enable oip-collab.service'
 ```
+
+Use the same deployment command for updates. The script defaults to the SSH alias
+`oip-collab` and the project's public collaboration domain if you omit the overrides.
 
 ## 4. Verify
 
 ```bash
-# service up?
-ssh azureuser@<publicIpAddress> 'systemctl status oip-collab --no-pager'
-
-# TLS + WebSocket reachable? (101 Switching Protocols = good)
-curl -i -N \
-  -H "Connection: Upgrade" -H "Upgrade: websocket" \
-  -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Sec-WebSocket-Version: 13" \
-  https://collab.openindustryproject.org/
+ssh "$HOST" 'systemctl status oip-collab --no-pager'
+curl -fsS "https://$DOMAIN/healthz"
 ```
 
-Logs: `ssh azureuser@<ip> 'journalctl -u oip-collab -f'`.
+Look for an active service, a health response with `ok: true` and a successful
+WebSocket upgrade (HTTP 101) in the deploy output. To inspect logs, run
+`ssh "$HOST" 'sudo journalctl -u oip-collab -f'`.
 
-## 5. Wire the frontend and go live
+## 5. Connect the editor
 
-Nothing to do for `collab.openindustryproject.org`: `.github/workflows/deploy-pages.yml`
-already builds with `VITE_COLLAB_URL=wss://collab.openindustryproject.org`, and a production
-build with it unset defaults to the same URL (`PRODUCTION_COLLAB_URL` in
-`src/collab/provider.ts`, which is what the desktop installers use). For a **different**
-server, change both, **after** step 4 passes so the Share button never points at a dead
-server, then commit and let CI redeploy. Share, Invite and **View link** are not gated behind a build flag.
-
----
+In **Settings > Collaboration > Live editing > Collaboration server**, enter your WebSocket URL
+(for example, `wss://collab.example.org`). To make it the default for your own build,
+set `VITE_COLLAB_URL` before building. A room link can specify its own server.
+See [server selection](../docs/collab.md#configuration).
 
 ## Operations
 
-**Ship a new server version** - one command from the repo root:
-```bash
-bash server/deploy.sh        # or: HOST=azureuser@<ip> bash server/deploy.sh
-```
-`deploy.sh` targets the SSH host alias `oip-collab` by default, so no VM IP is baked
-into the repo. Define it once in `~/.ssh/config`:
-```
-Host oip-collab
-    HostName <publicIpAddress>
-    User azureuser
-```
-It repackages `server/`, reinstalls prod deps, restarts the service, and checks the
-`wss://` handshake. This is the deliberate manual path - we don't store a privileged VM
-SSH key in GitHub Actions to automate a server that changes rarely. (Equivalent to
-re-running step 3 + `systemctl restart oip-collab` by hand.)
+### Part assets
 
-**Part assets live beside the db.** A room keeps a part's embedded models as hashes, and their
-bytes in `/var/lib/oip-collab/assets/` (one file per SHA-256; [`assets.mjs`](assets.mjs)),
-served at `https://collab.openindustryproject.org/assets/<sha256>` through the same Caddy site.
-Anyone can GET a hash; only a room's edit secret can PUT, capped by `MAX_ASSET_MB` (25) per file
-and `MAX_ASSET_MB_PER_IP_HOUR` (200). `ASSET_DIR` moves the folder (it must stay under
-`ReadWritePaths`). The daily GC deletes an asset no stored room or snapshot names once it is a day
-old. Check it after a deploy with `curl -I https://collab.openindustryproject.org/assets/$(printf
-'%064d' 0)`: a 404 that carries `x-oip-asset-store: 1` means the route is live (editors only write hashes once
-they see it, so the web app may deploy before this server does).
+[The asset service](assets.mjs) stores embedded models in `/var/lib/oip-collab/assets/`.
+Anyone with an asset's hash can download it at `/assets/<sha256>`. Uploads require
+a room's edit secret. The default limits are 25 MiB per file (`MAX_ASSET_MB`) and
+200 MiB per IP per hour (`MAX_ASSET_MB_PER_IP_HOUR`). If you move `ASSET_DIR`, keep
+it under `ReadWritePaths` and set `ASSETS` for the backup service. The daily cleanup
+removes files at least a day old that no stored room or snapshot references.
 
-**Backups are automatic.** `deploy.sh` installs `oip-collab-backup.timer` (daily 03:30
-UTC), which runs [`backup.sh`](backup.sh): an online `sqlite3 .backup` of the live db,
-gzipped into `/var/lib/oip-collab/backups/`, newest 14 kept, and an add-only mirror of the
-part assets in `backups/assets/` (files never change, so it only ever copies what is new).
-Useful commands:
-```bash
-ssh azureuser@<ip> 'systemctl list-timers oip-collab-backup.timer'   # next/last run
-ssh azureuser@<ip> 'sudo systemctl start oip-collab-backup.service'  # back up right now
-scp 'azureuser@<ip>:/var/lib/oip-collab/backups/*' ./                # pull them off-box
-```
-(Off-box copies are still your job - pull one periodically or add an azcopy-to-blob line
-to `backup.sh` if the VM ever holds data you can't lose.)
+Check the asset route after deployment. For a missing hash, expect a 404 with
+`x-oip-asset-store: 1`. The editor waits for that header before writing asset references.
 
-**Before removing an entry from `RETIRED_SHAPE_KINDS`** (`src/core/parts/partUpgrade.ts`): rooms outlive
-the build that wrote them, and once an entry is gone a room still holding that kind fails to load. Pull a fresh
-backup and let the repo judge it (grace period read from git, every stored room AND snapshot decoded):
 ```bash
-ssh azureuser@<ip> 'sudo systemctl start oip-collab-backup.service'
-scp 'azureuser@<ip>:/var/lib/oip-collab/backups/collab-*.sqlite.gz' ./ && gunzip -f collab-*.sqlite.gz
-npm run retired-kinds -- --db ./collab-<stamp>.sqlite     # delete an entry only on REMOVABLE
+curl -I "https://$DOMAIN/assets/$(printf '%064d' 0)"
 ```
 
-**Restore a single room** - the server snapshots every active room into the `snapshots`
-table (default: every 30 min while edited, newest 24 kept per room). To roll a vandalized
-or broken room back:
+### Backups
+
+The [timer](systemd/oip-collab-backup.timer) schedules a daily backup
+at 03:30 UTC with up to ten minutes of jitter. [backup.sh](backup.sh) keeps the latest
+14 compressed SQLite backups in `/var/lib/oip-collab/backups/` and copies new part assets
+into `backups/assets/`. It keeps old assets because older snapshots may reference them.
+
+Room backups contain private projects. Store off-machine copies outside the checkout
+in a restricted directory. Include the assets when copying the database.
+
 ```bash
-ssh azureuser@<ip>
+ssh "$HOST" 'systemctl list-timers oip-collab-backup.timer'
+ssh "$HOST" 'sudo systemctl start oip-collab-backup.service'
+backup_dir="$(mktemp -d)"
+scp -r "$HOST:/var/lib/oip-collab/backups" "$backup_dir/"
+```
+
+### Retired part shapes
+
+Before removing a kind from `RETIRED_SHAPE_KINDS` in
+[partUpgrade.ts](../src/core/parts/partUpgrade.ts), check a recent backup. The tool
+checks the grace period in Git and scans every room and snapshot. Remove a kind
+only when the report says `REMOVABLE`. Replace `<stamp>` with the backup timestamp.
+
+```bash
+gzip -dc "$backup_dir/backups/collab-<stamp>.sqlite.gz" > "$backup_dir/rooms.sqlite"
+npm run retired-kinds -- --db "$backup_dir/rooms.sqlite"
+```
+
+### Restore a single room
+
+By default, the server takes a snapshot of a changed room
+at most once every 30 minutes and keeps the newest 24. Coordinate a maintenance window
+with editors. Back up the database first. Replace `<doc name>` with the `r-<hash>` value
+from the view link. Choose the snapshot ID from the first query and use it in the second.
+
+```bash
+ssh "$HOST"
+sudo systemctl start oip-collab-backup.service
 sudo systemctl stop oip-collab
 sudo sqlite3 /var/lib/oip-collab/collab.sqlite \
   "SELECT id, datetime(ts/1000,'unixepoch') FROM snapshots WHERE name='<doc name>' ORDER BY ts DESC;"
 sudo sqlite3 /var/lib/oip-collab/collab.sqlite \
-  "UPDATE documents SET data=(SELECT data FROM snapshots WHERE id=<chosen id>) WHERE name='<doc name>';"
+  "UPDATE documents SET data=s.data FROM snapshots AS s
+   WHERE s.id=<chosen id> AND s.name=documents.name AND documents.name='<doc name>';
+   SELECT changes();"
 sudo systemctl start oip-collab
 ```
-(The doc name is `r-<hash>`, the `?room=` value of the room's **view** link. Clients rejoin and pick up the restored state; ask
-collaborators to reload so stale local IndexedDB caches don't re-merge the bad edits.)
 
-**Uptime monitoring** - the server answers `GET /healthz` through Caddy:
-```bash
-curl https://collab.openindustryproject.org/healthz
-# {"ok":true,"uptimeSec":…,"openDocs":…}
-```
-Point any free uptime monitor (UptimeRobot, Azure availability test) at that URL.
+The update should report one changed row. A zero means the snapshot ID and room did
+not match an existing document. Check the service and verify the restored project
+before editors reconnect. Cached changes in other browser profiles can merge back in.
 
-**Tuning knobs** (env vars on the service, defaults in `index.mjs`): `MAX_DOC_MB` (25, also
-the largest single WebSocket frame accepted), `MAX_AWARENESS_KB` (256, one presence message),
-`MAX_CONNS_PER_IP` (32, an IPv6 client counts by its /64), `MAX_NEW_ROOMS_PER_IP_HOUR` (60),
-`ROOM_TTL_DAYS` (90, `0` = keep rooms forever), `SNAPSHOT_MINUTES` (30, `0` = off),
-`SNAPSHOT_KEEP` (24; a room whose bytes equal its newest snapshot is not copied again). Set them
-with `Environment=` lines in `/etc/systemd/system/oip-collab.service`.
+### Service settings
+
+Set these with `Environment=` lines in `/etc/systemd/system/oip-collab.service`.
+[The server](index.mjs) uses the following defaults.
+
+| Setting | Default | Meaning |
+| --- | ---: | --- |
+| `MAX_DOC_MB` | 25 | Maximum document and WebSocket frame size in MiB |
+| `MAX_AWARENESS_KB` | 256 | Maximum presence message size in KiB |
+| `MAX_CONNS_PER_IP` | 32 | Connections per IP or IPv6 /64 |
+| `MAX_NEW_ROOMS_PER_IP_HOUR` | 60 | New rooms per IP per hour |
+| `ROOM_TTL_DAYS` | 90 | Days before an idle room expires. Use 0 to disable expiry. |
+| `SNAPSHOT_MINUTES` | 30 | Minimum interval between snapshots. Use 0 to disable snapshots. |
+| `SNAPSHOT_KEEP` | 24 | Snapshots retained per room |
 
 **The server listens on `127.0.0.1` only** (`HOST`, default `127.0.0.1`). Caddy on the same VM is
 the only way in, and the per-IP limits trust `X-Forwarded-For` only from a loopback peer, so
 port 1234 must never be reachable from outside. Caddy has to proxy to `127.0.0.1:1234`, not
 `localhost:1234` (which may resolve to `::1` first). `deploy.sh` rewrites a Caddyfile that says
-`localhost`. Set `HOST=0.0.0.0` only on a box with no proxy in front.
+`localhost`.
 
 **Optional: dedicated data disk.** The DB on the OS disk is durable (managed disk, survives
 restarts) and fine for this scale. For isolation, attach a data disk

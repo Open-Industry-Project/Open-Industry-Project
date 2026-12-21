@@ -71,14 +71,18 @@ export function collabUrl(): string {
   return linkCollabServer() ?? collabServerPref() ?? defaultCollabUrl()
 }
 
-/** the web app, where a link copied in the desktop app has to point: its own oip:// address opens nowhere else */
+/** the web app, where a link copied in a desktop app has to point: its own address opens nowhere else */
 const PUBLIC_APP_URL = 'https://www.openindustryproject.org/app/'
 
-/** `link` as someone else can open it: a page served over http(s) keeps its own address, the desktop app's goes to the web app */
+/** `link` as someone else can open it: a page served over http(s) keeps its own address, a desktop app's goes to the
+ *  web app. The native app serves its page over http too, but only to this computer. */
 export function shareableLink(link: URL): URL {
-  if (link.protocol === 'http:' || link.protocol === 'https:') return link
+  const served = link.protocol === 'http:' || link.protocol === 'https:'
+  if (served && !('__oipNative' in globalThis)) return link
   const out = new URL(PUBLIC_APP_URL)
   out.search = link.search
+  // the native app's own flag, which would stop a browser without WebGPU from falling back
+  out.searchParams.delete('webgpu')
   return out
 }
 

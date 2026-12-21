@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { shareableLink } from './collabServer'
 import {
   consumeSeedMark,
   DOC_PREFIX,
@@ -88,5 +89,23 @@ describe('seed mark', () => {
     // no sessionStorage global at all (node): must not throw, must not claim the seed
     expect(() => markRoomForSeed('e-abc')).not.toThrow()
     expect(consumeSeedMark('e-abc')).toBeNull()
+  })
+})
+
+describe('shareableLink', () => {
+  it('points a link copied in the native app at the web app', () => {
+    Object.defineProperty(globalThis, '__oipNative', { value: {}, configurable: true })
+    try {
+      expect(shareableLink(new URL('http://127.0.0.1:28173/app/?webgpu=&room=e-x')).toString())
+        .toBe('https://www.openindustryproject.org/app/?room=e-x')
+    } finally {
+      Reflect.deleteProperty(globalThis, '__oipNative')
+    }
+  })
+
+  it('keeps the address of a page served over http(s)', () => {
+    for (const href of ['https://www.openindustryproject.org/app/?room=e-x', 'http://localhost:5173/app/?room=e-x&server=ws%3A%2F%2Flocalhost%3A1234']) {
+      expect(shareableLink(new URL(href)).toString()).toBe(href)
+    }
   })
 })

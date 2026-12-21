@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 import { createPart, createSdkPart, nextId, serializeScene, setNextIdSuffix } from '../core/scene/scene'
 import { isAncestor } from '../core/scene/hierarchy'
 import { clearPackages, registerPackage } from '../core/parts/partRegistry'
+import { matchesRecord, originOf, partFingerprint, withOrigin } from '../core/parts/partOrigin'
 import type { PartPackage } from '../core/parts/partPackage'
 import { DEFAULT_SIM_HZ, SCENE_VERSION } from '../core/types'
 import type { PartInstance, SceneJSON, SdkPart, SimRate } from '../core/types'
@@ -10,18 +11,23 @@ import { applySceneDiff } from './diff'
 import {
   claimRoomBuild,
   docToScene,
+  formatMap,
   LOCAL_ORIGIN,
   makePartMap,
   metaMap,
   partsMap,
   orderArray,
   packagesMap,
+  PROGRAMS_FROM_ONE,
+  programRowsToOne,
+  readPackages,
   readRoomBuild,
   readSimHz,
   readStDoc,
   sceneToDoc,
   SIM_HZ_META,
   ST_PROGRAM_TEXT,
+  writePackage,
   writeSimHz,
   writeStDoc,
 } from './schema'
@@ -1067,5 +1073,81 @@ describe('a room holding a part this app cannot read', () => {
       }
     })
     expect(docToScene(doc).parts.map((p) => p.id)).toEqual(richScene().parts.map((p) => p.id))
+  })
+})
+
+describe("a room's program rows", () => {
+  const ROBOT: PartPackage = {
+    format: PACKAGE_FORMAT,
+    id: 't.robot',
+    name: 'robot',
+    params: { jobs: { type: 'numberList', arity: 4, default: [], program: { ops: [{ code: 1, label: 'Move', args: [{ kind: 'number' }] }] } } },
+    behavior: 'definePart({ step(){} })',
+    geometry: { kind: 'rig', links: [{ name: 'base', shape: { kind: 'box', size: [0.5, 0.5, 0.5] }, offset: [0, 0.25, 0] }], joints: [], bounds: { length: 0.5, width: 0.5, top: 0.5, bottom: 0 } },
+  }
+
+  it('moves a room seeded before then up once, and leaves a room seeded now alone', () => {
+    const placed = { ...(createSdkPart(ROBOT, 'r', [0, 0, 0]) as SdkPart) }
+    placed.params = { ...placed.params, jobs: [[0, 1, 2, 0]] }
+    const packageOf = (id: string) => (id === ROBOT.id ? ROBOT : undefined)
+    // read off the room as stored: docToScene would want the package registered
+    const jobsIn = (ydoc: Y.Doc) => (partsMap(ydoc).get('r')!.get('params') as Y.Map<unknown>).get('jobs')
+
+    const old = new Y.Doc()
+    sceneToDoc({ version: 4, parts: [placed] }, old)
+    formatMap(old).delete(PROGRAMS_FROM_ONE) // as a build from before the mark seeded it
+    programRowsToOne(old, packageOf, 'test')
+    expect(jobsIn(old)).toEqual([[1, 1, 2, 0]])
+    expect(formatMap(old).get(PROGRAMS_FROM_ONE)).toBe(true)
+    programRowsToOne(old, packageOf, 'test')
+    expect(jobsIn(old)).toEqual([[1, 1, 2, 0]])
+
+    const now = new Y.Doc()
+    sceneToDoc({ version: 4, parts: [{ ...placed, params: { ...placed.params, jobs: [[1, 1, 2, 0]] } }] }, now)
+    programRowsToOne(now, packageOf, 'test')
+    expect(jobsIn(now)).toEqual([[1, 1, 2, 0]])
+    expect(partsMap(now).size).toBe(1)
+  })
+})
+
+describe('a part reads as untouched after a trip through a room (schema.ts packageFields)', () => {
+  // What 16 built-ins look like: an empty materials list and nothing else heavy.
+  const plain: PartPackage = {
+    format: PACKAGE_FORMAT,
+    id: 'acme.plain',
+    name: 'Plain',
+    params: {},
+    behavior: 'definePart(() => ({}))',
+    geometry: { kind: 'rig', links: [{ name: 'deck', shape: { kind: 'box', size: [1, 0.1, 1] }, offset: [0, 0, 0] }], joints: [] },
+    materials: [],
+  }
+  const stamped = withOrigin(plain, 'app', partFingerprint(plain))
+  const untouched = (p: PartPackage): boolean => matchesRecord(p, originOf(p, 'app')!)
+
+  it('keeps an empty materials list, so the copy still matches the version it records', () => {
+    const doc = new Y.Doc()
+    writePackage(packagesMap(doc), stamped)
+    const [read] = readPackages(doc)
+    expect(read).toEqual(stamped)
+    expect(untouched(read!)).toBe(true)
+  })
+
+  it('gives the list back to an entry an older build wrote without it', () => {
+    const doc = new Y.Doc()
+    writePackage(packagesMap(doc), stamped)
+    packagesMap(doc).get(stamped.id)!.set('blob', '') // as that build wrote it
+    const [read] = readPackages(doc)
+    expect(read!.materials).toEqual([])
+    expect(untouched(read!)).toBe(true)
+  })
+
+  it('leaves a part alone when its record does not say it had the list', () => {
+    const { materials: _none, ...bare } = plain
+    const edited = withOrigin({ ...bare, name: 'Plain, renamed here' }, 'app', partFingerprint(plain))
+    const doc = new Y.Doc()
+    writePackage(packagesMap(doc), edited)
+    const [read] = readPackages(doc)
+    expect(read!.materials).toBeUndefined()
+    expect(untouched(read!)).toBe(false)
   })
 })
