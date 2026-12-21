@@ -1,0 +1,84 @@
+.machine-parameters {
+  padding: 12px;
+  gap: 9px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.machine-parameters fieldset {
+  min-width: 0;
+  border: none;
+  margin: 0;
+  padding: 0;
+  gap: 9px;
+}
+
+.machine-parameters .machine-field {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+
+.machine-parameter-row,
+.machine-parameter-target + .machine-parameter-target {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 8px;
+}
+
+.machine-parameter-target {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.machine-parameter-fields {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.machine-parameter-fields label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  flex: 1 1 92px;
+}
+
+.machine-parameter-products {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(122px, 1fr));
+  max-height: 120px;
+  overflow-y: auto;
+  gap: 4px;
+}
+
+.machine-parameter-products label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.machine-parameters .props-foot {
+  margin-top: 4px;
+}
+
+@media (max-width: 570px) {
+  .machine-parameters .machine-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+}
+
+.machine-indexed-variable {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(5em, 7em);
+  gap: 4px;
+  min-width: 0;
+}
+.machine-indexed-variable > * { min-width: 0; }
+.machine-parameter-target .machine-connection > input[type="number"] { flex: 0 1 7em; width: 7em; }
+
+@media (max-width: 700px) {
+  .machine-indexed-variable { grid-template-columns: minmax(0, 1fr); }
+}

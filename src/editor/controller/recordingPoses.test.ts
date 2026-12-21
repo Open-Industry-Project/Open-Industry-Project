@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { PendingRows, PoseCursor, PoseStream } from '../../core/cargoChanges'
 import type { BoxFrame } from '../../core/frame'
 import { RecordingEncoder } from '../../core/live/recording'
+import { PARCEL_VERTICES } from '../../core/parcelMesh'
 import { applyPoses, packPoses } from './recordingPoses'
 
 it('encodes the same bytes across skipped samples, a gap, a keyframe and removals', () => {
@@ -23,7 +24,7 @@ it('encodes the same bytes across skipped samples, a gap, a keyframe and removal
     const f = { ...frame, simTime: t, tags: { sensor: { active: t > 1 } } }
     stream.publish(f, moved && Uint32Array.from(moved))
     if (!delivered) return
-    pending.add(cursor.read(f))
+    pending.addPublished(cursor.read(f))
     if (!sample) return
     const rows = pending.take(f.count)
     const patch: Partial<BoxFrame> = { ...f }
@@ -31,7 +32,7 @@ it('encodes the same bytes across skipped samples, a gap, a keyframe and removal
     if (poses) expect(patch.positions).toBeUndefined()
     Object.assign(mirror, structuredClone(patch))
     if (poses) applyPoses(mirror, poses)
-    expect(sparse.encode(mirror, null, t === 6, 100000, rows)).toEqual(full.encode(f, null, t === 6, 100000))
+    expect(sparse.encode(mirror, null, t === 6, 100000, rows, patch)).toEqual(full.encode(f, null, t === 6, 100000))
     return rows
   }
   expect(observe(0)).toBeUndefined()
@@ -44,9 +45,39 @@ it('encodes the same bytes across skipped samples, a gap, a keyframe and removal
   observe(3, [5, 31], false, false)
   frame.positions[3 * 9] = 3
   expect(observe(4, [9, 31])).toEqual(Uint32Array.of(5, 9, 31))
+  frame.deformations = [{ id: 1, positions: new Float32Array(3 * PARCEL_VERTICES) }]
+  expect(observe(5, [])).toHaveLength(0)
+  frame.deformations[0]!.positions[3] = 1
   expect(observe(6, [])).toHaveLength(0)
+  frame.deformations = undefined
   frame.ids.reverse()
   frame.count--
   observe(7, undefined, false)
   expect(observe(8, [])).toBeUndefined()
+})
+
+it('skips unchanged record fields and retains their values in keyframes until explicit removal', () => {
+  const full = new RecordingEncoder()
+  const incremental = new RecordingEncoder()
+  const mirror: BoxFrame = {
+    count: 0, ids: new Uint32Array(), positions: new Float32Array(), quats: new Float32Array(),
+    halfExtents: new Float32Array(), colors: new Float32Array(), kinds: new Uint8Array(), partIds: [], simTime: 0,
+  }
+  const sample = (patch: Partial<BoxFrame>) => {
+    Object.assign(mirror, patch)
+    const watch = { Tick: mirror.simTime }
+    const expected = full.encode(mirror, watch, false, 100000)
+    const frame = { ...mirror }
+    for (const field of ['tags', 'conveyorSpeeds', 'dressings', 'shapeRefs', 'deformations']) {
+      if (!Object.hasOwn(patch, field)) Object.defineProperty(frame, field, {
+        get() { throw Error('Unexpected recording read of ' + field) },
+      })
+    }
+    expect(incremental.encode(frame, watch, false, 100000, undefined, patch)).toEqual(expected)
+  }
+  sample({ simTime: 0, tags: { eye: { hit: true } }, conveyorSpeeds: { belt: 1 }, dressings: [], shapeRefs: {}, deformations: undefined })
+  sample({ simTime: 1, lamps: { eye: { lit: true } } })
+  sample({ simTime: 5 })
+  sample({ simTime: 6, tags: undefined, conveyorSpeeds: undefined, dressings: undefined, shapeRefs: undefined })
+  sample({ simTime: 10 })
 })

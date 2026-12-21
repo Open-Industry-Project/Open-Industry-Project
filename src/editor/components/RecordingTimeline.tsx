@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { runCommand } from '../commands'
 import { watchKeysOf } from '../../core/watchTable'
-import { defineMessages, t } from '../../core/i18n'
+import { defineMessages, t, type MessageId } from '../../core/i18n'
 import type { EditorController } from '../controller'
-import { PLAYBACK_SPEEDS, ReplayRefused } from '../controller/recording'
+import { PLAYBACK_SPEEDS, recordingSaveError } from '../controller/recording'
 import { keymapRev, subscribeKeymap } from '../../core/keymap'
 import { keyHint, withKey } from '../keyHint'
 import { interventionLabel, replayCutLabel } from '../interventionLabel'
 import { PauseIcon, PlayIcon, StepIcon } from './toolbarIcons'
+import { ReplayInspector } from './ReplayInspector'
 import './recording.css'
 
 const M = defineMessages('timeline', {
@@ -31,7 +32,6 @@ const M = defineMessages('timeline', {
   format: 'Downloads run.oiprec with recorded motion, signals and events for the command-line reader.',
   replay: 'Include replay data',
   replayHint: 'Adds the project, its part code and its PLC program to the file, so the run can be replayed exactly. Share it only where the program may go.',
-  replayNone: 'No input log was captured for this run, so it cannot be saved for replay.',
   sampled: 'The first 64 Watch entries are selected when recording starts. Sampling can miss short pulses.',
   hint: 'Scrubbing pauses the simulation', close: 'Close timeline', marker: '{time} s · {message}',
   behind: 'Replay · {time} s behind live', stopped: 'Replay · {time} s before end',
@@ -54,15 +54,14 @@ function RecordingDetails({ controller, startClip }: Props & { startClip: boolea
   const [clip, setClip] = useState(() => startClip ? { from: h.start, to: h.end } : null)
   const [empty, setEmpty] = useState(false)
   const [replay, setReplay] = useState(false)
-  const [refused, setRefused] = useState(false)
+  const [refused, setRefused] = useState<MessageId>()
   const duration = h.end - h.start
   const save = async (from?: number, to?: number): Promise<'saved' | 'empty' | 'refused'> => {
-    setRefused(false)
+    setRefused(undefined)
     try {
       return (await r.save(from, to, replay)) > 0 ? 'saved' : 'empty'
     } catch (err) {
-      if (!(err instanceof ReplayRefused)) throw err
-      setRefused(true)
+      setRefused(recordingSaveError(err))
       return 'refused'
     }
   }
@@ -96,9 +95,9 @@ function RecordingDetails({ controller, startClip }: Props & { startClip: boolea
     <p>{t(M.sampled)}</p>
     {!!h.count && <>
       <p>{t(M.format)}</p>
-      <label title={t(M.replayHint)}><input type="checkbox" checked={replay} onChange={e => { setReplay(e.target.checked); setRefused(false) }} /> {t(M.replay)}</label>
+      <label title={t(M.replayHint)}><input type="checkbox" checked={replay} onChange={e => { setReplay(e.target.checked); setRefused(undefined) }} /> {t(M.replay)}</label>
       {replay && <p>{t(M.replayHint)}</p>}
-      {refused && <span role="alert">{t(M.replayNone)}</span>}
+      {refused && <span role="alert">{t(refused)}</span>}
       {!clip ? <div className="rec-actions">
         <button onClick={() => void save()}>{t(M.clip)}</button>
         <button onClick={() => { setEmpty(false); setClip({ from: h.start, to: h.end }) }}>{t(M.save)}</button>
@@ -185,7 +184,7 @@ function Track({ controller }: Props) {
   const signals = useId()
   const running = controller.store.getState().running
   const time = r.cursor
-  const progress = h.end > h.start ? (time - h.start) / (h.end - h.start) : 0
+  const progress = h.end > h.start ? Math.min(1, (time - h.start) / (h.end - h.start)) : 0
   const { playing } = r
   const delay = Math.max(0, (running ? controller.lastFrame?.simTime ?? h.end : h.end) - time)
   const position = t(running ? M.behind : M.stopped, { time: delay.toFixed(3) })
@@ -195,9 +194,13 @@ function Track({ controller }: Props) {
     let last = performance.now()
     const tick = (now: number) => {
       if (!r.playing) return
-      const next = Math.min(h.end, r.time + Math.max(0, now - last) * speed / 1000)
+      const elapsed = Math.max(0, now - last) * speed / 1000
       last = now
-      r.seek(next, next < h.end)
+      if (r.review.branch) r.review.advance(elapsed)
+      else {
+        const next = Math.min(h.end, r.time + elapsed)
+        r.seek(next, next < h.end)
+      }
       if (r.playing) request = requestAnimationFrame(tick)
     }
     request = requestAnimationFrame(tick)
@@ -248,14 +251,14 @@ function Track({ controller }: Props) {
   }, [notes, parts, start, end, r])
   const cut = controller.sim.replayCut
   const cutLabel = cut ? replayCutLabel(cut) : null
-  const watch = r.preview?.watch
+  const watch = r.review.branch ? undefined : r.preview?.watch
   const keys = watch ? watchKeysOf(watch) : []
   return <div className="rec-strip" data-review={!!r.preview}>
     <div className="rec-transport">
       <button title={withKey(t(M.previous), 'replay.previous')} aria-label={t(M.previous)} disabled={time <= start} onClick={() => runCommand('replay.previous')}><StepIcon back /></button>
       <button data-tutorial="replay-play" aria-label={t(playing ? M.pause : M.play)} title={withKey(t(playing ? M.pause : M.play), 'sim.playPause')}
         onClick={() => runCommand('replay.playPause')}>{playing ? <PauseIcon /> : <PlayIcon />}</button>
-      <button title={withKey(t(M.next), 'replay.next')} aria-label={t(M.next)} disabled={time >= end} onClick={() => runCommand('replay.next')}><StepIcon /></button>
+      <button title={withKey(t(M.next), 'replay.next')} aria-label={t(M.next)} disabled={!r.review.branch && time >= end} onClick={() => runCommand('replay.next')}><StepIcon /></button>
       <select value={speed} title={speedKeys ? `${t(M.speed)} (${speedKeys})` : t(M.speed)} aria-label={t(M.speed)} onChange={e => r.setSpeed(Number(e.target.value))}>
         {PLAYBACK_SPEEDS.map(rate => <option key={rate} value={rate}>{rate}×</option>)}
       </select>
@@ -279,11 +282,12 @@ function Track({ controller }: Props) {
     <div className="rec-status">
     {cutLabel && <span className="rec-cut-label" title={cutLabel.reason}>{cutLabel.label}</span>}
     {r.preview ? <>
-      <strong title={position} aria-label={position}>
+      {!r.review.branch && <strong title={position} aria-label={position}>
         <ReplayIcon />{t(M.reviewing)}
         <span>{delay < 0.005 ? t(M.seconds, { time: '0.00' }) : t(M.offset, { time: delay.toFixed(2) })}</span>
-      </strong>
-      {r.preview.gap && <span>{t(M.gap)}</span>}
+      </strong>}
+      <ReplayInspector recording={r} />
+      {r.preview.gap && !r.review.verified && <span>{t(M.gap)}</span>}
       {watch && keys.length > 0 && <>
         <button popoverTarget={signals} aria-label={t(M.history)} title={t(M.history)}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">

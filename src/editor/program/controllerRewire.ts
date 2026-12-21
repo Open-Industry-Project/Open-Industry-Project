@@ -7,19 +7,16 @@
 // through the scene, as one commit, so Ctrl+Z puts the wiring back in a single step.
 //
 // What it touches: a part's tag parameters (the package's `tagRef` specs) and an annotation's displayed
-// tag, when the value is exactly the old name.
+// tag, including a member or indexed element of a renamed declaration.
 
-import { packageParamSpecs } from '../../core/packageParams'
+import { tagParamKeys } from '../../core/io/controllerTag'
 import { getPackage } from '../../core/parts/partRegistry'
 import type { PartInstance, SceneJSON } from '../../core/types'
-import type { TagRename } from '../../plc/controllerEdits'
+import { tagRenamer, type TagRename } from '../../plc/controllerEdits'
 
 /** The tag parameter keys of a part: its package's `tagRef` params, or an annotation's `tag`. */
-function tagKeys(part: PartInstance): string[] {
-  if (part.type === 'annotation') return ['tag']
-  if (part.type !== 'part') return []
-  const pkg = getPackage((part as { packageId?: string }).packageId ?? '')
-  return pkg ? packageParamSpecs(pkg).filter((s) => s.kind === 'tagRef').map((s) => s.key) : []
+export function tagKeys(part: PartInstance): readonly string[] {
+  return part.type === 'annotation' ? ['tag'] : tagParamKeys(part)
 }
 
 /**
@@ -28,17 +25,17 @@ function tagKeys(part: PartInstance): string[] {
  */
 export function rewireTags(scene: SceneJSON, renames: readonly TagRename[]): { scene: SceneJSON; parts: string[] } | null {
   if (renames.length === 0) return null
-  const to = new Map(renames.map((r) => [r.from, r.to]))
+  const wireName = tagRenamer(renames)
   const changed: string[] = []
   const parts = scene.parts.map((part) => {
     const params = (part as { params?: Record<string, unknown> }).params
-    if (!params) return part
+    const pkg = part.type === 'part' ? getPackage(part.packageId) : undefined
     let next: Record<string, unknown> | null = null
     for (const key of tagKeys(part)) {
-      const v = params[key]
+      const v = params?.[key] ?? pkg?.params[key]?.default
       if (typeof v !== 'string') continue
-      const renamed = to.get(v)
-      if (renamed === undefined) continue
+      const renamed = wireName(v)
+      if (renamed === undefined || renamed === v) continue
       next ??= { ...params }
       next[key] = renamed
     }

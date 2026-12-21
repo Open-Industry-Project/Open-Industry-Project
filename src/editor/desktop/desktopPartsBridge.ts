@@ -1,10 +1,10 @@
-// The Electron shell's `window.oipParts` surface (apps/desktop/preload.cjs): the part-folder payloads and the
+// The desktop shell's `window.oipParts` surface (nativeFiles.ts -> apps/native/src/project_files/parts.rs): the part-folder payloads and the
 // typed accessor for the preload API. This is the only module that touches the browser global. A folder of parts
 // is something to import into the project's parts (editor/parts/packageSource.ts), and a library part's files are the
 // project folder's, kept by the folder sync (editor/parts/externalEditor.ts) - the shell keeps no parts of its own. On the
 // web (no window.oipParts) getOipPartsApi() returns null and every desktop entry point is an inert no-op.
 
-/** One part folder as read by the main process (apps/desktop/partsWorkspace.cjs). */
+/** One part folder as read by the desktop host (apps/native/src/project_files/parts.rs). */
 export interface PartFile {
   dir: string
   id: string
@@ -20,7 +20,7 @@ export interface WorkspaceScan {
   problems: { dir: string; message: string }[]
 }
 
-/** The surface preload.cjs exposes on window. Kept in sync with apps/desktop/preload.cjs by hand. */
+/** The surface installed on window by nativeFiles.ts. */
 export interface OipPartsApi {
   /** Pick a folder of parts and scan it (null: cancelled). The renderer imports what it finds. */
   pickWorkspace(): Promise<WorkspaceScan | null>
@@ -38,7 +38,7 @@ declare global {
   }
 }
 
-/** The desktop parts API, or null when not running inside the Electron shell (i.e. the browser). */
+/** The desktop parts API, or null when not running inside the desktop shell (i.e. the browser). */
 export function getOipPartsApi(): OipPartsApi | null {
   return typeof window !== 'undefined' && window.oipParts ? window.oipParts : null
 }

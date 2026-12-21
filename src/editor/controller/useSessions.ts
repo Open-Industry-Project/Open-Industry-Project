@@ -4,18 +4,23 @@
 
 import type { BoxFrame } from '../../core/frame'
 import { memoizeAuthoredCargoFrame } from '../../core/frame'
-import { authoredZoneCounts } from '../../core/zoneCounts'
+import { memoizeAuthoredZoneCounts } from '../../core/zoneCounts'
 import { getPackage } from '../../core/parts/partRegistry'
+import { prepareScriptCompiler, scriptCompilerReady, uncachedOipScript } from '../../core/parts/oipBackend'
+import { isOipScript } from '../../core/parts/oipSource'
 import { rigJointsJson } from '../../core/parts/partPackage'
 import { posableArraysJson } from '../../core/rig/rigPose'
 import type { PartPackage } from '../../core/parts/partPackage'
 import { IdleUseSession, idleKey, settleIdlePose, withJointRests } from '../../sim/idlePose'
+import { legacyJsCompatReady, prepareLegacyJsCompat } from '../../sim/legacyJsCompat'
 import type { SdkPart, SceneJSON } from '../../core/types'
 import type { EditorStore } from '../store/store'
 import type { EditorController } from '../controller'
 
 /** The devices a stopped-scene Use is operating, and the idle actuation preview's memo. */
 export class UseSessions {
+  pendingCompiler?: Promise<void>
+  pendingLegacy?: Promise<void>
   // Devices a stopped-scene Use is operating (C in the editor, E walking - one model, pilot.ts idleUsePart): each
   // a live instance of the device's behavior (sim/idlePose IdleUseSession) that takes the presses and is stepped
   // every frame while it moves, so a press leaves the device where a press leaves it. `key` is the (behavior +
@@ -33,6 +38,7 @@ export class UseSessions {
   readonly idlePoseKeys = new Map<string, string>()
   // the authored cargo the storing parts preview holding, reused while no cargo changed (a drag of anything else)
   readonly cargoFrame = memoizeAuthoredCargoFrame()
+  readonly zones = memoizeAuthoredZoneCounts()
   // each part's idleKey, by part object: the key carries the whole behavior source, so rebuilding it for every rig on
   // every scene change would make an edit of one part cost every rig's source
   readonly idleKeys = new WeakMap<SdkPart, { pkg: PartPackage; zones: string; key: string }>()
@@ -68,7 +74,7 @@ export function refreshIdlePoses(u: UseSessions, ec: UseSessionDeps, scene: Scen
   let cargo: BoxFrame | null = null
   const zonesOf = (part: SdkPart, pkg: PartPackage): Record<string, number> | undefined => {
     if (!pkg.holds || pkg.geometry.kind !== 'rig') return undefined
-    return authoredZoneCounts(part, pkg, (cargo ??= u.cargoFrame(scene.parts)))
+    return u.zones(part, pkg, (cargo ??= u.cargoFrame(scene.parts)))
   }
   let dropped = false
   for (const part of scene.parts) {
@@ -90,6 +96,39 @@ export function refreshIdlePoses(u: UseSessions, ec: UseSessionDeps, scene: Scen
       dropped = true
     }
     if (u.idlePoseKeys.get(part.id) === key) continue // source + params + held cargo unchanged → rig already posed
+    // A restored rig can need a joint or lamp preview before the compiler is loaded.
+    if (!scriptCompilerReady() && uncachedOipScript(pkg.behavior) &&
+        (pkg.geometry.joints.length || pkg.geometry.links.some(link => link.lamps?.length))) {
+      if (!u.pendingCompiler) {
+        const pending = u.pendingCompiler = prepareScriptCompiler()
+        void pending.then(() => {
+          if (u.pendingCompiler !== pending) return
+          u.pendingCompiler = undefined
+          refreshIdlePoses(u, ec, ec.editTargetViewScene(ec.store.getState()))
+        }, error => {
+          if (u.pendingCompiler !== pending) return
+          u.pendingCompiler = undefined
+          console.warn('Could not load OIP Script for the idle pose', error)
+        })
+      }
+      continue
+    }
+    // A restored legacy behavior.js rig loads the JS compatibility runtime on demand.
+    if (!legacyJsCompatReady() && !isOipScript(pkg.behavior)) {
+      if (!u.pendingLegacy) {
+        const pending = u.pendingLegacy = prepareLegacyJsCompat().then(() => {})
+        void pending.then(() => {
+          if (u.pendingLegacy !== pending) return
+          u.pendingLegacy = undefined
+          refreshIdlePoses(u, ec, ec.editTargetViewScene(ec.store.getState()))
+        }, error => {
+          if (u.pendingLegacy !== pending) return
+          u.pendingLegacy = undefined
+          console.warn('Could not load legacy JS part support for the idle pose', error)
+        })
+      }
+      continue
+    }
     u.idlePoseKeys.set(part.id, key)
     const params = (part as SdkPart).params ?? {}
     const pose = withJointRests(settleIdlePose(pkg.behavior, params, 0, zones, rigJointsJson(pkg.geometry), posableArraysJson(pkg.geometry)), pkg.geometry.joints, params)

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { PartChange } from '../../core/parts/partChanges'
 import type { PartInstance } from '../../core/types'
 import { defineMessages, t } from '../../core/i18n'
+import { prepareProgramCompiler } from '../../plc/controllerCompiler'
 
 const M = defineMessages('partChanges', {
   breaking: 'Breaking:',
@@ -26,25 +27,31 @@ export function useSignalImpacts(
   parts: readonly PartInstance[],
   program: string,
 ): ReadonlyMap<string, SignalImpacts> | undefined {
-  const [impactLib, setImpactLib] = useState<typeof import('../../plc/updateImpact') | null>(null)
+  const hasSignals = updates.some(({ changes }) => changes.some(c => c.impact === 'breaking' && c.subject === 'signal'))
+  const needsRefs = hasSignals && program.trim() !== ''
+  const [ready, setReady] = useState<{ lib: typeof import('../../plc/updateImpact'); refs: boolean } | null>(null)
   useEffect(() => {
+    if (!hasSignals) return
     let open = true
-    void import('../../plc/updateImpact')
-      .then((m) => open && setImpactLib(m))
-      .catch((e: unknown) => console.warn('[oip] the update-impact module failed to load', e))
+    // Review can open before Play warms the Rust text scanner. Missing
+    // references would incorrectly label a wired signal as unused.
+    void Promise.all([import('../../plc/updateImpact'), needsRefs ? prepareProgramCompiler() : null])
+      .then(([lib]) => open && setReady({ lib, refs: needsRefs }))
+      .catch((e: unknown) => console.warn('[oip] could not check signal usage for this update', e))
     return () => {
       open = false
     }
-  }, [])
+  }, [hasSignals, needsRefs])
   return useMemo(() => {
-    if (!impactLib) return undefined
+    if (!hasSignals || !ready || (needsRefs && !ready.refs)) return undefined
+    const { lib: impactLib } = ready
     const out = new Map<string, SignalImpacts>()
     for (const u of updates) {
       const byKey = impactLib.updateImpact(u.id, u.changes, parts, program)
       out.set(u.id, new Map([...byKey].map(([key, uses]) => [key, impactLib.impactText(uses)])))
     }
     return out
-  }, [impactLib, updates, parts, program])
+  }, [ready, hasSignals, needsRefs, updates, parts, program])
 }
 
 /**

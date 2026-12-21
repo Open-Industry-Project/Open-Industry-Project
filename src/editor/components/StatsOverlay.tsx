@@ -1,15 +1,30 @@
 import { useEffect, useState } from 'react'
 import type { IRenderView, RenderStats } from '../../render/api'
+import type { SimulationRuntime } from '../../sim/protocol'
 import { renderQuality } from '../../render/quality'
 import { readBenchParams } from '../bench'
 import type { EditorController } from '../controller'
+import { openAffectedParts } from '../partMigration'
 import { budgetShare, limitOf, rowMs, splitRows, useRenderMeter, useStepMeter } from '../simLoad'
 import { defineMessages, t } from '../../core/i18n'
 
 const M = defineMessages('stats', {
+  editorRate: 'editor {rate} Hz',
+  idle: 'idle',
   render: 'render',
   gpu: 'gpu',
   sim: 'sim',
+  engine: 'engine',
+  engineNative: 'Native',
+  engineWasm: 'WebAssembly',
+  engineCompatibility: 'Compatibility',
+  engineNativeHint: 'The simulation runs in the native Rust engine.',
+  engineWasmHint: 'The Rust simulation engine runs in WebAssembly.',
+  engineJavaScript: 'Placed JavaScript parts require compatibility mode.',
+  engineController: 'An external controller module requires compatibility mode.',
+  engineDiagnostics: 'The selected diagnostic settings use compatibility mode.',
+  engineScene: 'This simulation needs features available in compatibility mode.',
+  engineHandoff: 'A live change switched the simulation to compatibility mode.',
   cargo: 'cargo',
   limitedBy: 'limited by {what}',
   theSim: 'the sim',
@@ -27,6 +42,25 @@ const M = defineMessages('stats', {
 
 /** a row label's width in the monospace column, so the values line up whatever the label's length */
 const LABEL_WIDTH = 8
+
+function RuntimeIndicator({ runtime }: { runtime: SimulationRuntime }) {
+  const label = runtime.kind === 'native' ? M.engineNative : runtime.kind === 'wasm' ? M.engineWasm : M.engineCompatibility
+  const hint = runtime.kind === 'compatibility' ? {
+    javascript: M.engineJavaScript,
+    diagnostics: M.engineDiagnostics,
+    controller: M.engineController,
+    scene: M.engineScene,
+    handoff: M.engineHandoff,
+  }[runtime.reason] : runtime.kind === 'native' ? M.engineNativeHint : M.engineWasmHint
+  return (
+    <div className="stats-overlay-engine" data-testid="stats-engine" data-engine={runtime.kind} title={t(hint)}>
+      {t(M.engine).padEnd(LABEL_WIDTH)}
+      {runtime.kind === 'compatibility' && runtime.reason === 'javascript'
+        ? <button onClick={openAffectedParts}>{t(label)}</button>
+        : <span>{t(label)}</span>}
+    </div>
+  )
+}
 
 /** the per-field render overrides that make the resolved config worth stating (see below) */
 const CONFIG_OVERRIDES = ['gfx', 'dpr', 'msaa', 'overlaypass', 'nooverlaypass']
@@ -99,22 +133,17 @@ export function StatsOverlay({ frameStats, controller, view, running, simHz, tim
 
   const renderStats: FrameRenderStats = view
     ? view.getStats()
-    : { drawCalls: 0, drawPath: null, triangles: 0, cpuMs: 0, cpuTotalMs: 0, frames: 0, gpuMs: null, gpuTotalMs: null, gpuFrames: 0, refreshMs: null, missedFrames: 0, backend: null, matrixLiveParts: 0, textures: 0, geometries: 0 }
+    : { drawCalls: 0, drawPath: null, triangles: 0, cpuMs: 0, cpuTotalMs: 0, frames: 0, submittedFrames: 0, gpuMs: null, gpuTotalMs: null, gpuFrames: 0, refreshMs: null, missedFrames: 0, backend: null, matrixLiveParts: 0, textures: 0, geometries: 0 }
   const cargo = running && controller ? controller.boxCount : 0
 
-  // Every side is measured the same way: cumulative counters window-diffed against real time (simLoad.ts), so fps is
-  // the true rate, hitches included. render = the main thread producing frames, gpu = the GPU drawing them (WebGPU
-  // timestamps; "-" where there are none), sim = the sim worker (parts, PLC, physics and all, so not `physics`: that
-  // is one row of it). Each line's percentage is its time against its budget (simLoad.ts budgetShare): a frame
-  // against the display's refresh interval, a step against the time it has at this rate and speed. Over 100% is
-  // too slow, by that much. The ms beside it are what compare across monitors, rates, scenes and machines.
+  // The editor can retain a still image, and the native viewport can draw between editor ticks.
   const frame = useRenderMeter(view)
   const dt = frameStats.current.dtEma
-  // until the first window lands (half a second after mount), the view's own averaged interval
-  const fps = frame.fps ?? (dt > 0 ? 1 / dt : 0)
+  const tickHz = frame.tickHz ?? (dt > 0 ? 1 / dt : 0)
+  const fps = frame.idle ? t(M.idle) : frame.fps?.toFixed(0) ?? '-'
   // the frame budget: the display's refresh interval (frameMeter.ts RefreshEstimate), or the frame interval before there is a view
   const refreshMs = renderStats.refreshMs
-  const frameBudgetMs = refreshMs ?? (fps > 0 ? 1000 / fps : null)
+  const frameBudgetMs = refreshMs ?? (tickHz > 0 ? 1000 / tickHz : null)
   const render = frame.load === null ? null : budgetShare(frame.msPerFrame, frameBudgetMs)
   const gpu = budgetShare(frame.gpuMsPerFrame, frameBudgetMs)
   const step = useStepMeter(controller, running)
@@ -125,7 +154,9 @@ export function StatsOverlay({ frameStats, controller, view, running, simHz, tim
   const stepBudgetMs = 1000 / (runHz * timeScale)
   // paused, the worker takes no steps: its last ms per step is kept, but it costs nothing
   const sim = !running || step.load === null ? null : step.load === 0 ? 0 : (budgetShare(step.msPerStep, stepBudgetMs) ?? step.load)
-  const limit = limitOf({ render, gpu, sim }, frame.fps, refreshMs)
+  // A slow editor callback rate says little about a separate native render thread.
+  const browserHz = frame.idle || renderStats.presentedFrames !== undefined ? null : frame.tickHz
+  const limit = limitOf({ render, gpu, sim }, browserHz, refreshMs)
   const limitedBy = limit === 'sim' ? t(M.theSim) : limit === 'render' ? t(M.theMainThread) : limit === 'gpu' ? t(M.theGpu) : null
   const limitHint = limit === 'sim' ? t(M.simHint) : limit === 'render' ? t(M.mainThreadHint) : limit === 'gpu' ? t(M.gpuHint) : null
   // where the worker's time went, always while running: a share that grows is visible before it limits anything
@@ -135,7 +166,8 @@ export function StatsOverlay({ frameStats, controller, view, running, simHz, tim
 
   return (
     <div className="stats-overlay" data-testid="stats-overlay">
-      {renderStats.backend && <div className="stats-overlay-backend">{renderStats.backend}</div>}
+      {renderStats.backend && <div className="stats-overlay-backend">{(renderStats.backend === 'Native' && window.__oipNative?.graphics) || renderStats.backend}</div>}
+      {running && controller?.stepStats?.runtime && <RuntimeIndicator runtime={controller.stepStats.runtime} />}
       {/* The render config that actually took effect, shown only when it is not the plain default
           (shouldShowConfigLine). On a phone there are no devtools, so a mistyped or ignored
           ?gfx / ?dpr / ?msaa would otherwise hand you the same arm twice with nothing on screen to
@@ -146,12 +178,14 @@ export function StatsOverlay({ frameStats, controller, view, running, simHz, tim
           {renderQuality.tier} dpr{Math.min(window.devicePixelRatio, renderQuality.pixelRatioCap)} msaa
           {renderQuality.msaaSamples}{' '}
           {/* i18n-ok: render config switches as their URL flags spell them */}
-          {renderQuality.singlePass || renderStats.backend !== 'WebGPU' ? '1-pass' : '2-pass'}
+          {renderQuality.singlePass || renderStats.backend === 'WebGL' ? '1-pass' : '2-pass'}
         </div>
       )}
-      {/* fps is capped by the display's refresh rate, so it says nothing about headroom; the lines under it do */}
-      {/* i18n-ok: metric abbreviation */}
-      <div>fps     {fps.toFixed(0).padStart(5)}</div>
+      <div>
+        {/* i18n-ok: metric abbreviation */}
+        fps     {fps.padStart(5)}
+        <span className="stats-overlay-note">  {t(M.editorRate, { rate: tickHz.toFixed(0) })}</span>
+      </div>
       {render !== null && (
         <div>
           {t(M.render).padEnd(LABEL_WIDTH)}
@@ -215,7 +249,7 @@ export function StatsOverlay({ frameStats, controller, view, running, simHz, tim
               tally is the whole list, where a replayed frame counts one per bundle execute. Without the
               marker the same scene reads ~26 or ~620 with nothing to say why (RenderStats.drawPath). */}
           <div>
-            {/* i18n-ok: metric abbreviation; e2e/probes/stats-rec-marker.mjs finds the line by it */}
+            {/* i18n-ok: metric abbreviation */}
             draws {renderStats.drawCalls.toFixed(0).padStart(5)}
             {/* i18n-ok: metric abbreviation */}
             {renderStats.drawPath === 'record' && <span className="stats-overlay-note"> rec</span>}

@@ -1,4 +1,4 @@
-import initJolt from 'jolt-physics'
+import initContacts from '../../sim/contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
 import { unregisterPackage } from '../../core/parts/partRegistry'
 import { PROJECT_VERSION } from '../../core/project/project'
@@ -13,7 +13,7 @@ import { runProjectTest } from './projectTestRunner'
 // A text tag, end to end: a part writes text (ctx.writeText) that a program reads in a STRING input, and reads text
 // (ctx.readText) the program writes to a STRING output. A test states text as {"text": "..."}.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 // A scanner that publishes a label once `armed`, and shows back what the program answers with.
 const SCANNER = `
@@ -100,14 +100,14 @@ describe('a text tag between a part and a program', () => {
         { at: 0.9, tag: 'Seen', notEquals: { text: 'LOT-7A/0042' } },
       ],
     }
-    const result = runProjectTest(Jolt, project(), spec)
+    const result = runProjectTest(Contacts, project(), spec)
     expect(result.checks.filter((c) => !c.ok).map((c) => c.detail)).toEqual([])
     expect(result.ok).toBe(true)
   })
 
   it('fails a text check that does not hold, naming both texts', () => {
     const spec: TestSpec = { duration: 1, inputs: [{ at: 0.1, tag: 'Go', value: true }], checks: [{ at: 0.9, tag: 'Route', equals: { text: 'lane-99' } }] }
-    const result = runProjectTest(Jolt, project(), spec)
+    const result = runProjectTest(Contacts, project(), spec)
     expect(result.ok).toBe(false)
     expect(result.checks[0]!.detail).toContain('lane-/0')
   })
@@ -122,7 +122,7 @@ describe('a text tag between a part and a program', () => {
         { eventually: true, tag: 'Route', equals: { text: 'lane-12' } },
       ],
     }
-    const result = runProjectTest(Jolt, project(), spec)
+    const result = runProjectTest(Contacts, project(), spec)
     expect(result.checks.filter((c) => !c.ok).map((c) => c.detail)).toEqual([])
   })
 

@@ -1,7 +1,7 @@
 // The parts shelf, as the editor sees it (docs/parts-shelf.md): custom parts kept outside any project, for projects to
 // copy from. The project's own copies stay the only place its parts come from; the shelf is never read live.
 //
-// The shell owns the folder (apps/desktop/partsShelf.cjs, window.oipShelf). This module turns its listing into
+// The shell owns the folder (apps/native/src/project_files/parts.rs, window.oipShelf). This module turns its listing into
 // parts - built and checked the way every imported part is - and moves parts between the shelf and the open project:
 //
 //   copyFromShelf   a shelf part into the project's parts, stamped with the version it came from (core/parts/partShelf.ts)
@@ -10,6 +10,9 @@
 // Desktop only for now: no window.oipShelf in the browser, so getShelfApi() is null and the Catalog shows no shelf.
 
 import { registerPackage } from '../../core/parts/partRegistry'
+import { prepareScriptCompiler, uncachedOipScript } from '../../core/parts/oipBackend'
+import { isOipScript } from '../../core/parts/oipSource'
+import { prepareLegacyJsCompat } from '../../sim/legacyJsCompat'
 import { manifestOfPackage } from '../../core/parts/partPackage'
 import { validatePartPackage } from '../../core/parts/partValidate'
 import type { PartPackage } from '../../core/parts/partPackage'
@@ -40,7 +43,7 @@ interface ShelfScan {
   problems: { dir: string; message: string }[]
 }
 
-/** window.oipShelf (apps/desktop/preload.cjs). */
+/** window.oipShelf (installed by nativeFiles.ts). */
 export interface OipShelfApi {
   list(): Promise<ShelfScan>
   /** the shelf's files by name, size and change time (partsShelf.cjs shelfSignature) */
@@ -109,8 +112,11 @@ export function sameListing(a: ShelfListing, b: ShelfListing): boolean {
   return JSON.stringify(a.problems) === JSON.stringify(b.problems)
 }
 
-export async function readShelf(api: OipShelfApi): Promise<ShelfListing> {
-  return shelfListingOf(await api.list())
+export async function readShelf(api: Pick<OipShelfApi, 'list'>): Promise<ShelfListing> {
+  const scan = await api.list()
+  if (scan.parts.some(part => uncachedOipScript(part.behaviorSource))) await prepareScriptCompiler()
+  if (scan.parts.some(part => !isOipScript(part.behaviorSource))) await prepareLegacyJsCompat()
+  return shelfListingOf(scan)
 }
 
 /** The project's own copy of a part id, if it has one. */

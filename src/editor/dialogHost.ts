@@ -148,6 +148,22 @@ export function dialogHost(): HTMLElement {
   return activeDocument().body
 }
 
+/**
+ * Open the dialog of a hidden file field. A browser only does that in a window that was just clicked or typed in, so
+ * in a popped-out one a copy of the field asks and hands over the files.
+ */
+export function pickFile(field: HTMLInputElement | null): void {
+  if (!field || activeWindow() === window) return field?.click()
+  const copy = activeDocument().importNode(field)
+  copy.addEventListener('change', () => {
+    field.files = copy.files
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  for (const end of ['change', 'cancel']) copy.addEventListener(end, () => copy.remove())
+  dialogHost().append(copy)
+  copy.click()
+}
+
 /** The window a node is in (its own, not the one this script runs in). */
 export function windowOf(node: Node | null | undefined): Window {
   return node?.ownerDocument?.defaultView ?? window

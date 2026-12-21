@@ -3,7 +3,7 @@
 // document holds a module.
 
 import type { HeldModule, ProjectModule } from '../../core/project/projectModule'
-import { moduleOf, type PlcModule } from '../../plc/moduleProgram'
+import { moduleOf, type PlcModule } from '../../plc/moduleManifest'
 
 /** The document's fields this reads. */
 export interface ModuleDoc {

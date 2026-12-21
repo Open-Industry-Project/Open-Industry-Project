@@ -54,7 +54,7 @@ export function hasConnections(): boolean {
 /**
  * Whether an AI agent may drive this editor over MCP (the desktop app's agent door, docs/agent-tools.md), and the
  * address to give it. Desktop only. Main owns the server and the choice: turning it on asks in a native dialog
- * first, and the answer is remembered across launches (apps/desktop/agentDoorSetting.cjs). Help > Agent
+ * first, and the answer is remembered for the session (apps/native/src/services/mcp.rs). Help > Agent
  * Connections... opens Settings on this group.
  */
 function AgentConnectionsGroup(): ReactElement | null {

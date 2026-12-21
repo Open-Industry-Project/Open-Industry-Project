@@ -84,8 +84,8 @@ export const POPOUT_PANELS: DockPanelId[] = ['st']
 export const MAXIMIZABLE_PANELS: DockPanelId[] = ['st']
 
 /**
- * Each panel's tab label in English: the message sources, and what app/index.html's boot skeleton copies
- * (bootSkeleton.test.ts). Shown through {@link dockPanelTitle}.
+ * Each panel's tab label in English: the message sources, and what app/index.html's boot skeleton copies.
+ * Shown through {@link dockPanelTitle}.
  */
 export const DOCK_PANEL_TITLES: Record<DockPanelId, string> = {
   tree: 'Scene',

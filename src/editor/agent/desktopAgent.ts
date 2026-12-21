@@ -1,4 +1,4 @@
-// Desktop only: serve the agent tools (tools.ts) to the shell's MCP server (apps/desktop/mcpServer.cjs), so any
+// Desktop only: serve the agent tools (tools.ts) to the shell's MCP server (apps/native/src/services/mcp.rs), so any
 // MCP client the user runs can drive this editor. The shell owns the
 // transport and knows nothing of the tools; this side announces the list and answers each call.
 //
@@ -18,7 +18,7 @@ interface AgentCall {
   args: unknown
 }
 
-/** One request from main's own tools: open a folder it has decided may open, or start a new project. */
+/** The native project tools can open a granted folder or start a new project. */
 interface ShellRequest {
   id: number
   op: string
@@ -28,21 +28,23 @@ interface ShellRequest {
 /** What a call answers: the result as text (JSON unless the tool returned a string) and any images, or the error. */
 export type AgentReply = { ok: true; text: string; images?: AgentImage[] } | { ok: false; error: string }
 
-/** preload.cjs `window.oipAgent` */
+/** The native bridge installs window.oipAgent in apps/native/src/services/bridge.js. */
 interface OipAgentApi {
+  /** A native shell with an opt-in door can defer the tools chunk until the first grant. */
+  whenEnabled?(): Promise<void>
   /** announce the tool list (null withdraws it: this window no longer serves) */
   serve(tools: unknown[] | null): void
   onCall(cb: (call: AgentCall) => void): () => void
   reply(id: number, reply: AgentReply): void
   /** the page is about to reload for a reason main cannot see; main tells an agent whose call it cuts off */
   leaving?(why: string): void
-  /** main's project tools (apps/desktop/agentProjects.cjs) asking the editor to open or start a project */
+  /** native host project tools (apps/native/src/services/mcp.rs) asking the editor to open or start a project */
   onShell?(cb: (req: ShellRequest) => void): () => void
   /** capture_view: this window's pixels inside a CSS-px rectangle */
   capture?: AgentShell['capture']
-  /** import_model: a model file's bytes by absolute path */
+  /** import_asset: a model or robot file's bytes by absolute path */
   readModel?: AgentShell['readModel']
-  /** Settings > Agent connections: whether the door is open (agentDoorSetting.cjs) */
+  /** Settings > Agent connections reads the native MCP listener state. */
   doorState?(): Promise<AgentDoorState>
   /** turn the door on (main asks the person first) or off */
   setDoor?(on: boolean): Promise<AgentDoorState & { error?: string }>
@@ -75,7 +77,9 @@ export function connectDesktopAgent(store: EditorStore, controller: AgentControl
   let off: (() => void) | null = null
   let offShell: (() => void) | null = null
   const shell: AgentShell = { capture: api.capture, readModel: api.readModel }
-  void Promise.all([import('./tools'), import('./agentSession')]).then(([{ AgentImageResult, agentResultText: text, agentToolDefinitions, callAgentTool }, { AgentSession }]) => {
+  const load = () => Promise.all([import('./tools'), import('./agentSession')])
+  const loaded = api.whenEnabled ? api.whenEnabled().then(load) : load()
+  void loaded.then(([{ AgentImageResult, agentResultText: text, agentToolDefinitions, callAgentTool }, { AgentSession }]) => {
     if (cancelled) return
     const agentSession = new AgentSession(store)
     onSession?.(agentSession)

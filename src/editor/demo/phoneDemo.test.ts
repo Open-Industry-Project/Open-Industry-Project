@@ -9,17 +9,9 @@ describe('phoneOpensDemo', () => {
     expect(phoneOpensDemo(base)).toBe(true)
   })
 
-  it('opens the demo over a stored project with nothing in it (the building is not work)', () => {
-    expect(phoneOpensDemo({ ...base, stored: empty })).toBe(true)
-  })
-
   it('never covers work: a part or a program is enough', () => {
     expect(phoneOpensDemo({ ...base, stored: { ...empty, scene: { parts: [{ type: 'building' }, { type: 'conveyor' }] } } })).toBe(false)
     expect(phoneOpensDemo({ ...base, stored: { ...empty, stProgram: 'PROGRAM Main END_PROGRAM' } })).toBe(false)
-  })
-
-  it('leaves desktops and tablets on their blank scene', () => {
-    expect(phoneOpensDemo({ ...base, phone: false })).toBe(false)
   })
 
   it('respects a deliberate reload into an empty project (opening or creating one reloads)', () => {

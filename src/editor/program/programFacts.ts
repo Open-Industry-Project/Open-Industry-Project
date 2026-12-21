@@ -7,12 +7,15 @@
 // (the agent's get_problems, a unit test).
 
 import type { Controller } from '../../core/controller'
+import type { ArrayPort } from '../../plc/arrayPorts'
 import { controllerDiagnostics, controllerRuns, controllerSource, runnableSource, type ControllerDiagnostics } from '../../plc/controller'
 import { compile } from '../../plc/compile'
+import { controllerCompiler } from '../../plc/controllerCompiler'
+import { machineRuns } from '../../plc/machineControllers'
+import { deviceProgram } from '../../plc/deviceLink'
 import { LocalPlcLink, valueKinds, type ValueKind } from '../../plc/link/plcLink'
-import { moduleDeclarations, type PlcModule } from '../../plc/moduleProgram'
+import { moduleDeclarations, type PlcModule } from '../../plc/moduleManifest'
 import { surfaceOf, type ProgramSurface } from '../../plc/programSurface'
-import { parseStructure } from '../../plc/structure'
 import { StError, type CompiledProgram, type TaskInfo } from '../../plc/types'
 
 /** What to work the facts out for. */
@@ -71,14 +74,17 @@ const compileNow: Build = (text) => {
 
 // The checker's answer is kept against what was checked: the panel collects on every scene commit, and a commit that
 // leaves the program alone must not check it again. The table is compared by value (the default one is minted fresh).
-let checked: { key: string; found: ControllerDiagnostics } | null = null
+let checked: { key: string; backend: ReturnType<typeof controllerCompiler>; found: ControllerDiagnostics } | null = null
 function checkedFor(source: string, controller: Controller | null, defaultName: string | undefined): ControllerDiagnostics {
   const key = JSON.stringify([controller, source, defaultName ?? null])
-  if (checked?.key !== key) checked = { key, found: controllerDiagnostics(source, controller, defaultName !== undefined ? { defaultName } : {}) }
+  const backend = controllerCompiler()
+  if (checked?.key !== key || checked.backend !== backend) {
+    checked = { key, backend, found: controllerDiagnostics(source, controller, defaultName !== undefined ? { defaultName } : {}) }
+  }
   return checked.found
 }
 
-function runFacts(build: () => { program: CompiledProgram | null; error: unknown }, tags: readonly string[]): RunFacts {
+function runFacts(build: () => { program: CompiledProgram | null; error: unknown }, tags: readonly string[], qualifiedOnly = false): RunFacts {
   let built: { program: CompiledProgram | null; error: unknown }
   try {
     built = build()
@@ -91,7 +97,7 @@ function runFacts(build: () => { program: CompiledProgram | null; error: unknown
     return { surface: null, kinds: {}, tasks: [], error: error === null ? null : { message, ...(error instanceof StError ? { offset: error.pos.offset } : {}) } }
   }
   // (from each tag's declaration where that says, and the value table only for one it cannot answer: plcLink.ts)
-  const kindOf = valueKinds(new LocalPlcLink(program))
+  const kindOf = valueKinds(new LocalPlcLink(program, undefined, qualifiedOnly))
   const kinds: Record<string, ValueKind> = {}
   for (const tag of tags) {
     const kind = kindOf(tag)
@@ -100,16 +106,51 @@ function runFacts(build: () => { program: CompiledProgram | null; error: unknown
   return { surface: surfaceOf(program), kinds, tasks: program.tasks.map((t) => ({ ...t, programs: [...t.programs] })), error: null }
 }
 
+function runFactsForText(text: string, build: Build, tags: readonly string[], qualifiedOnly = false): RunFacts {
+  if (build === compileNow && !qualifiedOnly) {
+    const fast = controllerCompiler()?.surface(text, tags)
+    if (fast) return { surface: fast.surface, kinds: fast.kinds, tasks: fast.tasks, error: null }
+  }
+  return runFacts(() => build(text), tags, qualifiedOnly)
+}
+
+/** Read the same separate programs as Play. A device's variables enter the project
+ * under their bound machine or PLC name, even if the supervisor has no source. */
+export function lineFacts(source: string, table: Controller, tags: readonly string[], build: Build = compileNow): RunFacts {
+  const surface: ProgramSurface = { inputs: [], outputs: [], bindable: [], aliases: [], vars: {}, wide: {} }
+  const arrays: ArrayPort[] = []
+  const kinds: Record<string, ValueKind> = {}
+  const tasks: TaskInfo[] = []
+  try {
+    const runs = machineRuns({ source, controller: null, table }, table)
+    for (const run of runs) {
+      const data = runFacts(() => {
+        const built = build(run.source)
+        return run.device && built.program ? { program: deviceProgram(built.program, run.device), error: null } : built
+      }, tags, !run.projectAliases)
+      if (!data.surface) return data
+      const own = data.surface
+      surface.inputs.push(...own.inputs)
+      surface.outputs.push(...own.outputs)
+      surface.bindable.push(...own.bindable)
+      for (const port of own.arrayPorts ?? []) arrays.push(run.projectAliases ? port : { ...port, alias: undefined })
+      if (run.projectAliases) surface.aliases.push(...own.aliases)
+      Object.assign(surface.vars, own.vars)
+      Object.assign(surface.wide, own.wide)
+      Object.assign(kinds, data.kinds)
+      for (const task of data.tasks) tasks.push(run.machinePlc ? { ...task, name: run.machinePlc + '::' + task.name } : task)
+    }
+    if (arrays.length) surface.arrayPorts = arrays
+    return { surface, kinds, tasks, error: null }
+  } catch (error) {
+    return { surface: null, kinds: {}, tasks: [], error: { message: error instanceof Error ? error.message : String(error) } }
+  }
+}
+
 /** Where each task's INTERVAL value is written, in a program that declares its own CONFIGURATION. */
 function intervalsOf(source: string): Record<string, number> {
-  // Read off the shared parse (plc/structure.ts), which the table was worked out from and is kept: checking the
-  // program again for this read all of it a third time. A program that does not read has no task to place.
-  const out: Record<string, number> = {}
-  for (const t of parseStructure(source).ast?.configuration?.tasks ?? []) {
-    const at = t.args.find((a) => a.name.toUpperCase() === 'INTERVAL')?.value.pos.offset
-    if (at !== undefined) out[t.name] = at
-  }
-  return out
+  const sec = controllerCompiler()?.sections(source)
+  return sec && !sec.hasError ? sec.intervals : {}
 }
 
 /** The facts for `args`. `build` compiles a text (kept, on the page, in the copy its other readers use). */
@@ -125,13 +166,14 @@ export function programFactsOf(args: FactsArgs, build: Build = compileNow): Prog
   // controllerRuns): the default one's is the program, and each other one's is checked against its own tags.
   const runs = controller ? controllerRuns(source, controller, 0, { ...(args.defaultName !== undefined ? { defaultName: args.defaultName } : {}), simulated: [...args.simulated] }) : []
   const mainTable = runs.find((r) => r.controller === null)?.table ?? controller
-  const main = source.trim() === '' ? null : runFacts(() => build(controllerSource(source, mainTable)), args.tags[''] ?? [])
+  const main = mainTable?.devices?.length ? lineFacts(source, mainTable, args.tags[''] ?? [], build)
+    : !source.trim() ? null : runFactsForText(controllerSource(source, mainTable), build, args.tags[''] ?? [])
   const periodic = main?.tasks.some((t) => t.kind === 'periodic') ?? false
   const others: ProgramFacts['others'] = []
   if (main?.surface) {
     for (const r of runs) {
       if (r.controller === null) continue
-      others.push({ controller: r.controller, ...runFacts(() => build(runnableSource(r.source, r.table)), args.tags[r.controller] ?? []) })
+      others.push({ controller: r.controller, ...runFactsForText(runnableSource(r.source, r.table), build, args.tags[r.controller] ?? []) })
     }
   }
   return {

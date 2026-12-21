@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { partToOippartBytes } from '../../core/parts/partArchive'
 import type { LibraryVersion } from '../../core/parts/partLibrary'
 import { partFingerprint } from '../../core/parts/partOrigin'
 import { sha256HexOfBytes } from '../../core/sha256'
 import { buildPackage } from '../../sim/buildPackage'
-import { downloadVersion, libraryUrls, readLibrary } from './partLibraries'
+import { downloadVersion, readLibrary } from './partLibraries'
+import { addedLibraryUrls, libraryUrls, OFFICIAL_PART_LIBRARIES, setLibraryUrls, setOfficialLibraryOn } from './partLibraryUrls'
 
 const INDEX_URL = 'https://parts.example/oip.test/index.json'
 
@@ -26,12 +27,6 @@ async function listed(part = PART): Promise<{ bytes: Uint8Array; version: Librar
   const bytes = await partToOippartBytes(part)
   return { bytes, version: { file: 'oip.block/a.oippart', sha256: sha256HexOfBytes(bytes), fingerprint: partFingerprint(part), sdk: 1, published: '2026-10-17' } }
 }
-
-describe('libraryUrls', () => {
-  it('reads ?library= links for the session, keeping only http(s)', () => {
-    expect(libraryUrls(`?library=${encodeURIComponent(INDEX_URL)}&library=javascript:alert(1)`)).toEqual([INDEX_URL])
-  })
-})
 
 describe('readLibrary', () => {
   it('reads a valid index, and as first-party only from the project host', async () => {
@@ -68,5 +63,47 @@ describe('downloadVersion', () => {
     expect('error' in first && first.error).toMatch(/hash differs|not a valid part file/)
     const second = await downloadVersion(INDEX_URL, 'oip.block', other, server({ [url]: bytes }))
     expect('pkg' in second).toBe(true)
+  })
+})
+
+describe('libraryUrls', () => {
+  const STRUCTURE = 'https://parts.openindustryproject.org/oip.structure/index.json'
+  const MOTION = 'https://parts.openindustryproject.org/oip.motion/index.json'
+  const TEAM = 'https://parts.acme.example/acme.lines/index.json'
+
+  function fakeStorage(): Storage {
+    const m = new Map<string, string>()
+    return {
+      getItem: (k) => (m.has(k) ? m.get(k)! : null),
+      setItem: (k, v) => void m.set(k, String(v)),
+      removeItem: (k) => void m.delete(k),
+      clear: () => m.clear(),
+      key: (i) => [...m.keys()][i] ?? null,
+      get length() {
+        return m.size
+      },
+    } as Storage
+  }
+
+  beforeEach(() => vi.stubGlobal('localStorage', fakeStorage()))
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reads a ?library= link alone and rejects javascript: URLs', () => {
+    expect(libraryUrls(`?library=${encodeURIComponent(TEAM)}&library=javascript:alert(1)`, [STRUCTURE])).toEqual([TEAM])
+  })
+
+  it("reads the official libraries left on, then the viewer's own", () => {
+    setLibraryUrls([TEAM, TEAM])
+    expect(addedLibraryUrls()).toEqual([TEAM])
+    expect(libraryUrls('', [STRUCTURE, MOTION])).toEqual([STRUCTURE, MOTION, TEAM])
+    setOfficialLibraryOn(MOTION, false)
+    expect(libraryUrls('', [STRUCTURE, MOTION])).toEqual([STRUCTURE, TEAM])
+    setOfficialLibraryOn(MOTION, true)
+    expect(libraryUrls('', [STRUCTURE, MOTION])).toEqual([STRUCTURE, MOTION, TEAM])
+  })
+
+  it('is empty with nothing configured, and names only https libraries as official', () => {
+    expect(libraryUrls('', [])).toEqual([])
+    expect(OFFICIAL_PART_LIBRARIES.every((u) => u.startsWith('https://'))).toBe(true)
   })
 })

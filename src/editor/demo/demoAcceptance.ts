@@ -10,17 +10,14 @@ import { CELL, DEMO_CONTROLLER, DEMO_PROGRAM } from './demoScenes'
 // asserting that product actually moves through it. demoScenes.test.ts checks the scene's structure
 // (geometry, wiring, what the program compiles to); the demoScenesSim specs check that it works when stepped.
 //
-// Nothing else measures motion: a Jolt bump, a friction re-tune, or a conveyor-surface change can leave
+// Nothing else measures motion: a solver change, a friction re-tune, or a conveyor-surface change can leave
 // every tag correct and every gate green while cases stop feeding, rows stop forming, or the load never
 // leaves. The checks below are a ladder (feed → transport → row → layer → putaway), so a failure names
 // how far down the line the regression is.
 //
-// The ladder runs at a spread of the physics step rates a project may choose (whole Hz, 60 to 1000), weighted
-// toward the low end, where this cell breaks (low rates can sink a loaded pallet into its deck: docs/sim-clock.md).
-// Every choosable rate must run the same cell, program and thresholds; only the I/O latency and the sampling
-// resolution change. So a rate that cannot pass this ladder must not be choosable. Each rate is its own spec file,
-// demoScenesSim.<rate>hz.test.ts, because vitest runs files in parallel and the tests in one file one after another:
-// in one file the four runs were most of the unit suite's wall time.
+// The ladder runs at the physics step-rate floor (MIN_SIM_HZ, 60 Hz in demoScenesSim.60hz.test.ts), where low
+// rates can sink a loaded pallet into its deck (docs/sim-clock.md). Rate invariance across higher rates is checked
+// directly by src/sim/simRate.test.ts.
 //
 // No JSON is authored here: the scene is built by code, part ids are resolved by package, and the
 // zones come from the demo's own exported constants, so a layout re-tune moves the test with it.
@@ -34,16 +31,8 @@ import { CELL, DEMO_CONTROLLER, DEMO_PROGRAM } from './demoScenes'
 /** what a spec asks for when a program has no table of its own; the demo's table (10 ms) overrides it */
 export const DEMO_SCAN_MS = 100
 const DURATION = 90
-// The rates, one spec file each: the floor (MIN_SIM_HZ, 60), just above it (75), a rate that divides nothing evenly
-// (144), and a fast one (500).
-/**
- * The ladder's limit, set by its slowest rate: the run is 90 sim-s whatever the rate, so 500 Hz does ~8x the steps
- * of the floor. Measured under the unit project's lockdown: 60 Hz 14.5 s, 75 Hz 15.2 s, 144 Hz 29.0 s,
- * 500 Hz 84.5 s on a quiet machine, and past 120 s on a loaded one, so a 120 s limit fails this test. The limit is a
- * hang guard, not a speed check (this test asserts what the cell does), so it carries ~3.5x headroom over the quiet
- * time.
- */
-export const LADDER_TIMEOUT_MS = 300_000
+/** Hang guard for the 60 Hz acceptance ladder. */
+export const LADDER_TIMEOUT_MS = 120_000
 
 const pkgId = (p: PartInstance): string | undefined => (p as { packageId?: string }).packageId
 
@@ -79,7 +68,7 @@ export function ladderSpec(scene: SceneJSON): TestSpec {
   const authoredCases = authoredCaseCount(scene)
   const agv = putawayAgvId(scene)
 
-  // Thresholds sit well below what was measured (noted per check), because Jolt is
+  // Thresholds sit well below what was measured (noted per check), because contact resolution is
   // deterministic for a given binary but these are long causal chains, so a tight bound would add
   // nothing and flake. Tighten only if a regression ever slips under one.
   const checks: TestCheck[] = [

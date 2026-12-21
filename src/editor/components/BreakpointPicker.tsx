@@ -1,12 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { watchHas } from '../../core/watchTable'
+import { resolveWatchBit } from '../../core/watchKeys'
 import { defineMessages, t } from '../../core/i18n'
-import { deviceTags } from '../../plc/bindings'
 import type { EditorController } from '../controller'
 import { setIntervalOnScreen } from '../dialogHost'
 import { readyModule } from '../program/plcModule'
 import { surfaceFor } from '../program/programWorkerClient'
-import { suggestWatchNames } from '../program/watchSuggest'
+import { breakpointOwners } from '../program/breakpointParts'
 import { breakpointTags, type BreakpointTags } from '../program/breakpointTags'
 
 const M = defineMessages('breakpointPicker', {
@@ -28,25 +28,11 @@ export function useBreakpointTags(controller: EditorController, enabled = true) 
     void surfaceFor({ source, controller: table, scanMs, module }).then(surface => {
       if (active) setTags(breakpointTags(surface, live ? controller.plcWatch : null, controller.plcAliases))
     }).catch(() => {
-      if (active) setTags(breakpointTags(null, live ? controller.plcWatch : null))
+      if (active) setTags(breakpointTags(null, live ? controller.plcWatch : null, controller.plcAliases))
     })
     return () => { active = false }
   }, [controller, live, source, table, scanMs, module, enabled])
-  const owners = useMemo(() => {
-    const map = new Map<string, Set<string>>()
-    if (!tags) return map
-    for (const device of deviceTags(state.scene.parts)) {
-      if (!device.enabled) continue
-      for (const field of device.fields) {
-        const key = tags.resolve(field.value)
-        if (!key) continue
-        const uses = map.get(key) ?? new Set<string>()
-        uses.add(device.name || device.id)
-        map.set(key, uses)
-      }
-    }
-    return map
-  }, [state.scene.parts, tags])
+  const owners = useMemo(() => tags && breakpointOwners(state.scene.parts, tags.binding), [state.scene.parts, tags])
   return { controller, tags, owners }
 }
 
@@ -65,14 +51,12 @@ export function BreakpointPicker({ catalog, value, change }: {
   const query = value.trim().toLowerCase()
   const { rows, more } = useMemo(() => {
     if (!open || !tags) return { rows: [], more: 0 }
-    const { shown, more } = query ? suggestWatchNames(tags.index, query, new Set(), 60)
-      : { shown: tags.index.names.slice(0, 60), more: Math.max(0, tags.index.names.length - 60) }
-    const rows = shown.map(key => ({ key, group: tags.inputs.has(key) ? 'inputs' as const
-      : tags.outputs.has(key) ? 'outputs' as const : 'internal' as const }))
+    const { shown, more } = tags.suggest(query)
+    const rows = shown.map(key => ({ ...tags.describe(key), devices: owners?.(key) }))
     const order = [...new Set(rows.map(r => r.group))]
     rows.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
     return { rows, more }
-  }, [open, tags, query])
+  }, [open, tags, query, owners])
   useEffect(() => {
     if (!open) return
     setImage(controller.plcWatch)
@@ -136,17 +120,16 @@ export function BreakpointPicker({ catalog, value, change }: {
       }} />
     {open && <div ref={list} className="break-list" id={id} role="listbox" onMouseDown={e => e.preventDefault()}>
       {!rows.length && <p>{t(tags ? M.none : M.loading)}</p>}
-      {rows.map(({ key, group }, i) => {
+      {rows.map(({ key, group, range, devices }, i) => {
         const at = key.toLowerCase().indexOf(query)
-        const v = image && watchHas(image, key) ? image[key] : undefined
-        const devices = [...(owners.get(key) ?? [])].join(', ')
+        const v = image && watchHas(image, key) ? image[key] : image ? resolveWatchBit(image, key)?.value : undefined
         return <div key={key}>
           {rows[i - 1]?.group !== group && <h4>{t(M[group])}</h4>}
           <div role="option" id={id + '-' + i} aria-selected={active === i} onClick={() => choose(key)}>
-            <span title={key}>{query ? <>{key.slice(0, at)}<mark>{key.slice(at, at + query.length)}</mark>{key.slice(at + query.length)}</> : key}
+            <span title={key}>{query && at >= 0 ? <>{key.slice(0, at)}<mark>{key.slice(at, at + query.length)}</mark>{key.slice(at + query.length)}</> : key}
               {devices && <small title={devices}>{devices}</small>}
             </span>
-            <small>{tags?.type(key)}</small>
+            <small>{tags?.type(key)} {range}</small>
             {v !== undefined && <code>{typeof v === 'boolean' ? String(v).toUpperCase() : String(v)}</code>}
           </div>
         </div>

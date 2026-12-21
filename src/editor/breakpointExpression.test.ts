@@ -16,6 +16,19 @@ function expression(source: string): ConditionRule {
   return { id: source, test: { type: 'expression', source, predicate }, hold: 0 }
 }
 
+it('keeps exact text and signed zero for change hits across rule edits', () => {
+  const monitor = new ConditionMonitor()
+  const rule: ConditionRule = { id: 'change', hold: 0, test: { type: 'change', key: 'Code' } }
+  monitor.configure([rule])
+  const code = 'unit\0箱📦'
+  monitor.step(0, { Code: code })
+  monitor.configure([expression('Motor AND Fault'), { ...rule, name: 'Renamed' }])
+  expect(monitor.step(1, { Code: -0 })).toMatchObject({ before: code, after: -0 })
+  expect(monitor.step(2, { Code: 0 })).toMatchObject({ before: -0, after: 0 })
+  monitor.resetEdges()
+  expect(monitor.step(3, { Code: code })).toBeUndefined()
+})
+
 it('reads exact keys, handles missing values and refuses actions', () => {
   const m = new ConditionMonitor()
   m.configure([expression("Motor.Run AND NOT Fault AND Count >= -2 AND Mode = 'auto'")])
@@ -25,6 +38,15 @@ it('reads exact keys, handles missing values and refuses actions', () => {
   for (const bad of ['Count := 1', 'Start()', 'X; Y', 'foo + 2', 'NOT (', 'X AND']) {
     expect(breakpointExpression(bad)).toBeUndefined()
   }
+})
+
+it('takes a fresh baseline when the running controller changes', () => {
+  const monitor = new ConditionMonitor()
+  monitor.configure([{ id: 'watch', hold: 0, test: { type: 'change', key: 'Count' } }])
+  expect(monitor.step(0, { Count: 12 })).toBeUndefined()
+  monitor.resetEdges()
+  expect(monitor.step(1, { Count: 0 })).toBeUndefined()
+  expect(monitor.step(2, { Count: 1 })).toMatchObject({ before: 0, after: 1 })
 })
 
 it('resets interrupted holds and only fires once per continuous interval', () => {

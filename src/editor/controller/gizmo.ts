@@ -7,7 +7,6 @@ import { sweepGizmoOf } from '../../core/conveyor/sweepGizmo'
 import { curvedGizmoOf, flexPathOf, effectiveResize, isConveyorLike, partFootprint, toWorldXZ } from '../../core/parts/partGeometry'
 import type { PartInstance } from '../../core/types'
 import { junctionOpeningRows } from '../../core/junctionOpeningRows'
-import type { ResizeHandle } from '../../render/api'
 import { guardOpeningsTarget } from '../store/store'
 import type { EditorState } from '../store/store'
 import * as dragOps from './drag'
@@ -29,30 +28,13 @@ export function refreshHoverHighlight(ec: EditorController, s: EditorState, x: n
   // a pose gizmo handle beats everything below it, as it does on press (pointer.ts)
   const rigHandle = ec.singleRigGizmoId(s) ? ec.view.pickRobotHandle(x, y) : null
   ec.view.setRobotHighlight(rigHandle)
-  const shapeDot = rigHandle ? null : ec.pickShapeDot(s, x, y)
-  const gizmoHandle = !rigHandle && !shapeDot && ec.gizmoVisible(s) ? ec.view.pickGizmoHandle(x, y) : null
+  const dot = !rigHandle && s.selectedIds.length === 1 ? ec.view.pickResizeHandle(x, y) : null
+  const gizmoHandle = !rigHandle && !dot && ec.gizmoVisible(s) ? ec.view.pickGizmoHandle(x, y) : null
   ec.view.setGizmoHighlight(gizmoHandle)
-  // gizmo wins when both are under the cursor, matching begin-drag precedence (a bed-shape dot excepted)
-  const dot = shapeDot ?? (!rigHandle && !gizmoHandle && s.selectedIds.length === 1 ? ec.view.pickResizeHandle(x, y) : null)
   ec.view.setResizeHighlight(dot)
   // guard-openings mode: off a dot, the point on a guard under the pointer shows where a press would act
   const target = s.sideGuardMode && !dot ? guardOpeningsTarget(s) : null
   ec.view.setGuardWallHover(target ? dragOps.guardWallUnder(ec, s, target.id, x, y) : null)
-}
-
-/**
- * A dot that shapes the bed itself (a flex conveyor's path point or a swept deck's row) under the pointer, or
- * null. These are the resize handles that take precedence over the transform gizmo. A flex conveyor's infeed is
- * the part origin, where the gizmo pivots, so under a gizmo-first rule it could never be grabbed; the rest of
- * these sit along the bed's own +X from that origin, where the gizmo's X arrow lies, so from any distance where
- * the arrow reaches them the arrow would take the press and move the part instead of reshaping it (a swept deck
- * whose first row runs straight puts that row's extent dot right under the arrow). The dots are small, so the
- * gizmo's arrows and planes stay reachable around them.
- */
-export function pickShapeDot(ec: EditorController, s: EditorState, x: number, y: number): ResizeHandle | null {
-  if (s.selectedIds.length !== 1) return null
-  const handle = ec.view.pickResizeHandle(x, y)
-  return handle && ('flexPoint' in handle || 'sweep' in handle) ? handle : null
 }
 
 export function gizmoVisible(ec: EditorController, s: EditorState): boolean {
@@ -110,7 +92,7 @@ export function pushGizmo(ec: EditorController, s: EditorState): void {
             rotationY: 0,
             mode: nodeMode,
             space: 'local',
-            frame: [q.x, q.y, q.z, q.w],
+            frame: q,
             lockMove: nf.own.offset.map((o) => o !== null) as [boolean, boolean, boolean],
             lockRotate: nf.own.rotation !== null,
           }
@@ -150,17 +132,22 @@ export function pushGizmo(ec: EditorController, s: EditorState): void {
       mode,
       space: s.space,
       trackball: s.trackball,
+      trackIds: [live.id],
     })
     return
   }
   let cx = 0
   let cy = 0
   let cz = 0
+  let hasLiveCargo = false
   for (const p of parts) {
     // running cargo: physics owns the body, so the authored transform is a stale spawn pose -
     // average the live positions or a banded group's gizmo anchors where the boxes started.
+    // During an active drag the transient scene drives the dragged pose instead of stale liveCargo.
     // Otherwise the footprint centre, not the data origin: conveyors anchor on the bed.
-    const c = ec.liveCargo.get(p.id)?.position ?? ec.partGizmoCenter(p)
+    const livePos = !ec.drag ? ec.liveCargo.get(p.id)?.position : undefined
+    if (livePos) hasLiveCargo = true
+    const c = livePos ?? ec.partGizmoCenter(p)
     cx += c[0]
     cy += c[1]
     cz += c[2]
@@ -185,6 +172,7 @@ export function pushGizmo(ec: EditorController, s: EditorState): void {
     // conveyors are yaw-only (incline is the tiltDeg param, never transform pitch/roll);
     // any conveyor in the selection locks the tilt rings so a drag can't tilt it.
     rotateYawOnly: parts.some((p) => isConveyorLike(p)),
+    ...(hasLiveCargo ? { trackIds: parts.map((p) => p.id) } : {}),
   })
 }
 

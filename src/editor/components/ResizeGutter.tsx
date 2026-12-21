@@ -76,6 +76,8 @@ function startResize(e: ReactPointerEvent<HTMLDivElement>, tracks: readonly Resi
     }
   })
   el.setPointerCapture(e.pointerId)
+  // The desktop window draws the scene under the docks while this is set, so a dock never uncovers an empty strip.
+  document.documentElement.dataset.resizing = ''
 
   let frame = 0
   // Coalesce to one write per frame. Pointer events can outpace the display, and each write
@@ -101,6 +103,7 @@ function startResize(e: ReactPointerEvent<HTMLDivElement>, tracks: readonly Resi
     if (frame) cancelAnimationFrame(frame)
     frame = 0
     if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
+    delete document.documentElement.dataset.resizing
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
     window.removeEventListener('pointercancel', onUp)

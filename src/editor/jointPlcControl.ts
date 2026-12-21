@@ -15,6 +15,7 @@
 //     and a BOOL empty tag, and the two params a placed copy sets: the capacity and the stored product.
 
 import type { RigJoint, RigLink } from '../core/parts/partPackage'
+import { EMPTY_OIP_PART } from '../core/parts/oipSource'
 
 /** One joint's Two positions control. `time` is the stroke time A to B, in seconds. */
 export interface TwoPositions {
@@ -135,7 +136,7 @@ const KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 export const DEFAULT_STROKE_TIME = 1
 
-/** The script with comments and whitespace removed: a new part's template reduces to this. */
+/** A blank JavaScript template with comments and whitespace removed. */
 const EMPTY_SCRIPT = 'definePart({params:{},step(ctx){},})'
 
 /** The panel's config from a behavior script, or null when the script is not one the panel wrote. */
@@ -165,6 +166,7 @@ export function readJointPlcConfig(behavior: string): JointPlcConfig | null {
 /** True when the script has nothing of its own: the new-part template, or a script the panel wrote that has not
  *  been edited by hand since. */
 export function isReplaceableBehavior(behavior: string): boolean {
+  if (behavior.replace(/\r\n/g, '\n').trimEnd() === EMPTY_OIP_PART.trimEnd()) return true
   if (readJointPlcConfig(behavior)) return !isHandEditedPanelScript(behavior)
   const code = behavior.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/\s+/g, '')
   return code === EMPTY_SCRIPT
@@ -269,20 +271,7 @@ export function jointPlcBehavior(rawPartName: string, config: JointPlcConfig, jo
     if (j && fits(c, j)) live[name] = { ...c, key: stems[name]! }
   }
   const names = Object.keys(live)
-  if (names.length === 0) {
-    if (previous) return previous
-    return [
-      `// ${partName} - a custom part. Its geometry (links/joints) lives in manifest.json; edit it in the`,
-      `// app (select a node → Inspector) or here. This script is the behavior, run every simulation tick.`,
-      `definePart({`,
-      `  params: {},`,
-      `  step(ctx) {`,
-      `    // Command joints with ctx.setJoint('name', value); read your params via ctx.params.*`,
-      `  },`,
-      `})`,
-      ``,
-    ].join('\n')
-  }
+  if (names.length === 0) return previous ?? EMPTY_OIP_PART
   const keys = jointPlcKeys(live)
   // one joint or grip area: plain labels. Several: each label names its joint, or its grip area's node.
   const label = (name: string, text: string): string => JSON.stringify(names.length > 1 ? `${nodeOf(name, live[name]!.mode)}: ${text}` : text)
@@ -536,6 +525,6 @@ export function jointPlcBehavior(rawPartName: string, config: JointPlcConfig, jo
  * the panel did not write is kept in the new script, and comes back when `config` is empty.
  */
 export function nextPanelScript(current: string, partName: string, config: JointPlcConfig, joints: readonly RigJoint[], links: readonly RigLink[] = [], keepPrevious = true): string {
-  const previous = !keepPrevious ? null : readJointPlcConfig(current) ? readPreviousScript(current) : isReplaceableBehavior(current) ? null : current
+  const previous = !keepPrevious || current === EMPTY_OIP_PART ? null : readJointPlcConfig(current) ? readPreviousScript(current) : current
   return jointPlcBehavior(partName, config, joints, links, previous)
 }

@@ -13,7 +13,7 @@
  * rather than as "it went white".
  *
  * Scope: React boundaries catch render / lifecycle / effect throws only. An error in
- * an event handler, in a promise, or inside the three.js animation loop never reaches this - those
+ * an event handler, in a promise, or inside the viewport animation loop never reaches this - those
  * leave a half-broken app rather than a blank one, and are a different problem.
  */
 import { Component } from 'react'

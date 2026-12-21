@@ -54,6 +54,8 @@ export interface StFileReportData {
   /** a transfer that carried the whole program, which says so when it has nothing to list. Absent on every other
    *  report: a notice, or one controller's file, which leaves the rest out on purpose */
   whole?: boolean
+  /** Successful replacement from a program file. The panel opens its main POU. */
+  imported?: boolean
 }
 
 const TONE: Record<StReportTone, { color: string; mark: string }> = {

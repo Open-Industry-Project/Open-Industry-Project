@@ -8,6 +8,7 @@
   justify-content: center;
   padding: 24px;
   background: rgba(0, 0, 0, 0.5);
+  -webkit-app-region: no-drag;
 }
 
 .author-dialog {
@@ -52,6 +53,59 @@
   font-size: 12px;
   color: var(--text-dim);
   line-height: 1.5;
+}
+
+.migration-backdrop {
+  z-index: 90; /* also opens over the behavior editor */
+}
+
+.migration-dialog {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.migration-dialog ol {
+  margin: 0;
+  padding-inline-start: 20px;
+}
+
+.migration-dialog li + li {
+  margin-top: 8px;
+}
+
+.migration-parts {
+  display: grid;
+  gap: 5px;
+  margin: 12px 0 8px;
+}
+
+.migration-parts button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  text-align: start;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--panel-edge);
+  border-radius: 5px;
+  padding: 7px 10px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.migration-parts button:hover {
+  border-color: var(--accent);
+}
+
+.migration-parts small {
+  display: block;
+  color: var(--text-dim);
+}
+
+.migration-parts strong {
+  white-space: nowrap;
 }
 
 /* amber, not the autosave banner's red: nothing is being lost, something is being withheld on purpose */
@@ -415,7 +469,7 @@
   align-self: center;
 }
 
-/* the one-field naming dialog (components/NameDialog.tsx): window.prompt throws in the Electron shell */
+/* the one-field naming dialog (components/NameDialog.tsx) */
 .name-dialog {
   width: min(360px, 100%);
 }

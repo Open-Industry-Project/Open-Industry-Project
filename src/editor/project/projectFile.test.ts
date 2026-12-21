@@ -3,9 +3,10 @@ import { SCENE_VERSION } from '../../core/types'
 import type { SceneJSON } from '../../core/types'
 import { createPart, serializeScene } from '../../core/scene/scene'
 import type { PartPackage } from '../../core/parts/partPackage'
-import { PROJECT_VERSION, serializeProject, validateProject } from '../../core/project/project'
+import { emptyProject, PROJECT_VERSION, serializeProject, validateProject } from '../../core/project/project'
 import type { ProjectJSON } from '../../core/project/project'
 import { buildPackage } from '../../sim/buildPackage'
+import { readNativeProject } from '../../sim/nativeProject'
 import { projectToOipBytes } from '../../core/project/projectArchive'
 import {
   PROJECT_KEY,
@@ -29,9 +30,29 @@ import {
   workingCopySuperseded,
 } from './projectFile'
 import { EditorStore } from '../store/store'
-import { markLocalAssetStoredForTest, resetLocalAssetsForTest } from './localAssets'
+import { fileSplitOff } from './projectSplit'
+import { LOCAL_ASSET_FIELD, localAssetRefs, localAssetReviver, markLocalAssetStoredForTest, resetLocalAssetsForTest, withLocalAssets } from './localAssets'
 import { bytesToBase64 } from '../../core/parts/partAssets'
 import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
+
+// Conditional mock used only by the fileSplitOff tests below so all other tests use the real documentStore.
+let mockSplitLibrary = false
+const splitFiled: string[] = []
+let splitFailOn: string | null = null
+vi.mock('./documentStore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./documentStore')>()
+  return {
+    ...actual,
+    supportsDocumentLibrary: () => (mockSplitLibrary ? true : actual.supportsDocumentLibrary()),
+    currentDocumentId: () => (mockSplitLibrary ? null : actual.currentDocumentId()),
+    writeDocument: async (id: string, project: ProjectJSON) => {
+      if (!mockSplitLibrary) return actual.writeDocument(id, project)
+      if (project.name === splitFailOn) return false
+      splitFiled.push(project.name)
+      return true
+    },
+  }
+})
 
 // A Map-backed localStorage stub (the vitest env is 'node', so there's none). projectFile + the
 // stProgram reader it calls both go through globalThis.localStorage.
@@ -113,6 +134,13 @@ describe('assembleProject', () => {
 })
 
 describe('saveStoredProject / loadStoredProject round-trip', () => {
+  it('autosaves a device PLC even with an empty line program', () => {
+    const controller = { tasks: [], programs: [], devices: [{ name: 'Cell', source: 'VAR x : ', scanMs: 20, tasks: [], programs: [] }] }
+    const project = assembleProject(sampleScene(), '', [], 'Line', 50, undefined, controller)
+    expect(saveStoredProject(project)).toEqual({ ok: true })
+    expect(loadStoredProject()).toMatchObject({ controller, stScanMs: 50, stProgram: '' })
+  })
+
   it('persists to PROJECT_KEY and reads back the active scene + program + library', () => {
     const project = assembleProject({ ...sampleScene(), packages: [samplePackage()] }, 'PROGRAM X\nEND_PROGRAM', [
       samplePackage(),
@@ -497,6 +525,9 @@ describe('an older multi-scene document', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    mockSplitLibrary = false
+    splitFiled.length = 0
+    splitFailOn = null
   })
 
   it('parkSplitOff / readParkedSplitOff / clearParkedSplitOff round-trip, appending to what is parked', () => {
@@ -578,5 +609,98 @@ describe('an older multi-scene document', () => {
     const soloStore = { getState: () => ({ collab: false }) } as unknown as Parameters<typeof importProjectText>[0]
     expect(await importProjectText(soloStore, serializeProject(one('Solo')))).toBeNull()
     expect(ls().getItem(SPLIT_OFF_KEY)).toBeNull()
+  })
+
+  it('fileSplitOff files each parked scene and unparks them all', async () => {
+    mockSplitLibrary = true
+    parkSplitOff([one('Plant - Line 2'), one('Plant - Line 3')])
+    const notices: string[] = []
+    const store = { showSaveNotice: (title: string) => void notices.push(title) } as unknown as EditorStore
+    await fileSplitOff(store)
+    expect(splitFiled).toEqual(['Plant - Line 2', 'Plant - Line 3'])
+    expect(readParkedSplitOff()).toEqual([])
+    expect(notices).toHaveLength(1)
+  })
+
+  it('fileSplitOff keeps only unfiled scenes on partial failure so retry makes no duplicate', async () => {
+    mockSplitLibrary = true
+    parkSplitOff([one('Plant - Line 2'), one('Plant - Line 3')])
+    splitFailOn = 'Plant - Line 3'
+    const notices: string[] = []
+    const store = { showSaveNotice: (title: string) => void notices.push(title) } as unknown as EditorStore
+    await fileSplitOff(store)
+    expect(splitFiled).toEqual(['Plant - Line 2'])
+    expect(readParkedSplitOff().map((p) => p.name)).toEqual(['Plant - Line 3'])
+    expect(notices).toHaveLength(1)
+
+    splitFailOn = null
+    await fileSplitOff(store)
+    expect(splitFiled).toEqual(['Plant - Line 2', 'Plant - Line 3'])
+    expect(readParkedSplitOff()).toEqual([])
+  })
+})
+
+describe('local asset hash substitution and revival', () => {
+  const model = bytesToBase64(Uint8Array.from({ length: 3000 }, (_, i) => (i * 2654435761) >>> 24))
+  const assetPkg = (id: string, data = model): PartPackage => ({
+    format: PACKAGE_FORMAT,
+    id,
+    name: id,
+    params: {},
+    behavior: 'definePart(() => ({}))',
+    geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'mesh', asset: 'body' } }], joints: [], bounds: { length: 1, width: 1, top: 1, bottom: 0 } },
+    assets: [{ id: 'body', mime: 'model/gltf-binary', data, sha256: 'x'.repeat(64) }],
+  }) as unknown as PartPackage
+
+  afterEach(() => resetLocalAssetsForTest())
+
+  it('leaves an asset embedded until its bytes are known to be stored, and leaves non-canonical base64 embedded', () => {
+    const doc = { packages: [assetPkg('a')] }
+    expect(withLocalAssets(doc)).toBe(doc)
+    markLocalAssetStoredForTest(model)
+    const odd = `${model.slice(0, 40)}\n${model.slice(40)}`
+    expect(withLocalAssets({ packages: [assetPkg('a', odd)] }).packages[0]!.assets![0]!.data).toBe(odd)
+  })
+
+  it('names a stored asset by its hash in library and scene without mutating the input document', () => {
+    const sha = markLocalAssetStoredForTest(model)
+    const doc = { packages: [assetPkg('a')], scene: { packages: [assetPkg('b')] } }
+    const out = withLocalAssets(doc)
+    for (const asset of [out.packages![0]!.assets![0]!, out.scene!.packages![0]!.assets![0]!]) {
+      expect(asset).toEqual({ id: 'body', mime: 'model/gltf-binary', sha256: 'x'.repeat(64), [LOCAL_ASSET_FIELD]: sha })
+    }
+    expect(doc.packages[0]!.assets![0]!.data).toBe(model)
+  })
+
+  it('puts bytes back exactly when revived, and reports a hash whose bytes are missing', () => {
+    const sha = markLocalAssetStoredForTest(model)
+    const text = JSON.stringify(withLocalAssets({ packages: [assetPkg('a')] }))
+    expect(text).not.toContain(model.slice(0, 200))
+    expect(localAssetRefs(text)).toEqual([sha])
+    const missing: string[] = []
+    const back = JSON.parse(text, localAssetReviver(missing)) as { packages: PartPackage[] }
+    expect(missing).toEqual([])
+    expect(back.packages[0]!.assets![0]).toEqual(assetPkg('a').assets![0])
+    resetLocalAssetsForTest()
+    const missingAfterReset: string[] = []
+    JSON.parse(text, localAssetReviver(missingAfterReset))
+    expect(missingAfterReset).toEqual([sha])
+  })
+})
+
+describe('readNativeProject', () => {
+  it('bakes a folder part once, accepts the resulting snapshot unchanged, and rejects invalid behavior', () => {
+    const raw = {
+      ...emptyProject('Imported'),
+      packages: [{
+        id: 'test.native-carton', name: 'Carton',
+        geometry: { kind: 'cargo', cargoKind: 'box', size: { length: 1, width: 1, height: 1 } },
+        behavior: 'definePart({ step() {} })',
+      }],
+    }
+    const { project } = readNativeProject(raw)
+    expect(project.packages?.[0]?.format).toBeDefined()
+    expect(readNativeProject(project).project).toEqual(project)
+    expect(() => readNativeProject({ ...raw, packages: [{ ...raw.packages[0], behavior: '!' }] })).toThrow()
   })
 })

@@ -2,9 +2,8 @@
 // scene slot, the opening view, the Focus / Follow press run and the follow badge. The bookkeeping is this
 // area's own state (CameraState, held by the controller); the store and view come in as dependencies.
 
-import { Vector3 } from 'three'
 import { partDisplayName } from '../../core/parts/partDisplayName'
-import { DEMO_OPENING_VIEW } from '../demo/demoScenes'
+import { DEMO_OPENING_VIEW } from '../demo/demoInfo'
 import { clearViewportState, persistViewportState, readViewportState } from '../store/storePrefs'
 import { takeLinkCamera } from './linkCamera'
 import { SCENE_SLOT, sceneSlotKey } from '../project/documentStore'
@@ -94,11 +93,11 @@ export function resetCamera(ec: CameraDeps): void {
 
 /** the world axis each axis view looks down, as the orbit gizmo maps them (+X right, +Y top, +Z front) */
 const AXIS_VIEWS = {
-  'view.front': new Vector3(0, 0, 1),
-  'view.rear': new Vector3(0, 0, -1),
-  'view.right': new Vector3(1, 0, 0),
-  'view.left': new Vector3(-1, 0, 0),
-  'view.top': new Vector3(0, 1, 0),
+  'view.front': [0, 0, 1],
+  'view.rear': [0, 0, -1],
+  'view.right': [1, 0, 0],
+  'view.left': [-1, 0, 0],
+  'view.top': [0, 1, 0],
 } as const
 
 export type AxisViewId = keyof typeof AXIS_VIEWS

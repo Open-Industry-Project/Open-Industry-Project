@@ -1,14 +1,14 @@
 // The Problems dock's backstop for a gap between the checker and the compiler: a program `diagnostics()` passes
-// but `compile()` refuses. There is no known case (the checker catches a function block holding itself, the last
-// one found), so `compile` is stubbed to refuse any source carrying a marker comment.
+// but the controller compiler refuses. Stub the same entry point that checks the open program.
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SIM_HZ } from '../core/types'
+import { StError } from '../plc/types'
 import { collectProblems, type ProblemsInput } from './problems'
 
 const MARK = '(* compile-gap *)'
 
-vi.mock('../plc', async (importOriginal) => {
-  const plc = await importOriginal<typeof import('../plc')>()
+vi.mock('../plc/compile', async (importOriginal) => {
+  const plc = await importOriginal<typeof import('../plc/compile')>()
   return {
     ...plc,
     compile: (source: string) => {
@@ -16,7 +16,7 @@ vi.mock('../plc', async (importOriginal) => {
       if (at < 0) return plc.compile(source)
       // with a table the compiled source has its CONFIGURATION appended, and the refusal points into that
       const offset = source.includes('END_CONFIGURATION') ? source.length - 3 : at
-      throw new plc.StError('refused by the compiler', { line: 1, col: 1, offset })
+      throw new StError('refused by the compiler', { line: 1, col: 1, offset })
     },
   }
 })

@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { setScanEngine } from '../../plc/walker'
 import { LocalPlcLink } from '../../plc/link/plcLink'
 import type { TagValue } from '../../plc/types'
 import { memoryTable } from '../../core/watchTable'
-import { builtinFor, fromClientValue, OpcUaServerSession, publishedArrays, publishedVariables, serverStatusHint, serverStatusLine } from './opcUaServer'
+import { builtinFor, fromClientValue, OpcUaServerSession, publishedArrays, publishedVariables } from './opcUaServer'
 import type { OpcUaServerHost, ServerArray, ServerNode } from './opcUaServer'
 
 const PROGRAM = `PROGRAM Main
@@ -49,7 +48,7 @@ describe('publishedVariables', () => {
   })
 
   it('does not publish a 64-bit integer, which a node could not carry exactly', () => {
-    const nodes = byName(publishedVariables(new LocalPlcLink('VAR\n  Total : LINT := 9007199254740993;\n  Count : DINT;\nEND_VAR\nCount := Count + 1;'), new Set()))
+    const nodes = byName(publishedVariables(new LocalPlcLink('VAR\n  Total : LINT := 9007199254740993;\n  Stamp : LDT;\n  Elapsed : LTIME;\n  Count : DINT;\nEND_VAR\nCount := Count + 1;'), new Set()))
     expect(Object.keys(nodes)).toEqual(['Count'])
   })
 
@@ -139,10 +138,8 @@ describe('arrays and structures', () => {
   })
 
   it("a client's write to an element or a field lands in the program, in both engines", () => {
-    for (const engine of ['typed', 'walker'] as const) {
-      const was = setScanEngine(engine)
+    for (const engine of ['typed'] as const) {
       const link = new LocalPlcLink(ARRAYS)
-      setScanEngine(was)
       link.write({ 'Enable[3]': true, 'Grid[1,2]': 7, 'M1.Run': true, 'Recs[1].Speed': 2.5, 'Big[2]': 9, 'Table[0]': 99, 'M1.Samples[1]': 5 })
       link.step({}, 0.01)
       expect(link.watch, engine).toMatchObject({ 'Enable[3]': true, 'Enable[1]': false, 'Grid[1,2]': 7, 'M1.Run': true, 'Recs[1].Speed': 2.5, 'Table[0]': 3, 'M1.Samples[1]': 5 })
@@ -166,6 +163,42 @@ describe('arrays and structures', () => {
       { name: 'M1.Samples', builtin: 4, writable: true, dims: [{ lo: 0, hi: 2 }], listed: true },
       { name: 'Table', builtin: 4, writable: false, dims: [{ lo: 0, hi: 1 }], listed: true },
     ])
+  })
+
+  it('publishes compact 10k arrays and protects the elements fed by the scene, including aliases', async () => {
+    const link = new LocalPlcLink(`PROGRAM Conveyor
+VAR_INPUT Seen : ARRAY[0..9999] OF BOOL; END_VAR
+VAR_OUTPUT Drive : ARRAY[0..9999] OF DINT; END_VAR
+Drive[9999] := 77;
+END_PROGRAM
+CONFIGURATION Cell
+  RESOURCE R ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Line WITH Fast : Conveyor;
+  END_RESOURCE
+END_CONFIGURATION`)
+    const h = fakeHost()
+    const written: Record<string, TagValue>[] = []
+    const s = new OpcUaServerSession(h.host, { port: 4843, network: false }, (v) => written.push(v), () => {})
+    const feeds = new Set(['Drive[9998]'])
+    for (let i = 0; i < 10_000; i++) feeds.add(`Seen[${i}]`)
+    const plan = link.watchPlan()!
+    const snapshot = () => memoryTable(plan.layout, plan.memory.slice(0))
+    s.publishProgram({ watch: snapshot(), aliases: link.aliases, memoryTypes: link.memoryTypes, varInfo: (name) => link.varInfo(name) }, feeds)
+    await s.start()
+    expect(h.calls.arrays.at(-1)).toEqual([
+      { name: 'Line.Drive', builtin: 6, writable: true, listed: false, dims: [{ lo: 0, hi: 9999 }] },
+      { name: 'Line.Seen', builtin: 1, writable: false, listed: false, dims: [{ lo: 0, hi: 9999 }] },
+    ])
+    link.step({}, 0.01)
+    s.update(snapshot(), true)
+    expect(h.calls.updates.at(-1)!.values['Line.Drive[9999]']).toBe(77)
+    h.write('Line.Seen[9999]', true)
+    h.write('Line.Drive[9998]', 4)
+    h.write('Line.Drive[09998]', 6)
+    h.write('Line.Drive[9999]', 8)
+    expect(written).toEqual([{ 'Line.Drive[9999]': 8 }])
+    await s.stop()
   })
 
   it('reads an array too long to list where the table keeps it, and sends what changed by element name', async () => {
@@ -291,14 +324,12 @@ describe('OpcUaServerSession', () => {
     expect(h.calls.updates.at(-1)).toEqual({ values: {}, running: true })
   })
 
-  it('names its clients, says why it could not start, and lets go of the port on stop', async () => {
+  it('tracks its clients, reports start failure, and lets go of the port on stop', async () => {
     const h = fakeHost()
     const s = new OpcUaServerSession(h.host, { port: 4843, network: false }, () => {}, () => {})
     await s.start()
     h.clients(['SCADA Client (127.0.0.1)'])
-    expect(serverStatusLine(s.status(), false)).toBe(
-      'Serving opc.tcp://127.0.0.1:4843: 1 connected (SCADA Client (127.0.0.1)), no variables yet (they are published when the program compiles). Stopped: they read as out of service until Play.',
-    )
+    expect(s.status()).toMatchObject({ state: 'serving', endpoint: 'opc.tcp://127.0.0.1:4843', clients: ['SCADA Client (127.0.0.1)'] })
     await s.stop()
     expect(h.calls.stopped).toBe(1)
     expect(s.status().state).toBe('off')
@@ -306,24 +337,6 @@ describe('OpcUaServerSession', () => {
     const taken = fakeHost('port 4843 is already in use on this machine')
     const f = new OpcUaServerSession(taken.host, { port: 4843, network: false }, () => {}, () => {})
     await f.start()
-    expect(serverStatusLine(f.status(), false)).toBe('Could not start the server: port 4843 is already in use on this machine')
-  })
-
-  it('says what to try next while no client has connected, and nothing once one has', async () => {
-    const local = fakeHost()
-    const s = new OpcUaServerSession(local.host, { port: 4843, network: false }, () => {}, () => {})
-    await s.start()
-    expect(serverStatusHint(s.status())).toBe('Only a client on this computer can connect. For a SCADA or HMI elsewhere on the network, tick Reachable from the network.')
-    local.clients(['SCADA Client (127.0.0.1)'])
-    expect(serverStatusHint(s.status())).toBeNull()
-
-    const status = { ...s.status(), clients: [], endpoint: 'opc.tcp://BENCH-PC:4843' }
-    expect(serverStatusHint(status)).toBe(
-      "In the client, connect to opc.tcp://BENCH-PC:4843 with security policy None and an anonymous login, and allow port 4843 inbound in this computer's firewall.",
-    )
-
-    const taken = new OpcUaServerSession(fakeHost('port 4843 is already in use on this machine').host, { port: 4843, network: false }, () => {}, () => {})
-    await taken.start()
-    expect(serverStatusHint(taken.status())).toMatch(/^Another program on this computer holds that port/)
+    expect(f.status()).toMatchObject({ state: 'failed', error: 'port 4843 is already in use on this machine' })
   })
 })

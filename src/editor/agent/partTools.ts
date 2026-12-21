@@ -5,7 +5,9 @@
 // project's own version of it, as an in-app edit does.
 
 import { getPackage, hasPackage, registerPackage } from '../../core/parts/partRegistry'
-import { manifestOfPackage, type PackageManifest, type PartPackage, type PartPackageGeometry, type RigLink } from '../../core/parts/partPackage'
+import { prepareScriptCompiler } from '../../core/parts/oipBackend'
+import { EMPTY_OIP_PART, isOipScript } from '../../core/parts/oipSource'
+import { manifestGeometry, manifestOfPackage, type PackageManifest, type PartPackage, type PartPackageGeometry, type RigLink } from '../../core/parts/partPackage'
 import { partFootprint } from '../../core/parts/partGeometry'
 import { partAdvice } from '../../core/parts/partAdvice'
 import { mergeRigEdits, RigMergeError } from '../../core/parts/rigMerge'
@@ -15,11 +17,15 @@ import { qApply, rigWorldPoses, type RigParams } from '../../core/rig/rigPose'
 import { createSdkPart, partIdSuffix } from '../../core/scene/scene'
 import { checkManifestAgainst, type SchemaProblem } from '../../core/manifestSchemaCheck'
 import { stepUpAxisGuess, type StepUpAxis } from '../../core/stepToGlb'
+import { prepareLegacyJsCompat } from '../../sim/legacyJsCompat'
 import { validatePart, type PartDiagnostic } from '../../sim/validatePart'
+import { PARAM_PAGE_SIZE, paramNames } from './partParams'
 import { addNewPart, setLinkMesh } from '../controller/partAuthoring'
 import { shippedAssetBytes, warmShippedAssets } from '../parts/shippedAssetCache'
 import { partSourceInFolder } from '../project/projectFolderSync'
 import type { SdkPart } from '../../core/types'
+import { URDF_TOOL_AXES } from '../../core/urdfToolAxis'
+import { runImportRobot } from './robotAgentTools'
 import {
   AGENT_LABEL,
   AgentToolError,
@@ -37,15 +43,18 @@ import {
 } from './toolKit'
 
 /** Manifest fields the app writes itself, which an agent never sets: the id is the part's identity, assets come in
- *  through import_model, and origin / sdk are the app's records of where a copy came from. */
+ *  through import_asset, and origin / sdk are the app's records of where a copy came from. */
 const APP_OWNED = ['id', 'assets', 'origin', 'sdk'] as const
 
-const BLANK_BEHAVIOR = ['definePart({', '  params: {},', '  step(ctx) {', '    // ctx.setJoint(name, value), ctx.params.*, ctx.tag(...): get_part_sdk lists the ctx surface', '  },', '})', ''].join('\n')
+const BEHAVIOR_SCHEMA = {
+  type: 'string',
+  description: 'OIP Script (oip Name { ... }). The JavaScript definePart SDK is frozen; use it only for existing JavaScript parts.',
+}
 
 function packageOrRefuse(ctx: AgentToolContext, id: string): PartPackage {
   // the registry first: it holds this project's version of a built-in, which the app's own copy would hide
   const pkg = getPackage(id) ?? knownPackages(ctx.store).find((p) => p.id === id)
-  if (!pkg) throw new AgentToolError(`no part definition '${id}' (list_catalog lists them; get_scene shows which one a placed part uses)`)
+  if (!pkg) throw new AgentToolError(`no part definition '${id}' (get_catalog lists them; get_scene shows which one a placed part uses)`)
   return pkg
 }
 
@@ -71,6 +80,21 @@ interface Checked {
 async function checkDraft(manifest: PackageManifest, behavior: string): Promise<Checked> {
   const schema = (await import('../../../packages/part-sdk/manifest.schema.json')).default as Record<string, unknown>
   const problems = checkManifestAgainst(manifest, schema)
+  if (isOipScript(behavior)) {
+    try {
+      await prepareScriptCompiler()
+    } catch (e) {
+      const message = `Could not load the OIP Script compiler. ${e instanceof Error ? e.message : String(e)}`
+      return { pkg: null, schema: problems, diagnostics: [{ kind: 'load', message }] }
+    }
+  } else {
+    try {
+      await prepareLegacyJsCompat()
+    } catch (e) {
+      const message = `Could not load legacy JS part support. ${e instanceof Error ? e.message : String(e)}`
+      return { pkg: null, schema: problems, diagnostics: [{ kind: 'load', message }] }
+    }
+  }
   try {
     const r = validatePart(manifest, behavior)
     return { pkg: r.ok && r.package ? r.package : null, schema: problems, diagnostics: r.diagnostics }
@@ -105,7 +129,7 @@ function refuseUnlessClean(c: Checked, what: string): PartPackage {
   if (c.pkg && c.schema.length === 0) return c.pkg
   const lines = [
     ...c.schema.map((p) => `schema ${p.path}: ${p.message}`),
-    ...c.diagnostics.map((d) => `${d.kind}${d.line !== undefined ? ` (line ${d.line}${d.column !== undefined ? `:${d.column}` : ''})` : ''}: ${d.message}`),
+    ...c.diagnostics.map((d) => `${d.kind}${d.code ? ` [${d.code}]` : ''}${d.line !== undefined ? ` (line ${d.line}${d.column !== undefined ? `:${d.column}` : ''})` : ''}: ${d.message}`),
   ]
   throw new AgentToolError(`${what} was not kept:\n${lines.map((l) => `- ${l}`).join('\n')}`)
 }
@@ -113,7 +137,7 @@ function refuseUnlessClean(c: Checked, what: string): PartPackage {
 function manifestPatch(args: Record<string, unknown>): Partial<PackageManifest> {
   const patch = optObj(args, 'manifest') ?? {}
   const owned = APP_OWNED.filter((k) => k in patch)
-  if (owned.length > 0) throw new AgentToolError(`the manifest's ${owned.map((k) => `'${k}'`).join(', ')} ${owned.length === 1 ? 'is' : 'are'} the app's to write (import_model adds a model)`)
+  if (owned.length > 0) throw new AgentToolError(`the manifest's ${owned.map((k) => `'${k}'`).join(', ')} ${owned.length === 1 ? 'is' : 'are'} the app's to write (import_asset adds a model)`)
   return patch as Partial<PackageManifest>
 }
 
@@ -259,11 +283,14 @@ async function sdkSymbol(asked: string): Promise<string> {
 /** The order to make a part in (the make-a-part skill's procedure), for a client that has no skills. */
 const PART_PROCEDURE = [
   'A part is done when it loads, sits where it should, and a test in a scene shows it doing its job.',
-  '1. Copy before you write: get_part_source the closest built-in and start from its manifest and script.',
-  '2. check_part every draft, then create_part or edit_part_definition. Declare params in definePart; a tag param needs its direction and ST type.',
-  '3. Look at it: add_part, then capture_view from iso and top. Check the model sits inside the footprint and the part faces the flow.',
-  '4. Prove it in a scene: run_test a spec that fails without the part doing its job, confirm it fails with the input withheld, then save_test.',
-  'Read and change a large part by its pieces: get_part_source part and lines, edit_part_definition behaviorEdits, links and joints.',
+  '1. Write new parts in OIP Script. Put fixed geometry in the manifest. Read get_part_sdk({ capabilities: "oip" }) and start from get_part_sdk({ example: "cycle-counter" }).',
+  'See array-io for 10,000 eye/lamp pairs with a shared reset and per-lane feedback and snippets.laneCounter in the capabilities for a record per lane. Use accumulation-conveyor for a sensor and drive, diffuse-sensor for a beam and blade-stop for a joint.',
+  'Build rig links in geometry (profile-rail, shelf-rack). Build procedural visual meshes in draw (roller-conveyor, belt-transfer). Check draw.commands, draw.paths and draw.limits. The roller example also covers typed functions and 3D math.',
+  'The JavaScript definePart SDK is frozen. Existing JavaScript parts still run in compatibility mode. When migrating one to OIP Script, keep the same parameters and tag names, check with check_part, and prove parity with run_test.',
+  '2. check_part every draft. Pass the example manifest, behavior and sequence to verify its outputs. For named OIP Script controllers and legacy JavaScript callbacks omit sequence and use run_test after placement. Declare params and tag directions and types in the behavior.',
+  '3. Look at it: place with apply_edits (op="add"), then capture_view from iso and top. Check the model sits inside the footprint and the part faces the flow.',
+  '4. Prove it in a scene: run_test a spec that fails without the part doing its job, confirm it fails with the input withheld, then manage_test({ action: "save" }).',
+  'Read and change a large part by its pieces: get_catalog({ id, source, lines }), save_part_definition with behaviorEdits, links and joints.',
 ]
 
 /** The no-argument answer names a guide section longer than this with its size, so an agent asks for a part of it. */
@@ -272,19 +299,29 @@ const SDK_SECTION_LARGE = 15000
 export const getPartSdk: AgentTool = {
   name: 'get_part_sdk',
   description:
-    'Read the Part SDK, for writing or changing a part definition. No arguments: the authoring guide\'s table of ' +
-    'contents. `section`: one section of the guide (a heading, or part of one: "Params", "Tier 1", "ctx members"). ' +
-    '`symbol`: the TypeScript declaration of one SDK name (definePart, PartDefinition, GeometryBuilder, SnapSpec, RigJoint...), ' +
-    'or one member of an interface as `PartContext.sense` or just `sense`. A declaration too long to send whole ' +
-    '(PartContext, ParamSpec, RigLink) answers with its member list. For a worked example, get_part_source any built-in part.',
+    'Read Part SDK docs and OIP Script specs: capabilities="oip" for syntax/limits/examples, example="<key>" for a working manifest+behavior+sequence, ' +
+    'section for an authoring-guide section (omit args for TOC), or symbol for a TypeScript SDK declaration or member.',
   inputSchema: {
     type: 'object',
-    properties: { section: { type: 'string' }, symbol: { type: 'string' } },
+    properties: {
+      section: { type: 'string' }, symbol: { type: 'string' },
+      capabilities: { type: 'string', enum: ['oip'] },
+      example: { type: 'string', description: 'example key from capabilities="oip"' },
+    },
     additionalProperties: false,
   },
   run: async (_ctx, args) => {
     const section = optStr(args, 'section')?.trim()
     const symbol = optStr(args, 'symbol')?.trim()
+    const capabilities = optStr(args, 'capabilities')
+    const example = optStr(args, 'example')
+    if (capabilities !== undefined || example !== undefined) {
+      if (section || symbol || (example !== undefined && capabilities !== undefined))
+        throw new AgentToolError('Request only one of capabilities, example, section or symbol.')
+      if (capabilities !== undefined && capabilities !== 'oip') throw new AgentToolError('Use capabilities="oip".')
+      const { oipScriptGuide, oipScriptExample } = await import('./oipScriptGuide')
+      return example === undefined ? oipScriptGuide() : oipScriptExample(example)
+    }
     if (symbol) return sdkSymbol(symbol)
     const guide = (await import('../../../docs/part-authoring-guide.md?raw')).default
     const lines = guide.split('\n')
@@ -300,7 +337,7 @@ export const getPartSdk: AgentTool = {
         sections: heads.map((h) => `${h.depth === 3 ? '  ' : ''}${h.title}`),
         // characters: one of these is better read a sub-section at a time
         large,
-        next: 'get_part_sdk({ section }) reads one; get_part_source shows any built-in part as an example.',
+        next: 'Read get_part_sdk({ capabilities: "oip" }) for OIP Script or get_part_sdk({ section }) for a guide section.',
         procedure: PART_PROCEDURE,
       }
     }
@@ -316,61 +353,38 @@ export const getPartSdk: AgentTool = {
 
 // ── reading and checking ───────────────────────────────────────────────────────────────────────────
 
-export const getPartSource: AgentTool = {
-  name: 'get_part_source',
-  description:
-    'Read a part definition the way its folder holds it: the manifest (geometry, snap, conveyor...; embedded models ' +
-    'are summarized by size), the behavior script, the params the script declares, its footprint at default params, ' +
-    'whether it is a built-in, this project\'s own, or this project\'s version of a built-in, and which placed parts use it. ' +
-    "When the project folder builds the part from a part.js, `partJs` holds that source and the command that builds it: " +
-    'the manifest and behavior are then its output. A large definition (a conveyor is 50 to 100 thousand characters) ' +
-    'answers with its outline instead: the manifest less its geometry, the rig\'s link and joint names, and the ' +
-    "script's length. `part` reads one piece: 'behavior' is the script as plain text (all of it, or `lines: [from, to]`, " +
-    "1-based), 'manifest' the whole manifest, 'outline' the outline, 'all' everything whatever its size.",
-  inputSchema: {
-    type: 'object',
-    properties: {
-      id: { type: 'string', description: 'package id, from list_catalog or a placed part\'s package' },
-      part: { type: 'string', enum: ['outline', 'manifest', 'behavior', 'all'] },
-      lines: { type: 'array', items: { type: 'integer', minimum: 1 }, minItems: 2, maxItems: 2, description: "with part 'behavior': the first and last line to read" },
-    },
-    required: ['id'],
-    additionalProperties: false,
-  },
-  run: (ctx, args) => {
-    const pkg = packageOrRefuse(ctx, str(args, 'id'))
-    const which = optStr(args, 'part')
-    if (which !== undefined && !['outline', 'manifest', 'behavior', 'all'].includes(which)) throw new AgentToolError("'part' must be one of: outline, manifest, behavior, all")
-    if (args.lines !== undefined && which !== 'behavior') throw new AgentToolError("'lines' goes with part: 'behavior'")
-    if (which === 'behavior') return behaviorLines(pkg.behavior, args.lines)
-    const manifest = readableManifest(pkg)
-    if (which === 'manifest') return manifest
-    const s = ctx.store.getState()
-    const builtIn = s.bundledPackages.some((p) => p.id === pkg.id)
-    const inLibrary = s.userPackages.some((p) => p.id === pkg.id)
-    const size = pkg.behavior.length + JSON.stringify(manifest.geometry ?? null).length
-    const outline = which === 'outline' || (which === undefined && size > SOURCE_WHOLE_MAX)
-    return {
-      id: pkg.id,
-      name: pkg.name,
-      kind: builtIn ? (inLibrary ? "this project's version of a built-in" : 'built-in (an edit makes this project\'s own version)') : inLibrary ? "this project's part" : 'embedded in the scene',
-      ...(outline
-        ? {
-            outline: `the geometry and the script are ${size} characters, so they are outlined here. part: 'behavior' reads the script (lines: [from, to] for a piece of it), part: 'manifest' the whole manifest.`,
-            manifest: { ...manifest, geometry: geometryOutline(pkg) },
-            behavior: { lines: pkg.behavior.split('\n').length, characters: pkg.behavior.length },
-          }
-        : { manifest, behavior: pkg.behavior }),
-      // the outline names the params; get_package has each one in full
-      params: outline ? Object.keys(pkg.params) : pkg.params,
-      footprint: footprintOf(pkg),
-      placed: s.scene.parts.filter((p) => p.type === 'part' && (p as SdkPart).packageId === pkg.id).map((p) => p.id),
-      ...partJsOf(pkg.id),
-    }
-  },
+/** Read a part definition's manifest, behavior script (or line slice) and outline. Used by get_catalog({ id, source }). */
+export function readPartSource(ctx: AgentToolContext, id: string, which: string | undefined, lines: unknown): unknown {
+  const pkg = packageOrRefuse(ctx, id)
+  if (which !== undefined && !['auto', 'outline', 'manifest', 'behavior', 'all'].includes(which)) throw new AgentToolError("'source' must be one of: auto, outline, manifest, behavior, all")
+  if (lines !== undefined && which !== 'behavior') throw new AgentToolError("'lines' goes with source: 'behavior'")
+  if (which === 'behavior') return behaviorLines(pkg.behavior, lines)
+  const manifest = readableManifest(pkg)
+  if (which === 'manifest') return manifest
+  const s = ctx.store.getState()
+  const builtIn = s.bundledPackages.some((p) => p.id === pkg.id)
+  const inLibrary = s.userPackages.some((p) => p.id === pkg.id)
+  const size = pkg.behavior.length + JSON.stringify(manifest.geometry ?? null).length
+  const outline = which === 'outline' || ((which === undefined || which === 'auto') && (size > SOURCE_WHOLE_MAX || Object.keys(pkg.params).length > PARAM_PAGE_SIZE))
+  return {
+    id: pkg.id,
+    name: pkg.name,
+    kind: builtIn ? (inLibrary ? "this project's version of a built-in" : 'built-in (an edit makes this project\'s own version)') : inLibrary ? "this project's part" : 'embedded in the scene',
+    ...(outline
+      ? {
+          outline: `the geometry and the script are ${size} characters, so they are outlined here. source: 'behavior' reads the script (lines: [from, to] for a piece of it), source: 'manifest' the whole manifest.`,
+          manifest: { ...manifest, geometry: geometryOutline(pkg) },
+          behavior: { lines: pkg.behavior.split('\n').length, characters: pkg.behavior.length },
+        }
+      : { manifest, behavior: pkg.behavior }),
+    ...(outline ? paramNames(pkg) : { params: pkg.params }),
+    footprint: footprintOf(pkg),
+    placed: s.scene.parts.filter((p) => p.type === 'part' && (p as SdkPart).packageId === pkg.id).map((p) => p.id),
+    ...partJsOf(pkg.id),
+  }
 }
 
-/** get_part_source answers with an outline when the geometry and the script together are longer than this (characters). */
+/** Inline the source when the parameter list fits one page and the geometry and script fit this many characters. */
 const SOURCE_WHOLE_MAX = 24000
 
 /** The script, or its lines `from` to `to` (1-based, inclusive), as plain text. */
@@ -388,7 +402,8 @@ function behaviorLines(behavior: string, range: unknown): string {
 function geometryOutline(pkg: PartPackage): Record<string, unknown> {
   const g = pkg.geometry
   if (g.kind !== 'rig') return { kind: g.kind }
-  const marks = (l: RigLink): string => [l.shape.kind, l.parent ? `under ${l.parent}` : '', l.beam ? 'beam' : '', l.zone ? 'zone' : ''].filter(Boolean).join(', ')
+  const marks = (l: RigLink): string => [l.shape.kind, l.parent ? `under ${l.parent}` : '', l.beam ? 'beam' : '', l.zone ? 'zone' : '',
+    pkg.scriptLinks?.includes(l.name) ? 'edit in behavior.oips' : ''].filter(Boolean).join(', ')
   return {
     kind: 'rig',
     links: g.links.map((l) => `${l.name} (${marks(l)})`),
@@ -416,7 +431,7 @@ function editedBehavior(text: string | undefined, args: Record<string, unknown>)
     // a script saved on Windows may hold CRLF, which an `old` copied through a client rarely does
     const find = out.includes(old) || !out.includes('\r\n') ? old : old.replace(/\r?\n/g, '\r\n')
     const count = out.split(find).length - 1
-    if (count === 0) throw new AgentToolError(`behaviorEdits[${i}].old is not in the script: copy it exactly, with its indentation (get_part_source part: 'behavior')`)
+    if (count === 0) throw new AgentToolError(`behaviorEdits[${i}].old is not in the script: copy it exactly, with its indentation (get_catalog id + source: 'behavior')`)
     if (count > 1) throw new AgentToolError(`behaviorEdits[${i}].old occurs ${count} times in the script: include more of the text around it, so it names one place`)
     out = out.replace(find, () => (find === old ? next : next.replace(/\r?\n/g, '\r\n')))
   })
@@ -428,19 +443,19 @@ function editedBehavior(text: string | undefined, args: Record<string, unknown>)
  * it, and a name the rig lacks adds a new one. A rig of many links changes by the link that differs. Undefined when
  * the call gives neither.
  */
-function patchedGeometry(geometry: PartPackageGeometry | undefined, args: Record<string, unknown>, manifestGiven: Partial<PackageManifest>): PartPackageGeometry | undefined {
+function patchedGeometry(pkg: PartPackage | null, args: Record<string, unknown>, manifestGiven: Partial<PackageManifest>): PartPackageGeometry | undefined {
   if (args.links === undefined && args.joints === undefined) return undefined
   if ('geometry' in manifestGiven) throw new AgentToolError("give 'manifest.geometry' (the whole geometry) or 'links' / 'joints' (changes to it), not both")
-  if (!geometry) throw new AgentToolError("'links' and 'joints' change an existing part's rig: give its 'id'")
+  if (!pkg) throw new AgentToolError("'links' and 'joints' change an existing part's rig: give its 'id'")
   try {
-    return mergeRigEdits(geometry, { links: args.links, joints: args.joints })
+    return mergeRigEdits(manifestGeometry(pkg), { links: args.links, joints: args.joints }, pkg.scriptLinks)
   } catch (e) {
     if (e instanceof RigMergeError) throw new AgentToolError(e.message)
     throw e
   }
 }
 
-/** The properties check_part and edit_part_definition share for a change given as its pieces. */
+/** The properties check_part and save_part_definition share for a change given as its pieces. */
 const PIECE_PROPERTIES = {
   behaviorEdits: {
     type: 'array',
@@ -452,7 +467,7 @@ const PIECE_PROPERTIES = {
 } as const
 
 /**
- * get_part_source's `partJs` for a part the project folder builds from a part.js: its text, and how to build it. The
+ * get_catalog's `partJs` for a part the project folder builds from a part.js: its text, and how to build it. The
  * manifest and behavior above are then that build's output.
  */
 function partJsOf(id: string): { partJs?: { path: string; source: string; build: string; note: string } } {
@@ -466,7 +481,7 @@ function partJsOf(id: string): { partJs?: { path: string; source: string; build:
       build: `npm run build-parts -- "${src.root.replace(/\\/g, '/')}/${dir}"`,
       note:
         'this part is built from part.js: the manifest and behavior are its output. To change it, edit part.js in the ' +
-        'project folder, run the build on that folder (in an oip-web checkout), then sync_folder. edit_part_definition ' +
+        'project folder, run the build on that folder (in an oip-web checkout), then sync_folder. save_part_definition ' +
         'changes the output only, and the next build refuses to overwrite it until the change is also in part.js.',
     },
   }
@@ -475,24 +490,26 @@ function partJsOf(id: string): { partJs?: { path: string; source: string; build:
 export const checkPart: AgentTool = {
   name: 'check_part',
   description:
-    'Check a part definition draft without keeping it: the manifest against the SDK schema (a misspelt field the ' +
-    'app would silently IGNORE), then the app\'s own bake (the behavior runs once in the determinism sandbox; the ' +
-    'rig, params and snap references are checked). Give `id` to start from an existing part and override its ' +
-    '`behavior` and/or `manifest` fields, or change it by its pieces as edit_part_definition does (`behaviorEdits`, ' +
-    '`links`, `joints`); or give a whole new `manifest` and `behavior`. Returns the problems with line numbers, and ' +
-    'on success the names of the params the script declares (get_package has each in full), the `footprint` placement ' +
-    'and snapping will read, and what the check-part CLI would say of it: `warnings` (a mistake that loads and then ' +
-    'does nothing or the wrong thing, each with its fix), `notes` (a choice with another way), and `measured` (where ' +
-    'the model and the colliders sit at rest, to hold against the footprint). Advice never refuses a part. Give `load`, ' +
-    'the cargo the part is made for, and a guide that leaves the lane narrower than it, or a solid hung lower than it ' +
-    'is tall, is a warning; without it the lanes are judged for the smallest case the app makes.',
+    'Validate a draft part without saving it (manifest schema, OIP Script or JS compile, rig advice and footprint). ' +
+    'Start from an existing id (with behaviorEdits/links/joints) or supply manifest+behavior; pass sequence to run component checkpoints and load [l,w,h] for lane clearance.',
   inputSchema: {
     type: 'object',
     properties: {
-      id: { type: 'string', description: 'an existing part to start from' },
-      manifest: { type: 'object', description: 'manifest fields: name, category, description, attribution, geometry, snap, conveyor, commsParam, holds, materials' },
-      behavior: { type: 'string', description: 'the behavior script: a definePart({...}) call' },
-      load: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'the cargo the part is made for, [length, width, height] in metres (length along the way it runs)' },
+      id: { type: 'string', description: 'existing part id to start from' },
+      manifest: { type: 'object', description: 'manifest fields to set or override' },
+      behavior: BEHAVIOR_SCHEMA,
+      sequence: {
+        type: 'array', minItems: 1,
+        description: 'checkpoint test sequence for OIP Script logic, passive rig links or declarative components',
+        items: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            params: { type: 'object' }, inputs: { type: 'object' },
+            steps: { type: 'integer', minimum: 1 }, expect: { type: 'object' },
+          },
+        },
+      },
+      load: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'target cargo size [length, width, height] in m' },
       ...PIECE_PROPERTIES,
     },
     additionalProperties: false,
@@ -505,92 +522,86 @@ export const checkPart: AgentTool = {
     const patch = optObj(args, 'manifest') ?? {}
     const behavior = editedBehavior(base?.behavior, args) ?? optStr(args, 'behavior') ?? base?.behavior
     if (behavior === undefined) throw new AgentToolError("give 'behavior' (or an 'id' to start from)")
-    const geometry = patchedGeometry(base?.geometry, args, patch)
+    const geometry = patchedGeometry(base, args, patch)
     const manifest = { id: 'user.draft', name: 'Draft', ...(base ? manifestOfPackage(base) : {}), ...patch, ...(geometry ? { geometry } : {}) } as PackageManifest
     if (!manifest.geometry) throw new AgentToolError("a new part's manifest needs 'geometry' (get_part_sdk section 'Code or a model? Decide first')")
     const c = await checkDraft(manifest, behavior)
+    const valid = c.pkg !== null && c.schema.length === 0
+    const test = valid && args.sequence !== undefined
+      ? await (await import('./checkSequence')).checkSequence(c.pkg!, args.sequence)
+      : undefined
     return {
-      ok: c.pkg !== null && c.schema.length === 0,
+      ok: valid && !test?.failures.length && !test?.omitted,
+      ...(test ? { test } : {}),
       ...(c.schema.length > 0 ? { schema: c.schema } : {}),
       ...(c.diagnostics.length > 0 ? { diagnostics: c.diagnostics } : {}),
-      ...(c.pkg ? { params: Object.keys(c.pkg.params), ...(await adviceOf(c.pkg, true, load ? [load] : [])) } : {}),
+      ...(c.pkg ? { ...paramNames(c.pkg), ...(await adviceOf(c.pkg, true, load ? [load] : [])) } : {}),
     }
   },
 }
 
 // ── authoring ──────────────────────────────────────────────────────────────────────────────────────
 
-export const createPart: AgentTool = {
-  name: 'create_part',
+export const savePartDefinition: AgentTool = {
+  name: 'save_part_definition',
   description:
-    "Make a new part definition in this project, checked as check_part checks it (refused with the " +
-    'problems otherwise). `manifest` holds geometry, snap, conveyor and the rest; without geometry the part is one ' +
-    '0.6 m box link named "body". Without `behavior` it gets an empty definePart. The id defaults to user.<name>. ' +
-    'Place it with add_part. Copy a built-in instead by passing its source from get_part_source with a new name.',
+    'Create a new part definition (omit id or pass create=true, requires name) or edit/fork an existing one (pass id with behavior/behaviorEdits, manifest, links or joints; one undo step). Validated like check_part.',
   inputSchema: {
     type: 'object',
     properties: {
-      name: { type: 'string' },
-      id: { type: 'string', description: "package id, e.g. 'user.lift-table'; must not exist yet" },
+      id: { type: 'string', description: 'existing part id to edit/fork, or new id with create=true' },
+      create: { type: 'boolean', description: 'set true when creating a new part with an explicit id' },
+      name: { type: 'string', description: 'required when creating a new part' },
       category: { type: 'string' },
       manifest: { type: 'object' },
-      behavior: { type: 'string' },
+      behavior: BEHAVIOR_SCHEMA,
+      ...PIECE_PROPERTIES,
     },
-    required: ['name'],
     additionalProperties: false,
   },
   run: async (ctx, args) => {
     assertEditable(ctx.store)
-    const name = str(args, 'name').trim()
-    const patch = manifestPatch(args)
-    let id = optStr(args, 'id')?.trim()
-    if (id !== undefined) {
-      if (hasPackage(id)) throw new AgentToolError(`'${id}' already exists: edit_part_definition changes it`)
-    } else {
-      const stem = `user.${slug(name)}`
-      const own = partIdSuffix()
-      id = `${stem}${own}`
-      for (let n = 2; hasPackage(id); n++) id = `${stem}-${n}${own}`
+    const idArg = optStr(args, 'id')?.trim()
+    const creating = idArg === undefined || optBool(args, 'create') === true
+    if (creating) {
+      if (args.behaviorEdits !== undefined || args.links !== undefined || args.joints !== undefined) {
+        throw new AgentToolError("'behaviorEdits', 'links' and 'joints' edit an existing part: omit create and pass its 'id'")
+      }
+      const name = str(args, 'name').trim()
+      const patch = manifestPatch(args)
+      let id = idArg
+      if (id !== undefined) {
+        if (hasPackage(id)) throw new AgentToolError(`'${id}' already exists: omit create to edit it`)
+      } else {
+        const stem = `user.${slug(name)}`
+        const own = partIdSuffix()
+        id = `${stem}${own}`
+        for (let n = 2; hasPackage(id); n++) id = `${stem}-${n}${own}`
+      }
+      const category = optStr(args, 'category') ?? patch.category
+      const manifest: PackageManifest = {
+        geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [0.6, 0.6, 0.6] }, offset: [0, 0.3, 0] }], joints: [] },
+        ...patch,
+        id,
+        name,
+        ...(category !== undefined ? { category } : {}),
+      }
+      const pkg = refuseUnlessClean(await checkDraft(manifest, optStr(args, 'behavior') ?? EMPTY_OIP_PART), `'${name}'`)
+      registerPackage(pkg, true)
+      ctx.store.addUserPackage(pkg)
+      return { id: pkg.id, name: pkg.name, ...paramNames(pkg), footprint: footprintOf(pkg), ...(await adviceOf(pkg)) }
     }
-    const category = optStr(args, 'category') ?? patch.category
-    const manifest: PackageManifest = {
-      geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [0.6, 0.6, 0.6] }, offset: [0, 0.3, 0] }], joints: [] },
-      ...patch,
-      id,
-      name,
-      ...(category !== undefined ? { category } : {}),
-    }
-    const pkg = refuseUnlessClean(await checkDraft(manifest, optStr(args, 'behavior') ?? BLANK_BEHAVIOR), `'${name}'`)
-    registerPackage(pkg, true)
-    ctx.store.addUserPackage(pkg)
-    return { id: pkg.id, name: pkg.name, params: Object.keys(pkg.params), footprint: footprintOf(pkg), ...(await adviceOf(pkg)) }
-  },
-}
-
-export const editPartDefinition: AgentTool = {
-  name: 'edit_part_definition',
-  description:
-    'Change a part definition: its `behavior` script and/or `manifest` fields (name, category, description, attribution, geometry, snap, ' +
-    'conveyor, commsParam, holds, materials; a field given replaces that field whole). A large script or rig is ' +
-    'changed by its pieces instead: `behaviorEdits` replaces text in the script, and `links` / `joints` change rig ' +
-    'links and joints by name. Checked as check_part checks ' +
-    'it and refused with the problems otherwise. Every placed part of this definition follows. One undo step. ' +
-    "Changing a built-in makes this project's own version of it; other projects keep the app's. A part built from a " +
-    'part.js (get_part_source says) is edited in its part.js instead: this tool changes only the build output, and says so.',
-  inputSchema: {
-    type: 'object',
-    properties: { id: { type: 'string' }, behavior: { type: 'string' }, manifest: { type: 'object' }, ...PIECE_PROPERTIES },
-    required: ['id'],
-    additionalProperties: false,
-  },
-  run: async (ctx, args) => {
-    assertEditable(ctx.store)
-    const pkg = packageOrRefuse(ctx, str(args, 'id'))
+    const pkg = packageOrRefuse(ctx, idArg!)
     const patch = manifestPatch(args)
+    const topName = optStr(args, 'name')?.trim()
+    const topCat = optStr(args, 'category')
+    const mergedPatch: Partial<PackageManifest> = { ...patch, ...(topName ? { name: topName } : {}), ...(topCat !== undefined ? { category: topCat } : {}) }
     const behavior = editedBehavior(pkg.behavior, args) ?? optStr(args, 'behavior')
-    const geometry = patchedGeometry(pkg.geometry, args, patch)
-    if (behavior === undefined && Object.keys(patch).length === 0 && !geometry) throw new AgentToolError("give a change: 'behavior' or 'behaviorEdits', 'manifest', 'links' or 'joints'")
-    const next = refuseUnlessClean(await checkDraft({ ...manifestOfPackage(pkg), ...patch, ...(geometry ? { geometry } : {}) }, behavior ?? pkg.behavior), `the change to '${pkg.name}'`)
+    const geometry = patchedGeometry(pkg, args, mergedPatch)
+    if (behavior === undefined && Object.keys(mergedPatch).length === 0 && !geometry) {
+      throw new AgentToolError("give a change: 'behavior' or 'behaviorEdits', 'manifest', 'links' or 'joints'")
+    }
+    const next = refuseUnlessClean(await checkDraft({ ...manifestOfPackage(pkg), ...mergedPatch, ...(geometry ? { geometry } : {}) }, behavior ?? pkg.behavior), `the change to '${pkg.name}'`)
     const wasLibrary = ctx.store.getState().userPackages.some((p) => p.id === pkg.id)
     ctx.store.commitPackage(`${AGENT_LABEL}: edit part ${next.name}`, next)
     const error = ctx.store.getState().packageBuildErrors[pkg.id]
@@ -598,12 +609,11 @@ export const editPartDefinition: AgentTool = {
     const source = partSourceInFolder(next.id)
     return {
       id: next.id,
-      // by name: a conveyor's declarations are 18,000 characters, and get_package has them
-      params: Object.keys(next.params),
+      ...paramNames(next),
       footprint: footprintOf(next),
       placed: ctx.store.getState().scene.parts.filter((p) => p.type === 'part' && (p as SdkPart).packageId === next.id).length,
       ...(await adviceOf(next)),
-      ...(wasLibrary ? {} : { note: "this project now has its own version of this part" }),
+      ...(wasLibrary ? {} : { note: 'this project now has its own version of this part' }),
       ...(source
         ? {
             warning:
@@ -652,12 +662,12 @@ function modelFit(pkg: PartPackage, linkName: string, glb: Uint8Array): { model:
     hint:
       `the model spans ${span(placed)} m in the part's frame but the footprint is ${span(fp)} m` +
       `${outside ? ' (the model sticks out of it)' : ' (much bigger than the model)'}. Placement and snapping use the footprint: ` +
-      'set geometry.bounds { length, width, top, bottom, centerX, centerZ } with edit_part_definition (get_part_sdk symbol PartBounds)' +
+      'set geometry.bounds { length, width, top, bottom, centerX, centerZ } with save_part_definition (get_part_sdk symbol PartBounds)' +
       `${placed.min[1]! > tol ? `, and the link's offset if the model should stand on the floor (its underside is at y ${round(placed.min[1]!)})` : ''}`,
   }
 }
 
-/** import_model with no part named: a sim-ready GLB as a new part of its own (editor/parts/simReadyImport.ts). */
+/** import_asset with no part named: a sim-ready GLB as a new part of its own (editor/parts/simReadyImport.ts). */
 async function importSimReadyPart(ctx: AgentToolContext, readModel: NonNullable<NonNullable<AgentToolContext['shell']>['readModel']>, path: string): Promise<Record<string, unknown>> {
   if (!/\.glb$/i.test(path)) throw new AgentToolError('only a sim-ready .glb makes a part of its own; for any other model give id and link')
   const file = await readModel(path)
@@ -679,47 +689,48 @@ async function importSimReadyPart(ctx: AgentToolContext, readModel: NonNullable<
     ...(r.read.turntable ? { turntable: r.read.turntable } : {}),
     handles: r.read.handles,
     ...(r.read.notes.length ? { notes: r.read.notes } : {}),
-    next: 'check_part on the part, then write its behavior with edit_part_definition',
+    next: 'check_part on the part, then write its behavior with save_part_definition',
   }
 }
 
-export const importModel: AgentTool = {
-  name: 'import_model',
+export const importAsset: AgentTool = {
+  name: 'import_asset',
   description:
-    "Make one link of a part's rig a mesh of a model file on this computer: a .glb, a STEP file (.step / .stp) " +
-    'from CAD, or a USD model (.usdz, or a .usd / .usda / .usdc root layer, read with the layers and images under ' +
-    'its folder), converted as the Inspector converts it. The model is embedded in the part. One undo step. A rig\'s ' +
-    '`bounds` are declared, not measured from the model: compare the footprint with capture_view and set ' +
-    'geometry.bounds with edit_part_definition when they disagree. A sim-ready .glb (its nodes carry the rig\'s ' +
-    'fields in extras.oip, docs/sim-ready-models.md) becomes a new part of its own when id and link are left out: ' +
-    'its colliders, decks, joints, beams, zones, ports and bed, with a behavior that does nothing yet.',
+    'Import a local file (desktop only): .urdf/.xacro creates a robot part (args, toolAxis); .glb/.step/.stp/.usd* attaches a mesh to a rig link (id+link) or creates a new part from a sim-ready .glb (omit id+link).',
   inputSchema: {
     type: 'object',
     properties: {
-      id: { type: 'string', description: 'the part definition (package id); leave it out to make a sim-ready .glb a new part' },
-      link: { type: 'string', description: 'the rig link to give the mesh; leave it out with id' },
-      path: { type: 'string', description: 'absolute path of the .glb / .step / .stp / .usd / .usda / .usdc / .usdz file' },
-      upAxis: { type: 'string', enum: ['z', 'y'], description: "STEP only: the model's up axis; default guessed from the file's header" },
-      minPartMm: { type: 'number', description: 'STEP only: skip solids smaller than this (default 10)' },
-      detail: { type: 'string', enum: ['full', 'reduced'], description: 'USD only: reduced simplifies each mesh to about a quarter of its triangles (default full)' },
-      maxTextureSize: { type: 'number', enum: [512, 1024, 2048], description: 'USD only: the longest side of an imported texture in pixels (default 1024)' },
-      mergeByMaterial: { type: 'boolean', description: "USD only: one mesh per material (default true). False keeps the model's prim tree as named nodes, so moving parts can be split into links of their own (a mesh link's keepNode) and given joints" },
+      path: { type: 'string', description: 'absolute path to .glb, .step/.stp, .usd/.usda/.usdc/.usdz, or .urdf/.xacro' },
+      id: { type: 'string', description: 'model: target package id (omit with link for a sim-ready .glb)' },
+      link: { type: 'string', description: 'model: target rig link name' },
+      upAxis: { type: 'string', enum: ['z', 'y'], description: 'STEP: up axis' },
+      minPartMm: { type: 'number', description: 'STEP: skip solids smaller than this (default 10)' },
+      detail: { type: 'string', enum: ['full', 'reduced'], description: 'USD: mesh simplification' },
+      maxTextureSize: { type: 'number', enum: [512, 1024, 2048], description: 'USD: max texture px (default 1024)' },
+      mergeByMaterial: { type: 'boolean', description: 'USD: merge meshes by material (default true)' },
+      args: { type: 'object', additionalProperties: { type: 'string' }, description: 'xacro: arguments by name' },
+      toolAxis: { type: 'string', enum: [...URDF_TOOL_AXES], description: 'URDF: flange outward axis (default "+z")' },
     },
     required: ['path'],
     additionalProperties: false,
   },
   run: async (ctx, args) => {
+    const path = str(args, 'path')
+    if (/\.(urdf|xacro)$/i.test(path)) {
+      if (args.id !== undefined || args.link !== undefined) throw new AgentToolError('a URDF/xacro creates a new robot part: omit id and link')
+      return runImportRobot(ctx, args)
+    }
     assertEditable(ctx.store)
     const readModel = ctx.shell?.readModel
     if (!readModel) throw new AgentToolError('importing a model file needs the desktop app')
-    if (args.id === undefined && args.link === undefined) return importSimReadyPart(ctx, readModel, str(args, 'path'))
+    if (args.id === undefined && args.link === undefined) return importSimReadyPart(ctx, readModel, path)
     if (args.id === undefined || args.link === undefined) throw new AgentToolError('give both id and link to put the model on a link, or neither to make a sim-ready .glb a new part')
     const pkg = packageOrRefuse(ctx, str(args, 'id'))
     const link = str(args, 'link')
     if (pkg.geometry.kind !== 'rig') throw new AgentToolError(`'${pkg.id}' builds its geometry in code (geometry()), so it has no links to give a model`)
     if (!pkg.geometry.links.some((l) => l.name === link)) throw new AgentToolError(`'${pkg.id}' has no link '${link}' (it has: ${pkg.geometry.links.map((l) => l.name).join(', ')})`)
-    if (/\.(urdf|xacro)$/i.test(str(args, 'path'))) throw new AgentToolError('a URDF is a whole robot, not one link\'s model: import it with import_robot')
-    const file = await readModel(str(args, 'path'))
+    if (pkg.scriptLinks?.includes(link)) throw new AgentToolError(`Edit link '${link}' in the geometry block of behavior.oips`)
+    const file = await readModel(path)
     if ('error' in file) throw new AgentToolError(file.error)
     const { DEFAULT_STEP_OPTIONS, importStep, isStepFile } = await import('../stepImport')
     let glb = file.bytes

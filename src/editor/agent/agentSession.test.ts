@@ -8,7 +8,6 @@ import { registerPackage, unregisterPackage } from '../../core/parts/partRegistr
 import { PACKAGE_FORMAT, type PartPackage } from '../../core/parts/partPackage'
 import type { SceneJSON, SdkPart } from '../../core/types'
 
-// run_test's runner loads jolt-physics/wasm, which the node env cannot resolve; nothing here runs a test
 vi.mock('../project/projectTestsRun', () => ({ runProjectTests: vi.fn() }))
 
 const BELT: PartPackage = {
@@ -33,7 +32,8 @@ async function call(c: AgentToolContext, name: string, args: unknown = {}): Prom
   return r.value as Record<string, unknown>
 }
 
-const place = (c: AgentToolContext, x: number): Promise<Record<string, unknown>> => call(c, 'add_part', { package: BELT.id, position: [x, 0.8, 0] })
+const place = async (c: AgentToolContext, x: number): Promise<Record<string, unknown>> =>
+  ((await call(c, 'apply_edits', { edits: [{ op: 'add', package: BELT.id, position: [x, 0.8, 0] }] })).results as Record<string, unknown>[])[0]!
 
 /** a person's edit: a move through the store's own commit, labelled as the editor labels it */
 function personMoves(store: EditorStore, id: string): void {
@@ -54,8 +54,8 @@ describe('agent session: activity', () => {
     await call(c, 'get_scene')
     expect(busyDuring).toBe('get_scene')
     expect(c.session.getSnapshot()).toMatchObject({ busy: null, calls: 1, last: { tool: 'get_scene', ok: true } })
-    await callAgentTool(c, 'get_part', { id: 'nope' })
-    expect(c.session.getSnapshot().last).toMatchObject({ tool: 'get_part', ok: false })
+    await callAgentTool(c, 'get_scene', { id: 'nope' })
+    expect(c.session.getSnapshot().last).toMatchObject({ tool: 'get_scene', ok: false })
   })
 })
 
@@ -72,7 +72,7 @@ describe('agent session: the review', () => {
   it('lists what changed against the document from before', async () => {
     const c = setup()
     const { id } = (await place(c, 0)) as { id: string }
-    await call(c, 'update_part', { id, params: { speed: 2 } })
+    await call(c, 'apply_edits', { edits: [{ op: 'update', id, params: { speed: 2 } }] })
     const { review } = await call(c, 'get_context')
     const changes = (review as { changes: ReturnType<typeof agentChanges> }).changes
     // placed and then changed in one run: against the document before the run, it is one added part

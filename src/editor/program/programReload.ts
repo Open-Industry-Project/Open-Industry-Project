@@ -1,10 +1,8 @@
 // Whether the program a running sim is executing is still the one the document holds, which is what the PLC dock's
 // Reload offers to fix (commands.ts `sim.reloadProgram`).
 //
-// A reload is a restart of the program, not a patch: the worker builds a new scan host, so every variable, timer and
-// sequence step starts over while the plant keeps moving (there is no online change). That is why it waits to be
-// asked rather than following every keystroke, and why "is there anything to reload" has to be answered exactly: the
-// button lighting up is the only sign that the text on screen is not what runs.
+// Reload restarts the program. Apply changes only the code and updates the
+// attach record after the worker confirms that it kept the running state.
 //
 // Pure, so the rule is testable without a sim worker; the controller holds the record (editor/controller.ts).
 

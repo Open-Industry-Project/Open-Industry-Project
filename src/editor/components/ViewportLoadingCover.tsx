@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { onModelLoadProgress, whenAssetsQuiet, whenBuildingReady } from '../../render/gltf'
+import { onModelLoadProgress, whenAssetsQuiet, whenBuildingReady } from '../../render/assetActivity'
 import { getLoadStage, signalCoverHidden, subscribeLoadStage, whenScenePainted } from '../../render/renderReady'
 import type { LoadStage } from '../../render/renderReady'
 import { isSceneSwapCovered, subscribeSceneSwapCover } from '../sceneSwapCover'
@@ -36,7 +36,7 @@ const COVER_BUDGET_MS = 20000
  *
  * The progress signal is the stage label, and there is no spinner; do not add one. The WebGPU
  * pipeline pre-warm stalls presentation, not just the main thread: no frame is painted for 1.4-2.2 s on a
- * cold pipeline cache (e2e/probes/spinner-hitch.mjs), so a CSS spinner freezes mid-rotation and reads as a
+ * cold pipeline cache, so a CSS spinner freezes mid-rotation and reads as a
  * hang. A label needs a frame only when it changes; RenderView announces each stage a painted frame ahead
  * (see LoadStage). The post-cover pill (ModelLoadingIndicator) keeps its spinner, since frames present there.
  *
@@ -74,6 +74,7 @@ export function ViewportLoadingCover() {
       // the instant the gate resolves.
       raf1 = requestAnimationFrame(() => {
         raf2 = requestAnimationFrame(() => {
+          clearTimeout(budget)
           if (!cancelled) setReady(true)
         })
       })

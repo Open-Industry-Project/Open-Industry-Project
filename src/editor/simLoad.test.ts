@@ -70,13 +70,12 @@ describe('rate estimates', () => {
 describe('splitRows', () => {
   it('states every share of the step in ms, adding up to the step itself', () => {
     const rows = splitRows({ parts: 0.34, physics: 0.08, plc: 0.32, upkeep: 0.26 }, 1.77)!
-    expect(rows.map((r) => r.label)).toEqual(['parts', 'plc', 'physics', 'upkeep'])
-    expect(rows[0]!.ms).toBeCloseTo(0.6018)
+    expect(rows.find((r) => r.label === 'parts')!.ms).toBeCloseTo(0.6018)
     expect(rows.reduce((a, r) => a + r.ms, 0)).toBeCloseTo(1.77)
   })
 
   it('leaves plc out when no scan ran, and has nothing to say without a split or a step time', () => {
-    expect(splitRows({ parts: 0.6, physics: 0.3, plc: 0, upkeep: 0.1 }, 1)!.map((r) => r.label)).toEqual(['parts', 'physics', 'upkeep'])
+    expect(splitRows({ parts: 0.6, physics: 0.3, plc: 0, upkeep: 0.1 }, 1)!.some((r) => r.label === 'plc')).toBe(false)
     expect(splitRows(null, 1)).toBeNull()
     expect(splitRows({ parts: 1, physics: 0, plc: 0, upkeep: 0 }, null)).toBeNull()
   })
@@ -89,7 +88,7 @@ describe('splitRows', () => {
 })
 
 /** a render sample; the GPU unmeasured unless given */
-const S = (cpuTotalMs: number, frames: number, at: number, gpuTotalMs: number | null = null, gpuFrames = 0): RenderSample => ({ cpuTotalMs, frames, at, gpuTotalMs, gpuFrames })
+const S = (cpuTotalMs: number, frames: number, at: number, gpuTotalMs: number | null = null, gpuFrames = 0): RenderSample => ({ cpuTotalMs, frames, submittedFrames: frames, at, gpuTotalMs, gpuFrames })
 
 describe('renderWindow', () => {
   it('weights by time: one long frame among quick ones drags fps and raises the load, where an interval clamp would hide it', () => {
@@ -108,7 +107,7 @@ describe('renderWindow', () => {
   })
 
   it('has no frame cost when no frame ran, and no window across a remount', () => {
-    expect(renderWindow(S(5, 3, 0), S(5, 3, 500))).toEqual({ fps: 0, msPerFrame: null, load: 0, gpuMsPerFrame: null, gpuLoad: null })
+    expect(renderWindow(S(5, 3, 0), S(5, 3, 500))).toEqual({ fps: 0, tickHz: 0, idle: false, msPerFrame: null, load: 0, gpuMsPerFrame: null, gpuLoad: null })
     expect(renderWindow(S(5, 3, 0), S(1, 1, 500))).toBeNull()
   })
 
@@ -126,10 +125,62 @@ describe('renderWindow', () => {
     expect(w.gpuLoad).toBeCloseTo(1)
   })
 
+  it('counts only submitted images toward GPU load while the view clock keeps running', () => {
+    const a = S(0, 20, 0, 30, 5)
+    const b = { ...S(2, 50, 500, 70, 10), submittedFrames: 26 }
+    const w = renderWindow(a, b)!
+    expect(w.tickHz).toBe(60)
+    expect(w.fps).toBe(12)
+    expect(w.gpuMsPerFrame).toBeCloseTo(8)
+    expect(w.gpuLoad).toBeCloseTo(0.096)
+    const idle = renderWindow(b, { ...b, frames: 80, at: 1000 })!
+    expect(idle.idle).toBe(true)
+    expect(idle.fps).toBe(0)
+    expect(idle.tickHz).toBe(60)
+    expect(idle.gpuMsPerFrame).toBe(0)
+    expect(idle.gpuLoad).toBe(0)
+    expect(renderWindow(b, { ...b, submittedFrames: 27, at: 1000 })).toBeNull()
+  })
+
   it('has no GPU reading where the GPU is not measured', () => {
     const w = renderWindow(S(0, 0, 0), S(120, 15, 500))!
     expect(w.gpuMsPerFrame).toBeNull()
     expect(w.gpuLoad).toBeNull()
+  })
+
+  it('counts native presents between editor requests and resets on device replacement', () => {
+    const a = { ...S(0, 0, 0, 0), presentedFrames: 10 }
+    const b = { ...S(57, 57, 1000, 465, 60), submittedFrames: 14, presentedFrames: 70 }
+    const w = renderWindow(a, b)!
+    expect(w.tickHz).toBe(57)
+    expect(w.fps).toBe(60)
+    expect(w.msPerFrame).toBe(1)
+    expect(w.gpuMsPerFrame).toBe(7.75)
+    expect(w.gpuLoad).toBeCloseTo(0.465)
+    expect(renderWindow(a, { ...b, submittedFrames: 58 })?.fps).toBe(60)
+    expect(renderWindow(a, { ...b, presentedFrames: 5 })).toBeNull()
+    expect(renderWindow(a, S(57, 57, 1000))).toBeNull()
+  })
+
+  it('distinguishes a stalled native host from a retained image', () => {
+    const a = { ...S(0, 0, 0, 0), presentedFrames: 10 }
+    const b = { ...S(5, 60, 1000, 0), presentedFrames: 10, submittedFrames: 0, skippedFrames: 60 }
+    const w = renderWindow(a, b)!
+    expect(w.idle).toBe(false)
+    expect(w.fps).toBe(0)
+    expect(w.tickHz).toBe(60)
+    expect(w.gpuMsPerFrame).toBeNull()
+  })
+
+  it('subtracts busy-skipped native frames from displayed fps without hiding GPU load', () => {
+    // 120 rAF ticks over 2 s, 28 skipped while busy, 92 actually drawn at 21 ms GPU each
+    const a: RenderSample = { ...S(0, 0, 0, 0, 0), skippedFrames: 0 }
+    const b: RenderSample = { ...S(120, 120, 2000, 92 * 21, 92), submittedFrames: 92, skippedFrames: 28 }
+    const w = renderWindow(a, b)!
+    expect(w.fps).toBeCloseTo(46)
+    expect(w.tickHz).toBeCloseTo(60)
+    expect(w.gpuLoad).toBeCloseTo(0.966)
+    expect(w.gpuMsPerFrame).toBeCloseTo(21)
   })
 })
 
@@ -167,6 +218,7 @@ describe('limitOf', () => {
     expect(limitOf({ render: 0.24, gpu: null, sim: 0.21 }, 30, HZ60)).toBe('gpu')
     expect(limitOf({ render: 0.24, gpu: null, sim: 0.21 }, 60, HZ60)).toBeNull()
     expect(limitOf({ render: 0.24, gpu: null, sim: 0.21 }, 30, null)).toBeNull()
+    expect(limitOf({ render: 0.24, gpu: null, sim: 0.21 }, null, HZ60)).toBeNull()
   })
 
   it('does not guess when the GPU is measured and has headroom', () => {

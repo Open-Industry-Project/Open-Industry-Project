@@ -10,26 +10,30 @@ import type { EditorController } from '../controller'
 import type { EditorStore } from '../store/store'
 import type { AgentSession } from './agentSession'
 import { allPartDiagnostics, partDiagnosticsOverflowed } from '../../core/parts/partDiagnostics'
-import { isKnownDialect } from '../../core/dialect'
-import { controllerFor } from '../../plc/controller'
-import { collectProblems } from '../problems'
-import { resolveWatchKey } from '../../core/watchKeys'
-import { watchAliasesOf } from '../../plc/link/plcLink'
+import { collectProblems, factsAskOf } from '../problems'
+import { factsFor, factsForEdit } from '../program/programWorkerClient'
+import { resolveWatchBit, resolveWatchKey } from '../../core/watchKeys'
+import { watchAliasesOf } from '../../plc/link/plcAliases'
 
 /** The slice of the controller the tools use, so a test can hand in a stand-in (null = no viewport mounted yet). */
 export type AgentController = Pick<EditorController, 'run' | 'stop' | 'plcWatch' | 'writePlcValue' | 'plcFault'> &
-  Partial<Pick<EditorController, 'sim' | 'view' | 'recording' | 'lastFrame' | 'plcScanTimes' | 'plcForces' | 'forcePlcValue' | 'forceHolds' | 'releasePlcForces' | 'plcAliases' | 'setPaused' | 'stepBy' | 'externalPlcAvailable'>>
+  Partial<Pick<EditorController, 'sim' | 'view' | 'recording' | 'lastFrame' | 'plcScanTimes' | 'plcProgramWatch' | 'plcForces' | 'forcePlcValue' | 'forceHolds' | 'releasePlcForces' | 'plcAliases' | 'setPaused' | 'stepBy' | 'externalPlcAvailable'>>
 
 /**
  * The running program's key for a tag an agent names, found as every reader of a tag finds it (core/watchKeys.ts
  * resolveWatchKey): in any case, and by bare name on a controller running one program instance (src/plc/DEVICE-IO.md),
  * so `start` is `Main.Start` there. With no program running, or a name the program does not hold, the name's alias
- * or the name itself, for the tool's own refusal to name (and release_forces to release a force held through a stop).
+ * or the name itself, for the tool's own refusal to name (and write_tag release to release a force held through a stop).
  */
 export function watchKeyOf(controller: AgentController, name: string): string {
   const watch = controller.plcWatch
-  const aliases = controller.plcAliases
-  return (watch ? resolveWatchKey(watch, name, watchAliasesOf(aliases)) : null) ?? aliases?.get(name) ?? name
+  return (watch && agentWatchCell(watch, controller.plcAliases, name)?.key) ?? controller.plcAliases?.get(name) ?? name
+}
+
+export function agentWatchCell(watch: NonNullable<AgentController['plcWatch']>, aliases: AgentController['plcAliases'], name: string) {
+  const names = watchAliasesOf(aliases)
+  const key = resolveWatchKey(watch, name, names)
+  return key === null ? resolveWatchBit(watch, name, names) : { key, value: watch[key] }
 }
 
 /** A rectangle of the editor window in CSS pixels. */
@@ -197,18 +201,17 @@ export function needController(ctx: AgentToolContext): AgentController {
 }
 
 /** What the Problems panel reports for the open document, with `stProgram` swapped for a candidate when given. */
-export function problems({ store, controller }: AgentToolContext, candidate?: string): ReturnType<typeof collectProblems> {
+export async function problems({ store, controller }: AgentToolContext, candidate?: string) {
   const s = store.getState()
   const source = candidate ?? s.stProgram
   const compiled = plcModuleOf(s)
   const fault = controller?.plcFault ?? null
-  return collectProblems({
+  const input = {
     parts: s.scene.parts,
     stProgram: source,
     stDialect: s.stDialect,
     // (a candidate text is asked about for itself, whatever runs)
     ...(candidate !== undefined || !compiled ? {} : compiled.state === 'ready' ? { module: compiled.module } : { moduleProblem: compiled.message }),
-    controller: isKnownDialect(s.stDialect) ? controllerFor(source, s.controller, s.stScanMs) : null,
     runtime: allPartDiagnostics(),
     buildErrors: s.packageBuildErrors,
     packageNames: Object.fromEntries(knownPackages(store).map((p) => [p.id, p.name])),
@@ -217,5 +220,9 @@ export function problems({ store, controller }: AgentToolContext, candidate?: st
     plcFault: fault && fault.source === source ? fault : null,
     namedPlcs: s.externalPlc.controllers,
     mainPlcName: s.externalPlc.mainName,
-  })
+  }
+  const ask = factsAskOf({ ...input, controller: s.controller, scanMs: s.stScanMs })
+  // Each agent call needs its own answer even if the Problems panel asks about a later edit.
+  const { facts, table } = await (ask.module ? factsFor(ask) : factsForEdit(ask))
+  return collectProblems({ ...input, controller: table }, facts)
 }

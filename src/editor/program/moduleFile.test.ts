@@ -42,22 +42,6 @@ describe('loading a compiled program from its files', () => {
     expect(store.getState().stProgram).toBe(TEXT)
   })
 
-  it('says what it loaded, that the text is kept, and what it cannot show', async () => {
-    const m = fixtureManifest(sha256HexOfBytes(fixtureModule()))
-    await load(wasm(), file('line.json', JSON.stringify({ ...m, variables: [...(m.variables as object[]), { name: 'S', type: 'STRING', at: 8, length: 32767, dims: [{ lo: 0, hi: 599 }] }] })))
-    expect(report()).toMatch(/^warn \| Loaded line \| 1 task, 9 variables\. The program text is kept.* \| 1 variable is an array too large/)
-    await load(wasm(), manifest())
-    expect(report()).toMatch(/^ok \| Loaded line \| 1 task, 9 variables\. The program text is kept/)
-    // what is only said is not a thing to check, which the card would count it as
-    expect(store.getState().stFileReport?.items).toEqual([])
-  })
-
-  it('says a running line has to be reloaded', async () => {
-    store.setState({ running: true })
-    await load(wasm(), manifest())
-    expect(report()).toMatch(/Reload takes this in/)
-  })
-
   it('refuses anything else, says why, and leaves the project as it was', async () => {
     const cases: [File[], RegExp][] = [
       [[wasm()], /Pick both of its files together/],
@@ -187,7 +171,12 @@ describe('the program text beside a compiled program', () => {
 
   it('is refused to the agent, which would report an edit that changed nothing', async () => {
     const tool = (name: string, args: object): unknown => AGENT_TOOLS.find((x) => x.name === name)!.run({ store, controller: null } as unknown as AgentToolContext, args as Record<string, unknown>)
-    const tries: [string, object][] = [['set_program', { source: 'x' }], ['rename_tag', { from: 'a', to: 'b', pou: 'Main' }], ['assign_io', {}], ['set_pou', { name: 'Main', source: 'x' }]]
+    const tries: [string, object][] = [
+      ['set_program', { source: 'x' }],
+      ['apply_edits', { edits: [{ op: 'rename_tag', from: 'a', to: 'b', pou: 'Main' }] }],
+      ['configure_controller', { action: 'assign_io' }],
+      ['set_program', { pou: 'Main', source: 'x' }],
+    ]
     await load(wasm(), manifest())
     for (const [name, args] of tries) await expect((async () => tool(name, args))(), name).rejects.toThrow(/runs the compiled program "line"/)
     expect(await tool('get_program', {})).toMatchObject({ compiledProgram: { name: 'line' }, source: TEXT })
@@ -196,7 +185,7 @@ describe('the program text beside a compiled program', () => {
     for (const [name, args] of tries) await expect((async () => tool(name, args))(), name).rejects.toThrow(/runs the compiled program "theirs"/)
     store.setState({ plcModuleHeld: null })
     expect(await tool('get_program', {})).not.toHaveProperty('compiledProgram')
-    await tool('rename_tag', { from: 'a', to: 'b', pou: 'Main' })
+    await tool('apply_edits', { edits: [{ op: 'rename_tag', from: 'a', to: 'b', pou: 'Main' }] })
     expect(store.getState().stProgram).toMatch(/b : BOOL/)
   })
 

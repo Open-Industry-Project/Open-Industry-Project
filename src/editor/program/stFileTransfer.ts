@@ -6,13 +6,20 @@
 // or not mounted at all, and an import's checklist is the one message that must not vanish on the way.
 
 import { dialectRefusal, isKnownDialect } from '../../core/dialect'
-import { controllerFor, extractController, runnableSource } from '../../plc'
+import { defineMessages, t } from '../../core/i18n'
+import { controllerFor, defaultController, extractController, runnableSource } from '../../plc'
+import { localTable, projectTable } from '../../plc/deviceInterface'
+import { replacePlc, replaceProjectTable } from './plcDocuments'
 // from their modules, not the barrel: this module loads lazily, and those three with it (plc/index.ts says why)
 import { exportProgram, type ExportTarget } from '../../plc/exchange/export'
 import { controllerExport, exportableControllers, NothingToExportError, tableControllers } from '../../plc/controllerExport'
 import { importIecText } from '../../plc/exchange/importText'
 import { importPlcopenXml } from '../../plc/exchange/importXml'
 import type { EditorStore } from '../store/store'
+
+const M = defineMessages('stFileTransfer', {
+  feedbackOrder: 'The order of feedback blocks in {name} affects which values come from the previous scan.\n\n{orders}\n\nImport with this order? You can change it by moving the boxes in the diagram.',
+})
 
 /**
  * Download the program in a form another toolchain opens.
@@ -29,8 +36,14 @@ import type { EditorStore } from '../store/store'
  * its own: `plc` (null or absent: the default one), its tasks and instances and the POUs they reach
  * (plc/controllerExport.ts). The File menu exports the default controller's and says where the others' come from.
  */
-export function exportStProgram(store: EditorStore, target: ExportTarget, plc?: string | null): void {
-  const { stProgram: src, controller, stScanMs: scanMs, projectName, stDialect, externalPlc, plcModule, plcModuleHeld } = store.getState()
+export function exportStProgram(store: Pick<EditorStore, 'getState' | 'showStFileReport' | 'revealPanel'>, target: ExportTarget, plc?: string | null): void {
+  const s = store.getState()
+  const device = s.controller?.devices?.find(d => d.name === s.editingPlc)
+  const { stDialect, externalPlc, plcModule, plcModuleHeld } = s
+  const controller = device ? localTable(device) : s.controller && projectTable(s.controller)
+  const src = device?.source ?? s.stProgram
+  const scanMs = device?.scanMs ?? s.stScanMs
+  const projectName = device?.name ?? s.editingPlc ?? s.projectName
   // both targets are IEC, and a program in a dialect this build does not have cannot be read as IEC to produce one
   if (stDialect !== undefined && !isKnownDialect(stDialect)) {
     store.showStFileReport({
@@ -113,6 +126,7 @@ export function exportStProgram(store: EditorStore, target: ExportTarget, plc?: 
  */
 export async function importStFile(store: EditorStore, file: File): Promise<void> {
   if (store.getState().readOnly) return
+  const target = store.getState().editingPlc
   // A failure goes in the same card as a success, with the same "here is what to do" shape, and survives an edit,
   // since it is the one message the reader has to go and act on.
   const refuse = (headline: string, detail: string, items: string[]): void => {
@@ -154,6 +168,11 @@ export async function importStFile(store: EditorStore, file: File): Promise<void
     ])
     return
   }
+  // A different order changes which connection reads the previous scan. Declining the proposed
+  // order leaves the entire document, including other POUs and the controller table, untouched.
+  if (imported.feedbackOrders?.length && !confirm(t(M.feedbackOrder, {
+    name: file.name, orders: imported.feedbackOrders.join('\n\n'),
+  }))) return
   const { notes, scanMs: fileScan } = imported
   // A file that declares a controller arrives as one: its CONFIGURATION becomes this scene's task table and the program
   // keeps its POUs. A CONFIGURATION the table cannot hold (an event task, say) stays in the text as written, where the
@@ -165,7 +184,37 @@ export async function importStFile(store: EditorStore, file: File): Promise<void
   const familyBefore = store.getState().stDialect
   // the program imported is what runs from here, so a compiled one goes out in the same undo step
   const compiledBefore = store.getState().plcModule
-  store.commitProgram(`Import ${file.name}`, { source, controller: split ? split.controller : null, dialect: null, ...(compiledBefore ? { module: null } : {}), ...(fileScan !== null ? { scanMs: fileScan } : {}) })
+  const state = store.getState()
+  const full = state.controller
+  const device = full?.devices?.find(d => d.name === target)
+  const label = `Import ${file.name}`
+  try {
+    if (target !== state.editingPlc || (target && !device)) throw new Error('The selected PLC changed during import.')
+    if (full?.devices?.length) {
+      if (state.running) throw new Error('Stop the simulation before importing PLC code.')
+      const scanMs = fileScan ?? device?.scanMs ?? state.stScanMs
+      const importedTable = split?.controller ?? defaultController(source, scanMs)
+      if (device) {
+        const programs = importedTable.programs.map(p => ({ ...p }))
+        for (const p of device.programs) {
+          if (!p.binding) continue
+          const next = programs.find(q => q.name === p.name) ?? programs.find(q => !q.binding && q.type === p.type)
+          if (!next || next.binding || !next.type) throw new Error(`The file has no matching program for ${p.binding}.`)
+          next.binding = p.binding
+        }
+        const controller = replacePlc(full, { ...device, ...importedTable, source, scanMs, programs })
+        store.commitProgram(label, { controller })
+      } else {
+        const controller = replaceProjectTable(full, { ...projectTable(full), ...importedTable })
+        store.commitProgram(label, { controller, source, scanMs, dialect: null })
+      }
+    } else {
+      store.commitProgram(label, { source, controller: split ? split.controller : null, dialect: null, ...(compiledBefore ? { module: null } : {}), ...(fileScan !== null ? { scanMs: fileScan } : {}) })
+    }
+  } catch (e) {
+    refuse(`Could not import ${file.name}`, e instanceof Error ? e.message : String(e), ['The PLC documents are unchanged.'])
+    return
+  }
   // a program in a dialect this build does not run was replaced by an IEC one: said, rather than left to be noticed
   const family = familyBefore !== undefined ? `the program it replaced was in the '${familyBefore}' dialect; this one is IEC 61131-3` : undefined
   const tasks = split
@@ -181,6 +230,7 @@ export async function importStFile(store: EditorStore, file: File): Promise<void
     items: notes,
     tone: notes.length ? 'warn' : 'ok',
     whole: true,
+    imported: true,
     // an import checklist is a to-do list over the program now in the editor: the reader is meant to edit while
     // working through it, so a keystroke must not wipe it
     keepOnEdit: true,

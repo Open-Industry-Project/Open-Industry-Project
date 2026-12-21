@@ -8,8 +8,8 @@
 
 import { KEYWORDS } from '../../plc'
 import type { TagValue } from '../../plc'
-import { keySetOf } from '../../core/watchKeys'
-import { isWatchWord, watchBit, watchElementKey, watchElementsUnder, watchKeysOf } from '../../core/watchTable'
+import { foldedKeysOf, keySetOf, resolveWatchBit, resolveWatchKey } from '../../core/watchKeys'
+import { watchElementsUnder } from '../../core/watchTable'
 import { currentDocumentId } from '../project/documentStore'
 import { ownSharedProject } from '../project/sharedProject'
 
@@ -33,7 +33,7 @@ export const MAX_MEMBERS = 64
 // image: the client replaces the image on every frame that brings a new table, with the same keys.
 interface KeyIndex {
   /** the keys by their upper-case spelling: ST names are case-insensitive */
-  upper: Map<string, string>
+  upper: ReadonlyMap<string, string>
   /** upper-case name -> the one instance variable it means without its instance, or null */
   owners: Map<string, string | null>
   /** upper-case name -> the keys under it (the first {@link MAX_MEMBERS}) and how many more there are */
@@ -44,31 +44,18 @@ function keyIndex(watch: Readonly<Record<string, TagValue>>): KeyIndex {
   const set = keySetOf(watch)
   let ix = indexes.get(set)
   if (!ix) {
-    const upper = new Map<string, string>()
-    for (const k of watchKeysOf(watch)) upper.set(k.toUpperCase(), k)
-    ix = { upper, owners: new Map(), members: new Map() }
+    ix = { upper: foldedKeysOf(watch), owners: new Map(), members: new Map() }
     indexes.set(set, ix)
   }
   return ix
 }
-function upperIndex(watch: Readonly<Record<string, TagValue>>): Map<string, string> {
-  return keyIndex(watch).upper
-}
 
 /** Look one watched name up in the running image. */
 export function resolveWatch(name: string, watch: Readonly<Record<string, TagValue>>): WatchRow {
-  // (an element of an array too long to be among the keys is asked of the table: core/watchTable.ts)
-  const key = upperIndex(watch).get(name.toUpperCase()) ?? watchElementKey(watch, name)
+  const key = resolveWatchKey(watch, name)
   if (key !== null) return { name, key, value: watch[key], members: [], more: 0 }
-  // `Status.3`: one bit of a word, which the image holds as the word (the toggle and write paths read it the same way,
-  // controller/program.ts)
-  const bit = /^(.+)\.([0-9]+)$/.exec(name)
-  const wordKey = bit ? upperIndex(watch).get(bit[1]!.toUpperCase()) : undefined
-  const word = wordKey !== undefined ? watch[wordKey] : undefined
-  // (a 64-bit word reaches bit 63, and past 2^53 is held as its digits)
-  if (bit && isWatchWord(word) && Number(bit[2]) < 64) {
-    return { name, key: `${wordKey}.${bit[2]}`, value: watchBit(word, Number(bit[2]))!, members: [], more: 0 }
-  }
+  const bit = resolveWatchBit(watch, name)
+  if (bit) return { name, key: bit.key, value: bit.value, members: [], more: 0 }
   const prefix = name.toUpperCase()
   // a variable of a program instance, written without the instance (`Count` for `Line.Count`), as the code beside it
   // spells it: taken when exactly one instance holds the name

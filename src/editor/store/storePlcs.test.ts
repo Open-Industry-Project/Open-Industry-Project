@@ -7,10 +7,10 @@ import { MAX_SCENE_PLCS } from '../../core/scene/scenePlcs'
 import type { ScenePlc } from '../../core/scene/scenePlcs'
 import { SCENE_VERSION } from '../../core/types'
 import type { PartInstance, SceneJSON } from '../../core/types'
-import { commitControllerAssignment } from '../program/assignController'
+import { assignToController, commitControllerAssignment } from '../program/assignController'
 import { EditorStore } from './store'
-import { plcSetupOf } from './storePlcs'
-import { DEFAULT_EXTERNAL_PLC } from './storePrefs'
+import { plcSetupOf, renameControllerInScene } from './storePlcs'
+import { DEFAULT_EXTERNAL_PLC, sanitizeExternalPlc, servePortClash } from './storePrefs'
 import type { ExternalPlcSettings } from './storePrefs'
 
 const SENSOR: PartPackage = {
@@ -188,5 +188,111 @@ describe('a scene file keeps its controllers', () => {
       { name: 'B', runsOn: 'app', protocol: 'serve', connect: true },
     ])
     expect(bad.ok && bad.repairs?.length).toBe(3)
+  })
+})
+
+describe('Assign to Controller and controller tag renames', () => {
+  const BELT: PartPackage = {
+    format: PACKAGE_FORMAT,
+    id: 't.belt',
+    name: 't.belt',
+    params: {
+      runTag: { type: 'tag', dir: 'in', stType: 'BOOL', default: '' },
+      eyeTag: { type: 'tag', dir: 'out', stType: 'BOOL', default: '' },
+      note: { type: 'string', default: '' },
+    },
+    behavior: 'definePart({step(){}})',
+    geometry: { kind: 'rig', links: [{ name: 'deck', shape: { kind: 'box', size: [1, 0.1, 1] }, offset: [0, -0.05, 0], conveys: true }], joints: [], bounds: { length: 1, width: 1, top: 0.05, bottom: -0.1 } },
+  }
+  const belt = (id: string, params: Record<string, unknown>) => ({ id, type: 'part', packageId: 't.belt', position: [0, 0, 0], rotationY: 0, params }) as unknown as PartInstance
+  const scene = (...parts: PartInstance[]) => ({ version: 1, parts }) as unknown as SceneJSON
+  const tagsOf = (s: SceneJSON | null, id: string) => s?.parts.find((p) => p.id === id)?.params as Record<string, unknown>
+
+  it("rewrites the controller's name on every tag of the chosen parts, and nothing else", () => {
+    registerPackage(BELT)
+    const s = scene(belt('a', { runTag: '%QX0.0', eyeTag: 'Cell1::%IX0.0', note: 'Cell1::x' }), belt('b', { runTag: '%QX0.1', eyeTag: '' }))
+    const r = assignToController(s, ['a'], 'Cell2')
+    expect(r).toMatchObject({ tags: 2, parts: 1 })
+    expect(tagsOf(r.scene, 'a')).toEqual({ runTag: 'Cell2::%QX0.0', eyeTag: 'Cell2::%IX0.0', note: 'Cell1::x' })
+    expect(tagsOf(r.scene, 'b')).toEqual({ runTag: '%QX0.1', eyeTag: '' })
+  })
+
+  it('takes the name off to put the tags back on the default controller, and no-ops when unchanged', () => {
+    registerPackage(BELT)
+    const r = assignToController(scene(belt('a', { runTag: 'Cell2::Run', eyeTag: 'Cell2::Eye' })), ['a'], null)
+    expect(tagsOf(r.scene, 'a')).toEqual({ runTag: 'Run', eyeTag: 'Eye' })
+    const s = scene(belt('a', { runTag: 'Cell2::Run', eyeTag: '' }), belt('b', { runTag: '', eyeTag: '' }))
+    expect(assignToController(s, ['a', 'b'], 'Cell2')).toEqual({ scene: null, tags: 0, parts: 0 })
+  })
+
+  it('moves every tag on a renamed controller in any case, leaving other tags alone', () => {
+    registerPackage(BELT)
+    const s = scene(belt('a', { runTag: 'Cell2::Run', eyeTag: 'Cell3::Eye' }), belt('b', { runTag: 'Run', eyeTag: 'Cell2::%IX0.0' }))
+    const r = renameControllerInScene(s, 'Cell2', 'Packing')
+    expect(r).toMatchObject({ tags: 2, parts: 2 })
+    expect(tagsOf(r.scene, 'a')).toEqual({ runTag: 'Packing::Run', eyeTag: 'Cell3::Eye' })
+    expect(tagsOf(r.scene, 'b')).toEqual({ runTag: 'Run', eyeTag: 'Packing::%IX0.0' })
+    expect(renameControllerInScene(s, 'Nobody', 'X')).toEqual({ scene: null, tags: 0, parts: 0 })
+    const mixed = scene(belt('a', { runTag: 'cell2::Run', eyeTag: 'Cell2::Eye' }))
+    expect(tagsOf(renameControllerInScene(mixed, 'Cell2', 'Packing').scene, 'a')).toEqual({ runTag: 'Packing::Run', eyeTag: 'Packing::Eye' })
+  })
+})
+
+describe('external PLC settings sanitization and port clashes', () => {
+  it('keeps each valid named controller once, with every link field checked', () => {
+    const s = sanitizeExternalPlc({
+      controllers: [
+        { name: 'Cell2', enabled: true, mode: 's7', s7Host: '10.0.0.7' },
+        { name: 'Cell2', enabled: true, mode: 'poll' },
+        { name: '2nd', enabled: true },
+        { name: 'Cell3', port: 70000, uaServer: true },
+        'garbage',
+      ],
+    })
+    expect(s.controllers.map((c) => [c.name, c.enabled, c.mode])).toEqual([
+      ['Cell2', true, 's7'],
+      ['Cell3', false, 'serve'],
+    ])
+    expect(s.controllers[0]!.s7Host).toBe('10.0.0.7')
+    expect(s.controllers[1]!.port).toBe(5020)
+    expect(s.controllers[1]).toMatchObject({ uaServer: true, uaServerPort: 4845, uaServerNetwork: false })
+  })
+
+  it('keeps valid MQTT settings, falls back on invalid fields, and never retains mqttPassword', () => {
+    expect(sanitizeExternalPlc({ mqtt: true, mqttUrl: 'wss://broker.example.com/mqtt', mqttTopic: 'plant/line1', mqttUser: 'line' })).toMatchObject({
+      mqtt: true,
+      mqttUrl: 'wss://broker.example.com/mqtt',
+      mqttTopic: 'plant/line1',
+      mqttUser: 'line',
+    })
+    const d = DEFAULT_EXTERNAL_PLC
+    expect(sanitizeExternalPlc({ mqtt: 'yes', mqttUrl: 'http://broker', mqttTopic: 'a/#', mqttUser: 7, mqttPassword: 'secret' })).toMatchObject({
+      mqtt: false, mqttUrl: d.mqttUrl, mqttTopic: d.mqttTopic, mqttUser: '',
+    })
+    // A password must never be part of persisted settings so it cannot reach localStorage.
+    expect('mqttPassword' in sanitizeExternalPlc({ mqttPassword: 'secret' })).toBe(false)
+  })
+
+  it('names a link that shares a serving port', () => {
+    const two = [
+      { ...DEFAULT_EXTERNAL_PLC, name: 'A', enabled: true, port: 5021 },
+      { ...DEFAULT_EXTERNAL_PLC, name: 'B', enabled: true, port: 5022 },
+    ]
+    const s = sanitizeExternalPlc({ enabled: true, mode: 'serve', port: 5022, controllers: two })
+    expect(servePortClash(s, 'B')).toBe('')
+    expect(servePortClash(s, null)).toBe('B')
+    expect(servePortClash(s, 'A')).toBeNull()
+    expect(servePortClash({ ...s, mode: 'poll' }, 'B')).toBeNull()
+  })
+
+  it('keeps OPC UA browse start points that read as a path or a NodeId, per link', () => {
+    expect(sanitizeExternalPlc({}).opcUaBrowseFrom).toEqual([])
+    const s = sanitizeExternalPlc({
+      opcUaBrowseFrom: ['DeviceSet.PLC.Programs', 'Main..Eye', 7, 'ns=4;s=GVL'],
+      controllers: [{ name: 'Cell2', opcUaBrowseFrom: ['Cnc'] }],
+    })
+    expect(s.opcUaBrowseFrom).toEqual(['DeviceSet.PLC.Programs', 'ns=4;s=GVL'])
+    expect(s.controllers[0]!.opcUaBrowseFrom).toEqual(['Cnc'])
+    expect(sanitizeExternalPlc({ opcUaBrowseFrom: 'Programs' }).opcUaBrowseFrom).toEqual([])
   })
 })

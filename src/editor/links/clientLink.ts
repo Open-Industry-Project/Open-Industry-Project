@@ -1,4 +1,5 @@
-// What every link has in common where the simulator is the client of the PLC: the step loop and its pacing, the
+// Shared client loop for named protocols and hosts that provide only TCP sockets. The desktop
+// polls Modbus, S7 and SLMP in Rust (services/plc/poll.rs). The remaining links share the pacing, the
 // retries, the watchdog, the hand-over of the PLC's outputs to the scene, stop, and the half of the status that
 // reads the same for every protocol. editor/links/externalPlc.ts holds the protocols' sessions; this is what they share.
 //
@@ -13,7 +14,7 @@
 // Not the Modbus server session (ExternalPlcSession): there the PLC polls the simulator, and none of this applies.
 
 import type { TagValue } from '../../plc/types'
-import type { ExternalPlcLink, ExternalPlcStatus, PlcIoHost } from './externalPlc'
+import type { ConnectionFailure, ExternalPlcLink, ExternalPlcStatus, PlcIoHost } from './externalPlc'
 
 /**
  * How long the link waits for an answer before it decides the PLC is gone.
@@ -33,6 +34,14 @@ import type { ExternalPlcLink, ExternalPlcStatus, PlcIoHost } from './externalPl
  */
 export const POLL_TIMEOUT_MS = 1000
 
+/** Each link owns a fixed set of tags. Preserve signed zero as the signal bus does. */
+export function sameOutputs(names: readonly string[], before: Readonly<Record<string, TagValue>> | undefined,
+  after: Readonly<Record<string, TagValue>>): boolean {
+  if (!before) return false
+  for (const name of names) if (!Object.is(before[name], after[name])) return false
+  return true
+}
+
 /** The client's pace: one cycle (a write and a read) every 20 ms, the cadence the loops measure. */
 export const CLIENT_POLL_MS = 20
 /** How long a request may go unanswered before the cycle fails; well inside the watchdog's second. */
@@ -40,7 +49,7 @@ export const CLIENT_ANSWER_MS = 500
 /** How long to wait before connecting again, after the PLC refused or dropped the connection. */
 export const CLIENT_RETRY_MS = 1000
 
-/** What the shell answers a call made when it holds no link for this window (apps/desktop/*Io.cjs). */
+/** What the shell answers a call made when it holds no link for this window. */
 export const NOT_CONNECTED = 'not connected'
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -53,14 +62,15 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 export abstract class PolledLink implements ExternalPlcLink {
   abstract readonly driven: string[]
   protected state: ExternalPlcStatus['state'] = 'starting'
-  protected error: string | null = null
+  protected error: string | { error: string; failure: ConnectionFailure } | null = null
   protected closed = false
   /** when a cycle last completed, which is what the watchdog reads */
   protected lastAnswerAt: number | null = null
   protected stale = false
   /** not before this, the next connect or bind */
   protected retryAt = 0
-  private lastOut = ''
+  private lastOut?: Record<string, TagValue>
+  private outputsPending = true
   private timer: ReturnType<typeof setTimeout> | null = null
 
   constructor(
@@ -100,14 +110,21 @@ export abstract class PolledLink implements ExternalPlcLink {
     this.timer = setTimeout(() => void this.tick(), Math.max(0, ms))
   }
 
-  protected setError(error: string | null): void {
-    if (error === this.error) return
-    this.error = error
+  protected setError(error: string | null, failure?: ConnectionFailure): void {
+    if (error && failure) {
+      const last = this.error
+      if (last && typeof last === 'object' && last.error === error && last.failure.code === failure.code && last.failure.port === failure.port) return
+      this.error = { error, failure }
+    } else {
+      if (error === this.error) return
+      this.error = error
+    }
     this.onChange()
   }
 
   /** A cycle completed: what the watchdog measures from. */
-  protected answered(): void {
+  protected answered(changed = true): void {
+    this.outputsPending ||= changed
     this.lastAnswerAt = this.now()
   }
 
@@ -120,17 +137,17 @@ export abstract class PolledLink implements ExternalPlcLink {
    * drives. Not armed before the first answer: the outputs are off then anyway, and "waiting for the PLC" is what
    * the status already says.
    */
-  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean | string> | null {
-    this.latch(simTags)
+  exchange(simTags: Readonly<Record<string, TagValue>> | null): Record<string, TagValue> | null {
+    if (simTags) this.latch(simTags)
     const stale = this.lastAnswerAt !== null && (!this.linkUp() || this.now() - this.lastAnswerAt > POLL_TIMEOUT_MS)
     if (stale !== this.stale) {
       this.stale = stale
-      this.onChange() // the dock says which state the link is in
-    }
+      this.onChange()
+    } else if (!this.outputsPending || stale) return null
+    this.outputsPending = false
     const out = stale ? this.offOutputs() : this.outputs()
-    const key = JSON.stringify(out)
-    if (key === this.lastOut) return null
-    this.lastOut = key
+    if (sameOutputs(this.driven, this.lastOut, out)) return null
+    this.lastOut = out
     return out
   }
 
@@ -142,12 +159,12 @@ export abstract class PolledLink implements ExternalPlcLink {
   }
 
   /** The status fields every link fills the same way. */
-  protected commonStatus(): Pick<ExternalPlcStatus, 'state' | 'stale' | 'sinceLastRequestMs' | 'error'> {
+  protected commonStatus(): Pick<ExternalPlcStatus, 'state' | 'stale' | 'sinceLastRequestMs' | 'error' | 'failure'> {
     return {
       state: this.closed ? 'off' : this.state,
       stale: this.stale,
       sinceLastRequestMs: this.lastAnswerAt === null ? null : Math.max(0, this.now() - this.lastAnswerAt),
-      error: this.error,
+      ...(this.error && typeof this.error === 'object' ? this.error : { error: this.error }),
     }
   }
 }
@@ -169,12 +186,16 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
   readonly driven: string[]
   /** the points bound to the PLC's tags; null before the PLC has answered for them */
   protected bindings: B[] | null = null
+  private descriptions?: { bindings: B[] | null; labels: string[] }
   protected bindProblems: string[] = []
   /** a tag that answered a write or read badly, until it answers well again */
   private readonly itemProblems = new Map<string, string>()
   /** what the parts last reported, and what the PLC's tags last held, by tag */
-  protected readonly sim: Record<string, TagValue> = {}
-  protected readonly plc: Record<string, number | boolean | string> = {}
+  protected readonly sim: Record<string, TagValue> = Object.create(null)
+  private readonly plc: Record<string, TagValue> = Object.create(null)
+  private readonly sensors: string[]
+  private readBindings: B[] = []
+  private writeBindings: B[] | undefined
   protected cycles = 0
 
   constructor(
@@ -185,6 +206,7 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
   ) {
     super(onChange, now)
     this.driven = points.filter((p) => p.dir === 'fromPlc').map((p) => p.tag)
+    this.sensors = points.filter((p) => p.dir === 'toPlc').map((p) => p.tag)
   }
 
   /** Whether the shell holds an open link for this session. */
@@ -197,7 +219,7 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
   protected abstract cycle(writing: B[], reading: B[]): Promise<void>
 
   async start(initial: Readonly<Record<string, TagValue>>): Promise<void> {
-    Object.assign(this.sim, initial)
+    this.latch(initial)
     this.attach()
     await this.tick()
   }
@@ -217,10 +239,8 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
       if (this.closed) return null
       if (!found) return CLIENT_RETRY_MS
     }
-    const bindings = this.bindings ?? []
-    const writing = bindings.filter((b) => b.dir === 'toPlc' && this.sim[b.tag] !== undefined)
-    const reading = bindings.filter((b) => b.dir === 'fromPlc')
-    if (writing.length > 0 || reading.length > 0) await this.cycle(writing, reading)
+    const writing = this.writeBindings ??= (this.bindings ?? []).filter(b => b.dir === 'toPlc' && this.sim[b.tag] !== undefined)
+    if (writing.length > 0 || this.readBindings.length > 0) await this.cycle(writing, this.readBindings)
     if (this.closed) return null
     return CLIENT_POLL_MS - (this.now() - started)
   }
@@ -228,6 +248,8 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
   /** The tags are found: poll them. */
   protected bound(bindings: B[], problems: string[]): void {
     this.bindings = bindings
+    this.readBindings = bindings.filter(b => b.dir === 'fromPlc')
+    this.writeBindings = undefined
     this.bindProblems = problems
     this.state = 'polling'
     this.error = null
@@ -245,6 +267,8 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
   protected dropped(why: string): void {
     if (this.closed) return
     this.bindings = null
+    this.readBindings = []
+    this.writeBindings = undefined
     this.retryAt = this.now() + CLIENT_RETRY_MS
     this.state = 'starting'
     this.error = why
@@ -263,9 +287,14 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
       else this.itemProblems.delete(tag)
       changed = true
     }
-    for (const [tag, v] of values) this.plc[tag] = v
+    let updated = false
+    for (const [tag, value] of values) {
+      if (Object.is(this.plc[tag], value)) continue
+      this.plc[tag] = value
+      updated = true
+    }
     this.cycles++
-    this.answered()
+    this.answered(updated)
     if (this.error !== null) {
       this.error = null
       changed = true
@@ -274,7 +303,13 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
   }
 
   protected latch(simTags: Readonly<Record<string, TagValue>>): void {
-    Object.assign(this.sim, simTags)
+    // A sensor joins the write list on its first sample and stays latched.
+    for (const tag of this.sensors) {
+      const value = simTags[tag]
+      if (value === undefined) continue
+      if (this.sim[tag] === undefined) this.writeBindings = undefined
+      this.sim[tag] = value
+    }
   }
 
   protected linkUp(): boolean {
@@ -296,6 +331,22 @@ export abstract class NamedLink<P extends NamedPoint, B extends P> extends Polle
     const out: Record<string, number | boolean | string> = {}
     for (const p of this.points) if (p.dir === 'fromPlc') out[p.tag] = this.offValue(p)
     return out
+  }
+
+  /** A reconnect replaces the binding list. Between reconnects even a large array keeps the same labels. */
+  protected pointDescriptions(describe: (point: P) => string, boundFirst?: (binding: B) => string): string[] {
+    const bindings = this.bindings
+    if (this.descriptions?.bindings === bindings) return this.descriptions.labels
+    let labels: string[]
+    if (!bindings) labels = this.points.map(describe)
+    else {
+      const byTag = new Map(bindings.map((b) => [b.tag, b]))
+      labels = boundFirst
+        ? [...bindings.map(boundFirst), ...this.points.filter((p) => !byTag.has(p.tag)).map(describe)]
+        : this.points.map((p) => describe(byTag.get(p.tag) ?? p))
+    }
+    this.descriptions = { bindings, labels }
+    return labels
   }
 
   /** The status, with what a by-name link reports the same way: cycles, and every problem it knows of. */
@@ -436,11 +487,16 @@ export abstract class SocketLink<P extends Poller> extends PolledLink {
   protected async step(started: number): Promise<number | null> {
     if (this.connId === null) {
       if (started < this.retryAt) return this.retryAt - started
-      const { error, id } = await this.host.connect(this.target)
+      const { error, failure, denied, id } = await this.host.connect(this.target)
       if (this.closed) return null
+      if (denied) {
+        this.state = 'failed'
+        this.setError(error)
+        return null
+      }
       if (error || this.closedEarly.has(id)) {
         this.retryAt = this.now() + CLIENT_RETRY_MS
-        this.setError(error || this.closedMessage())
+        this.setError(error || this.closedMessage(), failure)
         return CLIENT_RETRY_MS
       }
       this.connId = id

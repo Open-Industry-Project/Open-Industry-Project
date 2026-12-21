@@ -1,7 +1,6 @@
 // askName() - the app's own text prompt.
 //
-// window.prompt is not available everywhere this app runs: the Electron shell throws from it ("prompt() is
-// not supported.", verified on Electron 42), so a rename through it (New scene, Rename scene, Rename Project)
+// App-styled one-field naming dialog (instead of window.prompt), so a rename through it (New scene, Rename scene, Rename Project)
 // would be a dead control on the desktop. askName is callable from anywhere prompt() would be (a command's
 // run(), a toolbar button), and answered by the one dialog App mounts (components/NameDialog.tsx's
 // NameDialogHost).

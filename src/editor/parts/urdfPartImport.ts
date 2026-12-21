@@ -62,7 +62,7 @@ export function folderFiles(list: FileList | readonly File[]): Map<string, Blob>
 }
 
 /** The most a robot archive may unpack to. A zip's unpacked size is not bounded by its own, and it is all held in
- *  memory; the agent's import reads the same amount from disk (apps/desktop/mcpServer.cjs). */
+ *  memory; the agent's import reads the same amount from disk (apps/native/src/services/model.rs). */
 export const ROBOT_ARCHIVE_MAX_BYTES = 200 * 1024 * 1024
 
 /** A .zip of a robot's folder as the files a picked folder gives, keyed by their path in the archive, or the

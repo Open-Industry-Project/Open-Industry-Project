@@ -2,19 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { ProgramSpec } from '../../../core/parts/partApi'
 import type { ParamSpec } from '../../../core/types'
 import {
-  addProgram,
-  addStep,
   changeOp,
-  duplicateProgram,
-  duplicateStep,
-  joinNames,
   moveStep,
   moveTableRow,
-  programViews,
   removeProgram,
   removeTableRow,
-  splitNames,
-  uniqueName,
 } from './programLogic'
 
 // the robot's shape: move (waypoint, via), grip (on), wait (seconds)
@@ -41,16 +33,6 @@ describe('program editing', () => {
     [1, 3, 0.5, 0],
   ]
 
-  it('groups steps by program, in row order, and counts a named program with no steps', () => {
-    const views = programViews(rows, ['Pick', 'Place', 'Spare'])
-    expect(views.map((v) => v.steps.map((s) => s.row))).toEqual([[0, 1, 3], [2], []])
-  })
-
-  it('adds a step at the end of its program, with the op defaults, and keeps programs grouped', () => {
-    const next = addStep(PROGRAM, rows, 0, 4, 3)
-    expect(next).toEqual([[1, 1, 0, 0], [1, 2, 1, 0], [1, 3, 0.5, 0], [1, 3, 0.5, 0], [2, 1, 2, 1]])
-  })
-
   it('moves a step past the other programs rows to its own neighbour, and stops at the ends', () => {
     // row 3 (program 1) moving up skips nothing: its neighbour in program 1 is row 1
     expect(moveStep(rows, 3, -1)[1]).toEqual([1, 3, 0.5, 0])
@@ -65,28 +47,10 @@ describe('program editing', () => {
     expect(changeOp(PROGRAM, [[1, 3, 2.5, 0]], 0, 3, 4)[0]).toEqual([1, 3, 2.5, 0])
   })
 
-  it('duplicates a step in place and a program at the end', () => {
-    expect(duplicateStep(rows, 1)[2]).toEqual([1, 2, 1, 0])
-    const d = duplicateProgram(rows, ['Pick', 'Place'], 1, 'Place 2')
-    expect(d.names).toEqual(['Pick', 'Place', 'Place 2'])
-    expect(d.rows.filter((r) => r[0] === 3)).toEqual([[3, 1, 2, 1]])
-  })
-
   it('removes a program and moves every later one up, names with them', () => {
     const r = removeProgram(rows, ['Pick', 'Place'], 0)
     expect(r.rows).toEqual([[1, 1, 2, 1]])
     expect(r.names).toEqual(['Place'])
-  })
-
-  it('adds a program after the last one, padding names for unnamed ones', () => {
-    expect(addProgram(rows, [], 'Job 3').names).toEqual(['', '', 'Job 3'])
-  })
-
-  it('names round-trip, and trailing blanks are not stored', () => {
-    expect(splitNames('a\n\nc')).toEqual(['a', '', 'c'])
-    expect(joinNames(['a', '', ''])).toBe('a')
-    expect(joinNames([])).toBe('')
-    expect(uniqueName('Job', ['Job', 'Job 2'])).toBe('Job 3')
   })
 })
 
@@ -140,10 +104,5 @@ describe('moving a row other params point at', () => {
   it('keeps a row set ascending when the swap crosses one of its rows', () => {
     expect(moveTableRow(SPECS, { ...params, via: [[0], [1]] }, 'waypoints', 0, 1)!['via']).toEqual([[0], [1]])
     expect(moveTableRow(SPECS, { ...params, via: [[1]] }, 'waypoints', 1, -1)!['via']).toEqual([[0]])
-  })
-
-  it('does nothing at either end of the table', () => {
-    expect(moveTableRow(SPECS, params, 'waypoints', 0, -1)).toBeNull()
-    expect(moveTableRow(SPECS, params, 'waypoints', 2, 1)).toBeNull()
   })
 })

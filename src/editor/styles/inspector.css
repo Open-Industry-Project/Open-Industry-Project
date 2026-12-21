@@ -863,6 +863,15 @@
   margin: 6px 0 8px;
 }
 
+.inspector-pages {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 8px;
+  line-height: 24px;
+  font-variant-numeric: tabular-nums;
+}
+
 .inspector-filter {
   flex: 1;
   min-width: 0;

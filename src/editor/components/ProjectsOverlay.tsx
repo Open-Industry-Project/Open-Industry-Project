@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { commandEnabled, runCommand } from '../commands'
-import { DEMO_SCENE_NAME } from '../demo/demoScenes'
+import { DEMO_SCENE_NAME } from '../demo/demoInfo'
 import {
   currentDocumentId,
   deleteDocument,
@@ -88,7 +88,7 @@ const M = defineMessages('projects', {
  * the trap projectFile.adoptImportedProject documents. So a click here ends the session and starts
  * the next one, which is why the outgoing document is filed first.
  *
- * Rename is inline rather than window.prompt: the Electron shell does not implement
+ * Rename is inline rather than window.prompt so it matches the editor UI everywhere.
  * prompt() (Catalog.tsx built its own dialog for the same reason), so a prompt-based rename would be
  * a dead menu item on the desktop surface.
  *

@@ -1,4 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { commandEnabledOn, getCommand, runCommandOn } from '../commands'
+import type { EditorController } from '../controller'
+import { ContextMenu } from './inspector/menu'
 import { PART_DEFS } from '../../core/types'
 import { getPackage } from '../../core/parts/partRegistry'
 import { packageCategory } from '../../core/parts/partCategory'
@@ -19,6 +22,27 @@ interface ViewportSelectMenuProps {
 
 const MENU_W = 220
 const ITEM_H = 30
+
+/** Right-click targets the equipment under the pointer without changing the selection. */
+export function ViewportPartMenu({ controller }: { controller: EditorController }) {
+  const [menu, setMenu] = useState<{ x: number; y: number; partId: string } | null>(null)
+  useEffect(() => {
+    const { view } = controller
+    view.onRightClick = (x, y) => {
+      if (controller.drag || controller.reposition) return
+      const partId = view.pickPart(x, y)
+      if (!partId || !commandEnabledOn('edit.addNote', { partId })) return
+      // Chromium sends contextmenu after pointerup. Let it finish before mounting the dismissing backdrop.
+      window.setTimeout(() => setMenu({ x, y, partId }), 0)
+    }
+    return () => { view.onRightClick = null }
+  }, [controller])
+  if (!menu) return null
+  const cmd = getCommand('edit.addNote')!
+  return <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
+    { label: cmd.label, testid: 'viewport-add-note', onClick: () => runCommandOn(cmd.id, { partId: menu.partId }) },
+  ]} />
+}
 
 /**
  * The list-select popup: the parts overlapping under the cursor, nearest-first,

@@ -87,10 +87,8 @@ export function readShowNotes(): boolean {
  * `?stats` (and `?stats=0|false|off` for the reverse) - a URL override for the perf overlay, for
  * surfaces that have no toggle. Phones drop the ViewportToolbar entirely (App.tsx), and the
  * toggle lives on it, so the URL is the only way to reach the overlay there - and its backend
- * badge is the only in-app proof of which renderer you got. That matters most on exactly those
- * devices: WebGPU is default-OFF on the mobile tier and `?webgpu` can still fall back silently
- * (no adapter / a software one - createRenderer.ts + App.tsx's catch), so the flag you typed is
- * only a request.
+ * badge is the only in-app proof of which renderer you got. An adapter request can fail, so
+ * always report the active graphics API.
  *
  * Not persisted: it is a diagnostic you turn on for one load. Reading
  * it here rather than in the component also keeps the toggle authoritative afterwards - the URL

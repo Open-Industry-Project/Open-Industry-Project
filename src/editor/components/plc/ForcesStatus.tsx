@@ -5,7 +5,7 @@ import { getCommand, runCommand } from '../../commands'
 import type { EditorController } from '../../controller'
 import { devicesWiredTo, usePlcForces } from '../../program/plcForces'
 import type { EditorState } from '../../store/store'
-import { formatPlcValue } from '../../program/plcValueText'
+import { formatPlcValue } from '../../program/plcFormatValue'
 import { useDismiss } from '../popover'
 import { defineMessages, t } from '../../../core/i18n'
 

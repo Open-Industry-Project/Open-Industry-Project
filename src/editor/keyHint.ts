@@ -43,19 +43,24 @@ export function primaryKey(id: string | undefined, mac: boolean = IS_MAC): strin
   return first ? formatChord(first, mac) : ''
 }
 
-// Electron accelerator key names that differ from the keymap's KeyboardEvent.code tokens
+// Accelerator key names that differ from the keymap's KeyboardEvent.code tokens
 const ACCEL_KEYS: Record<string, string> = { Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight', Esc: 'Escape', '/': 'Slash', '.': 'Period', ',': 'Comma', '-': 'Minus', '=': 'Equal', '`': 'Backquote' }
 
-/**
- * A native-menu accelerator ('CmdOrCtrl+Shift+P', 'Shift+F5') in the keymap's own notation, so a list
- * that mixes the two - the palette shows both - reads as one: `Ctrl+Shift+P`, or `⌘⇧P` on a Mac.
- */
-export function acceleratorHint(accelerator: string, mac: boolean = IS_MAC): string {
+/** A native-menu accelerator ('CmdOrCtrl+N', 'Shift+F5') as a keymap chord ('ctrl+KeyN', 'shift+F5'). */
+export function acceleratorChord(accelerator: string): string {
   const parts = accelerator.split('+')
   const key = parts.pop() ?? ''
   const mods = parts.map((m) => (/^(CmdOrCtrl|CommandOrControl|Ctrl|Control|Cmd|Command)$/i.test(m) ? 'ctrl' : /^(Alt|Option)$/i.test(m) ? 'alt' : /^(Super|Meta)$/i.test(m) ? 'meta' : m.toLowerCase()))
   const token = /^[A-Za-z]$/.test(key) ? `Key${key.toUpperCase()}` : /^\d$/.test(key) ? `Digit${key}` : (ACCEL_KEYS[key] ?? key)
-  return formatChord([...mods, token].join('+'), mac)
+  return [...mods, token].join('+')
+}
+
+/**
+ * A native-menu accelerator as the keymap's chords are written, so a list that mixes the two - the palette
+ * shows both - reads as one: `Ctrl+Shift+P`, or `⌘⇧P` on a Mac.
+ */
+export function acceleratorHint(accelerator: string, mac: boolean = IS_MAC): string {
+  return formatChord(acceleratorChord(accelerator), mac)
 }
 
 /** `Label (chord)` when the action has a binding, else just the label */
@@ -67,8 +72,7 @@ export function withKey(label: string, id: string, mac: boolean = IS_MAC): strin
 /**
  * Resolve `{key:action.id}` tokens in prose to the chord `keyHint` names. For text written once and
  * read later (the tour's step bodies), where a typed-in key would keep teaching the old chord after a
- * rebinding. An unbound or unknown action comes out as `[action.id]`: visibly broken rather than a
- * silent gap, and tutorial/steps.test.ts asserts no step has one.
+ * rebinding. An unbound or unknown action appears as `[action.id]` so readers can see which key is missing.
  *
  * `{nav:orbit}` / `{nav:pan}` name the mouse gesture for that camera move under the active navigation
  * style (core/navigation.ts), for the same reason: which of the two is the plain middle drag is a setting.

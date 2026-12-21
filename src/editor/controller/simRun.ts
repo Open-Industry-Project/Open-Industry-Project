@@ -4,16 +4,30 @@
 // function takes the owning controller (`ec`).
 
 import { isCargoPart } from '../../core/frame'
+import { defineMessages, t } from '../../core/i18n'
 import type { PartInstance } from '../../core/types'
 import type { StepDone } from '../../sim/client'
 import * as dragOps from './drag'
 import { anyLinkOn } from './plcLinks'
 import { liveChannel } from '../live/liveChannel'
+import { prepareProgramCompiler, programCompilerReady } from '../program/compiledProgram'
 import type { EditorController } from '../controller'
+
+const M = defineMessages('machineRun', {
+  compiler: 'Could not start the PLC program',
+  failed: 'Check the machine connections before running',
+  local: 'Machine connections need the project PLC program on the built-in controller.',
+})
 
 export function run(ec: EditorController): void {
   const s = ec.store.getState()
   if (s.running) return
+  const devices = !!s.controller?.devices?.length
+  const interfaces = s.focusedPartId === null && (devices || s.controller?.connections?.length || s.controller?.programs.some((p) => p.machinePlc || p.ports?.length))
+  if (interfaces && (s.plcModule || s.plcModuleHeld || (!devices && !s.stProgram.trim()) || (ec.externalPlcAvailable && s.externalPlc.enabled))) {
+    ec.store.showSaveNotice(t(M.failed), t(M.local))
+    return
+  }
   if (ec.drag) dragOps.cancelActiveDrag(ec)
   if (ec.reposition) ec.cancelReposition()
   if (s.mode === 'placing') ec.store.cancelPlacing()
@@ -36,8 +50,29 @@ export function run(ec: EditorController): void {
   ec.sim.start(ec.commsScene(ec.store.getState().scene), ec.store.getState().simHz, {
     deferStepping: true,
     recordInputs: ec.recording.enabled,
+    controllerModule: s.focusedPartId === null && !!s.plcModule,
   })
+  ec.recording.watchScans()
   ec.runSerial++
+  // A quick Play can beat the compiler download. Hold the world before
+  // its first step and ignore a completion after Stop or a new run.
+  if (s.focusedPartId === null && !programCompilerReady()) {
+    const serial = ec.runSerial
+    const current = () => ec.runSerial === serial && ec.store.getState().running
+    void prepareProgramCompiler().then(() => {
+      if (current()) beginRun(ec, !!interfaces)
+    }).catch(error => {
+      if (!current()) return
+      stop(ec)
+      ec.store.showSaveNotice(t(M.compiler), String(error))
+    })
+    return
+  }
+  beginRun(ec, !!interfaces)
+}
+
+function beginRun(ec: EditorController, interfaces: boolean): void {
+  const s = ec.store.getState()
   // true when an attach still on its way owns the release (startExternalPlc)
   let held = false
   try {
@@ -54,6 +89,14 @@ export function run(ec: EditorController): void {
       // simulator runs, the default one unless an external PLC runs it in its place
       if (ec.externalPlcAvailable && anyLinkOn(s.externalPlc)) held = ec.startExternalPlc()
       ec.attachProgram()
+      // The world is still held before its first step. A failed attachment would let
+      // conveyors fall back to manual speeds and send products into an invalid join.
+      if (interfaces && ec.programStatus.error) {
+        const error = ec.programStatus.error
+        held = true
+        stop(ec)
+        ec.store.showSaveNotice(t(M.failed), error)
+      }
     }
   } finally {
     // in a finally because a world that never steps is a far worse failure than one that steps

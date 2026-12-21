@@ -251,7 +251,122 @@ describe('the change fingerprint', () => {
   })
 })
 
+describe('browser script change notifications', () => {
+  function observer(ready = Promise.resolve()) {
+    const observe = vi.fn(() => ready)
+    const disconnect = vi.fn()
+    let notify!: (records: unknown[]) => void
+    vi.stubGlobal('FileSystemObserver', class {
+      constructor(callback: typeof notify) { notify = callback }
+      observe = observe
+      disconnect = disconnect
+    })
+    return { observe, disconnect, send: (...records: unknown[]) => notify(records) }
+  }
+
+  const script = ['parts', 'press', 'behavior.oips']
+  const temp = ['parts', 'press', '.save.tmp']
+
+  it('uses the linked handle and checks both ends of atomic saves once per batch', async () => {
+    const watcher = observer()
+    const handle = folderOf().handle()
+    const changed = vi.fn()
+    const stop = browserFolderApi(handle).watchScripts!('display name', changed)
+    expect(watcher.observe).toHaveBeenCalledWith(handle, { recursive: true })
+    await Promise.resolve()
+    watcher.send(...[temp, ['scene.json'], ['parts', 'press', 'manifest.json'], ['parts', 'press', 'assets', 'behavior.js'],
+      ['other', 'press', 'behavior.oips']].map(relativePathComponents => ({ type: 'modified', relativePathComponents })))
+    expect(changed).not.toHaveBeenCalled()
+    watcher.send({ type: 'moved', relativePathComponents: script, relativePathMovedFrom: temp },
+      { type: 'modified', relativePathComponents: script })
+    expect(changed).toHaveBeenCalledTimes(1)
+    watcher.send({ type: 'moved', relativePathComponents: temp, relativePathMovedFrom: script })
+    watcher.send({ type: 'appeared', relativePathComponents: ['parts', 'press', 'behavior.js'] })
+    watcher.send({ type: 'disappeared', relativePathComponents: ['parts', 'press'] })
+    expect(changed).toHaveBeenCalledTimes(4)
+    stop()
+    watcher.send({ type: 'modified', relativePathComponents: script })
+    expect(changed).toHaveBeenCalledTimes(4)
+    expect(watcher.disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('checks an incomplete report and disconnects on lost access', async () => {
+    const watcher = observer()
+    const changed = vi.fn()
+    const stop = browserFolderApi(folderOf().handle()).watchScripts!('f', changed)
+    await Promise.resolve()
+    watcher.send({ type: 'unknown', relativePathComponents: [] })
+    watcher.send({ type: 'errored', relativePathComponents: [] })
+    watcher.send({ type: 'modified', relativePathComponents: script })
+    expect(changed).toHaveBeenCalledTimes(2)
+    stop()
+    expect(watcher.disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('releases a watch that finishes starting after unlink', async () => {
+    let finish!: () => void
+    const watcher = observer(new Promise<void>(resolve => { finish = resolve }))
+    const changed = vi.fn()
+    const stop = browserFolderApi(folderOf().handle()).watchScripts!('f', changed)
+    stop()
+    finish()
+    await Promise.resolve()
+    watcher.send({ type: 'modified', relativePathComponents: script })
+    expect(changed).not.toHaveBeenCalled()
+    expect(watcher.disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('leaves polling available without an observer or permission to observe', async () => {
+    const requestPermission = vi.fn()
+    const dir = folderOf()
+    const api = browserFolderApi(dir.handle('', { requestPermission }))
+    const changed = vi.fn()
+    vi.stubGlobal('FileSystemObserver', undefined)
+    api.watchScripts!('f', changed)()
+    const before = await api.signature('f')
+    const watcher = observer(Promise.reject(new Error('Access expired')))
+    const stop = api.watchScripts!('f', changed)
+    await vi.advanceTimersByTimeAsync(0)
+    watcher.send({ type: 'modified', relativePathComponents: script })
+    expect(changed).not.toHaveBeenCalled()
+    expect(requestPermission).not.toHaveBeenCalled()
+    dir.put(script.join('/'), 'changed')
+    expect(await api.signature('f')).not.toEqual(before)
+    stop()
+  })
+})
+
 describe('writing a project into a folder', () => {
+  it('keeps the original script if its replacement was edited before the guarded write', async () => {
+    const dir = folderOf()
+    const api = browserFolderApi(dir.handle())
+    const js = 'parts/count/behavior.js'
+    const oips = 'parts/count/behavior.oips'
+    const source = 'oip Cycle { output n: dint = "N"; write n = 1; }'
+    const ops = [
+      { path: oips, contents: source, expect: null },
+      { path: js, expect: hashText('definePart({})'), afterWrite: oips },
+    ]
+    dir.put(js, 'definePart({})')
+    dir.put(oips, 'edit')
+    expect((await api.write('f', ops)).moved).toEqual([oips, js])
+    expect(dir.text(js)).toBe('definePart({})')
+    dir.files.delete(oips)
+    expect((await api.write('f', ops)).moved).toEqual([])
+    expect(dir.text(js)).toBeUndefined()
+    expect(await readProjectFolderFiles(dir.handle())).toContainEqual({ path: oips, contents: source })
+  })
+
+  it('writes and reads the program files nested under each PLC in a linked folder', async () => {
+    const folder = new MemoryFolder('cells')
+    const device = { name: 'Cell', source: 'PROGRAM Main\nEND_PROGRAM\n', scanMs: 20, tasks: [], programs: [] }
+    const files = projectToFolderFiles({ ...sampleProject(), controller: { tasks: [], programs: [], devices: [device] } })
+    await writeProjectFolderFiles(folder.handle(), files)
+    const read = await readProjectFolderFiles(folder.handle())
+    expect(read).toContainEqual({ path: 'plc/devices/Cell/program.st', contents: device.source })
+    expect(read).toContainEqual(files.find(f => f.path === 'plc/devices/Cell/controller.json'))
+  })
+
   it('writes exactly what the codec defines, creating subdirectories', async () => {
     const dir = new MemoryFolder('empty')
     const files = projectToFolderFiles(sampleProject())
@@ -268,7 +383,7 @@ describe('writing a project into a folder', () => {
   })
 })
 
-// The browser twin of the Electron shell's applyFolderWrites: a write goes through only if the file still holds what was last read.
+// The browser twin of the desktop shell's applyFolderWrites: a write goes through only if the file still holds what was last read.
 describe('guarded writes through a handle', () => {
   it('replaces a file that still holds what was last read, and reports one that moved', async () => {
     const dir = new MemoryFolder('f', [{ path: 'scenes/a.st', contents: 'A' }])

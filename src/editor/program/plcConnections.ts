@@ -61,13 +61,16 @@ export function connectableControllers(setup: PlcSetup): ConnectableController[]
 const NUMBERS = new Set(['SINT', 'INT', 'DINT', 'USINT', 'UINT', 'UDINT', 'REAL', 'LREAL', 'BYTE', 'WORD', 'DWORD'])
 
 /**
- * The program's variables (tagVerdicts.ts programTagNames) as the window lists them: a single bit or number each,
+ * The program's variables (tagVerdicts.ts programTagNames) as the window lists them: bits, numbers and their arrays,
  * grouped by the program instance a name starts with (`Main.Eye` in `Main`), the controller's own in the '' group.
  */
 export function programVariableGroups(tags: readonly ProgramTag[]): PlcVariableGroup[] {
   const variables: PlcVariable[] = tags
     .filter((t) => t.type === 'BOOL' || NUMBERS.has(t.type))
-    .map((t) => ({ name: t.name, short: t.name.slice(t.name.indexOf('.') + 1), typeName: t.type, kind: t.type === 'BOOL' ? 'bool' : 'number', ...(t.dir ? { dir: t.dir } : {}) }))
+    .map(t => ({
+      name: t.name, short: t.name.slice(t.name.indexOf('.') + 1), typeName: t.type, kind: t.type === 'BOOL' ? 'bool' : 'number',
+      ...(t.dir && { dir: t.dir }), ...(t.length && { length: t.length }),
+    }))
   return groupVariables(variables, (v) => (v.name === v.short ? '' : v.name.slice(0, v.name.indexOf('.'))), (g) => (g === '' ? 0 : 1))
 }
 
@@ -78,6 +81,7 @@ export interface ConnectionField {
   /** fromPlc: the machine reads it (a command); toPlc: the machine writes it (a sensor); null when undeclared */
   dir: 'fromPlc' | 'toPlc' | null
   type: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING' | null
+  length?: number
   /** the PLC variable it is wired to on this controller, '' when none */
   variable: string
   /** the controller it is wired to instead, when it names another one (null: the default one) */
@@ -110,6 +114,7 @@ export function connectionMachines(parts: readonly PartInstance[], controller: s
         label: f.label,
         dir: f.section === 'VAR_OUTPUT' ? 'fromPlc' : f.section === 'VAR_INPUT' ? 'toPlc' : null,
         type: f.type,
+        ...(f.length && { length: f.length }),
         variable: here ? local : '',
         elsewhere: f.value === '' || here ? undefined : on,
       }

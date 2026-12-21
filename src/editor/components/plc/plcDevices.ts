@@ -1,6 +1,7 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { commsParamOf } from '../../../core/conveyor/conveyorDirection'
 import { deviceTags } from '../../../plc'
+import { deviceNames, publicDeviceTag } from '../../../plc/deviceLink'
 import { forceKeyOf } from '../../program/plcForces'
 import type { PartInstance } from '../../../core/types'
 import type { EditorStore } from '../../store/store'
@@ -23,38 +24,54 @@ function patchPart(store: EditorStore, id: string, label: string, patch: Record<
 /**
  * The Devices section's list and its edits.
  *
- * Memoized on the scene's parts and the store alone - never on the panel's per-render ctx - because the object is a
+ * Memoized on the scene's parts and PLC mapping, since the object is a
  * prop of the tree's memoized `Popups`: a new one on every render would defeat what keeps opening a menu from
  * re-rendering a tree of hundreds of tag rows. Everything the callbacks need is read from the store when they run.
  */
 export function useOrganizerDevices(ctx: PlcPanelCtx): OrganizerDevices {
   const { store } = ctx
+  const panel = useRef(ctx)
+  panel.current = ctx
   // Not the panel's `readOnly`: that is also true of a program written for a dialect this build cannot edit
   // (core/dialect.ts), and a part's wiring is the scene's, not the program's. A view-only link gates both, and is the one that belongs here.
-  const readOnly = ctx.state.readOnly
-  const list = useMemo(() => deviceTags(ctx.state.scene.parts), [ctx.state.scene.parts])
+  const device = store.getState().controller?.devices?.find(d => d.name === ctx.state.editingPlc)
+  const readOnly = ctx.state.readOnly || (!!device && ctx.state.running)
+  const names = useMemo(() => device && deviceNames(device), [device])
+  const list = useMemo(() => {
+    const all = deviceTags(ctx.state.scene.parts)
+    if (!names) return all
+    const prefix = names.name + '::'
+    return all.flatMap(part => {
+      const fields = part.fields.flatMap(field => {
+        if (field.value.startsWith(prefix)) return [{ ...field, value: field.value.slice(prefix.length) }]
+        const instance = names.bindings.find(b => field.value.startsWith(b.publicName + '.'))
+        return instance ? [{ ...field, value: instance.local + field.value.slice(instance.publicName.length) }] : []
+      })
+      return fields.length ? [{ ...part, fields }] : []
+    })
+  }, [ctx.state.scene.parts, names])
   return useMemo(
     () => ({
       list,
       readOnly,
       select: (id) => store.select(id),
-      setTag: (id, key, value) => patchPart(store, id, `Edit ${key}`, { [key]: value }),
+      setTag: (id, key, value) => patchPart(store, id, `Edit ${key}`, { [key]: names && value ? publicDeviceTag(names, value) : value }),
       setComms: (id, on) => {
         // the part's declared switch (package.commsParam); a part without one is always connected, nothing to write
-        const part = ctx.state.scene.parts.find((p) => p.id === id)
+        const part = store.getState().scene.parts.find((p) => p.id === id)
         const key = part ? commsParamOf(part as { type: string; packageId?: string }) : undefined
         if (key) patchPart(store, id, 'Edit Enable Comms', { [key]: on })
       },
       // through the panel's doors, which reach the controller as it is when called
       forcing: {
-        keyOf: (tag) => forceKeyOf(tag, ctx.watch(), ctx.aliases()),
-        forces: ctx.forces,
-        onForces: ctx.onForces,
-        force: ctx.force,
-        release: ctx.releaseForce,
-        onProgramStatus: ctx.onProgramStatus,
+        keyOf: (tag) => forceKeyOf(tag, panel.current.watch(), panel.current.aliases()),
+        forces: () => panel.current.forces(),
+        onForces: (cb) => panel.current.onForces(cb),
+        force: (key) => panel.current.force(key),
+        release: (key) => panel.current.releaseForce(key),
+        onProgramStatus: (cb) => panel.current.onProgramStatus(cb),
       },
     }),
-    [list, readOnly, store],
+    [list, readOnly, store, names],
   )
 }

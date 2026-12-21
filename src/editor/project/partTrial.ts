@@ -4,29 +4,33 @@
 // wait for a signal.
 //
 // The load comes in where the part says cargo enters: the infeed end of a straight bed (its -X end), else a port of
-// flow `in`. It is set just inside that point, square to the way the port faces, and the run ends when it leaves by
+// flow `in`. It is set just inside that point, square to the way the port faces, and the report ends when it leaves by
 // an outfeed (the bed's +X end, or a port of flow `out` or `both`), which is the part working. A part with no infeed
 // has the load set on the centre of its largest fixed level deck, as before there were ports.
 //
-// Each load runs with nothing wired first. When the cargo does not move, it runs again once per BOOL signal the
-// program would drive, with that one signal wired and held TRUE, so a part that waits for a run command still shows
+// Each load runs with nothing wired first. A stationary load gets a bounded sample of BOOL commands.
+// The program holds one command TRUE per trial so a part that waits for a run command still shows
 // what it does. One at a time, because signals held together can cancel (run with reverse, run with stop). A small
 // program holds the signal, not a test input: a part that asks `ctx.tagDriven` answers only to a program's output.
 
 import { formatFlowFact } from '../../core/flow/flowFacts'
+import { isOipScript } from '../../core/parts/oipSource'
 import { partFootprint } from '../../core/parts/partGeometry'
 import type { PartPackage, RigGeometry } from '../../core/parts/partPackage'
 import { partLocalPorts } from '../../core/parts/partPorts'
 import { registerPackage, withProbePackage } from '../../core/parts/partRegistry'
-import { resolvePartParams } from '../../core/parts/partScript'
+import { instantiatePartScript, resolvePartParams } from '../../core/parts/partScript'
 import { PROJECT_VERSION, type ProjectJSON } from '../../core/project/project'
 import { cargoRows, type CargoRow } from '../../core/project/projectProbe'
 import { laneSolids, restDecks, type LaneLoad } from '../../core/rig/rigDecks'
 import { linkHalfExtents, qApply, qConjugate, rigWorldPoses, type RigParams } from '../../core/rig/rigPose'
 import { rigSolids } from '../../core/rig/rigSolids'
 import { createSdkPart } from '../../core/scene/scene'
-import { SCENE_VERSION } from '../../core/types'
+import { DEFAULT_SIM_HZ, SCENE_VERSION } from '../../core/types'
+import initContacts from '../../sim/contactModule'
+import { linkedFlowTrial } from '../../sim/linkedTrials'
 import { runProjectTest } from './projectTestRunner'
+import { trialInputs } from './partTrialInputs'
 
 /** the shortest a trial runs, s */
 const SECONDS = 5
@@ -54,6 +58,12 @@ const EXIT_SLACK = 0.1
 export interface PartTrialNote {
   kind: 'trial'
   text: string
+}
+
+interface TrialLoad {
+  name: string
+  pkg: PartPackage
+  size?: { length: number; width: number; height: number }
 }
 
 /** where cargo crosses into or out of the part, in its own frame */
@@ -128,7 +138,7 @@ class LeftBy {
  * Try `pkg` alone. `cargo` are the loads to set on it, in order (the app's case and pallet). Returns no note for a
  * part with nowhere to set a load down: no infeed on a conveying surface, and no fixed level deck.
  */
-export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartPackage, cargo: readonly { name: string; pkg: PartPackage }[]): PartTrialNote[] {
+export async function trialPart(pkg: PartPackage, cargo: readonly TrialLoad[], requested?: string): Promise<PartTrialNote[]> {
   const geo = pkg.geometry
   if (geo.kind !== 'rig') return []
   const defaults = resolvePartParams(pkg.params, {}) as unknown as RigParams
@@ -174,6 +184,12 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
   let path = 0
   for (const l of geo.links) if (l.conveys && l.shape.kind === 'box') path += 2 * Math.max(...linkHalfExtents(l, defaults).filter((_, i) => i !== 1))
   const seconds = Math.min(MAX_SECONDS, Math.max(SECONDS, Math.ceil(path / SLOWEST)))
+  // The linked experiment returns every cargo row at each requested time.
+  // Stream frames instead if a machine can introduce more loads during the trial.
+  const solo = isOipScript(pkg.behavior) && !geo.links.some(l => l.magazine) &&
+    !instantiatePartScript(pkg.behavior).def?.components?.some(c => c.kind === 'spawner')
+  const samples = solo ? Array.from({ length: seconds * DEFAULT_SIM_HZ }, (_, i) => (i + 1) / DEFAULT_SIM_HZ) : undefined
+  let contacts: Awaited<ReturnType<typeof initContacts>> | undefined
   // the part under an id of its own, so the copy tried is never the one a scene runs
   const tried: PartPackage = { ...pkg, id: `__trial.${++trials}` }
   // The part's fixed solids as boxes along its axes, to tell a load that does not fit between them (guides, an
@@ -203,7 +219,7 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
       return `${touched}, ${where}${s.hang !== undefined ? `, ${mm(s.hang)} mm over its top` : ''}`
     }
   }
-  const signals = Object.entries(pkg.params ?? {}).flatMap(([key, s]) => (s.type === 'tag' && s.dir === 'in' && (s.stType === undefined || s.stType === 'BOOL') ? [key] : []))
+  const { commands, total } = trialInputs(pkg, requested)
   // The part stands on the floor, raised further when that leaves its deck near the floor (a deck-top origin with
   // drawn legs). Positions are reported in the part's own frame.
   let lift = Math.max(0, CLEAR - top)
@@ -225,7 +241,9 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
   for (const load of cargo) {
     try {
       registerPackage(load.pkg, true)
-      const fp = partFootprint(createSdkPart(load.pkg, 'size', [0, 0, 0]))
+      const item = createSdkPart(load.pkg, 'load', [0, 0, 0])
+      if (load.size) Object.assign(item.params, load.size)
+      const fp = partFootprint(item)
       // set down with its length along the way the cargo runs, turned a quarter when only that way fits the deck it
       // is set on, or stands clear of the solids
       const ways = ([[0, fp.hx, fp.hz], [Math.PI / 2, fp.hz, fp.hx]] as const).map(([turn, hx, hz]) => ({ turn, hx, hz, at: place.spot(hx, hz) }))
@@ -233,7 +251,10 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
       // across the way it runs it has to fit the infeed's width, or the deck it is set on when there is no infeed
       const roomy = ordered.filter((w) => (place.along === 0 ? w.hz : w.hx) <= place.room[1] / 2 + 0.02 && (place.along === 0 ? w.hx : w.hz) <= place.room[0] / 2 + 0.02 && conveyingAt(geo, defaults, w.at[0], w.at[1]).length > 0)
       if (roomy.length === 0) {
-        say(`a ${load.name} (${r3(fp.hx * 2)} x ${r3(fp.hz * 2)} m) does not fit the deck "${place.deck}" (${r3(place.room[place.along === 0 ? 0 : 1])} x ${r3(place.room[place.along === 0 ? 1 : 0])} m)${place.where}, so it was not tried`)
+        const room = Number.isFinite(place.room[0])
+          ? `${r3(place.room[place.along === 0 ? 0 : 1])} x ${r3(place.room[place.along === 0 ? 1 : 0])} m`
+          : `${r3(place.room[1])} m wide`
+        say(`a ${load.name} (${r3(fp.hx * 2)} x ${r3(fp.hz * 2)} m) does not fit the deck "${place.deck}" (${room})${place.where}, so it was not tried`)
         continue
       }
       const height = fp.y1 - fp.y0
@@ -247,17 +268,13 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
       }
       const start = clear.at
       const lane = laneNote({ width: 2 * (place.along === 0 ? clear.hz : clear.hx), height })
-      const once = (held: readonly string[]): { text: string; moved: boolean } => {
+      item.position = [start[0], lift + top - fp.y0 + DROP, start[1]]
+      item.rotationY = clear.turn
+      const once = async (held?: typeof commands[number]) => {
         const part = createSdkPart(tried, 'part', [0, lift, 0])
-        const tags = held.map((key, i) => {
-          const tag = `Trial${i}` // i18n-ok: a tag name
-          part.params[key] = tag
-          return tag
-        })
-        // i18n-ok: IEC program text
-        const stProgram = tags.length === 0 ? undefined : ['PROGRAM Main', 'VAR_OUTPUT', ...tags.map((t) => `  ${t} : BOOL;`), 'END_VAR', ...tags.map((t) => `${t} := TRUE;`), 'END_PROGRAM'].join(String.fromCharCode(10))
-        const item = createSdkPart(load.pkg, 'load', [start[0], lift + top - fp.y0 + DROP, start[1]], clear.turn)
-        const project: ProjectJSON = { version: PROJECT_VERSION, name: 'trial', scene: { version: SCENE_VERSION, parts: [part, item] }, packages: [tried], ...(stProgram ? { stProgram } : {}) }
+        if (held) part.params[held.key] = 'Trial0' // i18n-ok: a tag name
+        const stProgram = held?.source
+        const project: ProjectJSON = { version: PROJECT_VERSION, name: 'trial', scene: { version: SCENE_VERSION, parts: [part, item] }, packages: [tried, load.pkg], ...(stProgram ? { stProgram } : {}) }
         let rest: CargoRow | null = null
         let last: CargoRow | null = null
         let lowest = Infinity
@@ -265,26 +282,33 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
         let touching: readonly string[] = []
         let facts: string[] = []
         let left: LeftBy | null = null
+        const sample = (time: number, found: CargoRow, touched?: readonly string[]) => {
+          const row: CargoRow = { ...found, pos: [found.pos[0], r3(found.pos[1] - lift), found.pos[2]] }
+          if (!rest && time + 1e-9 >= SETTLE) rest = row
+          if (last) travelled += Math.hypot(row.pos[0] - last.pos[0], row.pos[2] - last.pos[2])
+          last = row
+          lowest = Math.min(lowest, row.pos[1])
+          touching = touched ?? touching
+          const gate = rest ? crossed(row.pos[0], row.pos[2]) : undefined
+          if (gate) throw new LeftBy(gate, time)
+        }
+        const spec = { duration: seconds, checks: [] }
+        const nearEnd = seconds - 2 / DEFAULT_SIM_HZ
         try {
-          const outcome = runProjectTest(
-            Jolt,
-            project,
-            { duration: seconds, checks: [] },
-            {
-              onFrame: (frame, extras) => {
-                const found = cargoRows(frame).find((r) => r.part === 'load')
-                if (!found) return
-                const row: CargoRow = { ...found, pos: [found.pos[0], r3(found.pos[1] - lift), found.pos[2]] }
-                if (!rest && frame.simTime + 1e-9 >= SETTLE) rest = row
-                if (last) travelled += Math.hypot(row.pos[0] - last.pos[0], row.pos[2] - last.pos[2])
-                last = row
-                lowest = Math.min(lowest, row.pos[1])
-                if (frame.simTime + 1e-9 >= seconds - 2 / 60) touching = extras.contacts?.().get(row.id) ?? touching
-                const gate = rest ? crossed(row.pos[0], row.pos[2]) : undefined
-                if (gate) throw new LeftBy(gate, frame.simTime)
-              },
+          const linked = samples && isOipScript(load.pkg.behavior) ? await linkedFlowTrial(project, spec, samples) : undefined
+          if (linked) {
+            if (!linked.cargo || linked.cargo.length !== samples?.length) throw Error('Incomplete cargo trial')
+            for (const { t, bodies } of linked.cargo) {
+              const found = bodies.find(r => r.part === 'load')
+              if (found) sample(t, found, t >= nearEnd ? found.touching : undefined)
+            }
+          }
+          const outcome = linked ?? runProjectTest(contacts ??= await initContacts(), project, spec, {
+            onFrame: (frame, extras) => {
+              const found = cargoRows(frame).find(r => r.part === 'load')
+              if (found) sample(frame.simTime, found, frame.simTime >= nearEnd ? extras.contacts?.().get(found.id) : undefined)
             },
-          )
+          })
           facts = outcome.facts.map((f) => formatFlowFact({ ...f, at: [f.at[0], r3(f.at[1] - lift), f.at[2]] }))
         } catch (e) {
           if (!(e instanceof LeftBy)) throw e
@@ -323,12 +347,22 @@ export function trialPart(Jolt: Parameters<typeof runProjectTest>[0], pkg: PartP
       }
 
       const head = `a ${load.name} set on the deck "${place.deck}"${place.where}`
-      const plain = once([])
+      const plain = await once()
       say(`${head} with nothing wired ${plain.text}`)
-      if (!plain.moved && signals.length > 0) {
-        const moving = signals.map((key) => ({ key, run: once([key]) })).filter((x) => x.run.moved)
-        for (const x of moving) say(`${head} with ${x.key} held TRUE ${x.run.text}`)
-        if (moving.length === 0) say(`${head} did not move with any one of ${signals.join(', ')} held TRUE either: the part may need more than one signal, or a program`)
+      if ((!plain.moved || requested !== undefined) && commands.length > 0) {
+        if (commands.length < total)
+          say(`sampling ${commands.length} of ${total} BOOL inputs for ${load.name}. Use --trial-input with a parameter name or indexed element to select another`)
+        let moved = false
+        for (const command of commands) {
+          const run = await once(command)
+          if (!run.moved && requested === undefined) continue
+          moved ||= run.moved
+          say(`${head} with ${command.label} held TRUE ${run.text}`)
+        }
+        if (!moved && requested === undefined) {
+          const names = commands.map(c => c.label).join(', ')
+          say(`${head} did not move with any one of ${names} held TRUE either. The part may need more than one signal or a program`)
+        }
       }
     } catch (e) {
       say(`a ${load.name} could not be tried: ${e instanceof Error ? e.message : String(e)}`)

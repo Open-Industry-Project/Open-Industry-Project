@@ -17,39 +17,29 @@ import { deviceTags } from '../../../plc/bindings'
 import type { OrganizerFacts } from '../../program/plcOrganizer'
 import type { EditorController } from '../../controller'
 import type { EditorState, EditorStore } from '../../store/store'
+import type { ProgramStore } from '../../program/plcDocuments'
 import { useOrganizerDevices } from './plcDevices'
 import type { PanelFaults } from './plcFaults'
 import type { OrganizerActions } from './PlcOrganizer'
 import type { StFileReportData } from './StFileReport'
 
-/**
- * Which face of the program the panel shows. Both are views over the same text, so nothing else depends on it.
- *
- * Derived from the POU the reader went to, because a POU is written in one language: one whose whole body is a LADDER
- * section opens as rungs, anything else as text (StEditor `openBlock`). A program opens on the PROGRAM its controller
- * runs first (ladderMarks.ts `openingFace`), on mount and on every wholesale load. The Text/Ladder switch shows only
- * while some POU holds a section among statements (`mixesLanguages`), the one POU with two faces; a ladder POU's rung
- * text is behind its organizer row's "Show as text".
- *
- * Nothing is remembered between visits. A remembered face is a second opinion about what the panel should show, and it
- * could disagree with the POU under it: the browser that last worked in ladder opened every later program on a sheet,
- * ladder in it or not.
- */
-export type PlcFace = 'text' | 'ladder'
+/** Each POU opens in its own language. The views share one text buffer and undo history. */
+export type PlcFace = 'text' | 'ladder' | 'sfc' | 'fbd'
 
 /** The panel's doors, for the organizer and the ladder drawn inside it. */
 export interface PlcPanelCtx {
   store: EditorStore
+  program: ProgramStore
+  onControllerProperties?: () => void
   state: EditorState
   controller: EditorController | null
 
   // ---- the program
   /** the text as the editor holds it now (not the store's last commit) */
   currentSource: () => string
-  /** the program the ladder face is drawn from */
-  ladderSource: string
-  /** the whole program back from the ladder, as one edit */
-  applyLadderEdit: (next: string) => void
+  diagramSource: string
+  /** the whole program back from a diagram, as one edit */
+  applyDiagramEdit: (next: string) => void
   /** a block added, renamed or deleted (plc/document.ts), revealed unless told otherwise */
   applyBlockEdit: (edit: DocumentEdit, reveal?: boolean) => void
   /** the controller table changed, with the renames that go with it */
@@ -110,6 +100,7 @@ export interface PlcPanelCtx {
   writeLive: (key: string, text: string) => string | null
   /** Add to Watch: a variable onto the watch list, with the Watch dock brought forward */
   addToWatch: (name: string) => void
+  pinToScene?: (name: string) => void
   /** every PLC tag the scene's parts speak */
   tags: () => string[]
   undo: () => void
@@ -137,7 +128,7 @@ function organizerActions(ctx: PlcPanelCtx): OrganizerActions {
       return nameable ? { index: edit.index, name: added!.name } : null
     },
     suggestProgram: (kind) => {
-      const s = ctx.store.getState()
+      const s = ctx.program.getState()
       if (!s.controller && declaresConfiguration(s.stProgram)) {
         ctx.showReport({
           headline: 'This program declares its own CONFIGURATION',
@@ -151,7 +142,7 @@ function organizerActions(ctx: PlcPanelCtx): OrganizerActions {
       return namedProgramAddition(s.stProgram, s.controller ?? defaultController(s.stProgram, s.stScanMs), undefined, kind).name
     },
     addProgram: (name, kind, task) => {
-      const why = commitProgramAddition(ctx.store, name, kind, task)
+      const why = commitProgramAddition(ctx.program, name, kind, task)
       if (why === null) ctx.showLanded(name)
       return why
     },
@@ -163,7 +154,7 @@ function organizerActions(ctx: PlcPanelCtx): OrganizerActions {
       // A PROGRAM renamed in the code: the controller's instances of it run the new name, and one named after it
       // follows, with its variables' wiring (controllerEdits.renameProgramType), all one undo step. With no table of its own the
       // program runs the default one, whose instance of it is named after it, so its wiring has to follow all the same.
-      const state = ctx.store.getState()
+      const state = ctx.program.getState()
       const table = renamed?.kind === 'programPou' && edit.source !== src ? (state.controller ?? controllerFor(src, null, state.stScanMs)) : null
       if (renamed && table) {
         const next = renameProgramType(edit.source, table, renamed.name, name.trim())
@@ -178,10 +169,10 @@ function organizerActions(ctx: PlcPanelCtx): OrganizerActions {
     // lazy, as the File menu's export is (commands.ts): the PLCopen writer loads only when a file moves
     exportController: (plc, target) =>
       void import('../../program/stFileTransfer')
-        .then((m) => m.exportStProgram(ctx.store, target, plc))
+        .then((m) => m.exportStProgram(ctx.program, target, plc))
         .catch((e: unknown) => console.warn('[oip] exporting the controller failed', e)),
     adoptConfiguration: () => {
-      const split = extractController(ctx.store.getState().stProgram)
+      const split = extractController(ctx.program.getState().stProgram)
       if (!split) {
         ctx.showReport({
           headline: 'Could not move the tasks into the organizer',
@@ -192,7 +183,7 @@ function organizerActions(ctx: PlcPanelCtx): OrganizerActions {
         })
         return
       }
-      ctx.store.commitProgram('Move tasks into the organizer', { source: split.source, controller: split.controller })
+      ctx.program.commitProgram('Move tasks into the organizer', { source: split.source, controller: split.controller })
     },
   }
 }
@@ -203,6 +194,7 @@ export function PanelOrganizer({ ctx }: { ctx: PlcPanelCtx }): ReactElement {
   return (
     <Suspense fallback={null}>
       <PlcOrganizer
+        onControllerProperties={ctx.onControllerProperties}
         blocks={[...ctx.blocks]}
         facts={ctx.facts}
         getSource={ctx.currentSource}
@@ -210,7 +202,7 @@ export function PanelOrganizer({ ctx }: { ctx: PlcPanelCtx }): ReactElement {
         ownConfiguration={ctx.table.ownConfiguration}
         problems={[...ctx.table.problems]}
         activeBlock={ctx.activeBlock}
-        onLadder={ctx.face === 'ladder'}
+        onDiagram={ctx.face !== 'text'}
         readOnly={ctx.readOnly}
         readOnlyNote={ctx.readOnlyNote}
         revealTasks={ctx.revealTasks}
@@ -252,9 +244,9 @@ export async function renameDeclaration(ctx: PlcPanelCtx, scope: TagScope, from:
   if (bad !== null) return bad
   const edit = renameTag(source, scope, from, to)
   if (edit.error !== null) return edit.error
-  const s = ctx.store.getState()
+  const s = ctx.program.getState()
   const renames = tagRenamesForScene(source, scope, from, to, controllerFor(source, s.controller, s.stScanMs))
-  const receipt = commitTagRename(ctx.store, edit.source, renames, `Rename ${from} to ${to}`)
+  const receipt = commitTagRename(ctx.program, edit.source, renames, `Rename ${from} to ${to}`)
   if (receipt) ctx.showReport(receipt) // what the scene's parts were rewired to, when any were
   return null
 }
@@ -264,12 +256,12 @@ export function PanelLadder({ ctx }: { ctx: PlcPanelCtx }): ReactElement {
   return (
     <Suspense fallback={null}>
       <LadderView
-        source={ctx.ladderSource}
-        onEdit={ctx.applyLadderEdit}
+        source={ctx.diagramSource}
+        onEdit={ctx.applyDiagramEdit}
         onUndo={ctx.undo}
         onRedo={ctx.redo}
         getDiagnostics={(src) => {
-          const s = ctx.store.getState()
+          const s = ctx.program.getState()
           return checkFor({ source: src, controller: s.controller, scanMs: s.stScanMs, defaultName: s.externalPlc.mainName }).then((d) => d.source)
         }}
         faults={ctx.faults.marks}
@@ -289,6 +281,7 @@ export function PanelLadder({ ctx }: { ctx: PlcPanelCtx }): ReactElement {
         toggleBit={ctx.toggleBit}
         writeLive={ctx.writeLive}
         onWatch={ctx.addToWatch}
+        onPinToScene={ctx.pinToScene}
         onForce={ctx.force}
         onRelease={ctx.releaseForce}
       />

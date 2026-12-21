@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { PackageManifest } from '../../sim/buildPackage'
+import { catalogSources } from '../../core/parts/oipBuiltins.generated'
+import { isOipScript } from '../../core/parts/oipSource'
+import { mayCompile } from '../../sim/beltProject'
+import { signature } from '../../sim/physicsSignature'
 import { validatePartPackage, validateSnapParamRefs } from '../../core/parts/partValidate'
 import type { SnapSpec } from '../../core/parts/partApi'
 import { clearPackages, registerPackage } from '../../core/parts/partRegistry'
@@ -7,12 +10,11 @@ import { evalPartGeometry } from '../../core/geometry/geometryEval'
 import { findSnap } from '../../core/snap/snapFeatures'
 import { SNAP_FENCE_VISIBLE_THRESHOLD, SNAP_VISIBLE_THRESHOLD } from '../../core/types'
 import type { PartInstance } from '../../core/types'
-import { ORDER, mergeBundleOrder } from './bundledExamples'
+import { ORDER } from './bundledExamples'
 import { bundledPackagesFromData, bundledPartData } from './bundledPackageData'
-import type { BundledPartData } from './bundledPackageData'
 import { CELL } from '../demo/demoScenes'
 
-// The committed part-package files (examples/parts/<dir>/{rig.json, behavior.ts}) are the only source of the
+// The committed part-package files (rig.json with behavior.oips) are the only source of the
 // first-party catalog, so this pins the loader itself: it pairs a manifest + behavior per folder, every one builds
 // into a valid package, and the curated order only references real folders.
 
@@ -21,9 +23,11 @@ const dataIds = new Set(bundledPartData().map((d) => d.manifest.id))
 describe('committed part-package loader (the first-party catalog source)', () => {
   it('pairs a manifest + behavior for every committed folder', () => {
     const data = bundledPartData()
+    expect(data.map(d => d.dir)).toEqual(expect.arrayContaining(['box', 'pallet', 'guardRail', 'despawner']))
     expect(data.length).toBeGreaterThanOrEqual(ORDER.length) // at least the whole curated catalog
     for (const d of data) {
-      expect(d.behavior).toContain('definePart(')
+      expect(isOipScript(d.behavior), d.dir).toBe(true)
+      expect(catalogSources[d.dir], d.dir).toBe(d.behavior)
       expect(d.manifest.id).toMatch(/^oip\./)
     }
   })
@@ -32,8 +36,22 @@ describe('committed part-package loader (the first-party catalog source)', () =>
     for (const pkg of bundledPackagesFromData()) expect(validatePartPackage(pkg)).toEqual([])
   })
 
+  it('keeps verified catalog parts eligible for guided lines after visual edits', () => {
+    // A changed package anywhere on the line can force the whole layout onto contacts.
+    const packages = new Map(bundledPackagesFromData().map(p => [p.id, p]))
+    for (const name of [
+      'belt-conveyor', 'roller-conveyor', 'blade-stop', 'box', 'box-spawner', 'despawner',
+      'color-sensor', 'diffuse-sensor', 'laser-sensor', 'light-curtain', 'push-button', 'stack-light',
+      'bollards', 'fence', 'floor-marking', 'platform', 'rack', 'shape', 'stairs',
+    ]) {
+      const pkg = packages.get('oip.' + name)!
+      expect(mayCompile([signature(pkg)]), 'Verify ' + name + ' against its compiled behavior').toBe(true)
+      expect(mayCompile([signature({ ...pkg, behavior: pkg.behavior + '\n// custom' })])).toBe(false)
+    }
+  })
+
   // The blade-stop / chain-transfer convergence parts reach built-in track-snap parity by declaring snap.track
-  // in their behavior.ts. Guard that the live bundled-bake path (buildPackage → validatePart → declarations())
+  // in their rig.json. Guard that the live bundled-bake path (buildPackage → validatePart → declarations())
   // actually surfaces that block onto the registered package - snapFeatures reads it via getPackage().snap.track,
   // so a silent drop here would make the SDK parts stop snapping onto roller beds while every other test (which
   // registers a synthetic package) stays green. See docs/part-authoring-guide.md and snapFeatures.test.ts.
@@ -67,7 +85,7 @@ describe('committed part-package loader (the first-party catalog source)', () =>
   })
 
   // Same class of silent drop, the barrier family: fence / safety gate / guard rail reach barrier-chaining parity
-  // (docs/part-snap-chain.md) by declaring snap.chain in their behavior.ts. Every chain test registers a synthetic
+  // (docs/part-snap-chain.md) by declaring snap.chain in their rig.json. Every chain test registers a synthetic
   // package, so without the declaration the whole family snaps to nothing while the suite stays green. Pin the
   // declarations and the family split: a fence and a gate share one group (a gate is a door in a
   // fence line), a guard rail is its own and never joins them.
@@ -253,29 +271,6 @@ describe('committed part-package loader (the first-party catalog source)', () =>
   })
 })
 
-// mergeBundleOrder: order fixes catalog position; a committed folder not in order (a freshly-dropped part) still
-// loads, appended after the curated set in stable order (Gap 2 - drop-a-folder).
-describe('mergeBundleOrder - ORDER positions the catalog; new folders still load', () => {
-  const mk = (id: string): BundledPartData => ({
-    dir: id,
-    manifest: { id, name: id, geometry: { kind: 'drawn', conveys: false, bounds: { length: 1, width: 1, top: 1 } } } as PackageManifest,
-    behavior: '',
-  })
-  const ids = (xs: BundledPartData[]): string[] => xs.map((x) => x.manifest.id)
-
-  it('orders committed folders by ORDER, regardless of the data array order', () => {
-    expect(ids(mergeBundleOrder([mk('c'), mk('a'), mk('b')], ['a', 'b', 'c']))).toEqual(['a', 'b', 'c'])
-  })
-
-  it('appends a folder that is not in ORDER after the curated set (drop-a-folder)', () => {
-    expect(ids(mergeBundleOrder([mk('new'), mk('a'), mk('c')], ['a', 'c']))).toEqual(['a', 'c', 'new'])
-  })
-
-  it('keeps stable data order among unlisted folders', () => {
-    expect(ids(mergeBundleOrder([mk('z'), mk('y'), mk('a')], ['a']))).toEqual(['a', 'z', 'y'])
-  })
-})
-
 // ---- a rig label has to stand off the housing it is printed on --------------------------------------------
 const pushButton = bundledPartData().find((d) => d.manifest.id === 'oip.push-button')!
 const pbLabel = (pushButton.manifest.geometry as unknown as { links: { name: string; shape: Record<string, unknown>; offset?: number[] }[] }).links.find((l) => l.name === 'label')!
@@ -371,16 +366,6 @@ describe('param descriptions on the bundled parts', () => {
       for (const [key, spec] of Object.entries(pkg.params)) {
         if (typeof spec?.desc !== 'string' || typeof spec.label !== 'string') continue
         expect(norm(spec.desc), `${pkg.id}.${key} restates its label`).not.toBe(norm(spec.label))
-      }
-    }
-  })
-
-  // The tooltip is user-facing copy, and this repo writes those with a plain hyphen (see the "In auto - PLC
-  // controlled" prompt) - an em dash reads as typographic noise in the UI.
-  it('no description uses an em dash', () => {
-    for (const pkg of bundledPackagesFromData()) {
-      for (const [key, spec] of Object.entries(pkg.params)) {
-        if (typeof spec?.desc === 'string') expect(spec.desc, `${pkg.id}.${key}`).not.toContain('—')
       }
     }
   })

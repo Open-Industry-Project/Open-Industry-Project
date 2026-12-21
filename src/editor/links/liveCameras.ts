@@ -1,8 +1,8 @@
 // The cameras of the live link (docs/live-link.md, "Cameras"): the parts' camera links, listed, and a picture from
-// one, encoded for the shell to send. The view draws the picture (render/viewport/cameraFeeds.ts); nothing is drawn
+// one, encoded for the shell to send. The view draws the picture (render/api.ts); nothing is drawn
 // while no client asks.
 
-import type { CameraFeedInfo, CameraFrame } from '../../render/viewport/cameraFeeds'
+import type { CameraFeedInfo, CameraFrame } from '../../render/api'
 
 export type CameraFormat = 'jpeg' | 'png'
 

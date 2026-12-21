@@ -145,3 +145,28 @@ describe('a tilted conveyor', () => {
     expect(tilted(createPlcDemoScene().parts)).toEqual([])
   })
 })
+
+describe("a conveyor end against a spur's side", () => {
+  const W = 1.524
+  const spur = (): PartInstance => place('oip.spur-conveyor', 'spur', [0, Y, 0])
+  const endJoinSide = (parts: PartInstance[]) => checkLayout(parts).filter((f) => f.kind === 'endJoinSide')
+
+  it('warns on the conveyor whose end meets the side, naming the spur', () => {
+    const roller = place('oip.roller-conveyor', 'feed', [0, Y, W / 2 + 2], Math.PI / 2)
+    const [f, ...rest] = endJoinSide([spur(), roller])
+    expect(rest).toEqual([])
+    expect(f!.partId).toBe('feed')
+    expect(f!.severity).toBe('warning')
+    expect(formatLayoutFinding(f!)).toContain('the side of spur (spur), a spur conveyor that takes end joins only')
+  })
+
+  it('does not warn for a spur snapped onto a line, or a bed parked alongside one', () => {
+    const host = place('oip.roller-conveyor', 'host', [0, Y, -4])
+    const moving = place('oip.spur-conveyor', 'merge', [0.2, Y, -4 + W], Math.PI / 2)
+    const snap = findSnap(moving, { position: moving.position, rotationY: moving.rotationY }, [host])
+    expect(snap?.join).toContain('flank')
+    const merged = { ...moving, position: snap!.pose.position, rotationY: snap!.pose.rotationY } as PartInstance
+    const alongside = place('oip.roller-conveyor', 'beside', [0, Y, W + 0.02])
+    expect(endJoinSide([host, merged, spur(), alongside])).toEqual([])
+  })
+})

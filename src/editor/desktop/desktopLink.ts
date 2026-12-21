@@ -1,6 +1,5 @@
 // "Open in Desktop App": move what this browser tab shows into the installed desktop app, through its link scheme.
-// The shell registers `openindustry://` at install (apps/desktop/installer.nsh on Windows, package.json
-// `build.protocols` elsewhere) and reads the link in apps/desktop/deepLink.cjs, which accepts exactly the shapes
+// The desktop app handles `openindustry://` links built here, which carry either a room id or a hand-over secret.
 // built here.
 //
 // In a room the app joins the same room, as a second tab would. Solo, the project lives in this browser's storage,
@@ -16,6 +15,34 @@ import { warmShippedAssets } from '../parts/shippedAssetCache'
 import { FOLDER_OPTIONS } from '../project/folderOptions'
 
 export const DESKTOP_LINK_SCHEME = 'openindustry'
+
+const EDIT_ROOM_RE = /^e-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const VIEW_ROOM_RE = /^r-[0-9a-f]{64}$/
+const SERVER_RE = /^wss?:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?(\/[A-Za-z0-9._~/-]*)?$/
+
+/** Parse an untrusted `openindustry://` link into a room, hand-over, or bare open request. */
+export function parseDeepLink(
+  text: string,
+): { room: string | null; view?: boolean; handoff?: string; server?: string } | null {
+  if (!text.toLowerCase().startsWith(`${DESKTOP_LINK_SCHEME}:`) || text.length > 512) return null
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return null
+  }
+  if (url.hostname.toLowerCase() !== 'open' || (url.pathname !== '' && url.pathname !== '/')) return null
+  const room = url.searchParams.get('room')
+  const handoff = url.searchParams.get('handoff')
+  const server = url.searchParams.get('server')
+  if (server !== null && (server.length > 256 || !SERVER_RE.test(server))) return null
+  const on = server === null ? {} : { server }
+  if (handoff !== null) return room === null && EDIT_ROOM_RE.test(handoff) ? { room: null, handoff, ...on } : null
+  if (room === null) return server === null ? { room: null } : null
+  if (EDIT_ROOM_RE.test(room)) return { room, view: false, ...on }
+  if (VIEW_ROOM_RE.test(room)) return { room, view: true, ...on }
+  return null
+}
 
 /** Where to get the app: the landing page's download section. */
 export const DESKTOP_DOWNLOAD_URL = '/#desktop'

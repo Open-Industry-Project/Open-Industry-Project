@@ -3,7 +3,7 @@
 // Loaded only when a run uses it (editor/links/externalPlc.ts DeferredLink), with the protocol it carries
 // (plc/link/s7Client.ts), so nothing of S7 reaches the first frame.
 //
-// The same lifecycle as the Modbus client's session, both on clientLink.ts SocketLink: connect to the CPU, then one cycle
+// The desktop service polls the CPU independently. A host with just a socket uses SocketLink to run one cycle
 // every CLIENT_POLL_MS - write what the parts report, read what the program drives - for as long as the run lasts,
 // with its retries and watchdog. Two steps come before the first cycle, both per connection: the COTP connect, which
 // names the CPU by rack and slot, and S7's setup, which agrees the PDU size every job is then cut to. An answer is
@@ -19,9 +19,17 @@ import type { S7ClientIo } from '../../core/io/s7Io'
 import { connectRequest, describeS7Stats, S7Error, S7Poller, S7Stream } from '../../plc/link/s7Client'
 import { CLIENT_ANSWER_MS, CLIENT_POLL_MS, CLIENT_RETRY_MS, SocketLink } from './clientLink'
 import type { ExternalPlcStatus, PlcIoHost } from './externalPlc'
+import { NativePollLink } from './nativePollLink'
+
+export function s7Session(host: PlcIoHost, io: S7ClientIo, problems: string[], onChange: () => void) {
+  if (!host.poll) return new ExternalPlcS7Session(host, io, problems, onChange)
+  return new NativePollLink(host.poll, () => host.close(), io, io.points.map(describeS7Point), problems, onChange,
+    s => describeS7Stats({ reads: s.requests[4] ?? 0, writes: s.requests[5] ?? 0, refused: s.exceptions }))
+}
 
 export class ExternalPlcS7Session extends SocketLink<S7Poller> {
   readonly driven: string[]
+  private readonly descriptions: string[]
   private stream: S7Stream | null = null
   /** the COTP connect waiting for the CPU's confirm */
   private confirm: { resolve: () => void; reject: (e: Error) => void } | null = null
@@ -37,6 +45,7 @@ export class ExternalPlcS7Session extends SocketLink<S7Poller> {
   ) {
     super(host, new S7Poller(io), { host: io.host, port: io.port }, onChange, now)
     this.driven = s7DrivenTags(io)
+    this.descriptions = io.points.map(describeS7Point)
   }
 
   protected get endpoint(): string {
@@ -128,7 +137,7 @@ export class ExternalPlcS7Session extends SocketLink<S7Poller> {
       masters: this.masters(),
       requests: describeS7Stats(this.poller.stats),
       driven: this.driven,
-      points: this.io.points.map(describeS7Point),
+      points: this.descriptions,
       problems: this.problems,
     }
   }

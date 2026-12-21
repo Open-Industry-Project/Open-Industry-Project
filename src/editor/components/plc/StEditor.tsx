@@ -3,8 +3,6 @@ import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as Reac
 import {
   commsTags,
   controllerFor,
-  declaresConfiguration,
-  defaultController,
   parseDocument,
   topLevelStatements,
   type DocumentEdit,
@@ -23,13 +21,17 @@ import { commitControllerEdit } from '../../program/controllerCommit'
 import { getCollabContext, subscribeCollab } from '../../../collab/session'
 import type { EditorController } from '../../controller'
 import type { EditorState, EditorStore } from '../../store/store'
+import { plcDocument } from '../../program/plcDocuments'
+import { documentReader } from '../../../plc/document'
+import { PlcSelector } from './PlcSelector'
 import { dockPanelTitle } from '../../dockLayout'
 import { blockAt, blockOffset, blockStarts } from '../../program/stReveal'
 import type { StCodeEditorHandle } from './StCodeEditor'
 import { StFileReport, type StFileReportData } from './StFileReport'
-import { controllerDiagnostics } from '../../../plc'
+import { organizerFor } from '../../program/programWorkerClient'
+import { tableFactsOf, type TableFacts } from '../../program/programWorkerAsk'
 import { readLadder } from '../../../plc/ladder/ladderRungs'
-import { ladderMarks, ladderRoutineOf, mixesLanguages, NO_LADDER, openingFace, sameLadderMarks, type LadderMarks } from '../../program/ladderMarks'
+import { diagramOf, ladderMarks, ladderRoutineOf, mixesLanguages, NO_LADDER, openingFace, sameLadderMarks, type LadderMarks } from '../../program/ladderMarks'
 import type { TagScope } from '../../../plc/tags'
 import { typeNamesOf, type OrganizerFacts } from '../../program/plcOrganizer'
 import { PanelLadder, PanelOrganizer, renameDeclaration, type PlcFace, type PlcPanelCtx } from './plcPanelParts'
@@ -46,6 +48,8 @@ import { JumpHistory } from '../../program/jumpHistory'
 import { activeClipboard, setIntervalOnScreen } from '../../dialogHost'
 import { addToWatchList, resolveWatch, tabWatchListKey } from '../../program/plcWatchList'
 import { canEditDisplay, displayedValues, displayListFull, setDisplayed } from '../../program/displayValues'
+import { canPlaceNote, startNotePlacement } from '../../sceneNotes'
+import { pinToSceneItem } from './pinToScene'
 import { MAX_DISPLAY_VALUES } from '../../../core/scene/sceneDisplay'
 
 const M = defineMessages('stEditor', {
@@ -72,6 +76,10 @@ const M = defineMessages('stEditor', {
   reloadAttached:
     'Your edits are not running yet. Reload restarts the program with them (Ctrl/Cmd-Enter): its timers, counters and steps start over, the scene carries on',
   reloadIdle: 'No program is running. Reload starts the one on screen (Ctrl/Cmd-Enter)',
+  apply: 'Apply',
+  warmDownload: 'Warm restart',
+  warmHint: 'Apply compatible code edits and restart the PLC. Keep retained values and active forces. Reset other variables, timers and task clocks.',
+  applyHint: 'Apply compatible code edits while keeping PLC variables, timers and counters. Leave declarations and tasks unchanged.',
   reload: 'Reload',
   hideOrganizer: 'Hide the organizer: the program as a tree of tasks, programs and types',
   showOrganizer: 'Show the organizer: the program as a tree of tasks, programs and types',
@@ -142,14 +150,17 @@ const M = defineMessages('stEditor', {
 // a reader opens the PLC panel. The handle is reached through `editorRef.current?.` everywhere, with the persisted
 // source as the fallback, so the frames before the chunk lands behave exactly like the frames before mount did.
 const StCodeEditor = lazy(() => import('./StCodeEditor').then((m) => ({ default: m.StCodeEditor })))
+const DiagramView = lazy(() => import('./DiagramView').then((m) => ({ default: m.DiagramView })))
 // (the organizer tree beside the code and the ladder face are lazy too: plcPanelParts.tsx)
 
 /** Which face to open a program on, and on which ladder section: the POU its controller runs first decides
  *  (ladderMarks.ts `openingFace`), so a controller that runs a ladder opens on rungs. Read every time, never
  *  remembered (see PlcFace). */
-function openingFaceOf(source: string, controller: Controller | null): { face: PlcFace; routine: number | null } {
-  const o = openingFace(source, parseDocument(source).blocks, controller)
-  return { face: o.ladder ? 'ladder' : 'text', routine: o.routine }
+function openingFaceOf(source: string, controller: Controller | null): { face: PlcFace; routine: number | null; block: number } {
+  const blocks = parseDocument(source).blocks
+  const o = openingFace(source, blocks, controller)
+  const block = o.block ?? (o.routine !== null ? routineBlock(source, blocks, o.routine) : -1)
+  return { face: o.diagram ?? (o.ladder ? 'ladder' : 'text'), routine: o.routine, block }
 }
 
 /** How long the organizer waits after an edit before re-deriving its ladder marks; the delay the inline linter waits to
@@ -234,12 +245,6 @@ const dialectBanner: CSSProperties = { flexShrink: 0, padding: '4px 8px', color:
 // a status line's way to the dock that fixes it
 const linkBtn: CSSProperties = { border: 'none', background: 'transparent', color: 'light-dark(#276cdc, #8ab4f8)', cursor: 'pointer', padding: 0, font: 'inherit', textDecoration: 'underline' }
 
-/**
- * The program's file commands, behind the controls row's File button. They are COMMANDS (commands.ts), the same ones the File menu
- * and the palette run, so what greys one out greys out all of them; a row of four buttons of their own took the height
- * a docked panel's code needs. The hints are this panel's longer word on each.
- */
-
 /** The block ladder section `routine` stands in: the POU a sheet opened on it is showing. */
 function routineBlock(source: string, blocks: StBlock[], routine: number): number {
   const start = readLadder(source)[routine]?.start
@@ -278,24 +283,6 @@ function saveOrganizerPref(p: OrganizerPref, compact: boolean): void {
   }
 }
 
-/** What the organizer's task section shows: the table the program runs from, and what is wrong with it. */
-interface TableFacts {
-  /** the scene's own table, or the default one a program with none runs from */
-  shown: Controller
-  /** the code declares its own CONFIGURATION, which then decides the tasks */
-  ownConfiguration: boolean
-  /** the running table's own problems (the program's go to the gutter) */
-  problems: string[]
-}
-/** Parses (twice, with the check), so it is for a quiet period after an edit, not a keystroke. */
-function tableFactsOf(source: string, controller: Controller | null, scanMs: number, defaultName: string): TableFacts {
-  const running = controllerFor(source, controller, scanMs)
-  return {
-    shown: controller ?? defaultController(source, scanMs),
-    ownConfiguration: !controller && declaresConfiguration(source),
-    problems: running ? controllerDiagnostics(source, running, { defaultName }).controller : [],
-  }
-}
 const sameTableFacts = (a: TableFacts, b: TableFacts): boolean =>
   a.ownConfiguration === b.ownConfiguration && a.problems.join('\n') === b.problems.join('\n') && JSON.stringify(a.shown) === JSON.stringify(b.shown)
 const sameTypeNames = (a: ReadonlyMap<number, readonly string[]>, b: ReadonlyMap<number, readonly string[]>): boolean =>
@@ -368,7 +355,16 @@ const grip: CSSProperties = {
   background: 'linear-gradient(135deg, transparent 0 7px, light-dark(#a0a4aa, #5b5f66) 7px 8px, transparent 8px 10px, light-dark(#a0a4aa, #5b5f66) 10px 11px, transparent 11px)',
 }
 
-export function StEditor({ store, state, controller, docked = false, compact = false, viewOnly = false, onDock, onMaximize, onPopout, boundsRef, onPopoutDocked, onReturnToDock }: StEditorProps): ReactElement {
+export function StEditor(props: StEditorProps): ReactElement {
+  const { state } = props
+  const name = state.controller?.devices?.find(d => d.name === state.editingPlc)?.name ?? null
+  return <PlcDocumentEditor key={name ?? '$project'} {...props} plcName={name} />
+}
+
+function PlcDocumentEditor({ store, state: line, plcName, controller, docked = false, compact = false, viewOnly = false, onDock, onMaximize, onPopout, boundsRef, onPopoutDocked, onReturnToDock }: StEditorProps & { plcName: string | null }): ReactElement {
+  const doc = useMemo(() => plcDocument(store, plcName), [store, plcName])
+  const settings = useRef<(() => void) | null>(null)
+  const state = line.controller?.devices?.length ? doc.getState() : line
   // the floating window (plcPanelWindow.ts)
   const { geom, collapsed, floatRef, header: headerDrag, grip: gripDrag } = usePlcPanelWindow(docked, boundsRef)
   // position + size persist together; default clears the top-left spatial toolbar
@@ -410,10 +406,11 @@ export function StEditor({ store, state, controller, docked = false, compact = f
   // extension. In a room CodeMirror binds STRAIGHT to the shared text (that's what makes
   // co-editing work); the store mirrors it so everything else has one place to read. Followed, not read once: Share
   // can take a solo tab into a room without a reload (editor/roomEntry.ts), and the code editor then remounts on it.
-  const collab = useSyncExternalStore(subscribeCollab, getCollabContext)
+  const room = useSyncExternalStore(subscribeCollab, getCollabContext)
+  const collab = plcName ? null : room
   // the program to seed the editor with, read once on mount - from the store, which the boot path
   // has already loaded from whichever document owns it (project, room, demo)
-  const [initialSource] = useState(() => store.getState().stProgram)
+  const [initialSource] = useState(() => state.stProgram)
   const ctrlRef = useRef(controller)
   ctrlRef.current = controller
   // What hears a force set or released. Kept here and fed from the controller once there is one: a subscriber that
@@ -426,18 +423,17 @@ export function StEditor({ store, state, controller, docked = false, compact = f
   // CodeMirror owns the buffer; sourceRef mirrors it for the run/attach handlers
   const editorRef = useRef<StCodeEditorHandle>(null)
   const sourceRef = useRef(initialSource)
-  // the POU index the organizer lists; see refreshBlocks for why it is not recomputed per render
-  const [blocks, setBlocks] = useState<StBlock[]>(() => parseDocument(initialSource).blocks)
-  const blockSigRef = useRef(blockSignature(blocks))
-  // Where each block starts in the CURRENT text. Kept apart from `blocks`, whose text goes stale while typing inside a
-  // block leaves the signature alone, and refreshed on every edit, so a cursor move or a scroll never parses.
-  const startsRef = useRef(blockStarts(initialSource, blocks))
+  // Share the organizer's block index with the delayed ladder and type checks.
+  const [readDocument] = useState(documentReader)
+  const [blocks, setBlocks] = useState<StBlock[]>(() => readDocument(initialSource).blocks)
+  const [initialIndex] = useState(() => ({ signature: blockSignature(blocks), starts: blockStarts(initialSource, blocks) }))
+  const blockSigRef = useRef(initialIndex.signature)
+  // Positions can change while block names stay the same.
+  const startsRef = useRef(initialIndex.starts)
   // the block the reader is in, whose row the organizer marks: the text editor's reading position while the text shows
   // (onReadingPosition), the POU opened while the rungs do - the hidden text editor's cursor says nothing about those
-  const [activeBlock, setActiveBlock] = useState(() => {
-    const o = openingFaceOf(initialSource, store.getState().controller)
-    return o.face === 'ladder' && o.routine !== null ? routineBlock(initialSource, blocks, o.routine) : -1
-  })
+  const [opening] = useState(() => openingFaceOf(initialSource, state.controller))
+  const [activeBlock, setActiveBlock] = useState(opening.block)
   // Which POUs hold a ladder and which ARE one: the organizer's language tags, and what opening a POU opens.
   // Re-derived on a quiet period after an edit rather than per keystroke (`scheduleMarks`) - it parses the whole
   // program, which is 12x the cost of the block split beside it.
@@ -447,21 +443,18 @@ export function StEditor({ store, state, controller, docked = false, compact = f
   // task table the organizer shows (with its problems, which take the checker).
   const [bodyRuns, setBodyRuns] = useState(() => topLevelStatements(initialSource))
   const [typeNames, setTypeNames] = useState<ReadonlyMap<number, readonly string[]>>(() => typeNamesOf(blocks))
-  const [tableFacts, setTableFacts] = useState(() => tableFactsOf(initialSource, store.getState().controller, store.getState().stScanMs, store.getState().externalPlc.mainName))
-  // The ladder view draws from React state, which the text view has none of (a keystroke must not
-  // re-render this panel), so the source is mirrored into state ONLY while the ladder is what is showing.
-  // The face the panel opens on is its main POU's (`openingFace`), so a controller that runs a ladder opens on rungs.
-  const [opening] = useState(() => openingFaceOf(initialSource, store.getState().controller))
+  const [tableFacts, setTableFacts] = useState(() => tableFactsOf(initialSource, state.controller, state.stScanMs, state.externalPlc.mainName))
+  // Only mirror the text while drawing a diagram. A keystroke in the text editor must not render the panel.
   const [view, setViewState] = useState<PlcFace>(opening.face)
   const viewRef = useRef(view)
-  const [ladderSource, setLadderSource] = useState(initialSource)
+  const [diagramSource, setDiagramSource] = useState(initialSource)
   // a section the organizer asked the ladder view to show; first, the one the panel opened on
   const [revealRoutine, setRevealRoutine] = useState<number | null>(opening.routine)
-  const setView = (v: PlcFace): void => {
+  const setView = useCallback((v: PlcFace): void => {
     viewRef.current = v
     setViewState(v)
-    if (v === 'ladder') setLadderSource(editorRef.current?.getValue() ?? sourceRef.current)
-  }
+    if (v !== 'text') setDiagramSource(editorRef.current?.getValue() ?? sourceRef.current)
+  }, [])
   // The organizer beside the code: whether it is shown and how wide (remembered), and whether the panel is too narrow to
   // hold it beside the code, when it is drawn OVER the code instead and starts closed.
   const [organizer, setOrganizer] = useState(() => readOrganizerPref(compact))
@@ -494,7 +487,7 @@ export function StEditor({ store, state, controller, docked = false, compact = f
   const compiled = state.plcModule !== null || state.plcModuleHeld !== null
   const [textBeside, setTextBeside] = useState(false)
   const codeShown = !compiled || textBeside
-  const readOnly = state.readOnly || viewOnly || foreignDialect !== null || compiled
+  const readOnly = state.readOnly || viewOnly || foreignDialect !== null || compiled || (!!plcName && state.running)
   const readOnlyNote = state.readOnly
     ? t(M.viewOnlyLink)
     : foreignDialect !== null
@@ -520,14 +513,13 @@ export function StEditor({ store, state, controller, docked = false, compact = f
   // broadcast back - this editor produced the change and owns its own buffer.
   const persistSource = (src: string): void => {
     sourceRef.current = src
-    store.setStProgram(src)
+    doc.setText(src)
     refreshBlocks(src)
-    if (viewRef.current === 'ladder') setLadderSource(src)
+    if (viewRef.current !== 'text') setDiagramSource(src)
   }
 
-  /** A ladder edit: the whole program back with the rungs reprinted in it. Through the text editor, as ONE ordinary
-   *  edit there, so it is a step in the same undo history and reaches a room through the same binding as typing. */
-  const applyLadderEdit = (next: string): void => {
+  /** Diagram edits use the same undo history and room binding as typing. */
+  const applyDiagramEdit = (next: string): void => {
     if (editorRef.current) editorRef.current.edit(next) // its change listener persists
     else persistSource(next)
   }
@@ -540,47 +532,59 @@ export function StEditor({ store, state, controller, docked = false, compact = f
    * fire that lands between an edit and its render still marks the blocks of the text it measured.
    */
   const marksTimer = useRef(0)
-  const scheduleMarks = (): void => {
+  const marksRevision = useRef(0)
+  const scheduleMarks = useCallback((): void => {
+    const revision = ++marksRevision.current
     window.clearTimeout(marksTimer.current)
     marksTimer.current = window.setTimeout(() => {
       const src = editorRef.current?.getValue() ?? sourceRef.current
-      const next = ladderMarks(src, parseDocument(src).blocks)
+      const currentBlocks = readDocument(src).blocks
+      const next = ladderMarks(src, currentBlocks)
       // an unchanged set keeps the old object, so a pause in typing does not re-render the organizer
       setMarks((cur) => (sameLadderMarks(cur, next) ? cur : next))
-      setBodyRuns(topLevelStatements(src)) // a boolean: the same answer re-renders nothing
-      const names = typeNamesOf(parseDocument(src).blocks)
+      const names = typeNamesOf(currentBlocks)
       setTypeNames((cur) => (sameTypeNames(cur, names) ? cur : names))
-      const s = store.getState()
-      const table = tableFactsOf(src, s.controller, s.stScanMs, s.externalPlc.mainName)
-      setTableFacts((cur) => (sameTableFacts(cur, table) ? cur : table))
+      const s = doc.getState()
+      const ask = { source: src, controller: s.controller, scanMs: s.stScanMs, defaultName: s.externalPlc.mainName }
+      void organizerFor(ask).then(answer => {
+        if (!answer || revision !== marksRevision.current || src !== sourceRef.current) return
+        setBodyRuns(answer.bodyRuns)
+        const current = doc.getState()
+        if (current.controller !== ask.controller || current.stScanMs !== ask.scanMs || current.externalPlc.mainName !== ask.defaultName) return
+        setTableFacts(cur => sameTableFacts(cur, answer.table) ? cur : answer.table)
+      }).catch(error => {
+        // Preserve the last visible table if the worker and local recovery both fail.
+        if (revision === marksRevision.current) console.error('PLC organizer refresh failed', error)
+      })
       // The last ladder went (an undo, a delete in the text): a sheet with nothing on it is no face of this program.
       // NO_LADDER by identity means the program does not even spell LADDER; a merely EMPTY set can be a program that
       // does not lex this moment (a half-typed comment, perhaps a peer's), and that must not throw the reader off the
       // sheet.
-      if (next === NO_LADDER && viewRef.current === 'ladder') setView('text')
+      if (next === NO_LADDER && viewRef.current !== 'text') setView('text')
     }, LADDER_MARK_DELAY_MS)
-  }
-  useEffect(() => () => window.clearTimeout(marksTimer.current), [])
+  }, [doc, readDocument, setView])
+  useEffect(() => () => {
+    marksRevision.current++
+    window.clearTimeout(marksTimer.current)
+  }, [])
 
-  // Re-derive the POU index, but re-RENDER only when the set of blocks actually changed. Typing
-  // inside a block re-splits (cheap: one pass over the source) and produces the same signature,
-  // so a keystroke does not churn React.
-  const refreshBlocks = (src: string): void => {
-    scheduleMarks() // every path that re-derives the index re-derives its marks; the early return below is the split's
-    const next = parseDocument(src).blocks
+  // Refresh positions on every edit and render the list only if its signature changes.
+  const refreshBlocks = useCallback((src: string): void => {
+    scheduleMarks()
+    const next = readDocument(src).blocks
     startsRef.current = blockStarts(src, next)
     const sig = blockSignature(next)
     if (sig === blockSigRef.current) return
     blockSigRef.current = sig
     setBlocks(next)
-  }
+  }, [readDocument, scheduleMarks])
 
   /** The program as the reader sees it now: the editor's buffer, or the persisted source before the editor lands. */
   const currentSource = (): string => editorRef.current?.getValue() ?? sourceRef.current
 
-  /** Scroll block `i` into view (see `blockOffset` for why positions are searched, not stored). */
+  /** The cached blocks can hold old text after an edit inside a POU. The offsets always follow the buffer. */
   const gotoBlock = (i: number): void => {
-    editorRef.current?.revealOffset(blockOffset(currentSource(), blocks, i))
+    editorRef.current?.revealOffset(startsRef.current[i] ?? 0)
   }
 
   /**
@@ -596,14 +600,22 @@ export function StEditor({ store, state, controller, docked = false, compact = f
     if (edit.source === sourceRef.current) return // refused (e.g. the program body); leave the buffer alone
     editorRef.current?.setValue(edit.source)
     persistSource(edit.source)
-    if (reveal) editorRef.current?.revealOffset(blockOffset(edit.source, parseDocument(edit.source).blocks, edit.index))
+    const next = parseDocument(edit.source).blocks
+    const diagram = diagramOf(edit.source, next, edit.index)
+    if (diagram) {
+      setActiveBlock(edit.index)
+      setView(diagram)
+    } else if (reveal) {
+      if (viewRef.current === 'sfc' || viewRef.current === 'fbd') setView('text')
+      editorRef.current?.revealOffset(blockOffset(edit.source, next, edit.index))
+    }
   }
 
   /** A controller table edit, the organizer's or a PROGRAM rename's: one undo step with the code and the wiring
    *  (editor/program/controllerCommit.ts), with the renamed tags reported under the code. `source` is the code with the edit
    *  already in it, when the edit changed the code too. */
   const applyController = (next: Controller, renames: TagRename[], label: string, source?: string): void => {
-    const renamed = commitControllerEdit(store, next, renames, label, source)
+    const renamed = commitControllerEdit(doc.program, next, renames, label, source)
     if (renamed) showReport(renamed)
   }
 
@@ -617,14 +629,15 @@ export function StEditor({ store, state, controller, docked = false, compact = f
     // moves no cursor, so the block opened is marked here (a text jump reports the same block a moment later)
     setActiveBlock(i)
     const src = currentSource()
-    const from = blockOffset(src, blocks, i)
-    const to = i + 1 < blocks.length ? blockOffset(src, blocks, i + 1) : src.length
+    const diagram = diagramOf(src, parseDocument(src).blocks, i)
+    if (diagram) return setView(diagram)
+    const from = startsRef.current[i] ?? 0
+    const to = startsRef.current[i + 1] ?? src.length
     const sections = readLadder(src)
     const routine = sections.findIndex((r) => r.start >= from && r.start < to)
     if (viewRef.current === 'ladder') {
       // already on the sheet: a block drawn there is scrolled to, anything else is text, so the view follows
       if (routine >= 0) return setRevealRoutine(routine)
-      setView('text')
     } else if (routine >= 0 && sections[routine]!.whole) {
       // a ladder POU reached from the text: raise its sheet, scrolled to it. Only a WHOLE one - a section standing
       // inside ST would take the statements around it off screen, and those are part of the POU that was opened.
@@ -632,21 +645,24 @@ export function StEditor({ store, state, controller, docked = false, compact = f
       setView('ladder')
       return setRevealRoutine(routine)
     }
+    if (viewRef.current !== 'text') setView('text')
     gotoBlock(i)
   }
 
-  /** The PROGRAM called `name` that just landed, shown in its own face: a ladder program on the sheet, where its first
-   *  rung is waiting. The store has already handed this editor the new code (onStProgramEdit). */
+  /** Open a new PROGRAM in its own language. The store has already handed this editor the new code. */
   const showLanded = (name: string): void => {
-    const src = store.getState().stProgram
+    const src = doc.getState().stProgram
     const landed = parseDocument(src).blocks
     const i = landed.findIndex((b) => b.kind === 'programPou' && b.name.toUpperCase() === name.trim().toUpperCase())
+    if (i >= 0) setActiveBlock(i)
+    const diagram = diagramOf(src, landed, i)
+    if (diagram) return setView(diagram)
     const routine = i >= 0 ? ladderRoutineOf(src, landed, i) : null
     if (routine !== null) {
       setView('ladder')
       setRevealRoutine(routine)
     } else if (i >= 0) {
-      if (viewRef.current === 'ladder') setView('text')
+      if (viewRef.current !== 'text') setView('text')
       editorRef.current?.revealOffset(blockOffset(src, landed, i))
     }
   }
@@ -743,12 +759,12 @@ export function StEditor({ store, state, controller, docked = false, compact = f
     editorRef.current?.revealOffset(offset)
   }
   // what the running controller faulted on, drawn on the ladder sheet too (plcFaults.ts)
-  const faults = usePlcFaults({ controller, ladderSource, face: view, showText })
+  const faults = usePlcFaults({ controller, ladderSource: diagramSource, face: view, showText })
   // the fault's own message is the error line (the controller reports it as the program's status); what this adds is
   // WHERE it happened - but only while the panel still shows the program it happened in, since an edit moves every
   // offset after it
   const faultAt = faults.faults?.fault?.offset
-  const showFault = faultAt !== undefined && faults.faults?.source === (view === 'ladder' ? ladderSource : currentSource())
+  const showFault = faultAt !== undefined && faults.faults?.source === (view !== 'text' ? diagramSource : currentSource())
 
   const ladderTags = useCallback(() => commsTags(state.scene.parts), [state.scene.parts])
 
@@ -756,11 +772,13 @@ export function StEditor({ store, state, controller, docked = false, compact = f
   // per render, so whatever they call is this render's.
   const ctx: PlcPanelCtx = {
     store,
+    program: doc.program,
+    ...(plcName && { onControllerProperties: () => settings.current?.() }),
     state,
     controller,
     currentSource,
-    ladderSource,
-    applyLadderEdit,
+    diagramSource,
+    applyDiagramEdit,
     applyBlockEdit,
     applyController,
     blocks,
@@ -782,13 +800,16 @@ export function StEditor({ store, state, controller, docked = false, compact = f
     onPicked: narrow ? () => setOverlayOpen(false) : undefined,
     showReport,
     showLanded,
-    watch: () => ctrlRef.current?.plcWatch,
+    watch: () => {
+      const w = ctrlRef.current?.plcWatch
+      return w && doc.localValues(w)
+    },
     monitored: picked,
     pickInstance,
-    forces: () => ctrlRef.current?.plcForces ?? {},
-    aliases: () => ctrlRef.current?.plcAliases ?? new Map(),
-    force: (key) => (ctrlRef.current ? ctrlRef.current.forcePlcValue(key) : t(M.notRunning)),
-    releaseForce: (key) => ctrlRef.current?.releasePlcForces(key),
+    forces: () => doc.localValues(ctrlRef.current?.plcForces ?? {}),
+    aliases: () => plcName ? new Map() : ctrlRef.current?.plcAliases ?? new Map(),
+    force: (key) => (ctrlRef.current ? ctrlRef.current.forcePlcValue(doc.tag(key)) : t(M.notRunning)),
+    releaseForce: (key) => ctrlRef.current?.releasePlcForces(doc.tag(key)),
     onForces: (cb) => {
       forceListeners.current.add(cb)
       return () => forceListeners.current.delete(cb)
@@ -797,10 +818,11 @@ export function StEditor({ store, state, controller, docked = false, compact = f
       statusListeners.current.add(cb)
       return () => statusListeners.current.delete(cb)
     },
-    toggleBit: (key) => ctrlRef.current?.togglePlcBit(key) ?? false,
+    toggleBit: (key) => ctrlRef.current?.togglePlcBit(doc.tag(key)) ?? false,
     // (NOT `?? 'not running'`: a write that WORKED answers null)
-    writeLive: (key, text) => (ctrlRef.current ? ctrlRef.current.writePlcValue(key, text) : t(M.notRunning)),
+    writeLive: (key, text) => (ctrlRef.current ? ctrlRef.current.writePlcValue(doc.tag(key), text) : t(M.notRunning)),
     addToWatch: (name) => addToWatch(name),
+    pinToScene: !viewOnly && controller && canPlaceNote(state) ? (name) => startNotePlacement(store, doc.tag(name)) : undefined,
     tags: ladderTags,
     undo: () => editorRef.current?.undo(),
     redo: () => editorRef.current?.redo(),
@@ -828,7 +850,7 @@ export function StEditor({ store, state, controller, docked = false, compact = f
         const { blocks: bs, activeBlock: i } = readingRef.current
         const block = bs[i]
         const pou = block ? block.name || block.kind : null
-        if (viewRef.current === 'ladder') return { face: 'ladder', pou, line: null, word: null }
+        if (viewRef.current !== 'text') return { face: viewRef.current, pou, line: null, word: null }
         const caret = editorRef.current?.caret() ?? null
         const text = currentSource()
         const line = caret ? text.slice(0, caret.offset).split('\n').length : null
@@ -840,7 +862,7 @@ export function StEditor({ store, state, controller, docked = false, compact = f
   /** Add to Watch, from the text's menu or the rungs': onto the project's list, with the Watch dock brought forward. */
   const addToWatch = (name: string): void => {
     const s = stateRef.current
-    addToWatchList(tabWatchListKey(s.projectName, s.collab), [name], s.projectName)
+    addToWatchList(tabWatchListKey(s.projectName, s.collab), [doc.tag(name)], s.projectName)
     store.revealPanel('watch')
   }
 
@@ -859,12 +881,12 @@ export function StEditor({ store, state, controller, docked = false, compact = f
     const caret = editor.caret()
     const has = at.selected !== ''
     const later = (fn: () => void) => () => void window.setTimeout(fn, 0)
-    // Force / Release: for a variable the running program holds as one value (its watch key), only while it runs
-    // read in the POU the click is in, so a block's local is never forced as the program's variable of that name
+    // Pin and Force use the monitored instance. A block's local must never resolve to a global of the same name.
     const image = ctx.live && at.name !== null ? ctx.watch() : null
     const src = editor.getValue()
-    const scoped = image && at.name !== null && caret ? watchScopes(src, watchInstances(src, controllerFor(src, stateRef.current.controller, stateRef.current.stScanMs)), pickedRef.current).keyAt(caret.offset, at.name) : null
-    const forceKey = image && scoped !== null ? resolveWatch(scoped, image).key : null
+    const scoped = at.name !== null && caret ? watchScopes(src, watchInstances(src, controllerFor(src, stateRef.current.controller, stateRef.current.stScanMs)), pickedRef.current).keyAt(caret.offset, at.name) : null
+    const watched = image && scoped !== null ? resolveWatch(scoped, image) : null
+    const forceKey = watched?.key ?? null
     const forced = forceKey !== null && forceKey in ctx.forces()
     const forceOrRelease = (key: string): void => {
       if (forced) return ctx.releaseForce(key)
@@ -887,6 +909,7 @@ export function StEditor({ store, state, controller, docked = false, compact = f
           title: t(at.name !== null ? M.addToWatchHint : M.addToWatchNone),
           onClick: later(() => at.name !== null && addToWatch(at.name)),
         },
+        pinToSceneItem('st-pin-to-scene', watched?.members.length ? null : scoped, ctx.pinToScene),
         // the project's displays (program/displayValues.ts): beside Add to Watch, which is the reader's own list
         (() => {
           const shown = at.name !== null && displayedValues(stateRef.current).includes(at.name)
@@ -896,7 +919,7 @@ export function StEditor({ store, state, controller, docked = false, compact = f
             testid: 'st-show-on-displays',
             disabled: at.name === null || !canEditDisplay(stateRef.current) || full,
             title: at.name === null ? t(M.addToWatchNone) : full ? t(M.displayFull, { count: MAX_DISPLAY_VALUES }) : t(M.showOnDisplaysHint),
-            onClick: later(() => at.name !== null && setDisplayed(store, at.name, !shown)),
+            onClick: later(() => at.name !== null && setDisplayed(store, doc.tag(at.name), !shown)),
           }
         })(),
         ...(forceKey !== null
@@ -983,11 +1006,11 @@ export function StEditor({ store, state, controller, docked = false, compact = f
           setRevealRoutine(routine)
           return
         }
-        if (viewRef.current === 'ladder') setView('text')
+        if (viewRef.current !== 'text') setView('text')
         if (editorRef.current) editorRef.current.revealOffset(offset)
         else pendingReveal.current = offset
       }),
-    [store],
+    [store, setView],
   )
 
   // Poll the live variable image while a program is running (it changes every scan, independent of store updates, so
@@ -999,6 +1022,7 @@ export function StEditor({ store, state, controller, docked = false, compact = f
     if (!attached || !state.running) return
     let instancesOf = ''
     let instances: WatchInstance[] = []
+    let monitoredEditor: StCodeEditorHandle | null = null
     // what was last pushed: the image is replaced when new values arrive (sim/client.ts), so the same image, instances
     // and pick mean nothing new to draw, and a push rebuilds every inline value of the program. Pushed again after a
     // second regardless, for an editor view made since the last push (it starts with no values).
@@ -1017,17 +1041,18 @@ export function StEditor({ store, state, controller, docked = false, compact = f
         const now = performance.now()
         if (!pushed || pushed.w !== w || pushed.instances !== instances || pushed.picked !== picked || now - pushed.at > 1000) {
           pushed = { w, instances, picked, at: now }
-          editorRef.current?.setWatchValues(w, instances, picked, pickInstance)
+          monitoredEditor = editorRef.current
+          monitoredEditor?.setWatchValues(doc.localValues(w), instances, picked, pickInstance)
         }
       }
       setOverruns(ctrlRef.current?.plcScanStats?.overruns ?? 0)
     }, 120)
     return () => {
       stop()
-      editorRef.current?.setWatchValues({})
+      monitoredEditor?.setWatchValues({})
       setOverruns(0)
     }
-  }, [attached, state.running, pickInstance])
+  }, [attached, state.running, pickInstance, doc])
 
   // The controller owns the PLC lifecycle now (attaches on the sim run edge in run(), detaches
   // in stop()) so logic runs on Play in any layout - including phones, where this panel isn't
@@ -1048,50 +1073,53 @@ export function StEditor({ store, state, controller, docked = false, compact = f
     return controller.onProgramStatus(sync)
   }, [controller])
 
-  // A wholesale program replacement (scene import, project scene switch, demo, New) swaps this
-  // editor's buffer to it. In a ROOM we skip the setValue: CodeMirror is bound to the shared
-  // Y.Text, the store's sink already replaced that text, and writing the same content again
-  // through the binding would round-trip a redundant delete+insert to every peer.
+  // A file import uses the normal undo history. Open the imported program's own language even
+  // when the panel was showing a different diagram at the same block index.
+  const openProgram = useCallback((src: string): void => {
+    const face = openingFaceOf(src, doc.getState().controller)
+    setView(face.face)
+    if (face.face !== 'text') setDiagramSource(src)
+    setRevealRoutine(face.routine)
+    setActiveBlock(face.block)
+  }, [doc, setView])
+  useEffect(() => {
+    if (report?.imported) openProgram(doc.getState().stProgram)
+  }, [report, openProgram, doc])
+
+  // A project load replaces the buffer. In a room the store already replaced the shared
+  // Y.Text, so setValue would send a redundant delete and insert to every peer.
   useEffect(() => {
     return store.onStProgramLoad((src) => {
+      if (plcName) return
       sourceRef.current = src
       if (!collab) editorRef.current?.setValue(src)
       refreshBlocks(src) // a wholesale swap is exactly when the POU set changes
-      // ...and a program this panel has not shown opens on its own face, as it does on mount (in a room the binding may
-      // not have moved the buffer yet, so the sheet is handed the source itself)
-      const face = openingFaceOf(src, store.getState().controller)
       setBodyRuns(topLevelStatements(src)) // the organizer names the new program's top-level code now, not a pause later
-      setView(face.face)
-      if (face.face === 'ladder') setLadderSource(src)
-      setRevealRoutine(face.routine)
-      setActiveBlock(face.face === 'ladder' && face.routine !== null ? routineBlock(src, parseDocument(src).blocks, face.routine) : -1)
+      openProgram(src)
       setError(null)
       setErrorInController(false)
       setUnbound([])
     })
-  }, [store, collab])
+  }, [store, collab, plcName, refreshBlocks, openProgram])
 
-  // A program edit (the organizer's table and program commands, an import) or its undo changed the code: apply it
-  // without a step in CodeMirror's own history, so Ctrl+Z there cannot take back the code and leave the table or the
-  // wiring (store.commitProgram). In a room the shared Y.Text has already moved the buffer.
+  // Store edits own their undo step. A second step in CodeMirror could undo just the code
+  // and leave the controller table and wiring behind.
   useEffect(() => {
-    return store.onStProgramEdit((src) => {
+    return doc.onEdit((src) => {
+      if (src === sourceRef.current) return
       sourceRef.current = src
       if (!collab) editorRef.current?.applyEdit(src)
       refreshBlocks(src)
-      // ...and the sheet, which draws from state rather than from the buffer: this edit did not come through the
-      // editor's own onChange, so nothing else would tell it (a routine deleted in the organizer, an undone table edit)
-      if (viewRef.current === 'ladder') setLadderSource(src)
+      const current = viewRef.current
+      if (current === 'text') return
+      // Undo can restore the previous file while a different diagram is open.
+      if ((current === 'sfc' || current === 'fbd') && diagramOf(src, parseDocument(src).blocks, activeBlock) !== current) {
+        openProgram(src)
+      } else setDiagramSource(src)
     })
-  }, [store, collab])
+  }, [doc, collab, refreshBlocks, activeBlock, openProgram])
 
-  // Keep the floating window inside the 3D view: on mount (the stored rect may come from a bigger screen or a bigger
-  // view), on expand (a title bar parked at the bottom must not open onto the dock), and whenever the view changes
-  // size (a dock resized or collapsed, the browser window resized). A layout effect, so a misplaced frame is never
-  // painted. The fit is not saved: the stored rect stays the one the user placed, and the next load fits it afresh.
-  // A collapsed window is drawn as its title bar alone, so that is the height it is fitted by (here and in the drag).
-  // copy the program source to the clipboard as plain-text ST (a portable, no-lock-in
-  // export; clean round-trip into a real PLC runtime is the goal, not yet a guarantee)
+  // Copy just the selected PLC's text.
   const copy = (): void => {
     void navigator.clipboard?.writeText(sourceRef.current).then(
       () => {
@@ -1107,16 +1135,21 @@ export function StEditor({ store, state, controller, docked = false, compact = f
   // so a disabled one is a no-op here too; the controller owns the attach and reports back through programStatus.
   const run = (): void => runCommand(stateRef.current.running ? 'sim.reloadProgram' : 'sim.run')
 
-
-  // Every command that writes the program or the scene, at the right end of the header row. The read-only sheet drops
-  // them rather than disabling them, and the ⧉ copy icon keeps the text one tap from leaving.
-  //
-  // No Run and no Stop: the toolbar's transport starts and stops the sim, and Play attaches the program. What this panel
-  // adds is Reload, the edited program into a RUNNING sim without resetting the world, lit only while the text on
-  // screen is not what runs (commands.ts `sim.reloadProgram`), so the button is also the sign that it is not.
+  // The toolbar controls the simulation. Apply, Warm restart and Reload change the running PLC
+  // without resetting the machine. Read-only sessions hide these controls.
   const reloadEnabled = commandEnabled('sim.reloadProgram')
-  const commandsEl = !viewOnly && (
+  const commandsEl = !viewOnly && !plcName && (
     <div style={commandGroup}>
+      {commandEnabled('sim.applyProgram') && (
+        <button data-testid="st-apply" style={btn} onClick={() => runCommand('sim.applyProgram')} title={t(M.applyHint)}>
+          {t(M.apply)}
+        </button>
+      )}
+      {commandEnabled('sim.warmDownload') && (
+        <button data-testid="st-warm-download" style={btn} onClick={() => runCommand('sim.warmDownload')} title={t(M.warmHint)}>
+          {t(M.warmDownload)}
+        </button>
+      )}
       <button
         data-testid="st-reload"
         style={{ ...btn, ...(reloadEnabled ? reloadLit : reloadIdle) }}
@@ -1148,6 +1181,7 @@ export function StEditor({ store, state, controller, docked = false, compact = f
                 ever offer the face of a DIFFERENT POU. The way to the text from a sheet is an ST
                 POU, or a ladder POU's "Show as text" for its rung text. */}
             <div style={headerRow} data-testid="plc-header" data-titlebar="">
+              <PlcSelector store={store} state={line} active={plcName} controller={controller} viewOnly={viewOnly} program={doc.program} settings={settings} />
               <div className="plc-organizer-toggle-wrap" style={codeShown ? undefined : { display: 'none' }}>
                 <button
                   type="button"
@@ -1220,9 +1254,14 @@ export function StEditor({ store, state, controller, docked = false, compact = f
               )}
               <div style={codeCol}>
                 {view === 'ladder' && <PanelLadder ctx={ctx} />}
-                {/* the text editor stays MOUNTED under the ladder: it owns the buffer, its undo history and a room's binding */}
+                {(view === 'sfc' || view === 'fbd') && (
+                  <Suspense fallback={null}>
+                    <DiagramView key={`${view}:${activeBlock}:${blocks[activeBlock]?.name}`} ctx={ctx} />
+                  </Suspense>
+                )}
+                {/* The text editor stays mounted under each diagram for undo and the room binding. */}
                 <div
-                  style={view === 'ladder' ? { ...editorHostWrap, display: 'none' } : editorHostWrap}
+                  style={view !== 'text' ? { ...editorHostWrap, display: 'none' } : editorHostWrap}
                   onContextMenu={openTextMenu}
                   // In the capture phase: CodeMirror binds Alt+arrow itself and would take the press first.
                   onKeyDownCapture={(e) => {
@@ -1264,8 +1303,8 @@ export function StEditor({ store, state, controller, docked = false, compact = f
                       getProgram={() => ({ controller: stateRef.current.controller, scanMs: stateRef.current.stScanMs })}
                       getDefaultPlc={() => stateRef.current.externalPlc.mainName}
                       lints={foreignDialect === null && !compiled}
-                      onUndo={() => store.undoProgramEditAt(editorRef.current?.getValue() ?? sourceRef.current)}
-                      onRedo={() => store.redoProgramEditAt(editorRef.current?.getValue() ?? sourceRef.current)}
+                      onUndo={() => store.undoProgramEditAt(editorRef.current?.getValue() ?? sourceRef.current, false, plcName)}
+                      onRedo={() => store.redoProgramEditAt(editorRef.current?.getValue() ?? sourceRef.current, false, plcName)}
                       onRun={run}
                       collabExtension={collab?.stExtension}
                       readOnly={readOnly}

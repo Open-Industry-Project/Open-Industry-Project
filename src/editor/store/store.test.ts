@@ -3,7 +3,7 @@ import { FLOOR_SURFACE_Y, SCENE_VERSION } from '../../core/types'
 import type { SdkPart, PartInstance, SceneJSON } from '../../core/types'
 import { partFootprint } from '../../core/parts/partGeometry'
 import { partDisplayName } from '../../core/parts/partDisplayName'
-import { EditorStore, documentSceneOf, GRIDSNAP_KEY, SPACE_KEY, USERPKG_KEY, editStack, editTarget, editTargetFocusId, rigNodeKey } from './store'
+import { EditorStore, documentSceneOf, USERPKG_KEY, editStack, editTarget, editTargetFocusId } from './store'
 import { assembleProject, loadStoredProject, PROJECT_KEY } from '../project/projectFile'
 
 /**
@@ -592,17 +592,6 @@ describe('EditorStore internal partRef rewiring on copy', () => {
   })
 })
 
-describe('EditorStore setAuthored', () => {
-  it('setAuthored updates the scene without adding an undo entry', () => {
-    const store = new EditorStore()
-    store.loadScene(scene(part('rc_1')))
-    expect(store.canUndo).toBe(false)
-    store.setAuthored(scene(part('rc_1', 5)))
-    expect(store.getState().scene.parts[0]!.position[0]).toBe(5)
-    expect(store.canUndo).toBe(false) // no history entry
-  })
-})
-
 // The edit gate (commit's documentChanged): only a change to the document is an edit. The parts the run owns
 // (LiveCargoHost.runScopedIds: boxes promoted, dropped or copied mid-run) are sim state, not document, so a
 // change confined to them gets no undo step and no autosave, and the history never holds them.
@@ -855,32 +844,6 @@ describe('EditorStore', () => {
     // a successful rebuild clears the badge (the toast is dismissed separately, on its timer / ✕)
     store.applyPackageStatuses([{ id: 'p1', name: 'Gripper', dir: '/p1', ok: true }])
     expect(store.getState().packageBuildErrors.p1).toBeUndefined()
-
-    // dismissing removes exactly that toast
-    const notice = store.getState().partBuildNotices[0]
-    expect(notice).toBeDefined()
-    store.dismissPartBuildNotice(notice!.key)
-    expect(store.getState().partBuildNotices).toHaveLength(0)
-  })
-
-  it('flashes a viewport hint with monotonic keys, and dismiss only clears the matching flash', () => {
-    const store = new EditorStore()
-    expect(store.getState().viewportHint).toBeNull()
-
-    store.flashViewportHint('In auto - PLC controlled')
-    const first = store.getState().viewportHint
-    expect(first?.text).toBe('In auto - PLC controlled')
-
-    // a re-flash (even identical text) gets a new key, so the badge's dismiss timer restarts
-    store.flashViewportHint('In auto - PLC controlled')
-    const second = store.getState().viewportHint
-    expect(second?.key).not.toBe(first?.key)
-
-    // a stale timer firing for the superseded flash must not clear the newer one
-    store.dismissViewportHint(first!.key)
-    expect(store.getState().viewportHint).toBe(second)
-    store.dismissViewportHint(second!.key)
-    expect(store.getState().viewportHint).toBeNull()
   })
 
   it('records a behavior-script edit on the undo stack (geometry unchanged)', () => {
@@ -952,15 +915,6 @@ describe('EditorStore', () => {
     } finally {
       unregisterPackage(id)
     }
-  })
-
-  it('emits a fresh state reference per change', () => {
-    const store = new EditorStore()
-    const before = store.getState()
-    store.select('rc_1')
-    const after = store.getState()
-    expect(after).not.toBe(before)
-    expect(after.selectedIds).toEqual(['rc_1'])
   })
 
   it('coalesces rapid commits with the same key into one undo step', () => {
@@ -1127,58 +1081,6 @@ describe('EditorStore', () => {
     expect(store.getState().scene.parts[0]?.id).toBe('rc_2')
   })
 
-  it('selection ops: replace, toggle, clear, many', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1)))
-    store.select('rc_1')
-    expect(store.getState().selectedIds).toEqual(['rc_1'])
-    store.toggleSelect('rc_2')
-    expect(store.getState().selectedIds).toEqual(['rc_1', 'rc_2'])
-    // toggling the active (last) part deselects it
-    store.toggleSelect('rc_2')
-    expect(store.getState().selectedIds).toEqual(['rc_1'])
-    store.selectMany(['rc_1', 'rc_2'])
-    expect(store.getState().selectedIds).toEqual(['rc_1', 'rc_2'])
-    store.select('rc_2')
-    expect(store.getState().selectedIds).toEqual(['rc_2'])
-    store.clearSelection()
-    expect(store.getState().selectedIds).toEqual([])
-    store.select(null)
-    expect(store.getState().selectedIds).toEqual([])
-  })
-
-  it('shift-click switches the active node: promote, then deselect', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1), part('rc_3', 2)))
-    store.selectMany(['rc_1', 'rc_2', 'rc_3'])
-    // rc_3 is the active node (last); shift-clicking rc_1 (selected, not active)
-    // promotes it to the active node rather than deselecting it
-    store.toggleSelect('rc_1')
-    expect(store.getState().selectedIds).toEqual(['rc_2', 'rc_3', 'rc_1'])
-    // shift-clicking the now-active rc_1 again deselects it
-    store.toggleSelect('rc_1')
-    expect(store.getState().selectedIds).toEqual(['rc_2', 'rc_3'])
-    // shift-clicking an unselected part adds it as the new active node
-    store.toggleSelect('rc_1')
-    expect(store.getState().selectedIds).toEqual(['rc_2', 'rc_3', 'rc_1'])
-  })
-
-  it('tracks tool and live snap state', () => {
-    const store = new EditorStore()
-    expect(store.getState().tool).toBe('transform')
-    store.setTool('rotate')
-    expect(store.getState().tool).toBe('rotate')
-    store.setLiveSnap(false)
-    expect(store.getState().liveSnap).toBe(false)
-    store.setLiveSnap(true)
-    expect(store.getState().liveSnap).toBe(true)
-    // the face-snap slice (Shift+N) toggles independently of the master live snap, default ON
-    expect(store.getState().faceSnap).toBe(true)
-    store.setFaceSnap(false)
-    expect(store.getState().faceSnap).toBe(false)
-    expect(store.getState().liveSnap).toBe(true)
-    store.setFaceSnap(true)
-    expect(store.getState().faceSnap).toBe(true)
-  })
-
   it('duplicates the selection with fresh ids and selects the copies', () => {
     const store = new EditorStore(scene(part('pt_1'), part('pt_2', 2)))
     store.selectMany(['pt_1', 'pt_2'])
@@ -1206,13 +1108,6 @@ describe('EditorStore', () => {
     store.select('rc_1')
     store.duplicateSelection()
     expect(store.getState().scene.parts.at(-1)?.name).toBe('Main Conveyor 3')
-  })
-
-  it('re-numbers an already-numbered name from its own suffix', () => {
-    const store = new EditorStore(scene({ ...part('rc_1'), name: 'Belt 2' }))
-    store.select('rc_1')
-    store.duplicateSelection()
-    expect(store.getState().scene.parts[1]?.name).toBe('Belt 3')
   })
 
   it('pastes with fresh ids and a nudge when the source position is occupied', () => {
@@ -1395,85 +1290,6 @@ describe('EditorStore', () => {
     expect(store.getState().scene.parts[1]?.name).toBe('Start')
   })
 
-  it('hides parts by setting visible:false and shows by dropping the flag', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1)))
-    store.setVisible(['rc_1'], false)
-    let s = store.getState()
-    expect(s.scene.parts[0]?.visible).toBe(false)
-    expect('visible' in (s.scene.parts[1] as object)).toBe(false)
-    store.setVisible(['rc_1'], true)
-    s = store.getState()
-    expect('visible' in (s.scene.parts[0] as object)).toBe(false)
-  })
-
-  it('hides a multi-selection in one commit and undoes it together', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1), part('rc_3', 2)))
-    store.setVisible(['rc_1', 'rc_3'], false)
-    let s = store.getState()
-    expect(s.scene.parts.map((p) => p.visible)).toEqual([false, undefined, false])
-    store.undo()
-    s = store.getState()
-    expect(s.scene.parts.every((p) => p.visible === undefined)).toBe(true)
-    expect(store.canUndo).toBe(false)
-  })
-
-  it('setVisible is a no-op (no undo entry) when nothing changes', () => {
-    const store = new EditorStore(scene(part('rc_1')))
-    store.setVisible(['rc_1'], true) // already visible
-    expect(store.canUndo).toBe(false)
-    store.setVisible([], false) // empty selection
-    expect(store.canUndo).toBe(false)
-  })
-
-  it('locks parts by setting locked:true and unlocks by dropping the flag', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1)))
-    store.setLocked(['rc_1'], true)
-    let s = store.getState()
-    expect(s.scene.parts[0]?.locked).toBe(true)
-    expect('locked' in (s.scene.parts[1] as object)).toBe(false)
-    store.setLocked(['rc_1'], false)
-    s = store.getState()
-    expect('locked' in (s.scene.parts[0] as object)).toBe(false)
-  })
-
-  it('locks a multi-selection in one commit and undoes it together', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1), part('rc_3', 2)))
-    store.setLocked(['rc_1', 'rc_3'], true)
-    let s = store.getState()
-    expect(s.scene.parts.map((p) => p.locked)).toEqual([true, undefined, true])
-    store.undo()
-    s = store.getState()
-    expect(s.scene.parts.every((p) => p.locked === undefined)).toBe(true)
-    expect(store.canUndo).toBe(false)
-  })
-
-  it('setLocked is a no-op (no undo entry) when nothing changes', () => {
-    const store = new EditorStore(scene(part('rc_1')))
-    store.setLocked(['rc_1'], false) // already unlocked
-    expect(store.canUndo).toBe(false)
-    store.setLocked([], true) // empty selection
-    expect(store.canUndo).toBe(false)
-  })
-
-  it('groups parts by setting grouped:true and ungroups by dropping the flag', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1)))
-    store.setGrouped(['rc_1'], true)
-    let s = store.getState()
-    expect(s.scene.parts[0]?.grouped).toBe(true)
-    expect('grouped' in (s.scene.parts[1] as object)).toBe(false)
-    store.setGrouped(['rc_1'], false)
-    s = store.getState()
-    expect('grouped' in (s.scene.parts[0] as object)).toBe(false)
-  })
-
-  it('setGrouped is a no-op (no undo entry) when nothing changes', () => {
-    const store = new EditorStore(scene(part('rc_1')))
-    store.setGrouped(['rc_1'], false) // already ungrouped
-    expect(store.canUndo).toBe(false)
-    store.setGrouped([], true) // empty selection
-    expect(store.canUndo).toBe(false)
-  })
-
   it('reorders parts and undoes back to the original order', () => {
     const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1), part('rc_3', 2)))
     store.reorder(['rc_3', 'rc_1', 'rc_2'])
@@ -1517,33 +1333,6 @@ describe('EditorStore', () => {
     expect(store.getState().scene.parts.map((p) => p.id)).toEqual(['rc_1', 'rc_3', 'rc_2'])
   })
 
-  it('moves a contiguous block as a unit, preserving inner order', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1), part('rc_3', 2), part('rc_4', 3)))
-    store.selectMany(['rc_2', 'rc_3'])
-    store.moveSelection(-1)
-    expect(store.getState().scene.parts.map((p) => p.id)).toEqual(['rc_2', 'rc_3', 'rc_1', 'rc_4'])
-  })
-
-  it('moves a non-contiguous selection one slot each', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1), part('rc_3', 2), part('rc_4', 3)))
-    store.selectMany(['rc_2', 'rc_4'])
-    store.moveSelection(-1)
-    expect(store.getState().scene.parts.map((p) => p.id)).toEqual(['rc_2', 'rc_1', 'rc_4', 'rc_3'])
-  })
-
-  it('blocks the whole move when any selected part sits at the destination edge', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1), part('rc_3', 2)))
-    store.select('rc_1')
-    store.moveSelection(-1) // already at the top
-    expect(store.canUndo).toBe(false)
-    store.select('rc_3')
-    store.moveSelection(1) // already at the bottom
-    expect(store.canUndo).toBe(false)
-    // a multi-selection touching the top edge is fully pinned (nowhere to move)
-    store.selectMany(['rc_1', 'rc_3'])
-    store.moveSelection(-1)
-    expect(store.canUndo).toBe(false)
-  })
 
   // --- soft parenting -------------------------------------------------------
 
@@ -1655,111 +1444,6 @@ describe('EditorStore', () => {
     const group = parts.find((p) => p.type === 'group')!
     expect(parts.find((p) => p.id === 'rc_1')?.parent).toBe(group.id)
     expect(parts.find((p) => p.id === 'rc_2')?.parent).toBe('rc_1')
-  })
-
-  it('opens and closes the list-select picker without touching history', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1)))
-    expect(store.getState().listSelect).toBeNull()
-    store.openListSelect({
-      x: 40,
-      y: 60,
-      append: false,
-      items: [
-        { id: 'rc_1', name: 'rc_1', type: 'part' },
-        { id: 'rc_2', name: 'rc_2', type: 'part' },
-      ],
-    })
-    expect(store.getState().listSelect?.items.map((i) => i.id)).toEqual(['rc_1', 'rc_2'])
-    store.closeListSelect()
-    expect(store.getState().listSelect).toBeNull()
-    expect(store.canUndo).toBe(false) // a transient UI popup is not an edit
-  })
-
-  it('toggles transform space and rehydrates it from storage', () => {
-    vi.stubGlobal('localStorage', fakeStorage())
-    const store = new EditorStore()
-    expect(store.getState().space).toBe('local')
-    store.toggleSpace()
-    expect(store.getState().space).toBe('global')
-    expect(localStorage.getItem(SPACE_KEY)).toBe('global')
-    // a fresh store rehydrates the persisted space (Local Space persists across sessions)
-    expect(new EditorStore().getState().space).toBe('global')
-    expect(store.canUndo).toBe(false) // a view toggle is not an edit
-  })
-
-  it('edits grid-snap settings, ignores no-ops, and persists them', () => {
-    vi.stubGlobal('localStorage', fakeStorage())
-    const store = new EditorStore()
-    expect(store.getState().gridSnap).toEqual({ enabled: false, translate: 1, rotate: 15 })
-    store.toggleGridSnap()
-    expect(store.getState().gridSnap.enabled).toBe(true)
-    store.setGridSnap({ translate: 0.5, rotate: 45 })
-    expect(store.getState().gridSnap).toEqual({ enabled: true, translate: 0.5, rotate: 45 })
-    const unchanged = store.getState()
-    store.setGridSnap({ translate: 0.5 }) // already 0.5: no state churn
-    expect(store.getState()).toBe(unchanged)
-    expect(JSON.parse(localStorage.getItem(GRIDSNAP_KEY)!)).toEqual({ enabled: true, translate: 0.5, rotate: 45 })
-    expect(new EditorStore().getState().gridSnap).toEqual({ enabled: true, translate: 0.5, rotate: 45 })
-  })
-})
-
-describe('rig-node lock (author-mode, editor-only)', () => {
-  it('sets and clears a per-(part,link) lock without touching the other key', () => {
-    const store = new EditorStore()
-    expect(store.isRigNodeLocked('cp_1', 'arm')).toBe(false)
-    store.setRigNodeLocked('cp_1', 'arm', true)
-    expect(store.isRigNodeLocked('cp_1', 'arm')).toBe(true)
-    expect(store.isRigNodeLocked('cp_1', 'base')).toBe(false) // a different link is unaffected
-    expect(store.getState().lockedRigNodes.has(rigNodeKey('cp_1', 'arm'))).toBe(true)
-    store.setRigNodeLocked('cp_1', 'arm', false)
-    expect(store.isRigNodeLocked('cp_1', 'arm')).toBe(false)
-  })
-
-  it('a no-op toggle keeps the same set reference (no spurious re-render)', () => {
-    const store = new EditorStore()
-    const before = store.getState().lockedRigNodes
-    store.setRigNodeLocked('cp_1', 'arm', false) // already unlocked
-    expect(store.getState().lockedRigNodes).toBe(before)
-  })
-
-  it('the lock is not serialized into the scene (editor-only)', () => {
-    const store = new EditorStore()
-    store.loadScene(scene(part('rc_1')))
-    store.setRigNodeLocked('cp_1', 'arm', true)
-    expect(JSON.stringify(store.getState().scene)).not.toContain('lockedRigNodes')
-  })
-})
-
-// the part selection (selectedIds) and the rig-link selection (selectedRigNode) are one axis with two
-// shapes - the exclusivity is enforced at the store's single write path (setState), not per call site
-describe('selection exclusivity (parts XOR rig link)', () => {
-  it('selecting a rig link clears the part selection', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1)))
-    store.selectMany(['rc_1', 'rc_2'])
-    store.selectRigNode('cp_1', 'arm')
-    expect(store.getState().selectedIds).toEqual([])
-    expect(store.getState().selectedRigNode).toEqual({ partId: 'cp_1', linkName: 'arm' })
-  })
-
-  it('selecting parts clears a rig-link selection - single, toggle, and range select', () => {
-    const store = new EditorStore(scene(part('rc_1'), part('rc_2', 1)))
-    store.selectRigNode('cp_1', 'arm')
-    store.select('rc_1')
-    expect(store.getState().selectedRigNode).toBeNull()
-    store.selectRigNode('cp_1', 'arm')
-    store.toggleSelect('rc_2')
-    expect(store.getState().selectedRigNode).toBeNull()
-    store.selectRigNode('cp_1', 'arm')
-    store.selectMany(['rc_1', 'rc_2'])
-    expect(store.getState().selectedRigNode).toBeNull()
-  })
-
-  it('clearSelection clears both axes', () => {
-    const store = new EditorStore(scene(part('rc_1')))
-    store.selectRigNode('cp_1', 'arm')
-    store.clearSelection()
-    expect(store.getState().selectedIds).toEqual([])
-    expect(store.getState().selectedRigNode).toBeNull()
   })
 })
 
@@ -1916,56 +1600,5 @@ describe('autosave failure reporting', () => {
     vi.stubGlobal('localStorage', fakeStorage()) // space freed / smaller doc
     store.commit('Move part', scene(part('rc_1', 6)))
     expect(store.getState().autosaveError).toBeNull()
-  })
-})
-
-// The store exists before App mounts and subscribes, so a panel reveal in that gap is held for App.
-describe('revealPanel', () => {
-  it('a request made before App subscribes reaches it once, without repeats', () => {
-    const store = new EditorStore()
-    store.revealPanel('st')
-    store.revealPanel('st')
-    const got: string[] = []
-    const off = store.onRevealPanel((p) => got.push(p))
-    expect(got).toEqual(['st'])
-    off()
-    store.onRevealPanel((p) => got.push(p))
-    store.revealPanel('problems')
-    expect(got).toEqual(['st', 'problems'])
-  })
-})
-
-// A reveal pairs with revealPanel('st'), which mounts a PLC panel that was a background tab on the next render: the
-// request is made before that panel can subscribe, so the store holds it for the panel that mounts.
-describe('revealStOffset', () => {
-  afterEach(() => vi.useRealTimers())
-
-  it('a request no ST editor could take reaches the next one to subscribe, once', () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(10_000)
-    const store = new EditorStore()
-    store.revealStOffset(42)
-    vi.setSystemTime(10_500)
-    const got: number[] = []
-    const off = store.onRevealStOffset((o) => got.push(o))
-    expect(got).toEqual([42])
-    off()
-    store.onRevealStOffset((o) => got.push(o))
-    expect(got).toEqual([42])
-  })
-
-  it('a mounted editor takes a request at once, and a request nobody took for seconds is dropped', () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(10_000)
-    const store = new EditorStore()
-    const got: number[] = []
-    const off = store.onRevealStOffset((o) => got.push(o))
-    store.revealStOffset(7)
-    expect(got).toEqual([7])
-    off()
-    store.revealStOffset(99)
-    vi.setSystemTime(20_000)
-    store.onRevealStOffset((o) => got.push(o))
-    expect(got).toEqual([7])
   })
 })

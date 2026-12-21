@@ -12,13 +12,15 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent }
 import { createPortal } from 'react-dom'
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { javascript } from '@codemirror/lang-javascript'
 import { bracketMatching, indentOnInput, syntaxHighlighting } from '@codemirror/language'
 import { setDiagnostics, type Diagnostic } from '@codemirror/lint'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { Compartment, EditorState, type Text } from '@codemirror/state'
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
+import { isOipScript } from '../../core/parts/oipSource'
 import { getPackage } from '../../core/parts/partRegistry'
+import { migrationGuideLabel, migrationGuideOpen, openMigrationGuide } from '../partMigration'
+import { behaviorLanguage } from '../program/behaviorLang'
 import { peersEditingPart, setLocalEditingPart, subscribePeers, type RemotePeer } from '../../collab/session'
 import type { PartDiagnostic } from '../../sim/validatePart'
 import type { EditorController } from '../controller'
@@ -28,7 +30,7 @@ import { CloseIcon } from './toolbarIcons'
 import { defineMessages, t } from '../../core/i18n'
 
 const M = defineMessages('behaviorEditor', {
-  applied: 'Applied. Press Play to run the new behavior.',
+  applied: 'Behavior applied.',
   problemsToFix: {
     one: '{count} problem to fix before this applies.',
     other: '{count} problems to fix before this applies.',
@@ -36,6 +38,7 @@ const M = defineMessages('behaviorEditor', {
   confirmClose: 'Close without applying? Your changes to this behavior will be lost.',
   dialogLabel: 'Edit behavior',
   title: 'Behavior:',
+  legacyJs: 'This part uses the frozen JavaScript SDK. Existing JavaScript parts still run, and no new JavaScript APIs will be added. Rewrite it in OIP Script when ready.',
   close: 'Close',
   othersEditingReadOnly: {
     one: '{names} is editing this part (opened read-only).',
@@ -57,10 +60,10 @@ function cmDiagnostic(doc: Text, d: PartDiagnostic): Diagnostic[] {
   if (d.line === undefined) return []
   const line = doc.line(Math.min(Math.max(d.line, 1), doc.lines))
   const from = line.from + Math.min(Math.max((d.column ?? 1) - 1, 0), line.length)
-  return [{ from, to: Math.min(from + 1, line.to), severity: 'error', message: `[${d.kind}] ${d.message}` }]
+  return [{ from, to: Math.min(from + 1, line.to), severity: 'error', message: `[${d.code ?? d.kind}] ${d.message}` }]
 }
 
-function behaviorExtensions(readOnly: Compartment, isReadOnly: boolean, onChange: () => void) {
+function behaviorExtensions(readOnly: Compartment, isReadOnly: boolean, onChange: () => void, source: string) {
   return [
     lineNumbers(),
     highlightActiveLine(),
@@ -74,7 +77,7 @@ function behaviorExtensions(readOnly: Compartment, isReadOnly: boolean, onChange
     EditorState.allowMultipleSelections.of(true),
     // searchKeymap first: it binds Mod-f, which the browser would otherwise take for its own find
     keymap.of([...searchKeymap, ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
-    javascript(),
+    behaviorLanguage(source),
     syntaxHighlighting(stHighlight),
     autocompletion(),
     readOnly.of(EditorState.readOnly.of(isReadOnly)),
@@ -129,20 +132,26 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
     if (!host) return
     // Debounced live validate (validate-only; no package commit) so the marks track the script as you type.
     let timer: ReturnType<typeof setTimeout> | undefined
+    const validate = async (view: EditorView): Promise<void> => {
+      const draft = view.state.doc
+      const problems = await controller?.validateBehavior(packageId, draft.toString()) ?? []
+      if (viewRef.current === view && draft === view.state.doc) showDiagnostics(view, problems)
+    }
     const validateSoon = (): void => {
       clearTimeout(timer)
       timer = setTimeout(() => {
         const view = viewRef.current
-        if (view) showDiagnostics(view, controller?.validateBehavior(packageId, view.state.doc.toString()) ?? [])
+        if (view) void validate(view)
       }, 500)
     }
+    const doc = pkg?.behavior ?? ''
     const view = new EditorView({
       parent: host,
-      state: EditorState.create({ doc: pkg?.behavior ?? '', extensions: behaviorExtensions(readOnlyConf, readOnly, validateSoon) }),
+      state: EditorState.create({ doc, extensions: behaviorExtensions(readOnlyConf, readOnly, validateSoon, doc) }),
     })
     viewRef.current = view
     appliedRef.current = view.state.doc.toString()
-    showDiagnostics(view, controller?.validateBehavior(packageId, appliedRef.current) ?? [])
+    void validate(view)
 
     return () => {
       clearTimeout(timer)
@@ -187,13 +196,16 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
     setReadOnly(false)
   }
 
-  // Commit the script to the live package (registerPackage → instances pick it up on the next sim run).
-  const apply = (): boolean => {
+  // Only a valid draft can replace the running behavior.
+  const apply = async (): Promise<boolean> => {
     if (readOnly) return false
     const view = viewRef.current
     if (!view) return false
-    const source = view.state.doc.toString()
-    const d = controller?.editBehavior(packageId, source) ?? []
+    const draft = view.state.doc
+    const source = draft.toString()
+    const current = () => viewRef.current === view && view.state.doc === draft && !view.state.readOnly
+    const d = await controller?.editBehavior(packageId, source, current) ?? []
+    if (!current()) return false
     showDiagnostics(view, d)
     if (d.length === 0) {
       appliedRef.current = source
@@ -232,7 +244,7 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
   // read it as "clear the selection" behind the dialog.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || dialogRef.current?.contains(e.target as Node)) return
+      if (e.key !== 'Escape' || migrationGuideOpen() || dialogRef.current?.contains(e.target as Node)) return
       e.preventDefault()
       e.stopPropagation()
       if (!e.repeat) requestCloseRef.current()
@@ -241,7 +253,7 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
   const onDialogKeyDown = (e: ReactKeyboardEvent): void => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return
+    if (e.key !== 'Escape' || e.defaultPrevented || migrationGuideOpen()) return
     e.preventDefault()
     e.stopPropagation()
     if (!e.repeat) requestClose()
@@ -258,6 +270,14 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
             <CloseIcon />
           </button>
         </div>
+        {pkg && !isOipScript(pkg.behavior) && (
+          <div className="behavior-legacy">
+            <span>{t(M.legacyJs)}</span>
+            <button type="button" className="behavior-btn" onClick={openMigrationGuide}>
+              {migrationGuideLabel()}
+            </button>
+          </div>
+        )}
         {othersEditing.length > 0 && (
           <div className={`behavior-lock${readOnly ? '' : ' behavior-lock-warn'}`}>
             {readOnly ? (
@@ -284,7 +304,7 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
             diags.map((d, i) => {
               const body = (
                 <>
-                  <span className="behavior-problem-kind">{d.kind}</span>
+                  {d.code ? <code>{d.code}</code> : <span className="behavior-problem-kind">{d.kind}</span>}
                   {d.line !== undefined ? <span className="behavior-problem-loc">{t(M.lineN, { line: d.line })}</span> : null}
                   <span className="behavior-problem-msg">{d.message}</span>
                 </>

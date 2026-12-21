@@ -20,7 +20,7 @@ const M = defineMessages('newerBuild', {
  *
  * The desktop app is the exception, because it carries its build: a reload there loads the same old version and
  * puts this banner straight back. So the desktop is told to update the app instead, and its button runs the
- * shell's update check (desktopMenuBridge.ts getDesktopUpdate, apps/desktop/updater.cjs).
+ * desktop download page so the user can fetch a newer release.
  */
 export function NewerBuildBanner({
   shown,

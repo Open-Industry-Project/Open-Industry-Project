@@ -10,7 +10,7 @@
 // request from that branch. The commit is made through the Git data API (blobs, a tree on the repository's current
 // main, a commit, a branch), so nothing is cloned.
 
-import { PARTS_REPOSITORY } from '../../core/parts/partSubmission'
+import { PARTS_REPOSITORY, SUBMISSION_DIR } from '../../core/parts/partSubmission'
 import type { NamespaceFile } from '../../core/parts/partSubmission'
 import { bytesToBase64 } from '../../core/parts/partAssets'
 
@@ -176,8 +176,19 @@ export async function submitPart(
 ): Promise<Submission> {
   const call = <T>(method: string, path: string, body?: unknown): Promise<T> => api<T>(session, method, path, body, fetchFn)
   onStep('Reading the parts repository')
+  const dir = `${SUBMISSION_DIR}/${sub.partId}`
+  const absent = ['behavior.js', 'behavior.oips'].filter(name => !sub.files.some(f => f.path === `${dir}/${name}`))
+  if (absent.length !== 1) throw Error('Expected one behavior file in the part folder')
+  const [replaced] = absent
   const head = await call<{ object: { sha: string } }>('GET', `${UP}/git/ref/heads/${PARTS_REPOSITORY.branch}`)
-  const base = await call<{ tree: { sha: string } }>('GET', `${UP}/git/commits/${head.object.sha}`)
+  // The source and the base tree must come from the same revision. A new part has no folder yet.
+  const [base, folder] = await Promise.all([
+    call<{ tree: { sha: string } }>('GET', `${UP}/git/commits/${head.object.sha}`),
+    call<{ type: string; name: string }[]>('GET', `${UP}/contents/${dir}?ref=${head.object.sha}`).catch(e => {
+      if (e instanceof GitHubError && e.status === 404) return []
+      throw e
+    }),
+  ])
 
   onStep('Making your copy of the repository')
   const fork = await call<{ owner: { login: string }; name: string }>('POST', `${UP}/forks`, { default_branch_only: true })
@@ -197,7 +208,10 @@ export async function submitPart(
   await call('POST', `${FORK}/merge-upstream`, { branch: PARTS_REPOSITORY.branch }).catch(() => {})
 
   onStep('Uploading the part')
-  const tree: { path: string; mode: '100644'; type: 'blob'; sha: string }[] = []
+  const tree: { path: string; mode: '100644'; type: 'blob'; sha: string | null }[] = []
+  if (folder.some(f => f.type === 'file' && f.name === replaced)) {
+    tree.push({ path: `${dir}/${replaced}`, mode: '100644', type: 'blob', sha: null })
+  }
   for (const f of sub.files) {
     const blob = await call<{ sha: string }>('POST', `${FORK}/git/blobs`, { content: bytesToBase64(f.bytes), encoding: 'base64' })
     tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha })

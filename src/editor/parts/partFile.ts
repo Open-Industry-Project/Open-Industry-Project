@@ -6,6 +6,9 @@
 // hand-edited or drifted file can never register a package whose baked fields disagree with its script.
 
 import type { PartPackage } from '../../core/parts/partPackage'
+import { prepareScriptCompiler, uncachedOipScript } from '../../core/parts/oipBackend'
+import { isOipScript } from '../../core/parts/oipSource'
+import { prepareLegacyJsCompat } from '../../sim/legacyJsCompat'
 import { isZipData, oippartBytesToFolder, PART_ARCHIVE_EXTENSION, partToOippartBytes } from '../../core/parts/partArchive'
 import type { SplitOptions } from '../../core/parts/partAssets'
 import { buildPackage, manifestOfPackage } from '../../sim/buildPackage'
@@ -25,7 +28,7 @@ export function serializePart(pkg: PartPackage): string {
  * convenience, a full serialized PartPackage (`behavior` instead of `behaviorSource` - e.g. one copied
  * out of a scene's embedded `packages`); both re-bake through buildPackage.
  */
-export function parsePartText(text: string): { pkg: PartPackage } | { error: string } {
+export async function parsePartText(text: string): Promise<{ pkg: PartPackage } | { error: string }> {
   let data: unknown
   try {
     data = JSON.parse(text)
@@ -39,6 +42,8 @@ export function parsePartText(text: string): { pkg: PartPackage } | { error: str
   // strip the non-manifest fields so a full-package file reduces to its manifest; buildPackage validates the rest
   const { behaviorSource: _b, behavior: _b2, format: _f, params: _p, ...manifest } = raw
   try {
+    if (uncachedOipScript(behavior)) await prepareScriptCompiler()
+    else if (!isOipScript(behavior)) await prepareLegacyJsCompat()
     return { pkg: buildPackage(manifest as unknown as PackageManifest, behavior) }
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) }
@@ -54,13 +59,15 @@ export async function parsePartBytes(bytes: Uint8Array): Promise<{ pkg: PartPack
   const folder = await oippartBytesToFolder(bytes)
   if ('error' in folder) return folder
   try {
+    if (uncachedOipScript(folder.behaviorJs)) await prepareScriptCompiler()
+    else if (!isOipScript(folder.behaviorJs)) await prepareLegacyJsCompat()
     return { pkg: buildPackage(JSON.parse(folder.manifestJson) as PackageManifest, folder.behaviorJs) }
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) }
   }
 }
 
-/** Download a part as `<id>.oippart`, its folder zipped (browser + Electron alike). */
+/** Download a part as `<id>.oippart`, its folder zipped (browser + desktop alike). */
 export async function downloadPart(pkg: PartPackage, opts?: SplitOptions): Promise<void> {
   const bytes = await partToOippartBytes(pkg, opts)
   const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' })

@@ -25,7 +25,7 @@ import type { LiveEditGate } from './inspector/fields'
 import { ContextMenu, menuItemsFor } from './inspector/menu'
 import type { OpenCtx, PropMenuState } from './inspector/menu'
 import { GroupSection, ParamField, buildGroupTree, offersCapture } from './inspector/paramField'
-import { buildSceneTagIndex, firstTagKey, sharedSpecs } from './inspector/paramLogic'
+import { buildSceneTagIndex, fieldPage, firstTagKey, sharedSpecs } from './inspector/paramLogic'
 import type { SceneTagIndex, SelectionKindSpecs } from './inspector/paramLogic'
 import { HoldsSection } from './inspector/holds'
 import { PartActions, PartInfoFields, PartStatus } from './inspector/rig'
@@ -61,6 +61,9 @@ const M = defineMessages('inspector', {
   name: 'Name',
   visible: 'Visible',
   filter: 'Filter properties',
+  previousFields: 'Previous properties',
+  nextFields: 'Next properties',
+  fieldRange: '{from}–{to} of {total}',
   expandAll: 'Expand all sections',
   collapseAll: 'Collapse all sections',
 })
@@ -211,6 +214,8 @@ function useLiveSetpoints(controller: EditorController | null, running: boolean,
   return live && live.partId === partId ? live.values : null
 }
 
+const MachineSettings = lazy(() => import('./inspector/MachineSettings'))
+
 export function Inspector(props: InspectorProps) {
   const { store } = props
   // a field's scrub / held arrow streams as one live edit (see store.beginLiveEdit); stable, so a field's
@@ -273,6 +278,7 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
   // fold state persists across selections (remembered per group), keyed by group path
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [filter, setFilter] = useState('')
+  const [fieldCursor, setFieldCursor] = useState<number | string>(0)
   const breakParts = useBreakpointParts(controller, state)
   const [menu, setMenu] = useState<PropMenuState | null>(null)
   // A context menu belongs to the selection it was opened on (its Copy/Paste/Revert closures carry that
@@ -283,6 +289,7 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
   const [menuSel, setMenuSel] = useState(selKey)
   if (menuSel !== selKey) {
     setMenuSel(selKey)
+    setFieldCursor(0)
     if (menu) setMenu(null)
   }
   // The scene's tag bindings for every tag field of this render: built on first use, at most once per scene or
@@ -301,7 +308,7 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
   const paramFocus = state.paramFocus
   useEffect(() => {
     if (!paramFocus) return
-    const target = state.scene.parts.find((p) => p.id === paramFocus.partId)
+    const target = store.getState().scene.parts.find((p) => p.id === paramFocus.partId)
     const schema = target?.type === 'part' ? (getPackage((target as SdkPart).packageId)?.params as Record<string, { group?: string } | undefined> | undefined) : undefined
     const group = schema?.[paramFocus.param]?.group
     if (group) {
@@ -313,13 +320,17 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
       })
     }
     setFilter('')
+    setFieldCursor(paramFocus.param)
     let tries = 0
     let frame = 0
     const find = (): void => {
       const row = document.querySelector<HTMLElement>(`.inspector .prop-row[data-param="${CSS.escape(paramFocus.param)}"]`)
       if (row) {
         row.scrollIntoView({ block: 'nearest' })
-        row.querySelector<HTMLElement>('input, select, textarea, button')?.focus()
+        const field = row.querySelector<HTMLElement>('input, select, textarea, button')
+        field?.focus()
+        // Typing after Add Note replaces the default caption.
+        if (target?.type === 'annotation' && paramFocus.param === 'text' && field instanceof HTMLInputElement) field.select()
         row.classList.add('prop-row-flash')
         setTimeout(() => row.classList.remove('prop-row-flash'), 1200)
         store.clearParamFocus()
@@ -330,8 +341,7 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
     }
     frame = requestAnimationFrame(find)
     return () => cancelAnimationFrame(frame)
-    // a new request is a new seq; the rest is read when it arrives
-  }, [paramFocus?.seq])
+  }, [paramFocus, store])
   function propertyItems(m: PropMenuState) {
     const items = menuItemsFor(m)
     if (!m.tag || !controller) return items
@@ -442,9 +452,10 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
   const f = filter.trim().toLowerCase()
   // the filter matches the property name or its enclosing group path
   const visibleSpecs = f
-    ? editableSpecs.filter((s) => titleCase(s.label).toLowerCase().includes(f) || (s.group ?? '').toLowerCase().includes(f))
+    ? editableSpecs.filter((s) => s.key.toLowerCase().includes(f) || titleCase(s.label).toLowerCase().includes(f) || (s.group ?? '').toLowerCase().includes(f))
     : editableSpecs
-  const { ungrouped, groups } = buildGroupTree(visibleSpecs)
+  const page = fieldPage(visibleSpecs, fieldCursor)
+  const { ungrouped, groups } = buildGroupTree(page.fields)
   // a live filter expands every group so matches aren't hidden behind a fold. Otherwise a nested section starts
   // folded until it is opened (startsCollapsed): the detail under a section (a belt's per-end leg settings, its
   // drive feedback) stays one click away instead of lengthening every conveyor's panel.
@@ -582,6 +593,10 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
         extra={<RevertSlot />}
         onChange={(v) => store.setVisible(ids, v)}
       />
+      {!multi && !state.packageEdit && state.controller?.programs.some(p => p.machineRoot === part.id) &&
+        <Suspense fallback={null}>
+          <MachineSettings key={part.id} store={store} state={state} root={part.id} />
+        </Suspense>}
       <TransformSection
         store={store}
         committed={part}
@@ -601,7 +616,7 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
             placeholder={t(M.filter)}
             aria-label={t(M.filter)}
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+            onChange={(e) => { setFilter(e.target.value); setFieldCursor(0) }}
           />
           <button type="button" className="inspector-foldall" title={t(M.expandAll)} aria-label={t(M.expandAll)} onClick={expandAll}>
             ⊕
@@ -609,6 +624,13 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
           <button type="button" className="inspector-foldall" title={t(M.collapseAll)} aria-label={t(M.collapseAll)} onClick={collapseAll}>
             ⊖
           </button>
+        </div>
+      )}
+      {page.last > 0 && (
+        <div className="inspector-pages">
+          <button type="button" className="inspector-foldall" disabled={!page.index} aria-label={t(M.previousFields)} onClick={() => setFieldCursor(page.index - 1)}>‹</button>
+          <span aria-live="polite">{t(M.fieldRange, { from: page.start + 1, to: page.start + page.fields.length, total: visibleSpecs.length })}</span>
+          <button type="button" className="inspector-foldall" disabled={page.index === page.last} aria-label={t(M.nextFields)} onClick={() => setFieldCursor(page.index + 1)}>›</button>
         </div>
       )}
       {/* one Controller row for every tag of the part, above its first tag field (inspector/controllerRow.tsx) */}

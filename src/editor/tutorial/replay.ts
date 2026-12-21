@@ -79,7 +79,7 @@ export function replayGate(target: ReplayCondition): Required<Pick<TutorialStep,
       if (!r.expanded) return false
       const time = targetOf(ctx, target)
       if (typeof time === 'string') return false
-      return target.when === 'replayOpen' || (!!r.preview && !r.preview.gap && Math.abs(r.time - time) <= (target.tolerance ?? 0.15))
+      return target.when === 'replayOpen' || (!!r.preview && !r.review.branch && !r.preview.gap && Math.abs(r.time - time) <= (target.tolerance ?? 0.15))
     },
     waiting: ctx => {
       const time = targetOf(ctx, target)

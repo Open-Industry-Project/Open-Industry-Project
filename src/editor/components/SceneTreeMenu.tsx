@@ -24,7 +24,7 @@ const M = defineMessages('sceneTreeMenu', {
 })
 
 // the clipboard block, by command id (editor/commands.ts), with what a selection's properties and tags can be given
-const CLIPBOARD_COMMANDS = ['edit.cut', 'edit.copy', 'edit.paste', 'edit.duplicate', 'edit.copyProperties', 'edit.pasteProperties', 'edit.assignController'] as const
+const CLIPBOARD_COMMANDS = ['edit.cut', 'edit.copy', 'edit.paste', 'edit.duplicate', 'edit.copyProperties', 'edit.pasteProperties', 'edit.assignController', 'edit.machine'] as const
 
 const MENU_W = 184
 
@@ -73,10 +73,10 @@ export function SceneTreeMenu({ menu, state, store, controller, onClose, beginRe
   const editorCommand = oneCustom ? (focusId === oneCustom.id ? 'part.closeScene' : 'part.openScene') : null
   const editorTarget = oneCustom ? { partId: oneCustom.id } : null
   const editorEnabled = editorCommand !== null && editorTarget !== null && commandEnabledOn(editorCommand, editorTarget)
+  const noteTarget = menu.src.kind === 'part' && menu.src.part.type === 'part' ? { partId: menu.src.part.id } : null
   // a part's menu is tall (full scene ops); a rig link's is short (the capability subset) - clamp by kind.
-  // The part's height is its 16 items and 4 separators at the default font size.
-  const menuH = menu.src.kind === 'rigLink' ? 232 : 480
-  const menuStyle = { left: Math.min(menu.x, window.innerWidth - MENU_W - 8), top: Math.min(menu.y, window.innerHeight - menuH - 8) }
+  const menuH = menu.src.kind === 'rigLink' ? 232 : noteTarget ? 534 : 506
+  const menuStyle = { left: Math.min(menu.x, window.innerWidth - MENU_W - 8), top: Math.max(8, Math.min(menu.y, window.innerHeight - menuH - 8)) }
 
   // Every shortcut in this menu comes from the active keymap, in this platform's notation (⌘ on a Mac).
   // A hard-coded label would keep naming the old key after a rebinding in Settings.
@@ -91,7 +91,16 @@ export function SceneTreeMenu({ menu, state, store, controller, onClose, beginRe
   return (
     <>
       <div className="context-backdrop" onClick={onClose} onContextMenu={(e) => { e.preventDefault(); onClose() }} />
-      <div className="context-menu" style={menuStyle}>
+      <div className="context-menu" style={{ ...menuStyle, maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' }}>
+        {noteTarget && (
+          <button
+            className="context-item"
+            disabled={!commandEnabledOn('edit.addNote', noteTarget)}
+            onClick={run(() => runCommandOn('edit.addNote', noteTarget))}
+          >
+            {getCommand('edit.addNote')?.label}
+          </button>
+        )}
         {controller && menu.src.kind === 'part' && <button className="context-item" onClick={run(() => {
           if (menu.src.kind !== 'part') return
           controller.sim.flowFacts.requestBreakpoint({ part: menu.src.part.id })

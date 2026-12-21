@@ -9,6 +9,7 @@ import { chipViews, chipsKey, readoutText } from '../annotationChips'
 import type { ChipProjection, ChipView } from '../annotationChips'
 import type { EditorController } from '../controller'
 import { focusViewScene } from '../controller/viewScene'
+import { resolveWatch } from '../program/plcWatchList'
 import { editTarget, editTargetFocusId } from '../store/store'
 import type { EditorState, EditorStore } from '../store/store'
 
@@ -71,7 +72,7 @@ export function AnnotationOverlay({ store, view, controller, show }: AnnotationO
   // against, so a chip drawn then would be in the wrong place.
   // That signal is capped at 4 s (renderReady.ts, so the deferred warm cannot be stranded), so on a slow first load
   // chips can exist while the cover is still up. They cannot paint over it: the layer sits under the whole
-  // viewport HUD band by z-index (styles.css: .note-layer 4, the cover 7), which e2e/verify-annotations.mjs checks.
+  // viewport HUD band by z-index (styles.css: .note-layer 4, the cover 7).
   const [revealed, setRevealed] = useState(false)
   useEffect(() => {
     let alive = true
@@ -97,9 +98,7 @@ export function AnnotationOverlay({ store, view, controller, show }: AnnotationO
       raf = requestAnimationFrame(loop)
       const s = store.getState()
       const pose = view.cameraPose()
-      // The running program's variable image, memoized on the frame's watch object - so reading it per note
-      // per frame is a map lookup, not a re-derive. Null while nothing is attached, which means
-      // "there is no program to read" and shows every bound note's blank readout.
+      // Use the same image and name resolution as Watch, including a bare instance name or a bit.
       const tags = controller?.plcGlobalTags ?? null
       // worldToScreen answers in page coords; the layer is positioned inside the viewport (so the viewport's
       // overflow clips a chip at its edge instead of letting it hang over the docks), so chips place relative to it.
@@ -114,6 +113,8 @@ export function AnnotationOverlay({ store, view, controller, show }: AnnotationO
         if (hidden.has(note.id)) continue
         const [x, y, z] = note.position
         const p = view.worldToScreen(x, y, z)
+        const { tag, decimals, unit } = note.params
+        const value = tag && tags ? tags[tag] ?? resolveWatch(tag, tags).value : undefined
         projections.push({
           id: note.id,
           x: p.x - ox,
@@ -124,7 +125,7 @@ export function AnnotationOverlay({ store, view, controller, show }: AnnotationO
           glyph: annotationGlyph(note.params.icon),
           // A note with no tag stays a plain caption: no value slot, no dash. Only a note that asks for a
           // reading shows one, so a blank readout always means "this is bound to something that isn't there".
-          value: note.params.tag ? readoutText(tags?.[note.params.tag], note.params.decimals, note.params.unit) : '',
+          value: tag ? readoutText(value, decimals, unit) : '',
           selected: s.selectedIds.includes(note.id),
         })
       }

@@ -1,13 +1,14 @@
 // The desktop's two-way project folder (projectFolderSync.ts), driven against an in-memory stand-in for
-// the Electron shell. The fake does what apps/desktop/projectFolderIo.cjs does (a fingerprint, reads,
+// the desktop shell. The fake does what the native shell does (a fingerprint, reads,
 // guarded writes) over a Map. So every rule the engine relies on (a write goes through only if the file
 // still holds what was last read) is the real rule, not a mock that agrees with whatever it is asked.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   detachProjectFolder,
+  flushFolderBeforeClose,
   flushFolderSyncNow,
-  noteForUnreferenced,
+  POLL_MS,
   overwriteBrokenFolderChanges,
   overwriteHeldFolderChanges,
   resetFolderSyncForTests,
@@ -28,10 +29,16 @@ import { PROJECT_VERSION } from '../../core/project/project'
 import type { ProjectJSON } from '../../core/project/project'
 import { SCENE_VERSION } from '../../core/types'
 import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
+import { EMPTY_OIP_PART } from '../../core/parts/oipSource'
+import { getPackage, onPackagesChanged, unregisterPackage } from '../../core/parts/partRegistry'
 import { validatePartPackage } from '../../core/parts/partValidate'
 import type { PartPackage } from '../../core/parts/partPackage'
 import type { PartInstance } from '../../core/types'
+import { buildPackage, manifestOfPackage } from '../../sim/buildPackage'
+import initContacts from '../../sim/contactModule'
+import { SimulationEngine } from '../../sim/engine'
 import { EditorStore } from '../store/store'
+import { setJointPlcControl, type AuthoringDeps } from '../controller/partAuthoring'
 import { CURRENT_DOC_KEY } from './documentStore'
 import { startWriteBack } from './sharedProject'
 
@@ -101,7 +108,7 @@ function fakeShell() {
     reveal: async () => '',
     recall: async (docId) => registry.get(docId) ?? null,
     folders: async () => [...registry.values()].filter((r) => r.path),
-    remember: async (docId, patch: FolderRecordPatch) => void api.rememberSync(docId, patch),
+    remember: async (docId, patch: FolderRecordPatch) => void api.rememberSync!(docId, patch),
     rememberSync: (docId, patch: FolderRecordPatch) => {
       const { touch: _touch, ...rest } = patch
       registry.set(docId, { ...(registry.get(docId) ?? { docId }), ...rest, docId })
@@ -166,23 +173,6 @@ async function openedFromFolder(project = lineProject()) {
   shell.written.length = 0
   return { store, guard }
 }
-
-describe('the note for files a load ignored', () => {
-  it('names the array each kind of file joins through', () => {
-    const part = noteForUnreferenced(['parts/oip.diverter/behavior.js', 'parts/oip.diverter/manifest.json'])!
-    expect(part).toContain('"packages"')
-    expect(part).not.toContain('"program"')
-    const mixed = noteForUnreferenced(['plc/Latch.st', 'tests/smoke.test.json'])!
-    expect(mixed).toContain('"program"')
-    expect(mixed).toContain('"tests"')
-    expect(mixed).not.toContain('"packages"')
-  })
-
-  it('offers no array for a stale scene, which is not meant to be listed', () => {
-    expect(noteForUnreferenced(['scenes/old-line.scene.json'])).not.toMatch(/"(packages|program|tests)"/)
-    expect(noteForUnreferenced([])).toBeNull()
-  })
-})
 
 describe('opening a folder', () => {
   it('agrees with the folder and writes nothing', async () => {
@@ -263,6 +253,19 @@ describe('an edit made in the app', () => {
     flushFolderSyncNow()
     expect(shell.text(ROOT, 'scene.json')).toContain('last-second')
     expect(shell.registry.get(DOC)!.baseline!.mine['scene.json']).toBe(hashText(shell.text(ROOT, 'scene.json')!))
+  })
+
+  it('waits for asynchronous folder writes before the native window closes', async () => {
+    const { store } = await openedFromFolder()
+    delete shell.api.writeSync
+    store.commitProgram('Edit', { source: RUN.replace('Run', 'LastEdit') })
+    await flushFolderBeforeClose()
+    expect(shell.text(ROOT, 'plc/program.st')).toContain('LastEdit')
+    store.commitProgram('Edit', { source: RUN.replace('Run', 'Mine') })
+    shell.put(ROOT, 'plc/program.st', RUN.replace('Run', 'Theirs'))
+    await expect(flushFolderBeforeClose()).rejects.toThrow()
+    expect(shell.text(ROOT, 'plc/program.st')).toContain('Theirs')
+    expect(shell.registry.get(DOC)!.unwritten).toBe(true)
   })
 })
 
@@ -463,6 +466,345 @@ describe('an edit made in the folder', () => {
     await syncFolderNow()
     expect(shell.written).toEqual([])
     expect(shell.paths(ROOT)).toContain('scenes/pack.scene.json')
+  })
+})
+
+describe('live edits to part scripts', () => {
+  const first = 'user.live-first'
+  const other = 'user.live-other'
+  const path = (id: string) => `parts/${id}/behavior.js`
+  const original = 'definePart({ step() {} })'
+  const changed = "definePart({ step(ctx) { ctx.report('passes', 1) } })"
+  const part = (id: string): PartPackage => ({
+    id, format: PACKAGE_FORMAT, name: id, params: {}, behavior: original,
+    geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [1, 1, 1] }, offset: [0, 0.5, 0] }], joints: [] },
+  })
+
+  async function running(placed = part(first)) {
+    const project = { ...lineProject(), packages: [placed, part(other)] }
+    project.scene.parts = [{ type: 'part', id: 'placed', packageId: first, params: {}, position: [0, 0, 0], rotationY: 0 }]
+    const { store, guard } = await openedFromFolder(project)
+    guard.leaveForSceneSwap.mockImplementation(() => store.setRunning(false))
+    store.setRunning(true)
+    return { store, guard }
+  }
+
+  afterEach(() => {
+    unregisterPackage(first)
+    unregisterPackage(other)
+  })
+
+  async function watched(placed = part(first)) {
+    const disconnect = vi.fn()
+    const watch = vi.fn((_root: string, _notify: () => void) => disconnect)
+    shell.api.watchScripts = watch
+    const opened = await running(placed)
+    expect(watch).toHaveBeenCalledExactlyOnceWith(ROOT, expect.any(Function))
+    const reads = vi.fn(shell.api.readAt)
+    shell.api.readAt = reads
+    return { ...opened, reads, notify: watch.mock.calls[0]![1], disconnect }
+  }
+
+  it('writes exactly one behavior file when a blank part takes PLC controls and returns to OIP', async () => {
+    const manifest = manifestOfPackage(part(first))
+    if (manifest.geometry.kind !== 'rig') throw Error('Expected a rig')
+    manifest.geometry.joints = [{ name: 'lift', link: 'body', type: 'prismatic', axis: [0, 1, 0], min: 0, max: 1 }]
+    const blank = buildPackage(manifest, EMPTY_OIP_PART)
+    const { store } = await running(blank)
+    store.setRunning(false)
+    const ec = { store } as AuthoringDeps
+    const script = `parts/${first}/behavior.oips`
+    expect(shell.text(ROOT, script)).toBe(EMPTY_OIP_PART)
+    expect(setJointPlcControl(ec, first, 'lift', { mode: 'twoPositions', time: 1 })).toBe(true)
+    await syncFolderNow()
+    expect(shell.paths(ROOT)).not.toContain(script)
+    expect(shell.text(ROOT, path(first))).toContain('definePart(')
+    expect(setJointPlcControl(ec, first, 'lift', null)).toBe(true)
+    await syncFolderNow()
+    expect(shell.paths(ROOT)).not.toContain(path(first))
+    expect(shell.text(ROOT, script)).toBe(EMPTY_OIP_PART)
+    expect(store.getState().folderError).toBeNull()
+  })
+
+  it('reads a burst of script saves once before the next poll', async () => {
+    const { reads, notify, store } = await watched()
+    shell.put(ROOT, path(first), 'definePart({')
+    notify()
+    await vi.advanceTimersByTimeAsync(10)
+    shell.put(ROOT, path(first), changed)
+    notify()
+    notify()
+    expect(reads).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(reads).toHaveBeenCalledOnce()
+    expect(getPackage(first)?.behavior).toBe(changed)
+    expect(store.getState().running).toBe(true)
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(reads).toHaveBeenCalledOnce()
+    expect(shell.written).toEqual([])
+  })
+
+  it('holds a bad OIP edit and accepts a correction with the same size and timestamp', async () => {
+    shell.api.signature = async () => ({ signature: 'unchanged' })
+    const source = 'oip Cycle { output count: dint = "Cycles"; write count = 1; }'
+    const { store, guard, notify } = await watched(buildPackage(manifestOfPackage(part(first)), source))
+    const script = `parts/${first}/behavior.oips`
+    shell.put(ROOT, script, source.replace('1', 'x'))
+    notify()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(store.getState().folderErrorKind).toBe('broken')
+    expect(getPackage(first)?.behavior).toBe(source)
+    const repaired = source.replace('1', '2')
+    shell.put(ROOT, script, repaired)
+    notify()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(store.getState().folderError).toBeNull()
+    expect(getPackage(first)?.behavior).toBe(repaired)
+    expect(guard.leaveForSceneSwap).not.toHaveBeenCalled()
+    expect(shell.written).toEqual([])
+  })
+
+  it('reloads generated shapes in place and keeps the last good rig after a broken save', async () => {
+    const source = 'oip Base { geometry { box "plate" (1, 0.2, 1) parent "body" color (1, 0, 0); } }'
+    const { store, guard, notify } = await watched(buildPackage(manifestOfPackage(part(first)), source))
+    const save = async (text: string) => {
+      shell.put(ROOT, `parts/${first}/behavior.oips`, text)
+      notify()
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    const painted = source.replace('1, 0, 0', '0, 1, 0')
+    await save(painted)
+    expect(getPackage(first)?.geometry).toMatchObject({ links: [{ name: 'body' }, { name: 'plate', color: [0, 1, 0] }] })
+    await save(painted.replace('"body"', '"missing"'))
+    expect(store.getState().folderErrorKind).toBe('broken')
+    expect(getPackage(first)?.behavior).toBe(painted)
+    await save(painted.replace('0.2', '0.3'))
+    expect(getPackage(first)?.geometry).toMatchObject({ links: [{ name: 'body' }, { shape: { size: [1, 0.3, 1] } }] })
+    expect(store.getState().folderError).toBeNull()
+    expect(store.getState().running).toBe(true)
+    expect(guard.leaveForSceneSwap).not.toHaveBeenCalled()
+    expect(shell.written).toEqual([])
+  })
+
+  it('reads again when a save arrives after the current read captured its files', async () => {
+    shell.api.signature = async () => ({ signature: 'unchanged' })
+    const readAt = shell.api.readAt
+    const { reads, notify } = await watched()
+    let release!: () => void
+    const delay = new Promise<void>(resolve => { release = resolve })
+    reads.mockImplementationOnce(async root => {
+      const snapshot = await readAt(root)
+      await delay
+      return snapshot
+    })
+    shell.put(ROOT, path(first), changed)
+    notify()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(reads).toHaveBeenCalledOnce()
+    const latest = changed.replace('1', '2')
+    shell.put(ROOT, path(first), latest)
+    notify()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(reads).toHaveBeenCalledOnce()
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reads).toHaveBeenCalledTimes(2)
+    expect(getPackage(first)?.behavior).toBe(latest)
+    expect(shell.written).toEqual([])
+  })
+
+  it('retries a failed script read on the next poll even with an unchanged fingerprint', async () => {
+    shell.api.signature = async () => ({ signature: 'unchanged' })
+    const { store, reads, notify } = await watched()
+    reads.mockResolvedValueOnce({ root: ROOT, docId: DOC, files: [], error: 'busy' })
+    shell.put(ROOT, path(first), changed)
+    notify()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(store.getState().folderErrorKind).toBe('retry')
+    expect(getPackage(first)?.behavior).toBe(original)
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(store.getState().folderError).toBeNull()
+    expect(getPackage(first)?.behavior).toBe(changed)
+  })
+
+  it('disconnects on unlink and ignores pending and late notifications', async () => {
+    const { store, reads, notify, disconnect } = await watched()
+    shell.put(ROOT, path(first), changed)
+    notify()
+    detachProjectFolder(store)
+    expect(disconnect).toHaveBeenCalledOnce()
+    const timers = vi.getTimerCount()
+    notify()
+    expect(vi.getTimerCount()).toBe(timers)
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(reads).not.toHaveBeenCalled()
+    expect(getPackage(first)?.behavior).toBe(original)
+  })
+
+  it.each(['absent', 'refused'])('keeps polling when the watch is %s', async mode => {
+    if (mode === 'refused') shell.api.watchScripts = () => { throw Error('unavailable') }
+    const { store } = await running()
+    shell.put(ROOT, path(first), changed)
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(getPackage(first)?.behavior).toBe(changed)
+    expect(store.getState().running).toBe(true)
+  })
+
+  it('keeps the running OIP counter on a bad edit and carries its value into the repair', async () => {
+    const script = `parts/${first}/behavior.oips`
+    const source = 'oip Cycle { output count: dint = "Cycles"; state n: number = 0;\n next n = n + 1; write count = n; }\n'
+    const pkg = buildPackage(manifestOfPackage(part(first)), source)
+    const { store, guard } = await running(pkg)
+    const scene = store.getState().scene
+    const run = new SimulationEngine(await initContacts(), scene)
+    const off = onPackagesChanged((id, next) => {
+      if (id === first && next) run.input({ type: 'reloadPackage', pkg: { id, behavior: next.behavior, sdk: next.sdk } })
+    })
+    const tick = () => {
+      run.step()
+      return run.world.behaviorTagWrites().Cycles
+    }
+    try {
+      expect(tick()).toBe(1)
+      shell.put(ROOT, `parts/${first}/part.js`, 'definePart({})')
+      await syncFolderNow()
+      expect(partSourceInFolder(first)).toBeNull()
+      shell.put(ROOT, script, source.replace('n + 1', 'n + missing'))
+      await syncFolderNow()
+      expect(store.getState().folderError).toContain(script)
+      expect(store.getState().folderError).toContain('line 2:')
+      expect(tick()).toBe(2)
+      shell.put(ROOT, script, changed)
+      await syncFolderNow()
+      expect(store.getState().folderErrorKind).toBe('broken')
+      expect(tick()).toBe(3)
+      const repair = source.replace('n + 1', 'n + 5')
+      shell.put(ROOT, script, repair)
+      shell.put(ROOT, path(first), original)
+      await syncFolderNow()
+      expect(store.getState().folderError).toContain('both')
+      expect(getPackage(first)?.behavior).toBe(source)
+      expect(tick()).toBe(4)
+      shell.remove(ROOT, path(first))
+      expect(await syncFolderAndReport()).toEqual({ loaded: [script], stoppedRun: false })
+      expect(tick()).toBe(9)
+      expect(store.getState().folderError).toBeNull()
+      expect(store.getState().running).toBe(true)
+      expect(store.getState().scene).toBe(scene)
+      expect(getPackage(first)?.behavior).toBe(repair)
+      expect(guard.leaveForSceneSwap).not.toHaveBeenCalled()
+      await syncFolderNow()
+      expect(shell.written).toEqual([])
+    } finally {
+      off()
+      run.dispose()
+    }
+  })
+
+  it('replaces only the edited behavior, preserving a running scene and unrelated undo history', async () => {
+    const { store, guard } = await running()
+    store.commit('Add group', { ...store.getState().scene, parts: [...store.getState().scene.parts, group('mine')] })
+    store.commitPackage('Earlier script', { ...part(first), behavior: original + '\n// earlier' })
+    store.selectMany(['placed'])
+    await syncFolderNow()
+    shell.written.length = 0
+    const scene = store.getState().scene
+    const otherCopy = store.getState().userPackages.find(pkg => pkg.id === other)
+    const prior = getPackage(first)
+    const replace = vi.fn()
+    const off = onPackagesChanged(replace)
+    try {
+      shell.put(ROOT, path(first), changed)
+      expect(await syncFolderAndReport()).toEqual({ loaded: [path(first)], stoppedRun: false })
+      expect(replace).toHaveBeenCalledExactlyOnceWith(first, getPackage(first), prior)
+      expect(store.getState().scene).toBe(scene)
+      expect(store.getState().running).toBe(true)
+      expect(store.getState().selectedIds).toEqual(['placed'])
+      expect(store.getState().userPackages.find(pkg => pkg.id === other)).toBe(otherCopy)
+      expect(store.snapshotProject().packages?.find(pkg => pkg.id === first)?.behavior).toBe(changed)
+      expect(guard.leaveForSceneSwap).not.toHaveBeenCalled()
+      await syncFolderNow()
+      expect(shell.written).toEqual([])
+      store.undo()
+      expect(store.getState().scene.parts.map(p => p.id)).toEqual(['placed'])
+      expect(getPackage(first)?.behavior).toBe(changed)
+    } finally {
+      off()
+    }
+  })
+
+  it('holds a broken batch without registering even the valid script, then takes the repair live', async () => {
+    const { store, guard } = await running()
+    shell.put(ROOT, path(first), changed)
+    shell.put(ROOT, path(other), 'definePart({')
+    await syncFolderNow()
+    expect(store.getState().folderErrorKind).toBe('broken')
+    expect(getPackage(first)?.behavior).toBe(original)
+    expect(getPackage(other)?.behavior).toBe(original)
+    shell.put(ROOT, path(other), changed)
+    await syncFolderNow()
+    expect(store.getState().folderError).toBeNull()
+    expect(getPackage(first)?.behavior).toBe(changed)
+    expect(getPackage(other)?.behavior).toBe(changed)
+    expect(guard.leaveForSceneSwap).not.toHaveBeenCalled()
+  })
+
+  it('uses the normal scene swap when the script changes the parameter schema', async () => {
+    const { guard } = await running()
+    shell.put(ROOT, path(first), "definePart({ params: { length: { type: 'number', default: 2 } }, step() {} })")
+    expect(await syncFolderAndReport()).toEqual({ loaded: [path(first)], stoppedRun: true })
+    expect(guard.leaveForSceneSwap).toHaveBeenCalledOnce()
+    expect(getPackage(first)?.params.length?.default).toBe(2)
+  })
+
+  it('asks before dropping a second script during recovery', async () => {
+    const { store } = await running()
+    const duplicate = `parts/${first}/behavior.oips`
+    shell.put(ROOT, duplicate, 'oip New { output n: dint = "N"; write n = 1; }')
+    await syncFolderNow()
+    expect(store.getState().folderErrorKind).toBe('broken')
+    const decline = vi.fn(() => false)
+    await overwriteBrokenFolderChanges(decline)
+    expect(decline).toHaveBeenCalledWith([{ path: duplicate, deleted: true }])
+    expect(shell.written).toEqual([])
+    await overwriteBrokenFolderChanges(() => true)
+    expect(store.getState().folderError).toBeNull()
+    expect(shell.paths(ROOT)).not.toContain(duplicate)
+    expect(shell.text(ROOT, path(first))).toBe(original)
+    expect(store.getState().running).toBe(true)
+  })
+
+  it('replaces only the old project script when saving into a folder with a different script language', async () => {
+    const { store } = await running()
+    const target = 'D:\\Target'
+    const prior = `parts/${first}/behavior.oips`
+    const outside = `parts/${first}/draft.oips`
+    const script = 'oip Cycle { output n: dint = "N"; write n = 1; }'
+    shell.put(target, prior, script)
+    shell.put(target, outside, script)
+    expect(await saveIntoFolder(store, null, target, { replace: true })).toContain(prior)
+    expect(shell.written).toEqual([])
+    shell.seed(target, projectToFolderFiles({ ...lineProject(), packages: [{ ...part(first), behavior: script }] }))
+    expect(await saveIntoFolder(store, null, target, { replace: true })).toBeNull()
+    expect(shell.paths(target)).not.toContain(prior)
+    expect(shell.text(target, outside)).toBe(script)
+    expect(shell.text(target, path(first))).toBe(original)
+    expect(store.getState().folderError).toBeNull()
+  })
+
+  it('accepts an external script alongside a pending scene write and keeps conflicts guarded', async () => {
+    const { store, guard } = await running()
+    store.commit('Add group', { ...store.getState().scene, parts: [...store.getState().scene.parts, group('pending')] })
+    shell.put(ROOT, path(first), '\ufeff' + changed)
+    await syncFolderNow()
+    expect(shell.text(ROOT, 'scene.json')).toContain('pending')
+    expect(getPackage(first)?.behavior).toBe(changed)
+    store.commitPackage('Here', { ...part(first), behavior: original + '\n// here' })
+    shell.put(ROOT, path(first), original + '\n// outside')
+    await syncFolderNow()
+    expect(store.getState().folderConflict).toEqual([path(first)])
+    expect(getPackage(first)?.behavior).toContain('// here')
+    expect(guard.leaveForSceneSwap).not.toHaveBeenCalled()
   })
 })
 

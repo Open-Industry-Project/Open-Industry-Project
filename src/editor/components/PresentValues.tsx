@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactElement } from 'react'
 import type { TagValue } from '../../plc'
 import { resolveWatch } from '../program/plcWatchList'
-import { formatPlcValue } from '../program/plcValueText'
+import { formatPlcValue } from '../program/plcFormatValue'
 import { defineMessages, t } from '../../core/i18n'
 import { MAX_DISPLAY_VALUES } from '../../core/scene/sceneDisplay'
 

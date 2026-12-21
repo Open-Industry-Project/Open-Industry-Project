@@ -5,7 +5,8 @@
     "rootDir": ".",
     "outDir": "../../.types/editor",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "resolveJsonModule": true
   },
   "references": [
     { "path": "../core" },
@@ -14,5 +15,5 @@
     { "path": "../plc" },
     { "path": "../collab" }
   ],
-  "include": ["./**/*.ts", "./**/*.tsx"]
+  "include": ["./**/*.ts", "./**/*.tsx", "./locales/*.json"]
 }

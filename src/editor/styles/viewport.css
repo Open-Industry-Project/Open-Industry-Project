@@ -13,6 +13,25 @@
   display: block;
 }
 
+/* Keep the native editor's root transparent even under a dark system theme.
+   The editor still paints its panels, floating controls and modal backdrops. */
+:root[data-native-viewport] {
+  color-scheme: normal !important;
+}
+:root[data-native-viewport] body {
+  color-scheme: light dark;
+}
+:root[data-native-viewport][data-theme='dark'] body {
+  color-scheme: dark;
+}
+:root[data-native-viewport][data-theme='light'] body {
+  color-scheme: light;
+}
+:root[data-native-viewport] body,
+:root[data-native-viewport] .viewport {
+  background: transparent;
+}
+
 /* spatial toolbar, overlaid at the top-left of the 3D viewport */
 .viewport-toolbar-wrap {
   position: absolute;
@@ -176,6 +195,8 @@
 
 .viewport-fallback {
   position: absolute;
+  flex-direction: column;
+  gap: 12px;
   inset: 0;
   display: flex;
   align-items: center;
@@ -410,6 +431,30 @@
    whole list rather than one per bundle execute. Dimmed - it qualifies the number, it isn't one. */
 .stats-overlay-note {
   color: #9aa0a6;
+}
+
+.stats-overlay-engine {
+  width: fit-content;
+  pointer-events: auto;
+  cursor: help;
+}
+
+.stats-overlay-engine span {
+  color: #86dfae;
+}
+
+.stats-overlay-engine[data-engine='compatibility'] span,
+.stats-overlay-engine button {
+  color: #ffca72;
+}
+
+.stats-overlay-engine button {
+  padding: 0;
+  background: none;
+  border: none;
+  font: inherit;
+  text-decoration: underline dotted;
+  cursor: pointer;
 }
 
 /* "limited by ...": the one line a user should notice, so it is amber, like the speed button's "short" state */

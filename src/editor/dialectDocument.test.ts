@@ -205,7 +205,7 @@ describe('a program in a dialect this build does not have is refused, never read
 
   it('by the project test runner, before it steps anything', () => {
     const project = sceneToProject(emptyScene(), FOREIGN, 'P', 20, null, 's7')
-    // the refusal comes before Jolt is touched, so no physics module is needed to prove it
+    // the refusal comes before Contacts is touched, so no physics module is needed to prove it
     expect(() => runProjectTest(null as never, project, { duration: 1, checks: [] } as never)).toThrow(REFUSAL)
   })
 })

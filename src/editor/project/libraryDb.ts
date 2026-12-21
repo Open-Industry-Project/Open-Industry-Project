@@ -170,7 +170,7 @@ export function currentDocumentId(): string | null {
   }
 }
 
-/** The document a new desktop window was opened on (`?doc=`, apps/desktop/main.cjs openDocumentWindow), or null. */
+/** The document a new desktop window was opened on (`?doc=`), or null. */
 function entryDocument(): string | null {
   if (typeof location === 'undefined') return null
   try {

@@ -4,10 +4,11 @@
 // transaction in a room), and a mounted code editor catches up on its own (store.onStProgramEdit).
 
 import type { Controller } from '../../core/controller'
-import { addProgram, blockNameError, defaultController, defaultInterval, parseDocument, renameBlock, renameProgramType, type TagRename } from '../../plc'
+import { type ProgramKind, addProgram, blockNameError, defaultController, defaultInterval, parseDocument, renameBlock, renameProgramType, type TagRename } from '../../plc'
+import { renameLinkedTags } from '../../plc/controllerEdits'
 import type { StFileReportData } from '../components/plc/StFileReport'
 import { rewireTags } from './controllerRewire'
-import type { EditorStore } from '../store/store'
+import type { ProgramStore } from './plcDocuments'
 
 /** What an edit has to tell the panel that made it; the panel stamps the id that resets the checklist. */
 export type ControllerReport = Omit<StFileReportData, 'id'>
@@ -21,9 +22,13 @@ export type ControllerReport = Omit<StFileReportData, 'id'>
  *
  * Returns a report of the renamed tags, because that is the part of the edit nobody can see; null when none were.
  */
-export function commitControllerEdit(store: EditorStore, next: Controller, renames: TagRename[], label: string, source?: string): ControllerReport | null {
+export function commitControllerEdit(store: ProgramStore, next: Controller, renames: TagRename[], label: string, source?: string): ControllerReport | null {
   const state = store.getState()
   const text = source ?? state.stProgram
+  if (store.commitRename && renames.length) {
+    store.commitRename(label, next, text, renames)
+    return renameReport(label, renames, null)
+  }
   const rewired = renames.length > 0 ? rewireTags(state.scene, renames) : null
   const retimed = state.controller ? null : defaultInterval(text, next)
   store.commitProgram(label, retimed !== null ? { source: text, scanMs: retimed } : { source: text, controller: next }, rewired ? { scene: rewired.scene } : undefined)
@@ -31,15 +36,20 @@ export function commitControllerEdit(store: EditorStore, next: Controller, renam
 }
 
 /**
- * A tag renamed in the code (`source` already has it, plc/tags.ts `renameTag`): the scene's wiring follows it, as one
- * undo step: the commit a renamed PROGRAM makes (above), with the table untouched.
+ * A tag renamed in the code (`source` already has it, plc/tags.ts `renameTag`): the scene's wiring and the
+ * links between programs follow it in the same undo step.
  * `renames` are the scene's names for the tag (plc/tags.ts `tagRenamesForScene`). Returns the receipt, as above.
  */
-export function commitTagRename(store: EditorStore, source: string, renames: TagRename[], label: string): ControllerReport | null {
+export function commitTagRename(store: ProgramStore, source: string, renames: TagRename[], label: string): ControllerReport | null {
   const state = store.getState()
+  if (store.commitRename && state.controller) {
+    store.commitRename(label, renameLinkedTags(state.controller, renames), source, renames)
+    return renameReport(label, renames, null)
+  }
   const rewired = renames.length > 0 ? rewireTags(state.scene, renames) : null
-  store.commitProgram(label, { source }, rewired ? { scene: rewired.scene } : undefined)
-  return rewired ? renameReport(label, renames, rewired) : null
+  const controller = state.controller && renameLinkedTags(state.controller, renames)
+  store.commitProgram(label, { source, controller }, rewired ? { scene: rewired.scene } : undefined)
+  return rewired || controller !== state.controller ? renameReport(label, renames, rewired) : null
 }
 
 function renameReport(label: string, renames: TagRename[], rewired: { parts: string[] } | null): ControllerReport | null {
@@ -68,7 +78,7 @@ export function namedProgramAddition(
   source: string,
   table: Controller,
   name?: string,
-  kind: 'programPou' | 'ladderProgram' = 'programPou',
+  kind: ProgramKind = 'programPou',
   task?: string,
 ): { name: string; error: null; source: string; controller: Controller } | { name: string; error: string } {
   const added = addProgram(source, table, task, kind)
@@ -88,7 +98,7 @@ export function namedProgramAddition(
  * table of its own takes the default one, so its top-level code keeps running beside the new PROGRAM, names and all.
  * Returns why the name was refused, or null once the program is added.
  */
-export function commitProgramAddition(store: EditorStore, name: string, kind: 'programPou' | 'ladderProgram' = 'programPou', task?: string): string | null {
+export function commitProgramAddition(store: ProgramStore, name: string, kind: ProgramKind = 'programPou', task?: string): string | null {
   const s = store.getState()
   const added = namedProgramAddition(s.stProgram, s.controller ?? defaultController(s.stProgram, s.stScanMs), name, kind, task)
   if (added.error !== null) return added.error

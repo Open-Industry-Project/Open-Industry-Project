@@ -7,7 +7,7 @@ import type { Controller } from '../../core/controller'
 import { SCENE_VERSION } from '../../core/types'
 import type { SceneJSON } from '../../core/types'
 import { defaultController, renameProgram, setTaskTiming } from '../../plc'
-import { commitControllerEdit, commitProgramAddition, namedProgramAddition } from './controllerCommit'
+import { commitControllerEdit, commitProgramAddition, commitTagRename, namedProgramAddition } from './controllerCommit'
 import { EditorStore } from '../store/store'
 
 const TOP_LEVEL = 'VAR_INPUT Start : BOOL; END_VAR\nVAR_OUTPUT Motor : BOOL; END_VAR\nMotor := Start;'
@@ -60,6 +60,21 @@ describe('commitControllerEdit', () => {
     expect(report?.items).toContain('A.n is now B.n')
     store.undo()
     expect(store.getState().controller).toEqual(TABLE)
+  })
+})
+
+describe('commitTagRename', () => {
+  it('renames a controller port linked to a program with no scene wiring in the same undo step', () => {
+    const store = new EditorStore(emptyScene())
+    const source = COUNTER + 'VAR_INPUT Count : INT; END_VAR'
+    const controller = { ...TABLE, links: [{ from: 'A.n', to: 'Count' }] }
+    store.loadStProgram(source, { controller })
+    const report = commitTagRename(store, source.replace('Count :', 'Total :'), [{ from: 'Count', to: 'Total' }], 'Rename Count')
+    expect(report?.items).toContain('Count is now Total')
+    expect(store.getState().controller?.links).toEqual([{ from: 'A.n', to: 'Total' }])
+    store.undo()
+    expect(store.getState().controller).toEqual(controller)
+    expect(store.getState().stProgram).toBe(source)
   })
 })
 

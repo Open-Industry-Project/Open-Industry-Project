@@ -45,7 +45,6 @@ export function beginReposition(r: RepositionState, ec: EditorController, s: Edi
   ec.surfaceAlignAxis = 1
   r.alignApplied = false
   r.active = { start: s.scene, id, moved: false, carried, carriedStart }
-  ec.syncPoolDragEject() // eject from the instance pool before the first transient below moves anything
   // a running cargo body is physics-owned (updateScene skips live cargo), so the
   // scene transient alone won't move it. Freeze the whole carried set for the gesture and steer
   // the bodies directly, mirroring a gizmo grab. Freezing only the steering box would leave the rest
@@ -130,8 +129,7 @@ export function updateReposition(r: RepositionState, ec: EditorController, clien
   // roller pitch / lane length, barrier omit posts) so the part changes size as
   // it engages - matching placement, and the commit (withSnapOverrides) that
   // folds the same candidate. snap.candidate is the `c` just set above.
-  // re-rest legs live too: a snap that raised the deck to a neighbour's belt height must grow the legs to
-  // the floor in the preview, not just on commit (matches the gizmo-drag liveReRest + placement preview).
+  // Grow the legs to the floor in the preview when a snap raises the deck.
   let previewScene = dragOps.stagedPreview(ec, repos.start, poses, repos.id)
   previewScene = ec.reRestSurfaceParams(previewScene, [repos.id, ...repos.carried])
   ec.store.setTransient(previewScene)

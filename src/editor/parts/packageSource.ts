@@ -10,6 +10,9 @@
 // No-op in the browser (no window.oipParts).
 
 import { registerPackage } from '../../core/parts/partRegistry'
+import { prepareScriptCompiler, uncachedOipScript } from '../../core/parts/oipBackend'
+import { isOipScript } from '../../core/parts/oipSource'
+import { prepareLegacyJsCompat } from '../../sim/legacyJsCompat'
 import { validatePartPackage } from '../../core/parts/partValidate'
 import { buildPackage } from '../../sim/buildPackage'
 import type { PackageManifest } from '../../sim/buildPackage'
@@ -58,10 +61,11 @@ export function tellAboutLegacyParts(store: Pick<EditorStore, 'showSaveNotice'>,
  * registered as this project's own (replacing a same-id part, as importing a part file does), and kept. Returns a
  * status per part (a part that fails to build is reported, not imported). Exported for its unit test.
  */
-export function importScannedParts(store: EditorStore, scan: WorkspaceScan): PackageStatus[] {
+export function importScannedParts(store: EditorStore, scan: WorkspaceScan, compilerError?: string): PackageStatus[] {
   const statuses: PackageStatus[] = []
   for (const part of scan.parts) {
     try {
+      if (compilerError && uncachedOipScript(part.behaviorSource)) throw new Error(compilerError)
       const pkg = buildPackage(JSON.parse(part.manifestJson) as PackageManifest, part.behaviorSource)
       const problems = validatePartPackage(pkg)
       if (problems.length > 0) throw new Error(problems.map((p) => `${p.field}: ${p.message}`).join('\n'))
@@ -83,7 +87,19 @@ export function importScannedParts(store: EditorStore, scan: WorkspaceScan): Pac
 export async function importPartsFolder(store: EditorStore): Promise<void> {
   const scan = await getOipPartsApi()?.pickWorkspace()
   if (!scan) return
-  const statuses = importScannedParts(store, scan)
+  let compilerError: string | undefined
+  if (scan.parts.some(part => uncachedOipScript(part.behaviorSource))) {
+    try {
+      await prepareScriptCompiler()
+    } catch (e) {
+      // Other parts in the selected folder can still be imported.
+      compilerError = `Could not load the OIP Script compiler. ${e instanceof Error ? e.message : String(e)}`
+    }
+  }
+  if (scan.parts.some(part => !isOipScript(part.behaviorSource))) {
+    await prepareLegacyJsCompat()
+  }
+  const statuses = importScannedParts(store, scan, compilerError)
   store.applyPackageStatuses(statuses)
   const n = statuses.filter((s) => s.ok).length
   if (n > 0) store.showSaveNotice('Parts imported', `${n} part${n === 1 ? '' : 's'} from ${scan.root} ${n === 1 ? 'is' : 'are'} now in this project.`)

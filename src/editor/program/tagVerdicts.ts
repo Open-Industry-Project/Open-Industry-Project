@@ -8,12 +8,14 @@ import type { Controller } from '../../core/controller'
 import { isKnownDialect } from '../../core/dialect'
 import type { PartInstance } from '../../core/types'
 import { commsTags, controllerFor, controllerSource, unhandledProgramTags, type CompiledProgram } from '../../plc'
-import { boundNames } from '../../plc/link/plcLink'
+import { boundNames } from '../../plc/link/plcAliases'
 import { surfaceOf, wideTypeOf, type ProgramSurface } from '../../plc/programSurface'
-import { moduleDeclarations, type PlcModule } from '../../plc/moduleProgram'
+import { moduleDeclarations, type PlcModule } from '../../plc/moduleManifest'
 import { surfaceFor } from './programWorkerClient'
 import { compiledOnce } from './compiledProgram'
+import { lineFacts } from './programFacts'
 import { wiredBindings } from '../../plc/wiring'
+import { arrayPort } from '../../plc/arrayPorts'
 
 /** The program behind the scene, as the store holds it. */
 export interface ProgramCheck {
@@ -32,6 +34,11 @@ export interface ProgramCheck {
  * the program's inputs (sim/behaviorBus.ts), so these answer whether a part's binding does anything.
  */
 export type TagVerdict = { declared: false; wide?: string } | { declared: true; type?: string; drives: boolean; reads: boolean }
+
+export interface TagVerdictIndex {
+  readonly size: number
+  get(name: string, length?: number): TagVerdict | undefined
+}
 
 /** The program compiled, in the copy Problems reads too (compiledProgram.ts). Problems reports why one does not
  *  compile; here it says nothing about a tag. */
@@ -54,7 +61,7 @@ function compiledFor(check: ProgramCheck): CompiledProgram | null {
 /** What the program offers the scene, compiled off the main thread (programWorkerClient.ts); null when it does not
  *  compile. The program goes over as the store holds it: composing the text it compiles reads all of it. */
 function surfaceOfCheck(check: ProgramCheck): Promise<ProgramSurface | null> {
-  if (!check.module && (!isKnownDialect(check.dialect) || check.source.trim() === '')) return Promise.resolve(null)
+  if (!check.module && (!isKnownDialect(check.dialect) || (!check.source.trim() && !check.controller?.devices?.length))) return Promise.resolve(null)
   return surfaceFor({ source: check.source, controller: check.controller, scanMs: check.scanMs, ...(check.module ? { module: check.module } : {}) })
 }
 
@@ -66,6 +73,7 @@ function surfaceOfCheck(check: ProgramCheck): Promise<ProgramSurface | null> {
 export interface ProgramTag {
   name: string
   type: string
+  length?: number
   dir?: 'in' | 'out'
 }
 
@@ -82,8 +90,16 @@ export async function programTagNames(check: ProgramCheck): Promise<ProgramTag[]
 
 /** {@link programTagNames} compiled here and now: the answer the worker gives, for a caller that cannot wait. */
 export function programTagNamesNow(check: ProgramCheck): ProgramTag[] | null {
+  const surface = checkedSurface(check)
+  return surface ? tagNamesOf(surface) : null
+}
+
+function checkedSurface(check: ProgramCheck) {
+  if (!check.module && check.controller?.devices?.length && isKnownDialect(check.dialect)) {
+    return lineFacts(check.source, check.controller, [], compiledOnce).surface
+  }
   const program = compiledFor(check)
-  return program ? tagNamesOf(surfaceOf(program)) : null
+  return program ? surfaceOf(program) : null
 }
 
 function tagNamesOf(program: ProgramSurface): ProgramTag[] {
@@ -100,6 +116,10 @@ function tagNamesOf(program: ProgramSurface): ProgramTag[] {
     const dir = inputs.has(name) ? 'in' : outputs.has(name) ? 'out' : undefined
     out.push({ name: bare.get(name) ?? name, type: info.type, ...(dir ? { dir } : {}) })
   }
+  for (const port of program.arrayPorts ?? []) {
+    if (port.suffix || port.lo > 0 || port.hi < 0) continue
+    out.push({ name: port.alias ?? port.name, type: port.type, length: port.hi + 1, ...(port.dir ? { dir: port.dir } : {}) })
+  }
   return out
 }
 
@@ -108,18 +128,18 @@ function tagNamesOf(program: ProgramSurface): ProgramTag[] {
  * program, it is in a dialect this build cannot read, or it does not compile: then a name is a forward reference
  * and nothing can be said about it.
  */
-export async function programTagVerdicts(parts: readonly PartInstance[], check: ProgramCheck): Promise<Map<string, TagVerdict>> {
+export async function programTagVerdicts(parts: readonly PartInstance[], check: ProgramCheck): Promise<TagVerdictIndex> {
   const surface = await surfaceOfCheck(check)
   return surface ? tagVerdictsOf(parts, surface) : new Map()
 }
 
 /** {@link programTagVerdicts} compiled here and now: the answer the worker gives, for a caller that cannot wait. */
-export function programTagVerdictsNow(parts: readonly PartInstance[], check: ProgramCheck): Map<string, TagVerdict> {
-  const program = compiledFor(check)
-  return program ? tagVerdictsOf(parts, surfaceOf(program)) : new Map()
+export function programTagVerdictsNow(parts: readonly PartInstance[], check: ProgramCheck): TagVerdictIndex {
+  const surface = checkedSurface(check)
+  return surface ? tagVerdictsOf(parts, surface) : new Map()
 }
 
-function tagVerdictsOf(parts: readonly PartInstance[], program: ProgramSurface): Map<string, TagVerdict> {
+function tagVerdictsOf(parts: readonly PartInstance[], program: ProgramSurface): TagVerdictIndex {
   const out = new Map<string, TagVerdict>()
   // bound as the link binds it for Play (plcLink.ts boundNames): its bindable names include a sole instance's bare aliases
   const aliases = new Map(program.aliases)
@@ -135,9 +155,35 @@ function tagVerdictsOf(parts: readonly PartInstance[], program: ProgramSurface):
       out.set(tag, wide ? { declared: false, wide } : { declared: false })
       continue
     }
-    const type = program.vars[aliases.get(tag) ?? tag]?.type
+    const type = program.vars[aliases.get(tag) ?? tag]?.type ?? arrayPort(program.arrayPorts, tag)?.type
     const way = { drives: outputs.has(tag), reads: inputs.has(tag) }
     out.set(tag, type ? { declared: true, type, ...way } : { declared: true, ...way })
   }
-  return out
+  // Two ports can read different lengths of one array. Cache the exact
+  // range each field requests without masking a scalar of the same name.
+  const ranges = new Map<string, Map<number, TagVerdict>>()
+  return {
+    size: out.size,
+    get(value, length) {
+      if (!length) return out.get(value)
+      const head = out.get(value + '[0]')
+      if (!head?.declared) return head
+      let lengths = ranges.get(value)
+      if (!lengths) ranges.set(value, lengths = new Map())
+      const previous = lengths.get(length)
+      if (previous) return previous
+      let combined: TagVerdict = { ...head }
+      for (let i = 1; i < length; i++) {
+        const element = out.get(value + '[' + i + ']')
+        if (!element?.declared) {
+          combined = { declared: false }
+          break
+        }
+        combined.drives &&= element.drives
+        combined.reads &&= element.reads
+      }
+      lengths.set(length, combined)
+      return combined
+    },
+  }
 }

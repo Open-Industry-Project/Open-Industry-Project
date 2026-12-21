@@ -2,15 +2,15 @@
 // (`ec.drag`) is shared with every input module, so it stays on the controller, and a drag reaches across
 // most areas (snap, live cargo, gizmo, the pool seam): every function takes the owning controller (`ec`).
 
-import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
+import { direction, eulerXYZ, fromTRS, inverse, mul, orientation, plus } from '../../core/geometry/affine'
 import { isCargoPart } from '../../core/frame'
 import { axisKeyOf } from '../../core/keymap'
-import { clamp, normalizeAngle, quatFromYXZ } from '../../core/math'
+import { clamp, normalizeAngle, quatFromYXZ, quatToYXZ } from '../../core/math'
 import { subtreeIds } from '../../core/scene/hierarchy'
 import { bandSelection } from '../../core/selection'
 import { rotateXZ, yawAboutPivot } from '../../core/transforms'
 import { getPackage } from '../../core/parts/partRegistry'
-import { restQuatOf } from '../../core/rig/rigPose'
+import { qApply, qConjugate, qFromAxisAngle, qMul, restQuatOf, type Quat, type Vec3 } from '../../core/rig/rigPose'
 import type { RigParams } from '../../core/rig/rigPose'
 import { linkFieldOwnership } from '../../core/rig/rigLinkOwnership'
 import type { LinkFieldOwnership } from '../../core/rig/rigLinkOwnership'
@@ -32,7 +32,6 @@ import {
   resizeBeltTail,
   resizeParamKey,
   resizePart,
-  surfaceBelowParam,
   withFlexPose,
 } from '../../core/parts/partGeometry'
 import {
@@ -50,7 +49,7 @@ import {
 import { sceneDisplayUnits } from '../../core/scene/sceneUnits'
 import { formatLength } from '../../core/units'
 import type { DisplayUnits } from '../../core/units'
-import { FLOOR_SURFACE_Y } from '../../core/types'
+import { reRestSurfaceParams, type RestCache } from './snapRest'
 import type { BeltGuardOpeningSpec, SdkPart, PartInstance, SceneJSON } from '../../core/types'
 import type { SnapPose } from '../../core/snap/snapFeatures'
 import { withSnapPose } from '../../core/snap/snapCommit'
@@ -71,8 +70,7 @@ function fmtTranslate(t: [number, number, number]): string {
 
 export type Drag =
   | { kind: 'band'; pointerId: number; sx: number; sy: number; shift: boolean; el: HTMLDivElement | null }
-  // restCache memoizes each legged part's resolved surface height for the live re-rest, keyed by the XZ it was
-  // cast from, so a pure vertical raise (legs growing) reuses it with zero raycasts per frame - see liveReRest.
+  // A vertical move can reuse the surface found at each part's XZ until the drop.
   // `dup` marks a Shift+drag duplicate: `start` already holds the staged clones (the drag moves
   // them), so on release the commit's undo `before` is `dup.before` (the pre-clone scene) - one
   // "Duplicate" step removes the copies and restores; RMB/Esc reverts to it and re-selects the
@@ -113,9 +111,6 @@ export type Drag =
   // (`size:<param>`) handle drag, which streams the named number param as scene transients (like a resize
   // drag) and commits once on release; `sizeParam`/`start`/`moved` are set only for that variant.
   | { kind: 'rigGizmo'; pointerId: number; id: string; joint: number; startAngle: number; sizeParam?: string; start?: SceneJSON; moved?: boolean }
-
-/** Per-drag memo of a legged part's rest surface: the XZ the surface was raycast from, and the resulting Y. */
-type RestCache = Map<string, { x: number; z: number; surfaceY: number }>
 
 /** Shift+drag-duplicate context: the pre-clone scene (undo `before`) and the pre-duplicate selection
  *  (restored on cancel). Present on a translate/rotate drag whose clones the gesture is moving. */
@@ -171,7 +166,7 @@ export function dragStartScene(ec: EditorController, s: EditorState): SceneJSON 
  * so its offset is expressed before that tilt. Without this, a drag on an inclined conveyor's node would move it
  * off the line it is dragged along, by the incline angle. Null when there is no such node to edit.
  */
-export function rigNodeEditFrame(ec: EditorController, s: EditorState): { worldPos: [number, number, number]; frame: Matrix4; frameQuat: Quaternion; own: LinkFieldOwnership; pkg: PartPackage; part: SdkPart; link: RigLink } | null {
+export function rigNodeEditFrame(ec: EditorController, s: EditorState): { worldPos: [number, number, number]; frame: number[]; frameQuat: Quat; own: LinkFieldOwnership; pkg: PartPackage; part: SdkPart; link: RigLink } | null {
   const rn = s.selectedRigNode
   if (!rn) return null
   const part = s.scene.parts.find((p) => p.id === rn.partId)
@@ -184,13 +179,13 @@ export function rigNodeEditFrame(ec: EditorController, s: EditorState): { worldP
   if (!link || !info) return null
   // resolved as the renderer resolves them, so a setting the part never set counts at its default
   const params = resolvePartParams(pkg.params, part.params as Record<string, ParamValue>) as RigParams
-  const frame = new Matrix4().fromArray(info.parentWorld)
+  let frame = info.parentWorld
   const incline = link.parent ? 0 : rigInclineRad(geo, params)
-  if (incline !== 0) frame.multiply(new Matrix4().makeRotationZ(incline))
-  const frameQuat = new Quaternion()
-  frame.decompose(new Vector3(), frameQuat, new Vector3())
-  const own = linkFieldOwnership(geo, link.name, params, pkg.behavior)
-  if (!own) return null
+  if (incline !== 0) frame = mul(frame, fromTRS(undefined, qFromAxisAngle([0, 0, 1], incline)))
+  const frameQuat = orientation(frame)
+  if (!inverse(frame)) return null
+  const own = linkFieldOwnership(geo, link.name, params, pkg.behavior, pkg.scriptLinks)
+  if (!own || own.scripted) return null
   return { worldPos: info.worldPos, frame, frameQuat, own, pkg, part: part as SdkPart, link }
 }
 
@@ -214,9 +209,9 @@ export function beginGizmoDrag(ec: EditorController, e: PointerEvent, handle: Gi
       handle,
       startOffset: [link.offset[0], link.offset[1], link.offset[2]],
       // world -> the frame the offset is stored in (a ring's world turn is carried into the same frame)
-      parentInv: [...frame.clone().invert().elements],
+      parentInv: inverse(frame)!,
       startQuat: [...restQuatOf(link)] as [number, number, number, number],
-      parentQuat: [frameQuat.x, frameQuat.y, frameQuat.z, frameQuat.w],
+      parentQuat: frameQuat,
       startPkg: nf.pkg, // pre-drag package snapshot → the undo "before" committed on release
       moved: false,
       // an axis the part sets itself keeps its value whatever the drag does (a body drag included)
@@ -233,11 +228,10 @@ export function beginGizmoDrag(ec: EditorController, e: PointerEvent, handle: Gi
   let dup: DupContext | undefined
   if (e.shiftKey) {
     const d = ec.store.duplicateSelectionDetached()
-    if (d) {
-      dup = { before: s.scene, origSelection: [...s.selectedIds] }
-      ec.store.setTransient(d.scene, d.selectionIds)
-      s = { ...s, scene: d.scene, selectedIds: d.selectionIds }
-    }
+    if (!d) return
+    dup = { before: s.scene, origSelection: [...s.selectedIds] }
+    ec.store.setTransient(d.scene, d.selectionIds)
+    s = { ...s, scene: d.scene, selectedIds: d.selectionIds }
   }
   ec.container.setPointerCapture(e.pointerId)
   ec.view.beginGizmoDrag(handle, e.clientX, e.clientY)
@@ -265,9 +259,6 @@ export function beginGizmoDrag(ec: EditorController, e: PointerEvent, handle: Gi
   } else {
     ec.drag = { kind: 'gizmo', pointerId: e.pointerId, start, ids: affected, handle, moved: false, dup }
   }
-  // deferred pool ejection: pull the grabbed subtree out of the instance pool now, while the hand is still
-  // stationary, so the one-time re-bake never happens on a moving frame
-  ec.syncPoolDragEject()
   setDraggedBodyFrozen(ec, affected, true)
   ec.resetSnap()
 }
@@ -296,7 +287,6 @@ export function beginResizeDrag(ec: EditorController, e: PointerEvent, handle: R
   ec.container.setPointerCapture(e.pointerId)
   ec.view.beginResizeDrag(handle, e.clientX, e.clientY)
   ec.drag = { kind: 'resize', pointerId: e.pointerId, start: s.scene, id: part.id, handle, moved: false }
-  ec.syncPoolDragEject() // eject at pointer-down, before the first resize transient re-bakes the pool
   ec.resetSnap()
 }
 
@@ -378,7 +368,6 @@ function startGuardDrag(
   anchor: number,
 ): void {
   ec.drag = { kind: 'guardOpening', pointerId: e.pointerId, start: s.scene, id, guard, op, base, index, edge, anchor, px: e.clientX, py: e.clientY, moved: false, last: null }
-  ec.syncPoolDragEject() // the opening drag regenerates the guard geometry per move - eject up front
   ec.resetSnap()
 }
 
@@ -531,8 +520,7 @@ export function posedScene(start: SceneJSON, poses: Map<string, SnapPose>): Scen
  * from whatever scene they are handed, so a gesture that streams a pose without the override fold
  * shows its neighbour effects only on commit (the stair→platform railing bug). Any
  * new gesture must build its transient through this, never through a bare posedScene. Re-rest is
- * the one legitimate per-gesture variation (liveReRest's cached raycasts vs the commit's fresh
- * reRestSurfaceParams) and stays at the call sites. Snap only engages for single-part drags
+ * cached during a gizmo drag and refreshed on commit. Snap only engages for single-part drags
  * (filterSingle resets it otherwise); movingId null ⇒ pure pose fold.
  */
 export function stagedPreview(ec: EditorController, start: SceneJSON, poses: Map<string, SnapPose>, movingId: string | null): SceneJSON {
@@ -613,11 +601,9 @@ function filterSingle(
  * the ring promised. Pure (quaternions as [x, y, z, w]), so its unit test can use a turned parent.
  */
 export function nodeRotationAfterTurn(parentQuat: readonly [number, number, number, number], startQuat: readonly [number, number, number, number], axis: readonly [number, number, number], delta: number): [number, number, number] {
-  const w = new Quaternion().setFromAxisAngle(new Vector3(axis[0], axis[1], axis[2]).normalize(), delta)
-  const p = new Quaternion(...parentQuat)
-  const local = p.clone().invert().multiply(w).multiply(p).multiply(new Quaternion(...startQuat))
-  const e = new Euler().setFromQuaternion(local, 'XYZ')
-  return [e.x, e.y, e.z]
+  const turn = qFromAxisAngle([...axis], delta)
+  const p: Quat = [...parentQuat]
+  return eulerXYZ(qMul(qMul(qMul(qConjugate(p), turn), p), [...startQuat]))
 }
 
 /** a rig-node drag on a ring (rotation) rather than an arrow, pad or the node's body (translation) */
@@ -658,11 +644,8 @@ export function moveRigNode(ec: EditorController, drag: Drag & { kind: 'rigNode'
   if (!t) return
   if (!drag.moved && t[0] === 0 && t[1] === 0 && t[2] === 0) return
   drag.moved = true
-  const m = new Matrix4().fromArray(drag.parentInv)
-  const p0 = new Vector3(0, 0, 0).applyMatrix4(m)
-  const p1 = new Vector3(t[0], t[1], t[2]).applyMatrix4(m)
-  // an axis the part sets itself stays at its value: the refresh would put it back anyway
-  const step = [p1.x - p0.x, p1.y - p0.y, p1.z - p0.z]
+  // An axis the part sets itself stays at its value.
+  const step = direction(drag.parentInv, t)
   const offset: [number, number, number] = [0, 1, 2].map((i) => drag.startOffset[i]! + (drag.lockMove[i] ? 0 : step[i]!)) as [number, number, number]
   // live preview through the transient store path (no history): the pump fires onStoreChange → pushGizmo so
   // the gizmo follows the node, as a part drag's does through setTransient. Release commits one undo step.
@@ -675,38 +658,6 @@ export function moveRigNode(ec: EditorController, drag: Drag & { kind: 'rigNode'
   // rotated. During the transient drag the Inspector is frozen (React skips the transient stream), so this
   // viewport readout is the only live view of the value being authored - it must match the property.
   ec.view.setTransformReadout(`Offset  ${fmtTranslate(offset)}`)
-}
-
-/**
- * Live per-frame variant of reRestSurfaceParams used during a gizmo drag. Same result - every moved legged
- * part's `rest: 'surfaceBelow'` param reflows from the surface now beneath it - but the surface height is
- * resolved by a downward raycast only when that part's XZ has actually changed since the last cast; a pure
- * vertical raise (the "legs grow as you lift" gesture) reuses the cache and casts nothing, so the cost doesn't
- * scale with selection size and needs no multi-select cap. Fidelity edge: raising a deck straight up
- * past an intervening surface keeps the cached (lower) surface for the rest of the drag - the fresh raycast
- * in the commit-time reRestSurfaceParams corrects it on drop.
- */
-function liveReRest(ec: EditorController, drag: Drag & { kind: 'gizmo' }, scene: SceneJSON): SceneJSON {
-  const cache = (drag.restCache ??= new Map())
-  const moved = new Set(drag.ids)
-  let changed = false
-  const parts = scene.parts.map((p): PartInstance => {
-    const name = moved.has(p.id) ? surfaceBelowParam(p) : null
-    if (!name) return p
-    const [x, , z] = p.position
-    let hit = cache.get(p.id)
-    if (!hit || hit.x !== x || hit.z !== z) {
-      const surf = ec.view.surfaceBelow(p, moved)
-      hit = { x, z, surfaceY: surf ? surf.point[1] : FLOOR_SURFACE_Y }
-      cache.set(p.id, hit)
-    }
-    const standH = Math.max(0.1, p.position[1] - hit.surfaceY)
-    const cur = (p.params as Record<string, unknown>)[name]
-    if (typeof cur === 'number' && Math.abs(cur - standH) < 1e-4) return p
-    changed = true
-    return { ...p, params: { ...(p.params as Record<string, unknown>), [name]: standH } } as PartInstance
-  })
-  return changed ? { ...scene, parts } : scene
 }
 
 export function moveGizmo(ec: EditorController, drag: Drag & { kind: 'gizmo' }, clientX: number, clientY: number, ctrl: boolean, alt: boolean, shift = false): void {
@@ -725,12 +676,9 @@ export function moveGizmo(ec: EditorController, drag: Drag & { kind: 'gizmo' }, 
     })
   }
   filterSingle(ec, drag, poses, alt)
-  // Live re-rest: a small translate reflows a legged part's rest:'surfaceBelow' param (e.g. standHeight) from
-  // the surface now beneath it every frame, so its legs grow in real time as you raise it, not just at the
-  // drop. Runs for every selection size; liveReRest caches the raycast per part (see there) so raising N decks
-  // costs no raycasts after the first, and it's a no-op for parts with no rest param.
+  // Recompute leg heights after snapping so the feet stay on the supporting surface.
   const posed = stagedPreview(ec, drag.start, poses, drag.ids.length === 1 ? drag.ids[0]! : null)
-  ec.store.setTransient(liveReRest(ec, drag, posed))
+  ec.store.setTransient(reRestSurfaceParams(ec.view, posed, drag.ids, drag.restCache ??= new Map()))
   syncDraggedBody(ec, drag.ids, poses, false)
   // Read out the applied delta (post-snap pose minus start), not the raw gizmo delta `t`: while a
   // single-part drag is pinned to a snap, `t` keeps tracking the pointer but the part isn't moving -
@@ -829,19 +777,17 @@ export function moveRotate(ec: EditorController, drag: Drag & { kind: 'rotate' }
   // orientation and orbit its position about the pivot, as the yaw path does. No structural snap.
   // A lone part too: its pivot is the footprint centre, which is not its origin for an off-centre model,
   // and turned about the origin it swung away from the ring that was turning it.
-  const q = new Quaternion().setFromAxisAngle(new Vector3(axis[0], axis[1], axis[2]).normalize(), delta)
-  const euler = new Euler()
-  const off = new Vector3()
+  const q = qFromAxisAngle([...axis], delta)
+  const pivot: Vec3 = [drag.cx, drag.cy, drag.cz]
   ec.store.setTransient({
     ...drag.start,
     parts: drag.start.parts.map((p) => {
       if (!moved.has(p.id)) return p
-      euler.set(p.rotationX ?? 0, p.rotationY, p.rotationZ ?? 0, 'YXZ')
-      euler.setFromQuaternion(new Quaternion().setFromEuler(euler).premultiply(q), 'YXZ')
-      off.set(p.position[0] - drag.cx, p.position[1] - drag.cy, p.position[2] - drag.cz)
-      // a part on its pivot keeps its exact position
-      const position: [number, number, number] = off.lengthSq() < 1e-18 ? p.position : (off.applyQuaternion(q), [drag.cx + off.x, drag.cy + off.y, drag.cz + off.z])
-      return { ...p, position, rotationX: euler.x, rotationY: euler.y, rotationZ: euler.z } as PartInstance
+      const [rotationX, rotationY, rotationZ] = quatToYXZ(...qMul(q, quatFromYXZ(p.rotationX ?? 0, p.rotationY, p.rotationZ ?? 0)))
+      const off: Vec3 = [p.position[0] - drag.cx, p.position[1] - drag.cy, p.position[2] - drag.cz]
+      // A part on its pivot keeps its exact position.
+      const position = Math.hypot(...off) < 1e-9 ? p.position : plus(pivot, qApply(q, off))
+      return { ...p, position, rotationX, rotationY, rotationZ } as PartInstance
     }),
   })
   // live cargo: mirror the full tilted orientation to the body (cargo is the one part family whose

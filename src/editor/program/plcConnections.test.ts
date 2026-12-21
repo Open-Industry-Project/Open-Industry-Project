@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { variableFits } from '../../core/io/plcVariables'
 import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
 import type { PartPackage } from '../../core/parts/partPackage'
 import { clearPackages, registerPackage } from '../../core/parts/partRegistry'
@@ -23,19 +24,21 @@ const scene = (...parts: PartInstance[]) => ({ version: 1, parts }) as unknown a
 afterEach(() => clearPackages())
 
 describe('the PLC connections window', () => {
-  it('shows each field with its direction and what it is wired to on this controller', () => {
-    registerPackage(DIVERTER)
-    const s = scene(diverter('D1', { tag: 'MAIN.Extend', doneTag: 'Cell2::MAIN.Done' }))
-    const [m] = connectionMachines(s.parts, null)
-    expect(m!.fields).toEqual([
-      { key: 'tag', label: 'Extend tag', dir: 'fromPlc', type: 'BOOL', variable: 'MAIN.Extend', elsewhere: undefined },
-      { key: 'doneTag', label: 'Done tag', dir: 'toPlc', type: 'BOOL', variable: '', elsewhere: 'Cell2' },
+  it('keeps array sizes on both sides of a connection and rejects scalar or short variables', () => {
+    registerPackage({
+      ...DIVERTER,
+      params: { tag: { type: 'tag', dir: 'in', stType: 'BOOL', length: 10000, default: 'Main.Eye' } },
+    })
+    const [field] = connectionMachines([diverter('D1', {})], null)[0]!.fields
+    expect(field).toMatchObject({ variable: 'Main.Eye', length: 10000 })
+    const [group] = programVariableGroups([
+      { name: 'Main.Eye', type: 'BOOL', dir: 'out', length: 10000 },
+      { name: 'Main.Few', type: 'BOOL', dir: 'out', length: 9999 },
+      { name: 'Main.One', type: 'BOOL', dir: 'out' },
+      { name: 'Main.Extra', type: 'BOOL', dir: 'out', length: 12000 },
     ])
-    // the named controller sees the other one
-    expect(connectionMachines(s.parts, 'Cell2')[0]!.fields.map((f) => [f.variable, f.elsewhere])).toEqual([
-      ['', null],
-      ['MAIN.Done', undefined],
-    ])
+    const choices = group!.variables.filter(v => variableFits(v, field!.type, field!.length))
+    expect(choices.map(v => v.name)).toEqual(['Main.Extra', 'Main.Eye'])
   })
 
   it('counts a tag as a controller tag only in its exact spelling, as a run hands it over', () => {
@@ -53,15 +56,6 @@ describe('the PLC connections window', () => {
     expect(off[0]!.enabled).toBe(false)
     expect(connectionsOf(off)).toEqual([])
     expect(connectionsOf(connectionMachines(scene(part(true)).parts, null))).toHaveLength(1)
-  })
-
-  it('lists the connections of one controller', () => {
-    registerPackage(DIVERTER)
-    const s = scene(diverter('D1', { tag: 'MAIN.Extend', doneTag: '' }), diverter('D2', { tag: '', doneTag: 'MAIN.Done' }))
-    expect(connectionsOf(connectionMachines(s.parts, null)).map((c) => `${c.machine} ${c.field} ${c.dir} ${c.variable}`)).toEqual([
-      'D1 Extend tag fromPlc MAIN.Extend',
-      'D2 Done tag toPlc MAIN.Done',
-    ])
   })
 
   it('connects a field as its tag, with a named controller in front, and disconnects it again', () => {
@@ -100,25 +94,5 @@ describe('the PLC connections window', () => {
     // the default controller run by the simulator lists the program's variables; one on a Modbus PLC lists none
     expect(connectableControllers({ ...setup, enabled: false, controllers: [] })).toEqual([{ name: null, label: 'PLC1', source: { kind: 'program' } }])
     expect(connectableControllers({ ...setup, mode: 'serve', controllers: [] })).toEqual([])
-  })
-
-  it("lists the program's bits and numbers by instance, with which way the program uses each", () => {
-    const groups = programVariableGroups([
-      { name: 'Run', type: 'BOOL', dir: 'out' },
-      { name: 'Main.Eye', type: 'BOOL', dir: 'in' },
-      { name: 'Main.Count', type: 'DINT' },
-      { name: 'Main.Label', type: 'STRING' },
-      { name: 'Main.T1', type: 'TON' },
-    ])
-    expect(groups).toEqual([
-      { name: '', variables: [{ name: 'Run', short: 'Run', typeName: 'BOOL', kind: 'bool', dir: 'out' }] },
-      {
-        name: 'Main',
-        variables: [
-          { name: 'Main.Count', short: 'Count', typeName: 'DINT', kind: 'number' },
-          { name: 'Main.Eye', short: 'Eye', typeName: 'BOOL', kind: 'bool', dir: 'in' },
-        ],
-      },
-    ])
   })
 })

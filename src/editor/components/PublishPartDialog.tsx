@@ -46,7 +46,7 @@ const M = defineMessages('publishPart', {
   changedSince: 'this part has changed since',
   checks: 'Checks',
   checking: 'Checking…',
-  withinLimits: 'Its models, textures and size are within the limits, and everything it uses is inside it',
+  withinLimits: 'It uses OIP Script, its models, textures and size are within the limits, and everything it uses is inside it',
   checkingNamespace: 'Checking the namespace…',
   mayPublish: 'You may publish “{id}”',
   publishAs: 'Publish as “{id}”',

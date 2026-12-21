@@ -5,13 +5,24 @@
 //
 // The program is for reading. Nothing here scans it: a run compiles its own (sim/plcHost.ts).
 
-import { compile, type CompiledProgram } from '../../plc'
+import { compile } from '../../plc/compile'
+import { controllerCompiler, prepareProgramCompiler, programCompilerReady } from '../../plc/controllerCompiler'
+import type { RustCompiler } from '../../plc/rustCompiler'
+import type { CompiledProgram } from '../../plc/types'
 
 let kept: { source: string; program: CompiledProgram | null; error: unknown } | null = null
+let owner: RustCompiler | undefined
+export { prepareProgramCompiler, programCompilerReady }
+
+export function withProgramCompiler<T>(run: () => T): T | Promise<T> {
+  return programCompilerReady() ? run() : prepareProgramCompiler().then(run)
+}
 
 /** `source` compiled, or why it does not compile. The same answer for the same text, without compiling again. */
 export function compiledOnce(source: string): { program: CompiledProgram | null; error: unknown } {
-  if (kept?.source !== source) {
+  const backend = controllerCompiler()
+  if (kept?.source !== source || owner !== backend) {
+    owner = backend
     try {
       kept = { source, program: compile(source), error: null }
     } catch (error) {

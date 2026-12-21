@@ -39,9 +39,9 @@ export interface MqttSocket {
 }
 
 /** Open a connection to a broker. `closed` is called once if it ends by anything but our own close. */
-export type MqttDial = (url: MqttUrl, on: { data(bytes: Uint8Array): void; closed(why: string): void }) => Promise<{ error: string; socket?: MqttSocket }>
+export type MqttDial = (url: MqttUrl, on: { data(bytes: Uint8Array): void; closed(why: string): void }) => Promise<{ error: string; denied?: boolean; socket?: MqttSocket }>
 
-/** A broker over the desktop shell's TCP socket (apps/desktop/plcIo.cjs). `host` is the publisher's own link there
+/** A broker over the desktop shell's TCP socket (`window.oipPlcIo`). `host` is the publisher's own link there
  *  (linkHosts.ts mqttIo), so it never shares one with a controller's PLC. */
 export function tcpDial(host: PlcIoHost): MqttDial {
   return async (url, on) => {
@@ -64,7 +64,7 @@ export function tcpDial(host: PlcIoHost): MqttDial {
     const r = await host.connect({ host: url.host.replace(/^\[|\]$/g, ''), port: url.port })
     if (r.error) {
       end()
-      return { error: r.error }
+      return { error: r.error, denied: r.denied }
     }
     id = r.id
     return {
@@ -168,7 +168,8 @@ function literal(v: TagValue): string {
  * One publisher, for as long as it is switched on (not for one run: a dashboard stays subscribed across Stop and
  * Play). The controller tells it what to publish ({@link publish}) and hands it the variables each frame
  * ({@link update}); a write from the broker comes back through `onWrite`, for the controller to hand the running
- * program. A connection that is lost or refused is tried again every few seconds, except a refused login.
+ * program. A connection that is lost or refused is tried again every few seconds, unless the broker refused the login
+ * or the person did not allow it.
  */
 export class MqttPublisherSession {
   private state: 'connecting' | 'connected' | 'failed' = 'connecting'
@@ -240,12 +241,12 @@ export class MqttPublisherSession {
       closed: (why) => {
         if (epoch === this.epoch) this.lost(why)
       },
-    }).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e), socket: undefined }))
+    }).catch((e: unknown): Awaited<ReturnType<MqttDial>> => ({ error: e instanceof Error ? e.message : String(e) }))
     if (this.closed || epoch !== this.epoch) {
       r.socket?.close()
       return
     }
-    if (r.error || !r.socket) return this.lost(r.error || 'no connection')
+    if (r.error || !r.socket) return this.lost(r.error || 'no connection', !r.denied)
     this.socket = r.socket
     this.connackBy = this.now() + CONNACK_MS
     const { topic, user, password } = this.settings

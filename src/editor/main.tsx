@@ -1,14 +1,17 @@
 // First: part code (geometry, idle Use) runs in this realm, so it locks down before anything else runs
 // (core/lockdownBoot.ts, docs/part-sandbox.md)
 import '../core/lockdownBoot'
+import { prepareCoreWasm } from '../core/wasmStore'
 import { moduleKey, type ProjectModule } from '../core/project/projectModule'
-import { lazy, Suspense } from 'react'
+import { createRef, lazy, Suspense } from 'react'
 import { AddToProjectHost } from './components/AddToProjectHost'
 import { createRoot } from 'react-dom/client'
 import { blankScene, setNextIdSuffix } from '../core/scene/scene'
 import { DEFAULT_SIM_HZ } from '../core/types'
 import type { SceneJSON, SimRate } from '../core/types'
 import type { Controller } from '../core/controller'
+import { resolveKeyAction } from '../core/keymap'
+import type { EditorController } from './controller'
 import type { DemoSeed } from '../collab/demoRoom'
 import {
   getCollabSnapshot,
@@ -29,20 +32,22 @@ import {
 } from '../collab/session'
 import { consumeSeedMark, resolveRoom, type ResolvedRoom, type SeedKind } from '../collab/rooms'
 import { SimClient } from '../sim/client'
-import { getPartThumbnails, renderPackageThumbnails } from '../render/viewport/thumbnails'
+import { getPartThumbnails, renderPackageThumbnails } from '../render/thumbnails'
 import { getPackage, registerPackage } from '../core/parts/partRegistry'
+import { prepareScriptCompiler, hasUncachedScripts } from '../core/parts/oipBackend'
 import type { PackageManifest } from '../core/parts/partPackage'
 import { partSandboxActive } from '../core/parts/partSandbox'
-import { DESKTOP_SHELL } from './desktop/desktopMenuBridge'
 import { prefetchSceneAssets } from './prefetchSceneAssets'
 import { runLogEnabled } from './runLogFlag'
+import { prepareView } from '../render/wgpu/load'
 import { prefetchThumbnails } from '../render/prefetch'
-import { bundledThumbnailIds, loadBundledExamples, registerBundledPackages } from './parts/bundledExamples'
-import { speculativeFetches } from '../render/gltf'
+import { bundledThumbnailIds, loadBundledExamples, prepareBundledScripts, registerBundledPackages } from './parts/bundledExamples'
+import { whenAssetsQuiet, speculativeFetches } from '../render/assetActivity'
+import { whenCoverHidden, whenScenePainted } from '../render/renderReady'
 import { App } from './App'
 import { AppCrashBoundary } from './components/CrashDialog'
-import { createPlcDemoScene, DEMO_CONTROLLER, DEMO_PROGRAM } from './demo/demoScenes'
 import { DEFAULT_SCAN_MS } from './program/stProgram'
+import { prepareProgramCompiler } from './program/compiledProgram'
 import { importSceneText, loadSceneText, sceneFileText } from './project/sceneFile'
 import type { ProjectJSON } from '../core/project/project'
 import {
@@ -112,7 +117,8 @@ function soloDocOrDefault(): { scene: SceneJSON; stProgram: string; stScanMs: nu
  * Built with no room id suffix, because every client has to build the same demo to tell whether a room holds it,
  * and room mode suffixes minted ids with this client's id (setNextIdSuffix), which is put back as `roomSuffix`.
  */
-function demoSeed(roomSuffix: string): DemoSeed {
+async function demoSeed(roomSuffix: string): Promise<DemoSeed> {
+  const { createPlcDemoScene, DEMO_CONTROLLER, DEMO_PROGRAM } = await import('./demo/demoScenes')
   setNextIdSuffix('')
   try {
     return { scene: createPlcDemoScene(), stProgram: DEMO_PROGRAM, stScanMs: DEFAULT_SCAN_MS, controller: DEMO_CONTROLLER, simHz: DEFAULT_SIM_HZ }
@@ -126,7 +132,10 @@ initKeymapPrefs()
 // the camera's mouse style (middle orbits or pans), before the view reads it (editor/navigationPrefs.ts)
 initNavPrefs()
 // the browser's language, before anything renders a string (editor/autoTranslate.ts)
-initLanguage()
+const languageReady = initLanguage()
+// compile core Wasm assets in parallel with working-copy and renderer startup
+const coreWasmReady = prepareCoreWasm()
+void coreWasmReady.catch(() => {})
 
 const store = new EditorStore()
 const sim = new SimClient()
@@ -156,14 +165,34 @@ function keepSplitOff(splitOff: readonly ProjectJSON[] | undefined): void {
   store.showSaveNotice('Opened read-only', `This project holds several scenes, and they could not be kept apart for filing: ${parked.message}`)
 }
 
+/**
+ * Load the script compiler before parts with scripts of their own are in the store. Only this build's own scripts come
+ * compiled. The view keeps what it drew of a part, and without the compiler it draws nothing.
+ */
+async function prepareOwnScripts(packages?: Parameters<typeof hasUncachedScripts>[0]): Promise<void> {
+  if (!hasUncachedScripts(packages)) return
+  await prepareScriptCompiler().catch((e: unknown) => console.warn('[oip] the compiler for part scripts did not load', e))
+}
+
 /** The solo (no-room) boot path: demo / autosave / default. The working copy has been read (projectFile.openWorkingCopy). */
-function bootSolo(): void {
+async function bootSolo(): Promise<void> {
+  await coreWasmReady
+  if (window.__oipNative) (await import('./desktop/nativeFiles')).installNativeFiles()
+  const pendingScripts = prepareBundledScripts()
+  if (pendingScripts) await pendingScripts
   // This build's own parts, before any saved document is loaded: that document's snapshot of a built-in part must
   // lose to the part itself, and it only does once the id is registered (registerBundledPackages).
   registerBundledPackages()
   // The project autosave: its scene, ST program and part library, with a
   // one-time migration from the legacy single-scene keys baked in. Returns null only on a first-ever visit.
   const saved = loadStoredProject()
+  if (nativeStartup) {
+    store.setUnopenedProject(unopenedProject())
+    keepSplitOff(saved?.splitOff)
+    const { openNativeProject } = await import('./project/nativeStartup')
+    keepSplitOff(await openNativeProject(store, nativeStartup, saved?.project ?? null))
+    return
+  }
   let demo = new URLSearchParams(location.search).get('scene') === 'demo'
   let phoneDemo = false
   // A phone can't author, so an empty scene is a dead end there: it gets the demo instead, through the same
@@ -181,6 +210,7 @@ function bootSolo(): void {
   // a working line, not an empty warehouse. persist:false keeps it from overwriting a
   // returning user's saved autosave.
   if (demo) {
+    const { createPlcDemoScene, DEMO_CONTROLLER, DEMO_PROGRAM } = await import('./demo/demoScenes')
     // Adopt a returning user's project first, ownership only: no scene switch, no tab UI, nothing they
     // can see (adoptOnly, store.loadProject). Then the demo's first persisting edit is saved as a
     // new scene beside their work (store.stashDemoSession) instead of assembling a one-scene project over
@@ -210,6 +240,7 @@ function bootSolo(): void {
     // An older multi-scene working copy: its other scenes are parked before anything below saves over it
     // (projectSplit.ts files them once the app is up)
     keepSplitOff(saved.splitOff)
+    await prepareOwnScripts(saved.project.packages)
     // Adopt the project: loads its scene live and seeds the library.
     store.loadProject(saved.project)
     // Lock in the legacy→project migration / refresh the doc now that the project is in state. (Refused
@@ -359,6 +390,10 @@ function joinLiveShare(
  * `mayExist`: the room is one this browser shared earlier, so the server may hold it already (see the seeding below).
  */
 async function bootRoom(resolved: ResolvedRoom, seedHere: SeedKind | null = null, mayExist = false): Promise<void> {
+  await coreWasmReady
+  if (window.__oipNative) (await import('./desktop/nativeFiles')).installNativeFiles()
+  const pendingScripts = prepareBundledScripts()
+  if (pendingScripts) await pendingScripts
   // `resolved` is the ?room= value classified (rooms.ts resolveRoom) into the server doc name +
   // auth token; view-ness follows from whether we hold the edit secret, so the server enforces it too.
   const { room } = resolved
@@ -398,6 +433,15 @@ async function bootRoom(resolved: ResolvedRoom, seedHere: SeedKind | null = null
     window.addEventListener('beforeunload', (e) => {
       if (roomAssets.roomUploadsPending()) e.preventDefault()
     })
+    // the native window closes whatever that event says, so it asks here first
+    const native = window.__oipNative
+    const flush = native?.flushProject
+    if (native) {
+      native.flushProject = async () => {
+        await flush?.()
+        if (roomAssets.roomUploadsPending()) throw new Error('A model is still on its way to the shared project')
+      }
+    }
     roomAssets.onRoomAssetRefused((status) =>
       store.showSaveNotice(
         'A model did not reach the shared project',
@@ -441,7 +485,7 @@ async function bootRoom(resolved: ResolvedRoom, seedHere: SeedKind | null = null
   if (!resolved.view && (mintedHere === 'demo' || demoRoom.isDemoRoom(ydoc))) {
     // Shared from the untouched demo: the room holds the demo until someone edits it, so an editor on a build with a
     // newer demo brings it up to date (collab/demoRoom.ts).
-    demoRoom.syncDemoRoom(ydoc, demoSeed(idSuffix), {
+    demoRoom.syncDemoRoom(ydoc, await demoSeed(idSuffix), {
       minted: mintedHere === 'demo',
       serverSynced: serverSynced(),
       ...(__BUILD_TIME__ > 0 ? { build: __BUILD_TIME__ } : {}),
@@ -474,6 +518,7 @@ async function bootRoom(resolved: ResolvedRoom, seedHere: SeedKind | null = null
   // client that already knows which ids it ships can tell that snapshot (ignored) from a fork (store
   // applyRemotePackages). The viewport's later call is a no-op re-register.
   loadBundledExamples(store)
+  await prepareOwnScripts(schema.readPackages(ydoc))
   store.applyRemotePackages(schema.readPackages(ydoc), schema.editedPackageIds(ydoc))
   store.applyRemote(schema.docToScene(ydoc))
   // the demo, entered in place, is the room's document now and no longer a preview (a room link never opens one)
@@ -527,6 +572,9 @@ async function bootRoom(resolved: ResolvedRoom, seedHere: SeedKind | null = null
   }
 }
 
+// The display's key listener and the frame callback both need the current controller.
+const ctrlRef = createRef<EditorController>()
+
 function mount(): void {
   if (import.meta.env.DEV || new URLSearchParams(location.search).has('hook')) {
     const hook = (window.__oip ??= {})
@@ -540,6 +588,7 @@ function mount(): void {
     // npm run thumbnails -- --libraries). Built here, so the generator needs no second bake.
     const getSourceThumbnails = async (sources: { manifest: PackageManifest; behavior: string }[]): Promise<[string, string][]> => {
       const { buildPackage } = await import('../sim/buildPackage')
+      if (hasUncachedScripts(sources)) await prepareScriptCompiler()
       const pkgs = sources.map((x) => buildPackage(x.manifest, x.behavior))
       for (const p of pkgs) registerPackage(p)
       return [...(await renderPackageThumbnails(pkgs)).entries()]
@@ -567,7 +616,7 @@ function mount(): void {
   // instead of unmounting the editor to a blank page with the document still only in localStorage.
   createRoot(document.getElementById('root')!).render(
     <AppCrashBoundary store={store}>
-      <App store={store} sim={sim} />
+      <App store={store} sim={sim} ctrlRef={ctrlRef} />
       <AddToProjectHost store={store} />
       {RunLogOverlay && (
         <Suspense fallback={null}>
@@ -577,10 +626,26 @@ function mount(): void {
     </AppCrashBoundary>,
   )
 
-  // The sim worker (Jolt, ~3.5 MB) is spawned lazily so it doesn't compete with the
-  // building/viewport on first load. Prewarm it once the page is idle, so the first
-  // Play is still instant.
-  const prewarm = (): void => sim.prewarm()
+  // Play attaches a controller synchronously. Load the page's compiler once the
+  // first-load scene has settled and a project has a program, so it does not
+  // compete with viewport boot (simRun awaits it if Play happens sooner).
+  void whenScenePainted().then(() => Promise.all([whenCoverHidden(), whenAssetsQuiet()])).then(() => {
+    const prepareProgram = (): void => {
+      const { stProgram, controller } = store.getState()
+      if (!stProgram && !controller?.devices?.length) return
+      stopWaiting()
+      void prepareProgramCompiler().catch(error => console.warn('[oip] PLC compiler warmup failed', error))
+    }
+    const stopWaiting = store.subscribe(prepareProgram)
+    prepareProgram()
+  }).catch(error => console.warn('[oip] PLC compiler warmup failed', error))
+
+  // Give the viewport first access to the network. Warm only the modules
+  // this scene is likely to use when the page is idle.
+  const prewarm = (): void => {
+    const { scene, plcModule } = store.getState()
+    sim.prewarm(scene, !!plcModule)
+  }
   if ('requestIdleCallback' in window) requestIdleCallback(prewarm, { timeout: 3000 })
   else setTimeout(prewarm, 2000)
 
@@ -604,6 +669,7 @@ function mount(): void {
 }
 
 const params = new URLSearchParams(location.search)
+const nativeStartup = params.get('scene') === 'native' && window.__oipNative?.token
 // A link for a display (Share > Can view > For a display) opens with only the scene, locked: a visitor may move the
 // camera but not act on the design, so no key reaches the editor but the flight keys while they fly (right button held),
 // and there is no way out but the browser's own. This listener is added before the app mounts, so it runs ahead of every
@@ -611,36 +677,29 @@ const params = new URLSearchParams(location.search)
 if (params.get('present') === '1') {
   store.setState({ presenting: true, presentLocked: true })
   const block = (e: KeyboardEvent): void => {
-    const { presentLocked, navigating } = store.getState()
+    if (!store.getState().presentLocked) return
     // the values list's filter takes typing (components/PresentValues.tsx)
     if (e.target instanceof Element && e.target.closest('.present-values-filter')) return
-    if (presentLocked && !(navigating && !e.ctrlKey && !e.metaKey && !e.altKey)) e.stopImmediatePropagation()
+    // A movement key can start flight before the camera has moved.
+    if (ctrlRef.current?.view.ownsFlightControls() && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        (e.key === 'Escape' || resolveKeyAction(e, 'fly'))) return
+    e.stopImmediatePropagation()
   }
   window.addEventListener('keydown', block, true)
   window.addEventListener('keyup', block, true)
 }
 
-/**
- * ?xremu: install an emulated WebXR runtime + on-page headset/controller controls
- * (IWER + its DevUI) so the VR walkthrough can be driven with mouse/keyboard - no
- * headset, no browser extension, no vendor account. Must resolve before mount():
- * the toolbar's vrSupported() probe runs when it mounts, and IWER can only take
- * over navigator.xr before anything queries it. Dev-only: the DEV gate lets the
- * prod build drop the emulator chunks entirely (they'd otherwise end up in the PWA
- * precache for every user); E2E injects IWER itself via addInitScript instead.
- */
+// Install the development headset before the toolbar probes navigator.xr.
 async function installXREmulator(): Promise<void> {
   if (!import.meta.env.DEV || !params.has('xremu')) return
   try {
-    const [{ XRDevice, metaQuest3 }, { DevUI }] = await Promise.all([import('iwer'), import('@iwer/devui')])
+    const [{ XRDevice, metaQuest3 }, { showControls }] = await Promise.all([import('iwer'), import('./xrEmulator')])
     const device = new XRDevice(metaQuest3)
     // forceInstall: Chrome and Edge ship a native navigator.xr, which IWER otherwise steps aside for,
     // and ?xremu on a desktop with no headset then emulated nothing
     device.installRuntime({ forceInstall: true })
-    // standing height before DevUI installs: its input layer snapshots the device pose
-    // as the rig default and re-syncs it every frame, so a floor-level start sticks
     device.position.set(0, 1.7, 0)
-    device.installDevUI(DevUI)
+    showControls(device)
     // drivable from the console / E2E alongside the other dev hooks
     ;(window.__oip ??= {}).xrDevice = device
   } catch (err) {
@@ -649,6 +708,8 @@ async function installXREmulator(): Promise<void> {
 }
 
 const xremu = installXREmulator()
+void xremu.then(prepareView).catch(() => {})
+void import('./components/TutorialOverlay').catch(() => {})
 
 /** `viewOnly`: the project opens view only. Set once it is loaded: before, the store would refuse the load, and the
  *  boot would save the empty scene in its place. Resolves when the project is in the store. */
@@ -671,8 +732,13 @@ function startSolo(viewOnly = false): Promise<void> {
     }
   })
   watchOtherTabs()
-  const boot = (): void => {
-    bootSolo()
+  // Fetch the example alongside the working copy only on explicit demo visits.
+  if (new URLSearchParams(location.search).get('scene') === 'demo') void import('./demo/demoScenes').catch(() => {})
+  const boot = async (): Promise<void> => {
+    await bootSolo()
+    // Assets can finish saving before a startup import switches documents.
+    // Arm their autosave once the store holds the new document.
+    if (nativeStartup) keepWorkingCopySmall()
     if (viewOnly) store.setReadOnly(true)
     // an older multi-scene project's other scenes, parked by the boot: filed now (projectSplit.ts); the folder sync
     // waits for it (App.tsx)
@@ -680,14 +746,14 @@ function startSolo(viewOnly = false): Promise<void> {
     // The scene is in the store now; its parts' GLBs/textures need not wait for the renderer
     // handshake + React mount that emits them today (~2.6 s of idle link under WebGPU).
     prefetchSceneAssets(store.getState().scene)
-    void xremu.then(mount).catch((e: unknown) => console.error('[oip] the editor failed to mount', e))
+    void Promise.all([xremu, languageReady]).then(mount).catch((e: unknown) => console.error('[oip] the editor failed to mount', e))
   }
   // the working copy is the open document's library row, read before the boot (projectFile.openWorkingCopy)
   const booted = openWorkingCopy()
     .catch(() => {})
     .then(boot)
     .catch((e: unknown) => console.error('[oip] the editor failed to boot', e))
-  keepWorkingCopySmall()
+  if (!nativeStartup) keepWorkingCopySmall()
   return booted
 }
 
@@ -768,7 +834,7 @@ else if (room) {
     // gate render on first sync so we don't flash an empty scene before remote state loads
     // the working copy is read first: a room is seeded from it (soloDocOrDefault) and written back to it
     if (resolved) {
-      return void Promise.all([openWorkingCopy().catch(() => {}).then(() => bootRoom(resolved, seed, seed !== null)), xremu])
+      return void Promise.all([openWorkingCopy().catch(() => {}).then(() => bootRoom(resolved, seed, seed !== null)), xremu, languageReady])
         .finally(mount)
         .catch((e: unknown) => console.error('[oip] joining the shared project failed', e))
     }
@@ -793,7 +859,8 @@ else if (room) {
   // store, since the import files that one first. The desktop app takes files through its own door (desktopFileOpen.ts).
   // The module is loaded only for a visit that has the parameter ('open' is its OPEN_LINK_PARAM): no other visit
   // waits for it.
-  const linked = DESKTOP_SHELL ? null : params.get('open')
+  const nativeDesktop = Boolean(window.__oipNative)
+  const linked = nativeDesktop ? null : params.get('open')
   if (linked !== null) {
     const link = import('./project/openLink').then((m) => {
       m.forgetOpenParam()
@@ -814,9 +881,10 @@ else if (room) {
     })
   }
   // the desktop app booted to take a browser's project (Open in Desktop App; desktopHandoff.ts asks before importing)
-  const handoff = DESKTOP_SHELL ? params.get('handoff') : null
+  const handoff = nativeDesktop ? params.get('handoff') : null
   if (handoff) {
-    void import('./desktop/desktopHandoff')
+    void coreWasmReady
+      .then(() => import('./desktop/desktopHandoff'))
       .then((m) => m.receiveDesktopHandoff(store, handoff))
       .catch((e: unknown) => console.warn('[oip] taking the browser project failed', e))
   }

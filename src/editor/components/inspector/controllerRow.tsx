@@ -8,9 +8,10 @@
 // goes on that controller (TagSources.partController). When the tags disagree, the row says so and each field shows
 // its own picker, so the odd one out can be seen and moved.
 
-import { useContext } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PartInstance } from '../../../core/types'
+import type { TagVerdictIndex } from '../../program/tagVerdicts'
 import { commitControllerAssignment, tagControllers } from '../../program/assignController'
 import type { EditorStore } from '../../store/store'
 import { RevertSlot } from './fields'
@@ -51,6 +52,22 @@ export function ControllerScope({
   const one = shown && on.length === 1 ? spell(on[0]!) : undefined
   // a pick rewrites tags a running program's links were bound to, so it waits for Stop, as Assign to Controller does
   const s = store.getState()
+  // Every visible field reads the same worker answer. Keep the last one
+  // during drags and discard replies that belong to an earlier scene.
+  const [verdicts, setVerdicts] = useState<TagVerdictIndex>()
+  const check = firstTag === undefined ? undefined : sources?.check
+  const all = s.scene.parts
+  useEffect(() => {
+    if (!check || (!check.module && !check.source.trim())) return
+    let live = true
+    const timer = setTimeout(() => {
+      void import('../../program/tagVerdicts').then(async ({ programTagVerdicts }) => {
+        const answer = await programTagVerdicts(all, check)
+        if (live) setVerdicts(answer)
+      }).catch((e: unknown) => console.warn('[oip] checking the tag against the program failed', e))
+    }, 250)
+    return () => { live = false; clearTimeout(timer) }
+  }, [all, check, s.packageRev])
   const locked = s.running || s.readOnly
   const row = shown ? (
     <ControllerRow
@@ -64,7 +81,9 @@ export function ControllerScope({
   ) : null
   return (
     <ControllerRowContext.Provider value={row ? { above: firstTag!, row } : null}>
-      <TagSourcesContext.Provider value={sources && one !== undefined ? { ...sources, partController: one } : sources}>{children}</TagSourcesContext.Provider>
+      <TagSourcesContext.Provider value={sources && { ...sources, partController: one, verdicts: check?.module || check?.source.trim() ? verdicts : undefined }}>
+        {children}
+      </TagSourcesContext.Provider>
     </ControllerRowContext.Provider>
   )
 }

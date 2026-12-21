@@ -4,10 +4,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { slmpClientFromTags } from '../../core/io/slmpIo'
 import { FakeSlmpCpu } from '../../plc/link/slmpFakeCpu'
-import { CLIENT_POLL_MS, CLIENT_RETRY_MS, slmpLink, statusLine } from './externalPlc'
+import { CLIENT_POLL_MS, CLIENT_RETRY_MS, slmpLink, watchedPoints } from './externalPlc'
 import type { PlcIoHost } from './externalPlc'
+import type { PlcPollState } from './externalPlcStatus'
 import { ExternalPlcSlmpSession } from './slmpLink'
-import { DEFAULT_EXTERNAL_PLC } from '../store/storePrefs'
 
 /** A desktop socket in memory. `refuse` connects fail; `silent` stops the CPU answering; `hangUp` closes from its side. */
 function cpuSocket(cpu: FakeSlmpCpu) {
@@ -59,12 +59,54 @@ const TABLE = slmpClientFromTags({ host: '127.0.0.1', port: 5511 }, [{ name: 'M1
 /** Y0 and D200 come from the PLC, M10 and D100 travel to it. */
 const POINTS = ['Y0  read from the PLC', 'M10  written to the PLC', 'D100  REAL  written to the PLC', 'D200  read from the PLC']
 
+it('uses the native SLMP scheduler when available and retains read-only point directions', async () => {
+  const sock = cpuSocket(new FakeSlmpCpu({ size: 512 }))
+  let update!: (state: PlcPollState) => void
+  const latch = vi.fn()
+  sock.host.poll = {
+    start: async options => {
+      expect(options.protocol).toBe('slmp')
+      expect(options.points).toContainEqual(expect.objectContaining({ tag: 'Y0', code: 0x9d, dir: 'fromPlc' }))
+      expect(options.initial).toEqual({ M10: true })
+      return { id: 8, error: '' }
+    },
+    latch, onState(cb) { update = cb; return () => {} },
+  }
+  const session = slmpLink(sock.host, TABLE, [], () => {})
+  await session.start({ M10: true, Y0: true })
+  const event = { id: 8, connected: true, stale: false, sinceLastRequestMs: 0, error: null,
+    requests: { 0x0401: 7, 0x1401: 3 }, exceptions: 0, outputs: { Y0: true, D200: 45 } }
+  update(event)
+  expect(session.status()).toMatchObject({ mode: 'slmp', state: 'polling', requests: '7 read and 3 write requests', points: POINTS })
+  expect(session.exchange({ M10: false, Y0: false })).toEqual(event.outputs)
+  expect(latch).toHaveBeenCalledWith(8, { M10: false })
+  expect(sock.ctl.connects).toBe(0)
+  update({ ...event, refusing: true, error: 'refused' })
+  expect(session.status().state).toBe('starting')
+  await session.stop()
+})
+
 describe('a session with a MELSEC CPU over SLMP', () => {
   beforeEach(() => {
     vi.useFakeTimers()
   })
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('uses only reads in Watch mode even when the scene reports sensor values', async () => {
+    const cpu = new FakeSlmpCpu({ size: 512 })
+    const sock = cpuSocket(cpu)
+    const io = { ...TABLE, points: watchedPoints(TABLE.points).reverse() }
+    const session = new ExternalPlcSlmpSession(sock.host, io, [], () => {})
+    cpu.memory.M[10] = 1
+    cpu.setWord('D', 101, 0x3f40)
+    await session.start({ M10: false, D100: 99 })
+    expect(session.exchange({ M10: false })).toEqual({ Y0: false, M10: true, D100: 0.75, D200: 0 })
+    expect(cpu.jobs.map(j => [j.command, j.device, j.number])).toEqual([
+      [0x0401, 'Y', 0], [0x0401, 'M', 10], [0x0401, 'D', 100], [0x0401, 'D', 200],
+    ])
+    await session.stop()
   })
 
   it("connects, writes the scene's inputs and reads the program's outputs", async () => {
@@ -128,12 +170,9 @@ describe('a session with a MELSEC CPU over SLMP', () => {
     expect(session.status()).toMatchObject({ state: 'polling', stale: false })
   })
 
-  it('says what Play will do while the code loads, and what it carries', () => {
+  it('reports its points while starting', () => {
     const sock = cpuSocket(new FakeSlmpCpu())
     const link = slmpLink(sock.host, TABLE, [], () => {})
     expect(link.status()).toMatchObject({ mode: 'slmp', state: 'starting', points: POINTS })
-    const settings = { ...DEFAULT_EXTERNAL_PLC, mode: 'slmp' as const, slmpHost: '127.0.0.1', slmpPort: 5511 }
-    expect(statusLine(link.status(), false, settings)).toBe('Press Play to connect to the MELSEC CPU at 127.0.0.1:5511 over SLMP; the program here is not run while the PLC is.')
-    expect(statusLine(link.status(), false, { ...settings, slmpPort: 5000 })).toBe('Press Play to connect to the MELSEC CPU at 127.0.0.1 over SLMP; the program here is not run while the PLC is.')
   })
 })

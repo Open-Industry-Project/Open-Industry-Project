@@ -15,7 +15,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import type { ReactNode } from 'react'
 import { controllerSpelledAs, controllerTag, splitControllerTag } from '../../../core/io/controllerTag'
 import type { PlcTagList, PlcTagProtocol } from '../../links/externalPlc'
-import type { ProgramCheck, ProgramTag } from '../../program/tagVerdicts'
+import type { ProgramCheck, ProgramTag, TagVerdictIndex } from '../../program/tagVerdicts'
 import { loadProgramTags, programTagChoices, rankTagNames, tagMisfit } from './tagSuggest'
 import { defineMessages, t } from '../../../core/i18n'
 
@@ -57,6 +57,7 @@ const M = defineMessages('inspector.tagField', {
 export interface TagSources {
   /** the program with what it is compiled under: what a field suggests and says about its tag (program/tagVerdicts.ts) */
   check: ProgramCheck
+  verdicts?: TagVerdictIndex
   /** the PLC's tag list, when the link is OPC UA, ADS or EtherNet/IP and the list is of the PLC the settings name; else null */
   plc: Readonly<PlcTagList> | null
   /** the PLC's tags can be read from here (desktop app, a link that lists them, no run holding the link) */
@@ -122,6 +123,7 @@ export function TagField({
   sceneUses,
   written,
   stType,
+  length,
   dir,
   onCommit,
 }: {
@@ -133,11 +135,12 @@ export function TagField({
   labelExtra?: ReactNode
   extra?: ReactNode
   /** the tags the scene's parts hold, already filtered (not another type), with how many tag fields hold each */
-  sceneUses: ReadonlyMap<string, number>
+  sceneUses: (type?: string) => ReadonlyMap<string, number>
   /** the scene's tags some part writes, which a field the part reads cannot be driven through */
   written: ReadonlySet<string>
   /** the field's declared ST type, which the program's and the scene's suggestions match */
   stType?: string
+  length?: number
   /** which way the part uses the tag: the program variables that connect that way are listed first */
   dir?: 'in' | 'out'
   onCommit: (v: string) => void
@@ -147,8 +150,8 @@ export function TagField({
   const stored = splitControllerTag(value)
   // the part's Controller row: when it names one controller, an empty field's tag goes there
   const partController = sources?.partController
-  const startOn = (c: string | null, local: string): string | null => (local.trim() === '' ? (partController ?? null) : c)
-  const [controller, setController] = useState<string | null>(startOn(stored.controller, stored.local))
+  const startOn = stored.local.trim() === '' ? (partController ?? null) : stored.controller
+  const [controller, setController] = useState<string | null>(startOn)
   const controllerRef = useRef(controller)
   const named = sources?.controllers ?? []
   const choices = stored.controller !== null && !named.includes(stored.controller) ? [...named, stored.controller] : named
@@ -172,11 +175,10 @@ export function TagField({
 
   useEffect(() => {
     if (focused.current) return
-    const { controller: c, local } = splitControllerTag(value)
-    show(mixed ? '' : local)
-    controllerRef.current = mixed ? null : startOn(c, local)
+    show(mixed ? '' : stored.local)
+    controllerRef.current = mixed ? null : startOn
     setController(controllerRef.current)
-  }, [value, mixed, partController])
+  }, [stored.local, mixed, startOn])
   /** the tag a typed text stands for: on the picked controller, unless the text names one itself, which is then written
    *  as the controller is known (IEC names ignore case), so `cell2::` joins Cell2's tags */
   const full = (typed: string): string => {
@@ -242,7 +244,7 @@ export function TagField({
 
   const query = typed ? text : ''
   // the program and the PLC browse are the default controller's: a named controller's tag has no suggestions here
-  const sections = open && controller === null ? buildSections(query, sceneUses, programTags, stType, sources, dir, written) : []
+  const sections = open && controller === null ? buildSections(query, sceneUses(stType), programTags, stType, sources, dir, written, length) : []
   const rows = sections.flatMap((s) => s.rows)
   const activate = (row: Row): void => {
     if (row.kind === 'name') pick(row.name)
@@ -433,11 +435,12 @@ export function buildSections(
   sources: TagSources | null,
   dir?: 'in' | 'out',
   written: ReadonlySet<string> = new Set(),
+  length?: number,
 ): Section[] {
   const out: Section[] = []
   const taken = new Set<string>()
   const uses = new Map([...sceneUses].map(([name, n]) => [name.toLowerCase(), n]))
-  const choices = programTagChoices(program ?? [], stType)
+  const choices = programTagChoices(program ?? [], stType, length)
   const byName = new Map(choices.map((c) => [c.name, c]))
   // ranked by what is typed, then the ones that connect first, each half in the ranking's order
   const ranked = rankTagNames(query, choices.map((c) => c.name), Infinity).shown
@@ -448,10 +451,11 @@ export function buildSections(
     for (const n of shown) taken.add(n.toLowerCase())
     const rows: Row[] = shown.map((name) => {
       const misfit = misfitOf.get(name)
+      const choice = byName.get(name)!
       return {
         kind: 'name',
         name,
-        detail: byName.get(name)!.type,
+        detail: choice.length ? `${choice.type}[${choice.length}]` : choice.type,
         uses: uses.get(name.toLowerCase()) ?? 0,
         ...(misfit
           ? {

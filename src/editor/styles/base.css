@@ -5,8 +5,7 @@
   Light or Dark in Settings. A subtree that must stay dark whatever the theme (the HUD drawn over
   the 3D scene) says `color-scheme: dark` and every token inside it resolves dark.
 
-  A new rule names a token, or writes light-dark() itself; a bare colour paints one theme only.
-  appearance.test.ts fails on one, with the few deliberate exceptions listed there.
+  Use a token or light-dark() for new rules so each theme gets its own colour.
 */
 :root {
   color-scheme: light dark;
@@ -155,5 +154,16 @@ body {
   content: '';
   position: absolute;
   inset: -4px;
+}
+
+/* Code editors, IEC diagrams, the 3D viewport, numeric inputs and native window chrome stay left-to-right under RTL locales. */
+:root[dir='rtl'] .cm-editor,
+:root[dir='rtl'] .ld-scroll,
+:root[dir='rtl'] .sfc-chart,
+:root[dir='rtl'] .fbd-chart,
+:root[dir='rtl'] .viewport,
+:root[dir='rtl'] .app.native-shell .toolbar,
+:root[dir='rtl'] input[type='number'] {
+  direction: ltr;
 }
 

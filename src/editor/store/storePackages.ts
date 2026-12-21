@@ -325,7 +325,16 @@ export function updateFromApp(store: EditorStore, areas: LibraryAreas, packageId
     if (builtIn) fresh.set(p.id, withOrigin(builtIn, 'app', partFingerprint(builtIn)))
   }
   if (fresh.size === 0) return []
-  areas.history.dropPackages((id) => fresh.has(id))
+  replaceLibraryParts(store, areas.history, fresh)
+  void warmShippedAssets([...fresh.values()])
+  for (const pkg of fresh.values()) store.sharePackageChange(pkg, `Updated “${pkg.name}” to the app's version`)
+  persistUserPackages(store)
+  return [...fresh.keys()]
+}
+
+/** Older undo entries for these parts would overwrite the incoming versions. */
+export function replaceLibraryParts(store: EditorStore, history: UndoHistory, fresh: ReadonlyMap<string, PartPackage>): void {
+  history.dropPackages((id) => fresh.has(id))
   const errors = { ...store.getState().packageBuildErrors }
   for (const id of fresh.keys()) delete errors[id]
   store.setState({
@@ -334,10 +343,6 @@ export function updateFromApp(store: EditorStore, areas: LibraryAreas, packageId
     packageBuildErrors: errors,
   })
   for (const pkg of fresh.values()) registerPackage(pkg, true)
-  void warmShippedAssets([...fresh.values()])
-  for (const pkg of fresh.values()) store.sharePackageChange(pkg, `Updated “${pkg.name}” to the app's version`)
-  persistUserPackages(store)
-  return [...fresh.keys()]
 }
 
 /**

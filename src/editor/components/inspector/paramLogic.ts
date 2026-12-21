@@ -3,6 +3,8 @@
 
 import { clamp, isHexColor, isHexColorA, normalizeHexColorList, splitHexAlpha } from '../../../core/math'
 import { isRealBound, partParamSpecs } from '../../../core/packageParams'
+import { commsOn } from '../../../core/conveyor/conveyorDirection'
+import { MAX_PORT_LENGTH, portContains } from '../../../core/parts/tagPort'
 import { locatedVariables } from '../../../plc/locatedIndex'
 import { METRIC_DISPLAY, unitView, type DisplayUnits } from '../../../core/units'
 import type { BuildingWallRule, NumberParamSpec, ParamSpec, ParamValue, PartInstance, SdkPart } from '../../../core/types'
@@ -89,7 +91,7 @@ export function buildParamTooltip(
   noDefault = false,
 ): string {
   // a tag's first line says what it carries, as the row's badge does: `Speed tag · REAL, m/s`
-  const carries = spec.kind === 'tagRef' ? [spec.stType, spec.unit].filter(Boolean).join(', ') : ''
+  const carries = spec.kind === 'tagRef' ? [spec.length ? `${spec.stType}[${spec.length}]` : spec.stType, spec.unit].filter(Boolean).join(', ') : ''
   const lines: string[] = [carries ? `${label} · ${carries}` : label]
   if (desc) lines.push(desc)
   const meta: string[] = []
@@ -125,8 +127,61 @@ export interface SceneTagIndex {
   /** every distinct, non-empty tag bound on a `tagRef` param anywhere in the scene, sorted */
   suggestions: string[]
   signals: Map<string, TagSignal>
+  binding: (name: string, length?: number) => TagSignal | undefined
+  written: Set<string>
+  uses: (type?: string) => ReadonlyMap<string, number>
   /** the scene program's variable at each I/O address (plc/locatedIndex.ts), for a tag that is an address */
   located: Map<string, string>
+}
+
+function emptySignal(): TagSignal {
+  return { writers: 0, readers: 0, uses: 0, types: new Set<string>() }
+}
+
+function addSignal(total: TagSignal, other: TagSignal) {
+  total.uses += other.uses
+  total.readers += other.readers
+  total.writers += other.writers
+  for (const type of other.types) total.types.add(type)
+  return total
+}
+
+// Only explicitly wired cells need names. Count the arrays reaching each cell
+// from the highest index down, then count the cells in each array prefix.
+function indexOverlaps(signals: Map<string, TagSignal>, arrays: Map<string, Map<number, TagSignal>>) {
+  if (!arrays.size) return
+  const cells = new Map<string, { index: number; tag: string; own: TagSignal }[]>()
+  for (const [tag, own] of signals) {
+    if (!tag.endsWith(']')) continue
+    const base = tag.slice(0, tag.lastIndexOf('['))
+    if (!arrays.has(base) || !portContains(base, MAX_PORT_LENGTH, tag)) continue
+    const points = cells.get(base) ?? []
+    points.push({ index: Number(tag.slice(base.length + 1, -1)), tag, own })
+    cells.set(base, points)
+  }
+  for (const [base, ranges] of arrays) {
+    const points = cells.get(base) ?? []
+    if (!points.length && ranges.size === 1) {
+      if (!signals.has(base)) signals.set(base, ranges.values().next().value!)
+      continue
+    }
+    const lengths = [...ranges.keys()].sort((a, b) => a - b)
+    points.sort((a, b) => a.index - b.index)
+    const total = emptySignal()
+    let remaining = lengths.length
+    for (let i = points.length - 1; i >= 0; i--) {
+      const { index, tag, own } = points[i]!
+      while (remaining && lengths[remaining - 1]! > index) addSignal(total, ranges.get(lengths[--remaining]!)!)
+      if (total.uses) signals.set(tag, addSignal(addSignal(emptySignal(), own), total))
+    }
+    while (remaining) addSignal(total, ranges.get(lengths[--remaining]!)!)
+    let i = 0
+    for (const length of lengths) {
+      while (i < points.length && points[i]!.index < length) addSignal(total, points[i++]!.own)
+      ranges.set(length, addSignal(emptySignal(), total))
+    }
+    if (!signals.has(base)) signals.set(base, total)
+  }
 }
 
 /**
@@ -139,26 +194,70 @@ export interface SceneTagIndex {
  */
 export function buildSceneTagIndex(allParts: readonly PartInstance[], program = ''): SceneTagIndex {
   const signals = new Map<string, TagSignal>()
+  const arrays = new Map<string, Map<number, TagSignal>>()
   for (const p of allParts) {
+    if (p.type === 'part' && !commsOn(p)) continue
     for (const s of partParamSpecs(p)) {
       if (s.kind !== 'tagRef') continue
-      const v = (p.params as unknown as Record<string, ParamValue>)[s.key]
-      if (typeof v !== 'string' || v === '') continue
-      const entry = signals.get(v) ?? { writers: 0, readers: 0, uses: 0, types: new Set<string>() }
+      const v = (p.params as unknown as Record<string, ParamValue>)[s.key] ?? s.default
+      const name = typeof v === 'string' ? v.trim() : ''
+      if (!name) continue
+      const entry = (s.length ? arrays.get(name)?.get(s.length) : signals.get(name)) ?? emptySignal()
       entry.uses++
       if (s.dir === 'out') entry.writers++
       else if (s.dir === 'in') entry.readers++
       if (s.stType) entry.types.add(s.stType)
-      signals.set(v, entry)
+      if (s.length) {
+        const ranges = arrays.get(name) ?? new Map<number, TagSignal>()
+        ranges.set(s.length, entry)
+        arrays.set(name, ranges)
+      } else signals.set(name, entry)
     }
   }
-  return { suggestions: [...signals.keys()].sort(), signals, located: locatedVariables(program) }
+  indexOverlaps(signals, arrays)
+  function binding(name: string, length?: number) {
+    return length ? arrays.get(name)?.get(length) : signals.get(name)
+  }
+  const suggestions = [...signals.keys()].sort()
+  const written = new Set(suggestions.filter(name => signals.get(name)!.writers))
+  const byType = new Map<string | undefined, Map<string, number>>()
+  // The picker needs counts only while open. A wide script can have a
+  // distinct tag on every port, all reading the same few type indexes.
+  function uses(type?: string) {
+    let matches = byType.get(type)
+    if (!matches) {
+      matches = new Map()
+      for (const name of suggestions) {
+        const signal = signals.get(name)!
+        if (!type || !signal.types.size || signal.types.has(type)) matches.set(name, signal.uses)
+      }
+      byType.set(type, matches)
+    }
+    return matches
+  }
+  return { suggestions, signals, binding, written, uses, located: locatedVariables(program) }
+}
+
+const byKey = new WeakMap<readonly ParamSpec[], Map<string, ParamSpec>>()
+
+function indexed(specs: readonly ParamSpec[]) {
+  let fields = byKey.get(specs)
+  if (!fields) {
+    fields = new Map(specs.map(s => [s.key, s]))
+    if (Object.isFrozen(specs)) byKey.set(specs, fields)
+  }
+  return fields
+}
+
+function partField(part: PartInstance, key: string) {
+  const fields = partParamSpecs(part)
+  return Object.isFrozen(fields) ? indexed(fields).get(key) : fields.find(s => s.key === key)
 }
 
 /** The spec a part itself declares for `key`. A selection of different kinds shows the first kind's spec, and the
  *  others may declare another default (sharedSpecs). Falls back to `shown` for a key the part doesn't declare. */
 export function ownSpec(part: PartInstance, shown: ParamSpec): ParamSpec {
-  return partParamSpecs(part).find((s) => s.key === shown.key) ?? shown
+  return partField(part, shown.key) ?? shown
 }
 
 /** what a part with no stored value for this param takes: a boolean's `whenAbsent`, else the default */
@@ -170,7 +269,7 @@ export function absentValue(spec: ParamSpec): ParamValue {
 function partValue(part: PartInstance, key: string): ParamValue | undefined {
   const v = (part.params as unknown as Record<string, ParamValue>)[key]
   if (v !== undefined) return v
-  const spec = partParamSpecs(part).find((s) => s.key === key)
+  const spec = partField(part, key)
   return spec ? absentValue(spec) : undefined
 }
 
@@ -271,25 +370,27 @@ export function sharedSpecs(kinds: readonly SelectionKindSpecs[]): ParamSpec[] {
   const [first, ...others] = kinds
   if (!first) return []
   if (others.length === 0) return [...first.editable]
-  const sameEverywhere = (spec: ParamSpec, pick: (k: SelectionKindSpecs) => readonly ParamSpec[]) => {
+  const firstAll = indexed(first.all)
+  const peers = others.map(k => ({ all: indexed(k.all), editable: indexed(k.editable) }))
+  const sameEverywhere = (spec: ParamSpec, pick: keyof SelectionKindSpecs) => {
     const meaning = specMeaning(spec)
-    return others.every((k) => {
-      const o = pick(k).find((s) => s.key === spec.key)
+    return peers.every((k) => {
+      const o = k[pick].get(spec.key)
       return !!o && specMeaning(o) === meaning
     })
   }
   const out: ParamSpec[] = []
   for (const spec of first.editable) {
-    if (!sameEverywhere(spec, (k) => k.editable)) continue
+    if (!sameEverywhere(spec, 'editable')) continue
     const refsMatch = specReferences(spec).every((key) => {
-      const ref = first.all.find((s) => s.key === key)
-      return !!ref && sameEverywhere(ref, (k) => k.all)
+      const ref = firstAll.get(key)
+      return !!ref && sameEverywhere(ref, 'all')
     })
     if (!refsMatch) continue
     if (spec.kind === 'number') {
-      const peers = others.map((k) => k.editable.find((s) => s.key === spec.key) as typeof spec)
-      const min = Math.max(spec.min, ...peers.map((s) => s.min))
-      const max = Math.min(spec.max, ...peers.map((s) => s.max))
+      const numbers = peers.map((k) => k.editable.get(spec.key) as typeof spec)
+      const min = Math.max(spec.min, ...numbers.map((s) => s.min))
+      const max = Math.min(spec.max, ...numbers.map((s) => s.max))
       if (min > max) continue
       out.push(min === spec.min && max === spec.max ? spec : { ...spec, min, max })
     } else {
@@ -299,10 +400,17 @@ export function sharedSpecs(kinds: readonly SelectionKindSpecs[]): ParamSpec[] {
   return out
 }
 
-/** two numberList tables equal within float epsilon (drift-matching a shape-preset enum against its rows) */
-export function rowsEqual(a: readonly (readonly number[])[], b: readonly (readonly number[])[]): boolean {
-  if (a.length !== b.length) return false
-  return a.every((r, i) => r.length === b[i]!.length && r.every((v, j) => Math.abs(v - b[i]![j]!) < 1e-6))
+export { rowsEqual } from '../../../core/packageParams'
+
+/** Page the filtered list before mounting fields. A request from a rig node
+ * can jump to a parameter by key, even outside the first page. */
+export function fieldPage(specs: readonly ParamSpec[], page: number | string) {
+  const size = 100
+  const requested = typeof page === 'string' ? Math.floor(specs.findIndex(s => s.key === page) / size) : page
+  const last = Math.max(0, Math.ceil(specs.length / size) - 1)
+  const index = clamp(requested, 0, last)
+  const start = index * size
+  return { fields: last ? specs.slice(start, start + size) : specs, index, start, last }
 }
 
 /** nested inspector section built from "Group/Subgroup" param paths */

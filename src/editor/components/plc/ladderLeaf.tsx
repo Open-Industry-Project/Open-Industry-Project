@@ -14,9 +14,9 @@ import { elementAt, insertItem, type LadderSel } from '../../../plc/ladder/ladde
 import { builtinFbInfo } from '../../../plc/ladder/ladder'
 import { catalogSignature, insertCatalogEntry, ladderCatalog, type CatalogEntry } from '../../../plc/ladder/ladderCatalog'
 import { rankByWanted } from '../../../plc/ladder/ladderComplete'
-import { connectPin, fieldsOf, fieldWants, iecTypes, setField, typeAt, IEC_LEAVES, IEC_REFS } from '../../../plc/ladder/ladderLeaves'
+import { connectPin, fieldsOf, fieldWants, iecTypes, setField, typeAt, visibleDeclarations, IEC_LEAVES, IEC_REFS } from '../../../plc/ladder/ladderLeaves'
 import { declareInstance, newItem, operandProblem, parseRungText, printElements, printRung, readLadder, writeLadder, type LadderRoutine, type NewItem, type RungElement, type RungItem } from '../../../plc/ladder/ladderRungs'
-import { listTags, sectionDeclarations, type TagRow, type TagScope } from '../../../plc/tags'
+import { listTags, sectionDeclarations, tagScopes, type TagRow, type TagScope } from '../../../plc/tags'
 import type { Diagnostic, TagValue } from '../../../plc/types'
 import { listUdts } from '../../../plc/udt'
 import { LadderVariables } from './LadderVariables'
@@ -46,12 +46,12 @@ const M = defineMessages('ladderLeaf', {
   groupMath: 'Math',
   mathTitle: '{name}: runs while the rung is on (EN), its result goes where OUT points, and the rung carries on (ENO)',
   groupCompare: 'Comparisons',
-  compareTitle: '{name}: starts the rung with IN1 {op} IN2, so it goes first on the rung, with contacts, blocks and coils after it',
+  compareTitle: '{name} passes power when IN1 {op} IN2',
   tipStarts: '{head}: its result starts the rung, so it stands at the left rail',
+  tipSeries: '{head} passes power when the incoming link is on and the result is TRUE',
   tipFunction: '{head}: runs while the rung is on (EN), passes it on (ENO)',
   tipBlock: '{head}: a {type} on the rung',
   elementGone: 'That element is no longer there',
-  sectionGone: 'That section is no longer there',
   inPou: 'in {pou}',
   inPouBesideSt: 'in {pou}, beside Structured Text',
   theProgram: 'the program',
@@ -114,6 +114,8 @@ export interface BoxShape {
   rows: BoxRow[]
   /** it starts the rung: nothing leads into it, and it is lit by what it returns (a comparison) */
   starts: boolean
+  /** A BOOL result carries the outgoing link. */
+  condition: boolean
   tip: string
 }
 
@@ -176,7 +178,7 @@ interface Entry extends PaletteEntry {
 }
 
 /** A block from the standard library, on a rung of its own. */
-const blockEntry = (type: 'TON' | 'TOF' | 'TP' | 'CTU' | 'CTD' | 'CTUD' | 'R_TRIG' | 'F_TRIG' | 'SR' | 'RS'): Entry => ({
+const blockEntry = (type: 'TON' | 'TOF' | 'TP' | 'CTU' | 'CTD' | 'CTUD' | 'R_TRIG' | 'F_TRIG' | 'SR' | 'RS' | 'SEMA'): Entry => ({
   key: type,
   label: type,
   title: M.blockTitle,
@@ -187,7 +189,7 @@ const blockEntry = (type: 'TON' | 'TOF' | 'TP' | 'CTU' | 'CTD' | 'CTUD' | 'R_TRI
 /** The element bar's tabs: what a rung is mostly made of first, then the blocks and the functions. Each tab is a
  *  handful of named groups rather than one run of chips, because the difference between them is the thing an author
  *  needs to see without hovering: a contact reads a variable and a coil writes one; a function runs on the rung's
- *  power and a comparison starts the rung. Drawn one boxed group per kind (.ld-pal-group). */
+ *  power and a comparison tests it. Drawn one boxed group per kind (.ld-pal-group). */
 /** `tab` is the tab's stable key (its test id); `label`s and entry titles are message ids, resolved where the bar
  *  renders. */
 const PALETTE: readonly { tab: string; label: MessageId; groups: readonly { label: MessageId; items: readonly Entry[] }[] }[] = [
@@ -223,7 +225,7 @@ const PALETTE: readonly { tab: string; label: MessageId; groups: readonly { labe
     groups: [
       { label: M.groupTimers, items: (['TON', 'TOF', 'TP'] as const).map(blockEntry) },
       { label: M.groupCounters, items: (['CTU', 'CTD', 'CTUD'] as const).map(blockEntry) },
-      { label: M.groupEdges, items: (['R_TRIG', 'F_TRIG', 'SR', 'RS'] as const).map(blockEntry) },
+      { label: M.groupEdges, items: (['R_TRIG', 'F_TRIG', 'SR', 'RS', 'SEMA'] as const).map(blockEntry) },
     ],
   },
   {
@@ -279,8 +281,9 @@ function boxRows(el: Box): PinRow[] {
     rung: p.value === null || (!bare && p.out && leaves(p.name)),
   }))
   const out = el.resolved?.output
+  if (el.result && el.resolved?.input === 'EN') rows.unshift({ name: 'EN', value: null, out: false, field: -1, rung: true })
   if (out && !rows.some((r) => r.rung && r.out && leaves(r.name))) rows.push({ name: out, value: null, out: true, field: -1, rung: true })
-  if (el.func || !el.resolved) return rows
+  if (!el.resolved || (el.func && !el.resolved.outputs)) return rows
   // every pin the block's type declares (lowering lists them, a program's own block's too), whether written or not
   const fb = builtinFbInfo(el.resolved.type)
   const inputs = el.resolved.inputs ?? fb?.inputs.map((p) => p.name) ?? []
@@ -312,7 +315,7 @@ function shape(el: RungItem): LeafShape {
       rung: r.rung,
       ...(r.open ? { connect: { pin: r.name, out: r.out } } : {}),
       // the pin the rung feeds a block by carries the power that reaches it: a block's image holds no inputs
-      watch: r.value !== null ? r.value : first && r.out ? (el.result ?? '') : el.func || (r.open && !r.out) ? null : r.rung && !r.out ? 'pin' : `${el.head}.${r.name}`,
+      watch: r.value !== null ? r.value : el.result && r.out && r.rung ? el.result : r.rung && !r.out ? 'pin' : el.func || !r.out ? null : `${el.head}.${r.name}`,
     }))
     return {
       kind: 'box',
@@ -321,7 +324,8 @@ function shape(el: RungItem): LeafShape {
       instance: el.func ? null : { field: 0, text: el.head },
       rows,
       starts: first,
-      tip: first ? t(M.tipStarts, { head: el.head }) : el.func ? t(M.tipFunction, { head: el.head }) : t(M.tipBlock, { head: el.head, type: title }),
+      condition: !!el.result,
+      tip: first ? t(M.tipStarts, { head: el.head }) : el.result ? t(M.tipSeries, { head: el.head }) : el.func ? t(M.tipFunction, { head: el.head }) : t(M.tipBlock, { head: el.head, type: title }),
     }
   }
   if (el.type === 'contact') {
@@ -344,8 +348,7 @@ function powerOut(el: RungItem, pin: Power, valueOf: ValueOf): Power {
       return typeof v === 'boolean' ? pin && (el.mode === 'closed' ? !v : v) : false
     }
     case 'box': {
-      // a function that starts the rung: what it returned this scan, which lowering keeps in a temporary
-      if (starts(el)) return valueOf(el.result ?? '') === true
+      if (el.result) return pin && valueOf(el.result) === true
       const out = el.resolved?.output
       if (el.func || !out || out.toUpperCase() === 'ENO') return pin
       return valueOf(`${el.head}.${out}`) === true
@@ -356,7 +359,7 @@ function powerOut(el: RungItem, pin: Power, valueOf: ValueOf): Power {
 function watchTexts(el: RungItem): string[] {
   if (el.type !== 'box') return el.type === 'contact' && el.edge ? [el.operand, el.edge] : [el.operand] // an edge contact passes on a temporary
   const out: string[] = []
-  if (el.result) out.push(el.result) // a function that starts the rung is lit by what it returned
+  if (el.result) out.push(el.result)
   const pin = el.resolved?.output
   if (pin) out.push(`${el.head}.${pin}`) // the pin the rung leaves a block by
   for (const row of boxRows(el)) out.push(row.value ?? `${el.head}.${row.name}`)
@@ -371,21 +374,26 @@ function isPlace(el: RungItem, field: number): boolean {
   return el.pins.filter((p) => p.value !== null)[field - 1]?.out ?? false
 }
 
-function writeField(source: string, routine: number, at: LadderSel, field: number, text: string): { source: string } | { error: string } {
+type FieldEdit = { source: string } | { rename: { scope: TagScope; from: string; to: string } } | { error: string }
+
+function writeField(source: string, routine: number, at: LadderSel, field: number, text: string): FieldEdit {
   const r = readLadder(source)[routine]
   const el = r && elementAt(r.rungs, at)
   if (!r || !el || el.type === 'branch') return { error: t(M.elementGone) }
   const problem = operandProblem(text, isPlace(el, field))
   if (problem) return { error: problem }
-  const was = fieldsOf(el)[field] ?? ''
-  let next = source
-  // a block renamed: its declaration follows, when the new name is free and the old one was declared
-  if (el.type === 'box' && !el.func && field === 0 && IDENT.test(was) && IDENT.test(text) && !new RegExp(`\\b${text}\\s*:`, 'i').test(source)) {
-    next = source.replace(new RegExp(`\\b${was}(\\s*):`, 'i'), `${text}$1:`)
+  // Choosing an existing instance changes just this call. A fresh name renames the
+  // declaration through the panel so the other calls and scene wiring follow it.
+  if (el.type === 'box' && !el.func && field === 0 && IDENT.test(text)) {
+    const visible = visibleDeclarations(listTags(source), r.pou)
+    const row = visible.get(el.head.toUpperCase())
+    if (row && !visible.has(text.toUpperCase())) {
+      const block = builtinFbInfo(row.type) || tagScopes(source).some(({ scope, kind }) =>
+        kind === 'functionBlock' && scope.kind === 'pou' && scope.name.toUpperCase() === row.type.toUpperCase())
+      if (block) return { rename: { scope: row.scope, from: row.name, to: text } }
+    }
   }
-  const rr = readLadder(next)[routine]
-  if (!rr) return { error: t(M.sectionGone) }
-  return { source: writeLadder(next, routine, setField(rr.rungs, at, field, text)) }
+  return { source: writeLadder(source, routine, setField(r.rungs, at, field, text)) }
 }
 
 /** What a box in routine `routine` can be (plc/ladder/ladderCatalog.ts): its POU's own blocks and functions, then the library. */
@@ -395,7 +403,7 @@ function catalogFor(source: string, routine: number): CatalogEntry[] {
 
 /** A palette element, or a picker's box (`box:<name>`), onto the rung. Every box goes through the catalogue
  *  (ladderCatalog.ts `insertCatalogEntry`): a block gets an instance of its own, named and declared in its POU in the
- *  same edit, and a condition goes to the front of the rung. */
+ *  same edit. */
 function insert(source: string, routine: number, at: LadderSel, key: string): Inserted | null {
   const entry = ENTRIES.get(key)
   if (entry && (entry.item.kind === 'contact' || entry.item.kind === 'coil')) {

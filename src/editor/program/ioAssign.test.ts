@@ -1,18 +1,20 @@
 // "Assign I/O" and "Import I/O list" over a scene (editor/program/ioAssign.ts): which parts follow their tag onto
 // its new address, which are left alone, and what the report says happened.
 
-import initJolt from 'jolt-physics'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import initContacts from '../../sim/contactModule'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { registerPackage, unregisterPackage } from '../../core/parts/partRegistry'
+import * as tagPort from '../../core/parts/tagPort'
 import { SCENE_VERSION } from '../../core/types'
 import type { PartPackage } from '../../core/parts/partPackage'
 import type { PartInstance, SceneJSON, SdkPart } from '../../core/types'
 import { buildPackage } from '../../sim/buildPackage'
 import { assignIo, importIoList, ioListCsv, ioTargetFor, reportSummary } from './ioAssign'
 import { DEFAULT_EXTERNAL_PLC } from '../store/storePrefs'
+import { deriveClientIo, deriveExternalIo } from '../links/externalPlc'
 import { parseIoList } from '../../plc/ioAssign'
 
-await initJolt()
+await initContacts()
 
 const SENSOR = `
 definePart({
@@ -53,6 +55,79 @@ const PROGRAM = `VAR
   Run : BOOL;
 END_VAR
 Run := NOT Eye;`
+
+describe('assigning scalar points beside array ports', () => {
+  beforeAll(() => {
+    registerPackage(buildPackage({ id: 'test.bank', name: 'Bank', geometry: BOX }, `oip Bank {
+      input eyes: [bool; 10000] = "Eyes";
+      input reset: bool = "Reset";
+      output lamps: [bool; 10000] = "Lamps";
+      for i in 0..len(eyes) { write lamps[i] = eyes[i] && !reset; }
+    }`), true)
+    registerPackage(buildPackage({ id: 'test.sensor', name: 'Sensor', commsParam: 'enableComms', geometry: BOX }, SENSOR), true)
+  })
+  afterAll(() => {
+    unregisterPackage('test.bank')
+    unregisterPackage('test.sensor')
+  })
+
+  it('reports whole ports and signed or high indices without consuming a packed bit', () => {
+    const s = scene(
+      part('bank', 'test.bank', { lamps: 'Lights' }),
+      part('low', 'test.sensor', { enableComms: true, tag: 'Cells[-3].Done' }),
+      part('high', 'test.sensor', { enableComms: true, tag: 'Lights[9999]' }),
+      part('point', 'test.sensor', { enableComms: true, tag: '%IX6.0' }),
+      part('next', 'test.sensor', { enableComms: true, tag: 'Done' }),
+    )
+    const source = 'VAR\n  Lights : ARRAY[0..9999] OF BOOL;\n  Reset : BOOL;\nEND_VAR'
+    const edit = assignIo(s, source, ioTargetFor({ mode: 'poll', inputBase: 3, outputBase: 5 }))
+    expect(edit.report.assigned).toEqual([
+      { name: 'Reset', address: '%QX10.0', parts: 1 },
+      { name: 'Done', address: '%IX6.1', parts: 1 },
+    ])
+    expect(edit.report.skipped.map(row => row.name).sort()).toEqual(['Cells[-3].Done', 'Eyes', 'Lights', 'Lights[9999]'])
+    expect(edit.source).toContain('Lights : ARRAY[0..9999] OF BOOL;')
+    expect(edit.source).not.toMatch(/\] AT /)
+    expect(params(edit.scene!, 'bank')).toEqual({ lamps: 'Lights', reset: '%QX10.0' })
+    expect(params(edit.scene!, 'low').tag).toBe('Cells[-3].Done')
+    expect(params(edit.scene!, 'high').tag).toBe('Lights[9999]')
+    const csv = ioListCsv(edit.scene!, edit.source, '', { ...DEFAULT_EXTERNAL_PLC, mode: 'poll', inputBase: 3, outputBase: 5 })
+    expect(csv).toContain('Reset,%QX10.0,BOOL,PLC output')
+    expect(csv).toContain('Done,%IX6.1,BOOL,PLC input')
+    expect(csv).not.toMatch(/Cells\[|Lights\[|Eyes\[/)
+    const back = importIoList(edit.scene!, edit.source, csv, ioTargetFor({ mode: 'poll', inputBase: 3, outputBase: 5 }))
+    expect(back.report.skipped).toEqual([])
+    expect(back.report.assigned.map(row => row.name).sort()).toEqual(['Done', 'Reset'])
+    expect(back.scene).toBeNull()
+    expect(back.source).toBe(edit.source)
+  })
+
+  it('reserves array bases and rejects indexed CSV rows even beside a valid scalar name', () => {
+    const s = scene(
+      part('bank', 'test.bank', { eyes: 'Beam', lamps: '', reset: 'Reset' }),
+      part('high', 'test.sensor', { enableComms: true, tag: 'Cells[9999]' }),
+      part('base', 'test.sensor', { enableComms: true, tag: 'cells' }),
+    )
+    const csv = 'Tag,Address,Description\nBEAM,%QX0.0,Reset\nCells[9999],%QX0.1,Reset\nCells,%IX0.2,Sensor'
+    const edit = importIoList(s, 'VAR\n  Reset : BOOL;\nEND_VAR', csv)
+    expect(edit.report.assigned).toEqual([])
+    expect(edit.report.skipped.map(row => row.name)).toEqual(['BEAM', 'Cells[9999]', 'Cells'])
+    expect(edit.scene).toBeNull()
+    expect(edit.source).not.toContain(' AT ')
+    expect(assignIo(s, '').report.assigned).toEqual([{ name: 'Reset', address: '%QX0.0', parts: 1 }])
+  })
+
+  it('exports the addressed reset bit without visiting named array elements', () => {
+    const s = scene(part('bank', 'test.bank', { reset: '%QX0.0' }))
+    const expand = vi.spyOn(tagPort, 'portTags')
+    try {
+      expect(ioListCsv(s, 'VAR Reset AT %QX0.0 : BOOL; END_VAR')).toContain('Reset,%QX0.0,BOOL,PLC output,coil 0,Bank.reset')
+      expect(expand).not.toHaveBeenCalled()
+    } finally {
+      expand.mockRestore()
+    }
+  })
+})
 
 describe('assigning I/O over a scene', () => {
   beforeAll(() => {
@@ -228,9 +303,66 @@ describe('exporting the I/O list', () => {
     expect(row).toBe('Run,%QX0.0,BOOL,PLC output,coil 0,"Belt, upper.runTag + Belt 2.runTag"')
   })
 
+  it('exports the same typed points and overlap winners as both Modbus links', () => {
+    const pkg = buildPackage({ id: 'test.typed', name: 'Typed', geometry: BOX }, `oip Typed {
+      input ready: bool = "%QX0.0";
+      input quantity: int = "%QW12";
+      input count: dint = "%QD10";
+      input speed: real = "%QD11";
+      input overlap: int = "%QW20";
+      input packed: int = "%QW0";
+      input remote: int = "Cell::%QW1";
+      input flags: [bool; 1] = "Flags";
+      output sent: dint = "%ID1";
+      write sent = count;
+    }`)
+    registerPackage(pkg, true)
+    try {
+      const s = scene(
+        part('bank', pkg.id, { ready: ' %q00.0 ', flags: '%QX0.0' }),
+        part('badDirection', 'test.sensor', { enableComms: true, tag: '%QX0.0' }),
+        part('badSize', 'test.motor', { enableComms: true, runTag: '%QW12' }),
+        part('disabled', 'test.motor', { enableComms: false, runTag: '%QX0.1' }),
+      )
+      const poll = { ...DEFAULT_EXTERNAL_PLC, mode: 'poll' as const }
+      for (const settings of [DEFAULT_EXTERNAL_PLC, poll]) {
+        const csv = ioListCsv(s, '', '', settings)
+        const link = settings.mode === 'poll' ? deriveClientIo(s.parts, settings) : deriveExternalIo(s.parts, settings)
+        const points = csv.trim().split('\n').slice(1).map(line => line.split(',').slice(1, 3))
+        expect(points).toEqual(link.io.points.map(p => [p.tag, p.type ?? 'BOOL']))
+        expect(csv).toContain('%QD10,DINT,PLC output')
+        expect(csv).toContain('%QD11,REAL,PLC output')
+        expect(csv).toContain('%ID1,DINT,PLC input')
+        expect(csv).toContain('%QW12,INT,PLC output')
+        expect(csv).not.toMatch(/\.flags|Sensor|Motor|%QW1,|%QW20,/)
+      }
+    } finally {
+      unregisterPackage(pkg.id)
+    }
+  })
+
   it('leaves the Tag blank when the program declares nothing at that address', () => {
     const bare = scene(part('eye', 'test.sensor', { enableComms: true, tag: '%IX0.0' }, { name: 'Eye' }))
     expect(ioListCsv(bare, '').trim().split('\n')[1]).toBe(',%IX0.0,BOOL,PLC input,discrete input 0,Eye.tag')
+    const back = importIoList(bare, '', ioListCsv(bare, ''))
+    expect(back.report.skipped).toEqual([])
+    expect(back.report.assigned).toEqual([])
+    expect(back.scene).toBeNull()
+    expect(back.source).toBe('')
+    expect(importIoList(bare, '', 'Tag,Address\n,%IX0.1').report.skipped).toHaveLength(1)
+    expect(importIoList(bare, 'VAR Eye AT %IX0.0 : BOOL; END_VAR', 'Tag,Address\n,%IX0.0').report.skipped).toHaveLength(1)
+  })
+
+  it('round trips multiline device names without interpreting their contents as mappings', () => {
+    const s = scene(part('eye', 'test.sensor', { enableComms: true, tag: '%IX0.0' }, { name: 'Entry\t"eye"\nRun,%QX4.0' }))
+    const source = 'VAR Eye AT %IX0.0 : BOOL; END_VAR'
+    const csv = ioListCsv(s, source, 'Test\nRun,%QX4.1')
+    expect(csv).toContain('"Entry\t""eye""\nRun,%QX4.0.tag"')
+    const back = importIoList(s, source, csv)
+    expect(back.report.assigned).toEqual([{ name: 'Eye', address: '%IX0.0', parts: 1 }])
+    expect(back.report.skipped).toEqual([])
+    expect(back.scene).toBeNull()
+    expect(back.source).toBe(source)
   })
 
   it('says so rather than handing over an empty file', () => {

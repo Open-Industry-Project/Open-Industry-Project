@@ -1,0 +1,51 @@
+.machine-settings {
+  margin: 10px 0;
+  padding: 10px 0;
+  border-block: 1px solid var(--line-soft);
+}
+.machine-settings-head, .machine-settings-actions, .machine-setting, .machine-setting-number {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.machine-settings-head, .machine-settings-actions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.machine-settings form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  margin-top: 9px;
+}
+.machine-setting label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.machine-setting :is(input:not([type=checkbox]), select), .machine-setting-number input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.machine-setting input[type=checkbox] { justify-self: start; }
+.machine-setting-number span { flex: none; max-width: 45%; color: var(--text-dim); font-size: 11px; }
+.machine-settings :is(button, select, input:not([type=checkbox])) {
+  border: 1px solid var(--divider);
+  border-radius: 4px;
+  padding: 4px 6px;
+  font: inherit;
+  color: inherit;
+  background: light-dark(white, #242629);
+}
+.machine-settings button { font-size: 11px; cursor: pointer; }
+.machine-settings button:disabled { opacity: .5; cursor: default; }
+.machine-settings button:not(:disabled):hover { border-color: currentColor; }
+.machine-settings .props-ok { background: #207444; color: white; }
+.machine-settings-actions > :first-child { margin-right: auto; }
+.machine-settings :invalid:not(form) { border-color: var(--warn); }

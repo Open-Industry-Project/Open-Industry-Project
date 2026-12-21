@@ -21,7 +21,7 @@
 // faulted), every variable reads BadOutOfService and a write is refused: a SCADA must not show a motor
 // running on a line that is not. The nodes stay, so a client's subscriptions survive Stop and Play.
 //
-// The server is the desktop shell's (apps/desktop/opcUaServer.cjs, node-opcua); a browser tab cannot
+// The server is the desktop shell's (`window.oipOpcUaServer`); a browser tab cannot
 // listen on a port, so there the host is null and the option is not offered. src/plc/DEVICE-IO.md has the design.
 
 import type { TagValue, VarInfo } from '../../plc/types'
@@ -75,8 +75,8 @@ export function desktopOpcUaServerHost(): OpcUaServerHost | null {
 
 /** A 64-bit integer is not published: a node's value crosses to the shell as a number, which holds one exactly only
  *  up to 2^53. */
-type WideType = 'LINT' | 'ULINT' | 'LWORD'
-const isWide = (t: VarInfo['type']): t is WideType => t === 'LINT' || t === 'ULINT' || t === 'LWORD'
+type WideType = 'LINT' | 'ULINT' | 'LWORD' | 'LTIME' | 'LDATE' | 'LTOD' | 'LDT'
+const isWide = (t: VarInfo['type']): t is WideType => t === 'LINT' || t === 'ULINT' || t === 'LWORD' || t === 'LTIME' || t === 'LDATE' || t === 'LTOD' || t === 'LDT'
 
 const BUILTIN_OF: Record<Exclude<VarInfo['type'], WideType>, number> = {
   BOOL: 1,
@@ -100,6 +100,10 @@ const BUILTIN_OF: Record<Exclude<VarInfo['type'], WideType>, number> = {
   DT: 11,
   STRING: 12,
   WSTRING: 12,
+  USTRING: 12,
+  CHAR: 12,
+  WCHAR: 12,
+  UCHAR: 12,
   // an enumeration is an integer at run time
   ENUM: 4,
 }
@@ -152,22 +156,29 @@ export interface PublishedProgram {
  * the next scan takes the scene's value again. Names are compared as IEC compares them, ignoring case.
  */
 export function publishedVariables(program: PublishedProgram, sceneFeeds: ReadonlySet<string>): ServerNode[] {
-  const fed = new Set([...sceneFeeds].map((n) => (program.aliases?.get(n) ?? n).toLowerCase()))
+  return variablesOf(program, sceneNames(program, sceneFeeds))
+}
+
+function sceneNames(program: PublishedProgram, sceneFeeds: ReadonlySet<string>): ReadonlySet<string> {
+  return new Set([...sceneFeeds].map((n) => (program.aliases?.get(n) ?? n).toLowerCase()))
+}
+
+function variablesOf(program: PublishedProgram, fed: ReadonlySet<string>): ServerNode[] {
   const out: ServerNode[] = []
-  for (const [name, value] of Object.entries(program.watch)) {
+  forEachWatchValue(program.watch, (name, value) => {
     const info = program.varInfo(name)
-    if (info && isWide(info.type)) continue
+    if (info && isWide(info.type)) return
     // a counter's CV is the type its block counts in; a 64-bit one is left out, as a 64-bit variable is
     const counts = info === undefined && /\.CV$/i.test(name) ? program.memberType?.(name) : undefined
-    if (counts === 'LINT' || counts === 'ULINT') continue
+    if (counts === 'LINT' || counts === 'ULINT') return
     const builtin = builtinFor(name, info, value, counts)
     const fromScene = fed.has(name.toLowerCase()) || (info?.location !== undefined && fed.has(info.location.toLowerCase()))
     out.push({ name, builtin, writable: info !== undefined && !info.constant && !fromScene, value: toServerValue(builtin, value) })
-  }
+  })
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** An array may hold this many elements and be one node (apps/desktop/opcUaServer.cjs MAX_ARRAY_ELEMENTS). */
+/** An array may hold this many elements and be one node. */
 export const MAX_ARRAY_ELEMENTS = 65536
 
 const ELEMENT = /^(.+)\[(-?\d+(?:,-?\d+)*)\]$/
@@ -210,22 +221,24 @@ function elementAt(name: string, arrays: ReadonlyMap<string, ServerArray>): { ar
  * elements are still variables), an array of structures or function blocks, a 64-bit one, and one of more than
  * {@link MAX_ARRAY_ELEMENTS} elements. Sorted by name.
  */
-export function publishedArrays(program: PublishedProgram, nodes: readonly ServerNode[]): ServerArray[] {
+export function publishedArrays(program: PublishedProgram, nodes: readonly ServerNode[], fed?: ReadonlySet<string>): ServerArray[] {
   const byName = new Map(nodes.map((n) => [n.name, n]))
   // each array's bounds, from the indexes its elements are listed under
-  const found = new Map<string, { lo: number[]; hi: number[]; count: number }>()
+  const found = new Map<string, { lo: number[]; hi: number[]; count: number; fed: number }>()
   const see = (key: string): void => {
     if (!key.endsWith(']')) return
     const m = ELEMENT.exec(key)
     if (!m || m[1]!.includes('[')) return
     const at = m[2]!.split(',').map(Number)
+    const input = fed?.has(key.toLowerCase()) ? 1 : 0
     const known = found.get(m[1]!)
     if (!known) {
-      found.set(m[1]!, { lo: [...at], hi: [...at], count: 1 })
+      found.set(m[1]!, { lo: [...at], hi: [...at], count: 1, fed: input })
       return
     }
     if (known.lo.length !== at.length) return
     known.count++
+    known.fed += input
     for (let k = 0; k < at.length; k++) {
       if (at[k]! < known.lo[k]!) known.lo[k] = at[k]!
       if (at[k]! > known.hi[k]!) known.hi[k] = at[k]!
@@ -243,8 +256,8 @@ export function publishedArrays(program: PublishedProgram, nodes: readonly Serve
     const info = program.varInfo(first)
     if (!info || isWide(info.type)) continue
     const node = byName.get(first)
-    // an element the scene feeds stays read-only as its own node; the array is writable when the program's variable is
-    out.push({ name, builtin: BUILTIN_OF[info.type], writable: !info.constant, dims, listed: node !== undefined })
+    // A partially wired array still accepts writes to elements the parts leave alone.
+    out.push({ name, builtin: BUILTIN_OF[info.type], writable: !info.constant && f.fed < count, dims, listed: node !== undefined })
   }
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }
@@ -290,6 +303,7 @@ export class OpcUaServerSession {
   private nodes = new Map<string, ServerNode>()
   /** the arrays published as one node each, by name */
   private arrays = new Map<string, ServerArray>()
+  private sceneInputs?: ReadonlySet<string>
   /** for each array whose elements are not variables of their own: the values the shell was last told, in the array's order */
   private readonly sentArrays = new Map<string, TagValue[]>()
   private readonly scratch: TagValue[] = []
@@ -340,11 +354,20 @@ export class OpcUaServerSession {
     if (pending) await this.define(pending.nodes, pending.arrays)
   }
 
+  /** Publish the program, including ownership of elements that have no individual node. */
+  publishProgram(program: PublishedProgram, sceneFeeds: ReadonlySet<string>): ServerNode[] {
+    const fed = sceneNames(program, sceneFeeds)
+    const nodes = variablesOf(program, fed)
+    this.publish(nodes, publishedArrays(program, nodes, fed), fed)
+    return nodes
+  }
+
   /**
    * Publish exactly these variables, and these arrays as one node each ({@link publishedArrays}). A node kept by name
    * and type keeps its subscriptions.
    */
-  publish(nodes: ServerNode[], arrays: ServerArray[] = []): void {
+  publish(nodes: ServerNode[], arrays: ServerArray[] = [], sceneInputs?: ReadonlySet<string>): void {
+    this.sceneInputs = sceneInputs
     if (this.state !== 'serving') {
       this.pending = { nodes, arrays }
       return
@@ -409,8 +432,9 @@ export class OpcUaServerSession {
   private written(name: string, raw: unknown): void {
     // a variable, or an element of an array that has no variable per element
     const element = this.nodes.has(name) ? null : elementAt(name, this.arrays)
+    if (element) name = elementKey(element.array, element.off)
     const node = this.nodes.get(name) ?? (element && !element.array.listed ? element.array : undefined)
-    if (!node || !node.writable || !this.live) return
+    if (!node || !node.writable || !this.live || this.sceneInputs?.has(name.toLowerCase())) return
     const value = fromClientValue(node.builtin, raw)
     if (value === null) return
     // the node holds it already; the frame that confirms it need not send it back

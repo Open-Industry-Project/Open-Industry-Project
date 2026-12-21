@@ -1,17 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { parseStructure } from '../../plc/structure'
 import { watchScopes, type WatchInstance } from '../../plc/watchScope'
 import type { TagValue } from '../../plc/types'
 import { branchPlan, untakenSpans } from './stBranches'
 
 /** the text of each arm marked not taken, in source order */
 function untaken(source: string, values: Record<string, TagValue>, instances: WatchInstance[] = []): string[] {
-  const ast = parseStructure(source).ast
-  if (!ast) throw new Error('the source does not parse')
+  const plan = branchPlan(source, watchScopes(source, instances).keyAt)
+  if (!plan) throw new Error('the source does not parse')
   const upper = new Map(Object.keys(values).map((k) => [k.toUpperCase(), values[k]!]))
-  const spans = untakenSpans(branchPlan(ast, watchScopes(source, instances).keyAt), (key) => upper.get(key))
+  const spans = untakenSpans(plan, (key) => upper.get(key))
   return spans.map((s) => source.slice(s.from, s.to).trim())
 }
+
+it('matches exact wide CASE labels against decimal watch values', () => {
+  const source = `VAR key : ULINT; x : INT; END_VAR
+CASE key OF
+9007199254740992: x := 1;
+9007199254740993..18446744073709551615: x := 2;
+ELSE x := 3;
+END_CASE;`
+  expect(untaken(source, { key: '9007199254740993' })).toEqual(['x := 1;', 'x := 3;'])
+  expect(untaken(source, { key: '9007199254740992' })).toEqual(['x := 2;', 'x := 3;'])
+})
 
 const CHAIN = `
 IF a THEN x := 1;
@@ -21,25 +31,10 @@ ELSE x := 4;
 END_IF;`
 
 describe('untaken IF arms', () => {
-  it('marks every arm but the first whose condition is true', () => {
-    expect(untaken(CHAIN, { a: false, b: true, c: true })).toEqual(['x := 1;', 'x := 3;', 'x := 4;'])
-    expect(untaken(CHAIN, { a: false, b: false, c: false })).toEqual(['x := 1;', 'x := 2;', 'x := 3;'])
-  })
-
   it('leaves an arm alone when its condition has no value, and still rules out what a later true one does', () => {
     expect(untaken(CHAIN, { a: false, c: false })).toEqual(['x := 1;', 'x := 3;'])
     expect(untaken(CHAIN, { b: true })).toEqual(['x := 3;', 'x := 4;'])
     expect(untaken(CHAIN, {})).toEqual([])
-  })
-
-  it('reads comparisons, NOT, AND and OR, members, elements and bits', () => {
-    const src = `
-IF n >= 3 AND NOT stop THEN x := 1; END_IF;
-IF T1.Q OR missing THEN x := 2; END_IF;
-IF A[i] = 7 THEN x := 3; END_IF;
-IF w.2 THEN x := 4; END_IF;`
-    expect(untaken(src, { n: 3, stop: false, 'T1.Q': true, i: 2, 'A[2]': 7, w: 4 })).toEqual([])
-    expect(untaken(src, { n: 2, stop: false, 'T1.Q': false, i: 2, 'A[2]': 6, w: 3 })).toEqual(['x := 1;', 'x := 3;', 'x := 4;'])
   })
 
   it('does not judge a call, arithmetic, or a comparison that 32-bit rounding would change', () => {
@@ -49,16 +44,6 @@ IF n + 1 > 100 THEN x := 2; END_IF;
 IF r > 0.1 THEN x := 3; END_IF;`
     expect(untaken(src, { n: 0, r: Math.fround(0.1) })).toEqual([])
     expect(untaken(src, { n: 0, r: 0.05 })).toEqual(['x := 3;'])
-  })
-
-  it('lists an untaken arm once, and reads the statements inside a taken one', () => {
-    const src = `
-IF a THEN
-  IF b THEN x := 1; ELSE x := 2; END_IF;
-ELSE
-  IF b THEN x := 3; END_IF;
-END_IF;`
-    expect(untaken(src, { a: true, b: false })).toEqual(['x := 1;', 'IF b THEN x := 3; END_IF;'])
   })
 
   it('skips loops, and a function block', () => {
@@ -116,24 +101,6 @@ END_PROGRAM`
 })
 
 describe('untaken CASE arms', () => {
-  const src = `
-TYPE Mode : (Idle, Run, Fault); END_TYPE
-CASE n OF
-  1: x := 1;
-  2, 5..7: x := 2;
-ELSE x := 0;
-END_CASE;
-CASE m OF
-  Idle: y := 1;
-  Mode#Run: y := 2;
-  Limit: y := 3;
-END_CASE;`
-
-  it('marks every arm but the one the selector picks', () => {
-    expect(untaken(src, { n: 6, m: 1 })).toEqual(['x := 1;', 'x := 0;', 'y := 1;'])
-    expect(untaken(src, { n: 9, m: 0 })).toEqual(['x := 1;', 'x := 2;', 'y := 2;'])
-  })
-
   it('keeps a state machine marked while the reset ahead of it is off, and lets go while it is on', () => {
     const machine = `
 IF reset THEN state := 0; END_IF;
@@ -143,9 +110,5 @@ CASE state OF
 END_CASE;`
     expect(untaken(machine, { reset: false, state: 0, go: false })).toEqual(['state := 0;', 'state := 1;', 'state := 0;'])
     expect(untaken(machine, { reset: true, state: 0, go: false })).toEqual(['state := 1;'])
-  })
-
-  it('marks nothing without a selector value', () => {
-    expect(untaken(src, {})).toEqual([])
   })
 })

@@ -81,6 +81,8 @@ export function MagazineSection({
   part,
   link,
   controller,
+  canWritePlc,
+  canRemove,
   plc,
   folds,
   toggle,
@@ -88,6 +90,8 @@ export function MagazineSection({
   part: SdkPart
   link: RigLink
   controller: EditorController | null
+  canWritePlc: boolean
+  canRemove: boolean
   /** the panel-written behavior drives this node's magazine (jointPlcControl.ts Dispense tag), or null */
   plc: MagazineTag | null
   folds: Record<string, boolean>
@@ -236,7 +240,7 @@ export function MagazineSection({
           {t(M.plcControl)}
         </span>
         <span className="field-control">
-          <select className="rig-select" data-testid="magazine-plc-control" value={plc ? 'tag' : 'none'} disabled={!editable} onChange={(e) => setPlc(e.target.value === 'tag' ? (copies ?? DEFAULT_MAGAZINE_CAPACITY) : null)}>
+          <select className="rig-select" data-testid="magazine-plc-control" value={plc ? 'tag' : 'none'} disabled={!canWritePlc} onChange={(e) => setPlc(e.target.value === 'tag' ? (copies ?? DEFAULT_MAGAZINE_CAPACITY) : null)}>
             <option value="none">{t(M.plcNone)}</option>
             <option value="tag">{t(M.plcTag)}</option>
           </select>
@@ -286,7 +290,7 @@ export function MagazineSection({
         </>
       )}
       <div className="rig-script-actions">
-        <button type="button" className="array-add" data-testid="remove-magazine" disabled={!editable} onClick={() => controller?.rig.removeMagazine(part.packageId, link.name)}>
+        <button type="button" className="array-add" data-testid="remove-magazine" disabled={!canRemove} onClick={() => controller?.rig.removeMagazine(part.packageId, link.name)}>
           {t(M.remove)}
         </button>
       </div>

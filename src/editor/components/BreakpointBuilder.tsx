@@ -87,7 +87,7 @@ function comparison(rows: Row[], join: 'AND' | 'OR'): Predicate | undefined {
 
 export type BreakpointTarget = {
   part?: string; key?: string; mode?: 'change' | 'rise' | 'fall'
-  rule?: ConditionRule; event?: EventBreakpoint; general?: boolean; zone?: ZoneBreakpoint; variable?: boolean
+  rule?: ConditionRule; event?: EventBreakpoint; general?: boolean; zone?: ZoneBreakpoint
 }
 
 export function BreakpointBuilder({ controller, target, done }: {
@@ -102,12 +102,12 @@ export function BreakpointBuilder({ controller, target, done }: {
   const original = target.rule
   const test = original?.test
   const visual = test?.type === 'expression' ? test.comparison : undefined
-  const editing = !!(original || target.event || target.zone || target.variable)
+  const editing = !!(original || target.event || target.zone)
   const initial = visual ? 'compare' : test?.type ?? (target.zone ? 'zone' : target.part || target.event ? 'event' : target.mode ?? 'change')
   const [type, setType] = useState<RuleType>(initial)
   const [rows, setRows] = useState<Row[]>(visual?.rows ?? [{ key: test && 'key' in test ? test.key : target.key ?? '', op: '=', value: '' }])
   const [join, setJoin] = useState<'AND' | 'OR'>(visual?.join ?? 'AND')
-  const [name, setName] = useState(original?.name ?? (target.variable ? config.variableLabel : '') ?? '')
+  const [name, setName] = useState(original?.name ?? target.zone?.name ?? '')
   const [source, setSource] = useState(test?.type === 'expression' ? test.source : '')
   const [seconds, setSeconds] = useState(String(test?.type === 'time' ? test.seconds : original?.hold ?? 0))
   const [once, setOnce] = useState(!!(original?.once || target.event?.once))
@@ -151,12 +151,10 @@ export function BreakpointBuilder({ controller, target, done }: {
     once, logOnly, disabled: target.event?.disabled,
   }
   function duplicate() {
-    if (type === 'zone') return zoneRule && [config.zone, ...(config.zones ?? [])].some(z =>
-      z && z !== target.zone && zoneKey(z) === zoneKey(zoneRule))
+    if (type === 'zone') return zoneRule && config.zones?.some(z => z !== target.zone && zoneKey(z) === zoneKey(zoneRule))
     if (type === 'event') return (config.kinds.includes(kind) && !!eventRule.anyLink && !part && !eventRule.productId
       && !(target.general && target.event?.kind === kind))
       || config.repeats?.some(r => r !== target.event && sameBreakpoint(r, eventRule))
-    if (type === 'change' && config.variable === key && !target.variable) return true
     const next = type === 'time' ? { type, seconds: +seconds }
       : type === 'compare' || type === 'expression' ? predicate && { type: 'expression' as const, source, predicate }
         : { type, key }
@@ -192,10 +190,9 @@ export function BreakpointBuilder({ controller, target, done }: {
   function save() {
     if (!valid) return
     if (type === 'zone' && zoneRule) {
-      const legacy = !!target.zone && target.zone === config.zone
-      const next = { ...zoneRule, logOnly, disabled: legacy ? config.zoneDisabled : target.zone?.disabled }
-      sim.setFlowBreakpoints({ ...config, ...(legacy ? { zone: undefined, zoneDisabled: undefined, zoneLabel: undefined,
-        setByAgent: config.setByAgent?.filter(k => k !== 'zone') } : {}),
+      const next = { ...zoneRule, name: name.trim() || undefined, logOnly, disabled: target.zone?.disabled }
+      const previous = target.zone && zoneKey(target.zone)
+      sim.setFlowBreakpoints({ ...config, setByAgent: config.setByAgent?.filter(k => k !== previous && k !== zoneKey(next)),
         zones: [...(config.zones ?? []).filter(z => z !== target.zone), next] })
     } else if (type === 'event') {
       const clearKind = target.general ? target.event?.kind : undefined
@@ -216,12 +213,11 @@ export function BreakpointBuilder({ controller, target, done }: {
         test = { type: 'expression', source: type === 'compare' ? text : source.trim(), predicate, comparison: type === 'compare' ? { rows, join } : undefined }
       } else if (type !== 'zone') test = { type, key }
       else return
-      const disabled = target.variable ? config.variableDisabled : original?.disabled
+      const disabled = original?.disabled
       const rule: ConditionRule = { test, name: name.trim(), once, logOnly, hold: timed ? +seconds : 0, id: crypto.randomUUID(), disabled }
       if (original && original.hold === rule.hold && sameCondition(original.test, test)) rule.id = original.id
       const conditions = config.conditions ?? []
-      sim.setFlowBreakpoints({ ...config, ...(target.variable ? { variable: undefined, variableLabel: undefined,
-        variableDisabled: undefined, setByAgent: config.setByAgent?.filter(k => k !== 'variable') } : {}),
+      sim.setFlowBreakpoints({ ...config, setByAgent: config.setByAgent?.filter(k => k !== original?.id),
         conditions: original ? conditions.map(r => r.id === original.id ? rule : r) : [...conditions, rule] })
     }
     done()
@@ -328,7 +324,7 @@ export function BreakpointBuilder({ controller, target, done }: {
       </>}
       {(timed || type === 'time') && <label>{t(type === 'time' ? M.seconds : M.hold)}
         <input type="number" min={0} step="any" value={seconds} onChange={e => setSeconds(e.target.value)} /></label>}
-      {(isPLC || type === 'time') && <>
+      {(isPLC || type === 'time' || type === 'zone') && <>
         <input aria-label={t(M.name)} placeholder={t(M.name)} value={name} onChange={e => setName(e.target.value)} />
       </>}
       <label>{t(M.action)}<select aria-label={t(M.action)} value={logOnly ? 'log' : 'pause'} onChange={e => setLogOnly(e.target.value === 'log')}>

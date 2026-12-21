@@ -7,9 +7,8 @@ import { partDiagnosticsFor, partDiagnosticsRev, subscribePartDiagnostics } from
 import { getPackage, listPackages } from '../../../core/parts/partRegistry'
 import { categoryOrder, packageCategory, PART_CATEGORIES } from '../../../core/parts/partCategory'
 import { TextField } from './fields'
-import { commandChord, commandDisabledReason, commandEnabledOn, getCommand, runCommandOn } from '../../commands'
+import { commandChord, commandDisabledReason, commandEnabledOn, getCommand, isNativeDesktop, runCommandOn } from '../../commands'
 import { partCommandIds } from '../../partCommands'
-import { DESKTOP_SHELL } from '../../desktop/desktopMenuBridge'
 import { preloadBehaviorEditor } from '../behaviorEditorChunk'
 import type { EditorStore } from '../../store/store'
 import type { EditorController } from '../../controller'
@@ -41,8 +40,8 @@ const M = defineMessages('inspector.rig', {
   viewOnly: 'View only: editing is disabled on this link',
   withChord: '{tip} ({chord})',
   saveAsNew: 'Save as New Part: a copy of this part under its own name, to change beside the original. Placed parts are unchanged',
-  openExternal: "Open in External Editor: this part's behavior.js from the project folder, in your own editor. What you save there comes back into the app",
-  reveal: 'Reveal in Folder: behavior.js in the file manager',
+  openExternal: "Open this part's behavior file in your own editor. What you save there comes back into the app.",
+  reveal: "Show this part's behavior file in the file manager.",
   publish: 'Publish to Part Library: send this part for listing, as a pull request from your GitHub account',
   putOnShelf: 'Put on Shelf: keep this part on the parts shelf, for other projects to place and update from',
 })
@@ -206,7 +205,7 @@ export function PartActions({ part, focused, readOnly }: { part: SdkPart; focuse
     'part.putOnShelf': t(M.putOnShelf),
   }
   const shown = partCommandIds(focused)
-    .filter((id) => DESKTOP_SHELL || !getCommand(id)?.shellOnly)
+    .filter((id) => isNativeDesktop() || !getCommand(id)?.shellOnly)
     .map((id) => ({ id, enabled: commandEnabledOn(id, target) }))
     .filter((c) => c.enabled || ALWAYS_SHOWN.has(c.id))
   const titleOf = (id: string, enabled: boolean): string => {

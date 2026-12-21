@@ -5,7 +5,7 @@ import { adsLink, CLIENT_POLL_MS, CLIENT_RETRY_MS, statusLine } from './external
 import type { AdsHost } from './externalPlc'
 import { DEFAULT_EXTERNAL_PLC } from '../store/storePrefs'
 
-// The session the dock runs against a TwinCAT runtime, through a fake of the shell's ADS calls (apps/desktop/adsIo.cjs)
+// The session the dock runs against a TwinCAT runtime, through a fake of the shell's ADS calls (`window.oipAds`)
 // with a PLC behind it: MAIN.Eye (BOOL) and MAIN.Run (BOOL), and the scan `Run := NOT Eye` on every write.
 
 interface Symbol {
@@ -153,11 +153,5 @@ describe('an ADS session with a TwinCAT runtime', () => {
     await link.stop()
     expect(plc.ctl.closed).toBe(1)
     expect(link.status().state).toBe('off')
-  })
-
-  it('reads as a sentence in the dock before Play', () => {
-    expect(statusLine({ ...adsLink(runtime().host, '', 851, POINTS, [], () => {}).status() }, false, { ...DEFAULT_EXTERNAL_PLC, mode: 'ads' })).toBe(
-      "Press Play to connect to this PC's TwinCAT runtime, AMS port 851 over ADS; the program here is not run while the PLC is.",
-    )
   })
 })

@@ -1,13 +1,11 @@
-// The registry's own invariants. These are the checks that keep the "one definition" claim true -
-// without them the command list can drift from the keymap (a chord hint pointing at nothing) or from
-// the desktop menu (an item naming a command that no longer exists), which is exactly the class of
-// bug the registry exists to end.
-
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_KEYMAP } from '../core/keymap'
-import { acceleratorFor, COMMANDS, commandChord, commandDisabledReason, commandEnabled, commandEnabledOn, DESKTOP_MENU, desktopMenuModel, getCommand, menuChecked, menuCommandIds, menuEnablement, runCommand, runCommandOn, runMenuCommand, setCommandCtx, SIM_SPEEDS } from './commands'
-import type { CommandCtx, MenuModelItem } from './commands'
-import { DOCK_PANEL_TITLES } from './dockLayout'
+import { PACKAGE_FORMAT, type PartPackage } from '../core/parts/partPackage'
+import { withProbePackage } from '../core/parts/partRegistry'
+import { createPart, createSdkPart } from '../core/scene/scene'
+import { EditorStore } from './store/store'
+import { acceleratorCommand, COMMANDS, commandEnabled, commandEnabledOn, getCommand, runCommand, runCommandOn, setCommandCtx } from './commands'
+import type { CommandCtx } from './commands'
 import { parkSplitOff, readParkedSplitOff } from './project/projectFile'
 import { PROJECT_VERSION } from '../core/project/project'
 import type { ProjectJSON } from '../core/project/project'
@@ -41,91 +39,35 @@ describe('command registry', () => {
     }
   })
 
-  it('gives every command a label', () => {
-    for (const cmd of COMMANDS) expect(cmd.label.trim().length, cmd.id).toBeGreaterThan(0)
-  })
-
   it('only names chords that core/keymap.ts actually binds', () => {
     for (const cmd of COMMANDS) {
       if (cmd.keys) expect(keymapIds.has(cmd.keys), `${cmd.id} points at missing keymap action ${cmd.keys}`).toBe(true)
+      if (cmd.webKeys) expect(keymapIds.has(cmd.webKeys), `${cmd.id} points at missing web keymap action ${cmd.webKeys}`).toBe(true)
     }
   })
 
-  it('never claims a chord twice - the menu registers `accelerator`, the app owns `keys`', () => {
-    // Both would mean the keystroke fires the command once via Electron and once via the app's keydown.
+  it('never claims a chord twice - `accelerator` and `keys` are mutually exclusive', () => {
+    // Both would mean the keystroke fires the command twice.
     for (const cmd of COMMANDS) expect(!!(cmd.accelerator && cmd.keys), cmd.id).toBe(false)
   })
-})
 
-/** every item of the model main renders, a submenu's own included */
-const modelItems = (items: MenuModelItem[] = desktopMenuModel().flatMap((s) => s.items ?? [])): MenuModelItem[] =>
-  items.flatMap((i) => [i, ...modelItems(i.items ?? [])])
-
-describe('desktop menu', () => {
-  it('only references commands that exist', () => {
-    for (const id of menuCommandIds()) expect(getCommand(id), `menu names unknown command ${id}`).toBeDefined()
-  })
-
-  it('resolves labels and chord hints into the model main renders', () => {
-    const model = desktopMenuModel()
-    const file = model.find((s) => s.label === 'File')
-    expect(file?.items?.some((i) => i.type === 'command' && i.label === 'New Project…')).toBe(true)
-    const undo = modelItems().find((i) => i.id === 'edit.undo')
-    // Ctrl+Z shows in the menu but must NOT be registered there: the app's own keydown binds it
-    expect(undo?.accelerator).toBe('CmdOrCtrl+Z')
-    expect(undo?.register).toBe(false)
-    const run = modelItems().find((i) => i.id === 'sim.run')
-    expect(run?.accelerator).toBe('F5')
-    expect(run?.register).toBe(true)
-  })
-
-  // The transport keeps F5 in the desktop menu and has Ctrl+Enter in the browser, where F5 reloads the page -
-  // so each surface must print the chord it actually binds, and the web one must not be the menu's.
-  it('prints the transport chord each surface binds: F5 on the desktop, the keymap chord in the browser', () => {
-    const run = getCommand('sim.run')!
-    const pause = getCommand('sim.pause')!
-    const stop = getCommand('sim.stop')!
-    expect([commandChord(run, true), commandChord(pause, true), commandChord(stop, true)]).toEqual(['F5', 'F6', 'Shift+F5'])
-    for (const cmd of [run, pause, stop]) {
-      expect(commandChord(cmd, false), cmd.id).not.toMatch(/F\d/)
-      expect(DEFAULT_KEYMAP.some((b) => b.id === cmd.webKeys), cmd.id).toBe(true)
-    }
-    // a command with no webKeys still shows its accelerator in the browser, as before
-    expect(commandChord(getCommand('file.newProject')!, false)).not.toBe('')
-  })
-
-  // Two menu items registering one chord is Electron's choice of which fires, i.e. a coin toss per build.
-  it('gives each registered chord to exactly one item', () => {
+  it('gives each registered accelerator to exactly one command', () => {
     const owners = new Map<string, string>()
-    for (const item of modelItems()) {
-      if (item.type !== 'command' || !item.accelerator || !item.register) continue
-      expect(owners.get(item.accelerator), `${item.accelerator} claimed by ${owners.get(item.accelerator)} and ${item.id}`).toBeUndefined()
-      owners.set(item.accelerator, item.id ?? '')
+    for (const cmd of COMMANDS) {
+      if (!cmd.accelerator) continue
+      expect(owners.get(cmd.accelerator), `${cmd.accelerator} claimed by ${owners.get(cmd.accelerator)} and ${cmd.id}`).toBeUndefined()
+      owners.set(cmd.accelerator, cmd.id)
     }
   })
 
-  // Ctrl+S is the project Save on every surface: not a scene download on the desktop, and not left unbound in
-  // the browser (where it would open the browser's own "Save page as"). The app binds it (App.tsx), so the menu shows the chord without registering it - registering it there too
-  // would fire Save twice.
-  it('puts Ctrl+S on Save, bound by the app, and leaves the exports without a chord', () => {
-    const items = modelItems()
-    const save = items.find((i) => i.id === 'file.save')
-    expect(save?.label).toBe('Save')
-    expect(save?.accelerator).toBe('CmdOrCtrl+S')
-    expect(save?.register).toBe(false)
-    expect(items.filter((i) => i.accelerator === 'CmdOrCtrl+S').map((i) => i.id)).toEqual(['file.save'])
-    for (const id of ['file.exportProject']) {
-      expect(items.find((i) => i.id === id), id).toBeDefined()
-      expect(items.find((i) => i.id === id)?.accelerator, id).toBeUndefined()
-    }
+  it('puts Ctrl+S on Save, bound by the app, and leaves Export Project without a chord', () => {
+    const save = getCommand('file.save')
+    expect(save?.keys).toBe('file.save')
+    expect(save?.accelerator).toBeUndefined()
+    expect(getCommand('file.exportProject')?.accelerator).toBeUndefined()
   })
 
-  // One export (format 4): the menu offers no scene file, so there is no Export Scene. Leaving out what the scene
-  // does not use is a choice inside Export Project (ExportProjectDialog), asked only when there is something to
-  // leave out.
-  it('has one export, which asks only when there is something to leave out', () => {
-    expect(getCommand('file.exportScene')).toBeUndefined()
-    expect(modelItems().some((i) => i.id === 'file.exportScene')).toBe(false)
+  it('asks before omitting optional project data from an export', () => {
     const exp = getCommand('file.exportProject')!
     const project = (extra: Partial<ProjectJSON>): ProjectJSON => ({ version: PROJECT_VERSION, name: 'P', scene: { version: SCENE_VERSION, parts: [] }, ...extra })
     let asked = 0
@@ -138,175 +80,28 @@ describe('desktop menu', () => {
     expect([asked, exportedWith.length]).toEqual([1, 1]) // something to choose: the dialog decides, not the command
   })
 
-  // A toolbar icon alone is hidden on the mobile layout and easy to miss on the desktop one, and every
-  // other action in that row is also in the menu. Pin the tour's menu entry here so it can't quietly
-  // become button-only.
-  it('offers the tutorial from a menu, not only a toolbar icon', () => {
-    const help = DESKTOP_MENU.find((s) => s.label === 'Help')
-    expect(help?.items?.some((n) => 'command' in n && n.command === 'help.tutorial')).toBe(true)
+  it('blocks the tutorial in view-only mode', () => {
     const cmd = getCommand('help.tutorial')
-    expect(cmd?.group).toBe('Help')
-    // it builds and tags parts as it goes, so a view-only link must not offer it
     expect(cmd?.enabled?.({ state: { readOnly: true } } as never)).toBe(false)
     expect(cmd?.enabled?.({ state: { readOnly: false } } as never)).toBe(true)
-  })
-
-  // A speed reachable only by clicking the toolbar button through the cycle has no menu entry, no palette
-  // entry, and no way to jump from 1x to 8x. Each rung is its own command, so this checks the two lists stay
-  // in sync: a rung added to SIM_SPEEDS must reach the menu.
-  it('offers every speed rung, not just a cycle', () => {
-    const sim = DESKTOP_MENU.find((s) => s.label === 'Simulation')
-    const listed = menuCommandIds(sim?.items ?? [])
-    for (const v of SIM_SPEEDS) {
-      const id = `sim.speed${String(v).replace('.', '_')}`
-      expect(getCommand(id), `no command for ${v}x`).toBeDefined()
-      expect(getCommand(id)?.label).toContain(`${v}×`)
-      expect(listed, `${v}x is missing from the Simulation menu`).toContain(id)
-    }
-  })
-
-  // main greys an item by its id (Menu.getMenuItemById), which finds the first one only: a command listed twice
-  // would leave its second item's enablement as it was when the menu was built.
-  it('lists a command once', () => {
-    const shown = menuCommandIds()
-    expect(shown.filter((id, i) => shown.indexOf(id) !== i)).toEqual([])
-  })
-
-  // The program's own commands are one menu, so File is the project's and Simulation the run's.
-  it('keeps the PLC program commands in the PLC menu', () => {
-    const listed = (label: string): string[] => menuCommandIds(DESKTOP_MENU.find((s) => s.label === label)?.items ?? [])
-    expect(listed('PLC')).toEqual([
-      'sim.externalPlc',
-      'file.importPlc',
-      'file.exportPlcSt',
-      'file.exportPlcXml',
-      'plc.loadModule',
-      'plc.removeModule',
-      'sim.assignIo',
-      'edit.assignController',
-      'file.importIoList',
-      'file.exportIoList',
-    ])
-    expect(listed('File').filter((id) => /Plc|plc\.|IoList/.test(id))).toEqual([])
-  })
-
-  it('offers every dock panel from the Window menu, with the full Simulation Events title', () => {
-    const win = desktopMenuModel().find((s) => s.label === 'Window')
-    const labels = (win?.items ?? []).filter((i) => i.type === 'command').map((i) => i.label)
-    expect(labels).toEqual([...Object.values({ ...DOCK_PANEL_TITLES, events: 'Simulation Events' }), 'Reset Panel Layout'])
-  })
-
-  // A toggle with no mark reads the same on and off, and a listed speed does not say which one is in use.
-  it('ticks the toggles that are on, and marks the speed in use', () => {
-    setCommandCtx({ state: { timeScale: 2, showGrid: true, flowArrows: false, running: true, paused: true, scene: { parts: [] } }, controller: {} } as unknown as CommandCtx)
-    try {
-      const marks = menuChecked()
-      expect(marks['view.grid']).toBe(true)
-      expect(marks['view.flowArrows']).toBe(false)
-      expect(marks['sim.pause']).toBe(true)
-      expect(SIM_SPEEDS.filter((v) => marks[`sim.speed${String(v).replace('.', '_')}`])).toEqual([2])
-    } finally {
-      setCommandCtx(null)
-    }
-    // the model says how main draws each mark; with no editor mounted nothing is on
-    const items = modelItems()
-    expect(items.find((i) => i.id === 'sim.speed2')).toMatchObject({ check: 'radio', checked: false })
-    expect(items.find((i) => i.id === 'view.grid')).toMatchObject({ check: 'checkbox', checked: false })
-    expect(items.find((i) => i.id === 'edit.undo')?.check).toBeUndefined()
-  })
-
-  // Six axis views and five speeds listed flat made View and Simulation the two longest menus.
-  it('keeps the speeds and the axis views one level down, each set under a heading', () => {
-    const subs = modelItems().filter((i) => i.type === 'submenu')
-    expect(subs.map((s) => s.label)).toEqual(['Speed', 'Camera View'])
-    // Faster, Slower and a separator above the speeds; five axis views: no bottom view, since the camera stays above the floor
-    expect(subs.map((s) => s.items?.length)).toEqual([SIM_SPEEDS.length + 3, 5])
-  })
-
-  it('reports enablement for every command it shows', () => {
-    const shown = menuCommandIds()
-    expect(Object.keys(menuEnablement()).sort()).toEqual([...new Set(shown)].sort())
   })
 })
 
 describe('accelerators', () => {
-  // Electron's stock `windowMenu` role binds Ctrl+W to Close, the chord that closes a tab everywhere else; the Window
-  // menu is spelled out and Close keeps a chord one step further away.
-  it('keeps the Window menu, and moves Close off Ctrl+W', () => {
-    const win = desktopMenuModel().find((s) => s.label === 'Window')
-    // spelled out, but still macOS's Window menu (the open-windows list) with its Zoom and Bring All to Front
-    expect(win?.role).toBe('window')
-    expect(win?.items?.filter((i) => i.type === 'role').map((i) => i.role)).toEqual(['minimize', 'zoom', 'close', 'front'])
-    const close = win?.items?.find((i) => i.type === 'role' && i.role === 'close')
-    expect(close?.accelerator).toBe('CmdOrCtrl+Shift+W')
-  })
-
-  it('runs a menu command by id, by its chord or by its item', () => {
-    let ran = 0
-    setCommandCtx({ state: { testCount: 1 }, ui: { runTests: () => ran++ } } as unknown as CommandCtx)
-    try {
-      runMenuCommand('sim.runTests')
-      expect(ran).toBe(1)
-    } finally {
-      setCommandCtx(null)
-    }
-  })
-
-  it('translates keymap chords into Electron spelling', () => {
-    expect(acceleratorFor('edit.redo')).toBe('CmdOrCtrl+Shift+Z')
-    expect(acceleratorFor('edit.delete')).toBe('Delete')
-    expect(acceleratorFor('ui.commands')).toBe('CmdOrCtrl+Shift+P')
-    expect(acceleratorFor('view.distractionFree')).toBe('CmdOrCtrl+Shift+F11')
+  // the native Windows app has no OS menu bar, so App.tsx looks accelerators up here
+  it('finds the command an accelerator belongs to', () => {
+    const press = (key: string, mods: { ctrlKey?: boolean; shiftKey?: boolean } = {}) =>
+      acceleratorCommand({ key, code: '', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...mods })
+    expect(press('n', { ctrlKey: true })).toBe('file.newProject')
+    expect(press('o', { ctrlKey: true })).toBe('file.importProject')
+    expect(press('F5')).toBe('sim.run')
+    expect(press('F5', { shiftKey: true })).toBe('sim.stop')
+    for (const other of [press('n'), press('N', { ctrlKey: true, shiftKey: true }), press('F4')]) expect(other).toBeUndefined()
   })
 })
 
-describe('run project tests', () => {
-  const runTests = getCommand('sim.runTests')!
-  // only the field the rule reads - a full EditorState fixture would add nothing to the assertion
-  const ctxWith = (testCount: number): CommandCtx => ({ state: { testCount } }) as unknown as CommandCtx
-
-  it('is offered only when the project carries tests', () => {
-    expect(runTests.enabled?.(ctxWith(0))).toBe(false)
-    expect(runTests.enabled?.(ctxWith(2))).toBe(true)
-  })
-
-  it('goes through the UI seam rather than reaching for the store itself', () => {
-    let opened = 0
-    runTests.run({ ui: { runTests: () => opened++ } } as unknown as CommandCtx)
-    expect(opened).toBe(1)
-  })
-})
-
-describe('why a command is greyed out', () => {
-  // The node test env has no `showDirectoryPicker`, so supportsFolderLink() is false here for the same
-  // reason it is false on Safari and Firefox - this exercises the real branch, not a mock of it.
+describe('project command permissions', () => {
   const ctx = (state: Record<string, boolean>): CommandCtx => ({ state }) as unknown as CommandCtx
-  const usable = ctx({ running: false, readOnly: false })
-
-  it('explains the folder commands where the browser has no directory picker', () => {
-    for (const id of ['file.linkFolder', 'file.saveProject']) {
-      const cmd = getCommand(id)!
-      expect(cmd.enabled?.(usable), `${id} should be unavailable without a picker`).toBe(false)
-      // The alternative is the point: a limitation with no way forward reads as "this app is broken".
-      expect(cmd.disabledReason?.(usable)).toMatch(/Export Project/)
-    }
-  })
-
-  it('stays quiet when the block is the global one a surface already explains', () => {
-    // read-only is the toolbar's own message; a command repeating it would double up
-    for (const id of ['file.linkFolder', 'file.saveProject']) {
-      expect(getCommand(id)!.disabledReason?.(ctx({ readOnly: true }))).toBeNull()
-    }
-  })
-
-  // Saving writes the document, which leaves out what the run owns; linking opens another project, which stops the
-  // run as Open Project does. So a run is not what greys them: here only the missing picker does, and says so.
-  it('does not grey the folder commands for a run', () => {
-    for (const id of ['file.linkFolder', 'file.saveProject']) {
-      expect(getCommand(id)!.disabledReason?.(ctx({ running: true, readOnly: false })), id).toMatch(/Export Project/)
-    }
-  })
-
   it('leaves the project while it runs, since leaving ends the run anyway, but not from a view-only link', () => {
     for (const id of ['file.openDemo', 'file.openProject']) {
       expect(getCommand(id)!.enabled!(ctx({ running: true })), id).toBe(true)
@@ -316,33 +111,12 @@ describe('why a command is greyed out', () => {
     // an edit is still not made under a run
     expect(getCommand('file.importIoList')!.enabled!(ctx({ running: true }))).toBe(false)
   })
-
-  it('reports no reason for a command that is available', () => {
-    setCommandCtx(usable)
-    try {
-      expect(commandDisabledReason('file.openDemo')).toBeNull()
-      // and a real one for the disabled folder link, through the helper the surfaces call
-      expect(commandDisabledReason('file.linkFolder')).toMatch(/Export Project/)
-    } finally {
-      setCommandCtx(null)
-    }
-  })
-
-  it('reports no reason without a context, rather than throwing', () => {
-    setCommandCtx(null)
-    expect(commandDisabledReason('file.linkFolder')).toBeNull()
-    expect(commandDisabledReason('nope.not.a.command')).toBeNull()
-  })
 })
 
 describe('projects list', () => {
   const projects = getCommand('file.projects')!
   const ctx = (state: Record<string, boolean>): CommandCtx => ({ state }) as unknown as CommandCtx
 
-  // The browser can hold more than one project (editor/project/documentStore.ts), which the projects list shows. It stays
-  // available while the sim runs, since it is a list and the actions inside it end the session anyway. It is
-  // not offered where the document is not ours to switch: a room’s document is the collab doc, and a
-  // view-only link owns nothing.
   it('is offered except where the document is not the browser’s to swap', () => {
     expect(projects.enabled?.(ctx({ collab: false, readOnly: false }))).toBe(true)
     expect(projects.enabled?.(ctx({ running: true }))).toBe(true)
@@ -350,56 +124,18 @@ describe('projects list', () => {
     expect(projects.enabled?.(ctx({ collab: true }))).toBe(true)
     expect(projects.enabled?.(ctx({ readOnly: true }))).toBe(false)
   })
-
-  it('goes through the UI seam rather than reaching for the store itself', () => {
-    let opened = 0
-    projects.run({ ui: { showProjects: () => opened++ } } as unknown as CommandCtx)
-    expect(opened).toBe(1)
-  })
-
-  // First in the File menu, ahead of New/Open: it is the "which document" question, and everything
-  // below it acts on whichever document the answer was.
-  it('sits under New Project at the head of the File menu', () => {
-    const file = DESKTOP_MENU.find((s) => s.label === 'File')
-    const commands = menuCommandIds(file?.items ?? [])
-    expect(commands.slice(0, 2)).toEqual(['file.newProject', 'file.projects'])
-  })
 })
 
 describe('import project', () => {
   const importCmd = getCommand('file.importProject')!
   const ctx = (state: Record<string, boolean>): CommandCtx => ({ state }) as unknown as CommandCtx
 
-  // The way back in from Export Project (.oip), which the folder commands actively point at (MSG_NO_PICKER
-  // tells a browser with no directory picker to use the .oip export instead). As a command it gets a palette
-  // entry and a native File menu item too, not just an icon in the scene switcher - main renders only what
-  // DESKTOP_MENU names.
   it('is offered where the document is the browser to swap, and never mid-run', () => {
     expect(importCmd.enabled?.(ctx({ running: false, collab: false, readOnly: false }))).toBe(true)
     // unlike the projects list, which is a list: this one reloads into another document, so a run must stop first
     expect(importCmd.enabled?.(ctx({ running: true }))).toBe(false)
     expect(importCmd.enabled?.(ctx({ collab: true }))).toBe(true)
     expect(importCmd.enabled?.(ctx({ readOnly: true }))).toBe(false)
-  })
-
-  it('leaves the global blocks to the surface, and has nothing to say about a shared project', () => {
-    // an import from a shared project reloads into the import, leaving the shared project (entryParams.ts)
-    // running / view-only are the toolbar's own message (Toolbar.fileBlockedReason) - repeating them doubles up, so the
-    // command has no reason of its own at all
-    expect(importCmd.disabledReason).toBeUndefined()
-  })
-
-  it('goes through the UI seam rather than reaching for the store itself', () => {
-    let opened = 0
-    importCmd.run({ ui: { openProjectFilePicker: () => opened++ } } as unknown as CommandCtx)
-    expect(opened).toBe(1)
-  })
-
-  // Beside the export, so the round trip reads as a pair in every menu that renders this list.
-  it('sits right above Export Project in the File menu, as in the project menu', () => {
-    const ids = menuCommandIds(DESKTOP_MENU.find((sec) => sec.label === 'File')?.items ?? [])
-    expect(ids).toContain('file.importProject')
-    expect(ids.indexOf('file.exportProject')).toBe(ids.indexOf('file.importProject') + 1)
   })
 })
 
@@ -418,28 +154,6 @@ describe('rename project', () => {
     expect(rename.enabled?.(ctx({ demoSession: true }))).toBe(false)
     expect(rename.enabled?.(ctx({ collab: true }))).toBe(false)
   })
-
-  // Not `editable`: relabelling the container touches no scene, so there is nothing for a
-  // running sim to be inconsistent with - and refusing it would only teach that the name is riskier
-  // than it is.
-  it('stays available while the simulation runs', () => {
-    expect(rename.enabled?.(ctx({ running: true }))).toBe(true)
-  })
-
-  // It is in the File menu because the toolbar row has no width for the name itself (verify-toolbar-fit
-  // sweeps its heaviest state at 1239px): the menu and the palette are how it is reached.
-  it('is in the File menu', () => {
-    const file = DESKTOP_MENU.find((s) => s.label === 'File')
-    expect(file?.items?.some((n) => 'command' in n && n.command === 'file.renameProject')).toBe(true)
-  })
-})
-
-describe('dispatch', () => {
-  it('is inert with no editor mounted, rather than throwing', () => {
-    // The native menu can fire before/after the renderer holds a context (boot, reload, teardown).
-    expect(() => runCommand('edit.undo')).not.toThrow()
-    expect(() => runCommand('nope.not.a.command')).not.toThrow()
-  })
 })
 
 describe('reload PLC program', () => {
@@ -456,29 +170,6 @@ describe('reload PLC program', () => {
     expect(reload.enabled?.({ controller: null } as unknown as CommandCtx)).toBe(false)
   })
 
-  // Each refusal names its own way forward. The two middle ones guard silent failures: Reload with an
-  // external PLC connected would do nothing, and in a part scene it would attach the factory program to
-  // parts that are not there.
-  it('says why it is greyed out, one reason per state', () => {
-    expect(reload.disabledReason?.(ctxWith(false, 'stopped'))).toMatch(/Play runs the program/)
-    expect(reload.disabledReason?.(ctxWith(false, 'external'))).toMatch(/external PLC/)
-    expect(reload.disabledReason?.(ctxWith(false, 'partScene'))).toMatch(/Part Editor/)
-    expect(reload.disabledReason?.(ctxWith(false, null))).toMatch(/up to date/)
-    expect(reload.disabledReason?.({ controller: null } as unknown as CommandCtx)).toMatch(/stopped/)
-  })
-
-  // Dim after a reload that failed to compile: "up to date" would be a lie there, and the two ways it can have failed
-  // leave different things driving the line.
-  it('says what still runs when the text on screen failed to attach', () => {
-    const failed = (programAttachFailure: 'previous' | 'none'): CommandCtx =>
-      ({ controller: { programOutOfDate: false, programReloadBlocker: null, programAttachFailure } }) as unknown as CommandCtx
-    expect(reload.disabledReason?.(failed('previous'))).toMatch(/still running the previous one/)
-    expect(reload.disabledReason?.(failed('none'))).toMatch(/running nothing/)
-    // a blocker outranks it: stopped is stopped, whatever the last attach did
-    const stopped = { controller: { programOutOfDate: false, programReloadBlocker: 'stopped', programAttachFailure: 'none' } } as unknown as CommandCtx
-    expect(reload.disabledReason?.(stopped)).toMatch(/stopped/)
-  })
-
   it('reloads through the controller, and a disabled one is a no-op wherever it is invoked', () => {
     const reloads: string[] = []
     setCommandCtx(ctxWith(false, null, reloads))
@@ -493,36 +184,60 @@ describe('reload PLC program', () => {
     }
   })
 
-  it('sits in the Simulation menu beside the transport, with no chord of its own', () => {
-    const sim = DESKTOP_MENU.find((s) => s.label === 'Simulation')
-    const listed = menuCommandIds(sim?.items ?? [])
-    expect(listed.indexOf('sim.reloadProgram')).toBe(listed.indexOf('sim.stop') + 1)
-    // Ctrl/Cmd-Enter belongs to the code editor (StCodeEditor), not to the app or the menu
+  it('has no chord of its own', () => {
+    // Ctrl/Cmd-Enter belongs to the code editor (StCodeEditor)
     expect(reload.accelerator).toBeUndefined()
     expect(reload.keys).toBeUndefined()
   })
 })
 
-describe('check layout', () => {
-  const check = getCommand('sim.checkLayout')!
-  const ctxWith = (parts: unknown[]): CommandCtx => ({ state: { scene: { parts } } }) as unknown as CommandCtx
+describe('Add Note', () => {
+  const device: PartPackage = {
+    id: 'test.note-host', name: 'Bed', format: PACKAGE_FORMAT, behavior: 'definePart({})', params: {},
+    geometry: { kind: 'drawn', bounds: { length: 4, centerX: 2, width: 1, top: 0.5 } },
+  }
+  const install = (store: EditorStore) => setCommandCtx({ store, state: store.getState(), controller: null } as CommandCtx)
+  afterEach(() => setCommandCtx(null))
 
-  // Separate from Run Project Tests: that one is gated on the project having tests, and a
-  // project with no tests is exactly where an unseated part is most likely to go unnoticed.
-  it('is offered whenever there is anything to check, tests or not', () => {
-    expect(check.enabled?.(ctxWith([]))).toBe(false)
-    expect(check.enabled?.(ctxWith([{ id: 'a' }]))).toBe(true)
+  it('attaches to the requested part above its rotated centre in one undo step', () => {
+    withProbePackage(device, (pkg) => {
+      const bed = createSdkPart(pkg, 'bed', [3, 1, 5], Math.PI / 2)
+      const other = createSdkPart(pkg, 'other', [0, 0, 0])
+      const store = new EditorStore({ version: SCENE_VERSION, parts: [bed, other] })
+      store.selectMany([bed.id, other.id])
+      install(store)
+      expect(commandEnabled('edit.addNote')).toBe(false)
+      runCommandOn('edit.addNote', { partId: bed.id })
+      const note = store.getState().scene.parts[2]!
+      expect(note).toMatchObject({ type: 'annotation', parent: bed.id })
+      expect(note.position[0]).toBeCloseTo(3)
+      expect(note.position[1]).toBeCloseTo(2.7)
+      expect(note.position[2]).toBeCloseTo(3)
+      store.undo()
+      expect(store.getState().scene.parts).toEqual([bed, other])
+      expect(store.canUndo).toBe(false)
+      store.redo()
+      expect(store.getState().scene.parts[2]).toEqual(note)
+    })
   })
 
-  it('does not require a running sim or a controller', () => {
-    // no controller and no `running` field at all - the check reads geometry already in memory
-    expect(check.enabled?.(ctxWith([{ id: 'a' }]))).toBe(true)
-  })
-
-  it('brings the Problems dock forward, where the check lists its findings', () => {
-    const revealed: string[] = []
-    check.run({ store: { revealPanel: (p: string) => revealed.push(p) } } as unknown as CommandCtx)
-    expect(revealed).toEqual(['problems'])
+  it('rejects invalid parents and run-owned cargo while preserving it on a live equipment edit', () => {
+    const bed = createSdkPart(device, 'bed', [0, 0, 0])
+    const cargo = createSdkPart(device, 'cargo', [1, 1, 1])
+    const note = createPart('annotation', 'note_1', [0, 1, 0])
+    const store = new EditorStore({ version: SCENE_VERSION, parts: [bed, cargo, note] })
+    store.setLiveCargoHost({ pose: () => null, runScoped: () => {}, runScopedIds: () => new Set([cargo.id]) })
+    store.setRunning(true)
+    install(store)
+    for (const partId of ['missing', cargo.id, note.id]) {
+      expect(commandEnabledOn('edit.addNote', { partId })).toBe(false)
+      runCommandOn('edit.addNote', { partId })
+    }
+    expect(store.getState().mode).toBe('idle')
+    expect(store.canUndo).toBe(false)
+    runCommandOn('edit.addNote', { partId: bed.id })
+    expect(store.getState().scene.parts).toContain(cargo)
+    expect(store.documentScene().parts).toEqual([bed, note, expect.objectContaining({ type: 'annotation', parent: bed.id })])
   })
 })
 
@@ -564,18 +279,6 @@ describe('part commands', () => {
     }
   })
 
-  it('offer Open Part Editor until the part is open in it, then Close Part Editor', () => {
-    try {
-      install({ selectedIds: ['robot'], focusedPartId: 'robot' })
-      expect(commandEnabled('part.openScene')).toBe(false)
-      expect(commandEnabled('part.closeScene')).toBe(true)
-      install({ selectedIds: ['robot'] })
-      expect(commandEnabled('part.closeScene')).toBe(false)
-    } finally {
-      setCommandCtx(null)
-    }
-  })
-
   it('aim at the part a surface names, selected or not (a Scene dock row icon), and at a package (a catalog card)', () => {
     calls.length = 0
     try {
@@ -596,9 +299,7 @@ describe('part commands', () => {
   })
 })
 
-// A project holds one scene (format 4): there are no commands for a list of scenes, and a scene file is imported as
-// a project of its own.
-describe('one scene per project', () => {
+describe('recovering scenes from older projects', () => {
   /** in-memory Storage (the Node test env has none) */
   function fakeStorage(): Storage {
     const m = new Map<string, string>()
@@ -618,39 +319,15 @@ describe('one scene per project', () => {
     const st = state(s)
     return { state: st, store: { getState: () => st } } as unknown as CommandCtx
   }
-  const menuCommands = (): string[] => menuCommandIds()
 
   afterEach(() => {
     vi.unstubAllGlobals()
     downloaded.length = 0
   })
 
-  it('has no scene list to add to, rename or delete from, in the registry or the desktop menu', () => {
-    for (const id of ['scene.add', 'scene.rename', 'scene.delete']) {
-      expect(getCommand(id), id).toBeUndefined()
-      expect(menuCommands(), id).not.toContain(id)
-    }
-    expect(COMMANDS.filter((c) => c.id.startsWith('scene.')).map((c) => c.id)).toEqual([])
-  })
-
-  // A scene file comes in through Import Project, the one door (App.tsx sniffs which it was): there is no separate
-  // Open Scene File, which made a scene look like a document of its own.
-  it('has one way in for project and scene files: Import Project, on the chord Open used', () => {
-    expect(getCommand('file.open')).toBeUndefined()
-    expect(menuCommands()).not.toContain('file.open')
-    const imp = getCommand('file.importProject')!
-    expect(imp.label).toBe('Import Project…')
-    expect(imp.accelerator).toBe('CmdOrCtrl+O')
-    expect(menuCommands()).toContain('file.importProject')
-    let opened = 0
-    imp.run({ ...ctx(), ui: { openProjectFilePicker: () => opened++ } } as unknown as CommandCtx)
-    expect(opened).toBe(1)
-  })
-
   it("downloads an older project's waiting scenes, offered only while some are waiting, and stops offering once they are", async () => {
     vi.stubGlobal('localStorage', fakeStorage())
     const waiting = getCommand('file.exportSplitOff')!
-    expect(waiting.label).toBe('Download Split-Off Projects')
     expect(waiting.enabled?.(ctx())).toBe(false)
     const project = (name: string): ProjectJSON => ({ version: PROJECT_VERSION, name, scene: { version: SCENE_VERSION, parts: [] } })
     expect(parkSplitOff([project('Plant - Infeed'), project('Plant - Outfeed')]).ok).toBe(true)

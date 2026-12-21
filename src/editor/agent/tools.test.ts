@@ -8,10 +8,10 @@ import type { SdkPart } from '../../core/types'
 import { buildPackage } from '../../sim/buildPackage'
 import { bundledBehaviors, bundledManifests } from '../parts/bundledExamples'
 import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
-import { defaultController } from '../../plc'
+import { defaultController, LocalPlcLink, type TagValue } from '../../plc'
+import { memoryTable, watchKeysOf } from '../../core/watchTable'
 
-// the in-app test runner loads jolt-physics/wasm, which the node env cannot resolve: run_test's plumbing is what is
-// tested here, and verify-agent-mcp-electron.mjs runs a real spec through the real runner
+// Test the run_test arguments here. apps/native/services.test.mjs exercises the MCP transport.
 const runProjectTests = vi.fn()
 vi.mock('../project/projectTestsRun', () => ({ runProjectTests: (...a: unknown[]) => runProjectTests(...a) }))
 
@@ -50,10 +50,29 @@ async function refused(c: AgentToolContext, name: string, args: unknown = {}): P
   return r.error
 }
 
+async function edit(c: AgentToolContext, op: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return ((await ok(c, 'apply_edits', { edits: [op] })) as { results: Record<string, unknown>[] }).results[0]!
+}
+
+const refusedEdit = (c: AgentToolContext, op: Record<string, unknown>): Promise<string> => refused(c, 'apply_edits', { edits: [op] })
+
 beforeEach(() => registerPackage(BELT))
 afterEach(() => {
   unregisterPackage(BELT.id)
   runProjectTests.mockReset()
+})
+
+it('traces selected variables at the controller even before a Watch frame arrives', async () => {
+  const result = { initial: { Pulse: false }, scans: 2, from: 0, to: 0.02, changes: [
+    { t: 0.01, scan: 1, tag: 'Pulse', value: true }, { t: 0.02, scan: 2, tag: 'Pulse', value: false },
+  ] }
+  const traceTags = vi.fn().mockResolvedValueOnce(result).mockResolvedValueOnce({ error: 'Trace already active' })
+  const c = ctx({ sim: { traceTags }, plcWatch: null } as unknown as AgentController)
+  expect(await ok(c, 'trace_tags', { names: ['Pulse', 'Pulse'] })).toEqual(result)
+  expect(traceTags).toHaveBeenCalledWith(['Pulse'], 5)
+  expect(await refused(c, 'trace_tags', { names: ['Pulse'] })).toMatch(/already active/)
+  expect(await refused(c, 'trace_tags', { names: ['Pulse'], seconds: 31 })).toMatch(/30/)
+  expect(traceTags).toHaveBeenCalledTimes(2)
 })
 
 describe('agent tools: a definition session on screen', () => {
@@ -81,15 +100,19 @@ describe('agent tools: the list', () => {
 
   it('a tool that changes nothing carries the read-only hint, and every name in that list is a tool', () => {
     const defs = new Map(agentToolDefinitions().map((d) => [d.name, d]))
+    expect(AGENT_TOOLS).toHaveLength(35)
+    expect(READ_ONLY_TOOLS.size).toBe(21)
     for (const name of READ_ONLY_TOOLS) expect(defs.has(name), name).toBe(true)
     expect(defs.get('get_scene')?.annotations).toEqual({ readOnlyHint: true })
-    expect(defs.get('add_part')?.annotations).toBeUndefined()
-    expect(defs.get('run')?.annotations).toBeUndefined()
+    expect(defs.get('apply_edits')?.annotations).toBeUndefined()
+    expect(defs.get('control_sim')?.annotations).toBeUndefined()
   })
 
   it('an argument the tool does not take is refused by name, not dropped', async () => {
     const c = ctx()
-    expect(await refused(c, 'add_part', { package: 'agent.belt', position: [0, 0, 0], rotation: 1.57 })).toBe("'add_part' takes no argument 'rotation' (it takes: package, position, rotationY, rotationX, rotationZ, name, parent, params, onto, port)")
+    expect(await refusedEdit(c, { op: 'add', package: 'agent.belt', position: [0, 0, 0], rotation: 1.57 })).toBe(
+      "op 'add' takes no argument 'rotation' (it takes: op, ref, package, position, rotationY, rotationX, rotationZ, name, parent, params, onto, port)",
+    )
     expect(c.store.getState().scene.parts).toHaveLength(0)
     expect(await refused(c, 'get_guide', { verbose: true })).toMatch(/it takes: none/)
   })
@@ -102,15 +125,15 @@ describe('agent tools: the list', () => {
 })
 
 describe('agent tools: authoring is ordinary editing', () => {
-  it('add_part floors a legged stand at 0.1, like every other rest path', async () => {
+  it('apply_edits add floors a legged stand at 0.1, like every other rest path', async () => {
     const c = ctx()
-    const { id } = (await ok(c, 'add_part', { package: 'agent.belt', position: [3, 0.04, 0] })) as { id: string }
+    const { id } = (await edit(c, { op: 'add', package: 'agent.belt', position: [3, 0.04, 0] })) as { id: string }
     expect((c.store.getState().scene.parts.find((p) => p.id === id) as SdkPart).params.standHeight).toBe(0.1)
   })
 
-  it('add_part places the part, embeds its package, and is one labelled undo step', async () => {
+  it('apply_edits add places the part, embeds its package, and is one labelled undo step', async () => {
     const c = ctx()
-    const { id } = (await ok(c, 'add_part', { package: 'agent.belt', position: [1, 0.8, 0], name: 'Infeed', params: { speed: 1.2, runTag: 'Run' } })) as { id: string }
+    const { id } = (await edit(c, { op: 'add', package: 'agent.belt', position: [1, 0.8, 0], name: 'Infeed', params: { speed: 1.2, runTag: 'Run' } })) as { id: string }
     const s = c.store.getState()
     const part = s.scene.parts.find((p) => p.id === id) as SdkPart
     expect(part).toMatchObject({ packageId: 'agent.belt', name: 'Infeed', position: [1, 0.8, 0] })
@@ -126,20 +149,20 @@ describe('agent tools: authoring is ordinary editing', () => {
 
   it('refuses a param the package does not declare, a wrong type, and a value out of range', async () => {
     const c = ctx()
-    const at = { package: 'agent.belt', position: [0, 0.8, 0] }
-    expect(await refused(c, 'add_part', { ...at, params: { sped: 1 } })).toMatch(/no param 'sped'.*speed/)
-    expect(await refused(c, 'add_part', { ...at, params: { speed: 'fast' } })).toMatch(/is a number/)
-    expect(await refused(c, 'add_part', { ...at, params: { speed: 9 } })).toMatch(/<= 3/)
-    expect(await refused(c, 'add_part', { ...at, params: { mode: 'c' } })).toMatch(/one of: "a", "b"/)
-    expect(await refused(c, 'add_part', { package: 'agent.nope', position: [0, 0, 0] })).toMatch(/no package/)
-    expect(await refused(c, 'add_part', { package: 'agent.belt', position: [0, 0] })).toMatch(/\[x, y, z\]/)
+    const at = { op: 'add', package: 'agent.belt', position: [0, 0.8, 0] }
+    expect(await refusedEdit(c, { ...at, params: { sped: 1 } })).toMatch(/no param 'sped'.*speed/)
+    expect(await refusedEdit(c, { ...at, params: { speed: 'fast' } })).toMatch(/is a number/)
+    expect(await refusedEdit(c, { ...at, params: { speed: 9 } })).toMatch(/<= 3/)
+    expect(await refusedEdit(c, { ...at, params: { mode: 'c' } })).toMatch(/one of: "a", "b"/)
+    expect(await refusedEdit(c, { op: 'add', package: 'agent.nope', position: [0, 0, 0] })).toMatch(/no package/)
+    expect(await refusedEdit(c, { op: 'add', package: 'agent.belt', position: [0, 0] })).toMatch(/\[x, y, z\]/)
     expect(c.store.getState().scene.parts).toHaveLength(0)
   })
 
-  it('update_part moves, re-params and renames through the store', async () => {
+  it('apply_edits update moves, re-params and renames through the store', async () => {
     const c = ctx()
-    const { id } = (await ok(c, 'add_part', { package: 'agent.belt', position: [0, 0.8, 0] })) as { id: string }
-    await ok(c, 'update_part', { id, position: [2, 0.8, 1], rotationY: Math.PI / 2, params: { runTag: 'Belt1Run' }, name: 'Belt 1' })
+    const { id } = (await edit(c, { op: 'add', package: 'agent.belt', position: [0, 0.8, 0] })) as { id: string }
+    await edit(c, { op: 'update', id, position: [2, 0.8, 1], rotationY: Math.PI / 2, params: { runTag: 'Belt1Run' }, name: 'Belt 1' })
     const part = c.store.getState().scene.parts[0] as SdkPart
     expect(part.position).toEqual([2, 0.8, 1])
     expect(part.rotationY).toBeCloseTo(Math.PI / 2)
@@ -147,49 +170,93 @@ describe('agent tools: authoring is ordinary editing', () => {
     expect(part.name).toBe('Belt 1')
     // one call, one agent step: a rename riding a step of its own read as the person's, and undo refused it
     expect(c.store.getEditHistory().events.map((e) => e.label)).toEqual([expect.stringMatching(/^Agent:/), expect.stringMatching(/^Agent:/)])
-    await ok(c, 'update_part', { id, name: 'Belt 1' })
+    await edit(c, { op: 'update', id, name: 'Belt 1' })
     expect(c.store.getEditHistory().events).toHaveLength(2)
-    expect(await refused(c, 'update_part', { id: 'ghost' })).toMatch(/no part 'ghost'/)
+    expect(await refusedEdit(c, { op: 'update', id: 'ghost' })).toMatch(/no part 'ghost'/)
   })
 
-  it('update_part makes a name unique among siblings, and an empty one clears it', async () => {
+  it('apply_edits update makes a name unique among siblings, and an empty one clears it', async () => {
     const c = ctx()
-    await ok(c, 'add_part', { package: 'agent.belt', position: [0, 0.8, 0], name: 'Belt' })
-    const { id } = (await ok(c, 'add_part', { package: 'agent.belt', position: [3, 0.8, 0] })) as { id: string }
-    expect(((await ok(c, 'update_part', { id, name: 'Belt' })) as { name: string }).name).toBe('Belt 2')
-    await ok(c, 'update_part', { id, name: '' })
+    await edit(c, { op: 'add', package: 'agent.belt', position: [0, 0.8, 0], name: 'Belt' })
+    const { id } = (await edit(c, { op: 'add', package: 'agent.belt', position: [3, 0.8, 0] })) as { id: string }
+    expect(((await edit(c, { op: 'update', id, name: 'Belt' })) as { name: string }).name).toBe('Belt 2')
+    await edit(c, { op: 'update', id, name: '' })
     expect(c.store.getState().scene.parts.find((p) => p.id === id)?.name).toBeUndefined()
   })
 
   it('places one building, edits its params and dock doors, and lists the doors', async () => {
     const c = ctx()
     const rules = [{ wall: 'dock_door', run: 1, gap: 0, count: 1, start: 10, doorCount: 2, trailer: true }]
-    const { id } = (await ok(c, 'add_part', { package: 'building', position: [0, 0, 0], params: { lengthSections: 5, widthSections: 4, rules } })) as { id: string }
-    expect(await refused(c, 'add_part', { package: 'building', position: [0, 0, 0] })).toMatch(/already has a building/)
-    const read = (await ok(c, 'get_part', { id })) as { dockDoors: { key: string; side: string }[] }
+    const { id } = (await edit(c, { op: 'add', package: 'building', position: [0, 0, 0], params: { lengthSections: 5, widthSections: 4, rules } })) as { id: string }
+    expect(await refusedEdit(c, { op: 'add', package: 'building', position: [0, 0, 0] })).toMatch(/already has a building/)
+    const read = (await ok(c, 'get_scene', { id })) as { dockDoors: { key: string; side: string }[] }
     expect(read.dockDoors.map((d) => `${d.key} ${d.side}`)).toEqual(['10:0 left', '10:1 left'])
-    await ok(c, 'update_part', { id, params: { openDoors: ['10:1'] } })
+    await edit(c, { op: 'update', id, params: { openDoors: ['10:1'] } })
     expect(c.store.getState().scene.parts.find((p) => p.id === id)?.params).toMatchObject({ lengthSections: 5, openDoors: ['10:1'] })
-    expect(await refused(c, 'update_part', { id, params: { openDoors: ['2:0'] } })).toMatch(/do not cut/)
-    const r = (await ok(c, 'update_part', { id, params: { rules: [] } })) as { notes: string[] }
+    expect(await refusedEdit(c, { op: 'update', id, params: { openDoors: ['2:0'] } })).toMatch(/do not cut/)
+    const r = (await edit(c, { op: 'update', id, params: { rules: [] } })) as { notes: string[] }
     expect(r.notes).toEqual(['openDoors: 10:1 dropped, since the wall rules no longer cut that door'])
     expect(c.store.getState().scene.parts.find((p) => p.id === id)?.params).not.toHaveProperty('openDoors')
   })
 
-  it('delete_parts takes a soft-parented child with it, as one step', async () => {
+  it('apply_edits delete takes a soft-parented child with it, as one step', async () => {
     const c = ctx()
-    const { id: a } = (await ok(c, 'add_part', { package: 'agent.belt', position: [0, 0.8, 0] })) as { id: string }
-    const { id: b } = (await ok(c, 'add_part', { package: 'agent.belt', position: [3, 0.8, 0], parent: a })) as { id: string }
-    const r = (await ok(c, 'delete_parts', { ids: [a] })) as { deleted: string[] }
+    const { id: a } = (await edit(c, { op: 'add', package: 'agent.belt', position: [0, 0.8, 0] })) as { id: string }
+    const { id: b } = (await edit(c, { op: 'add', package: 'agent.belt', position: [3, 0.8, 0], parent: a })) as { id: string }
+    const r = (await edit(c, { op: 'delete', ids: [a] })) as { deleted: string[] }
     expect(r.deleted.sort()).toEqual([a, b].sort())
     expect(c.store.getState().scene.parts).toHaveLength(0)
     c.store.undo()
     expect(c.store.getState().scene.parts).toHaveLength(2)
   })
 
+  it('apply_edits commits a multi-op batch with $ref aliases as one undo step, and rolls back completely on failure', async () => {
+    const c = ctx()
+    const src = 'VAR\n  Run : BOOL;\nEND_VAR\nRun := TRUE;\n'
+    const batch = (await ok(c, 'apply_edits', {
+      label: 'build starter cell',
+      edits: [
+        { op: 'add', ref: 'b1', package: 'agent.belt', position: [0, 0.8, 0], name: 'Infeed', params: { runTag: 'Run', enableComms: true } },
+        { op: 'add', ref: 'b2', package: 'agent.belt', position: [3, 0.8, 0], parent: '$b1' },
+        { op: 'update', id: '$b1', params: { speed: 1.5 } },
+        { op: 'set_program', source: src },
+        { op: 'rename_tag', from: 'Run', to: 'InfeedRun' },
+      ],
+    })) as { applied: number; refs: Record<string, string>; problems: unknown[] }
+    expect(batch.applied).toBe(5)
+    expect(Object.keys(batch.refs).sort()).toEqual(['b1', 'b2'])
+    expect(batch.problems).toEqual([])
+    const s = c.store.getState()
+    expect(s.scene.parts).toHaveLength(2)
+    expect((s.scene.parts.find((p) => p.id === batch.refs.b1) as SdkPart).params).toMatchObject({ speed: 1.5, runTag: 'InfeedRun' })
+    expect(s.scene.parts.find((p) => p.id === batch.refs.b2)?.parent).toBe(batch.refs.b1)
+    expect(s.stProgram).toContain('InfeedRun : BOOL')
+    expect(c.store.getEditHistory().events).toHaveLength(1)
+    expect(c.store.getEditHistory().events[0]?.label).toBe('Agent: build starter cell')
+    // failing later op rolls back all earlier ops in the same batch
+    const beforeScene = c.store.getState().scene
+    const beforeProgram = c.store.getState().stProgram
+    expect(
+      await refused(c, 'apply_edits', {
+        edits: [
+          { op: 'add', ref: 'b3', package: 'agent.belt', position: [6, 0.8, 0] },
+          { op: 'set_program', source: 'VAR\n  X : BOOL;\nEND_VAR\nX := TRUE;\n' },
+          { op: 'update', id: '$missing', params: { speed: 1 } },
+        ],
+      }),
+    ).toMatch(/edits\[2\] \(update\): unknown batch ref '\$missing'/)
+    expect(c.store.getState().scene).toBe(beforeScene)
+    expect(c.store.getState().stProgram).toBe(beforeProgram)
+    expect(c.store.getEditHistory().events).toHaveLength(1)
+    // one undo reverses the entire 5-op batch (scene + program)
+    c.store.undo()
+    expect(c.store.getState().scene.parts).toHaveLength(0)
+    expect(c.store.getState().stProgram).toBe('')
+  })
+
   it('get_scene lists each part with its package, pose and wired tags; hidden params stay out of the catalog', async () => {
     const c = ctx()
-    await ok(c, 'add_part', { package: 'agent.belt', position: [1.23456, 0.8, 0], params: { runTag: 'Run' } })
+    await edit(c, { op: 'add', package: 'agent.belt', position: [1.23456, 0.8, 0], params: { runTag: 'Run' } })
     const scene = (await ok(c, 'get_scene')) as { project: string; running: boolean; parts: Record<string, unknown>[] }
     expect(scene.running).toBe(false)
     // a project holds one scene, so the scene is named by its project
@@ -197,15 +264,15 @@ describe('agent tools: authoring is ordinary editing', () => {
     expect('scene' in scene).toBe(false)
     expect(scene.parts[0]).toMatchObject({ package: 'agent.belt', position: [1.235, 0.8, 0], tags: { runTag: 'Run' } })
     // the list is compact (a real catalog's every param is past what a client takes in one result): its tags only
-    const catalog = (await ok(c, 'list_catalog', { query: 'conveyors' })) as Record<string, unknown>[]
+    const catalog = (await ok(c, 'get_catalog', { query: 'conveyors' })) as Record<string, unknown>[]
     expect(catalog).toEqual([{ id: 'agent.belt', name: 'Agent Belt', category: 'Conveyors', tags: ['runTag (in BOOL)'] }])
-    // ...and get_package has the rest
-    const pkg = (await ok(c, 'get_package', { id: 'agent.belt' })) as { params: Record<string, Record<string, unknown>> }
+    // ...and get_catalog with id has the rest
+    const pkg = (await ok(c, 'get_catalog', { id: 'agent.belt' })) as { params: Record<string, Record<string, unknown>> }
     expect(pkg.params.runTag).toMatchObject({ type: 'tag', dir: 'in', stType: 'BOOL' })
     expect(pkg.params.mode).toMatchObject({ options: ['a', 'b'] })
     expect(pkg.params.speed).toMatchObject({ min: 0, max: 3, unit: 'm/s' })
     expect('secret' in pkg.params).toBe(false)
-    expect(await refused(c, 'get_package', { id: 'agent.nope' })).toMatch(/no package/)
+    expect(await refused(c, 'get_catalog', { id: 'agent.nope' })).toMatch(/no package/)
   })
 
   it("get_scene gives an unnamed part the Scene dock's label, numbered across the scene whatever the filter keeps", async () => {
@@ -253,16 +320,16 @@ describe('agent tools: authoring is ordinary editing', () => {
     const behaviors = bundledBehaviors()
     const store = new EditorStore()
     store.setBundledPackages(bundledManifests().map((m) => buildPackage(m, behaviors.get(m.id)!)))
-    const text = JSON.stringify(await ok({ store, controller: null }, 'list_catalog'))
+    const text = JSON.stringify(await ok({ store, controller: null }, 'get_catalog'))
     // guards against a 126k-character listing, which an agent spends most of its run reading back from a file
     expect(text.length).toBeLessThan(20_000)
   })
 
-  it("get_package says what a tag's numbers mean and gives the part's frame", async () => {
+  it("get_catalog with id says what a tag's numbers mean and gives the part's frame", async () => {
     const behaviors = bundledBehaviors()
     const store = new EditorStore()
     store.setBundledPackages(bundledManifests().map((m) => buildPackage(m, behaviors.get(m.id)!)))
-    const pkg = (await ok({ store, controller: null }, 'get_package', { id: 'oip.color-sensor' })) as {
+    const pkg = (await ok({ store, controller: null }, 'get_catalog', { id: 'oip.color-sensor' })) as {
       params: Record<string, { values?: unknown }>
       frame?: { footprint?: unknown; origin?: unknown; beams?: unknown[] }
       frameError?: string
@@ -279,21 +346,21 @@ describe('agent tools: authoring is ordinary editing', () => {
     const behaviors = bundledBehaviors()
     const store = new EditorStore()
     store.setBundledPackages(bundledManifests().map((m) => buildPackage(m, behaviors.get(m.id)!)))
-    const ids = ((await ok({ store, controller: null }, 'list_catalog')) as { id: string }[]).map((p) => p.id)
+    const ids = ((await ok({ store, controller: null }, 'get_catalog')) as { id: string }[]).map((p) => p.id)
     expect(ids).toContain('oip.box-spawner')
     expect(ids).not.toContain('oip.pallet-spawner')
-    expect(await ok({ store, controller: null }, 'get_package', { id: 'oip.pallet-spawner' })).toMatchObject({ id: 'oip.pallet-spawner' })
+    expect(await ok({ store, controller: null }, 'get_catalog', { id: 'oip.pallet-spawner' })).toMatchObject({ id: 'oip.pallet-spawner' })
   })
 
   it('refuses to edit a view-only editor instead of silently dropping the edit', async () => {
     const c = ctx()
     c.store.setReadOnly(true)
-    expect(await refused(c, 'add_part', { package: 'agent.belt', position: [0, 0.8, 0] })).toMatch(/view-only/)
+    expect(await refusedEdit(c, { op: 'add', package: 'agent.belt', position: [0, 0.8, 0] })).toMatch(/view-only/)
     expect(await refused(c, 'set_program', { source: 'VAR x : BOOL; END_VAR' })).toMatch(/view-only/)
   })
 })
 
-describe('agent tools: snap_part seats a part through the real snap engine', () => {
+describe('agent tools: snapping through apply_edits seats a part through the real snap engine', () => {
   // real catalog parts, built as the app builds its bundle (snapGolden.test.ts does the same)
   const behaviors = bundledBehaviors()
   const real = bundledManifests()
@@ -310,34 +377,34 @@ describe('agent tools: snap_part seats a part through the real snap engine', () 
 
   it("joins a conveyor's end to a host's port by name, from anywhere, and names the ports when the name is wrong", async () => {
     const c = lineCtx()
-    const xfer = ((await ok(c, 'add_part', { package: 'oip.chain-transfer', position: [0, 0.8, 0] })) as { id: string }).id
-    const frame = ((await ok(c, 'get_package', { id: 'oip.chain-transfer' })) as { frame: { ports: { name: string }[] } }).frame
+    const xfer = ((await edit(c, { op: 'add', package: 'oip.chain-transfer', position: [0, 0.8, 0] })) as { id: string }).id
+    const frame = ((await ok(c, 'get_catalog', { id: 'oip.chain-transfer' })) as { frame: { ports: { name: string }[] } }).frame
     expect(frame.ports.map((p) => p.name)).toEqual(['side'])
     // placed far from the transfer, across the room: the name is the join
-    const lane = ((await ok(c, 'add_part', { package: 'oip.roller-conveyor', position: [9, 0.8, 7], params: { length: 2 } })) as { id: string }).id
-    const r = (await ok(c, 'snap_part', { id: lane, onto: xfer, port: 'side' })) as { join: string; position: number[]; rotationY: number }
+    const lane = ((await edit(c, { op: 'add', package: 'oip.roller-conveyor', position: [9, 0.8, 7], params: { length: 2 } })) as { id: string }).id
+    const r = (await edit(c, { op: 'update', id: lane, onto: xfer, port: 'side' })) as { join: string; position: number[]; rotationY: number }
     expect(r.join).toBe('back -> port:side')
     expect(r.position[0]).toBeCloseTo(0, 3)
     expect(r.position[2]).toBeLessThan(-1.9)
     expect(Math.abs(Math.cos(r.rotationY))).toBeLessThan(1e-3)
-    expect(await refused(c, 'snap_part', { id: lane, onto: xfer, port: 'left' })).toMatch(/has no port 'left' .its ports: side/)
-    const line = (await ok(c, 'get_line')) as { joins: { from: string; to: string; kind: string; port?: string }[]; ends: string[] }
+    expect(await refusedEdit(c, { op: 'update', id: lane, onto: xfer, port: 'left' })).toMatch(/has no port 'left' .its ports: side/)
+    const line = (await ok(c, 'get_scene', { line: true })) as { joins: { from: string; to: string; kind: string; port?: string }[]; ends: string[] }
     expect(line.joins).toEqual([expect.objectContaining({ from: xfer, to: lane, kind: 'port', port: 'side' })])
     expect(line.ends).toEqual([lane])
-    // add_part with onto and port lands on the same seat in one step
+    // add with onto and port lands on the same seat in one step
     c.store.undo()
     c.store.undo()
-    const r2 = (await ok(c, 'add_part', { package: 'oip.roller-conveyor', params: { length: 2 }, onto: xfer, port: 'side' })) as { position: number[] }
+    const r2 = (await edit(c, { op: 'add', package: 'oip.roller-conveyor', params: { length: 2 }, onto: xfer, port: 'side' })) as { position: number[] }
     expect(r2.position.map((v) => +v.toFixed(3))).toEqual(r.position.map((v) => +v.toFixed(3)))
-    expect(await refused(c, 'add_part', { package: 'oip.box', onto: xfer, port: 'side' })).toMatch(/no end of .* fits port 'side'/)
+    expect(await refusedEdit(c, { op: 'add', package: 'oip.box', onto: xfer, port: 'side' })).toMatch(/no end of .* fits port 'side'/)
   })
 
   it('puts a photo eye on the belt guard, fits its range across the belt, as one undo step', async () => {
     const c = lineCtx()
-    const belt = ((await ok(c, 'add_part', { package: 'oip.belt-conveyor', position: [0, 0.8, 0], params: { shapePreset: 'custom', segments: [[5, 0]], width: 0.8 } })) as { id: string }).id
-    const eye = ((await ok(c, 'add_part', { package: 'oip.diffuse-sensor', position: [3, 2, 3] })) as { id: string }).id
+    const belt = ((await edit(c, { op: 'add', package: 'oip.belt-conveyor', position: [0, 0.8, 0], params: { shapePreset: 'custom', segments: [[5, 0]], width: 0.8 } })) as { id: string }).id
+    const eye = ((await edit(c, { op: 'add', package: 'oip.diffuse-sensor', position: [3, 2, 3] })) as { id: string }).id
     const steps = c.store.getEditHistory().events.length
-    const r = (await ok(c, 'snap_part', { id: eye, onto: belt, near: [3, 0.8, -0.5] })) as { onto: string; position: number[]; fits?: Record<string, number> }
+    const r = (await edit(c, { op: 'update', id: eye, onto: belt, near: [3, 0.8, -0.5] })) as { onto: string; position: number[]; fits?: Record<string, number> }
     expect(r.onto).toBe(belt)
     // the guard sits 57 mm off a 0.8 m belt's edge, 20 mm below belt height (the mount's yOffset, which keeps the
     // housing under the guard's top return; npm run snap-part reports the same seat)
@@ -352,11 +419,11 @@ describe('agent tools: snap_part seats a part through the real snap engine', () 
     expect(c.store.getEditHistory().events.at(-1)?.label).toMatch(/^Agent: snap /)
   })
 
-  it('add_part with `onto` places and seats in one step, to the seat snap_part gives, and places nothing when nothing engages', async () => {
+  it('add with `onto` places and seats in one step, to the seat snap gives, and places nothing when nothing engages', async () => {
     const c = lineCtx()
-    const belt = ((await ok(c, 'add_part', { package: 'oip.belt-conveyor', position: [0, 0.8, 0], params: { shapePreset: 'custom', segments: [[5, 0]], width: 0.8 } })) as { id: string }).id
+    const belt = ((await edit(c, { op: 'add', package: 'oip.belt-conveyor', position: [0, 0.8, 0], params: { shapePreset: 'custom', segments: [[5, 0]], width: 0.8 } })) as { id: string }).id
     const steps = c.store.getEditHistory().events.length
-    const r = (await ok(c, 'add_part', { package: 'oip.diffuse-sensor', position: [3, 0.8, -0.5], onto: belt, params: { tag: 'Eye' } })) as { id: string; onto: string; position: number[]; fits?: Record<string, number> }
+    const r = (await edit(c, { op: 'add', package: 'oip.diffuse-sensor', position: [3, 0.8, -0.5], onto: belt, params: { tag: 'Eye' } })) as { id: string; onto: string; position: number[]; fits?: Record<string, number> }
     expect(r.onto).toBe(belt)
     expect(r.position[1]).toBeCloseTo(0.78, 3)
     expect(r.position[2]).toBeCloseTo(-0.457, 2)
@@ -366,21 +433,21 @@ describe('agent tools: snap_part seats a part through the real snap engine', () 
     expect(c.store.getEditHistory().events.length).toBe(steps + 1)
     expect(c.store.getEditHistory().events.at(-1)?.label).toMatch(/^Agent: place .* on /)
     // without a position the drop is the host's top centre
-    expect(((await ok(c, 'add_part', { package: 'oip.diffuse-sensor', onto: belt })) as { onto: string }).onto).toBe(belt)
-    const box = ((await ok(c, 'add_part', { package: 'oip.box', position: [9, 0.15, 9] })) as { id: string }).id
+    expect(((await edit(c, { op: 'add', package: 'oip.diffuse-sensor', onto: belt })) as { onto: string }).onto).toBe(belt)
+    const box = ((await edit(c, { op: 'add', package: 'oip.box', position: [9, 0.15, 9] })) as { id: string }).id
     const before = c.store.getState().scene
-    expect(await refused(c, 'add_part', { package: 'oip.diffuse-sensor', onto: box })).toMatch(new RegExp(`nothing on '${box}' engages`))
-    expect(await refused(c, 'add_part', { package: 'oip.diffuse-sensor' })).toMatch(/'position' must be/)
+    expect(await refusedEdit(c, { op: 'add', package: 'oip.diffuse-sensor', onto: box })).toMatch(new RegExp(`nothing on '${box}' engages`))
+    expect(await refusedEdit(c, { op: 'add', package: 'oip.diffuse-sensor' })).toMatch(/'position' must be/)
     expect(c.store.getState().scene).toBe(before)
   })
 
   it('says why nothing seats, and changes nothing', async () => {
     const c = lineCtx()
-    const box = ((await ok(c, 'add_part', { package: 'oip.box', position: [0, 0.15, 0] })) as { id: string }).id
-    const eye = ((await ok(c, 'add_part', { package: 'oip.diffuse-sensor', position: [5, 1, 5] })) as { id: string }).id
+    const box = ((await edit(c, { op: 'add', package: 'oip.box', position: [0, 0.15, 0] })) as { id: string }).id
+    const eye = ((await edit(c, { op: 'add', package: 'oip.diffuse-sensor', position: [5, 1, 5] })) as { id: string }).id
     const before = c.store.getState().scene
-    expect(await refused(c, 'snap_part', { id: eye, onto: box })).toMatch(new RegExp(`nothing on '${box}' engages '${eye}'`))
-    expect(await refused(c, 'snap_part', { id: eye, onto: eye })).toMatch(/onto itself/)
+    expect(await refusedEdit(c, { op: 'update', id: eye, onto: box })).toMatch(new RegExp(`nothing on '${box}' engages '${eye}'`))
+    expect(await refusedEdit(c, { op: 'update', id: eye, onto: eye })).toMatch(/onto itself/)
     expect(c.store.getState().scene).toBe(before)
   })
 })
@@ -401,8 +468,8 @@ describe('agent tools: the program', () => {
     const c = ctx()
     const src = 'VAR\n  Run : BOOL;\nEND_VAR\nRun := TRUE;\n'
     await ok(c, 'set_program', { source: src })
-    const { id } = (await ok(c, 'add_part', { package: 'agent.belt', position: [0, 0.8, 0], params: { runTag: 'Run', enableComms: true } })) as { id: string }
-    expect(await ok(c, 'rename_tag', { from: 'Run', to: 'BeltRun' })).toEqual({ from: 'Run', to: 'BeltRun', rewiredParts: [id] })
+    const { id } = (await edit(c, { op: 'add', package: 'agent.belt', position: [0, 0.8, 0], params: { runTag: 'Run', enableComms: true } })) as { id: string }
+    expect(await edit(c, { op: 'rename_tag', from: 'Run', to: 'BeltRun' })).toEqual({ op: 'rename_tag', from: 'Run', to: 'BeltRun', rewiredParts: [id] })
     const s = c.store.getState()
     expect(s.stProgram).toBe(src.replaceAll('Run', 'BeltRun'))
     expect((s.scene.parts[0] as SdkPart).params.runTag).toBe('BeltRun')
@@ -411,60 +478,94 @@ describe('agent tools: the program', () => {
     expect(c.store.getState().stProgram).toBe(src)
     expect((c.store.getState().scene.parts[0] as SdkPart).params.runTag).toBe('Run')
     // a kept test is not renamed: the result says which still name the old tag
-    await ok(c, 'save_test', { spec: { name: 'belt runs', duration: 1, checks: [{ tag: 'Run', at: 1, equals: true }] } })
-    const r = (await ok(c, 'rename_tag', { from: 'Run', to: 'Go' })) as { warnings?: string[] }
+    await ok(c, 'manage_test', { action: 'save', spec: { name: 'belt runs', duration: 1, checks: [{ tag: 'Run', at: 1, equals: true }] } })
+    const r = (await edit(c, { op: 'rename_tag', from: 'Run', to: 'Go' })) as { warnings?: string[] }
     expect(r.warnings).toEqual([expect.stringMatching(/still name Run .*: belt runs$/)])
-    expect(await refused(c, 'rename_tag', { from: 'Nope', to: 'X' })).toMatch(/not a top-level variable/)
-    expect(await refused(c, 'rename_tag', { from: 'Run', to: 'IF' })).toMatch(/reserved word/)
+    expect(await refusedEdit(c, { op: 'rename_tag', from: 'Nope', to: 'X' })).toMatch(/not a top-level variable/)
+    expect(await refusedEdit(c, { op: 'rename_tag', from: 'Run', to: 'IF' })).toMatch(/reserved word/)
+  })
+
+  it('rename_tag moves a scalar wire to an indexed array element and reports stale test references', async () => {
+    const c = ctx()
+    const source = 'VAR_OUTPUT Eye : ARRAY[0..9999] OF BOOL; END_VAR\nEye[9999] := TRUE;'
+    await ok(c, 'set_program', { source })
+    const { id } = await edit(c, {
+      op: 'add', package: 'agent.belt', position: [0, 0, 0], params: { runTag: 'Eye[9999]', enableComms: true },
+    }) as { id: string }
+    await ok(c, 'manage_test', { action: 'save', spec: { name: 'last eye', duration: 1, checks: [{ tag: 'Eye[9999]', at: 1, equals: true }] } })
+    expect(await edit(c, { op: 'rename_tag', from: 'Eye', to: 'Beam' })).toMatchObject({
+      rewiredParts: [id], warnings: [expect.stringContaining('last eye')],
+    })
+    const wire = () => (c.store.getState().scene.parts[0] as SdkPart).params.runTag
+    expect(wire()).toBe('Beam[9999]')
+    c.store.undo()
+    expect(wire()).toBe('Eye[9999]')
+    expect(c.store.getState().stProgram).toBe(source)
+  })
+
+  it('rename_tag updates project links for every instance of a shared PROGRAM and undoes the rename', async () => {
+    const c = ctx()
+    const source = 'PROGRAM Belt\nVAR_INPUT Start : BOOL; END_VAR\nVAR_OUTPUT Done : BOOL; END_VAR\nDone := Start;\nEND_PROGRAM'
+    const controller = {
+      tasks: [],
+      programs: ['A', 'B'].map((name) => ({ name, type: 'Belt' })),
+      links: [{ from: 'A.Done', to: 'B.Start' }, { from: 'B.Done', to: 'A.Start' }],
+    }
+    c.store.commitProgram('Set up belts', { source, controller })
+    await edit(c, { op: 'rename_tag', from: 'done', to: 'Ready', pou: 'Belt' })
+    expect(c.store.getState().controller?.links).toEqual([{ from: 'A.Ready', to: 'B.Start' }, { from: 'B.Ready', to: 'A.Start' }])
+    c.store.undo()
+    expect(c.store.getState().controller).toEqual(controller)
+    expect(c.store.getState().stProgram).toBe(source)
   })
 
   it('rename_tag follows a sole PROGRAM instance wired by bare name', async () => {
     const c = ctx()
     await ok(c, 'set_program', { source: 'PROGRAM Main\nVAR\n  Run : BOOL;\nEND_VAR\nRun := TRUE;\nEND_PROGRAM\n' })
-    await ok(c, 'add_part', { package: 'agent.belt', position: [0, 0.8, 0], params: { runTag: 'Run', enableComms: true } })
-    await ok(c, 'rename_tag', { from: 'Run', to: 'Go', pou: 'Main' })
+    await edit(c, { op: 'add', package: 'agent.belt', position: [0, 0.8, 0], params: { runTag: 'Run', enableComms: true } })
+    await edit(c, { op: 'rename_tag', from: 'Run', to: 'Go', pou: 'Main' })
     expect((c.store.getState().scene.parts[0] as SdkPart).params.runTag).toBe('Go')
   })
 
-  it('set_task retimes a task as one undo step and names the tasks when it cannot find one', async () => {
+  it('configure_controller set_task retimes a task as one undo step and names the tasks when it cannot find one', async () => {
     const c = ctx()
     await ok(c, 'set_program', { source: 'VAR\n  Run : BOOL;\nEND_VAR\nRun := TRUE;\n' })
     const before = c.store.getState().stScanMs
     // a program with no task table still lists the one task it runs on, by the name set_task takes
     const task = ((await ok(c, 'get_program')) as { tasks: { name: string }[] }).tasks[0]!.name
     expect(task).toBe(defaultController(c.store.getState().stProgram, before).tasks[0]!.name)
-    const r = (await ok(c, 'set_task', { task, intervalMs: before + 7 })) as { scanMs: number; tasks: { intervalMs: number }[] }
+    const r = (await ok(c, 'configure_controller', { action: 'set_task', task, intervalMs: before + 7 })) as { scanMs: number; tasks: { intervalMs: number }[] }
     expect(r.tasks[0]?.intervalMs).toBe(before + 7)
     expect(c.store.getEditHistory().events.at(-1)?.label).toMatch(/^Agent: edit task /)
     c.store.undo()
     expect(c.store.getState().stScanMs).toBe(before)
-    expect(await refused(c, 'set_task', { task: 'Nope', priority: 1 })).toMatch(/no task 'Nope' \(the tasks are: /)
-    expect(await refused(c, 'set_task', { task })).toMatch(/intervalMs/)
+    expect(await refused(c, 'configure_controller', { action: 'set_task', task: 'Nope', priority: 1 })).toMatch(/no task 'Nope' \(the tasks are: /)
+    expect(await refused(c, 'configure_controller', { action: 'set_task', task })).toMatch(/intervalMs/)
   })
 
-  it('assign_io gives wired tags addresses and rewires the parts; get_io_list lists them and assign_io reads it back', async () => {
+  it('configure_controller assign_io gives wired tags addresses and rewires the parts; get_controllers lists them and assign_io reads it back', async () => {
     const c = ctx()
     await ok(c, 'set_program', { source: 'VAR\n  Run : BOOL;\nEND_VAR\nRun := TRUE;\n' })
-    await ok(c, 'add_part', { package: 'agent.belt', position: [0, 0.8, 0], params: { runTag: 'Run', enableComms: true } })
-    expect(((await ok(c, 'get_io_list')) as { csv: string }).csv).toMatch(/no part is wired to an I\/O address yet/)
-    const r = (await ok(c, 'assign_io')) as { assigned: { name: string; address: string; parts: number }[] }
+    await edit(c, { op: 'add', package: 'agent.belt', position: [0, 0.8, 0], params: { runTag: 'Run', enableComms: true } })
+    expect(((await ok(c, 'get_controllers', { ioCsv: true })) as { csv: string }).csv).toMatch(/no part is wired to an I\/O address yet/)
+    const r = (await ok(c, 'configure_controller', { action: 'assign_io' })) as { assigned: { name: string; address: string; parts: number }[] }
     expect(r.assigned).toHaveLength(1)
     const { name, address, parts } = r.assigned[0]!
     expect([name, parts]).toEqual(['Run', 1])
     expect(c.store.getState().stProgram).toMatch(new RegExp(`Run AT ${address.replace(/[%.]/g, '\\$&')}`))
     expect((c.store.getState().scene.parts[0] as SdkPart).params.runTag).toBe(address)
     expect(c.store.getEditHistory().events.at(-1)?.label).toBe('Agent: assign I/O')
-    const csv = ((await ok(c, 'get_io_list')) as { csv: string }).csv
+    const csv = ((await ok(c, 'get_controllers', { ioCsv: true })) as { csv: string }).csv
     expect(csv).toContain(`Run,${address},BOOL`)
     // its own list back changes nothing
     const program = c.store.getState().stProgram
-    await ok(c, 'assign_io', { list: csv })
+    await ok(c, 'configure_controller', { action: 'assign_io', list: csv })
     expect(c.store.getState().stProgram).toBe(program)
   })
 
   it('get_problems reports wiring the program does not satisfy', async () => {
     const c = ctx()
-    await ok(c, 'add_part', { package: 'agent.belt', position: [0, 0.8, 0], params: { runTag: 'Run', enableComms: true } })
+    await edit(c, { op: 'add', package: 'agent.belt', position: [0, 0.8, 0], params: { runTag: 'Run', enableComms: true } })
     const r = (await ok(c, 'get_problems')) as { problems: { group: string; subject: string }[] }
     expect(r.problems.some((p) => p.group === 'Wiring' && p.subject === 'Run')).toBe(true)
   })
@@ -484,7 +585,7 @@ describe('agent tools: the program', () => {
     const stalled = { id: 2, kind: 'stalled', t: 2, at: [0, 0, 0], part: 'belt', message: 'stalled' }
     const controller = { plcFault: null, sim: { flowFacts: { all: () => [dropped, stalled] } } } as unknown as AgentController
     const c = ctx(controller)
-    await ok(c, 'ignore_event', { kind: 'stalled' })
+    await ok(c, 'configure_events', { ignore: { action: 'add', kind: 'stalled' } })
     const r = (await ok(c, 'get_problems')) as { flowFacts: { kind: string; ignored?: boolean }[] }
     expect(r.flowFacts.map((f) => [f.kind, f.ignored ?? false])).toEqual([['dropped', false], ['stalled', true]])
   })
@@ -501,7 +602,7 @@ describe('agent tools: the program', () => {
 })
 
 describe('agent tools: operating', () => {
-  function fakeController(watch: Record<string, number | boolean> | null): AgentController & { calls: string[] } {
+  function fakeController(watch: Readonly<Record<string, TagValue>> | null): AgentController & { calls: string[] } {
     const calls: string[] = []
     return {
       calls,
@@ -515,16 +616,17 @@ describe('agent tools: operating', () => {
     } as unknown as AgentController & { calls: string[] }
   }
 
-  it('run, stop, get_tags and set_tag go to the controller and never write the document', async () => {
+  it('control_sim, get_tags and write_tag go to the controller and never write the document', async () => {
     const ctrl = fakeController({ Start: false, Count: 3 })
     const c = ctx(ctrl)
     const before = c.store.getState().scene
-    await ok(c, 'run')
+    await ok(c, 'control_sim', { action: 'run' })
     expect(await ok(c, 'get_tags', { names: ['Count', 'Nope'] })).toEqual({ running: true, tags: { Count: 3 }, missing: ['Nope'] })
-    await ok(c, 'set_tag', { name: 'Start', value: true })
-    expect(await refused(c, 'set_tag', { name: 'Nope', value: 1 })).toMatch(/not a value/)
-    await ok(c, 'stop')
-    expect(ctrl.calls).toEqual(['run', 'Start=true', 'stop'])
+    await ok(c, 'write_tag', { name: 'Start', value: true })
+    await ok(c, 'write_tag', { writes: [{ name: 'Start', value: false }, { name: 'Count', value: 5 }] })
+    expect(await refused(c, 'write_tag', { name: 'Nope', value: 1 })).toMatch(/not a value/)
+    await ok(c, 'control_sim', { action: 'stop' })
+    expect(ctrl.calls).toEqual(['run', 'Start=true', 'Start=false', 'Count=5', 'stop'])
     expect(c.store.getState().scene).toBe(before)
     expect(c.store.getEditHistory().events).toHaveLength(0)
   })
@@ -541,17 +643,74 @@ describe('agent tools: operating', () => {
         releasePlcForces: (key?: string) => void (key === undefined ? Object.keys(forces).forEach((k) => delete forces[k]) : delete forces[key]),
       }),
     )
-    await ok(c, 'set_tag', { name: 'Start', value: true })
-    await ok(c, 'set_tag', { name: 'Main.Count', value: 4 })
-    await ok(c, 'set_tag', { name: 'Belt', value: false })
+    await ok(c, 'write_tag', { name: 'Start', value: true })
+    await ok(c, 'write_tag', { name: 'Main.Count', value: 4 })
+    await ok(c, 'write_tag', { name: 'Belt', value: false })
     expect(base.calls).toEqual(['Main.Start=true', 'Main.Count=4', 'Belt=false'])
     expect(await ok(c, 'get_tags', { names: ['Start', 'Main.Count', 'Nope'] })).toMatchObject({ tags: { Start: false, 'Main.Count': 3 }, missing: ['Nope'] })
-    expect(await ok(c, 'force_tag', { name: 'Start', value: true })).toEqual({ forces: { 'Main.Start': true } })
-    expect(await ok(c, 'release_forces', { name: 'Start' })).toEqual({ forces: {} })
-    expect(await refused(c, 'set_tag', { name: 'Nope', value: 1 })).toMatch(/not a value/)
+    expect(await ok(c, 'write_tag', { mode: 'force', name: 'Start', value: true })).toMatchObject({ forces: { 'Main.Start': true } })
+    expect(await ok(c, 'write_tag', { mode: 'release', name: 'Start' })).toMatchObject({ forces: {} })
+    expect(await refused(c, 'write_tag', { name: 'Nope', value: 1 })).toMatch(/not a value/)
   })
 
-  it('force_tag holds a variable and get_tags reports it; release_forces lets it go; neither writes the document', async () => {
+  it('preserves exact integer strings for the last element and refuses unsafe JSON numbers', async () => {
+    const link = new LocalPlcLink('VAR Words : ARRAY[0..9999] OF ULINT; Rate : LREAL; END_VAR Rate := 1.0;')
+    const plan = link.watchPlan()!
+    const watch = memoryTable(plan.layout, plan.memory.slice(0))
+    const base = fakeController(watch)
+    const c = ctx(Object.assign(base, { forcePlcValue: base.writePlcValue }))
+    for (const mode of ['once', 'force']) {
+      const name = 'words[9999]'
+      expect(await refused(c, 'write_tag', { mode, name, value: 2 ** 53 })).toMatch(/quoted decimal digits/)
+      await ok(c, 'write_tag', { mode, name, value: '18446744073709551615' })
+    }
+    await ok(c, 'write_tag', { name: 'Rate', value: 2 ** 53 })
+    await ok(c, 'write_tag', { name: 'Rate', value: -0 })
+    expect(base.calls).toEqual([
+      'Words[9999]=18446744073709551615', 'Words[9999]=18446744073709551615',
+      'Rate=9007199254740992', 'Rate=-0',
+    ])
+  })
+
+  it('reads, writes and forces individual elements without listing their 10k array', async () => {
+    const link = new LocalPlcLink(`PROGRAM Readings
+VAR Samples : ARRAY[0..9999] OF DINT; Masks : ARRAY[0..9999] OF LWORD; END_VAR
+Samples[9999] := 31;
+Masks[9999] := LWORD#16#8000000000000000;
+END_PROGRAM
+CONFIGURATION Cell
+  RESOURCE R ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Line WITH Fast : Readings;
+  END_RESOURCE
+END_CONFIGURATION`)
+    link.step({}, 0.01)
+    const plan = link.watchPlan()!
+    const watch = memoryTable(plan.layout, plan.memory.slice(0))
+    expect(watchKeysOf(watch)).not.toContain('Line.Samples[9999]')
+    const base = fakeController(watch)
+    const forces: Record<string, number | boolean> = {}
+    const c = ctx(Object.assign(base, {
+      plcAliases: link.aliases,
+      plcForces: forces,
+      forcePlcValue: (key: string, value: string) => { forces[key] = value === 'true' || value === 'false' ? value === 'true' : Number(value); return null },
+      releasePlcForces: (key: string) => { delete forces[key] },
+    }))
+    expect(await ok(c, 'get_tags', { names: ['samples[9999]', 'Samples[10000]'] })).toMatchObject({
+      tags: { 'samples[9999]': 31 }, missing: ['Samples[10000]'],
+    })
+    await ok(c, 'write_tag', { name: 'Samples[9999]', value: 71 })
+    expect(base.calls).toEqual(['Line.Samples[9999]=71'])
+    expect(await ok(c, 'write_tag', { mode: 'force', name: 'samples[9999]', value: 88 })).toMatchObject({ forces: { 'Line.Samples[9999]': 88 } })
+    expect(await ok(c, 'write_tag', { mode: 'release', name: 'Line.Samples[9999]' })).toMatchObject({ forces: {} })
+    expect(await ok(c, 'get_tags', { names: ['masks[9999].63', 'MASKS[9999].0', 'Masks[9999].64', 'Samples[9999].32'] })).toMatchObject({
+      tags: { 'masks[9999].63': true, 'MASKS[9999].0': false }, missing: ['Masks[9999].64', 'Samples[9999].32'],
+    })
+    expect(await ok(c, 'write_tag', { mode: 'force', name: 'masks[9999].63', value: true })).toMatchObject({ forces: { 'Line.Masks[9999].63': true } })
+    expect(await ok(c, 'write_tag', { mode: 'release', name: 'masks[9999].63' })).toMatchObject({ forces: {} })
+  })
+
+  it('write_tag force holds a variable and get_tags reports it; release lets it go; neither writes the document', async () => {
     const forces: Record<string, number | boolean> = {}
     // (defineProperty, not Object.assign: assign would copy the getter's value once)
     const ctrl = Object.defineProperty(fakeController({ Start: false, Count: 3 }), 'plcForces', { get: () => ({ ...forces }) })
@@ -567,13 +726,13 @@ describe('agent tools: operating', () => {
     })
     const c = ctx(ctrl)
     const before = c.store.getState().scene
-    await ok(c, 'run')
-    expect(await ok(c, 'force_tag', { name: 'Start', value: true })).toEqual({ forces: { Start: true } })
-    expect(await ok(c, 'force_tag', { name: 'Count' })).toEqual({ forces: { Start: true, Count: 3 } })
-    expect(await refused(c, 'force_tag', { name: 'Nope', value: 1 })).toMatch(/not a value/)
+    await ok(c, 'control_sim', { action: 'run' })
+    expect(await ok(c, 'write_tag', { mode: 'force', name: 'Start', value: true })).toMatchObject({ forces: { Start: true } })
+    expect(await ok(c, 'write_tag', { mode: 'force', name: 'Count' })).toMatchObject({ forces: { Start: true, Count: 3 } })
+    expect(await refused(c, 'write_tag', { mode: 'force', name: 'Nope', value: 1 })).toMatch(/not a value/)
     expect(((await ok(c, 'get_tags')) as { forces?: unknown }).forces).toEqual({ Start: true, Count: 3 })
-    expect(await ok(c, 'release_forces', { name: 'Start' })).toEqual({ forces: { Count: 3 } })
-    expect(await ok(c, 'release_forces')).toEqual({ forces: {} })
+    expect(await ok(c, 'write_tag', { mode: 'release', name: 'Start' })).toMatchObject({ forces: { Count: 3 } })
+    expect(await ok(c, 'write_tag', { mode: 'release' })).toMatchObject({ forces: {} })
     expect('forces' in ((await ok(c, 'get_tags')) as object)).toBe(false)
     expect(c.store.getState().scene).toBe(before)
     expect(c.store.getEditHistory().events).toHaveLength(0)
@@ -601,14 +760,14 @@ describe('agent tools: operating', () => {
   })
 
   it('says the viewport is loading rather than crashing when there is no controller yet', async () => {
-    expect(await refused(ctx(null), 'run')).toMatch(/still loading/)
+    expect(await refused(ctx(null), 'control_sim', { action: 'run' })).toMatch(/still loading/)
   })
 })
 
 describe('agent tools: run_test', () => {
   it('validates the spec, runs it against the open scene, and reports each check', async () => {
     const c = ctx()
-    await ok(c, 'add_part', { package: 'agent.belt', position: [0, 0.8, 0] })
+    await edit(c, { op: 'add', package: 'agent.belt', position: [0, 0.8, 0] })
     runProjectTests.mockResolvedValue([{ name: 'test-1', ok: false, result: { ok: false, checks: [{ ok: false, detail: 'Run was FALSE', failedAt: 1.5 }] } }])
     const spec = { duration: 2, checks: [{ tag: 'Run', at: 1, equals: true }] }
     const r = await ok(c, 'run_test', { spec })
@@ -617,6 +776,36 @@ describe('agent tools: run_test', () => {
     const project = runProjectTests.mock.calls[0]![0] as { tests: unknown[]; scene: { parts: unknown[] } }
     expect(project.tests).toEqual([spec])
     expect(project.scene.parts).toHaveLength(1)
+  })
+
+  it('runs named variants on the open project without saving them or changing the base events', async () => {
+    const c = ctx()
+    await ok(c, 'set_program', { source: 'VAR_INPUT Go : BOOL; END_VAR VAR Busy : BOOL; END_VAR Busy := Go;' })
+    const before = c.store.snapshotProject()
+    const spec = { name: 'run', duration: 3, inputs: [{ at: 0.1, tag: 'Go', value: true }], checks: [{ tag: 'Busy', at: 2, equals: true }] }
+    const variants = [{ name: 'base' }, { name: 'stop', inputs: [{ at: 1, tag: 'Go', value: false }] }]
+    const opts = { trace: ['Busy'], cargo: [1, 2] }
+    runProjectTests.mockResolvedValue(variants.map(({ name }, i) => ({ name, ok: !i, result: { ok: !i, checks: [{ ok: !i, detail: name }] } })))
+    expect(await ok(c, 'run_test', { spec, variants, ...opts })).toMatchObject({
+      summary: '1/2 tests pass, 1/2 checks', ok: false,
+      tests: [{ name: 'base', ok: true }, { name: 'stop', ok: false }],
+    })
+    const tests = [{ ...spec, name: 'base' }, { ...spec, name: 'stop', inputs: [...spec.inputs, ...variants[1]!.inputs!] }]
+    expect(runProjectTests).toHaveBeenCalledWith({ ...before, tests }, undefined, opts)
+    expect(spec.inputs).toHaveLength(1)
+    expect(c.store.snapshotProject()).toEqual(before)
+  })
+
+  it('rejects bad variant batches before starting a worker', async () => {
+    const c = ctx()
+    const spec = { duration: 1, checks: [{ tag: 'Run', at: 1, equals: true }] }
+    const base = { name: 'original' }
+    expect(await refused(c, 'run_test', { variants: [base] })).toMatch(/requires a base/)
+    expect(await refused(c, 'run_test', { spec, variants: [] })).toMatch(/non-empty/)
+    expect(await refused(c, 'run_test', { spec, variants: [base, base] })).toMatch(/variants\[1\].*Duplicate/)
+    expect(await refused(c, 'run_test', { spec, variants: [{ ...base, checks: [] }] })).toMatch(/Unknown field "checks"/)
+    expect(await refused(c, 'run_test', { spec, variants: [{ ...base, inputs: [{ at: 0.99999, tag: 'Go', value: true }] }] })).toMatch(/last simulated step/)
+    expect(runProjectTests).not.toHaveBeenCalled()
   })
 
   it('warns when an input names a program variable the test cannot reach (a plain VAR, not an input)', async () => {
@@ -654,21 +843,21 @@ describe('agent tools: run_test', () => {
     // the format's two lists come with it, so an agent can write one without the docs
     expect(listed.format.places['program-text']).toMatch(/text/)
     expect(listed.format.conditions.tagValue).toEqual(['tag', 'equals', 'times?'])
-    expect(await refused(c, 'save_tutorial', { tutorial: { ...tutorial, steps: [{ title: 'x', text: 'y', action: 'click' }] } })).toMatch(/action is not a step field/)
-    const saved = (await ok(c, 'save_tutorial', { tutorial })) as { id: string; tutorials: unknown[]; warnings?: string[] }
+    expect(await refused(c, 'manage_tutorial', { action: 'save', tutorial: { ...tutorial, steps: [{ title: 'x', text: 'y', action: 'click' }] } })).toMatch(/action is not a step field/)
+    const saved = (await ok(c, 'manage_tutorial', { action: 'save', tutorial })) as { id: string; tutorials: unknown[]; warnings?: string[] }
     expect(saved.tutorials).toEqual([{ id: 'first-interlock', title: 'A first interlock' }])
     // the test it grades by is not kept yet
     expect(saved.warnings).toEqual([
-      `step 3 "Prove it": the project keeps no test named 'belt runs' (save_test keeps one)`,
+      `step 3 "Prove it": the project keeps no test named 'belt runs' (manage_test keeps one)`,
       `step 4 "Look": spotlight names 'No such belt', which is not a placed part's id or name`,
       `step 5 "Find": the text's "the far belt" names 'Far belt', which is not a placed part's id or name, so pressing it marks nothing`,
     ])
     expect(c.store.getState().tutorialCount).toBe(1)
     // the same id replaces
-    await ok(c, 'save_tutorial', { tutorial: { ...tutorial, title: 'Interlocks' } })
+    await ok(c, 'manage_tutorial', { action: 'save', tutorial: { ...tutorial, title: 'Interlocks' } })
     expect(((await ok(c, 'list_tutorials')) as { tutorials: { title: string }[] }).tutorials.map((t) => t.title)).toEqual(['Interlocks'])
-    expect(await refused(c, 'delete_tutorial', { id: 'nope' })).toMatch(/has no tutorial 'nope'/)
-    expect(await ok(c, 'delete_tutorial', { id: 'first-interlock' })).toEqual({ tutorials: [] })
+    expect(await refused(c, 'manage_tutorial', { action: 'delete', id: 'nope' })).toMatch(/has no tutorial 'nope'/)
+    expect(await ok(c, 'manage_tutorial', { action: 'delete', id: 'first-interlock' })).toEqual({ tutorials: [] })
     expect(c.store.getState().tutorialCount).toBe(0)
   })
 
@@ -731,7 +920,7 @@ describe('agent tools: run_test', () => {
       leave()
       endWalkthrough('closed', 0)
     }
-    await ok(c, 'save_tutorial', { tutorial: { format: 1, id: 'wrapper', title: 'The wrapper', steps } })
+    await ok(c, 'manage_tutorial', { action: 'save', tutorial: { format: 1, id: 'wrapper', title: 'The wrapper', steps } })
     expect(c.store.projectTutorials()[0]!.steps).toEqual([
       { title: 'The wrapper', text: 'Loads stop here and are wrapped.', advance: { when: 'running' }, dim: false },
       { title: 'Watch it', text: 'A load comes through.', advance: { when: 'paused' }, dim: false },
@@ -758,27 +947,27 @@ describe('agent tools: run_test', () => {
       leave()
       endWalkthrough('closed', 0)
     }
-    await ok(c, 'save_tutorial', { tutorial: { format: 1, id: 'review', title: 'Review', steps } })
+    await ok(c, 'manage_tutorial', { action: 'save', tutorial: { format: 1, id: 'review', title: 'Review', steps } })
     expect(c.store.projectTutorials()[0]!.steps).toEqual(steps.map(({ title, text }, i) => ({
       title, text, ...(i < steps.length - 1 ? { advance: steps[i + 1]!.run, dim: false } : {}),
     })))
   })
 
-  it('save_test keeps a named spec in the project; run_test with no spec runs the kept ones', async () => {
+  it('manage_test save keeps a named spec in the project; run_test with no spec runs the kept ones', async () => {
     const c = ctx()
     const spec = { name: 'belt runs', duration: 1, checks: [{ tag: 'Run', at: 1, equals: true }] }
-    expect(await refused(c, 'save_test', { spec: { duration: 1, checks: spec.checks } })).toMatch(/needs a `name`/)
+    expect(await refused(c, 'manage_test', { action: 'save', spec: { duration: 1, checks: spec.checks } })).toMatch(/needs a `name`/)
     expect(await refused(c, 'run_test', {})).toMatch(/keeps no tests yet/)
-    const saved = await ok(c, 'save_test', { spec })
+    const saved = await ok(c, 'manage_test', { action: 'save', spec })
     expect(saved).toEqual({ name: 'belt runs', tests: ['belt runs'] })
     // the same name replaces, it does not duplicate
-    await ok(c, 'save_test', { spec: { ...spec, duration: 2 } })
-    const kept = (await ok(c, 'list_tests')) as { name: string; duration: number }[]
+    await ok(c, 'manage_test', { action: 'save', spec: { ...spec, duration: 2 } })
+    const kept = (await ok(c, 'run_test', { listOnly: true })) as { name: string; duration: number }[]
     expect(kept).toEqual([{ ...spec, duration: 2 }])
     expect(c.store.getState().testCount).toBe(1)
     // a project has one scene: a spec naming one (written when projects held several) is kept without it
-    await ok(c, 'save_test', { spec: { ...spec, scene: 'nowhere' } })
-    expect(await ok(c, 'list_tests')).toEqual([spec])
+    await ok(c, 'manage_test', { action: 'save', spec: { ...spec, scene: 'nowhere' } })
+    expect(await ok(c, 'run_test', { listOnly: true })).toEqual([spec])
 
     runProjectTests.mockResolvedValue([{ name: 'belt runs', ok: true, result: { ok: true, checks: [{ ok: true, detail: 'Run = true at t=1s' }] } }])
     expect(await ok(c, 'run_test', {})).toEqual({
@@ -845,8 +1034,8 @@ describe('agent tools: run_test', () => {
   })
 })
 
-describe('save_run_as_test', () => {
-  const args = { name: 'Recorded start', checks: [{ at: 1, tag: 'Run', equals: true }] }
+describe('manage_test from_run', () => {
+  const args = { action: 'from_run', name: 'Recorded start', checks: [{ at: 1, tag: 'Run', equals: true }] }
   function recorded(unsupportedCount = 0) {
     const sim = {
       runEpoch: 1,
@@ -860,16 +1049,16 @@ describe('save_run_as_test', () => {
 
   it('requires checks and explicit permission to omit unsupported interventions', async () => {
     const c = recorded(1)
-    expect(await refused(c, 'save_run_as_test', { ...args, checks: [] })).toMatch(/check/)
-    expect(await ok(c, 'save_run_as_test', args)).toMatchObject({ saved: false, unsupportedCount: 1 })
+    expect(await refused(c, 'manage_test', { ...args, checks: [] })).toMatch(/check/)
+    expect(await ok(c, 'manage_test', args)).toMatchObject({ saved: false, unsupportedCount: 1 })
     expect(runProjectTests).not.toHaveBeenCalled()
     runProjectTests.mockResolvedValue([{ name: args.name, ok: true, result: { checks: [{ ok: true }] } }])
-    expect(await ok(c, 'save_run_as_test', { ...args, allowPartial: true })).toMatchObject({ saved: true })
-    expect(c.store.projectTests()).toEqual([{ ...args, duration: 1 }])
-    expect(await refused(c, 'save_run_as_test', args)).toMatch(/already exists/)
+    expect(await ok(c, 'manage_test', { ...args, allowPartial: true })).toMatchObject({ saved: true })
+    expect(c.store.projectTests()).toEqual([{ name: args.name, checks: args.checks, duration: 1 }])
+    expect(await refused(c, 'manage_test', args)).toMatch(/already exists/)
     runProjectTests.mockResolvedValue([{ name: args.name, ok: false, result: { checks: [{ ok: false }] } }])
-    expect(await ok(c, 'save_run_as_test', { ...args, replace: true, allowPartial: true })).toMatchObject({ saved: false })
-    expect(c.store.projectTests()).toEqual([{ ...args, duration: 1 }])
+    expect(await ok(c, 'manage_test', { ...args, replace: true, allowPartial: true })).toMatchObject({ saved: false })
+    expect(c.store.projectTests()).toEqual([{ name: args.name, checks: args.checks, duration: 1 }])
   })
 
   it('refuses to save a verdict for an earlier revision', async () => {
@@ -878,7 +1067,7 @@ describe('save_run_as_test', () => {
       c.store.setStProgram('VAR Run : BOOL; END_VAR Run := FALSE;')
       return [{ name: args.name, ok: true, result: { checks: [{ ok: true }] } }]
     })
-    expect(await refused(c, 'save_run_as_test', args)).toMatch(/changed during verification/)
+    expect(await refused(c, 'manage_test', args)).toMatch(/changed during verification/)
     expect(c.store.projectTests()).toHaveLength(0)
   })
 })

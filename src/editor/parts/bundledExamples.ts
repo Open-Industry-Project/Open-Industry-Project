@@ -3,7 +3,7 @@
 // copy. Unlike a user's desktop parts folder (packageSource.ts), these are baked in; unlike a portable third-party
 // part, their meshes/textures are URL-referenced to the app's own public/ assets (no multi-MB embed in the bundle).
 //
-// Each part is a committed package folder (examples/parts/<dir>/{rig.json, behavior.ts}) loaded as data by
+// Each part is a committed package folder (rig.json with behavior.oips) loaded as data by
 // bundledPackageData.ts, so adding a part is just dropping a folder. Here we order them (ORDER, below), build each
 // → buildPackage (bakes params + validates) → register in the runtime registry → hand the list to the store for
 // the catalog.
@@ -21,7 +21,7 @@ import type { EditorStore } from '../store/store'
 // boundary below: a direct importer with no `import.meta.hot.accept` is a dead-end path that forces Vite
 // to full-reload every part edit instead of hot-swapping.
 // eslint enforces this (no-restricted-imports in eslint.config.js).
-export { bundledPartById } from './bundledPackageData'
+export { bundledPartById, prepareBundledScripts } from './bundledPackageData'
 export type { BundledPartData } from './bundledPackageData'
 
 /**
@@ -36,7 +36,7 @@ export function bundledManifests(): BundledPartData['manifest'][] {
 /**
  * The bundled parts whose catalog card loads a committed `/thumbnails/pkg/*.webp`: every committed
  * folder except one carrying its own author-supplied `thumbnail` (a data URL, already in the bundle).
- * The boot warm takes this (main.tsx → render/prefetch.ts); `catalogThumbWarm.test.ts` pins it against
+ * The boot warm takes this (main.tsx → render/prefetch.ts).
  * the files actually on disk, in both directions, so neither a cold card nor a 404 can ship quietly.
  * Manifests rather than built packages for the same reason as above - this runs before the build.
  */
@@ -111,8 +111,7 @@ export function mergeBundleOrder(data: BundledPartData[], order: string[]): Bund
 function buildBundle(getData: () => BundledPartData[]): { pkgs: PartPackage[]; statuses: PackageStatus[] } {
   const pkgs: PartPackage[] = []
   const statuses: PackageStatus[] = []
-  // The source of truth is the committed part-package files (examples/parts/<dir>/{rig.json, behavior.ts}) via the data
-  // loader; ORDER only sets catalog position. Editing a committed behavior.ts reaches the app without regenerating.
+  // ORDER only sets catalog position. Editing either behavior file reaches the app without regenerating.
   for (const item of mergeBundleOrder(getData(), ORDER)) {
     try {
       const pkg = buildPackage(item.manifest, item.behavior)
@@ -174,7 +173,7 @@ export function loadBundledExamples(store: EditorStore, getData: () => BundledPa
 }
 
 // ---- dev hot-reload -------------------------------------------
-// Editing a committed part file (examples/parts/<dir>/{rig.json, behavior.ts}) updates the running app without a
+// Editing a committed part file (rig.json, behavior.oips) updates the running app without a
 // manual rebuild or a full page reload. The data loader globs those files, so a save invalidates bundledPackageData;
 // we accept that change here (bundledExamples is editor-layer, so it isn't caught by the render full-reload plugin)
 // and re-run loadBundledExamples → registerPackage(authoritative) → the registry's onPackagesChanged seam, which the
@@ -186,7 +185,10 @@ if (import.meta.hot) {
   // which still closes over the old globbed files, so re-running loadBundledExamples() without `mod` would
   // silently re-register the stale part. Reading `mod.bundledPartData` (the fresh glob) is what makes the
   // edit actually reach the app.
-  import.meta.hot.accept('./bundledPackageData', (mod) => {
-    if (hotStore && mod) loadBundledExamples(hotStore, mod.bundledPartData)
+  import.meta.hot.accept('./bundledPackageData', async (mod) => {
+    if (!hotStore || !mod) return
+    const pending = mod.prepareBundledScripts()
+    if (pending) await pending
+    loadBundledExamples(hotStore, mod.bundledPartData)
   })
 }

@@ -5,6 +5,9 @@
 // re-exports everything here, so a caller that already loads it imports from either.
 
 import type { AdsSymbol } from '../../core/io/ads'
+import type { ModbusClientIo } from '../../core/io/externalIo'
+import type { S7ClientIo } from '../../core/io/s7Io'
+import type { SlmpClientIo, SlmpPoint } from '../../core/io/slmpIo'
 import type { EipListedTag } from '../../core/io/eip'
 import { eipEndpoint, eipTarget } from '../../core/io/eipTarget'
 import type { EipTarget } from '../../core/io/eipTarget'
@@ -14,19 +17,56 @@ import type { TagValue } from '../../plc/types'
 import type { PlcLinkSettings } from '../store/storePrefs'
 
 /**
- * Which of a window's links a call is for: the desktop shell keeps one per controller (apps/desktop/linkKeys.cjs),
+ * Which of a window's links a call is for: the desktop shell keeps one per controller,
  * 0 for the main one. A session never sets it; linkHosts.ts hands it a host that does.
  */
 export interface LinkOpt {
   link?: number
 }
 
+/** Only a transport failure with a known cause gets troubleshooting advice. */
+export interface ConnectionFailure {
+  code: 'ECONNREFUSED' | 'ETIMEDOUT' | 'ENOTFOUND' | 'EADDRINUSE'
+  port: number
+}
+
+interface ConnectionResult {
+  error: string
+  failure?: ConnectionFailure
+  /** the person did not allow it, and a retry would only ask them again */
+  denied?: boolean
+}
+
+export interface PlcPollState extends LinkOpt {
+  id: number
+  connected: boolean
+  refusing?: boolean
+  stale: boolean
+  sinceLastRequestMs: number | null
+  error: string | null
+  failure?: ConnectionFailure | null
+  requests: Record<number, number>
+  exceptions: number
+  /** Status-only heartbeats retain the last complete image. */
+  outputs?: Record<string, number | boolean>
+}
+
+export type PollIo = ModbusClientIo | S7ClientIo | (Omit<SlmpClientIo, 'points'> & { points: (SlmpPoint & { code: number })[] })
+
+export interface PlcPollHost {
+  start(opts: PollIo & LinkOpt & { initial: Record<string, TagValue> }): Promise<ConnectionResult & { id: number }>
+  latch(id: number, tags: Record<string, TagValue>): void
+  /** A null message means the page lost the native event stream. */
+  onState(cb: (state: PlcPollState | null) => void): () => void
+}
+
 /** What the host that owns the socket offers. The desktop shell's `window.oipPlcIo` is one. */
 export interface PlcIoHost {
+  poll?: PlcPollHost
   /** start listening (a PLC that polls); resolves with '' once listening, or why it could not */
-  listen(opts: { host: string; port: number } & LinkOpt): Promise<{ error: string }>
+  listen(opts: { host: string; port: number } & LinkOpt): Promise<ConnectionResult>
   /** connect to a PLC's Modbus server (a PLC that serves); resolves with the connection's id, or why not */
-  connect(opts: { host: string; port: number } & LinkOpt): Promise<{ error: string; id: number }>
+  connect(opts: { host: string; port: number } & LinkOpt): Promise<ConnectionResult & { id: number }>
   close(opts?: LinkOpt): Promise<void>
   onConnection(cb: (e: { id: number; remote: string; open: boolean } & LinkOpt) => void): () => void
   onData(cb: (e: { id: number; bytes: Uint8Array } & LinkOpt) => void): () => void
@@ -35,12 +75,12 @@ export interface PlcIoHost {
 }
 
 /**
- * What the desktop shell offers for OPC UA (`window.oipOpcUa`, apps/desktop/opcUaIo.cjs): the service
+ * What the desktop shell offers for OPC UA (`window.oipOpcUa`): the service
  * calls, made by node-opcua there. Which tag is which node, and what a value means, is decided here.
  */
 export interface OpcUaHost {
   /** `discovery`: the address is a discovery server, not a PLC, and these are the servers it lists */
-  connect(opts: { endpoint: string } & LinkOpt): Promise<{ error: string; discovery?: DiscoveredServer[] }>
+  connect(opts: { endpoint: string } & LinkOpt): Promise<ConnectionResult & { discovery?: DiscoveredServer[] }>
   /** under Objects, or under `roots`; `skipped`: the paths of nodes that never answered in time, left out of `variables` */
   browse(opts?: { roots?: OpcUaBrowseRoot[] } & LinkOpt): Promise<{ error: string; variables?: OpcUaVariable[]; truncated?: boolean; skipped?: string[] }>
   describe(opts: { nodeIds: string[] } & LinkOpt): Promise<{ error: string; nodes?: OpcUaNodeInfo[] }>
@@ -55,7 +95,7 @@ export interface OpcUaHost {
 }
 
 /**
- * What the desktop shell offers for EtherNet/IP (`window.oipEip`, apps/desktop/eipIo.cjs): libplctag's calls, made
+ * What the desktop shell offers for EtherNet/IP (`window.oipEip`): libplctag's calls, made
  * there. A status is 'ok' or libplctag's name for what went wrong (PLCTAG_ERR_NOT_FOUND); core/io/eip.ts reads them.
  */
 export interface EipHost {
@@ -70,7 +110,7 @@ export interface EipHost {
 }
 
 /**
- * What the desktop shell offers for ADS (`window.oipAds`, apps/desktop/adsIo.cjs): TcAdsDll's calls through TwinCAT's
+ * What the desktop shell offers for ADS (`window.oipAds`): TcAdsDll's calls through TwinCAT's
  * router on this PC, made there. A code is an ADS return code, 0 for done; core/io/ads.ts reads them.
  */
 export interface AdsHost {
@@ -127,6 +167,9 @@ export interface ExternalPlcStatus {
   state: 'off' | 'starting' | 'listening' | 'polling' | 'failed'
   /** serve: where the simulator listens. poll: the PLC's server. `host:port` */
   endpoint: string
+  /** The socket the Modbus server listens on. The endpoint above is for display. */
+  listener?: { host: string; port: number }
+  failure?: ConnectionFailure
   /** serve: the masters connected now, by remote address. poll: the PLC, while connected */
   masters: string[]
   /** "FC2 x328, FC15 x328" */
@@ -157,8 +200,9 @@ export interface ExternalPlcLink {
   readonly driven: string[]
   /** open the link, with the scene's tags as they stand already in what the PLC first reads */
   start(initial: Readonly<Record<string, TagValue>>): Promise<void>
-  /** one frame's exchange: the parts' tags in, what the PLC wrote out when it changed (null otherwise) */
-  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean | string> | null
+  /** A null input reuses the last latched sensor image. Check the watchdog every frame.
+   *  Return the complete, immutable output image when it changes. */
+  exchange(simTags: Readonly<Record<string, TagValue>> | null): Record<string, TagValue> | null
   stop(): Promise<void>
   status(): ExternalPlcStatus
 }
@@ -241,12 +285,6 @@ export function statusLine(s: ExternalPlcStatus, running: boolean, settings: Plc
   return `Serving on ${s.endpoint}: ${who}${traffic}${s.error ? `. ${s.error}` : ''}`
 }
 
-/** The first port named in `text` (`host:port`, or an `opc.tcp://host:port/path` URL); null when it names none. */
-function portIn(text: string): number | null {
-  const m = /:(\d+)/.exec(text)
-  return m ? Number(m[1]) : null
-}
-
 /**
  * What to try next, when the link is stuck where people get stuck: nothing connected, nothing answering, or a PLC
  * that connected and does nothing. Null when the status line already says all there is (running fine, the watchdog,
@@ -254,21 +292,20 @@ function portIn(text: string): number | null {
  * Controller Properties and the toolbar's link popover.
  *
  * The advice is per side: serving, the PLC connects in, so it is this computer's address, port and firewall; polling,
- * it is the PLC's. And per protocol, for the port to name. It reads the errors the shell writes (apps/desktop
- * plcIo.cjs, opcUaIo.cjs), so a rewording there drops the hint rather than giving the wrong one.
+ * it is the PLC's. The desktop shell supplies the cause and port separately from the displayed message.
  */
 export function statusHint(s: ExternalPlcStatus, running: boolean): string | null {
   if (!running || s.state === 'off' || s.stale) return null
   if (s.mode === 'serve') {
-    const port = portIn(s.endpoint)
     if (s.state === 'failed') {
-      return /already in use/.test(s.error ?? '')
+      return s.failure?.code === 'EADDRINUSE'
         ? 'Another program on this computer holds that port (another simulator window, or a PLC runtime\'s own Modbus server): close it, or choose another port here and point the PLC at that one.'
         : null
     }
     if (s.state !== 'listening') return null
-    if (s.masters.length === 0) {
-      return s.endpoint.startsWith('127.0.0.1:')
+    if (s.masters.length === 0 && s.listener) {
+      const { host, port } = s.listener
+      return host === '127.0.0.1'
         ? 'Only a PLC running on this computer can connect. For a PLC elsewhere on the network, Stop and tick Reachable from the network.'
         : `In the PLC, point its Modbus TCP client at this computer's IP address, port ${port}, and allow port ${port} inbound in this computer's firewall.`
     }
@@ -279,19 +316,18 @@ export function statusHint(s: ExternalPlcStatus, running: boolean): string | nul
     return null
   }
   // the client modes: only while still trying to reach the PLC
-  if (s.state !== 'starting' || !s.error) return null
-  // the shell's errors name the address they tried (S7's endpoint leaves the standard port out)
-  const n = portIn(s.error) ?? portIn(s.endpoint)
-  const port = n === null ? 'its port' : `port ${n}`
+  if (s.state !== 'starting' || !s.failure) return null
+  const { code } = s.failure
+  const port = `port ${s.failure.port}`
   const standard = s.mode === 's7' ? ' (S7 uses 102)' : s.mode === 'slmp' ? " (SLMP's standard port is 5000)" : s.mode === 'opcua' ? " (OPC UA's standard is 4840)" : s.mode === 'poll' ? " (Modbus TCP's standard is 502)" : ''
-  if (/^nothing is listening on /.test(s.error)) {
+  if (code === 'ECONNREFUSED' && s.mode !== 'opcua') {
     const server = s.mode === 's7' ? "and that the address is the CPU's own" : s.mode === 'slmp' ? 'and that the CPU answers SLMP on that port (its Ethernet module\'s SLMP connection, or the simulator\'s SLMP setting)' : "and that the PLC's Modbus TCP server is switched on"
     return `The PLC's address answered, but refused ${port}: check the port${standard} ${server}.`
   }
-  if (/^no answer from .* within \d+ s$/.test(s.error) || /^nothing answered at /.test(s.error)) {
+  if (code === 'ETIMEDOUT' || code === 'ECONNREFUSED') {
     const server = s.mode === 'opcua' ? ", that the PLC's OPC UA server is enabled," : ''
     return `Check the PLC's IP address and port${standard}, that it is on and on the same network as this computer${server} and that no firewall between them blocks ${port}.`
   }
-  if (/^no host named /.test(s.error)) return "Check the spelling of the PLC's address, or enter its IP address instead."
+  if (code === 'ENOTFOUND') return "Check the spelling of the PLC's address, or enter its IP address instead."
   return null
 }

@@ -51,10 +51,14 @@ describe('GitHub sign-in (device flow through the sign-in Worker)', () => {
   })
 })
 
-const PKG = buildPackage(
-  { id: 'u.jdoe.bin', name: 'Bin', geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [0.6, 0.3, 0.4] }, offset: [0, 0, 0] }], joints: [] }, cargo: {} },
-  "definePart({ params: { mass: { type: 'number', default: 2 } }, step() {} })",
-) as PartPackage
+function bin(source: string): PartPackage {
+  return buildPackage(
+    { id: 'u.jdoe.bin', name: 'Bin', geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [0.6, 0.3, 0.4] }, offset: [0, 0, 0] }], joints: [] }, cargo: {} },
+    source,
+  )
+}
+const PKG = bin("definePart({ params: { mass: { type: 'number', default: 2 } }, step() {} })")
+const OIP = bin('oip Bin { param mass: number = 2; passive; }')
 
 describe('a submission', () => {
   it("is the part's folder and its description, under parts/<id>/", () => {
@@ -64,13 +68,23 @@ describe('a submission', () => {
     expect(text.body).toContain(`- [x] ${RIGHTS_LINE}`)
   })
 
-  it('forks, commits the folder on a branch from main, and opens the pull request from the fork', async () => {
+  it.each([
+    { pkg: PKG, previous: null, source: 'behavior.js', removed: null },
+    { pkg: OIP, previous: 'behavior.oips', source: 'behavior.oips', removed: null },
+    { pkg: OIP, previous: 'behavior.js', source: 'behavior.oips', removed: 'behavior.js' },
+    { pkg: PKG, previous: 'behavior.oips', source: 'behavior.js', removed: 'behavior.oips' },
+  ])('opens a pull request from the fork with one source ($previous to $source)', async ({ pkg, previous, source, removed }) => {
     const calls: string[] = []
     let forkReady = false
     const fetchFn = async (url: string, init?: RequestInit): Promise<Response> => {
       const path = url.replace('https://api.github.com', '')
       calls.push(`${init?.method ?? 'GET'} ${path}`)
       if (path === '/repos/Open-Industry-Project/parts/git/ref/heads/main') return json({ object: { sha: 'main1' } })
+      if (path === '/repos/Open-Industry-Project/parts/contents/parts/u.jdoe.bin?ref=main1') {
+        return previous
+          ? json([previous, 'manifest.json', 'thumbnail.webp'].map(name => ({ type: 'file', name })))
+          : json({ message: 'Not Found' }, 404)
+      }
       if (path === '/repos/Open-Industry-Project/parts/git/commits/main1') return json({ tree: { sha: 'tree1' } })
       if (path === '/repos/Open-Industry-Project/parts/forks') return json({ owner: { login: 'jdoe' }, name: 'parts' }, 202)
       if (path === '/repos/jdoe/parts') {
@@ -81,7 +95,10 @@ describe('a submission', () => {
       if (path === '/repos/jdoe/parts/merge-upstream') return json({})
       if (path === '/repos/jdoe/parts/git/blobs') return json({ sha: `blob${calls.length}` })
       if (path === '/repos/jdoe/parts/git/trees') {
-        expect(JSON.parse(String(init?.body)).base_tree).toBe('tree1')
+        const { base_tree, tree } = JSON.parse(String(init?.body)) as { base_tree: string; tree: { path: string; sha: string | null }[] }
+        expect(base_tree).toBe('tree1')
+        expect(tree.filter(entry => entry.sha === null).map(entry => entry.path)).toEqual(removed ? ['parts/u.jdoe.bin/' + removed] : [])
+        expect(tree.filter(entry => entry.sha).map(entry => entry.path)).toEqual(files.map(file => file.path))
         return json({ sha: 'tree2' })
       }
       if (path === '/repos/jdoe/parts/git/commits') {
@@ -95,10 +112,24 @@ describe('a submission', () => {
       }
       return json({ message: `unexpected ${path}` }, 500)
     }
-    const files = submissionFiles(PKG, { description: 'A bin.' })
-    const pr = await submitPart({ token: 't', login: 'jdoe' }, { partId: PKG.id, files, ...pullRequestText(PKG, { description: 'A bin.', update: false }) }, () => {}, fetchFn, noSleep)
+    const files = submissionFiles(pkg, { description: 'A bin.' })
+    const script = files.find(f => f.path === 'parts/u.jdoe.bin/' + source)
+    expect(new TextDecoder().decode(script?.bytes)).toBe(pkg.behavior)
+    const pr = await submitPart({ token: 't', login: 'jdoe' }, { partId: pkg.id, files, ...pullRequestText(pkg, { description: 'A bin.', update: !!previous }) }, () => {}, fetchFn, noSleep)
     expect(pr).toEqual({ number: 7, url: 'https://github.com/Open-Industry-Project/parts/pull/7' })
     expect(calls.filter((c) => c.endsWith('/git/blobs'))).toHaveLength(files.length)
+  })
+
+  it('stops before creating a fork when the part folder cannot be read', async () => {
+    const fetchFn = vi.fn(async (url: string) => {
+      if (url.endsWith('/git/ref/heads/main')) return json({ object: { sha: 'main1' } })
+      if (url.endsWith('/git/commits/main1')) return json({ tree: { sha: 'tree1' } })
+      return json({ message: 'Read failed' }, 503)
+    })
+    const files = submissionFiles(OIP, { description: 'A bin.' })
+    const sub = { partId: OIP.id, files, ...pullRequestText(OIP, { description: 'A bin.', update: true }) }
+    await expect(submitPart({ token: 't', login: 'jdoe' }, sub, () => {}, fetchFn, noSleep)).rejects.toThrow('Read failed')
+    expect(fetchFn.mock.calls.some(([url]) => url.endsWith('/forks'))).toBe(false)
   })
 
   it('reads where it stands, with what reviewers and the checks said', async () => {

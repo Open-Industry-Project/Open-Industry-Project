@@ -1,15 +1,18 @@
 /**
- * The build stamp a person can read: which commit this tab is running and when that commit was made.
- * The web app deploys on every push to main, so the commit is its version; the date is what says at a
- * glance whether a tab is stale (a leftover service worker, or the build a collab room yields over).
+ * The build stamp a person can read: the UTC commit date as CalVer and the short commit sha.
+ * The web app deploys on every push to main, so the date and commit are its version; the date
+ * shows whether a tab is stale (a leftover service worker, or the build a collab room yields over).
  * Shown in Settings > About (components/settings/SettingsWindow.tsx). The ids come from vite.config.ts `define`.
  */
 
-/** `Build 7b3f5a0 · 2026-10-06` - `id` is the short sha (maybe `+dirty`), `time` the commit's unix
+/** `Build 2026.10.6 (7b3f5a0)` - `id` is the short sha (maybe `+dirty`), `time` the commit's unix
  *  seconds (0 without git, when only the id is shown). The date is UTC so every viewer reads the same. */
 export function buildLabel(id: string, time: number, dev = false): string {
-  const date = time > 0 ? new Date(time * 1000).toISOString().slice(0, 10) : ''
-  return [dev ? `Dev build ${id}` : `Build ${id}`, date].filter(Boolean).join(' · ')
+  const prefix = dev ? 'Dev build' : 'Build'
+  if (!(time > 0)) return `${prefix} ${id}`
+  const d = new Date(time * 1000)
+  const date = `${d.getUTCFullYear()}.${d.getUTCMonth() + 1}.${d.getUTCDate()}`
+  return `${prefix} ${date} (${id})`
 }
 
 /** this tab's own stamp */

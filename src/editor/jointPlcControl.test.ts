@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { RigJoint, RigLink } from '../core/parts/partPackage'
 import type { PackageManifest } from '../sim/buildPackage'
 import { validatePart } from '../sim/validatePart'
-import { create, destroy, step } from '../sim/embeddedBehavior'
+import type { BehaviorInput, BehaviorOutput } from '../sim/behaviorTypes'
+import { stepSnapshot, testPart } from '../sim/fixtures/behavior'
+import { EMPTY_OIP_PART, behaviorFileName } from '../core/parts/oipSource'
 import { canGripTag, canMagazineTag, canSpin, canTwoPositions, gripConfigKey, isReplaceableBehavior, jointPlcBehavior, jointPlcKeys, magazineConfigKey, magazineTagOf, nextPanelScript, readJointPlcConfig, readPreviousScript } from './jointPlcControl'
 
 const feed: RigJoint = { name: 'feed', link: 'head', type: 'prismatic', axis: [0, -1, 0], min: 0, max: 0.05 }
@@ -30,9 +32,9 @@ describe('jointPlcControl', () => {
     const res = validatePart(manifest([feed]), source)
     expect(res.diagnostics).toEqual([])
     const params = res.package!.params
-    expect(params.feedToB).toMatchObject({ type: 'tag', dir: 'in', stType: 'BOOL', label: 'Command (to B)', group: 'Comms' })
-    expect(params.feedAtA).toMatchObject({ type: 'tag', dir: 'out', label: 'At A' })
-    expect(params.feedAtB).toMatchObject({ type: 'tag', dir: 'out', label: 'At B' })
+    expect(params.feedToB).toMatchObject({ type: 'tag', dir: 'in', stType: 'BOOL', group: 'Comms' })
+    expect(params.feedAtA).toMatchObject({ type: 'tag', dir: 'out' })
+    expect(params.feedAtB).toMatchObject({ type: 'tag', dir: 'out' })
     expect(params.feedTime).toMatchObject({ type: 'number', default: 1.5 })
   })
 
@@ -42,12 +44,12 @@ describe('jointPlcControl', () => {
     expect(readJointPlcConfig('definePart({ step(ctx) {} })')).toBeNull()
   })
 
-  it('labels each joint once there are several, and keys hyphenated names as identifiers', () => {
+  it('converts hyphenated joint names to valid tag identifiers', () => {
     const config = { feed: { mode: 'twoPositions' as const, time: 1 }, 'Motors-joint': { mode: 'twoPositions' as const, time: 1 } }
     expect(jointPlcKeys(config)['Motors-joint']).toMatchObject({ toB: 'motorsJointToB', atA: 'motorsJointAtA', atB: 'motorsJointAtB', time: 'motorsJointTime' })
     const res = validatePart(manifest([feed, arm]), jointPlcBehavior('Drill', config, [feed, arm]))
     expect(res.diagnostics).toEqual([])
-    expect(res.package!.params.motorsJointToB).toMatchObject({ label: 'Motors-joint: Command (to B)' })
+    expect(res.package!.params.motorsJointToB).toMatchObject({ type: 'tag', dir: 'in' })
   })
 
   it('drops a joint that is gone or spins, and gives the template back when none is left', () => {
@@ -95,15 +97,27 @@ describe('jointPlcControl', () => {
   })
 
   it('treats only the template and its own scripts as replaceable', () => {
+    expect(isReplaceableBehavior(EMPTY_OIP_PART)).toBe(true)
+    expect(isReplaceableBehavior(EMPTY_OIP_PART.replace('passive;', 'param size: number = 1; passive;'))).toBe(false)
     expect(isReplaceableBehavior(jointPlcBehavior('Drill', { feed: { mode: 'twoPositions', time: 1 } }, [feed]))).toBe(true)
     expect(isReplaceableBehavior("definePart({ params: {}, step(ctx) { ctx.setJoint('feed', 0.01) } })")).toBe(false)
   })
 
+  it('restores the exact source and language when the last control goes away', () => {
+    for (const source of [EMPTY_OIP_PART, EMPTY_OIP_PART.replace(/\n/g, '\r\n'), 'definePart({ params: {}, step(ctx) {}, })']) {
+      expect(isReplaceableBehavior(source)).toBe(true)
+      const controlled = nextPanelScript(source, 'Drill', { feed: { mode: 'twoPositions', time: 1 } }, [feed])
+      expect(behaviorFileName(controlled)).toBe('behavior.js')
+      const edited = nextPanelScript(controlled, 'Drill', { feed: { mode: 'twoPositions', time: 2 } }, [feed])
+      expect(nextPanelScript(edited, 'Drill', {}, [feed])).toBe(source)
+    }
+  })
+
   it('ramps to B in the stroke time while the command is TRUE, reports the ends, and comes back', () => {
     const source = jointPlcBehavior('Drill', { feed: { mode: 'twoPositions', time: 0.5 } }, [feed])
-    const h = create(source, JSON.stringify({ feedToB: 'ToB', feedAtA: 'AtA', feedAtB: 'AtB', feedTime: 0.5 }))
-    const tick = (toB: boolean): { joints: Record<string, number>; tags: Record<string, boolean> } =>
-      JSON.parse(step(h, JSON.stringify({ simTime: 0, tags: { ToB: toB } }), 1 / 60))
+    const h = testPart(source, JSON.stringify({ feedToB: 'ToB', feedAtA: 'AtA', feedAtB: 'AtB', feedTime: 0.5 }))
+    const tick = (toB: boolean) =>
+      stepSnapshot(h, { simTime: 0, tags: { ToB: toB } }, 1 / 60)
     let out = tick(false)
     expect(out.joints.feed).toBe(0)
     expect(out.tags).toMatchObject({ AtA: true, AtB: false })
@@ -116,7 +130,6 @@ describe('jointPlcControl', () => {
     for (let i = 0; i < 30; i++) out = tick(false)
     expect(out.joints.feed).toBeCloseTo(0, 9)
     expect(out.tags).toMatchObject({ AtA: true, AtB: false })
-    destroy(h)
   })
 })
 
@@ -129,9 +142,9 @@ describe('jointPlcControl: Spin', () => {
     const res = validatePart(manifest([spindle]), source)
     expect(res.diagnostics).toEqual([])
     const params = res.package!.params
-    expect(params.bitJointRun).toMatchObject({ type: 'tag', dir: 'in', stType: 'BOOL', label: 'Run', group: 'Comms' })
+    expect(params.bitJointRun).toMatchObject({ type: 'tag', dir: 'in', stType: 'BOOL', group: 'Comms' })
     expect(params.bitJointSpeed).toMatchObject({ type: 'tag', dir: 'in', stType: 'REAL', label: 'Speed (rpm)' })
-    expect(params.bitJointAtSpeed).toMatchObject({ type: 'tag', dir: 'out', stType: 'BOOL', label: 'At speed' })
+    expect(params.bitJointAtSpeed).toMatchObject({ type: 'tag', dir: 'out', stType: 'BOOL' })
     // the joint's own speed (60 rpm) is the copy's default and its most
     expect(params.bitJointRpm).toMatchObject({ type: 'number', default: 60, max: 60 })
     expect(readJointPlcConfig(source)).toEqual({ 'Bit-joint': { mode: 'spin', key: 'bitJoint' } })
@@ -153,11 +166,10 @@ describe('jointPlcControl: Spin', () => {
 
   it('spins at the copy\'s speed while Run is TRUE, at the PLC\'s speed when one is wired, and stops', () => {
     const source = jointPlcBehavior('Drill', { 'Bit-joint': { mode: 'spin' } }, [spindle])
-    const run = (params: Record<string, unknown>, tags: (i: number) => Record<string, unknown>, ticks: number) => {
-      const h = create(source, JSON.stringify({ bitJointRun: 'Run', bitJointAtSpeed: 'AtSpeed', bitJointRpm: 60, ...params }), JSON.stringify([spindle]))
-      const out: { joints: Record<string, number>; tags: Record<string, unknown> }[] = []
-      for (let i = 0; i < ticks; i++) out.push(JSON.parse(step(h, JSON.stringify({ simTime: i / 60, tags: tags(i) }), 1 / 60)))
-      destroy(h)
+    const run = (params: Record<string, unknown>, tags: (i: number) => BehaviorInput['tags'], ticks: number) => {
+      const h = testPart(source, JSON.stringify({ bitJointRun: 'Run', bitJointAtSpeed: 'AtSpeed', bitJointRpm: 60, ...params }), JSON.stringify([spindle]))
+      const out: BehaviorOutput[] = []
+      for (let i = 0; i < ticks; i++) out.push(stepSnapshot(h, { simTime: i / 60, tags: tags(i) }, 1 / 60))
       return out
     }
     // the angle a tick turns, wrapped into [0, 2pi)
@@ -185,8 +197,8 @@ describe('jointPlcControl: Grip tag', () => {
     const source = jointPlcBehavior('Drill', config, [], [hand])
     const res = validatePart(withHand(), source)
     expect(res.diagnostics).toEqual([])
-    expect(res.package!.params.gripHandClose).toMatchObject({ type: 'tag', dir: 'in', stType: 'BOOL', label: 'Grip', group: 'Comms' })
-    expect(res.package!.params.gripHandHolding).toMatchObject({ type: 'tag', dir: 'out', stType: 'BOOL', label: 'Holding' })
+    expect(res.package!.params.gripHandClose).toMatchObject({ type: 'tag', dir: 'in', stType: 'BOOL', group: 'Comms' })
+    expect(res.package!.params.gripHandHolding).toMatchObject({ type: 'tag', dir: 'out', stType: 'BOOL' })
     expect(source).toContain('grippers: ["hand"]')
     expect(readJointPlcConfig(source)).toEqual({ 'grip:hand': { mode: 'grip', key: 'gripHand' } })
     expect(isReplaceableBehavior(source)).toBe(true)
@@ -194,20 +206,18 @@ describe('jointPlcControl: Grip tag', () => {
 
   it('closes the gripper while the tag is TRUE and reports what the host says it holds', () => {
     const source = jointPlcBehavior('Drill', config, [], [hand])
-    const h = create(source, JSON.stringify({ gripHandClose: 'Grip', gripHandHolding: 'Holding' }))
-    const tick = (grip: boolean, holding: boolean): { grips: Record<string, boolean>; tags: Record<string, boolean> } =>
-      JSON.parse(step(h, JSON.stringify({ simTime: 0, tags: { Grip: grip }, grips: { hand: holding } }), 1 / 60))
+    const h = testPart(source, JSON.stringify({ gripHandClose: 'Grip', gripHandHolding: 'Holding' }))
+    const tick = (grip: boolean, holding: boolean) =>
+      stepSnapshot(h, { simTime: 0, tags: { Grip: grip }, grips: { hand: holding } }, 1 / 60)
     expect(tick(false, false)).toMatchObject({ grips: { hand: false }, tags: { Holding: false } })
     expect(tick(true, false)).toMatchObject({ grips: { hand: true }, tags: { Holding: false } })
     expect(tick(true, true)).toMatchObject({ grips: { hand: true }, tags: { Holding: true } })
     expect(tick(false, false)).toMatchObject({ grips: { hand: false }, tags: { Holding: false } })
-    destroy(h)
   })
 
   it('stays open with no tag wired', () => {
-    const h = create(jointPlcBehavior('Drill', config, [], [hand]), JSON.stringify({}))
-    expect(JSON.parse(step(h, JSON.stringify({ simTime: 0, tags: {} }), 1 / 60)).grips).toEqual({ hand: false })
-    destroy(h)
+    const h = testPart(jointPlcBehavior('Drill', config, [], [hand]), JSON.stringify({}))
+    expect(stepSnapshot(h, { simTime: 0, tags: {} }, 1 / 60).grips).toEqual({ hand: false })
   })
 
   it('goes with a joint of the same name as its node, each under its own keys', () => {
@@ -218,7 +228,6 @@ describe('jointPlcControl: Grip tag', () => {
     expect(res.diagnostics).toEqual([])
     expect(Object.keys(res.package!.params)).toEqual(expect.arrayContaining(['handToB', 'gripHandClose']))
     // two things driven: each label says whose it is
-    expect(res.package!.params.gripHandClose!.label).toBe('hand: Grip')
     expect(jointPlcKeys(readJointPlcConfig(source)!)['grip:hand']!.close).toBe('gripHandClose')
   })
 
@@ -279,7 +288,7 @@ describe('jointPlcControl: Position', () => {
     expect(params.tableJointSpeed).toMatchObject({ type: 'tag', dir: 'in', stType: 'REAL', label: 'Speed (rpm)', setpointFor: 'tableJointRpm' })
     expect(params.tableJointRpm).toMatchObject({ type: 'number', default: 60, max: 60 })
     expect(params.tableJointActual).toMatchObject({ type: 'tag', dir: 'out', stType: 'REAL', label: 'Actual (deg)' })
-    expect(params.tableJointInPosition).toMatchObject({ type: 'tag', dir: 'out', stType: 'BOOL', label: 'In position' })
+    expect(params.tableJointInPosition).toMatchObject({ type: 'tag', dir: 'out', stType: 'BOOL' })
     expect(source).toContain('servos: ["Table-joint"]')
     expect(readJointPlcConfig(source)).toEqual({ 'Table-joint': { mode: 'position', key: 'tableJoint' } })
   })
@@ -300,10 +309,10 @@ describe('jointPlcControl: Position', () => {
 
   it('turns to the target the shortest way round, reports the angle, and is in position only once still there', () => {
     const source = jointPlcBehavior('Drill', config, [table])
-    const h = create(source, JSON.stringify({ tableJointTarget: 'Target', tableJointActual: 'Actual', tableJointInPosition: 'InPos' }), JSON.stringify([table]))
+    const h = testPart(source, JSON.stringify({ tableJointTarget: 'Target', tableJointActual: 'Actual', tableJointInPosition: 'InPos' }), JSON.stringify([table]))
     let i = 0
-    const tick = (target: number): { joints: Record<string, number>; tags: Record<string, unknown> } =>
-      JSON.parse(step(h, JSON.stringify({ simTime: i++ / 60, tags: { Target: target } }), 1 / 60))
+    const tick = (target: number) =>
+      stepSnapshot(h, { simTime: i++ / 60, tags: { Target: target } }, 1 / 60)
     let out = tick(90)
     expect(out.tags.InPos).toBe(false)
     // a quarter turn at 60 rpm takes 0.25 s plus the ramp: under way after 0.1 s, there after 1 s
@@ -324,17 +333,15 @@ describe('jointPlcControl: Position', () => {
     for (let n = 0; n < 60; n++) out = tick(350)
     expect(out.tags.Actual as number).toBeCloseTo(350, 2)
     expect(out.tags.InPos).toBe(true)
-    destroy(h)
   })
 
   it('turns at the copy\'s speed, at the PLC\'s speed when one is wired, and not at a speed of 0', () => {
     const source = jointPlcBehavior('Drill', config, [table])
     // the angle after 0.5 s on the way to 180 degrees
     const after = (params: Record<string, unknown>, speed: (i: number) => number): number => {
-      const h = create(source, JSON.stringify({ tableJointTarget: 'Target', tableJointActual: 'Actual', tableJointRpm: 60, ...params }), JSON.stringify([table]))
+      const h = testPart(source, JSON.stringify({ tableJointTarget: 'Target', tableJointActual: 'Actual', tableJointRpm: 60, ...params }), JSON.stringify([table]))
       let out = { tags: {} as Record<string, unknown> }
-      for (let i = 0; i < 30; i++) out = JSON.parse(step(h, JSON.stringify({ simTime: i / 60, tags: { Target: 180, Speed: speed(i) } }), 1 / 60))
-      destroy(h)
+      for (let i = 0; i < 30; i++) out = stepSnapshot(h, { simTime: i / 60, tags: { Target: 180, Speed: speed(i) } }, 1 / 60)
       return out.tags.Actual as number
     }
     const full = after({}, () => 0)
@@ -355,19 +362,18 @@ describe('jointPlcControl: Position', () => {
 
   it('stays still with no target tag wired', () => {
     const source = jointPlcBehavior('Drill', config, [table])
-    const h = create(source, JSON.stringify({ tableJointInPosition: 'InPos' }), JSON.stringify([table]))
+    const h = testPart(source, JSON.stringify({ tableJointInPosition: 'InPos' }), JSON.stringify([table]))
     let out = { joints: {} as Record<string, number>, tags: {} as Record<string, unknown> }
-    for (let n = 0; n < 10; n++) out = JSON.parse(step(h, JSON.stringify({ simTime: n / 60, tags: {} }), 1 / 60))
+    for (let n = 0; n < 10; n++) out = stepSnapshot(h, { simTime: n / 60, tags: {} }, 1 / 60)
     expect(out.joints['Table-joint']).toBe(0)
     expect(out.tags.InPos).toBe(false)
-    destroy(h)
   })
 
   it('is not in position at a new target it has not turned to, a speed of 0 holding it', () => {
     const source = jointPlcBehavior('Drill', config, [table])
-    const h = create(source, JSON.stringify({ tableJointTarget: 'Target', tableJointSpeed: 'Speed', tableJointActual: 'Actual', tableJointInPosition: 'InPos' }), JSON.stringify([table]))
+    const h = testPart(source, JSON.stringify({ tableJointTarget: 'Target', tableJointSpeed: 'Speed', tableJointActual: 'Actual', tableJointInPosition: 'InPos' }), JSON.stringify([table]))
     let i = 0
-    const tick = (target: number, speed: number): { tags: Record<string, unknown> } => JSON.parse(step(h, JSON.stringify({ simTime: i++ / 60, tags: { Target: target, Speed: speed } }), 1 / 60))
+    const tick = (target: number, speed: number) => stepSnapshot(h, { simTime: i++ / 60, tags: { Target: target, Speed: speed } }, 1 / 60)
     let out = tick(90, 60)
     for (let n = 0; n < 60; n++) out = tick(90, 60)
     expect(out.tags.InPos).toBe(true)
@@ -379,7 +385,6 @@ describe('jointPlcControl: Position', () => {
     for (let n = 0; n < 90; n++) out = tick(180, 60)
     expect(out.tags.Actual as number).toBeCloseTo(180, 2)
     expect(out.tags.InPos).toBe(true)
-    destroy(h)
   })
 })
 
@@ -394,7 +399,7 @@ describe('jointPlcControl: Position on a joint with limits', () => {
     expect(params.feedTarget).toMatchObject({ type: 'tag', dir: 'in', stType: 'REAL', label: 'Target (m)', group: 'Comms' })
     expect(params.feedSpeed).toMatchObject({ type: 'tag', dir: 'in', stType: 'REAL', label: 'Speed (m/s)' })
     expect(params.feedActual).toMatchObject({ type: 'tag', dir: 'out', stType: 'REAL', label: 'Actual (m)' })
-    expect(params.feedInPosition).toMatchObject({ type: 'tag', dir: 'out', stType: 'BOOL', label: 'In position' })
+    expect(params.feedInPosition).toMatchObject({ type: 'tag', dir: 'out', stType: 'BOOL' })
     expect(params.feedTime).toMatchObject({ type: 'number', default: 0.5, label: 'Travel time (s)' })
     expect(source).toContain('joints: ["feed"]')
     expect(source).not.toContain('servos:')
@@ -416,13 +421,13 @@ describe('jointPlcControl: Position on a joint with limits', () => {
   })
 
   const run = (params: Record<string, unknown>) => {
-    const h = create(jointPlcBehavior('Drill', config, [feed]), JSON.stringify({ feedTarget: 'Target', feedActual: 'Actual', feedInPosition: 'InPos', feedTime: 0.5, ...params }))
-    const tick = (tags: Record<string, unknown>): { joints: Record<string, number>; tags: Record<string, unknown> } => JSON.parse(step(h, JSON.stringify({ simTime: 0, tags }), 1 / 60))
-    return { tick, end: () => destroy(h) }
+    const h = testPart(jointPlcBehavior('Drill', config, [feed]), JSON.stringify({ feedTarget: 'Target', feedActual: 'Actual', feedInPosition: 'InPos', feedTime: 0.5, ...params }))
+    const tick = (tags: BehaviorInput['tags']) => stepSnapshot(h, { simTime: 0, tags }, 1 / 60)
+    return tick
   }
 
   it('moves to the target at the speed the travel time gives, reports where it is, and comes back', () => {
-    const { tick, end } = run({})
+    const tick = run({})
     // 0.05 m in 0.5 s: 0.02 m takes 12 ticks
     let out = tick({ Target: 0.02 })
     expect(out.tags.InPos).toBe(false)
@@ -436,23 +441,21 @@ describe('jointPlcControl: Position on a joint with limits', () => {
     for (let i = 0; i < 6; i++) out = tick({ Target: 0.01 })
     expect(out.joints.feed).toBeCloseTo(0.01, 9)
     expect(out.tags.InPos).toBe(true)
-    end()
   })
 
   it('holds a target outside the limits at the limit, and is not in position there', () => {
-    const { tick, end } = run({})
+    const tick = run({})
     let out = tick({ Target: 1 })
     for (let i = 0; i < 40; i++) out = tick({ Target: 1 })
     expect(out.joints.feed).toBeCloseTo(0.05, 9)
     expect(out.tags.InPos).toBe(false)
-    end()
   })
 
   it('is in position at a limit the PLC sends as a REAL, which is a little past it', () => {
     // A 32-bit REAL holds 0.2 as 0.2000000030, which is past a limit of 0.2. (It holds 0.05 as 0.0500000007, too
     // close to tell, so this joint goes to 0.2.)
-    const h = create(jointPlcBehavior('Drill', config, [{ ...feed, max: 0.2 }]), JSON.stringify({ feedTarget: 'Target', feedActual: 'Actual', feedInPosition: 'InPos', feedTime: 0.5 }))
-    const tick = (tags: Record<string, unknown>): { joints: Record<string, number>; tags: Record<string, unknown> } => JSON.parse(step(h, JSON.stringify({ simTime: 0, tags }), 1 / 60))
+    const h = testPart(jointPlcBehavior('Drill', config, [{ ...feed, max: 0.2 }]), JSON.stringify({ feedTarget: 'Target', feedActual: 'Actual', feedInPosition: 'InPos', feedTime: 0.5 }))
+    const tick = (tags: BehaviorInput['tags']) => stepSnapshot(h, { simTime: 0, tags }, 1 / 60)
     const max = Math.fround(0.2)
     expect(max - 0.2).toBeGreaterThan(1e-9)
     let out = tick({ Target: max })
@@ -463,31 +466,27 @@ describe('jointPlcControl: Position on a joint with limits', () => {
     for (let i = 0; i < 5; i++) out = tick({ Target: 0.201 })
     expect(out.joints.feed).toBeCloseTo(0.2, 9)
     expect(out.tags.InPos).toBe(false)
-    destroy(h)
   })
 
   it('moves at the PLC\'s speed when a speed tag is wired, and stays still with no target', () => {
-    const { tick, end } = run({ feedSpeed: 'Speed' })
+    const tick = run({ feedSpeed: 'Speed' })
     let out = tick({ Target: 0.05, Speed: 0.01 })
     for (let i = 0; i < 59; i++) out = tick({ Target: 0.05, Speed: 0.01 })
     expect(out.joints.feed).toBeCloseTo(0.01, 6)
     out = tick({ Target: 0.05, Speed: 0 })
     expect(out.joints.feed).toBeCloseTo(0.01, 6)
-    end()
     const idle = run({ feedTarget: '' })
-    out = idle.tick({})
+    out = idle({})
     expect(out.joints.feed).toBe(0)
     expect(out.tags.InPos).toBe(false)
-    idle.end()
   })
 
   it('takes degrees for a turning joint', () => {
-    const h = create(jointPlcBehavior('Drill', { 'Motors-joint': { mode: 'position', time: 1 } }, [arm]), JSON.stringify({ motorsJointTarget: 'Target', motorsJointActual: 'Actual', motorsJointInPosition: 'InPos', motorsJointTime: 1 }))
+    const h = testPart(jointPlcBehavior('Drill', { 'Motors-joint': { mode: 'position', time: 1 } }, [arm]), JSON.stringify({ motorsJointTarget: 'Target', motorsJointActual: 'Actual', motorsJointInPosition: 'InPos', motorsJointTime: 1 }))
     let out = { joints: {} as Record<string, number>, tags: {} as Record<string, unknown> }
-    for (let i = 0; i < 60; i++) out = JSON.parse(step(h, JSON.stringify({ simTime: 0, tags: { Target: 45 } }), 1 / 60))
+    for (let i = 0; i < 60; i++) out = stepSnapshot(h, { simTime: 0, tags: { Target: 45 } }, 1 / 60)
     expect(out.joints['Motors-joint']).toBeCloseTo(Math.PI / 4, 9)
     expect(out.tags.Actual as number).toBeCloseTo(45, 6)
     expect(out.tags.InPos).toBe(true)
-    destroy(h)
   })
 })

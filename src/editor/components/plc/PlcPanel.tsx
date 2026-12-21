@@ -3,8 +3,10 @@
 // build does not have is shown read-only with the refusal (core/dialect.ts).
 
 import { lazy, Suspense, type ComponentProps } from 'react'
+import { prepareProgramCompiler } from '../../program/compiledProgram'
 
-const StEditor = lazy(() => import('./StEditor').then(m => ({ default: m.StEditor })))
+// A new project has no program to trigger warmup before the first edit.
+const StEditor = lazy(() => Promise.all([import('./StEditor'), prepareProgramCompiler()]).then(([m]) => ({ default: m.StEditor })))
 
 export function PlcPanel(props: ComponentProps<typeof StEditor>) {
   return <Suspense fallback={null}><StEditor {...props} /></Suspense>

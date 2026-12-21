@@ -4,9 +4,8 @@ import { ownSharedProject } from '../project/sharedProject'
 import { currentDocumentId, documentsOpenInTabs, listDocuments, supportsDocumentLibrary } from '../project/documentStore'
 import { getOipProjectApi } from '../desktop/desktopProjectApi'
 import { openDocumentInNewWindow, openStoredDocument } from '../desktop/desktopProjectBridge'
-import { commandChord, commandDisabledReason, commandEnabled, getCommand, runCommand } from '../commands'
-import { DEMO_SCENE_NAME } from '../demo/demoScenes'
-import { DESKTOP_SHELL } from '../desktop/desktopMenuBridge'
+import { commandChord, commandDisabledReason, commandEnabled, getCommand, isNativeDesktop, runCommand } from '../commands'
+import { DEMO_SCENE_NAME } from '../demo/demoInfo'
 import { withKey } from '../keyHint'
 import type { EditorState, EditorStore } from '../store/store'
 import { focusFirstMenuItem, fromKeyboard, menuKeys, useDismiss } from './popover'
@@ -17,6 +16,8 @@ const M = defineMessages('projectMenu', {
   hintImport:
     'Open a project file ({oip}), or a scene file ({json}) from an earlier version, as a project of its own. This one is kept in your projects',
   hintExport: 'Download the project as one file: to keep a copy, or to send a job (you can leave out what the scene does not use)',
+  hintImportMachine: 'Add a machine with its program and wiring to this project.',
+  hintExportMachine: 'Select a part or group with an attached machine PLC to share it.',
   hintDemo: 'Open the built-in example. Edit it and it becomes a project of your own',
   saveToFolder: 'Save the project to its folder now',
   save: 'Save the project',
@@ -47,16 +48,20 @@ const M = defineMessages('projectMenu', {
 const SPLIT_OFF_ROWS: readonly string[] = ['file.exportSplitOff']
 
 /** the menu's first block: Save is the row people reach for without reading */
-const SAVE_ROWS: readonly string[] = ['file.save', 'file.saveProject', 'file.copyRoom']
+const SAVE_ROWS: readonly string[] = ['file.save', 'file.saveProject', 'file.copyRoom',
+  ...(typeof window !== 'undefined' && window.__oipNative ? ['file.showProjectFolder', 'file.unlinkFolder'] : [])]
 
 /** the project block, top to bottom; null is a separator */
 const PROJECT_ROWS: readonly (string | null)[] = [
   'file.newProject',
+  ...(typeof window !== 'undefined' && window.__oipNative ? ['file.openProject'] : []),
   'file.projects',
   'file.renameProject',
   null,
   'file.importProject',
   'file.exportProject',
+  'file.importMachine',
+  'file.exportMachine',
   null,
   // what a project holds beside its line: the browser has no Simulation menu, so its tests are listed here too
   'file.newTutorial',
@@ -69,6 +74,8 @@ const PROJECT_ROWS: readonly (string | null)[] = [
 const HINTS: Record<string, MessageId> = {
   'file.importProject': M.hintImport,
   'file.exportProject': M.hintExport,
+  'file.importMachine': M.hintImportMachine,
+  'file.exportMachine': M.hintExportMachine,
   // the tooltip is the only place to say that opening the example adds nothing until it is edited
   'file.openDemo': M.hintDemo,
 }
@@ -78,7 +85,7 @@ const HINT_PARAMS = { oip: '.oip', json: '.json' }
 // Save is the project save (editor/project/saveProject.ts). Its hint names a chord, so it is built at render from
 // the active keymap rather than typed in (keyHint.ts).
 const saveHint = (): string =>
-  DESKTOP_SHELL
+  isNativeDesktop()
     ? withKey(t(M.saveToFolder), 'file.save')
     : t(M.saveAlsoAuto, { save: withKey(t(M.save), 'file.save') })
 
@@ -102,7 +109,7 @@ function visibleRows(ids: readonly (string | null)[], state: EditorState): (stri
   const kept = ids.filter((id) => {
     if (id === null) return true
     const cmd = getCommand(id)
-    if (!cmd || (DESKTOP_SHELL ? cmd.webOnly : cmd.shellOnly)) return false
+    if (!cmd || (isNativeDesktop() ? cmd.webOnly : cmd.shellOnly)) return false
     if (id === 'file.copyRoom') return state.collab
     // inside the example it would reopen what is already open: an untouched example (editing forks it into a
     // project) rebuilt from the same source, which reads as a row that does nothing. The palette keeps it.

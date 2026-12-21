@@ -184,23 +184,55 @@ export function trueSurfaceOf(
   return surface
 }
 
-export function reRestSurfaceParams(view: IRenderView, scene: SceneJSON, ids: readonly string[]): SceneJSON {
-  const moved = new Set(ids)
-  let changed = false
-  const parts = scene.parts.map((p): PartInstance => {
-    if (!moved.has(p.id)) return p
-    const np = resurfaceRest(view, p, moved)
-    if (np !== p) changed = true
-    return np
-  })
-  return changed ? { ...scene, parts } : scene
+type RestView = Pick<IRenderView, 'surfaceBelow' | 'surfacesBelow'>
+export type RestCache = Map<string, { x: number; z: number; surfaceY: number }>
+
+function surfacesBelow(view: RestView, parts: readonly PartInstance[], moved: ReadonlySet<string>) {
+  if (parts.length > 1 && view.surfacesBelow) return view.surfacesBelow(parts, moved)
+  return parts.map(p => view.surfaceBelow(p, moved))
 }
 
-export function resurfaceRest(view: IRenderView, part: PartInstance, exclude: ReadonlySet<string>): PartInstance {
+/** During a vertical drag the feet stay on their last surface. On drop, omit the
+ * cache so a deck lifted past another surface rests on the new one. */
+export function reRestSurfaceParams(view: RestView, scene: SceneJSON, ids: readonly string[], cache?: RestCache): SceneJSON {
+  const moved = new Set(ids)
+  const pending: { index: number; name: string }[] = []
+  let parts = scene.parts
+  function rest(index: number, name: string, surfaceY: number) {
+    const part = scene.parts[index]!
+    const next = restAtHeight(part, name, surfaceY)
+    if (part === next) return
+    if (parts === scene.parts) parts = scene.parts.slice()
+    parts[index] = next
+  }
+  scene.parts.forEach((p, index) => {
+    if (!moved.has(p.id)) return
+    const name = surfaceBelowParam(p)
+    if (!name) return
+    const hit = cache?.get(p.id)
+    if (hit && hit.x === p.position[0] && hit.z === p.position[2]) rest(index, name, hit.surfaceY)
+    else pending.push({ index, name })
+  })
+  if (pending.length) {
+    const targets = pending.map(({ index }) => scene.parts[index]!)
+    const surfaces = surfacesBelow(view, targets, moved)
+    pending.forEach(({ index, name }, i) => {
+      const p = targets[i]!
+      const surfaceY = surfaces[i]?.point[1] ?? FLOOR_SURFACE_Y
+      cache?.set(p.id, { x: p.position[0], z: p.position[2], surfaceY })
+      rest(index, name, surfaceY)
+    })
+  }
+  return parts === scene.parts ? scene : { ...scene, parts }
+}
+
+export function resurfaceRest(view: RestView, part: PartInstance, exclude: ReadonlySet<string>): PartInstance {
   const name = surfaceBelowParam(part)
   if (!name) return part
-  const surf = view.surfaceBelow(part, exclude)
-  const surfaceY = surf ? surf.point[1] : FLOOR_SURFACE_Y
+  return restAtHeight(part, name, view.surfaceBelow(part, exclude)?.point[1] ?? FLOOR_SURFACE_Y)
+}
+
+function restAtHeight(part: PartInstance, name: string, surfaceY: number): PartInstance {
   const standH = Math.max(0.1, part.position[1] - surfaceY)
   const cur = (part.params as Record<string, unknown>)[name]
   if (typeof cur === 'number' && Math.abs(cur - standH) < 1e-4) return part
@@ -211,6 +243,8 @@ export function snapSelectedToFloor(ec: Pick<EditorController, 'store' | 'view' 
   const s = ec.store.getState()
   if (s.mode === 'placing' || ec.drag || ec.reposition || s.selectedIds.length === 0) return
   const sel = new Set(s.selectedIds)
+  const surfaces = surfacesBelow(ec.view, s.scene.parts.filter(p => sel.has(p.id)), sel)
+  let index = 0
   let changed = false
   const parts = s.scene.parts.map((p) => {
     if (!sel.has(p.id)) return p
@@ -220,7 +254,7 @@ export function snapSelectedToFloor(ec: Pick<EditorController, 'store' | 'view' 
     // floor-standing parts (e.g. the diverter) actually reach the floor instead
     // of floating. Conveyors are the exception (they stand at belt height on
     // legs) - floorRest keeps them there.
-    const surf = ec.view.surfaceBelow(p, sel)
+    const surf = surfaces[index++]
     const y = surf
       ? restOnSurface(p, surf.point, surf.normal)[1]
       : floorRest(p, p.position[0], p.position[2])[1]

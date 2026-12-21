@@ -1,5 +1,4 @@
-// The live snap's stickiness policy: which snap the preview shows on this pointer-move, given the join it showed on
-// the last one. Pure, so it is tested without a controller (liveSnap.test.ts); controller/snapRest.ts applyLiveSnap feeds it.
+// Keep the preview on the previous join until another snap is clearly better.
 
 import type { SnapCandidate } from '../../core/snap/snapFeatures'
 import { SNAP_MIN_SWITCH_MS, SNAP_SWITCH_MARGIN, SNAP_SWITCH_MIN_GAIN } from '../../core/types'

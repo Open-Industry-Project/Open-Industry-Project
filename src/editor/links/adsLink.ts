@@ -134,7 +134,7 @@ export class ExternalPlcAdsSession extends NamedLink<AdsPoint, AdsBinding> {
       mode: 'ads',
       endpoint: this.endpoint,
       masters: this.opened && !this.closed && bound !== null ? [this.endpoint] : [],
-      points: this.points.map((p) => describeAdsPoint(bound?.find((b) => b.tag === p.tag) ?? p)),
+      points: this.pointDescriptions(describeAdsPoint),
     })
   }
 }

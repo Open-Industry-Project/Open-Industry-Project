@@ -1,4 +1,4 @@
-import { DEFAULT_SCAN_PERIOD_SEC } from '../../plc'
+import { DEFAULT_SCAN_MS } from '../../plc/scanSettings'
 
 // The authored ST program persists alongside the scene autosave (same 'oip-web/'
 // namespace as the store), so a reload restores your work instead of resetting. A
@@ -36,7 +36,7 @@ export function saveStProgram(source: string): void {
 export const ST_SCAN_MS_KEY = 'oip-web/st-scan-ms'
 
 /** default scan time in ms, mirroring the engine's default period (single source of truth) */
-export const DEFAULT_SCAN_MS = Math.round(DEFAULT_SCAN_PERIOD_SEC * 1000)
+export { DEFAULT_SCAN_MS }
 export const MIN_SCAN_MS = 1
 export const MAX_SCAN_MS = 1000
 

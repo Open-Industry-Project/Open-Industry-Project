@@ -7,8 +7,7 @@
 import { partDisplayNames, partTypeName } from '../core/parts/partDisplayName'
 import { tagUses } from '../core/parts/partDuplicate'
 import { PART_DEFS } from '../core/types'
-import { commandChord, commandDisabledReason, commandEnabled, runCommand, visibleCommands } from './commands'
-import { DESKTOP_SHELL } from './desktop/desktopMenuBridge'
+import { commandChord, commandDisabledReason, commandEnabled, isNativeDesktop, runCommand, visibleCommands } from './commands'
 import { englishAlias, type PaletteItem, type PaletteKind, type PaletteTarget } from './paletteItems'
 import type { EditorController } from './controller'
 import type { EditorState, EditorStore } from './store/store'
@@ -38,7 +37,7 @@ const commandSource: PaletteSource = {
   // enablement reads the run and the selection's scene; the palette mounts fresh on every open
   inputs: (s) => [s.scene.parts, s.running, s.readOnly],
   rows: () =>
-    visibleCommands({ shell: DESKTOP_SHELL }).map((cmd) => ({
+    visibleCommands({ shell: isNativeDesktop() }).map((cmd) => ({
       key: `cmd:${cmd.id}`,
       kind: 'command',
       group: cmd.group,

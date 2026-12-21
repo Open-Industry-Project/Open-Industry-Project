@@ -39,7 +39,7 @@ export class RevealRequests {
   // CodeMirror instance is owned by whichever StEditor is mounted (docked, floating or popped out
   // into its own window), so a caller outside that panel can only ask. The Problems panel uses it to
   // jump to a compile error. It pairs with revealPanel('st'), because a docked PLC panel behind
-  // another tab is unmounted and would drop the request (verify-tutorial-docked-plc pins this).
+  // another tab is unmounted and would drop the request.
   private revealStOffsetListeners = new Set<(offset: number) => void>()
   // A request made while no ST editor is mounted. The revealPanel('st') it pairs with mounts a background tab on the
   // next render, after the request has already been made, so the request waits for that panel to subscribe. It waits

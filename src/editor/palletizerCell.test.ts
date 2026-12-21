@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { Vector3 } from 'three'
+import type { Vec3 } from '../core/rig/rigPose'
+import { dot, minus } from '../core/geometry/affine'
 import { instantiatePartScript, resolvePartParams } from '../core/parts/partScript'
+import { oipController } from '../core/parts/oipCompiler'
 import { createRobot, type RobotJoint } from '../core/robot/robotController'
 import type { ParamValue } from '../core/parts/partApi'
 import { ROBOT_JOINT_MAX, ROBOT_JOINT_MIN } from '../core/types'
@@ -19,7 +21,7 @@ import { CELL, createPlcDemoScene, LAYER_PATTERN, PALLETIZER, PALLET_STACK_PATTE
 // the two rows at its z offsets. If any of those stops being true, the line is building something the palletizer
 // isn't stacking.
 
-const DOWN = new Vector3(0, -1, 0)
+const DOWN: Vec3 = [0, -1, 0]
 const LIMIT_MARGIN = 5 // deg a joint must stay clear of its min/max
 const LINK_RADIUS = 0.08 // m of clearance a link must keep from a surface
 const PLATE_DOWN_MIN = 0.9999 // approach·down at the action poses (1 = straight down; the poses solve exact)
@@ -36,7 +38,7 @@ const wp = (name: string) => {
 const cmdOf = (name: string) => PALLETIZER.waypoints.findIndex((w) => w.name === name) + 1
 
 /** the robot's real behavior, and the params the demo places it with (speed, waypoints, blend points, tags) */
-const ROBOT_SOURCE = readFileSync(new URL('../../examples/parts/six-axis-robot/behavior.ts', import.meta.url), 'utf8')
+const ROBOT_SOURCE = readFileSync(new URL('../../examples/parts/six-axis-robot/behavior.oips', import.meta.url), 'utf8')
 const ROBOT_JOINTS = (JSON.parse(readFileSync(new URL('../../examples/parts/six-axis-robot/rig.json', import.meta.url), 'utf8')) as { geometry: { joints: RobotJoint[] } }).geometry.joints
 const ARM_PARAMS = createPlcDemoScene().parts.find(
   (p) => (p as { packageId?: string }).packageId === 'oip.six-axis-robot',
@@ -48,14 +50,14 @@ const actionPoses = ['Pick', 'Place1', 'Place2', 'Place3']
 // The conveyor line the layer is built on, as one slab (the layer standing on top of it is the thing being
 // grabbed, not an obstacle), and the stack as it stands when a given course is laid - never the finished stack,
 // since laying course 1 legitimately passes through the space course 3 will later occupy.
-const tableMin = new Vector3(2.0, CELL.surface - 0.9, CELL.laneZ - 1.0)
-const tableMax = new Vector3(4.5, CELL.surface, CELL.laneZ + 1.0)
+const tableMin: Vec3 = [2.0, CELL.surface - 0.9, CELL.laneZ - 1.0]
+const tableMax: Vec3 = [4.5, CELL.surface, CELL.laneZ + 1.0]
 // The load is built ON the pallet line's deck, not on the floor, so a pallet's top face is the deck plus its own
 // 135 mm - and every course the arm lays sits that much higher than it would on the ground.
 const PALLET_TOP = CELL.palletDeckH + 0.135
 const stackTopWhenLaying = (course: number) => PALLET_TOP + course * 0.4
 
-const minClearance = (chain: Vector3[], min: Vector3, max: Vector3): number => {
+const minClearance = (chain: Vec3[], min: Vec3, max: Vec3): number => {
   let d = Infinity
   for (let i = 0; i < chain.length - 1; i++) d = Math.min(d, segmentBoxDistance(chain[i]!, chain[i + 1]!, min, max))
   return d
@@ -74,7 +76,7 @@ describe('palletizer cell waypoints', () => {
   })
 
   it.each(actionPoses)('%s: the plate points straight down', (name) => {
-    expect(fk(wp(name).pose).approach.dot(DOWN)).toBeGreaterThan(PLATE_DOWN_MIN)
+    expect(dot(fk(wp(name).pose).approach, DOWN)).toBeGreaterThan(PLATE_DOWN_MIN)
   })
 
   // The apexes are the poses the arm carries a layer through, and they are at the end of its reach: a tool-down
@@ -85,26 +87,26 @@ describe('palletizer cell waypoints', () => {
   //
   // Half a degree, not zero, only because these are printed rounded to 3 decimal places.
   it.each(['PickHigh', 'PlaceHigh'])('%s: the plate is dead level, so a layer rides through flat', (name) => {
-    const tiltDeg = (Math.acos(Math.min(1, fk(wp(name).pose).approach.dot(DOWN))) * 180) / Math.PI
+    const tiltDeg = (Math.acos(Math.min(1, dot(fk(wp(name).pose).approach, DOWN))) * 180) / Math.PI
     expect(tiltDeg).toBeLessThan(0.5)
   })
 
   it('Pick reaches the formed layer on the forming lane', () => {
     // the plate stops on the case tops, so the whole layer hangs flush below it
-    const want = new Vector3(CELL.loadX, CELL.surface + 0.4, CELL.layerZ)
-    expect(fk(wp('Pick').pose).gripper.distanceTo(want)).toBeLessThan(0.03)
+    const want: Vec3 = [CELL.loadX, CELL.surface + 0.4, CELL.layerZ]
+    expect(Math.hypot(...minus(fk(wp('Pick').pose).gripper, want))).toBeLessThan(0.03)
   })
 
   it.each([0, 1, 2])('Place course %i lands the layer at the right height over the pallet', (course) => {
     // pallet deck + the courses already laid + half a case = the case centres; the plate sits a further half-case
     // up, on their tops
-    const want = new Vector3(CELL.loadX, PALLET_TOP + course * 0.4 + 0.4, CELL.palletZ)
-    expect(fk(wp(`Place${course + 1}`).pose).gripper.distanceTo(want)).toBeLessThan(0.03)
+    const want: Vec3 = [CELL.loadX, PALLET_TOP + course * 0.4 + 0.4, CELL.palletZ]
+    expect(Math.hypot(...minus(fk(wp(`Place${course + 1}`).pose).gripper, want))).toBeLessThan(0.03)
   })
 
   it.each([0, 1, 2])('no arm link clips the stack already standing when course %i is laid', (course) => {
-    const min = new Vector3(CELL.loadX - 0.61, 0, CELL.palletZ - 0.51)
-    const max = new Vector3(CELL.loadX + 0.61, stackTopWhenLaying(course), CELL.palletZ + 0.51)
+    const min: Vec3 = [CELL.loadX - 0.61, 0, CELL.palletZ - 0.51]
+    const max: Vec3 = [CELL.loadX + 0.61, stackTopWhenLaying(course), CELL.palletZ + 0.51]
     expect(minClearance(fk(wp(`Place${course + 1}`).pose).chain, min, max)).toBeGreaterThan(LINK_RADIUS)
   })
 
@@ -115,7 +117,7 @@ describe('palletizer cell waypoints', () => {
   // bring the layer across before it has risen, ploughing five cases through the stack. Every pose passing its
   // own check does not catch that, which is why this walks the path instead.
   //
-  // And it walks the path as flown, through the part's own step(). An apex is a blend via-point: the part reports
+  // And it walks the path as flown, through the part's own react(). An apex is a blend via-point: the part reports
   // the move done before it gets there, the program sends the next one, and the two moves overlap, so the arm
   // rounds the corner and never quite reaches the apex. Walking waypoint-to-waypoint credits the arm with height
   // it does not gain, and can pass while the third course is carried 34 mm through the second. A copy of the
@@ -126,7 +128,7 @@ describe('palletizer cell waypoints', () => {
   // the courses already laid when the arm arrives - the course being carried is the load, not an obstacle.
   const carryLegs = (course: number) => {
     const { def } = instantiatePartScript(ROBOT_SOURCE)
-    if (!def?.step || !def.robot) throw new Error('six-axis robot behavior did not load')
+    if (!def?.robot || oipController(def)?.kind !== 'robot') throw new Error('six-axis robot behavior did not load')
     const params = resolvePartParams(def.params, ARM_PARAMS)
     const tags: Record<string, number | boolean> = { [params.enableTag as string]: true }
     const joints: Record<string, number> = {}
@@ -135,7 +137,10 @@ describe('palletizer cell waypoints', () => {
     let exec = false
     let prevExec = false
     const ctx = {
-      params, dt: 1 / 60, joints, grips, lamps: {},
+      params, dt: 1 / 60, joints, grips, lamps: {} as Record<string, boolean>,
+      setJoint(name: string, value: number) { joints[name] = value },
+      setGrip(name: string, on: boolean) { grips[name] = on },
+      setEmissive(name: string, on: boolean) { this.lamps[name] = on },
       rising: () => exec && !prevExec,
       readNumber: (t: string) => Number(tags[t] ?? 0),
       readTag: (t: string) => tags[t] === true,
@@ -144,13 +149,11 @@ describe('palletizer cell waypoints', () => {
       writeTag: (t: string, v: number | boolean) => { tags[t] = v },
       report: (p: string, v: number | boolean) => { if (p === 'jobs') row = Number(v) },
       approach: (c: number, t: number, max: number) => (t - c > max ? c + max : t - c < -max ? c - max : t),
-      robot: undefined as { step(): void } | undefined,
     }
     // the host's controller, over the rig's joints, as sim/embeddedBehavior.ts gives it to the part
     const controller = createRobot(def.robot === true ? {} : def.robot, ROBOT_JOINTS)
-    ctx.robot = { step: () => controller.step(ctx) }
     const tick = () => {
-      def.step!(ctx as never)
+      controller.step(ctx)
       prevExec = exec
       return ['j1', 'j2', 'j3', 'j4', 'j5', 'j6'].map((j) => (joints[j]! * 180) / Math.PI)
     }
@@ -179,10 +182,10 @@ describe('palletizer cell waypoints', () => {
     return legs
   }
   /** signed clearance of the carried 1.2 x 1.0 layer, hanging a case-height under the plate, vs the stack */
-  const layerGap = (tip: Vector3, standing: number) => Math.max(
-    (CELL.loadX - 0.61) - (tip.x + 0.6), (tip.x - 0.6) - (CELL.loadX + 0.61),
-    0 - tip.y, (tip.y - 0.4) - standing,
-    (CELL.palletZ - 0.51) - (tip.z + 0.5), (tip.z - 0.5) - (CELL.palletZ + 0.51),
+  const layerGap = (tip: Vec3, standing: number) => Math.max(
+    (CELL.loadX - 0.61) - (tip[0] + 0.6), (tip[0] - 0.6) - (CELL.loadX + 0.61),
+    0 - tip[1], (tip[1] - 0.4) - standing,
+    (CELL.palletZ - 0.51) - (tip[2] + 0.5), (tip[2] - 0.5) - (CELL.palletZ + 0.51),
   )
 
   // Zero is the pass mark for the cycle as a whole: the last instant of a placing leg IS the
@@ -218,14 +221,14 @@ describe('palletizer cell waypoints', () => {
   // static check still green. If the part starts the next move from wherever the arm is, an uncapped hand-off
   // loses 83% of this lift.
   it('the arm actually gains the pick apex before it blends away toward the pallet', () => {
-    const from = fk(wp('Pick').pose).gripper.y
-    const apex = fk(wp('PickHigh').pose).gripper.y
+    const from = fk(wp('Pick').pose).gripper[1]
+    const apex = fk(wp('PickHigh').pose).gripper[1]
     // how high the plate is as the swing carries it off the table
     let flown = -Infinity
     for (const pose of carryLegs(2).filter((l) => l.carrying).flatMap((l) => l.poses)) {
       const g = fk(pose).gripper
-      if (g.x < tableMin.x || g.x > tableMax.x || g.z < tableMin.z || g.z > tableMax.z) break
-      flown = g.y
+      if (g[0] < tableMin[0] || g[0] > tableMax[0] || g[2] < tableMin[2] || g[2] > tableMax[2]) break
+      flown = g[1]
     }
     expect(apex).toBeGreaterThan(CELL.surface + 1.0) // the apex is a real lift-off, not a nudge
     expect((flown - from) / (apex - from)).toBeGreaterThan(0.5) // ...and over half of it is actually flown
@@ -235,8 +238,8 @@ describe('palletizer cell waypoints', () => {
   // side (world X here) or all five cases land rotated 90° and the course is wrong.
   it.each(['Pick', 'Place1', 'Place3'])('%s: the plate long axis is on world X, so cases keep the layer pattern', (name) => {
     const ax = fk(wp(name).pose).plateAxis
-    expect(Math.abs(ax.x)).toBeGreaterThan(0.99) // parallel to X either way - the plate is symmetric
-    expect(Math.abs(ax.z)).toBeLessThan(0.02)
+    expect(Math.abs(ax[0])).toBeGreaterThan(0.99) // parallel to X either way - the plate is symmetric
+    expect(Math.abs(ax[2])).toBeLessThan(0.02)
   })
 
   // The interlock is built by the line, not the wrist: the middle course is formed with its rows reversed, so every

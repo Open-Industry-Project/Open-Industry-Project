@@ -183,7 +183,7 @@ export interface OrganizerContent {
   addProgram: (name: string, kind: string, task?: string) => string | null
   /** the language a program of `kind` is written in, shown on its name field while it is being named ("ST", "LD"), so
    *  the choice made in the menu is still on screen when the name is typed */
-  draftLanguage: (kind: string) => { tag: string; name: string; ladder: boolean }
+  draftLanguage: (kind: string) => { tag: string; name: string; diagram: boolean }
   program: {
     /** what an instance's row reads, and the word after it (": Merge", "top-level code"), if any */
     label: (p: TaskTreeProgram) => string
@@ -520,7 +520,7 @@ export function OrganizerTree(props: OrganizerTreeProps): ReactElement {
             setDrafting(null)
           }}
         />
-        <span className={`org-lang${lang.ladder ? ' ld' : ''}`} data-testid="org-new-program-lang" title={t(M.newProgramBadge, { language: lang.name })}>
+        <span className={`org-lang${lang.diagram ? ' ld' : ''}`} data-testid="org-new-program-lang" title={t(M.newProgramBadge, { language: lang.name })}>
           {lang.tag}
         </span>
         {drafting.error && (

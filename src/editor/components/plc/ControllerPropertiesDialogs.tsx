@@ -46,6 +46,7 @@ const M = defineMessages('controllerProps', {
   plc: 'Controller',
   plcTitle: 'The controller that runs this task and the program instances on it. Another controller runs them on memory and I/O of its own: the parts reach it by its name, like Cell2::%IX0.0.',
   plcDefault: '{name} (default)',
+  plcMachine: 'Use Machine PLC to assign this program to a virtual controller. Choose a local periodic task for the machine.',
   plcOnPlc: '{name} (a PLC outside the app: it does not run this here)',
   plcTopLevel: 'The code outside every PROGRAM runs on the default controller: give that instance another task first.',
   everyStepOn: 'Every step on {name}',
@@ -174,6 +175,7 @@ export function TaskPropertiesDialog({ types, topLevelStatements, controller, pl
       // the code outside every PROGRAM is the default controller's own, so its instance cannot go with the task
       const topLevel = draft.programs.some((p) => p.type === undefined && p.task !== undefined && p.task.toUpperCase() === original.name.toUpperCase())
       if (plc !== '' && topLevel) return { next: null, error: t(M.plcTopLevel) }
+      if (plc !== '' && scheduled.some(({ p }) => p.machinePlc)) return { next: null, error: t(M.plcMachine) }
       next = setTaskPlc(next, index, plc === '' ? null : plc)
     }
     if (to !== original.name) next = renameTask(next, index, to)
@@ -351,6 +353,9 @@ export function ProgramPropertiesDialog({ topLevelStatements, source, controller
     const to = name.trim()
     const why = to === original.name ? null : programNameError(controller, index, to)
     if (why) return setError(why)
+    if (original.machinePlc && runs && (!task || controller.tasks.find(k => k.name.toUpperCase() === task.toUpperCase())?.plc)) {
+      return setError(t(M.plcMachine))
+    }
     setError(null)
     if (dirty) {
       // a program's tags are addressed `Instance.Tag`, so its rename carries the scene's wiring along

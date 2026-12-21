@@ -23,7 +23,7 @@ import {
 } from './libraryDb'
 import { clearEntryParams } from './entryParams'
 import type { ExportLeaveOut, ProjectJSON } from '../../core/project/project'
-import { serializeScene, validateScene } from '../../core/scene/scene'
+import { serializeScene, storedProgram, validateScene } from '../../core/scene/scene'
 import { sceneSettings } from '../../core/scene/scenePlcs'
 import { DEFAULT_SIM_HZ, SCENE_VERSION } from '../../core/types'
 import type { SceneJSON, SimRate } from '../../core/types'
@@ -33,7 +33,7 @@ import { storedDialect } from '../../core/dialect'
 // the committed first-party catalog (via bundledExamples' re-export - bundledPackageData must keep
 // exactly one direct importer, the HMR accept boundary; see bundledExamples.ts)
 import { isZipData, oipBytesToProject, projectToOipBytes } from '../../core/project/projectArchive'
-import { bakePart } from '../parts/bakePart'
+import { bakePart, prepareFolderLegacyJs } from '../parts/bakePart'
 import type { ProjectModule } from '../../core/project/projectModule'
 import { missingPartsText, partsWithoutDefinition } from './roomUnread'
 // the legacy single-key program buffer, read only by the one-time migration below
@@ -81,13 +81,7 @@ export function assembleProject(
       ...(scene.packages && scene.packages.length > 0 ? { packages: scene.packages } : {}),
       ...sceneSettings(scene),
     },
-    ...(stProgram !== ''
-      ? {
-          stProgram,
-          ...(stScanMs !== undefined ? { stScanMs } : {}),
-          ...(controller ? { controller } : {}),
-        }
-      : {}),
+    ...storedProgram(stProgram, stScanMs, controller),
     ...(dialect !== undefined ? { stDialect: dialect } : {}),
     ...(simHz !== DEFAULT_SIM_HZ ? { simHz } : {}),
   })
@@ -833,7 +827,7 @@ function fileStem(name: string | null): string {
   return (name ?? '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'project'
 }
 
-function saveBlob(blob: Blob, filename: string): void {
+export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -981,7 +975,7 @@ export async function importProjectData(
   opts?: { beforeAdopt?: () => Promise<string | null> },
 ): Promise<string | null> {
   const result = isZipData(bytes)
-    ? await oipBytesToProject(bytes, { bakePart })
+    ? await oipBytesToProject(bytes, { bakePart, prepareParts: prepareFolderLegacyJs })
     : parseProjectText(new TextDecoder().decode(bytes))
   if (!result.ok) return 'message' in result ? result.message : `Invalid project:\n${result.errors.join('\n')}`
   const refused = (await opts?.beforeAdopt?.()) ?? null

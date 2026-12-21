@@ -111,7 +111,7 @@ const SOUTH_WALL_FIRST_CELL = 6
 const DOCK_WALL_X = -12
 /** how far into the trailer the flex reaches: where the unloader stands and puts cases on it */
 const FLEX_INTO_TRAILER = 7
-/** the flex's zone eye, as a fraction of a section (examples/parts/flex-conveyor EYE_AT): where a queued case waits
+/** the flex's zone eye, as a fraction of a section (the photo-eye in examples/parts/flex-conveyor): where a queued case waits
  *  with its nose, and - on the first section - the eye whose covering is the flex's full signal */
 const FLEX_EYE_AT = 0.8
 /** the clear gap the unloader leaves ahead of the case it puts down: it puts a case down a case length and this much
@@ -181,7 +181,7 @@ const GUARD_INSET = 0.01
  */
 const ROLLER_FRAME_PROUD = 0.03
 /**
- * The SDK fence's post half-width. A run draws its 0.06 m posts centred on its own ends (examples/parts/fence/part.js
+ * The SDK fence's post half-width. A run draws its 0.06 m posts centred on its own ends (examples/parts/fence
  * distributes them from -length/2 to +length/2), so a fence butted flush against something overlaps it by this
  * much. That is why a fence end is spaced off a neighbour's face rather than laid on it.
  */
@@ -195,7 +195,7 @@ const EYE_LENS_Z = 0.037
 const EYE_MOUNT_OUTWARD = 0.02
 /** ...and how far below the deck that mount seats it (its `yOffset`), so the housing clears the 0.15 m guard's top return */
 const EYE_MOUNT_DROP = 0.02
-/** how far the eye's lens stands over the sensor's origin (examples/parts/diffuse-sensor/part.js EMIT_Y) */
+/** how far the eye's lens stands over the sensor's origin (the lens link in examples/parts/diffuse-sensor/rig.json) */
 const EYE_EMIT_Y = 0.1
 /**
  * Where a frame-mounted eye's beam crosses a pallet line's bed, above the deck. On the case line the mount seats the
@@ -211,7 +211,7 @@ const PALLET_EYE_SEAT = PALLET_EYE_BEAM_Y - EYE_EMIT_Y
  * An eye on a floor stand, for an eye with no conveyor frame to bolt to (the turntable's, which slews; the layer eye
  * and the pallet-in-place eye, past a bed's end): a square galvanised post on a floor plate, the sensor's own bracket
  * bolted to its face. The bracket's toe stands across the beam beside the lens and below it (examples/parts/
- * _shared/sensorPhotoeye.js PHOTOEYE_BRACKET: from the housing's flank, halfX 0.0225, 0.052 wide; its back 0.01 past the
+ * diffuse-sensor: from the housing's flank, halfX 0.0225, 0.052 wide; its back 0.01 past the
  * lens face; its top 0.025 below the sensor's origin), so the post stands there, a little toward the target and to
  * one side, and stops at the toe's top; the beam passes it. These are that geometry transcribed: the post's centre
  * in the sensor's own frame, and where its top is relative to the sensor's origin.
@@ -226,7 +226,7 @@ const EYE_STAND_TOP = -0.025
 const EYE_STAND_PLATE = 0.16
 /**
  * The top of an SDK fence post - where something bolted to a fence stands. Every run in this scene takes the
- * part's default 2 m height, and each post is finished with a 0.03 m cap (examples/parts/fence/part.js), so this is where
+ * part's default 2 m height, and each post is finished with a 0.03 m cap (examples/parts/fence), so this is where
  * the steel actually ends rather than where the height param says it does. The status tower sits here.
  */
 const FENCE_CAP_TOP_Y = 2 + 0.03
@@ -309,14 +309,14 @@ const BUTTON_X0 = -1.2
  * The line's other emergency stops, one at each place a person works it that the operator station's does not reach
  * (see the E-stops block at the end of the build). Those on the cell fence stand with the head at a standing
  * operator's hand, on a fence post: the part spaces its posts evenly, no more than {@link FENCE_MAX_SPAN} apart
- * (examples/parts/fence MAX_SPACING), so a run's posts are where the demo can compute them.
+ * (examples/parts/fence), so a run's posts are where the demo can compute them.
  */
 const ESTOP_HEAD_Y = 1.1
 const FENCE_MAX_SPAN = 1.5
 /**
  * The trailer's E-stop clamps to the flex's load-end leg, whose top stands ~0.17 m under the rollers: its box is
  * hung with its top at the leg's, the head at ~0.79 m. That stand is the flex's first, at its origin, legs 44 mm
- * square at hw + 0.06 off the bed's centreline (examples/parts/flex-conveyor geometry(), `stand`).
+ * square at hw + 0.06 off the bed's centreline (`stand` in examples/parts/flex-conveyor).
  */
 const FLEX_STATION_Y = SURFACE_H - 0.26
 const FLEX_LEG_FACE = 0.06 + 0.022
@@ -430,7 +430,7 @@ const GATE_LEN = 1.1
  * The access gate sits in the middle of the south run - hinge post at 4.70, latch post at 5.80 - so the two
  * fence runs flanking it are the same length.
  *
- * The SDK fence auto-spans its mesh at MAX_SPACING = 1.5 m (examples/parts/fence/part.js) and posts the span boundaries,
+ * The SDK fence divides its mesh into spans of at most 1.5 m (examples/parts/fence) and posts the span boundaries,
  * so an off-centre gate can leave one flank a hair over the limit, drawn as two short panels with a stray post.
  * Centred, at 2.0 -> 8.5 each flank is 2.70 m, two 1.35 m panels: one post rhythm across the whole south side.
  */
@@ -650,14 +650,15 @@ export const PALLETIZER_WAYPOINT_NAMES = [
 ]
 /** The robot's job names: the PLC runs job 1 to pick and job 2 + n to place course n. */
 export const PALLETIZER_JOB_NAMES = ['Pick layer', ...Array.from({ length: COURSES }, (_, n) => `Place course ${n + 1}`)]
-// the robot's job ops (examples/parts/six-axis-robot, JOB_OPS)
+// the robot's job ops (the `ops` of `jobs` in examples/parts/six-axis-robot/behavior.oips)
 const MOVE = 1
 const VACUUM = 2
 const WAIT = 3
 const STOP = 0
 const BLEND = 1
+const FULL_SPEED = 100
 /**
- * The palletizer's jobs, the robot's own programs (its `jobs` param, rows `[job, op, a, b]`, the job counted from 1 as
+ * The palletizer's jobs, the robot's own programs (its `jobs` param, rows `[job, op, a, b, c]`, the job counted from 1 as
  * the PLC's command number). Pick: over the layer,
  * down onto it, vacuum, a moment for the cups to seal, and up to the apex, which it blends through, so the job reports
  * done on the way up and the PLC's place job carries straight on into the swing. Place n: over the pallet, down onto
@@ -665,18 +666,18 @@ const BLEND = 1
  * courses are exact stops.
  */
 export const PALLETIZER_JOBS: number[][] = [
-  [1, MOVE, palletizerRow('PickHigh'), BLEND],
-  [1, MOVE, palletizerRow('Pick'), STOP],
-  [1, VACUUM, 1, 0],
-  [1, WAIT, 0.4, 0],
-  [1, MOVE, palletizerRow('PickHigh'), BLEND],
+  [1, MOVE, palletizerRow('PickHigh'), BLEND, FULL_SPEED],
+  [1, MOVE, palletizerRow('Pick'), STOP, FULL_SPEED],
+  [1, VACUUM, 1, 0, 0],
+  [1, WAIT, 0.4, 0, 0],
+  [1, MOVE, palletizerRow('PickHigh'), BLEND, FULL_SPEED],
   ...Array.from({ length: COURSES }, (_, n) => [
-    [2 + n, MOVE, palletizerRow('PlaceHigh'), BLEND],
-    [2 + n, MOVE, palletizerRow(`Place${n + 1}`), STOP],
-    [2 + n, VACUUM, 0, 0],
-    [2 + n, WAIT, 0.4, 0],
-    [2 + n, MOVE, palletizerRow('PlaceHigh'), BLEND],
-    [2 + n, MOVE, 0, STOP],
+    [2 + n, MOVE, palletizerRow('PlaceHigh'), BLEND, FULL_SPEED],
+    [2 + n, MOVE, palletizerRow(`Place${n + 1}`), STOP, FULL_SPEED],
+    [2 + n, VACUUM, 0, 0, 0],
+    [2 + n, WAIT, 0.4, 0, 0],
+    [2 + n, MOVE, palletizerRow('PlaceHigh'), BLEND, FULL_SPEED],
+    [2 + n, MOVE, 0, STOP, FULL_SPEED],
   ]).flat(),
 ]
 
@@ -749,7 +750,7 @@ const RACK_PALLET_GAP = (RACK_BAY - 0.08 - 2 * PALLET_SIZE[0]) / 3
 const RACK_SPOTS = [-1, 0, 1].flatMap((b) =>
   [-1, 1].map((s) => RACK_X + b * RACK_BAY + s * (RACK_PALLET_GAP / 2 + PALLET_SIZE[0] / 2)))
 /** shelf `level`'s slab top (1 = the bottom shelf): where a pallet stands (level x spacing + half the 0.04 slab,
- *  examples/parts/rack/part.js) */
+ *  examples/parts/rack) */
 const rackShelfTop = (level: number): number => level * RACK_SHELF_SPACING + 0.02
 /** ...and the top of that level's shelf-edge lip beams (0.08 square, centred on the shelf level), which stand
  *  0.02 proud of the slab - so they, not the slab, are what a load and the tines under it clear on the way in */
@@ -785,8 +786,7 @@ const WALK_W = 1.4
  *  demoScenes.test.ts holds the clearance. */
 const WALK_Z = 4.3
 /**
- * How far a painted zone border stands off the wall columns' faces. Paint closer than this reads as a line drawn
- * round the column rather than a zone beside it; demoScenes.test.ts holds every marking to it.
+ * Leave space between a painted zone border and the wall columns so the border is easy to follow.
  */
 const PAINT_COLUMN_CLEAR = 0.25
 /**
@@ -1015,7 +1015,7 @@ const PALLET_INFEED_H = PALLET_DECK_H + PALLET_XFER_RISE
  * just north of the machine, to face into its open side (see SUPPLY_ROUTE), and its blades sweep SWING_RADIUS
  * wherever it turns, so this spacing keeps them out of the cell's fence while it does.
  */
-/** how far a fence run's steel stands off its line: its posts and their caps, rounded up (examples/parts/fence/part.js) */
+/** how far a fence run's steel stands off its line: its posts and their caps, rounded up (examples/parts/fence) */
 const FENCE_STEEL_HALF = 0.05
 const DISPENSER_X = CELL_FENCE_WEST_X - FENCE_STEEL_HALF - SWING_RADIUS - TURN_CLEARANCE
 /**
@@ -1260,35 +1260,7 @@ export const SUPPLY = {
   slots: SUPPLY_STOCK_Z.length,
 } as const
 
-/**
- * The scene-tab name a fork of the demo gets - whichever way the demo was reached (`?scene=demo` or the
- * in-app "Demo" action; both open it as an ephemeral view via EditorStore.enterDemoSession). The fork is
- * the user's first persisting edit, handled by EditorStore.stashDemoSession, which names the slot.
- * The demo itself is never a saved scene: it is rebuilt from {@link createPlcDemoScene} every time it is
- * shown, so it always matches the running build.
- */
-export const DEMO_SCENE_NAME = 'Palletizing demo'
-
-/**
- * The opening camera for a `?scene=demo` visit, applied once at controller mount (controller.ts).
- *
- * Every scene otherwise opens at the view's fixed default - (9,7,9) looking at the origin (view.ts) - which
- * suits the empty warehouse but crops this one, whose origin is the infeed tail: most of the line falls outside
- * the shot.
- *
- * This is a 3/4 from the south-west at ~28 deg elevation, aimed past the cell toward the racks, so the flow reads
- * in the order it runs: the trailer flex at the lower left, the line and the arm in the middle, the pallet supply
- * beside it, the rack line at the back. The dock sits just off the left edge; framed in too, the line and the arm
- * shrink to a strip. The camera stands over the walkway, north of the viewing gallery: from behind it (z 12), the
- * deck filled the lower right quarter of the frame.
- *
- * Only an opening view: it frames a scene nobody has framed yet, and the first orbit
- * controls the camera from then on. Where that orbit ends up is remembered per scene and takes precedence
- * over this on every later visit (editor/store/storePrefs viewport state, EditorController.restoreCamera). That
- * also makes opening the demo and reloading it agree, since the peek's camera carries over when
- * the first edit turns it into the user's own scene. "Reset View" puts it back.
- */
-export const DEMO_OPENING_VIEW = { px: -9, py: 9, pz: 4.5, tx: 4, ty: 0.6, tz: -5 } as const
+export { DEMO_OPENING_VIEW, DEMO_SCENE_NAME } from './demoInfo'
 
 /**
  * The demo's PLC program, each POU in the language that suits it, the way a real project mixes them: PalletTruck, the
@@ -2022,19 +1994,13 @@ export function createPlcDemoScene(): SceneJSON {
   //
   // It ends at SQUARING_TAIL_X, where the squaring bed takes over.
   const INFEED_TAIL_X = -2.2
-  const SQUARING_TAIL_X = 0.4
+  const SQUARING_TAIL_X = -0.16 // 5 mm past the downstream edge of the plow blade
   const infeed = placeSdk('oip.roller-conveyor', [(INFEED_TAIL_X + SQUARING_TAIL_X) / 2, C.surface, C.bedZ], 0, 'Infeed', {
     length: SQUARING_TAIL_X - INFEED_TAIL_X, width: C.bedWidth, standHeight: C.surface, leftGuard: true, rightGuard: true,
     speedTag: 'Infeed',
   })
-  // Squaring bed: the last 1.6 m before the row former, its rollers skewed so cargo tracks toward the far (-z) rail.
-  // The plow leaves a case about 80 degrees round, because the case stops turning once its trailing corner clears
-  // the blade. This bed carries it onto the far rail, which squares it: measured at 18 degrees, a turned case is at
-  // 90 by x 1.5, half a metre before the seam. At 15 degrees it is square only at x 1.9. A straight case drifts
-  // 0.46 m toward the rail without reaching it and rides about 4 degrees off square; the row stop squares it. Where
-  // a row forms across the bed does not matter, since the layer former pushes every row against the near rail.
-  //
-  // It runs on the infeed's speed tag: one drive to the program.
+  // The skewed rollers carry cases against the far (-z) rail. At 60 Hz the turned cases need the full
+  // 2.16 m to finish the quarter turn before the row former. Straight cases square against the same rail.
   const squaringBed = placeSdk('oip.roller-conveyor', [(SQUARING_TAIL_X + CELL_FENCE_WEST_X) / 2, C.surface, C.bedZ], 0, 'Squaring bed', {
     length: CELL_FENCE_WEST_X - SQUARING_TAIL_X, width: C.bedWidth, standHeight: C.surface, leftGuard: true, rightGuard: true,
     skew: 18, speedTag: 'Infeed',
@@ -2096,7 +2062,7 @@ export function createPlcDemoScene(): SceneJSON {
     length: CASE.length, width: CASE.width, height: CASE.height,
   })
   // The flex starts with a queue on it, the way it stands when the line has been waiting: one case to a zone from the
-  // discharge end back, each waiting with its nose at its zone's eye (examples/parts/flex-conveyor EYE_AT).
+  // discharge end back, each waiting with its nose at its zone's eye (the photo-eye in examples/parts/flex-conveyor).
   const stocked: PartInstance[] = []
   const zoneCount = flexFit.headings.length
   for (let k = 0; k < FLEX_STOCKED; k++) {
@@ -2166,57 +2132,14 @@ export function createPlcDemoScene(): SceneJSON {
   const sortEye = placeSdk('oip.diffuse-sensor', [-1.5, C.surface - EYE_MOUNT_DROP, RELEASE_EYE_Z], Math.PI, 'Release eye', {
     maxRange: C.bedWidth + 2 * EYE_MOUNT_OUTWARD, mode: 'retro', tag: 'BoxAtEye',
   })
-  // Turning plow: the pop-up diverter, mounted on the +z guard line (the conveyor-snap transform:
-  // y = surface - 0.2, z = half-width + DIVERTER_PUSH_HALF_Z + a 0.05 clearance). It is not a pusher here and it
-  // is not pulsed: the program extends it and holds it out for the whole turned row, so it stands in the lane as a
-  // fixed obstruction. Each passing case catches it on one corner, pivots 90 degrees as the rollers keep driving,
-  // and carries on past. A plow rather than a kick makes the turn repeatable without timing anything.
-  // The stroke reaches just far enough to catch a case's near edge (see divertDistance); the squaring bed downstream
-  // takes the turn to square. It retracts for the straight row.
-  /**
-   * Where along the lane the plow stands: on the infeed, just upstream of the squaring bed, so a turned case has
-   * the whole of that bed to square on.
-   *
-   * Its place is fixed from both sides. Downstream, the infeed's head legs stand 0.15 m in from its end
-   * (LEG_TAIL_OFFSET in render/parts/common.ts), at x 0.25, and the plow's feet stand 0.27 m either side of its
-   * centreline (examples/parts/diverter), so its downstream feet are 0.38 m short of them. Upstream, its guard's
-   * west flank stands 0.06 m clear of the operator station's last button. The spawner drop at -1.9 is 1.5 m back.
-   */
-  const PLOW_X = -0.4
-  const PLOW_Z = 1.875
-  // The deeper the blade stands in the lane, the further a case turns before it clears the tip: 0.65 turns it 77
-  // degrees, 0.70 turns it 80 to 81. The row stop squares what is left. At 0.75 the tip is past the lane centreline
-  // and a case stops dead against it.
-  const PLOW_STROKE = 0.7
-  const bumpTurner = placeSdk('oip.diverter', [PLOW_X, C.surface - 0.2, PLOW_Z], 0, 'Turning plow', {
-    // The stroke is fast because it is a changeover: it has to be standing in the lane before the
-    // first case of a turned row reaches it, and the row behind it is already moving when the phase flips.
-    tag: 'Turn', divertTime: 0.12, divertDistance: PLOW_STROKE,
-    // it stands on its own legs, to the floor: what a drop or a snap would resolve (rest: 'surfaceBelow')
+  // The diverter holds its blade out for the whole turned row. Each case pivots on one corner until
+  // it clears the blade, then the squaring bed finishes the turn. The blade retracts for the straight row.
+  const bumpTurner = placeSdk('oip.diverter', [-0.4, C.surface - 0.2, 1.875], 0, 'Turning plow', {
+    // The blade must extend before the first case arrives. At 0.75 m it crosses the centreline and stalls the case.
+    tag: 'Turn', divertTime: 0.12, divertDistance: 0.7,
+    // Match the cabinet height a drop or snap would resolve.
     standHeight: C.surface - 0.2 - FLOOR_SURFACE_Y,
   })
-  // Plow guard. The plow stands outside the cell, on open floor a couple of metres from the operator station, and
-  // throws its paddle 0.7 m in 0.12 s, so it gets a fixed guard that returns to the infeed's near rail the way the
-  // cell's returns do. Three runs: the south one has both corner posts, the two flanks end at the rail. No interlock, since
-  // nothing in it needs reaching in normal running. Full height: the plow's hood tops out near 1.46 m, so a panel
-  // lower than the cell's 2 m would leave it reachable over the top.
-  //
-  // Spaced off the plow's footprint (examples/parts/diverter/rig.json bounds: 0.73 m long, z from local -1.103 to
-  // divertDistance - 0.501) by a post half-width plus a 50 mm reveal.
-  const PLOW_GUARD_REVEAL = FENCE_POST_HALF + 0.05
-  const plowGuardWestX = PLOW_X - 0.73 / 2 - PLOW_GUARD_REVEAL
-  const plowGuardEastX = PLOW_X + 0.73 / 2 + PLOW_GUARD_REVEAL
-  const plowGuardSouthZ = PLOW_Z + PLOW_STROKE - 0.501 + PLOW_GUARD_REVEAL
-  const plowGuardNorthZ = BED_NEAR_FACE_Z + PLOW_GUARD_REVEAL
-  const plowGuardSouth = placeSdk('oip.fence', [PLOW_X, 0, plowGuardSouthZ], 0, 'Plow guard', {
-    length: plowGuardEastX - plowGuardWestX,
-  })
-  const plowGuardFlank = (x: number): PartInstance =>
-    placeSdk('oip.fence', [x, 0, (plowGuardSouthZ + plowGuardNorthZ) / 2], Math.PI / 2, 'Plow guard', {
-      length: plowGuardSouthZ - plowGuardNorthZ, omitPostStart: true, // south corner: the south run's post
-    })
-  const plowGuardWest = plowGuardFlank(plowGuardWestX)
-  const plowGuardEast = plowGuardFlank(plowGuardEastX)
 
   // Row former: the bed the chain transfer is seated in, where cases accumulate nose-to-tail against the stop.
   //
@@ -2336,7 +2259,7 @@ export function createPlcDemoScene(): SceneJSON {
   // sits past the bed's end with nothing under it; the stand is 0.1 m off the discharge end, and maxRange includes
   // that offset. It stays diffuse: its target is the parked row itself, and the far end of its band is where the
   // arm picks.
-  /** the sensor package's lens height above its own mount point (examples/parts/diffuse-sensor/part.js EMIT_Y) */
+  /** the sensor package's lens height above its own mount point (the lens link in examples/parts/diffuse-sensor/rig.json) */
   const EYE_LENS_Y = 0.1
   /** inside both parked rows: a 0.4 m straight one spans z 0.45..0.85, a 0.6 m turned one 0.25..0.85 */
   const LAYER_EYE_Z = 0.65
@@ -2347,8 +2270,6 @@ export function createPlcDemoScene(): SceneJSON {
   })
   // No zone border round the layer former: it stands hard against the cell's west and south boundary, so any
   // rectangle round it doubles the cell's own lines.
-  // The plow's guard is placed from the plow's stroke and blade, so it is the plow's child.
-  under(bumpTurner, plowGuardSouth, plowGuardWest, plowGuardEast)
   under(lineG, infeed, squaringBed, sortEye, bumpTurner, rowFormer, rowStop, chainTransfer, rowEye, layerEye)
 
   // operator station: Start/Stop/E-stop on the infeed's +z frame near its -x end, and the status tower

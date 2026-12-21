@@ -4,7 +4,7 @@
 // the two views never drift.
 
 import { getPackage } from '../core/parts/partRegistry'
-import type { PartPackageGeometry, RigJoint, RigLink, RigShape } from '../core/parts/partPackage'
+import type { PartPackage, PartPackageGeometry, RigJoint, RigLink, RigShape } from '../core/parts/partPackage'
 import type { SdkPart, PartInstance } from '../core/types'
 import { convertUnit, displayUnitFor, METRIC_DISPLAY, type DisplayUnits } from '../core/units'
 
@@ -29,6 +29,8 @@ export function shapeLabel(shape: RigShape): string {
       return 'cone'
     case 'frame':
       return 'frame'
+    case 'surface':
+      return shape.recipe.kind
     case 'mesh':
       return shape.node ? `mesh · ${shape.node}` : 'mesh'
     case 'label':
@@ -96,8 +98,19 @@ export function rigSubtree(geometry: RigGeometry, linkName: string): Set<string>
  * Counting links alone would say yes to a root holding everything, and the click would then do nothing. The controller
  * refuses by this, and every Delete (the Scene dock's, the Inspector's) is enabled by it.
  */
-export function canDeleteRigNode(geometry: RigGeometry, linkName: string): boolean {
-  return rigSubtree(geometry, linkName).size < geometry.links.length
+export function canDeleteRigNode(geometry: RigGeometry, linkName: string, scriptLinks?: readonly string[]): boolean {
+  const removed = rigSubtree(geometry, linkName)
+  return removed.size < geometry.links.length && !scriptLinks?.some(name => removed.has(name))
+}
+
+/** Renaming a parent or moving a frame pivot also rewrites its direct children. */
+export function hasScriptChild(pkg: PartPackage, linkName: string): boolean {
+  const { geometry, scriptLinks } = pkg
+  return !!scriptLinks && geometry.kind === 'rig' && geometry.links.some(l => l.parent === linkName && scriptLinks.includes(l.name))
+}
+
+export function canRenameRigNode(pkg: PartPackage, linkName: string): boolean {
+  return !pkg.scriptLinks?.includes(linkName) && !hasScriptChild(pkg, linkName)
 }
 
 /** One rig link as a flat ordered row: its link + driving joint + display depth. */

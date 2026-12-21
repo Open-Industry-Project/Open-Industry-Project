@@ -10,7 +10,7 @@ import { readyModule } from '../../program/plcModule'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import { variableFits } from '../../../core/io/plcVariables'
+import { variableFits, variableLengthFits } from '../../../core/io/plcVariables'
 import type { PlcVariable, PlcVariableGroup } from '../../../core/io/plcVariables'
 import type { EditorController } from '../../controller'
 import { dialogHost } from '../../dialogHost'
@@ -51,6 +51,8 @@ const M = defineMessages('plcConnections', {
   pickVariable: 'Now pick a variable for {machine}: {field}.',
   wrongTypeBit: '{variable} is {type}, and {field} needs a bit (BOOL).',
   wrongTypeNumber: '{variable} is {type}, and {field} needs a number.',
+  needsArray: '{field} needs an array covering indices 0 through {last}.',
+  needsScalar: '{field} needs a single value. Choose a scalar or enter an element such as {variable}[0] in the Inspector.',
   moveFromDefault: '{machine}: {field} is wired to the default controller. Pick {variable} again to move it here.',
   moveFrom: '{machine}: {field} is wired to {controller}. Pick {variable} again to move it here.',
   connected: 'Connected {machine}: {field} to {variable}.',
@@ -200,7 +202,11 @@ export function PlcConnectionsWindow({
     if (!pickedField) return setNote({ text: t(M.pickField) })
     const { machine: m, field: f } = pickedField
     const names = { machine: m.name, field: f.label, variable: v.name }
-    if (!variableFits(v, f.type)) {
+    if (!variableFits(v, f.type, f.length)) {
+      if (!variableLengthFits(v.length, f.length)) {
+        const text = f.length ? t(M.needsArray, { field: f.label, last: f.length - 1 }) : t(M.needsScalar, names)
+        return setNote({ text, problem: true })
+      }
       return setNote({ text: t(f.type === 'BOOL' ? M.wrongTypeBit : M.wrongTypeNumber, { variable: v.name, type: v.typeName, field: f.label }), problem: true })
     }
     if (f.elsewhere !== undefined && moving !== v.name) {
@@ -278,7 +284,7 @@ export function PlcConnectionsWindow({
                 {open ? '▾' : '▸'} {g.name === '' ? t(M.controllerScope) : g.name} <span className="ctl-dim">{g.variables.length}</span>
               </button>
               {shown.map((v) => {
-                const unfit = pickedField !== null && (!variableFits(v, pickedField.field.type) || dirMisfit(v, pickedField.field.dir) !== null)
+                const unfit = pickedField !== null && (!variableFits(v, pickedField.field.type, pickedField.field.length) || dirMisfit(v, pickedField.field.dir) !== null)
                 return (
                   <button
                     key={v.name}
@@ -291,7 +297,7 @@ export function PlcConnectionsWindow({
                   >
                     {/* i18n-ok: the PLC's own variable name and type */}
                     <span className="plc-conn-name">{v.short}</span>
-                    <span className="plc-conn-type">{v.typeName}</span>
+                    <span className="plc-conn-type">{v.typeName}{v.length && `[${v.length}]`}</span>
                   </button>
                 )
               })}
@@ -439,7 +445,7 @@ function MachinesPane({
                 <span className={`plc-conn-dot${f.variable && m.enabled ? ' is-on' : ''}`} aria-hidden="true" />
                 <span className="plc-conn-name">{f.label}</span>
                 <span className="plc-conn-type">
-                  {arrow(f.dir)} {f.type ?? ''}
+                  {arrow(f.dir)} {f.type ?? ''}{f.length && `[${f.length}]`}
                 </span>
                 {f.elsewhere !== undefined && <span className="ctl-dim">{f.elsewhere === null ? t(M.elsewhereDefault) : t(M.elsewhere, { controller: f.elsewhere })}</span>}
               </button>

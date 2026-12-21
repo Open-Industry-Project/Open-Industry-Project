@@ -46,8 +46,7 @@
   pointer-events: none;
 }
 
-/* a card with no 3-D form (an annotation, an unrendered package): the glyph fills the tile at
-   the scale of a rendered thumbnail instead of sitting at text size in its corner */
+/* The glyph on a card without a thumbnail fills the tile. */
 .catalog-card-glyph {
   display: grid;
   place-items: center;

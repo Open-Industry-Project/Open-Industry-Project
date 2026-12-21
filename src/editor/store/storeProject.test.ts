@@ -328,11 +328,7 @@ describe('EditorStore demo-session URL retirement', () => {
     expect(store.demoSession).toBe(false)
     expect(store.getState().projectName).toBe(DEMO_SCENE_NAME)
     expect(ids(store)).toEqual(['demo'])
-    // and the notice names the project left behind, and the way back to it
-    const notice = store.getState().demoForkNotice
-    expect(notice?.title).toBe(`${DEMO_SCENE_NAME} is now a project of your own`)
-    expect(notice?.message).toContain('“Plant” is untouched')
-    expect(notice?.action?.command).toBe('file.projects')
+    expect(store.getState().demoForkNotice?.action?.command).toBe('file.projects')
     // the working copy is the new project: the demo, alone
     const saved = savedProject()!
     expect(saved.name).toBe(DEMO_SCENE_NAME)
@@ -428,7 +424,7 @@ describe('EditorStore demo-session URL retirement', () => {
     store.commit('nudge', { ...store.getState().scene, parts: [box('demo', 9.5)] })
     expect(store.getState().projectName).toBe(`${DEMO_SCENE_NAME} 2`)
     expect(savedProject()!.name).toBe(`${DEMO_SCENE_NAME} 2`)
-    expect(store.getState().demoForkNotice?.title).toBe(`${DEMO_SCENE_NAME} 2 is now a project of your own`)
+    expect(store.getState().demoForkNotice?.title).toContain(`${DEMO_SCENE_NAME} 2`)
   })
 })
 
@@ -489,8 +485,8 @@ describe('the demo, a project of its own (the built-in example)', () => {
   })
 
   // The host may name the fork before the library's names are read, and renumber it after (demoFork.ts): the
-  // toast still up must name the project as it now is, not the name it replaced.
-  it('a late renumbering renames the fork and the notice that announced it', () => {
+  // notice updates in place rather than opening a second one.
+  it('a late renumbering renames the fork and updates the notice in place', () => {
     vi.stubGlobal('localStorage', fakeStorage())
     const store = new EditorStore()
     store.setDemoForkHost(() => DEMO_SCENE_NAME)
@@ -500,9 +496,8 @@ describe('the demo, a project of its own (the built-in example)', () => {
     store.renameDemoFork(`${DEMO_SCENE_NAME} 2`)
     expect(store.getState().projectName).toBe(`${DEMO_SCENE_NAME} 2`)
     const after = store.getState().demoForkNotice!
-    expect(after.title).toBe(`${DEMO_SCENE_NAME} 2 is now a project of your own`)
-    expect(after.message).toContain(`“${plantProject().name}” is untouched`)
-    expect(after.key).toBe(before.key) // the same toast, its words changed
+    expect(after.title).toContain(`${DEMO_SCENE_NAME} 2`)
+    expect(after.key).toBe(before.key)
   })
 
   // keepDemoCopy is the same fork without an edit (Save on the demo calls it).

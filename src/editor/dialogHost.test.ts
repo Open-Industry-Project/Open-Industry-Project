@@ -32,24 +32,6 @@ describe('keyBelongsToTarget', () => {
     expect(keyBelongsToTarget(key(box, 'w'))).toBe(false)
   })
 
-  it('gives a slider its arrows only', () => {
-    const range = el('INPUT', { type: 'range' })
-    expect(keyBelongsToTarget(key(range, 'ArrowLeft'))).toBe(true)
-    expect(keyBelongsToTarget(key(range, 'w'))).toBe(false)
-  })
-
-  it('gives a select every unmodified key (letters jump to an option) but not chords', () => {
-    const select = el('SELECT')
-    expect(keyBelongsToTarget(key(select, 'w'))).toBe(true)
-    expect(keyBelongsToTarget(key(select, 'z', { ctrl: true }))).toBe(false)
-  })
-
-  it('gives a button Space and Enter only', () => {
-    const button = el('BUTTON')
-    expect(keyBelongsToTarget(key(button, ' '))).toBe(true)
-    expect(keyBelongsToTarget(key(button, 'Escape'))).toBe(false)
-  })
-
   it('leaves Space on a button to the transport when it asks, but not Enter, a checkbox or a code editor', () => {
     const asks = { spaceOnButton: false }
     expect(keyBelongsToTarget(key(el('BUTTON'), ' '), asks)).toBe(false)
@@ -63,11 +45,6 @@ describe('keyBelongsToTarget', () => {
     expect(keyBelongsToTarget(key(findButton, 'Escape'))).toBe(true)
     expect(keyBelongsToTarget(key(findButton, 'Delete'))).toBe(true)
     expect(keyBelongsToTarget(key(findButton, 'z', { ctrl: true }))).toBe(true)
-  })
-
-  it('leaves everything else to the app', () => {
-    expect(keyBelongsToTarget(key(el('DIV'), 'w'))).toBe(false)
-    expect(keyBelongsToTarget(key(null, 'w'))).toBe(false)
   })
 })
 

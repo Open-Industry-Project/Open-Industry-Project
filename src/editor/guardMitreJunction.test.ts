@@ -1,16 +1,16 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { Color, Matrix4, Vector3 } from 'three'
-import type { InstancedMesh, Material, Mesh, MeshStandardMaterial, Object3D } from 'three'
 import type { PartPackage } from '../core/parts/partPackage'
 import type { SdkPart } from '../core/types'
 import { FRAME_WALL_THICKNESS } from '../core/types'
 import { registerPackage } from '../core/parts/partRegistry'
 import { createSdkPart } from '../core/scene/scene'
 import { findSnap } from '../core/snap/snapFeatures'
-import { resolveScene } from '../core/scene/sceneResolve'
+import { apply, inverse } from '../core/geometry/affine'
 import { toLocalXZ, toWorldXZ } from '../core/parts/partGeometry'
 import { buildPackage } from '../sim/buildPackage'
-import { createCustomVisual } from '../render/parts/sdkPart'
+import { testFactory } from '../render/scene/fixture'
+import { VERTEX_WORDS } from '../render/scene/mesh'
+import { rgb } from '../render/scene/surface'
 import { bundledPartById } from './parts/bundledExamples'
 
 /**
@@ -108,44 +108,26 @@ function meet(p: V2, d: V2, q: V2, e: V2): V2 {
   return { x: p.x + d.x * t, z: p.z + d.z * t }
 }
 
-type V3 = V2 & { y: number; rail: boolean }
+type V3 = V2 & { y: number; rail: boolean; guard: boolean }
 
-// frame rail steel is the one powder-coated light blue (render/parts/common.ts railMaterial): how a vertex is known
-// to be rail, whichever family drew it (a rig link, an instanced template, a fill)
-const RAIL_HEX = new Color(0x56a7c8).getHex()
-const isRail = (m: Material | Material[]): boolean => !Array.isArray(m) && (m as MeshStandardMaterial).color?.getHex() === RAIL_HEX
-
-/** every rendered vertex of a part, world space */
-function vertices(part: SdkPart, ctx: ReturnType<typeof resolveScene>): V3[] {
-  const v = createCustomVisual(part)
-  v.update(part, ctx.get(part.id))
-  v.object.position.set(part.position[0], part.position[1], part.position[2])
-  v.object.rotation.set(0, part.rotationY, 0)
-  v.object.updateMatrixWorld(true)
+// A frame rail has the same blue steel finish on authored links and procedural pieces.
+const blue = rgb(0x56a7c8).map(x => x * 1.5)
+function vertices(part: SdkPart, f: ReturnType<typeof testFactory>): V3[] {
   const out: V3[] = []
-  const m = new Matrix4()
-  const w = new Matrix4()
-  const p = new Vector3()
-  const take = (mesh: Mesh, world: Matrix4): void => {
-    if (world.determinant() === 0) return
-    const pos = mesh.geometry.attributes.position!
-    const rail = isRail(mesh.material)
-    for (let i = 0; i < pos.count; i++) {
-      p.fromBufferAttribute(pos, i).applyMatrix4(world)
-      out.push({ x: p.x, y: p.y, z: p.z, rail })
+  for (const { owner, model, color, batch } of f.table.visible()) {
+    if (owner.partId !== part.id || !inverse(model)) continue
+    const rail = blue.every((x, i) => Math.abs(color[i]! - x) < 1e-6)
+    // Only guard pieces reach above the deck on these bare conveyors.
+    const start = out.length
+    let guard = false
+    const data = batch.mesh.vertices
+    for (let i = 0; i < data.length; i += VERTEX_WORDS) {
+      const [x, y, z] = apply(model, [data[i]!, data[i + 1]!, data[i + 2]!])
+      if (y > DECK + 0.02) guard = true
+      out.push({ x, y, z, rail, guard: false })
     }
+    if (guard) for (let i = start; i < out.length; i++) out[i]!.guard = true
   }
-  v.object.traverse((o: Object3D) => {
-    if (!(o as Mesh).isMesh || !o.visible) return
-    const inst = o as InstancedMesh
-    if (inst.isInstancedMesh) {
-      for (let i = 0; i < inst.count; i++) {
-        inst.getMatrixAt(i, m)
-        take(inst, w.multiplyMatrices(inst.matrixWorld, m))
-      }
-    } else take(o as Mesh, o.matrixWorld)
-  })
-  v.dispose()
   return out
 }
 
@@ -162,13 +144,16 @@ const CASES = HOSTS.flatMap((h) => MOVERS.map(([m, a]) => [h, m, a] as const))
 function junction(hostId: string, moverId: string, angle: number) {
   const h = host(hostId)
   const s = mover(moverId, angle, h)
-  const ctx = resolveScene([h, s], 'render')
+  const f = testFactory()
+  f.sync(h, s)
+  const hostVerts = vertices(h, f), moverVerts = vertices(s, f)
+  f.dispose()
   const side = Math.sign(toLocalXZ(h, s.position[0], s.position[2]).z)
   const hx = unit(axis(h))
   const sx = unit(axis(s))
   const hostLine = toWorldXZ(h, 0, side * INNER)
   const corners = [-1, 1].map((z) => meet(hostLine, hx, toWorldXZ(s, 0, z * INNER), sx))
-  return { h, s, side, hx, sx, corners, hostVerts: vertices(h, ctx), moverVerts: vertices(s, ctx) }
+  return { h, s, side, hx, sx, corners, hostVerts, moverVerts }
 }
 
 describe('guards meet on one mitre plane at a side merge', () => {
@@ -202,6 +187,10 @@ describe('guards meet on one mitre plane at a side merge', () => {
 
       // no gap (mm): both reach the inner corner and the outer edge of the return, where the plane cuts them
       const closest = (vs: V2[], q: V2) => Math.min(...vs.map((v) => Math.hypot(v.x - q.x, v.z - q.z))) * 1000
+      for (const [name, all] of [['host', hostAll], ['mover', moverAll]] as const) {
+        const seat = all.filter(v => v.guard && Math.abs(v.y - DECK) < 1e-6)
+        expect(closest(seat, corner), `${label}: ${name} guard sits on the flange at the corner`).toBeLessThan(0.5)
+      }
       for (const [what, q] of [['inner corner', corner], ['return edge', outer]] as const) {
         expect(closest(hv, q), `${label}: host guard reaches the ${what}`).toBeLessThan(1.5)
         expect(closest(mv, q), `${label}: mover guard reaches the ${what}`).toBeLessThan(1.5)
@@ -270,7 +259,10 @@ describe('nothing of the mover stands in the host frame at a side merge', () => 
         const z = hostZ(v)
         if (z < bed - tol) return (bed - z) * 1000 // past the bed edge
         const inWall = v.y < FLANGE_Y - tol && z > bed + tol && z < bed + WALL - tol
-        const inFlange = v.y > FLANGE_Y + tol && z > bed + WALL + tol && z < FLANGE_OUT - tol
+        // A guard standing on the top face touches the flange. A rail
+        // or bed ending there would overlap it and must still be checked.
+        const seated = v.guard && Math.abs(v.y - DECK) < 1e-6
+        const inFlange = !seated && v.y > FLANGE_Y + tol && z > bed + WALL + tol && z < FLANGE_OUT - tol
         return inWall ? Math.min(z - bed, bed + WALL - z) * 1000 : inFlange ? Math.min(z - bed - WALL, FLANGE_OUT - z) * 1000 : 0
       }
       const worst = near.reduce((a, v) => Math.max(a, depth(v)), 0)

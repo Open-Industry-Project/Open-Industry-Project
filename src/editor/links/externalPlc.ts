@@ -20,7 +20,7 @@
 // I/O is exchanged per frame like a fieldbus (src/plc/DEVICE-IO.md). None of it is deterministic, which is
 // why a project test always runs the in-process program instead.
 //
-// The socket is the desktop shell's (apps/desktop/plcIo.cjs); in a browser tab the host is null and the
+// The socket is the desktop shell's (apps/native/src/services/plc.rs); in a browser tab the host is null and the
 // mode is not offered. Tests pass their own host.
 
 import { canWatch } from '../../core/scene/scenePlcs'
@@ -38,17 +38,19 @@ import { describeSlmpPoint, slmpClientFromTags, slmpDrivenTags, slmpEndpoint } f
 import type { SlmpClientIo } from '../../core/io/slmpIo'
 import type { PartInstance } from '../../core/types'
 import { ModbusClientStream, ModbusPoller } from '../../plc/link/modbusClient'
-import { describeStats, ModbusServerIo } from '../../plc/link/modbusServer'
+import { describeStats } from '../../plc/link/modbusIo'
+import { ModbusServerIo } from '../../plc/link/modbusServer'
+import { NativePollLink } from './nativePollLink'
 import type { ModbusStream } from '../../plc/link/modbusServer'
 import type { TagValue } from '../../plc/types'
 import { checkWiring } from '../../plc/wiring'
 import type { ExternalPlcSettings, PlcLinkSettings } from '../store/storePrefs'
-import { CLIENT_ANSWER_MS, CLIENT_POLL_MS, CLIENT_RETRY_MS, NamedLink, NOT_CONNECTED, POLL_TIMEOUT_MS, SocketLink } from './clientLink'
+import { CLIENT_ANSWER_MS, CLIENT_POLL_MS, CLIENT_RETRY_MS, NamedLink, NOT_CONNECTED, POLL_TIMEOUT_MS, sameOutputs, SocketLink } from './clientLink'
 
 export { CLIENT_ANSWER_MS, CLIENT_POLL_MS, CLIENT_RETRY_MS, POLL_TIMEOUT_MS }
 export * from './externalPlcStatus'
 import { adsEndpoint, eipEndpoint, EXTERNAL_PLC_OFF } from './externalPlcStatus'
-import type { AdsHost, EipHost, ExternalPlcLink, ExternalPlcStatus, OpcUaHost, PlcIoHost, PlcTagList } from './externalPlcStatus'
+import type { AdsHost, ConnectionFailure, EipHost, ExternalPlcLink, ExternalPlcStatus, OpcUaHost, PlcIoHost, PlcTagList } from './externalPlcStatus'
 
 export type { ExternalPlcSettings } from '../store/storePrefs'
 
@@ -212,9 +214,12 @@ export class ExternalPlcSession implements ExternalPlcLink {
   private readonly streams = new Map<number, ModbusStream>()
   private readonly masters = new Map<number, string>()
   private readonly unsubscribe: (() => void)[] = []
-  private lastOut = ''
+  private lastOut?: Record<string, TagValue>
+  private lastRevision = -1
+  private readonly descriptions: string[]
   private state: ExternalPlcStatus['state'] = 'starting'
   private error: string | null = null
+  private failure?: ConnectionFailure
   private closed = false
   /** when a request was last served, so a PLC that stops answering can be told from one that is idle */
   private lastRequestAt: number | null = null
@@ -230,6 +235,7 @@ export class ExternalPlcSession implements ExternalPlcLink {
   ) {
     this.io = new ModbusServerIo(io)
     this.driven = externalDrivenTags(io)
+    this.descriptions = io.points.map(describePoint)
   }
 
   /** Listen, with the scene's tags as they stand already in the image, so the PLC's first poll reads the
@@ -261,10 +267,11 @@ export class ExternalPlcSession implements ExternalPlcLink {
         }
       }),
     )
-    const { error } = await this.host.listen({ host: this.io.io.host, port: this.io.io.port })
+    const { error, failure } = await this.host.listen({ host: this.io.io.host, port: this.io.io.port })
     if (this.closed) return
     this.state = error ? 'failed' : 'listening'
     this.error = error || null
+    this.failure = failure
     this.onChange()
   }
 
@@ -275,17 +282,18 @@ export class ExternalPlcSession implements ExternalPlcLink {
    * A PLC that has stopped answering ({@link POLL_TIMEOUT_MS}) hands over its outputs' off state instead,
    * so the line stops rather than running on a value nobody is driving.
    */
-  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean | string> | null {
-    this.io.writeSimTags(simTags)
+  exchange(simTags: Readonly<Record<string, TagValue>> | null): Record<string, TagValue> | null {
+    if (simTags) this.io.writeSimTags(simTags)
     const stale = this.watchdogTripped()
+    const { revision } = this.io.image
     if (stale !== this.stale) {
       this.stale = stale
-      this.onChange() // the dock says which state the link is in
-    }
-    const out = (stale ? this.io.offTags() : this.io.plcTags()) as Record<string, number | boolean | string>
-    const key = JSON.stringify(out)
-    if (key === this.lastOut) return null
-    this.lastOut = key
+      this.onChange()
+    } else if (revision === this.lastRevision || stale) return null
+    this.lastRevision = revision
+    const out = stale ? this.io.offTags() : this.io.plcTags()
+    if (sameOutputs(this.driven, this.lastOut, out)) return null
+    this.lastOut = out
     return out
   }
 
@@ -315,14 +323,16 @@ export class ExternalPlcSession implements ExternalPlcLink {
       mode: 'serve',
       state: this.closed ? 'off' : this.state,
       endpoint: `${this.io.io.host}:${this.io.io.port}`,
+      listener: { host: this.io.io.host, port: this.io.io.port },
+      ...(this.failure && { failure: this.failure }),
       masters: [...this.masters.values()],
       requests: describeStats(this.io.stats),
-      plcWrites: MODBUS_WRITE_FCS.reduce((n, fc) => n + (this.io.stats.requests[fc] ?? 0), 0),
+      plcWrites: MODBUS_WRITE_FCS.reduce((total, fc) => total + (this.io.stats.requests[fc] ?? 0), 0),
       exceptions: this.io.stats.exceptions,
       stale: this.stale,
       sinceLastRequestMs: this.lastRequestAt === null ? null : Math.max(0, this.now() - this.lastRequestAt),
       driven: this.driven,
-      points: this.io.io.points.map(describePoint),
+      points: this.descriptions,
       error: this.error,
       problems: this.problems,
     }
@@ -330,14 +340,17 @@ export class ExternalPlcSession implements ExternalPlcLink {
 }
 
 
-/**
- * One run's link when the PLC serves and the simulator polls it: a Modbus TCP client on the desktop shell's socket
- * (clientLink.ts SocketLink has the connect, retry and watchdog rules). Its framing is plc/link/modbusClient.ts's; an
- * answer is matched to its request by the MBAP transaction id.
- */
+/** Native sessions exchange process images. Socket-only hosts use the same polling rules in SocketLink. */
+export function modbusClientLink(host: PlcIoHost, io: ModbusClientIo, problems: string[], onChange: () => void): ExternalPlcLink {
+  return host.poll
+    ? new NativePollLink(host.poll, () => host.close(), io, io.points.map(describeClientPoint), problems, onChange)
+    : new ExternalPlcClientSession(host, io, problems, onChange)
+}
+
 export class ExternalPlcClientSession extends SocketLink<ModbusPoller> {
   readonly driven: string[]
   private stream: ModbusClientStream | null = null
+  private readonly descriptions: string[]
 
   constructor(
     host: PlcIoHost,
@@ -348,6 +361,7 @@ export class ExternalPlcClientSession extends SocketLink<ModbusPoller> {
   ) {
     super(host, new ModbusPoller(io), { host: io.host, port: io.port }, onChange, now)
     this.driven = clientDrivenTags(io)
+    this.descriptions = io.points.map(describeClientPoint)
   }
 
   protected get endpoint(): string {
@@ -389,7 +403,7 @@ export class ExternalPlcClientSession extends SocketLink<ModbusPoller> {
       masters: this.masters(),
       requests: describeStats(this.poller.stats),
       driven: this.driven,
-      points: this.io.points.map(describeClientPoint),
+      points: this.descriptions,
       problems: this.problems,
     }
   }
@@ -512,7 +526,7 @@ export class ExternalPlcOpcUaSession extends NamedLink<OpcUaPoint, OpcUaBinding>
   }
 
   protected async open(): Promise<'up' | 'retry' | 'failed'> {
-    const { error, discovery } = await this.host.connect({ endpoint: this.endpoint })
+    const { error, failure, discovery } = await this.host.connect({ endpoint: this.endpoint })
     if (this.closed) return 'failed'
     if (discovery) {
       // a discovery server will not turn into a PLC: say where to look instead, and stop trying
@@ -523,10 +537,11 @@ export class ExternalPlcOpcUaSession extends NamedLink<OpcUaPoint, OpcUaBinding>
     }
     if (error) {
       this.retryAt = this.now() + CLIENT_RETRY_MS
-      this.setError(error)
+      this.setError(error, failure)
       return 'retry'
     }
     this.connected = true
+    this.error = null
     this.onChange()
     return 'up'
   }
@@ -620,12 +635,11 @@ export class ExternalPlcOpcUaSession extends NamedLink<OpcUaPoint, OpcUaBinding>
   }
 
   status(): ExternalPlcStatus {
-    const bound = this.bindings
     const status = this.namedStatus({
       mode: 'opcua',
       endpoint: this.endpoint,
       masters: this.connected && !this.closed ? [this.endpoint] : [],
-      points: bound ? [...bound.map(describeOpcUaBinding), ...this.points.filter((p) => !bound.some((b) => b.tag === p.tag)).map(describeOpcUaPoint)] : this.points.map(describeOpcUaPoint),
+      points: this.pointDescriptions(describeOpcUaPoint, describeOpcUaBinding),
     })
     return this.reading === null || this.closed ? status : { ...status, reading: this.reading }
   }
@@ -748,13 +762,12 @@ export class ExternalPlcEipSession extends NamedLink<EipPoint, EipBinding> {
   }
 
   status(): ExternalPlcStatus {
-    const bound = this.bindings
     return this.namedStatus({
       mode: 'eip',
       endpoint: this.endpoint,
       // libplctag holds the session open itself, so a controller that goes quiet "stopped answering" rather than closed anything
       masters: this.opened && !this.closed ? [this.endpoint] : [],
-      points: this.points.map((p) => describeEipPoint(bound?.find((b) => b.tag === p.tag) ?? p)),
+      points: this.pointDescriptions(describeEipPoint),
     })
   }
 }
@@ -792,9 +805,9 @@ export class DeferredLink implements ExternalPlcLink {
     await link.start(this.latest)
   }
 
-  exchange(simTags: Readonly<Record<string, TagValue>>): Record<string, number | boolean | string> | null {
+  exchange(simTags: Readonly<Record<string, TagValue>> | null): Record<string, TagValue> | null {
     if (this.inner) return this.inner.exchange(simTags)
-    Object.assign(this.latest, simTags)
+    if (simTags) Object.assign(this.latest, simTags)
     return null
   }
 
@@ -813,7 +826,7 @@ export class DeferredLink implements ExternalPlcLink {
 /** One run's link to an S7 CPU: the S7 session, loaded when the run starts (editor/links/s7Link.ts). */
 export function s7Link(host: PlcIoHost, io: S7ClientIo, problems: string[], onChange: () => void): DeferredLink {
   const driven = s7DrivenTags(io)
-  return new DeferredLink(driven, async () => new (await import('./s7Link')).ExternalPlcS7Session(host, io, problems, onChange), {
+  return new DeferredLink(driven, async () => (await import('./s7Link')).s7Session(host, io, problems, onChange), {
     ...EXTERNAL_PLC_OFF,
     mode: 's7',
     state: 'starting',
@@ -827,7 +840,7 @@ export function s7Link(host: PlcIoHost, io: S7ClientIo, problems: string[], onCh
 /** One run's link to a MELSEC CPU: the SLMP session, loaded when the run starts (editor/links/slmpLink.ts). */
 export function slmpLink(host: PlcIoHost, io: SlmpClientIo, problems: string[], onChange: () => void): DeferredLink {
   const driven = slmpDrivenTags(io)
-  return new DeferredLink(driven, async () => new (await import('./slmpLink')).ExternalPlcSlmpSession(host, io, problems, onChange), {
+  return new DeferredLink(driven, async () => (await import('./slmpLink')).slmpSession(host, io, problems, onChange), {
     ...EXTERNAL_PLC_OFF,
     mode: 'slmp',
     state: 'starting',

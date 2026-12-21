@@ -1,12 +1,12 @@
-import initJolt from 'jolt-physics'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { PackageManifest, PartPackage, RigLink } from '../../core/parts/partPackage'
 import { registerPackage } from '../../core/parts/partRegistry'
 import { shippedParts } from '../../sim/shippedParts.node'
 import { validatePart } from '../../sim/validatePart'
 import { trialPart } from './partTrial'
+import { trialInputs } from './partTrialInputs'
+import * as scriptHost from './projectTestRunner'
 
-const Jolt = await initJolt()
 const parts = shippedParts()
 for (const p of parts) registerPackage(p, true)
 const get = (id: string): PartPackage => parts.find((p) => p.id === id)!
@@ -16,8 +16,11 @@ const cargo = [
 ]
 
 describe('a conveying part tried alone', () => {
-  it('a roller conveyor carries a case and a pallet from its infeed end out by its outfeed end', () => {
-    const notes = trialPart(Jolt, get('oip.roller-conveyor'), cargo)
+  it('a roller conveyor carries a case and a pallet from its infeed end out by its outfeed end', async () => {
+    const fallback = vi.spyOn(scriptHost, 'runProjectTest')
+    const notes = await trialPart(get('oip.roller-conveyor'), cargo)
+    expect(fallback).not.toHaveBeenCalled()
+    fallback.mockRestore()
     expect(notes.map((n) => n.kind)).toEqual(['trial', 'trial'])
     for (const [i, name] of ['case', 'pallet'].entries()) {
       const text = notes[i]!.text
@@ -26,13 +29,13 @@ describe('a conveying part tried alone', () => {
     }
   })
 
-  it('names the solid a load ends against', () => {
+  it('names the solid a load ends against', async () => {
     // the same conveyor with a wall across its deck
     const roller = get('oip.roller-conveyor')
     if (roller.geometry.kind !== 'rig') throw new Error('the roller conveyor is a rig')
     const wall: RigLink = { name: 'wall', shape: { kind: 'box', size: [0.05, 0.3, 1] }, offset: [0.6, 0.15, 0] } as RigLink
     const blocked: PartPackage = { ...roller, id: 'test.blocked', geometry: { ...roller.geometry, links: [...roller.geometry.links, wall] } }
-    const [first] = trialPart(Jolt, blocked, [cargo[0]!])
+    const [first] = await trialPart(blocked, [cargo[0]!])
     expect(first!.text).toContain('ended on the deck "deck"')
     expect(first!.text).toContain('short of every outfeed')
     expect(first!.text).toMatch(/moved 1\.\d+ m toward \+X/)
@@ -40,7 +43,7 @@ describe('a conveying part tried alone', () => {
     expect(first!.text).toContain('stalled')
   })
 
-  it('holds one signal at a time from a program, so an interlock or a tagDriven gate does not hide a working drive', () => {
+  it('holds one signal at a time from a program, so an interlock or a tagDriven gate does not hide a working drive', async () => {
     const belt = validatePart(
       {
         id: 'test.belt',
@@ -67,54 +70,84 @@ describe('a conveying part tried alone', () => {
       ].join(String.fromCharCode(10)),
     )
     expect(belt.diagnostics.map((d) => d.message)).toEqual([])
-    const texts = trialPart(Jolt, belt.package!, [cargo[0]!]).map((n) => n.text)
+    const texts = (await trialPart(belt.package!, [cargo[0]!])).map((n) => n.text)
     expect(texts).toHaveLength(3)
     expect(texts[0]).toContain('with nothing wired rested on the deck top (y = 0), did not move')
     expect(texts[1]).toMatch(/with runTag held TRUE .* moved \d\.\d+ m toward \+X/)
     expect(texts[2]).toMatch(/with revTag held TRUE .* moved \d\.\d+ m toward -X/)
   })
 
-  it('says so when no one signal moves the load', () => {
+  it('runs a conveyor from the selected high array element without enabling its neighbors', async () => {
+    const belt = validatePart({
+      id: 'test.wide-belt', name: 'Wide belt',
+      conveyor: { surface: 'belt', speedParam: 'speed' },
+      ports: [
+        { name: 'Feed', at: [-1, 0, 0], out: [-1, 0], flow: 'in', width: 0.8 },
+        { name: 'Exit', at: [1, 0, 0], out: [1, 0], flow: 'out', width: 0.8 },
+      ],
+      geometry: { kind: 'rig', bounds: { length: 2, width: 0.8, top: 0.1, bottom: -0.8 }, joints: [],
+        links: [{ name: 'deck', shape: { kind: 'box', size: [2, 0.04, 0.8] }, offset: [0, -0.02, 0], conveys: true }] },
+    } as PackageManifest, `oip WideBelt {
+        input drives: [bool; 10000] = "Drive";
+        output permit: bool = "Permit";
+        param speed: number = 1;
+        write permit = drives[9999] && !drives[0];
+        component surfaceDrive { speedParam: "speed", runFrom: "permit" };
+      }`)
+    expect(belt.diagnostics.map(d => d.message)).toEqual([])
+    const pkg = belt.package!
+    const { total, commands } = trialInputs(pkg)
+    expect(total).toBe(10_000)
+    expect(commands).toHaveLength(32)
+    expect(commands[0]!.label).toBe('drives[0]')
+    expect(commands.at(-1)!.label).toBe('drives[9999]')
+    expect(trialInputs(pkg, 'drives[4137]').commands[0]!.source).toContain('Trial0[4137] := TRUE;')
+    for (const key of ['drives', 'drives[10000]', 'drives[01]', 'drives[-1]', 'speed', 'permit'])
+      expect(() => trialInputs(pkg, key)).toThrow()
+    const texts = (await trialPart(pkg, [cargo[0]!], 'drives[9999]')).map(n => n.text)
+    expect(texts[0]).toContain('with nothing wired rested on the deck top (y = 0), did not move')
+    expect(texts[1]).toMatch(/with drives\[9999\] held TRUE .* left by the outfeed "Exit"/)
+  }, 30_000)
+
+  it('says so when no one signal moves the load', async () => {
     const roller = get('oip.roller-conveyor')
     const still: PartPackage = { ...roller, id: 'test.still', params: { ...roller.params, speed: { ...roller.params!.speed!, default: 0 } } }
-    const texts = trialPart(Jolt, still, [cargo[0]!]).map((n) => n.text)
+    const texts = (await trialPart(still, [cargo[0]!])).map((n) => n.text)
     expect(texts[0]).toContain('did not move')
     expect(texts[texts.length - 1]).toMatch(/did not move with any one of .* held TRUE either/)
   })
 
   // The load comes in where cargo does, so a lane the guides pinch shorter than the deck is crossed, not skipped.
-  it('runs a load into guides that pinch the lane, and one that fits between them out by the outfeed', () => {
+  it('runs a load into guides that pinch the lane, and one that fits between them out by the outfeed', async () => {
     const roller = get('oip.roller-conveyor')
     if (roller.geometry.kind !== 'rig') throw new Error('the roller conveyor is a rig')
     const guide = (name: string, z: number): RigLink => ({ name, shape: { kind: 'box', size: [1, 0.1, 0.02] }, offset: [0, 0.05, z] }) as RigLink
     const narrow: PartPackage = { ...roller, id: 'test.narrow', geometry: { ...roller.geometry, links: [...roller.geometry.links, guide('guideA', 0.13), guide('guideB', -0.13)] } }
-    const box = get('oip.box')
-    const sized = (length: number, width: number, height: number): PartPackage => {
-      const params = { ...box.params! }
-      for (const [k, v] of Object.entries({ length, width, height })) params[k] = { ...params[k]!, default: v }
-      return { ...box, id: 'test.pack', params }
-    }
-    const texts = trialPart(Jolt, narrow, [cargo[0]!, { name: 'pack', pkg: sized(0.16, 0.22, 0.12) }]).map((n) => n.text)
+    const pack = { name: 'pack', pkg: get('oip.box'), size: { length: 0.16, width: 0.22, height: 0.12 } }
+    const fallback = vi.spyOn(scriptHost, 'runProjectTest')
+    const texts = (await trialPart(narrow, [cargo[0]!, pack])).map((n) => n.text)
+    expect(fallback).not.toHaveBeenCalled()
+    fallback.mockRestore()
     expect(texts).toHaveLength(2)
     expect(texts[0]).toMatch(/^a case set on the deck "deck" at the infeed end with nothing wired .* short of every outfeed, touching part \(guideA\), in the lane of "deck"; part \(guideB\), in the lane of "deck"/)
     expect(texts[1]).toMatch(/^a pack set on the deck "deck" at the infeed end .* left by the outfeed end/)
   })
 
-  it('does not try a load set down in a solid at the infeed', () => {
+  it('does not try a load set down in a solid at the infeed', async () => {
     const roller = get('oip.roller-conveyor')
     if (roller.geometry.kind !== 'rig') throw new Error('the roller conveyor is a rig')
     const length = roller.params!.length!.default as number
     const post: RigLink = { name: 'post', shape: { kind: 'box', size: [0.1, 0.3, 0.1] }, offset: [-length / 2 + 0.2, 0.15, 0] } as RigLink
     const posted: PartPackage = { ...roller, id: 'test.posted', geometry: { ...roller.geometry, links: [...roller.geometry.links, post] } }
-    const [first] = trialPart(Jolt, posted, [cargo[0]!])
+    const [first] = await trialPart(posted, [cargo[0]!])
     expect(first!.text).toMatch(/^a case \(.* m\) does not fit on the deck "deck" at the infeed end: set down there it stands in "post", so it was not tried\. Try the load the part is made for with --load/)
   })
 
-  it('says a load that does not fit was not tried', () => {
+  it('says a load that does not fit was not tried', async () => {
     const roller = get('oip.roller-conveyor')
     const narrow: PartPackage = { ...roller, id: 'test.narrow', params: { ...roller.params, width: { ...roller.params!.width!, default: 0.5 } } }
-    const notes = trialPart(Jolt, narrow, cargo)
-    expect(notes[1]!.text).toMatch(/^a pallet \(.* m\) does not fit the deck "deck"/)
+    const notes = await trialPart(narrow, cargo)
+    expect(notes[1]!.text).toMatch(/^a pallet \(.* m\) does not fit the deck "deck" \(0.5 m wide\)/)
   })
 
   /** a rig whose conveying decks all run along their own +X at 0.5 m/s */
@@ -128,7 +161,7 @@ describe('a conveying part tried alone', () => {
   }
 
   // The load goes in at the infeed and across every deck to the outfeed, not onto the largest deck alone.
-  it('carries the load from the infeed port along a path that turns, out by the outfeed port', () => {
+  it('carries the load from the infeed port along a path that turns, out by the outfeed port', async () => {
     const quarter = [0, -Math.sin(Math.PI / 4), 0, Math.cos(Math.PI / 4)]
     const pkg = driven(
       'test.ell',
@@ -144,11 +177,11 @@ describe('a conveying part tried alone', () => {
         { name: 'Outfeed', at: [1.0, 0, 2.0], out: [0, 1], flow: 'out', width: 0.8 },
       ],
     )
-    const [first] = trialPart(Jolt, pkg, [cargo[0]!])
+    const [first] = await trialPart(pkg, [cargo[0]!])
     expect(first!.text).toMatch(/^a case set on the deck "a" at the infeed "Infeed" with nothing wired .* left by the outfeed "Outfeed"/)
   })
 
-  it('tries a turntable, whose only deck turns, from its infeed', () => {
+  it('tries a turntable, whose only deck turns, from its infeed', async () => {
     const pkg = driven(
       'test.turntable',
       [
@@ -162,12 +195,12 @@ describe('a conveying part tried alone', () => {
         { name: 'Right', at: [0, 0, -0.8], out: [0, -1], flow: 'out', width: 0.8 },
       ],
     )
-    const [first] = trialPart(Jolt, pkg, [cargo[0]!])
+    const [first] = await trialPart(pkg, [cargo[0]!])
     expect(first!.text).toMatch(/^a case set on the deck "top" at the infeed "Infeed" with nothing wired .* left by the outfeed "Outfeed"/)
   })
 
-  it('has nothing to say about a part with no fixed deck', () => {
-    expect(trialPart(Jolt, get('oip.fence'), cargo)).toEqual([])
-    expect(trialPart(Jolt, get('oip.flex-conveyor'), cargo)).toEqual([])
+  it('has nothing to say about a part with no fixed deck', async () => {
+    expect(await trialPart(get('oip.fence'), cargo)).toEqual([])
+    expect(await trialPart(get('oip.flex-conveyor'), cargo)).toEqual([])
   })
 })

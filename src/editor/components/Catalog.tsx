@@ -6,11 +6,13 @@ import { PART_DEFS } from '../../core/types'
 import type { PartDef, PartType } from '../../core/types'
 import type { PartPackage } from '../../core/parts/partPackage'
 import { packageThumbFile } from '../../core/parts/partPackage'
+import { isOipScript } from '../../core/parts/oipSource'
 import { getPackage } from '../../core/parts/partRegistry'
 import { categoryOrder, isStandardCategory, packageCategory, sameCategory } from '../../core/parts/partCategory'
 import type { ShelfStatus } from '../../core/parts/partShelf'
 import type { EditorController } from '../controller'
 import type { EditorState } from '../store/store'
+import { openMigrationGuide } from '../partMigration'
 import { downloadPart } from '../parts/partFile'
 import { shippedAssetBytes, warmShippedAssets } from '../parts/shippedAssetCache'
 import { preloadBehaviorEditor } from './behaviorEditorChunk'
@@ -50,7 +52,9 @@ const M = defineMessages('catalog', {
   title: 'Parts',
   viewOnly: 'View only: editing is disabled',
   viewOnlyLink: 'View only: editing is disabled on this link',
-  newPartTitle: 'New blank part:a single box you can reshape, add nodes to, and script (the same portable format the built-ins use)',
+  newPartTitle: 'Start with a box you can reshape and add nodes to. New parts use OIP Script.',
+  legacyJs: 'Legacy JS',
+  legacyJsTitle: '“{name}” uses the frozen JavaScript SDK. Open the guide to migrating to OIP Script.',
   newPart: '＋ New part',
   importTitle: 'Import shared part files into this project, or make a new part from a model (.glb, STEP or USD) or a robot (a URDF file, or a .zip of its folder)',
   importTitleDesktop: 'Import shared part files or a folder of parts into this project, or make a new part from a model or a robot (a URDF file, or a .zip of its folder)',
@@ -172,6 +176,16 @@ function shelfBadge(status: CardShelfStatus, name: string): { label: string; tit
     case 'sameIdDifferentPart':
       return { label: t(M.renameOurs), title: t(M.sameIdTitle, { name }), tone: 'warn' }
   }
+}
+
+function legacyBadge(pkg: PartPackage) {
+  if (isOipScript(pkg.behavior)) return null
+  const title = t(M.legacyJsTitle, { name: pkg.name })
+  return (
+    <button type="button" className="catalog-card-badge" data-testid="part-legacy-js" title={title} aria-label={title} onClick={openMigrationGuide}>
+      {t(M.legacyJs)}
+    </button>
+  )
 }
 
 /** what a card's "Update" badge says when hovered: where the newer version is, and what taking it costs */
@@ -316,7 +330,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
     const { isSimReadyGlb, simReadyImport } = await import('../parts/simReadyImport')
     return isSimReadyGlb(bytes) ? simReadyImport(bytes, file.name) : null
   }
-  // the robot importer (its three.js mesh loaders, the URDF reader and the GLB writer) loads only when a robot is
+  // the robot importer (its mesh loaders, the URDF reader and the GLB writer) loads only when a robot is
   // imported: most sessions never do, and it would cost every first frame
   // A xacro description whose argument names a model the folder lacks (UR's ur_type) asks which, and imports again;
   // one with on/off arguments that change the robot (a hand) asks about those once (`asked`), then imports.
@@ -375,6 +389,12 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
     if (!controller || state.readOnly) return
     const { droppedFolderFiles, noUrdfMessage } = await import('../parts/urdfPartImport')
     await importRobotFiles(await droppedFolderFiles(dirs), noUrdfMessage(dirs[0]!.name))
+  }
+  const pickRobotFolder = async (): Promise<void> => {
+    const host = window.__oipNative
+    if (!host?.pickFolder) return importRobotRef.current?.click()
+    const dir = await host.pickFolder()
+    if (dir) await importDroppedFolders([dir])
   }
   const onImportFile = (e: ChangeEvent<HTMLInputElement>): void => {
     const files = Array.from(e.target.files ?? [])
@@ -445,7 +465,6 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
   // the remembered tab can disappear (e.g. the last package in a category was removed) - fall back
   const activeCategory = tabs.find((c) => sameCategory(c, category)) ?? tabs[0] ?? 'Equipment'
   // search spans every category; otherwise the active tab decides what shows.
-  // noCatalog types (the Group node, the generic 'part') are never placed directly from the palette.
   const matchesPackage = (pkg: PartPackage): boolean =>
     searching ? pkg.name.toLowerCase().includes(q) || pkg.id.toLowerCase().includes(q) : sameCategory(packageCategory(pkg), activeCategory)
   const defs = listedDefs.filter((def) =>
@@ -543,7 +562,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
                 { label: t(M.importModel), title: t(M.importModelTitle), testid: 'catalog-import-model', onClick: () => importModelRef.current?.click() },
                 { label: t(M.importProduct), title: t(M.importProductTitle), testid: 'catalog-import-product', onClick: () => importProductRef.current?.click() },
                 { label: t(M.importRobotFile), title: t(M.importRobotFileTitle), testid: 'catalog-import-robot-file', onClick: () => importRobotFileRef.current?.click() },
-                { label: t(M.importRobot), title: t(M.importRobotTitle), testid: 'catalog-import-robot', onClick: () => importRobotRef.current?.click() },
+                { label: t(M.importRobot), title: t(M.importRobotTitle), testid: 'catalog-import-robot', onClick: () => void pickRobotFolder() },
               ],
             })
           }}
@@ -564,7 +583,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
         <input ref={importModelRef} type="file" accept={MODEL_ACCEPT} hidden onChange={onImportFile} data-testid="catalog-import-model-input" />
         <input ref={importProductRef} type="file" accept=".glb,model/gltf-binary" hidden onChange={onPickProduct} data-testid="catalog-import-product-input" />
         <input ref={importRobotFileRef} type="file" accept=".zip,.urdf,.xacro" multiple hidden onChange={onImportFile} data-testid="catalog-import-robot-file-input" />
-        {/* webkitdirectory is not in React's input attributes; every browser and Electron read it */}
+        {/* webkitdirectory is not in React's input attributes; browsers and CEF read it */}
         <input ref={importRobotRef} type="file" hidden onChange={(e) => void onPickRobotFolder(e)} data-testid="catalog-import-robot-input" {...{ webkitdirectory: '' }} />
         {/* the row scrolls sideways when the categories outgrow it; the wheel scrolls it, since its scrollbar is hidden */}
         <div
@@ -700,8 +719,6 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
             >
               <span className="catalog-card-thumb">
                 {def.glyph ? (
-                  // a type with no 3-D form (an annotation): a glyph, and no image request at all - see
-                  // PartDef.glyph. An <img> here would 404 and then photograph an empty transform.
                   <span className="catalog-card-glyph">{def.glyph}</span>
                 ) : (
                   <img
@@ -732,6 +749,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
           const editingThis = state.packageEdit?.packageId === pkg.id
           const shelfPart = shelfById.get(pkg.id)
           const update = updateById.get(pkg.id)
+          const legacy = legacyBadge(pkg)
           // a shelf version of a built-in the project uses unchanged, or not yet: offered, never placed in its stead
           const builtIn = bundledById.get(pkg.id)
           const plainBuiltIn = builtIn !== undefined && (ownCopy === undefined)
@@ -816,7 +834,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
               <span className="catalog-card-label">{pkg.name}</span>
             </button>
             {/* always-visible badges, stacked in the corner: what to decide about this part, not hover tools */}
-            {(update || shelfStatus) && (
+            {(update || shelfStatus || legacy) && (
               <span className="catalog-card-badges">
                 {/* a newer version where the part came from: the app, a part library or the shelf */}
                 {update && controller && (
@@ -833,6 +851,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
                 )}
                 {/* what the shelf's part of this id is to this project (docs/parts-shelf.md) */}
                 {shelfStatus && badgeElement(pkg, shelfStatus)}
+                {legacy}
               </span>
             )}
             <button
@@ -918,7 +937,10 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
                 if (store && statusInProject(store.getState(), pkg) === 'notInProject') copyFromShelf(store, pkg)
               }}
             />
-            <span className="catalog-card-badges">{badgeElement(pkg, 'notInProject')}</span>
+            <span className="catalog-card-badges">
+              {badgeElement(pkg, 'notInProject')}
+              {legacyBadge(pkg)}
+            </span>
           </div>
         ))}
         {searching && defs.length === 0 && customCards.length === 0 && shelfCards.length === 0 && (

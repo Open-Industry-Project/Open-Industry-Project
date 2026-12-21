@@ -1,4 +1,5 @@
 import { FLOW_FACT_KINDS } from '../../core/flow/eventRules'
+import { zoneKey } from '../../core/flow/flowFacts'
 import type { FlowFactLog, SessionBreakpoints } from '../../core/flow/flowFactLog'
 import type { ConditionRule, Predicate } from '../../core/flow/conditions'
 
@@ -35,7 +36,8 @@ export function readBreakpoints(raw: string | null): SessionBreakpoints {
     return {
       kinds: b.kinds.filter(k => FLOW_FACT_KINDS.includes(k)), stallSeconds: b.stallSeconds, suspended: !!b.suspended,
       conditions: b.conditions?.filter(condition),
-      zones: b.zones?.filter(z => typeof z.part === 'string' && typeof z.link === 'string' && (z.cargo === undefined || Number.isSafeInteger(z.cargo))),
+      zones: b.zones?.filter(z => typeof z.part === 'string' && typeof z.link === 'string'
+        && (z.name === undefined || typeof z.name === 'string') && (z.cargo === undefined || Number.isSafeInteger(z.cargo))),
       repeats: b.repeats?.filter(r => FLOW_FACT_KINDS.includes(r.kind) && (r.part === undefined || typeof r.part === 'string')
         && (r.link === undefined || typeof r.link === 'string') && (r.productId === undefined || typeof r.productId === 'string')),
     }
@@ -55,9 +57,11 @@ export function rememberBreakpoints(project: string, log: FlowFactLog, apply: (r
     const b = log.breakpoints
     if (previous === b) return
     previous = b
-    const { stallSeconds, suspended, conditions, repeats, zones } = b
+    const { stallSeconds, suspended, repeats } = b
+    const conditions = b.conditions?.filter(r => !b.setByAgent?.includes(r.id))
+    const zones = b.zones?.filter(z => !b.setByAgent?.includes(zoneKey(z)))
     const kinds = b.kinds.filter(k => !b.setByAgent?.includes(k))
-    if (b.setByAgent && !kinds.length && !conditions && !repeats && !zones) return
+    if (b.setByAgent && !kinds.length && !conditions?.length && !repeats?.length && !zones?.length) return
     try {
       if (kinds.length || conditions?.length || repeats?.length || zones?.length) {
         localStorage.setItem(key, JSON.stringify({ kinds, stallSeconds, suspended, conditions, repeats, zones }))

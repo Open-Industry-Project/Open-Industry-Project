@@ -19,7 +19,7 @@ import { checkWiring } from '../../plc/wiring'
 import { adsEndpoint, eipEndpoint, eipTarget, EXTERNAL_PLC_OFF, flattenFrameTags } from '../links/externalPlcStatus'
 import type { ExternalPlcLink, ExternalPlcStatus, PlcTagList } from '../links/externalPlcStatus'
 import { adsForLink, controllerLink, eipForLink, opcUaForLink, opcUaServerForLink, plcIoForLink } from '../links/linkHosts'
-import { OPC_UA_SERVER_OFF, OpcUaServerSession, publishedArrays, publishedVariables } from '../links/opcUaServer'
+import { OPC_UA_SERVER_OFF, OpcUaServerSession, publishedVariables } from '../links/opcUaServer'
 import type { OpcUaServerStatus, PublishedProgram, ServerNode } from '../links/opcUaServer'
 import { parseMqttUrl } from '../../core/io/mqtt'
 // the publisher's session is loaded when it is switched on (syncMqtt): only its "Off" is static
@@ -65,6 +65,7 @@ export class PlcLinkState {
   mqttWhyNot: string | null = null
   /** the broker's password: typed in Controller Properties, kept until the app closes, never saved */
   mqttPassword = ''
+  inputs: { tags: BoxFrame['tags'] | undefined; values: Readonly<Record<string, TagValue>>; delivered: boolean } | null = null
   /** the last value image built from the links (plcImage), and what it was built from: rebuilt only when one changes */
   image: { own: object | null; tags: object | undefined; out: object; value: Readonly<Record<string, TagValue>> } | null = null
   /** every named server stop still in flight: a server starts only once all are done, so a quick off and on again
@@ -298,8 +299,7 @@ export function publishNamedUaServers(l: PlcLinkState, p: ProgramState, ec: Pick
     }
     if (!program) continue
     const feeds = new Set(checkWiring(partsForController(s.scene.parts, name)).tags.filter((t) => t.writers.length > 0).map((t) => t.name))
-    const nodes = publishedVariables(program, feeds)
-    entry.session.publish(nodes, publishedArrays(program, nodes))
+    entry.session.publishProgram(program, feeds)
   }
 }
 
@@ -328,9 +328,9 @@ export function stopUaServers(l: PlcLinkState): void {
 }
 
 /** A program's variables as they are published, with what the scene feeds read-only (editor/links/opcUaServer.ts publishedVariables). */
-function programNodes(store: EditorStore, program: PublishedProgram): ServerNode[] {
+function programNodes(store: EditorStore, program: PublishedProgram, server?: OpcUaServerSession | null): ServerNode[] {
   const feeds = new Set(checkWiring(store.getState().scene.parts).tags.filter((t) => t.writers.length > 0).map((t) => t.name))
-  return publishedVariables(program, feeds)
+  return server ? server.publishProgram(program, feeds) : publishedVariables(program, feeds)
 }
 
 /** The document's program as it compiles, or null when it does not: what is published while stopped. */
@@ -347,8 +347,7 @@ function documentProgram(store: EditorStore): PublishedProgram | null {
 /** Publish a program's variables on the default controller's OPC UA server and the MQTT publisher. */
 export function publishToUaServer(l: PlcLinkState, store: EditorStore, program: PublishedProgram): void {
   if (!l.uaServer && !l.mqtt) return
-  const nodes = programNodes(store, program)
-  l.uaServer?.publish(nodes, publishedArrays(program, nodes))
+  const nodes = programNodes(store, program, l.uaServer)
   l.mqtt?.publish(nodes)
 }
 
@@ -464,7 +463,7 @@ function openLink(
   }
   if (settings.mode === 'poll') {
     const { io, problems } = m.deriveClientIo(parts, settings)
-    return { session: new m.ExternalPlcClientSession(host, io, problems, onChange), points: io.points.length }
+    return { session: m.modbusClientLink(host, io, problems, onChange), points: io.points.length }
   }
   const { io, problems } = m.deriveExternalIo(parts, settings)
   return { session: new m.ExternalPlcSession(host, io, problems, onChange), points: io.points.length }
@@ -542,10 +541,21 @@ function attachMainLink(l: PlcLinkState, p: ProgramState, ec: PlcLinkDeps, m: Ex
   }).catch((e: unknown) => console.error('[oip] external PLC attach failed', e))
 }
 
+// The frame decoder retains immutable rows until a tag changes. A single
+// machine already has a flat table, including for a wide array bank.
+function sensorImage(l: PlcLinkState, tags: BoxFrame['tags'] | undefined) {
+  if (l.inputs && l.inputs.tags === tags) return l.inputs
+  const rows = Object.values(tags ?? {})
+  const values = rows.length === 1 ? rows[0]! : flattenFrameTags(tags)
+  return l.inputs = { tags, values, delivered: false }
+}
+
 /** One sim frame's I/O on every link of the run: the parts' tags out, and what the PLCs drive back into the sim. */
 export function exchangeFrame(l: PlcLinkState, sim: Pick<SimClient, 'setTags'>, tags: BoxFrame['tags']): void {
   if (!l.externalSession && l.named.length === 0) return
-  const out = exchangeLinks(l, flattenFrameTags(tags))
+  const inputs = sensorImage(l, tags)
+  const out = exchangeLinks(l, inputs.delivered ? null : inputs.values)
+  inputs.delivered = true
   if (out) sim.setTags(out)
 }
 
@@ -553,20 +563,20 @@ export function exchangeFrame(l: PlcLinkState, sim: Pick<SimClient, 'setTags'>, 
  * One frame's exchange on every link of the run: the parts' tags in, and when any PLC wrote something new, what every
  * link drives, as last written (null when nothing changed).
  */
-export function exchangeLinks(l: PlcLinkState, simTags: Readonly<Record<string, number | boolean | string>>): Record<string, number | boolean | string> | null {
-  let changed = false
-  const main = l.externalSession ? l.externalSession.exchange(simTags) : null
-  if (main) {
-    l.linkOut = { ...l.linkOut, ...main }
-    changed = true
+export function exchangeLinks(l: PlcLinkState, simTags: Readonly<Record<string, TagValue>> | null): Record<string, TagValue> | null {
+  const main = l.externalSession?.exchange(simTags) ?? null
+  if (!l.named.length) {
+    if (main) l.linkOut = main
+    return main
   }
+  let next = main ? { ...l.linkOut, ...main } : null
   for (const n of l.named) {
     const wrote = n.link.exchange(simTags)
     if (!wrote) continue
-    l.linkOut = { ...l.linkOut, ...wrote }
-    changed = true
+    Object.assign(next ??= { ...l.linkOut }, wrote)
   }
-  return changed ? l.linkOut : null
+  if (next) l.linkOut = next
+  return next
 }
 
 /** A named controller's link state: its run's, or its last one, kept after Stop. */
@@ -587,8 +597,8 @@ export function plcImage(l: PlcLinkState, own: Readonly<Record<string, TagValue>
   const tags = frame?.tags
   const c = l.image
   if (c && c.own === own && c.tags === tags && c.out === l.linkOut) return c.value
-  // the program's own table is laid over the links' values without copying it: it can be half a million values
-  const beside: Record<string, TagValue> = { ...flattenFrameTags(tags), ...l.linkOut }
+  // Retain each layer. A changing sensor should not copy every PLC output.
+  const beside = overlayTable(sensorImage(l, tags).values, l.linkOut)
   const value = own ? overlayTable(beside, own) : beside
   l.image = { own, tags, out: l.linkOut, value }
   return value
@@ -597,6 +607,7 @@ export function plcImage(l: PlcLinkState, own: Readonly<Record<string, TagValue>
 /** Close the external-PLC links of this run, keeping their last status for the dock to show. */
 export function detachExternalPlc(l: PlcLinkState): void {
   l.linkOut = {}
+  l.inputs = l.image = null
   const stops: Promise<void>[] = []
   for (const n of l.named.splice(0)) {
     l.namedStatus.set(n.name, { ...n.link.status(), state: 'off', masters: [] })

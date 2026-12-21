@@ -3,6 +3,7 @@
 // Pure, apart from loadProgramTags, which reaches the PLC engine through a dynamic import: a tag field renders in
 // the Inspector, which is in the first frame's graph, and the compiler and the parser behind listTags are not.
 
+import { variableLengthFits } from '../../../core/io/plcVariables'
 import type { TagRow } from '../../../plc/tags'
 import type { ProgramCheck, ProgramTag } from '../../program/tagVerdicts'
 
@@ -34,10 +35,13 @@ const CARRIED = new Set(['BOOL', 'SINT', 'INT', 'DINT', 'USINT', 'UINT', 'UDINT'
 export const isTextType = (type: string): boolean => /^W?STRING(?![A-Z0-9_])/i.test(type)
 
 /** The program's tags a field may name: of its declared ST type when it has one, else any single bit or number. */
-export function programTagChoices(tags: readonly ProgramTag[], stType: string | undefined): ProgramTag[] {
+export function programTagChoices(tags: readonly ProgramTag[], stType: string | undefined, length?: number): ProgramTag[] {
   // a STRING field takes a text variable of any length (`STRING[20]`), and a WSTRING
-  if (stType === 'STRING') return tags.filter((c) => isTextType(c.type))
-  return tags.filter((c) => (stType ? c.type === stType : CARRIED.has(c.type)))
+  return tags.filter(c => {
+    if (!variableLengthFits(c.length, length)) return false
+    if (stType === 'STRING') return isTextType(c.type)
+    return stType ? c.type === stType : CARRIED.has(c.type)
+  })
 }
 
 /**
@@ -62,7 +66,13 @@ export function declaredTags(rows: readonly TagRow[]): ProgramTag[] {
     .filter((r) => r.scope.kind === 'controller' && !r.constant)
     .map((r) => {
       const dir = r.section === 'VAR_INPUT' ? 'in' : r.section === 'VAR_OUTPUT' ? 'out' : undefined
-      return { name: r.name, type: r.type.trim().toUpperCase(), ...(dir ? { dir } : {}) }
+      const type = r.type.trim().toUpperCase()
+      // While a draft fails to compile only the declaration text is
+      // available. Offer literal ranges containing index zero.
+      const array = /^ARRAY\s*\[\s*(-?\d+)\s*\.\.\s*(\d+)\s*\]\s*OF\s+(BOOL|INT|DINT|REAL)$/.exec(type)
+      const range = array && Number(array[1]) <= 0 && Number.isSafeInteger(Number(array[2]) + 1)
+        ? { type: array[3]!, length: Number(array[2]) + 1 } : { type }
+      return { name: r.name, ...range, ...(dir ? { dir } : {}) }
     })
 }
 

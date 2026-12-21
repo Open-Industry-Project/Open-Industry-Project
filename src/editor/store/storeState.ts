@@ -175,6 +175,8 @@ export interface EditorState {
    * preference: a shared room, an exported scene, and a project scene all carry the pair.
    */
   stProgram: string
+  /** Active PLC editor. The selection is local to this window. */
+  editingPlc: string | null
   stScanMs: number
   /**
    * The program's controller table (core/controller.ts): the tasks it runs on and the PROGRAM instances
@@ -260,6 +262,8 @@ export interface EditorState {
   placingType: PartType | null
   /** when placing a 'part' instance, the package id being placed (drives the catalog card highlight) */
   placingPackageId: string | null
+  /** Watch name for a live note. Null for an ordinary caption. */
+  placingNoteTag: string | null
   /** The project's part library: every custom part this project defines - authored here ("New part"), imported, or a
    *  built-in edited in this project (a project-local version that shadows the built-in by id). It is the one source of
    *  a project's part definitions: the registry holds the built-ins overlaid by this, and nothing else (a scene's
@@ -487,6 +491,7 @@ export function initialEditorState(scene: SceneJSON | undefined, stProgram: stri
     // EditorStore()` in a test, the legacy no-project boot) still starts with the user's program.
     // Every real boot path replaces it: the project load, the demo, a room's shared doc.
     stProgram,
+    editingPlc: null,
     stScanMs,
     // the solo buffer predates controller tables; every boot path that carries one replaces this
     controller: null,
@@ -514,6 +519,7 @@ export function initialEditorState(scene: SceneJSON | undefined, stProgram: stri
     mode: 'idle',
     placingType: null,
     placingPackageId: null,
+    placingNoteTag: null,
     userPackages: [],
     packageRev: 0,
     packageBuildErrors: {},

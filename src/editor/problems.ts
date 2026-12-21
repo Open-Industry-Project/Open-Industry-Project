@@ -25,10 +25,12 @@ import { compiledOnce } from './program/compiledProgram'
 import { programFactsOf, type FactsArgs, type ProgramFacts, type RunFacts } from './program/programFacts'
 import type { FactsAsk } from './program/programWorkerAsk'
 import { plcOfProgram, unhandledProgramTags } from '../plc'
-import { boundNames } from '../plc/link/plcLink'
+import { boundNames } from '../plc/link/plcAliases'
 import { checkLayout } from '../core/checkLayout'
 import { productFindings } from '../core/parts/productCheck'
 import { controllersUsed, controllerTag, partsForController, partsNaming } from '../core/io/controllerTag'
+import { allLinks } from '../plc/machineControllers'
+import { machineParameterInputs } from '../plc/machineParameters'
 import type { Controller } from '../core/controller'
 import { dialectRefusal, isKnownDialect } from '../core/dialect'
 import { packageParamSpecs } from '../core/packageParams'
@@ -40,8 +42,46 @@ import { MAX_SIM_HZ, type PartInstance, type SimRate } from '../core/types'
 import { wideTypeOf } from '../plc/programSurface'
 import { timeToString } from '../plc/runtime'
 import { checkWiring, wiredBindings } from '../plc/wiring'
+import { machineAssemblyIssues } from '../plc/machineInterfaces'
 import type { RuntimePartDiagnostic } from '../core/parts/partDiagnostics'
-import { shortestHeldIntervalSec } from '../sim/plcHost'
+import { shortestHeldIntervalSec } from '../plc/scanSettings'
+import { defineMessages, t } from '../core/i18n'
+
+const M = defineMessages('problem', {
+  subjectProgram: 'Program',
+  subjectCompiledProgram: 'Compiled program',
+  subjectController: 'Controller',
+  subjectMachinePlc: 'Machine PLC',
+  subjectLine: 'Line {line}',
+  subjectTask: 'Task {name}',
+  noteDialect: 'The PLC program is in a dialect this version cannot read, so the checks that need its declarations did not run.',
+  noteBrokenProgram: 'The PLC program does not compile, so the checks that need its declarations did not run.',
+  noteUnknownPackages: 'Tags unknown for {packages}: the package is not loaded, so parts using it were not checked.',
+  noteRuntimeOverflow: 'Part runtime problems stopped being recorded after the first 200, so some may be missing here.',
+  noteExternalPlc: 'An external PLC runs the logic when you press Play, so the program checks above are about the program in this app, which does not run.',
+  plcFault: '{message}: the scan faulted, so the program stopped and every device went to hand control',
+  taskRateWithHz:
+    'task {name} runs every {period}, faster than the simulator can scan it at {stepHz} Hz steps, so it drops scans and its timers lag sim time: use {shortest} or longer, or a step rate of {hz} Hz or more',
+  taskRateNoHz:
+    'task {name} runs every {period}, faster than the simulator can scan it at {stepHz} Hz steps, so it drops scans and its timers lag sim time: use {shortest} or longer',
+  undeclaredWide: 'The program declares it as a {wide}, and a 64-bit integer is not wired to a part: a tag carries a number, which is exact only up to 2^53',
+  undeclaredTypo: 'The program does not declare it, which is usually a typo',
+  controllerDoesNotCompile: 'does not compile its program instances: {reason}',
+  controllerCompileFallback: 'it does not compile',
+  unboundTag: 'the program declares it, but no part reads or writes it',
+  instanceNoController: 'runs on {plc}, which the project has no controller for, so it does not run',
+  instanceExternalPlc: 'runs on {name}, a PLC outside the app, so it does not run here: run {name} in the simulator, or give the instance to another controller',
+  instanceSwitchedOff: 'runs on {name}, which is switched off, so it does not run',
+  controllerIdle: "runs in the simulator but runs no program instance: put one on a task of this controller's in the organizer's Tasks",
+  controllerDefaultNamed: 'tags name the default controller, whose tags carry no name: take the name off, or they stay unconnected',
+  controllerSwitchedOff: 'tags name this controller, but it is switched off in Controller Properties, so Play leaves its tags unconnected',
+  controllerWrongCase: 'tags name this controller, which the project lists as {name}: spell the tags {name} to reach it',
+  controllerMissing: 'tags name this controller, but the project has no controller by that name (add it in Controller Properties), so Play leaves its tags unconnected',
+  bindRetired: '@bind was retired, so this comment binds nothing: wire a part to the variable by its name instead',
+  partDoesNotBuild: 'does not build: {message}',
+  partNewerSdk: 'made with a newer version of the app (Part SDK level {level}; this app has {current}), so it may use something this app lacks. Update the app if it misbehaves',
+  partRefMissing: '"{label}" points at {target}, which is not in this scene, so it does nothing: pick another part in the Inspector',
+})
 
 /** Which check produced a row. Also the display grouping, and the sort tie-break after severity. */
 export type ProblemGroup = 'Program' | 'Wiring' | 'Parts' | 'Layout'
@@ -192,10 +232,11 @@ const SAMPLE = { boolean: false, number: 0, string: '' } as const
 
 /** One controller's program as the wiring checks read it: bound to the scene's wiring as Play binds it (its bindable
  *  names include a sole instance's bare aliases), with a value of the right kind for each wired tag. */
-function linkOf(run: RunFacts, parts: readonly PartInstance[]): { inputs: string[]; outputs: string[]; bindable: string[]; aliases: ReadonlyMap<string, string>; watch: Record<string, boolean | number | string> } | null {
+function linkOf(run: RunFacts, parts: readonly PartInstance[], links?: Controller['links']) {
   if (!run.surface) return null
   const aliases = new Map(run.surface.aliases)
-  const bound = boundNames(run.surface, aliases, wiredBindings(parts, boundNames(run.surface, aliases)))
+  const declared = boundNames(run.surface, aliases)
+  const bound = boundNames(run.surface, aliases, wiredBindings(parts, { ...declared, aliases, vars: run.surface.vars }, links))
   const watch: Record<string, boolean | number | string> = {}
   for (const [tag, kind] of Object.entries(run.kinds)) watch[aliases.get(tag) ?? tag] = SAMPLE[kind]
   return { ...bound, aliases, watch }
@@ -217,12 +258,12 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
   const dialect = input.stDialect
   const foreign = dialect !== undefined && !isKnownDialect(dialect)
   if (foreign) {
-    problems.push({ key: `dialect:${dialect}`, severity: 'error', group: 'Program', subject: 'Program', message: dialectRefusal(dialect), parts: [] })
-    notes.push('The PLC program is in a dialect this version cannot read, so the checks that need its declarations did not run.')
+    problems.push({ key: `dialect:${dialect}`, severity: 'error', group: 'Program', subject: t(M.subjectProgram), message: dialectRefusal(dialect), parts: [] })
+    notes.push(t(M.noteDialect))
   }
   // the text beside a compiled program is not what runs, so nothing is said about it
   const src = foreign || input.module ? '' : input.stProgram
-  if (input.moduleProblem !== undefined) problems.push({ key: 'module', severity: 'error', group: 'Program', subject: 'Compiled program', message: input.moduleProblem, parts: [] })
+  if (input.moduleProblem !== undefined) problems.push({ key: 'module', severity: 'error', group: 'Program', subject: t(M.subjectCompiledProgram), message: input.moduleProblem, parts: [] })
   const nameOf = (packageId: string): string => input.packageNames?.[packageId] ?? packageId
   const labelOf = (partId: string): string => input.parts.find((p) => p.id === partId)?.name ?? partId
 
@@ -233,7 +274,7 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
   const facts = known ?? programFactsOf(factsArgsOf(input), compiledOnce)
   const found = facts.check
   for (const message of found.controller) {
-    problems.push({ key: `controller:${message}`, severity: 'error', group: 'Program', subject: 'Controller', message, parts: [], panel: 'tasks' })
+    problems.push({ key: `controller:${message}`, severity: 'error', group: 'Program', subject: t(M.subjectController), message, parts: [], panel: 'tasks' })
   }
   if (src.trim() !== '') {
     for (const d of found.source) {
@@ -245,7 +286,7 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
         key: `program:${d.pos.offset}:${d.message}`,
         severity: d.severity === 'warning' ? 'warning' : 'error',
         group: 'Program',
-        subject: `Line ${line}`,
+        subject: t(M.subjectLine, { line }),
         message: d.message,
         parts: [],
         offset: d.pos.offset,
@@ -262,10 +303,21 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
   // controllerRuns): the default one's is checked here as the program, and each other one's against its own tags below.
   const simulated = simulatedOf(input)
   const main = facts.main
-  const link = main ? linkOf(main, input.parts) : null
-  const brokenProgram = src.trim() !== '' && link === null
+  if (!input.module) for (const message of machineAssemblyIssues(input.parts, controller, main?.surface ?? null)) {
+    problems.push({ key: 'machine:' + message, severity: 'error', group: 'Wiring', subject: t(M.subjectMachinePlc), message, parts: [] })
+  }
+  let link: ReturnType<typeof linkOf> = null
+  if (main) {
+    try {
+      link = linkOf(main, input.parts, input.module || !controller ? undefined : allLinks(controller))
+    } catch (error) {
+      problems.push({ key: 'controller-links', severity: 'error', group: 'Wiring', subject: t(M.subjectMachinePlc), message: error instanceof Error ? error.message : String(error), parts: [] })
+      link = linkOf(main, input.parts)
+    }
+  }
+  const brokenProgram = (!!src.trim() || !!controller?.devices?.length) && link === null
   if (brokenProgram) {
-    notes.push('The PLC program does not compile, so the checks that need its declarations did not run.')
+    notes.push(t(M.noteBrokenProgram))
   }
   // compile() refused a program the checks above passed. The checker is meant to run every check the compiler
   // does, so this is a gap in it (a function block holding itself was one), but the panel must not read
@@ -276,9 +328,9 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
     // with a table the compiled source is the program with its CONFIGURATION appended, so past the program's own text is the table's
     if (at !== undefined && (!controller || at < src.trimEnd().length)) {
       const line = lineOf(src, at)
-      problems.push({ key: `compile:${at}:${message}`, severity: 'error', group: 'Program', subject: `Line ${line}`, message, parts: [], offset: at, line })
+      problems.push({ key: `compile:${at}:${message}`, severity: 'error', group: 'Program', subject: t(M.subjectLine, { line }), message, parts: [], offset: at, line })
     } else {
-      problems.push({ key: `compile:${message}`, severity: 'error', group: 'Program', subject: controller ? 'Controller' : 'Program', message, parts: [], ...(controller ? { panel: 'tasks' as const } : {}) })
+      problems.push({ key: `compile:${message}`, severity: 'error', group: 'Program', subject: t(controller ? M.subjectController : M.subjectProgram), message, parts: [], ...(controller ? { panel: 'tasks' as const } : {}) })
     }
   }
 
@@ -287,13 +339,13 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
   // below. The caller passes it only while the program still reads as it did, so an edit retires it.
   if (input.plcFault && !foreign) {
     const f = input.plcFault
-    const message = `${f.message}: the scan faulted, so the program stopped and every device went to hand control`
+    const message = t(M.plcFault, { message: f.message })
     const at = f.line !== undefined ? offsetAt(src, f.line, f.col ?? 1) : undefined
     if (at !== undefined) {
       const line = lineOf(src, at)
-      problems.push({ key: `plcfault:${at}:${f.message}`, severity: 'error', group: 'Program', subject: `Line ${line}`, message, parts: [], offset: at, line })
+      problems.push({ key: `plcfault:${at}:${f.message}`, severity: 'error', group: 'Program', subject: t(M.subjectLine, { line }), message, parts: [], offset: at, line })
     } else {
-      problems.push({ key: `plcfault:${f.message}`, severity: 'error', group: 'Program', subject: 'Program', message, parts: [] })
+      problems.push({ key: `plcfault:${f.message}`, severity: 'error', group: 'Program', subject: t(M.subjectProgram), message, parts: [] })
     }
   }
 
@@ -304,40 +356,43 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
     const shortest = shortestHeldIntervalSec(input.stepHz)
     // the value the message offers, rounded up to a whole microsecond so it is one that holds
     const shortestText = timeToString(Math.ceil(shortest * 1e6 - 1e-6) / 1000)
-    for (const t of main.tasks) {
+    for (const task of main.tasks) {
       // the scheduler's own tolerance (plc/scanEngine.ts), so an interval AT the limit is not flagged by a rounding error
-      if (t.kind !== 'periodic' || t.periodSec >= shortest * (1 - 1e-6)) continue
+      if (task.kind !== 'periodic' || task.periodSec >= shortest * (1 - 1e-6)) continue
       // the limit scales with the step: the rate at which this interval would hold, if a project may choose it
-      const hz = Math.ceil((input.stepHz * shortest) / t.periodSec - 1e-9)
-      const fix = hz <= MAX_SIM_HZ ? `use ${shortestText} or longer, or a step rate of ${hz} Hz or more` : `use ${shortestText} or longer`
-      const message = `task ${t.name} runs every ${timeToString(t.periodSec * 1000)}, faster than the simulator can scan it at ${input.stepHz} Hz steps, so it drops scans and its timers lag sim time: ${fix}`
-      const row = { key: `task-rate:${t.name}`, severity: 'warning', group: 'Program', message, parts: [] } as const
+      const hz = Math.ceil((input.stepHz * shortest) / task.periodSec - 1e-9)
+      const period = timeToString(task.periodSec * 1000)
+      const message =
+        hz <= MAX_SIM_HZ
+          ? t(M.taskRateWithHz, { name: task.name, period, stepHz: input.stepHz, shortest: shortestText, hz })
+          : t(M.taskRateNoHz, { name: task.name, period, stepHz: input.stepHz, shortest: shortestText })
+      const row = { key: `task-rate:${task.name}`, severity: 'warning', group: 'Program', message, parts: [] } as const
       if (controller) {
         // a table's intervals are its tasks, fixed in the organizer (whole ms from 1 up, so only a hand-edited table gets here)
-        problems.push({ ...row, subject: 'Controller', panel: 'tasks' })
+        problems.push({ ...row, subject: t(M.subjectController), panel: 'tasks' })
         continue
       }
-      const offset = main.intervals[t.name]
+      const offset = main.intervals[task.name]
       if (offset === undefined) {
-        problems.push({ ...row, subject: `Task ${t.name}` })
+        problems.push({ ...row, subject: t(M.subjectTask, { name: task.name }) })
         continue
       }
       const line = lineOf(src, offset)
-      problems.push({ ...row, subject: `Line ${line}`, offset, line })
+      problems.push({ ...row, subject: t(M.subjectLine, { line }), offset, line })
     }
   }
 
   // wiring: does the tag plumbing connect (direction- and type-aware)
-  const wiring = checkWiring(input.parts, link ?? undefined)
+  const wiring = checkWiring(input.parts, link ?? undefined, controller?.devices?.map(d => d.name))
   // the program/scene name bridge: declared-but-unhandled, wired-but-undeclared
-  const { unbound, unwired } = link ? unhandledProgramTags(input.parts, link) : { unbound: [], unwired: [] }
+  const { unbound, unwired } = link ? unhandledProgramTags(input.parts, link, input.module ? undefined : machineParameterInputs(controller)) : { unbound: [], unwired: [] }
   // A tag the program never declares is always undriven or unread too, since a part's tag connects only to the
   // program. That row names the parts and can be clicked, so it carries the likelier cause instead of a second row.
   const undeclared = new Set(unwired)
   // (a 64-bit integer the program does declare is said as that: no tag is wired to one)
   const undeclaredWhy = (tag: string): string => {
     const wide = wideTypeOf(facts.main?.surface?.wide ?? {}, tag)
-    return wide ? `The program declares it as a ${wide}, and a 64-bit integer is not wired to a part: a tag carries a number, which is exact only up to 2^53` : 'The program does not declare it, which is usually a typo'
+    return wide ? t(M.undeclaredWide, { wide }) : t(M.undeclaredTypo)
   }
   // what the project's tests read and drive answers an `unread` / `undriven` warning, as in check-wiring
   const tests = (input.tests ?? []).map((spec, i) => ({ label: spec.name ?? `test-${i + 1}`, spec }))
@@ -364,7 +419,7 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
     const name = r.controller
     const own = linkOf(r, partsForController(input.parts, name))
     if (!own) {
-      problems.push({ key: `controller-compile:${name}`, severity: 'error', group: 'Program', subject: name, message: `does not compile its program instances: ${r.error?.message ?? 'it does not compile'}`, parts: [], panel: 'tasks' })
+      problems.push({ key: `controller-compile:${name}`, severity: 'error', group: 'Program', subject: name, message: t(M.controllerDoesNotCompile, { reason: r.error?.message ?? t(M.controllerCompileFallback) }), parts: [], panel: 'tasks' })
       continue
     }
     const seen = partsForController(input.parts, name)
@@ -375,7 +430,7 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
     }
     for (const tag of unhandledProgramTags(seen, own).unbound) {
       const named = controllerTag(name, tag)
-      problems.push({ key: `unbound:${named}`, severity: 'warning', group: 'Wiring', subject: named, message: 'the program declares it, but no part reads or writes it', parts: [] })
+      problems.push({ key: `unbound:${named}`, severity: 'warning', group: 'Wiring', subject: named, message: t(M.unboundTag), parts: [] })
     }
   }
   // a program instance on a controller that will not run it here
@@ -391,10 +446,10 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
       group: 'Program',
       subject: q.name,
       message: !named
-        ? `runs on ${plc}, which the project has no controller for, so it does not run`
+        ? t(M.instanceNoController, { plc })
         : named.runsOn === 'plc'
-          ? `runs on ${named.name}, a PLC outside the app, so it does not run here: run ${named.name} in the simulator, or give the instance to another controller`
-          : `runs on ${named.name}, which is switched off, so it does not run`,
+          ? t(M.instanceExternalPlc, { name: named.name })
+          : t(M.instanceSwitchedOff, { name: named.name }),
       parts: [],
       panel: 'tasks',
     })
@@ -402,11 +457,12 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
   // a controller the simulator runs with nothing to run: its tags read and drive nothing
   for (const name of simulated) {
     if (facts.runControllers.includes(name)) continue
-    problems.push({ key: `controller-idle:${name}`, severity: 'warning', group: 'Program', subject: name, message: "runs in the simulator but runs no program instance: put one on a task of this controller's in the organizer's Tasks", parts: [], panel: 'tasks' })
+    problems.push({ key: `controller-idle:${name}`, severity: 'warning', group: 'Program', subject: name, message: t(M.controllerIdle), parts: [], panel: 'tasks' })
   }
   // a controller the tags name that Play will not connect: its tags read and drive nothing
   if (input.namedPlcs) {
     for (const name of controllersUsed(input.parts)) {
+      if (controller?.devices?.some(d => d.name === name)) continue
       const set = input.namedPlcs.find((c) => c.name === name)
       if (set?.enabled) continue
       // the default controller's tags carry no name, and one that does is a tag the sim keeps apart from them
@@ -416,7 +472,7 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
           severity: 'warning',
           group: 'Wiring',
           subject: name,
-          message: 'tags name the default controller, whose tags carry no name: take the name off, or they stay unconnected',
+          message: t(M.controllerDefaultNamed),
           parts: partsNaming(input.parts, name),
         })
         continue
@@ -429,10 +485,10 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
         group: 'Wiring',
         subject: name,
         message: set
-          ? 'tags name this controller, but it is switched off in Controller Properties, so Play leaves its tags unconnected'
+          ? t(M.controllerSwitchedOff)
           : asSetUp
-            ? `tags name this controller, which the project lists as ${asSetUp.name}: spell the tags ${asSetUp.name} to reach it`
-            : 'tags name this controller, but the project has no controller by that name (add it in Controller Properties), so Play leaves its tags unconnected',
+            ? t(M.controllerWrongCase, { name: asSetUp.name })
+            : t(M.controllerMissing),
         parts: partsNaming(input.parts, name),
       })
     }
@@ -440,7 +496,7 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
   // while a room's models are still downloading, a package waiting for one is checked when it lands, so the gap is not
   // worth a note. Once nothing is downloading, a package still missing is a real gap
   if (wiring.unresolvedPackages.length > 0 && !input.packagesArriving) {
-    notes.push(`Tags unknown for ${wiring.unresolvedPackages.join(', ')}: the package is not loaded, so parts using it were not checked.`)
+    notes.push(t(M.noteUnknownPackages, { packages: wiring.unresolvedPackages.join(', ') }))
   }
 
   for (const tag of unbound) {
@@ -449,7 +505,7 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
       severity: 'warning',
       group: 'Wiring',
       subject: tag,
-      message: 'the program declares it, but no part reads or writes it',
+      message: t(M.unboundTag),
       parts: [],
     })
   }
@@ -462,8 +518,8 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
       key: `bind:${offset}`,
       severity: 'warning',
       group: 'Wiring',
-      subject: `Line ${line}`,
-      message: '@bind was retired, so this comment binds nothing: wire a part to the variable by its name instead',
+      subject: t(M.subjectLine, { line }),
+      message: t(M.bindRetired),
       parts: [],
       offset,
       line,
@@ -480,7 +536,7 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
       severity: 'error',
       group: 'Parts',
       subject: nameOf(packageId),
-      message: `does not build: ${message}`,
+      message: t(M.partDoesNotBuild, { message }),
       parts: input.parts.filter((p) => p.type === 'part' && p.packageId === packageId).map((p) => p.id),
     })
   }
@@ -500,7 +556,7 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
       severity: 'warning',
       group: 'Parts',
       subject: nameOf(packageId),
-      message: `made with a newer version of the app (Part SDK level ${level}; this app has ${PART_SDK_LEVEL}), so it may use something this app lacks. Update the app if it misbehaves`,
+      message: t(M.partNewerSdk, { level, current: PART_SDK_LEVEL }),
       parts: placed,
     })
   }
@@ -537,7 +593,7 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
         severity: 'error',
         group: 'Parts',
         subject: labelOf(p.id),
-        message: `"${spec.label}" points at ${target}, which is not in this scene, so it does nothing: pick another part in the Inspector`,
+        message: t(M.partRefMissing, { label: spec.label, target }),
         parts: [p.id],
       })
     }
@@ -557,8 +613,8 @@ export function collectProblems(input: ProblemsInput, known?: ProgramFacts): Pro
   }
 
   // what nothing above could look at
-  if (input.runtimeOverflowed) notes.push('Part runtime problems stopped being recorded after the first 200, so some may be missing here.')
-  if (input.externalPlc) notes.push('An external PLC runs the logic when you press Play, so the program checks above are about the program in this app, which does not run.')
+  if (input.runtimeOverflowed) notes.push(t(M.noteRuntimeOverflow))
+  if (input.externalPlc) notes.push(t(M.noteExternalPlc))
 
   problems.sort((a, b) => {
     if (a.severity !== b.severity) return a.severity === 'error' ? -1 : 1

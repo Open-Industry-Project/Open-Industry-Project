@@ -40,7 +40,7 @@ function command(action: ReplayAction): Command {
 }
 
 const atStart = (r: RunRecording) => r.cursor <= r.history.start ? t(M.first) : null
-const atEnd = (r: RunRecording) => r.cursor >= r.history.end ? t(M.last) : null
+const atEnd = (r: RunRecording) => !r.review.branch && r.cursor >= r.history.end ? t(M.last) : null
 
 export const replayCommands: readonly Command[] = ([
   { id: 'replay.toggle', label: 'Toggle Replay', keys: 'replay.toggle', requires: 'samples', run: r => r.timeline(!r.expanded) },

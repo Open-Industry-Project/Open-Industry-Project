@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, ReactElement } from 'react'
 import { setIntervalOnScreen } from '../../dialogHost'
+import { MachinePlcControl } from './MachinePlcControl'
 import type { TagValue } from '../../../plc'
 import { deviceTags } from '../../../plc/bindings'
 import { listTags } from '../../../plc/tags'
@@ -14,6 +15,8 @@ import { completeSegment, suggestWatchNames, typedSegment, watchNameIndex, type 
 import { TrashIcon } from '../toolbarIcons'
 import { ContextMenu, type MenuItem } from '../inspector/menu'
 import { canEditDisplay, displayedValues, displayListFull, setDisplayed } from '../../program/displayValues'
+import { canPlaceNote, startNotePlacement } from '../../sceneNotes'
+import { pinToSceneItem } from './pinToScene'
 import { MAX_DISPLAY_VALUES } from '../../../core/scene/sceneDisplay'
 import { defineMessages, t } from '../../../core/i18n'
 import { watchGiven, watchKeysOf } from '../../../core/watchTable'
@@ -324,7 +327,7 @@ export function WatchPanel({ store, state, controller }: WatchPanelProps): React
   // A row's right-click menu: Show on displays hands a value from this list, which is the reader's own, to the project's
   // displays (program/displayValues.ts). A menu item rather than a column, so the list does not read as the display's.
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
-  const openRowMenu = (e: ReactMouseEvent, name: string): void => {
+  const openRowMenu = (e: ReactMouseEvent, name: string, structured = false): void => {
     e.preventDefault()
     const shown = displayedValues(state).includes(name)
     const full = !shown && displayListFull(state)
@@ -341,6 +344,8 @@ export function WatchPanel({ store, state, controller }: WatchPanelProps): React
             store.revealPanel('events')
           },
         },
+        pinToSceneItem('plc-watch-pin-to-scene', structured ? null : name,
+          controller && canPlaceNote(state) ? (tag) => startNotePlacement(store, tag) : undefined),
         {
           label: t(shown ? M.displayOff : M.display),
           testid: 'plc-watch-display',
@@ -419,6 +424,8 @@ export function WatchPanel({ store, state, controller }: WatchPanelProps): React
 
   return (
     <div className="plc-watch" data-testid="plc-watch">
+      {state.running && (!!state.controller?.devices?.length || state.controller?.programs.some(p => p.machinePlc)) &&
+        <MachinePlcControl controller={controller} readOnly={state.readOnly} />}
       <div className="plc-watch-scan" data-testid="plc-watch-scan" title={t(M.scanTitle)}>
         {!live ? (
           <span className="plc-watch-scan-lines ld-vars-dim">{t(M.stopped)}</span>
@@ -460,7 +467,7 @@ export function WatchPanel({ store, state, controller }: WatchPanelProps): React
               const type = typeOfKey(types, r.key ?? r.name) ?? wired.get(r.name) ?? undefined
               return (
                 <Fragment key={r.name}>
-                  <tr data-testid="plc-watch-row" data-name={r.name} onContextMenu={(e) => openRowMenu(e, r.name)}>
+                  <tr data-testid="plc-watch-row" data-name={r.name} onContextMenu={(e) => openRowMenu(e, r.name, structured)}>
                     <td className="plc-watch-name">
                       {structured ? (
                         <button type="button" className="plc-watch-caret" aria-expanded={open} aria-label={t(open ? M.collapse : M.expand, { name: r.name })} onClick={() => toggleExpanded(r.name)}>

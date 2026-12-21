@@ -3,7 +3,7 @@
 // (SceneTreeMenu) builds a `TreeNode` for the right-clicked row and gates its items on `caps`; the rows
 // themselves still take primitives (a freshly built node per render would defeat TreeRow's memo).
 //
-// This module is pure + author-time: no DOM/three/Jolt, no sim/render touch. It does not change the runtime
+// This module is pure + author-time: no DOM, no sim/render touch. It does not change the runtime
 // or determinism: the actions it dispatches are exactly the store/controller edits the UI already performs.
 //
 // Two axes the model makes first-class:
@@ -16,8 +16,9 @@ import { PART_DEFS } from '../core/types'
 import { partDisplayName, partTypeName } from '../core/parts/partDisplayName'
 import { controllersUsed } from '../core/io/controllerTag'
 import type { RigLink } from '../core/parts/partPackage'
+import { getPackage } from '../core/parts/partRegistry'
 import type { RigGeometry } from './rigTree'
-import { canDeleteRigNode } from './rigTree'
+import { canDeleteRigNode, canRenameRigNode } from './rigTree'
 import type { EditorState } from './store/store'
 import { documentSceneOf, editTarget, rigNodeKey } from './store/store'
 import { selectionSet } from './store/selectionSet'
@@ -220,6 +221,7 @@ function buildRigNode(partId: string, link: RigLink, geometry: RigGeometry, dept
   // the owning custom part supplies the packageId every rig edit targets; missing/non-custom → actions no-op
   const owner = state.scene.parts.find((p) => p.id === partId)
   const packageId = owner?.type === 'part' ? (owner as SdkPart).packageId : null
+  const pkg = packageId ? getPackage(packageId) : undefined
   const instancesAffected = packageId ? placedCopiesOf(state, packageId) : 0
   const sel = state.selectedRigNode
   return {
@@ -230,11 +232,11 @@ function buildRigNode(partId: string, link: RigLink, geometry: RigGeometry, dept
     scope: 'definition', // a rig link lives in a package - editing it changes every instance
     instancesAffected,
     caps: {
-      rename: true,
+      rename: !pkg || canRenameRigNode(pkg, link.name),
       reparent: false, // reparenting a link is a kinematic change, not supported
       reorder: false,
-      delete: canDeleteRigNode(geometry, link.name), // a part needs ≥1 node; the controller refuses to empty a rig
-      hide: true,
+      delete: canDeleteRigNode(geometry, link.name, pkg?.scriptLinks),
+      hide: !pkg?.scriptLinks?.includes(link.name),
       lock: true,
       addChild: true,
       openScene: false,

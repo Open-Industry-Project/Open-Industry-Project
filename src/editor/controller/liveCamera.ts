@@ -111,7 +111,7 @@ export class LiveCamera {
   private wanted(): PeerView | null {
     const s = this.host.store.getState()
     const target = s.liveTarget
-    if (!target || s.liveViewDetached || s.mode === 'pilot' || this.host.view.isVRPresenting()) return null
+    if (!target || s.liveViewDetached || s.mode === 'pilot' || this.host.view.isVRPresenting?.()) return null
     return getPeers().find((p) => p.clientId === target.who)?.view ?? null
   }
 

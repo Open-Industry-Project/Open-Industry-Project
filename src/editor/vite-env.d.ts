@@ -6,7 +6,7 @@ interface ImportMetaEnv {
   readonly VITE_COLLAB_URL?: string
 }
 
-import type { IRenderViewTestSurface } from '../render/viewport/view'
+import type { IRenderView } from '../render/api'
 import type { SimClient } from '../sim/client'
 import type { EditorController } from './controller'
 import type { EditorStore } from './store/store'
@@ -25,7 +25,7 @@ declare global {
       /** The E2E-visible view surface - IRenderView plus the members the verify fleet drives.
        *  Typed so `npm run check:e2e` can prove the fleet still agrees with the app (see
        *  IRenderViewTestSurface for why it is narrow). */
-      view?: IRenderViewTestSurface
+      view?: IRenderView
       controller?: EditorController
       /** offline catalog-thumbnail generator hook (npm run thumbnails) - renders every built-in card */
       getPartThumbnails?: () => Promise<Map<import('../core/types').PartType, string>>
@@ -55,7 +55,7 @@ declare global {
        *  counts or screenshots the finished scene waits on. A timed wait screenshots a half-built scene and
        *  still reads as a passing gate (see docs/e2e-and-budgets.md on the draw budget's staircase). Exposed in App.tsx. */
       assetsBusy?: () => boolean
-      /** ?bench: the device benchmark's live result blob (editor/bench.ts), for verify-bench-mode */
+      /** ?bench: the device benchmark's live result blob (editor/bench.ts), read by a gate without driving the UI */
       bench?: () => import('./bench').BenchResult | null
       /** The scene file's text, and Import Project's scene-file path: opening one as a new project named after
        *  `fileName` (returns an error message, or null). Exposed so a gate can prove a scene file re-opens and

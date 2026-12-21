@@ -13,8 +13,7 @@ import type { PartType } from '../../core/types'
  *     Inspector renders for every part regardless of type, so they are stored unqualified;
  *   - `building.*`, still a core PartType with static PART_DEFS params rather than a package.
  *
- * Adding a description for a part belongs in that part's `params` block, not here. `paramDescriptions.test.ts`
- * fails if a key in this table names a part type that no longer exists.
+ * Add a part's descriptions to its own `params` block.
  */
 export const PARAM_DESC: Record<string, string> = {
   // built-in rows (apply to every part type; looked up unqualified)
@@ -32,6 +31,7 @@ export const PARAM_DESC: Record<string, string> = {
   'building.floorVisible': 'Show the floor slab (viewing aid; physics unaffected)',
   'building.wallsVisible': 'Show the walls (viewing aid; physics unaffected)',
   'building.roofVisible': 'Show the roof (viewing aid; physics unaffected)',
+  'building.floorRoughness': 'Higher values soften and dim floor reflections. Use zero for polished concrete or one for a matte surface.',
   'building.brightness': 'Directional + ambient light multiplier',
   'building.backgroundColor': 'Scene clear / sky color',
   // shadow-map resolution is a per-client preference (render/quality.ts), not a scene param

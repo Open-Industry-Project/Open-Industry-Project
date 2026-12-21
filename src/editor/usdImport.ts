@@ -1,21 +1,10 @@
-// Import a USD model (.usd / .usda / .usdc / .usdz, or a folder of layers) as a GLB.
-//
-// The USD reader is @huggingface/usd-web-viewer: USD composition (references, payloads, variants, instancing,
-// overrides) in Rust compiled to wasm, run in its own worker, building three.js meshes and materials. Nothing here
-// loads until an import starts: the package, its worker and its 2.3 MB wasm are their own chunks, kept out of the
-// first frame and out of the offline precache (vite.config.ts globIgnores).
-//
-// What comes back is a three.js tree. This file turns it into what core/usdToGlb writes: triangles with their world
-// transforms applied, and each material's maps baked into the images glTF reads. The reader samples any channel
-// of an image with a scale and bias (UsdUVTexture); glTF reads fixed channels, so each output image is computed
-// pixel by pixel from the reader's own per-map description (material.userData.patches).
-//
-// Orientation: the reader decodes images flipped (imageOrientation 'flipY', texture.flipY false) and keeps USD's
-// UVs, whose origin is the bottom left. Writing those pixels and those UVs into a glTF, whose origin is the top
-// left, samples the same texels, so neither is flipped here.
-import * as THREE from 'three'
-import { getOipModelApi } from './desktop/desktopModelBridge'
-import { ImportCancelled, throwIfCancelled } from './importCancel'
+// Import a USD stage as GLB. The lazy worker composes layers in Rust and
+// transfers indexed triangles, instances and material descriptions.
+// Its bitmaps are already flipped for the bottom-left origin of USD UVs.
+import { fromTRS, mul } from '../core/geometry/affine'
+import { bakeMesh } from '../core/geometry/importMesh'
+import { readUsd, type ReaderMaterial, type UsdInstance, type UsdMap } from './usdReader'
+import { throwIfCancelled } from './importCancel'
 import { usdToGlb, type UsdImage, type UsdMaterial, type UsdPiece, type UsdTextureRef, type UsdToGlbStats, type UsdWrap } from '../core/usdToGlb'
 
 export type UsdDetail = 'full' | 'reduced'
@@ -62,41 +51,13 @@ export interface UsdImportStats extends UsdToGlbStats {
  * before anything is converted. Unreadable is 0: the conversion then says what is wrong.
  */
 export async function missingUsdLayers(files: ReadonlyMap<string, Blob>, root: string): Promise<number> {
-  const { loadUsd } = await import('@huggingface/usd-web-viewer')
   try {
-    const loaded = await loadUsd(root, { files, textures: 'none' })
-    try {
-      await loaded.complete
-      return loaded.info.stats.missing
-    } finally {
-      loaded.dispose()
-    }
+    const result = await readUsd(files, root)
+    result.dispose()
+    return result.missing
   } catch {
     return 0
   }
-}
-
-/**
- * On the desktop, the picked root layer's folder: the USD layers and images under it, keyed as the reader resolves
- * them, read by the shell from the file's own path. Null in a browser, which can read only what it was handed, and
- * for a file the shell cannot place or read.
- */
-export async function usdFolderOf(file: File): Promise<{ files: Map<string, Blob>; root: string; folder: string } | null> {
-  const api = getOipModelApi()
-  const path = api?.pathOf(file)
-  if (!api || !path || /\.usdz$/i.test(file.name)) return null
-  const read = await api.readUsd(path)
-  if ('error' in read || !read.files || !read.root) return null
-  const files = new Map<string, Blob>(read.files.map((f) => [f.path, new Blob([f.bytes as Uint8Array<ArrayBuffer>])]))
-  const folder = path.split(/[\\/]/).slice(-2, -1)[0] ?? ''
-  return { files, root: read.root, folder }
-}
-
-/** The reader's description of how a material input samples its image: texel.channel * scale + bias. */
-interface Patch {
-  channel?: string
-  scale?: number[]
-  bias?: number[]
 }
 
 /**
@@ -111,141 +72,68 @@ export async function importUsd(
   onProgress?: (fraction: number) => void,
   signal?: AbortSignal,
 ): Promise<{ glb: Uint8Array; stats: UsdImportStats }> {
-  const { loadUsd } = await import('@huggingface/usd-web-viewer')
-  throwIfCancelled(signal)
-  // the reader rejects with its own error when the signal aborts; the caller is told it was a cancel
-  const cancelled = (e: unknown): never => {
-    throw signal?.aborted ? new ImportCancelled() : e
-  }
-  const loaded = await loadUsd(root, {
-    files,
-    textures: 'full',
-    maxTextureSize: options.maxTextureSize,
-    signal,
-    onProgress: onProgress ? (p) => onProgress(p.fraction * 0.9) : undefined,
-  }).catch(cancelled)
+  const loaded = await readUsd(files, root, options.maxTextureSize, onProgress, signal)
   try {
-    await loaded.complete.catch(cancelled)
-    loaded.root.updateMatrixWorld(true)
+    const { stage, geometries, images, layers } = loaded
     const simplifier = options.detail === 'reduced' ? await loadSimplifier() : null
     const textures = new TextureBaker(options.maxTextureSize)
     const materials: UsdMaterial[] = []
     const materialIndex = new Map<string, number>()
-    const byObject = new Map<THREE.Material, number>()
-    const materialFor = async (m: THREE.Material): Promise<number> => {
-      let i = byObject.get(m)
-      if (i !== undefined) return i
-      const out = await convertMaterial(m, textures)
-      // materials alike but for their name are one: a model often has a copy of a material per part
-      const key = JSON.stringify({ ...out, name: '' })
-      i = materialIndex.get(key)
-      if (i === undefined) {
-        materials.push(out)
-        i = materials.length - 1
-        materialIndex.set(key, i)
-      }
-      byObject.set(m, i)
-      return i
-    }
-
+    const variants = new Map<number, number>()
     const pieces: UsdPiece[] = []
-    let parts = 0
-    let sourceTriangles = 0
-    const meshes: THREE.Mesh[] = []
-    loaded.root.traverseVisible((o) => {
-      if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh)
-    })
-    const instanceMatrix = new THREE.Matrix4()
-    for (const mesh of meshes) {
-      throwIfCancelled(signal)
-      let geometry = mesh.geometry
-      if (!geometry.getAttribute('normal')) {
-        geometry = geometry.clone()
-        geometry.computeVertexNormals()
-      }
-      const instanced = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh) : null
-      const copies = instanced ? instanced.count : 1
-      // the reader names a mesh by its prim path. It draws many copies of one mesh as one instanced mesh named by the
-      // first copy's prim, so the others are filed beside it, numbered.
-      for (let k = 0; k < copies; k++) {
-        const world = mesh.matrixWorld.clone()
-        if (instanced) world.multiply(instanceMatrix.fromArray(instanced.instanceMatrix.array, k * 16))
+    let parts = 0, sourceTriangles = 0
+    const scale = stage.metersPerUnit || 1
+    const rotate = stage.upAxis === 'Z' ? [Math.sin(-Math.PI / 4), 0, 0, Math.cos(-Math.PI / 4)] : undefined
+    const base = fromTRS(undefined, rotate, [scale, scale, scale])
+    const instances = new Map<number, UsdInstance[]>()
+    for (const instance of stage.instances) {
+      const list = instances.get(instance.geometry)
+      if (list) list.push(instance)
+      else instances.set(instance.geometry, [instance])
+    }
+    for (const [index, g] of geometries) {
+      for (const instance of instances.get(index) ?? []) {
+        throwIfCancelled(signal)
+        const world = mul(base, instance.matrix)
         parts++
-        for (const group of groupsOf(geometry)) {
-          const material = Array.isArray(mesh.material) ? mesh.material[group.materialIndex ?? 0] : mesh.material
-          if (!material) continue
-          const piece = pieceOf(geometry, group, world, await materialFor(material), uvChannelOf(material))
-          if (!piece) continue
+        for (const [start, count, subset] of g.groups) {
+          if (count < 3) continue
+          const id = subset !== undefined && Object.hasOwn(instance.subsets, subset) ? instance.subsets[subset]! : instance.material
+          const m = stage.materials[id]!
+          const colors = g.hasColors && !!m.colorPrimvar
+          const variant = 4 * id + (instance.doubleSided ? 2 : 0) + (colors ? 1 : 0)
+          let material = variants.get(variant)
+          if (material === undefined) {
+            const out = await convertMaterial(m, instance.doubleSided, colors, images, textures)
+            const key = JSON.stringify({ ...out, name: '' })
+            material = materialIndex.get(key)
+            if (material === undefined) {
+              material = materials.length
+              materials.push(out)
+              materialIndex.set(key, material)
+            }
+            variants.set(variant, material)
+          }
+          const maps = m.maps
+          const main = [maps.diffuseColor, maps.normal, maps.roughness, maps.metallic, maps.occlusion, maps.emissiveColor, maps.opacity]
+            .find((map) => map && images.has(map.path))
+          const uv = g.uvs[main?.uvSet === undefined ? 0 : Math.max(0, g.uvSets.indexOf(main.uvSet))]
+          const mesh = bakeMesh({ pos: g.positions, nrm: g.normals, uv, idx: g.indices }, world, start, count)
+          const piece = { material, ...mesh, uv: mesh.uv ?? null }
           sourceTriangles += piece.idx.length / 3
-          const path = copies > 1 && k > 0 ? `${mesh.name}#${k + 1}` : mesh.name
-          pieces.push({ ...(simplifier ? simplify(piece, simplifier) : piece), path })
+          pieces.push({ ...(simplifier ? simplify(piece, simplifier) : piece), path: instance.path })
         }
       }
     }
+    throwIfCancelled(signal)
     onProgress?.(0.95)
     const { glb, stats } = usdToGlb(pieces, materials, textures.images, { mergeByMaterial: options.mergeByMaterial })
     onProgress?.(1)
-    const warnings = loaded.info.warnings.map((w) => ({ code: w.code, message: w.message }))
-    return { glb, stats: { ...stats, parts, sourceTriangles, layers: loaded.info.stats.layers, warnings } }
+    const warnings = loaded.warnings.map(({ code, message }) => ({ code, message }))
+    return { glb, stats: { ...stats, parts, sourceTriangles, layers, warnings } }
   } finally {
     loaded.dispose()
   }
-}
-
-/** A geometry's material groups, or one group over everything it draws. */
-function groupsOf(g: THREE.BufferGeometry): { start: number; count: number; materialIndex?: number }[] {
-  if (g.groups.length) return g.groups
-  const count = g.index ? g.index.count : g.getAttribute('position').count
-  return [{ start: 0, count, materialIndex: 0 }]
-}
-
-/** The UV set the material's maps read (three's texture.channel: 0 is `uv`, 1 is `uv1`, ...). */
-function uvChannelOf(m: THREE.Material): number {
-  const s = m as THREE.MeshStandardMaterial
-  return (s.map ?? s.normalMap ?? s.roughnessMap ?? s.metalnessMap ?? s.aoMap ?? s.emissiveMap)?.channel ?? 0
-}
-
-/** One group's triangles as a piece: only the vertices they use, in world space; winding kept for a mirrored transform. */
-function pieceOf(g: THREE.BufferGeometry, group: { start: number; count: number }, world: THREE.Matrix4, material: number, uvChannel: number): UsdPiece | null {
-  const position = g.getAttribute('position')
-  const normal = g.getAttribute('normal')
-  const uv = g.getAttribute(uvChannel === 0 ? 'uv' : `uv${uvChannel}`) ?? g.getAttribute('uv')
-  const index = g.index
-  const end = Math.min(group.start + group.count, index ? index.count : position.count)
-  const triCount = Math.floor((end - group.start) / 3)
-  if (triCount === 0) return null
-  const remap = new Int32Array(position.count).fill(-1)
-  const used: number[] = []
-  const idx = new Uint32Array(triCount * 3)
-  for (let i = 0; i < triCount * 3; i++) {
-    const v = index ? index.getX(group.start + i) : group.start + i
-    if (remap[v] === -1) {
-      remap[v] = used.length
-      used.push(v)
-    }
-    idx[i] = remap[v]!
-  }
-  // a mirrored transform (negative determinant) turns the triangles inside out unless the winding is reversed
-  if (world.determinant() < 0)
-    for (let i = 0; i < idx.length; i += 3) {
-      const t = idx[i + 1]!
-      idx[i + 1] = idx[i + 2]!
-      idx[i + 2] = t
-    }
-  const normalMatrix = new THREE.Matrix3().getNormalMatrix(world)
-  const pos = new Float32Array(used.length * 3)
-  const nrm = normal ? new Float32Array(used.length * 3) : null
-  const uvs = uv ? new Float32Array(used.length * 2) : null
-  const v3 = new THREE.Vector3()
-  used.forEach((v, j) => {
-    v3.fromBufferAttribute(position, v).applyMatrix4(world).toArray(pos, j * 3)
-    if (nrm && normal) v3.fromBufferAttribute(normal, v).applyMatrix3(normalMatrix).normalize().toArray(nrm, j * 3)
-    if (uvs && uv) {
-      uvs[j * 2] = uv.getX(v)
-      uvs[j * 2 + 1] = uv.getY(v)
-    }
-  })
-  return { material, pos, nrm, uv: uvs, idx }
 }
 
 type Simplifier = (typeof import('meshoptimizer'))['MeshoptSimplifier']
@@ -294,76 +182,69 @@ function simplify(p: UsdPiece, simplifier: Simplifier): UsdPiece {
   return { material: p.material, pos: pick(p.pos, 3)!, nrm: pick(p.nrm, 3), uv: pick(p.uv, 2), idx: out }
 }
 
-const WRAP: Record<number, UsdWrap> = { [THREE.RepeatWrapping]: 'repeat', [THREE.ClampToEdgeWrapping]: 'clamp', [THREE.MirroredRepeatWrapping]: 'mirror' }
+function wrap(mode?: string): UsdWrap {
+  return mode === 'mirror' ? 'mirror' : mode === 'black' || mode === 'clamp' ? 'clamp' : 'repeat'
+}
 
-/** The texture's UV transform and wrap, as glTF's KHR_texture_transform and sampler read them. */
-function refOf(texture: THREE.Texture, image: number): UsdTextureRef {
-  const ref: UsdTextureRef = { image, wrapS: WRAP[texture.wrapS] ?? 'repeat', wrapT: WRAP[texture.wrapT] ?? 'repeat' }
-  // The reader writes UsdTransform2d straight into the matrix: [c*sx, -s*sy, tx; s*sx, c*sy, ty]. That is
-  // KHR_texture_transform's translation * rotation * scale with the same angle, so the parts read back directly.
-  if (!texture.matrixAutoUpdate) {
-    const e = texture.matrix.elements
-    const sx = Math.hypot(e[0]!, e[1]!)
-    const sy = Math.hypot(e[3]!, e[4]!)
-    const rotation = Math.atan2(e[1]!, e[0]!)
-    if (sx !== 1 || sy !== 1 || e[6] !== 0 || e[7] !== 0 || rotation !== 0) {
-      ref.offset = [e[6]!, e[7]!]
-      ref.scale = [sx, sy]
-      ref.rotation = rotation
-    }
+function refOf(map: UsdMap, image: number): UsdTextureRef {
+  const ref: UsdTextureRef = { image, wrapS: wrap(map.wrapS), wrapT: wrap(map.wrapT) }
+  const [sx, sy] = map.uvScale
+  const [tx, ty] = map.uvTranslation
+  if (sx !== 1 || sy !== 1 || tx !== 0 || ty !== 0 || map.uvRotation !== 0) {
+    ref.offset = [tx, ty]
+    ref.scale = [sx, sy]
+    ref.rotation = map.uvRotation * Math.PI / 180
   }
   return ref
 }
 
-/** A material as glTF reads it: its factors, and its maps baked into glTF's fixed channels. */
-async function convertMaterial(material: THREE.Material, textures: TextureBaker): Promise<UsdMaterial> {
-  const m = material as THREE.MeshStandardMaterial
-  const patches = (m.userData?.patches ?? {}) as Record<string, Patch | undefined>
-  const name = materialName(m.name)
-  const color = m.color ?? new THREE.Color(0.8, 0.8, 0.8)
+async function convertMaterial(
+  m: ReaderMaterial,
+  doubleSided: boolean,
+  vertexColors: boolean,
+  images: Map<string, ImageBitmap>,
+  textures: TextureBaker,
+): Promise<UsdMaterial> {
+  const maps = m.maps
+  const ready = (map?: UsdMap): UsdMap | undefined => map && images.has(map.path) ? map : undefined
+  const base = ready(maps.diffuseColor), alpha = ready(maps.opacity), rough = ready(maps.roughness)
+  const metal = ready(maps.metallic), ao = ready(maps.occlusion), normal = ready(maps.normal), emissive = ready(maps.emissiveColor)
+  const channel = (map?: UsdMap, component = 0, colour = false): ChannelSource | null =>
+    map ? { map, image: images.get(map.path)!, component, colour, normal: map === normal } : null
+  const rgb = (map?: UsdMap): (ChannelSource | null)[] => [0, 1, 2].map((i) => channel(map, i, map !== normal))
+  const color = maps.diffuseColor && !base ? maps.diffuseColor.value ?? [0.18, 0.18, 0.18] : vertexColors && !base ? [1, 1, 1] : m.color
+  const opacity = alpha ? 1 : maps.opacity?.value?.[0] ?? m.opacity
+  const translucent = !!maps.opacity || m.opacity < 1
   const out: UsdMaterial = {
-    name,
-    baseColor: [color.r, color.g, color.b, m.opacity ?? 1],
-    metallic: m.metalness ?? 0,
-    roughness: m.roughness ?? 1,
-    alphaMode: m.alphaTest > 0 ? 'MASK' : m.transparent ? 'BLEND' : 'OPAQUE',
-    doubleSided: m.side === THREE.DoubleSide,
+    name: materialName(m.path),
+    baseColor: [color[0]!, color[1]!, color[2]!, opacity],
+    metallic: metal ? 1 : maps.metallic?.value?.[0] ?? m.metallic,
+    roughness: rough ? 1 : maps.roughness?.value?.[0] ?? m.roughness,
+    alphaMode: translucent ? (m.opacityThreshold > 0 ? 'MASK' : 'BLEND') : 'OPAQUE',
+    doubleSided,
   }
-  if (m.alphaTest > 0) out.alphaCutoff = m.alphaTest
-  if (m.emissive && (m.emissive.r > 0 || m.emissive.g > 0 || m.emissive.b > 0)) out.emissive = [m.emissive.r, m.emissive.g, m.emissive.b]
-
-  if (m.map || m.alphaMap) {
-    const image = await textures.bake([
-      { tex: m.map, patch: patches.diffuseColor, component: 0, colour: true },
-      { tex: m.map, patch: patches.diffuseColor, component: 1, colour: true },
-      { tex: m.map, patch: patches.diffuseColor, component: 2, colour: true },
-      { tex: m.alphaMap, patch: patches.opacity, component: 0 },
-    ])
-    if (image !== null) out.baseColorTexture = refOf((m.map ?? m.alphaMap)!, image)
+  if (out.alphaMode === 'MASK') out.alphaCutoff = m.opacityThreshold
+  const glow = emissive ? [1, 1, 1] : maps.emissiveColor?.value ?? m.emissive
+  if (glow[0]! > 0 || glow[1]! > 0 || glow[2]! > 0) out.emissive = [glow[0]!, glow[1]!, glow[2]!]
+  if (base || alpha) {
+    const image = await textures.bake([...rgb(base), channel(alpha)])
+    if (image !== null) out.baseColorTexture = refOf((base ?? alpha)!, image)
   }
-  if (m.roughnessMap || m.metalnessMap || m.aoMap) {
-    // occlusion R, roughness G, metalness B: one image serves both glTF slots that read it
-    const image = await textures.bake([
-      { tex: m.aoMap, patch: patches.occlusion, component: 0 },
-      { tex: m.roughnessMap, patch: patches.roughness, component: 0 },
-      { tex: m.metalnessMap, patch: patches.metallic, component: 0 },
-      null,
-    ])
+  if (rough || metal || ao) {
+    const image = await textures.bake([channel(ao), channel(rough), channel(metal), null])
     if (image !== null) {
-      const ref = refOf((m.roughnessMap ?? m.metalnessMap ?? m.aoMap)!, image)
-      if (m.roughnessMap || m.metalnessMap) out.metallicRoughnessTexture = ref
-      if (m.aoMap) out.occlusionTexture = ref
+      const ref = refOf((rough ?? metal ?? ao)!, image)
+      if (rough || metal) out.metallicRoughnessTexture = ref
+      if (ao) out.occlusionTexture = refOf(ao, image)
     }
   }
-  if (m.normalMap) {
-    const n = (component: number): ChannelSource => ({ tex: m.normalMap, patch: patches.normal ?? NORMAL_PATCH, component, normal: true })
-    const image = await textures.bake([n(0), n(1), n(2), null])
-    if (image !== null) out.normalTexture = { ...refOf(m.normalMap, image), strength: Math.abs(m.normalScale?.x ?? 1) }
+  if (normal) {
+    const image = await textures.bake([...rgb(normal), null])
+    if (image !== null) out.normalTexture = { ...refOf(normal, image), strength: 1 }
   }
-  if (m.emissiveMap) {
-    const e = (component: number): ChannelSource => ({ tex: m.emissiveMap, patch: patches.emissiveColor, component, colour: true })
-    const image = await textures.bake([e(0), e(1), e(2), null])
-    if (image !== null) out.emissiveTexture = refOf(m.emissiveMap, image)
+  if (emissive) {
+    const image = await textures.bake([...rgb(emissive), null])
+    if (image !== null) out.emissiveTexture = refOf(emissive, image)
   }
   return out
 }
@@ -378,14 +259,9 @@ export function materialName(path: string): string {
   return tidy || last || 'material'
 }
 
-/** three's own normal map decode, texel * 2 - 1, for a normal map the reader did not remap */
-const NORMAL_PATCH: Patch = { channel: 'rgb', scale: [2, 2, 2, 2], bias: [-1, -1, -1, -1] }
-
-/** One output channel: which texture and component it reads, through the reader's channel/scale/bias. */
 interface ChannelSource {
-  tex: THREE.Texture | null | undefined
-  patch: Patch | undefined
-  /** for an rgb read, which of r, g, b this output channel takes */
+  map: UsdMap
+  image: ImageBitmap
   component: number
   /** the image holds sRGB colour: the remap applies to linear values */
   colour?: boolean
@@ -409,24 +285,24 @@ class TextureBaker {
    * has an image the browser can draw.
    */
   async bake(channels: (ChannelSource | null)[]): Promise<number | null> {
-    const sources = channels.filter((c): c is ChannelSource & { tex: THREE.Texture } => !!c?.tex && drawable(c.tex.image))
+    const sources = channels.filter((c): c is ChannelSource => c !== null)
     if (sources.length === 0) return null
-    const w0 = Math.max(...sources.map((s) => imageWidth(s.tex.image)))
-    const h0 = Math.max(...sources.map((s) => imageHeight(s.tex.image)))
+    const w0 = Math.max(...sources.map((s) => s.image.width))
+    const h0 = Math.max(...sources.map((s) => s.image.height))
     const scale = Math.min(1, this.maxSize / Math.max(w0, h0))
     const w = Math.max(1, Math.round(w0 * scale))
     const h = Math.max(1, Math.round(h0 * scale))
     const out = new Uint8ClampedArray(w * h * 4).fill(255)
     for (let c = 0; c < 4; c++) {
       const src = channels[c]
-      if (!src?.tex || !drawable(src.tex.image)) continue
-      const pixels = this.pixels(src.tex, w, h)
-      const p = src.patch
-      const ch = p?.channel && 'rgba'.includes(p.channel) && p.channel.length === 1 ? 'rgba'.indexOf(p.channel) : -1
+      if (!src) continue
+      const pixels = this.pixels(src, w, h)
+      const p = src.map
+      const ch = p.channel && 'rgba'.includes(p.channel) && p.channel.length === 1 ? 'rgba'.indexOf(p.channel) : -1
       // an rgb read takes this output channel's own component; a single-channel read takes that channel
       const from = ch >= 0 ? ch : src.component
-      const s = p?.scale?.[from] ?? 1
-      const b = p?.bias?.[from] ?? 0
+      const s = p.scale[from] ?? 1
+      const b = p.bias[from] ?? 0
       const identity = s === 1 && b === 0 && !src.normal
       for (let i = 0; i < w * h; i++) {
         const texel = pixels[i * 4 + from]!
@@ -454,36 +330,21 @@ class TextureBaker {
   }
 
   /** The texture's pixels at w x h, as stored (no colour conversion, not premultiplied where the browser allows). */
-  private pixels(tex: THREE.Texture, w: number, h: number): Uint8ClampedArray {
-    const key = `${tex.source.uuid}:${w}x${h}`
+  private pixels(tex: ChannelSource, w: number, h: number): Uint8ClampedArray {
+    const key = `${tex.map.path}:${w}x${h}`
     const cached = this.pixelCache.get(key)
     if (cached) return cached
     const canvas = new OffscreenCanvas(w, h)
     const ctx = canvas.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' })
     if (!ctx) throw new Error('This browser cannot read images for conversion.')
     // an ImageBitmap from the reader's worker, or raw RGBA (a DataTexture's { data, width, height })
-    const image = tex.image as CanvasImageSource | { data: ArrayLike<number>; width: number; height: number }
-    if ('data' in image) ctx.drawImage(imageDataCanvas(new ImageData(Uint8ClampedArray.from(image.data), image.width, image.height)), 0, 0, w, h)
-    else ctx.drawImage(image, 0, 0, w, h)
+    ctx.drawImage(tex.image, 0, 0, w, h)
     const data = ctx.getImageData(0, 0, w, h).data
     this.pixelCache.set(key, data)
     return data
   }
 }
 
-function imageDataCanvas(data: ImageData): OffscreenCanvas {
-  const c = new OffscreenCanvas(data.width, data.height)
-  c.getContext('2d')!.putImageData(data, 0, 0)
-  return c
-}
-
-function drawable(image: unknown): boolean {
-  return !!image && imageWidth(image) > 0 && imageHeight(image) > 0
-}
-const imageWidth = (image: unknown): number => (image as { width?: number }).width ?? 0
-const imageHeight = (image: unknown): number => (image as { height?: number }).height ?? 0
-
-/** WebP where the browser encodes it (Chromium, Firefox), else PNG (Safari's canvas cannot write WebP). */
 async function encode(rgba: Uint8ClampedArray<ArrayBuffer>, w: number, h: number): Promise<UsdImage> {
   const canvas = new OffscreenCanvas(w, h)
   canvas.getContext('2d')!.putImageData(new ImageData(rgba, w, h), 0, 0)

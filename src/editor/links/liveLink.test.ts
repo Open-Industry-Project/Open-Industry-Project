@@ -15,7 +15,7 @@ const keyed = (table: Table, set: object): Table => {
   return table
 }
 
-function rig() {
+function rig(delivery?: () => Promise<unknown>) {
   const told: [string, unknown][] = []
   let want: (w: LiveWant | null) => void = () => {}
   let ask: (a: { n: number; what: string }) => void = () => {}
@@ -24,7 +24,10 @@ function rig() {
     detach: () => void told.push(['detach', null]),
     program: (p) => void told.push(['program', p]),
     state: (s) => void told.push(['state', s]),
-    values: (m) => void told.push(['values', m]),
+    values: (m) => {
+      told.push(['values', m])
+      return delivery?.()
+    },
     forced: (n) => void told.push(['forced', n]),
     answer: (m) => void told.push(['answer', m]),
     onWant: (cb) => ((want = cb), () => {}),
@@ -99,7 +102,7 @@ describe('the editor half of the live link', () => {
     r.session.update()
     r.take()
     r.want(names('A', 'B', 'Nope'))
-    expect(r.take('values')).toEqual([{ time: 1.5, scan: 3, values: [['A', 1], ['B', NaN]], missing: ['Nope'] }])
+    expect(r.take('values')).toEqual([{ time: 1.5, scan: 3, values: [['A', 1], ['B', 'NaN']], missing: ['Nope'] }])
     r.now.watch = keyed({ A: 1, B: NaN, C: 2 }, set)
     r.session.update()
     expect(r.take('values')).toEqual([])
@@ -110,7 +113,79 @@ describe('the editor half of the live link', () => {
     r.want(names('A', 'C'))
     expect(r.take('values')).toEqual([{ time: 1.5, scan: 3, values: [['A', 2], ['C', 2]], missing: [] }])
     r.want({ all: true, names: ['A', 'Gone'] })
-    expect(r.take('values')).toEqual([{ time: 1.5, scan: 3, values: [['A', 2], ['B', NaN], ['C', 2]], missing: ['Gone'] }])
+    expect(r.take('values')).toEqual([{ time: 1.5, scan: 3, listed: 3, values: [['A', 2], ['B', 'NaN'], ['C', 2]], missing: ['Gone'] }])
+  })
+
+  it('keeps infinities and wide integer digits intact through JSON', () => {
+    const r = rig()
+    r.now.program = text('numeric')
+    r.now.watch = keyed({ Low: -Infinity, High: Infinity, Count: '18446744073709551615' }, {})
+    r.want(names('Low', 'High', 'Count'))
+    expect(r.take('values')).toMatchObject([{ values: [['Low', '-Infinity'], ['High', 'Infinity'], ['Count', '18446744073709551615']] }])
+  })
+
+  it('reads a high bit by name without listing the array or treating digit text as an integer', () => {
+    const p = compile("VAR Flags : ARRAY[0..9999] OF LWORD; Label : STRING[32]; END_VAR Flags[9999] := LWORD#16#8000000000000000; Label := '9223372036854775808';")
+    p.scan(0.01)
+    const plan = p.watchPlan!()!
+    const r = rig()
+    r.now.program = text('bits')
+    r.now.watch = keyed(memoryTable(plan.layout, plan.memory.slice(0)), plan.layout)
+    r.want(names('flags[9999].63', 'Flags[9999].64', 'Label.63'))
+    r.session.update()
+    expect(r.take('values')).toMatchObject([{ values: [['flags[9999].63', true]], missing: ['Flags[9999].64', 'Label.63'] }])
+  })
+
+  it('sends 10,000 inputs and 10,000 outputs by name in one scan, then just the changed tip', () => {
+    const program = compile('VAR Eye : ARRAY[0..9999] OF BOOL; Lamp : ARRAY[0..9999] OF DINT; END_VAR Lamp[9999] := Lamp[9999] + 1;')
+    const plan = program.watchPlan!()!
+    const r = rig()
+    r.now.program = text('array')
+    const tags = ['Eye', 'Lamp'].flatMap((tag) => Array.from({ length: 10_000 }, (_, i) => `${tag}[${i}]`))
+    r.now.watch = keyed(memoryTable(plan.layout, plan.memory.slice(0)), plan.layout)
+    expect(r.session.variables()).toEqual([])
+    r.want({ all: true, names: tags })
+    const first = r.take('values') as Parameters<LiveLinkApi['values']>[0][]
+    expect(first).toHaveLength(1)
+    expect(first[0]!.values).toHaveLength(20_000)
+    expect(first[0]!.values[9999]).toEqual(['Eye[9999]', false])
+    expect(first[0]!.values.at(-1)).toEqual(['Lamp[9999]', 0])
+    expect(first[0]!.listed).toBeUndefined()
+    expect(first[0]!.missing).toEqual([])
+    program.scan(0.01)
+    r.now.scan++
+    r.now.watch = keyed(memoryTable(plan.layout, plan.memory.slice(0)), plan.layout)
+    r.session.update()
+    const next = r.take('values') as Parameters<LiveLinkApi['values']>[0][]
+    expect(next[0]!.values).toHaveLength(1)
+    expect(next).toEqual([{ time: 1.5, scan: 4, values: [['Lamp[9999]', 1]], missing: [] }])
+  })
+
+  it('keeps one value sample in flight and resends the whole watch if delivery fails', async () => {
+    let resolve!: () => void
+    let reject!: (e: Error) => void
+    const held = new Promise<void>((done) => { resolve = done })
+    const failed = new Promise<void>((_, fail) => { reject = fail })
+    const pending = [held, failed]
+    const r = rig(() => pending.shift() ?? Promise.resolve())
+    const keys = {}
+    r.now.program = text('one')
+    r.now.watch = keyed({ A: 1, B: 2 }, keys)
+    r.want(names('A', 'B'))
+    r.take()
+    for (const a of [3, 4]) {
+      r.now.watch = keyed({ A: a, B: 2 }, keys)
+      r.session.update()
+    }
+    expect(r.take('values')).toEqual([])
+    resolve()
+    await held
+    r.session.update()
+    expect(r.take('values')).toMatchObject([{ values: [['A', 4]] }])
+    reject(new Error('Lost sample'))
+    await failed.catch(() => {})
+    r.session.update()
+    expect(r.take('values')).toMatchObject([{ values: [['A', 4], ['B', 2]] }])
   })
 
   it("sends a function block's input that is asked for, though it is not listed", () => {
@@ -221,6 +296,15 @@ describe('what the simulator runs, for the live link', () => {
     expect(new LiveSourceState().read(program({ runningModule: module, runningSource: null }), app({ A: 1 })).program).toMatchObject({ module: { id: 'm', source: 's' } })
   })
 
+  it('publishes a program with only a compact watch range', () => {
+    const plc = compile('VAR Eye : ARRAY[0..9999] OF BOOL; END_VAR Eye[9999] := TRUE;')
+    plc.scan(0.01)
+    const plan = plc.watchPlan!()!
+    const watch = keyed(memoryTable(plan.layout, plan.memory.slice(0)), plan.layout)
+    const source = new LiveSourceState().read(program({}), app(watch))
+    expect(source.watch?.['Eye[9999]']).toBe(true)
+  })
+
   it('leaves out the values of the program before a reload', () => {
     const s = new LiveSourceState()
     const [a, b] = [{}, {}]
@@ -282,6 +366,32 @@ describe('what a client of the live link changes', () => {
     expect(r.send('release', { program, names: ['A', 'B'] })).toEqual({ done: true })
     expect(r.send('release', { program, all: true })).toEqual({ done: true })
     expect(r.did).toEqual([['write', 'A', '2'], ['write', 'B', 'true'], ['force', 'A', 'false'], ['release', 'A'], ['release', 'B'], ['release', undefined]])
+  })
+
+  it('accepts decimal text for long integers and refuses a rounded JSON number per name', () => {
+    const r = changing()
+    r.now.program = { ...text('one'), typeOf: name => name === 'Batch' ? 'LINT' : 'LREAL' }
+    r.now.watch = keyed({ Batch: 0, Speed: 0 }, {})
+    for (const what of ['write', 'force']) {
+      expect(r.send(what, { program, values: { batch: 2 ** 53, Speed: -0 } })).toEqual({
+        done: true, refused: { batch: expect.stringMatching(/quoted decimal digits/) },
+      })
+      expect(r.send(what, { program, values: { Batch: '-9223372036854775808' } })).toEqual({ done: true, refused: {} })
+    }
+    expect(r.did).toEqual([
+      ['write', 'Speed', '-0'], ['write', 'Batch', '-9223372036854775808'],
+      ['force', 'Speed', '-0'], ['force', 'Batch', '-9223372036854775808'],
+    ])
+  })
+
+  it('uses the same canonical bit name on write, force and release', () => {
+    const r = changing()
+    r.now.watch = keyed({ 'Cell.Flags': '9223372036854775808' }, {})
+    for (const what of ['write', 'force']) r.send(what, { program, values: { 'cell.flags.63': false } })
+    r.send('release', { program, names: ['CELL.FLAGS.63'] })
+    expect(r.did).toEqual([
+      ['write', 'Cell.Flags.63', 'false'], ['force', 'Cell.Flags.63', 'false'], ['release', 'Cell.Flags.63'],
+    ])
   })
 
   it('finds a name in any case, and says which forces are not held through a scan', () => {

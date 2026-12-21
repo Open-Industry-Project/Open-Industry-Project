@@ -1,20 +1,20 @@
-import { assetsBusy, whenAssetsQuiet } from '../render/gltf'
+import { assetsBusy, whenAssetsQuiet } from '../render/assetActivity'
 import type { IRenderView } from '../render/api'
 
 /**
  * The viewport cover, raised again for a scene swap: a scene tab, the demo, Open, a project.
  *
  * Under WebGPU a swap is not instant: parts of a kind the outgoing scene never drew stay hidden while their
- * pipelines compile, so the scene assembles itself in front of the user. Measured
- * (e2e/probes/scene-swap-popin.mjs, Edge + real WebGPU, default scene -> Demo): ~3 s with the batched
- * compile (view.compileSwap), ~6-7 s without it. The idle catalog sweep warms assets, not pipelines.
+ * pipelines compile, so the scene assembles itself in front of the user. Measured on Edge + WebGPU
+ * (default scene -> Demo): ~3 s with the batched compile (view.compileSwap), ~6-7 s without it. The idle
+ * catalog sweep warms assets, not pipelines.
  *
  * Raised only for a swap that is actually cold, decided right after the synchronous store -> view sync,
  * before any frame can paint: parts held back (view.heldParts) or an asset fetch in flight (assetsBusy). A
  * swap that can draw at once raises nothing, so it never flashes the cover. Not a timer: a delay
  * either lets the first frames of pop-in through or flashes the logo on a swap about to finish.
  *
- * Not covered: WebGL's ~2 s program-link freeze on the first frame (same probe), after which the whole scene
+ * Not covered: WebGL's ~2 s program-link freeze on the first frame, after which the whole scene
  * appears at once. Naming it would need a cover painted before it (LoadStage, renderReady.ts).
  */
 

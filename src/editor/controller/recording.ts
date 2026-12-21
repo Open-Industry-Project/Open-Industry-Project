@@ -1,19 +1,27 @@
 import type { BoxFrame } from '../../core/frame'
+import { defineMessages } from '../../core/i18n'
 import { PendingRows, PoseCursor } from '../../core/cargoChanges'
 import { packPoses } from './recordingPoses'
 import { Recording, type RecordedSample, type RecordingPacket } from '../../core/live/recording'
-import { TagChangeHistory, type TagChange } from '../../core/live/tagChanges'
+import type { TagChange } from '../../core/live/tagChanges'
 import type { LiveWatchValue } from '../../core/live/liveFrameWire'
 import { resolveWatchKey } from '../../core/watchKeys'
-import { watchAliasesOf } from '../../plc/link/plcLink'
+import { watchAliasesOf } from '../../plc/link/plcAliases'
 import type { RecordAsk } from './recording.worker'
-import { FRAME_RECORDS } from '../../sim/frameWire'
+import { FRAME_RECORDS } from '../../sim/frameDecode'
 import type { RunLog } from '../../sim/runLog'
 import { recordingFile } from '../../sim/recordingFile'
+import { RecordingTooLarge } from '../../core/replayState'
 import type { EditorController } from '../controller'
 import { readWatchList, tabWatchListKey } from '../program/plcWatchList'
+import { ReplayReview } from './replayReview'
 
 type Host = Pick<EditorController, 'store' | 'view' | 'sim' | 'setPaused' | 'lastFrame' | 'plcWatch' | 'plcAliases'>
+
+const M = defineMessages('timeline', {
+  replayNone: 'No input log was captured for this run, so it cannot be saved for replay.',
+  tooLarge: 'The recording exceeds 128 MiB. Choose a shorter clip.',
+})
 
 /** A recording asked to be saved with its replay data, for a run whose input log was not captured. */
 export class ReplayRefused extends Error {
@@ -22,12 +30,19 @@ export class ReplayRefused extends Error {
   }
 }
 
+/** The timeline and export_recording surface the same actionable failures. */
+export function recordingSaveError(error: unknown) {
+  if (error instanceof RecordingTooLarge) return M.tooLarge
+  if (error instanceof ReplayRefused) return M.replayNone
+  throw error
+}
+
 export const PLAYBACK_SPEEDS = [0.1, 0.25, 0.5, 1, 2]
 
 export class RunRecording {
   readonly history = new Recording((typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 16 : 64) * 1024 * 1024)
   /** every tag change between the parts and the controllers, exact to the step, beside the sampled frames */
-  readonly tags = new TagChangeHistory()
+  get tags() { return this.history.tags }
   enabled = true
   expanded = false
   playing = false
@@ -61,12 +76,23 @@ export class RunRecording {
   }
 
   stepSample(direction: -1 | 1): void {
+    if (this.review.branch && direction === 1) {
+      this.playing = false
+      this.review.step()
+      this.notify()
+      return
+    }
     const time = this.cursor
     if (direction < 0 ? time <= this.history.start : time >= this.history.end) return
     this.seek(this.history.adjacent(time, direction))
   }
 
   togglePlayback(): void {
+    if (this.review.branch) {
+      this.playing = !this.playing
+      this.notify()
+      return
+    }
     const time = this.cursor
     this.seek(!this.playing && time >= this.history.end ? this.history.start : time, !this.playing)
   }
@@ -82,6 +108,7 @@ export class RunRecording {
   failed = false
   time = 0
   preview: RecordedSample | null = null
+  private still?: { restore: RecordedSample | null; time: number }
   private idle = false
   private nextWall = 0
   private lastWall = 0
@@ -110,7 +137,28 @@ export class RunRecording {
     this.revision++
     for (const fn of this.listeners) fn()
   }
-  constructor(private readonly host: Host, private readonly restoreIdle: () => void) {}
+  readonly review: ReplayReview
+  constructor(private readonly host: Host, private readonly restoreIdle: () => void) {
+    this.review = new ReplayReview(host, {
+      changed: () => this.notify(),
+      pause: () => { this.playing = false },
+      show: (frame, time) => {
+        // A screenshot temporarily owns the viewport. Keep the newest verified
+        // frame for restoration without changing the frame being captured.
+        const prior = this.still ? this.still.restore : this.preview
+        if (!prior) return
+        const sample = { ...prior, frame, gap: false }
+        if (this.still) {
+          this.still.restore = sample
+          this.still.time = time
+        } else {
+          this.preview = sample
+          this.time = time
+          this.host.view.applyBoxFrame(frame)
+        }
+      },
+    })
+  }
 
   reset(): void {
     this.host.sim.forgetRun()
@@ -120,7 +168,6 @@ export class RunRecording {
     this.stopEncoder()
     this.stopped = false
     this.history.clear()
-    this.tags.clear()
     this.failed = this.gap = false
     this.cost = this.samples = this.nextWall = this.lastWall = this.nextNotice = this.lastTime = 0
     this.interval = 50
@@ -138,6 +185,10 @@ export class RunRecording {
     this.names = readWatchList(tabWatchListKey(projectName, collab), projectName).slice(0, 64)
   }
 
+  watchScans() {
+    this.host.sim.recordWatch(this.enabled ? this.names : [], this.enabled)
+  }
+
   enable(enabled: boolean): void {
     if (this.enabled === enabled) return
     this.enabled = enabled
@@ -148,6 +199,7 @@ export class RunRecording {
       this.gap = !!this.history.count || this.busy
       this.nextWall = 0
     }
+    this.watchScans()
     this.notify()
   }
 
@@ -189,8 +241,6 @@ export class RunRecording {
       if (worker !== this.worker) return
       this.busy = false
       if (!this.history.accept(data)) return this.fail()
-      // the tag history covers what the frames cover: when old frames expire, so do the changes before them
-      if (this.history.start > this.tags.exactFrom) this.tags.trimBefore(this.history.start)
       const now = performance.now()
       if (now >= this.nextNotice || this.stopped || this.host.store.getState().paused) {
         this.nextNotice = now + 200
@@ -208,7 +258,7 @@ export class RunRecording {
   observe(frame: BoxFrame, force = false, watch?: Record<string, LiveWatchValue> | null): void {
     if (!this.enabled || this.failed) return
     // Sampling and worker backpressure can skip several frames between recordings.
-    this.pending.add(this.poses.read(frame))
+    this.pending.addPublished(this.poses.read(frame))
     const now = performance.now()
     const elapsed = frame.simTime - this.lastTime
     if (this.previous && elapsed <= 0) return
@@ -227,7 +277,7 @@ export class RunRecording {
       const poses = poseRows && !shared ? packPoses(frame, poseRows, patch) : undefined
       // FrameWireDecoder keeps immutable records by identity. Send removals explicitly.
       if (this.previous) {
-        for (const key of [...FRAME_RECORDS, 'partIds', 'shapes', 'shapeRefs', 'loads', 'dressings'] as const) {
+        for (const key of [...FRAME_RECORDS, 'partIds', 'shapes', 'shapeRefs', 'loads', 'dressings', 'deformations'] as const) {
           if (frame[key] === this.previous[key]) delete patch[key]
           else if (frame[key] === undefined) patch[key] = undefined
         }
@@ -249,7 +299,7 @@ export class RunRecording {
     }
   }
 
-  /** a frame's tag changes, from the sim worker */
+  /** The worker can publish several batches between frame samples. */
   acceptTags(changes: readonly TagChange[]): void {
     this.tags.accept(changes)
   }
@@ -269,24 +319,24 @@ export class RunRecording {
     const h = this.history
     return { enabled: this.enabled, failed: this.failed, start: h.start, end: h.end, frames: h.count, bytes: h.bytes,
       budget: h.budget, watch: this.names, meanPostMs: this.cost / Math.max(1, this.samples),
-      tagChanges: { count: this.tags.count, exactFrom: this.tags.exactFrom } }
+      tagChanges: { count: this.tags.count, exactFrom: this.tags.exactFrom }, scans: h.scans.info() }
   }
 
   // A still uses the current camera, with the sim and all live I/O continuing behind it.
   async capture<T>(time: number, take: () => Promise<T>): Promise<T> {
     const recorded = this.history.sample(time)
-    if (!recorded || this.host.store.getState().liveFollowing) throw new Error('recorded frame unavailable')
+    if (this.still || !recorded || this.host.store.getState().liveFollowing) throw new Error('recorded frame unavailable')
     const sample = { ...recorded }
-    const prior = this.preview
-    const priorTime = this.time
+    const still = this.still = { restore: this.preview, time: this.time }
     this.show(sample, time)
     try {
       const result = await take()
       if (this.preview !== sample) throw new Error('the displayed run changed during capture')
       return result
     } finally {
-      if (this.preview === sample) {
-        if (prior) this.show(prior, priorTime)
+      if (this.still === still) {
+        this.still = undefined
+        if (still.restore) this.show(still.restore, still.time)
         else this.leave()
       }
     }
@@ -298,8 +348,10 @@ export class RunRecording {
     const sample = this.history.sample(time)
     if (!sample) return
     if (s.running && !s.paused) this.host.setPaused(true)
+    this.still = undefined
     this.expanded = true
     this.playing = playing
+    this.review.seek(time, this.names, playing)
     this.show(sample, time)
   }
 
@@ -315,6 +367,8 @@ export class RunRecording {
   }
 
   leave(): void {
+    this.still = undefined
+    this.review.close()
     this.playing = false
     if (!this.preview) return
     this.preview = null
@@ -340,7 +394,7 @@ export class RunRecording {
       if (!log) throw new ReplayRefused()
       inputs = { build: __BUILD_ID__, log }
     }
-    const chunks = recordingFile(clip, this.tags, this.host.sim.flowFacts.all(), from, to, inputs)
+    const chunks = recordingFile(clip, this.tags, this.host.sim.flowFacts.all(), from, to, inputs, this.history.scans)
     const blob = new Blob(chunks as Uint8Array<ArrayBuffer>[], { type: 'application/octet-stream' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)

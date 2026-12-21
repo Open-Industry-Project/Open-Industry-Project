@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { ReactElement } from 'react'
 import { appearancePref, setAppearancePref, type Appearance } from '../../appearance'
 import { browserLanguage, languagePref, ownLanguageName, setLanguagePref, translatorSupported, type LanguagePref } from '../../autoTranslate'
+import { resolveShippedLocale, SHIPPED_LOCALES } from '../../locales'
 import { getCommand, runCommand } from '../../commands'
 import { defineMessages, t, type MessageId } from '../../../core/i18n'
 import { Group, hintOf, Row, SM } from './shared'
@@ -17,6 +18,7 @@ const M = defineMessages('settings', {
   language: 'Language',
   languageAuto: 'Automatic ({language})',
   languageEnglish: 'English',
+  languageBundledHint: 'Uses the built-in translation. Tags, programs and part names stay as written.',
   languageAutoHint: 'Your browser translates the editor on this device. Tags, programs and part names stay as written.',
   languageNoTranslator: 'This browser has no built-in translator, so the editor stays in English.',
   languageBrowserEnglish: "Your browser's language is English.",
@@ -39,11 +41,17 @@ export function GeneralCategory(): ReactElement {
   const [language, setLanguage] = useState<LanguagePref>(() => languagePref())
   const [bootLanguage] = useState<LanguagePref>(() => languagePref())
   const browserLang = browserLanguage()
-  const languageHint = !translatorSupported()
-    ? t(M.languageNoTranslator)
-    : browserLang === null
-      ? t(M.languageBrowserEnglish)
-      : t(M.languageAutoHint)
+  const usesBundled = language !== 'auto' && language !== 'en' ? true : language === 'auto' && resolveShippedLocale(browserLang) !== null
+  const languageHint =
+    language === 'en'
+      ? undefined
+      : usesBundled
+        ? t(M.languageBundledHint)
+        : !translatorSupported()
+          ? t(M.languageNoTranslator)
+          : browserLang === null
+            ? t(M.languageBrowserEnglish)
+            : t(M.languageAutoHint)
   return (
     <Group title={t(M.appearance)}>
       <Row label={t(M.theme)} hint={hintOf(APPEARANCES.find((a) => a.value === appearance)?.hint)}>
@@ -77,6 +85,11 @@ export function GeneralCategory(): ReactElement {
         >
           <option value="auto">{t(M.languageAuto, { language: browserLang ? ownLanguageName(browserLang) : t(M.languageEnglish) })}</option>
           <option value="en">{t(M.languageEnglish)}</option>
+          {SHIPPED_LOCALES.map((loc) => (
+            <option key={loc.tag} value={loc.tag}>
+              {loc.label}
+            </option>
+          ))}
         </select>
       </Row>
       {language !== bootLanguage && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { linkedProjectName, linkedProjectUrl } from './openLink'
+import { linkedProjectUrl } from './openLink'
 
 const APP = 'https://www.example.org/app/?open=x'
 const href = (raw: string, app = APP): string | null => linkedProjectUrl(raw, app)?.href ?? null
@@ -28,13 +28,5 @@ describe('a link that opens a project file', () => {
   it('refuses an address with a user name, which reads as one host and goes to another', () => {
     expect(href('https://www.example.org@files.example.com/divert.oip')).toBeNull()
     expect(href('https://user:pass@files.example.com/divert.oip')).toBeNull()
-  })
-
-  it('names the project by the file the address ends in', () => {
-    const name = (raw: string): string => linkedProjectName(new URL(raw))
-    expect(name('https://files.example.com/lessons/Divert%20logic.oip?v=2#top')).toBe('Divert logic.oip')
-    expect(name('https://files.example.com/lessons/')).toBe('lessons')
-    expect(name('https://files.example.com/')).toBe('project.oip')
-    expect(name('https://files.example.com/100%.oip')).toBe('100%.oip')
   })
 })

@@ -1,21 +1,22 @@
 // The scene tree's edits: delete, order (move up/down, reorder), rename, the visible / locked / grouped flags, and
 // soft-parenting (reparent, unparent, wrap in a new node, tree drag-and-drop). Each one is a single store.commit.
 // Extracted from store.ts verbatim; the EditorStore methods of the same names delegate here.
-import { containerAnchor, partsById, subtreeIds, wouldCreateCycle } from '../../core/scene/hierarchy'
+import { removeEquipment } from '../../core/api/removeEquipment'
+import { containerAnchor, partsById, wouldCreateCycle } from '../../core/scene/hierarchy'
 import { uniqueSiblingName } from '../../core/parts/partDisplayName'
 import { createPart, nextId } from '../../core/scene/scene'
 import type { PartInstance } from '../../core/types'
 import type { EditorStore } from './store'
+import { deleteMachines } from './storeMachines'
 
 export function deleteSelection(store: EditorStore): void {
-  const { scene, selectedIds } = store.getState()
+  const { scene, selectedIds, controller, packageEdit } = store.getState()
   if (selectedIds.length === 0) return
-  // deleting a part removes its whole subtree, so no child is left orphaned
-  const remove = new Set(subtreeIds(scene.parts, selectedIds))
-  const parts = scene.parts.filter((p) => !remove.has(p.id))
-  if (parts.length === scene.parts.length) return
-  const removed = scene.parts.length - parts.length
-  store.commit(removed > 1 ? 'Delete parts' : 'Delete part', { ...scene, parts })
+  const { removed, scene: next, controller: table } = removeEquipment(scene, selectedIds, packageEdit ? null : controller)
+  if (!removed.size) return
+  const label = removed.size > 1 ? 'Delete parts' : 'Delete part'
+  if (table && table !== controller) return deleteMachines(store, table, label, next)
+  store.commit(label, next)
   store.setState({ selectedIds: [] })
 }
 

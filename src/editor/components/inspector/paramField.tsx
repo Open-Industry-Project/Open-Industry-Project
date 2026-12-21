@@ -1,9 +1,9 @@
 // --- ParamField: one spec-driven property row, plus the group-tree sections around it ---
 
-import { lazy, Suspense, useContext, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useContext, useMemo } from 'react'
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
-import type { BuildingWallRule, EnumParamSpec, ParamSpec, ParamValue, PartInstance } from '../../../core/types'
-import { labelHead, partParamSpecs } from '../../../core/packageParams'
+import type { BuildingWallRule, ParamSpec, ParamValue, PartInstance } from '../../../core/types'
+import { labelHead, partParamSpecs, withParamRows } from '../../../core/packageParams'
 import { getPackage, listPackages } from '../../../core/parts/partRegistry'
 import { storesItems } from '../../../core/parts/productCheck'
 import { isCargoPackage } from '../../../core/parts/partPackage'
@@ -12,7 +12,6 @@ import { controllerOf, controllerTag, splitControllerTag } from '../../../core/i
 import { normalizeHexColorList } from '../../../core/math'
 import { partDisplayNames } from '../../../core/parts/partDisplayName'
 import { commsOn } from '../../../core/conveyor/conveyorDirection'
-import type { ProgramCheck, TagVerdict } from '../../program/tagVerdicts'
 import type { LiveSetpoints } from '../../controller/setpoints'
 import { paramDesc } from '../paramDescriptions'
 import { ColorListField, NumberGrid, RowSetField, WallRuleArray } from './arrays'
@@ -34,7 +33,6 @@ import {
   ownSpec,
   normalizeNumber,
   offersCapture,
-  rowsEqual,
   sharedParam,
   shownNumber,
 } from './paramLogic'
@@ -151,17 +149,7 @@ export function ParamField({
     return { ...p, params: { ...p.params, [spec.key]: value, ...(opt?.rows ? { [tgt]: opt.rows.map((r) => r.slice()) } : {}) } } as PartInstance
   }
   const setEnum = (value: string): void => update(`Edit ${spec.label}`, spec.key, (p) => writeEnum(p, value))
-  // A numberList write. A shape-preset enum that stamps this list drifts to the matching option (or the
-  // row-less 'custom' one) whenever the list changes by any route: the grid, a paste, a revert.
-  const writeRows = (p: PartInstance, next: number[][]): PartInstance => {
-    const params: Record<string, ParamValue> = { ...p.params, [spec.key]: next }
-    const en = partParamSpecs(p).find((s): s is EnumParamSpec => s.kind === 'enum' && s.stamps === spec.key)
-    if (en) {
-      const match = en.options.find((o) => o.rows && rowsEqual(o.rows, next)) ?? en.options.find((o) => !o.rows)
-      if (match) params[en.key] = match.value
-    }
-    return { ...p, params } as PartInstance
-  }
+  const writeRows = (p: PartInstance, next: number[][]): PartInstance => withParamRows(p, spec.key, next)
   const setRows = (next: number[][]): void => update(`Edit ${spec.label}`, spec.key, (p) => writeRows(p, next))
   const writeAny = (p: PartInstance, v: ParamValue): PartInstance =>
     spec.kind === 'enum' ? writeEnum(p, v as string) : spec.kind === 'numberList' ? writeRows(p, v as number[][]) : writeParam(p, v)
@@ -180,7 +168,7 @@ export function ParamField({
     onContext(e, {
       key: spec.key,
       kind: spec.kind,
-      tag: spec.kind === 'tagRef' && !mixed && typeof shared === 'string' && shared.trim()
+      tag: spec.kind === 'tagRef' && !spec.length && !mixed && typeof shared === 'string' && shared.trim()
         ? { key: shared, bool: spec.stType === 'BOOL' } : undefined,
       value: mixed ? undefined : shared,
       accept: (v) => coercePaste(spec, v, { allParts, targetIds }),
@@ -478,18 +466,11 @@ export function ParamField({
     }
     case 'tagRef': {
       const current = typeof shared === 'string' ? shared : spec.default
-      const { suggestions: pool, signals, located } = tagIndex()
-      // Suggestions = tags already bound in the scene, this field's own among them (it is what is typed until a
-      // commit, so leaving it out hid the name while it was being retyped), minus any tag another part declares as a
-      // different ST type: the one filter that can't hide a legitimate pick. Not filtered by direction: a tag no part writes is most often one the program drives
-      // (a conveyor's runTag bound to the program's Motor output). The program's own tags are TagField's.
-      const suggestions = pool.filter((t) => {
-        const types = signals.get(t)?.types
-        return !spec.stType || !types || types.size === 0 || types.has(spec.stType)
-      })
+      const { uses, written, binding, located } = tagIndex()
       const dirHint = spec.dir === 'in' ? t(M.dirRead) : spec.dir === 'out' ? t(M.dirWrite) : undefined
       // what the scene says about the tag this field is bound to (nothing single to say when mixed)
-      const bound = !mixed && current ? signals.get(current) : undefined
+      const connected = commsOn(part)
+      const bound = !mixed && current && (part.type !== 'part' || connected) ? binding(current.trim(), spec.length) : undefined
       const clashingTypes = bound && bound.types.size > 1 ? [...bound.types].sort().join(' + ') : null
       const problem = clashingTypes
         ? t(M.typeClash, { types: clashingTypes })
@@ -515,9 +496,10 @@ export function ParamField({
           mixed={mixed}
           tooltip={tooltip}
           disabled={disabled}
-          sceneUses={new Map(suggestions.map((name) => [name, signals.get(name)?.uses ?? 0]))}
-          written={new Set([...signals].filter(([, s]) => s.writers > 0).map(([name]) => name))}
+          sceneUses={uses}
+          written={written}
           stType={spec.stType}
+          length={spec.length}
           dir={spec.dir}
           labelExtra={
             <>
@@ -525,6 +507,7 @@ export function ParamField({
                 <span className="field-badge">
                   {dirHint}
                   {spec.stType ? ` ${spec.stType}` : ''}
+                  {spec.length ? `[${spec.length}]` : ''}
                   {spec.unit && <span className="field-badge-unit"> {spec.unit}</span>}
                 </span>
               )}
@@ -541,14 +524,13 @@ export function ParamField({
                 tag={mixed ? '' : current}
                 spec={spec}
                 replaces={replaces}
-                parts={allParts}
                 reasons={[...(problem ? [{ kind: 'clash' as const, why: problem }] : []), ...(addressError ? [{ kind: 'address' as const, why: addressError }] : [])]}
                 byName={!mixed && !address}
-                connected={commsOn(part)}
+                connected={connected}
               />
               {/* one part only: a multi-selection may name several tags, and one button cannot say which it holds. A custom
                   part whose comms switch (its package's commsParam) is off reads none of its tags, so a force reaches nothing */}
-              {forcing && parts.length === 1 && !mixed && current !== '' && commsOn(part) && <TagForce forcing={forcing} tag={current} paramKey={spec.key} />}
+              {forcing && !spec.length && parts.length === 1 && !mixed && current !== '' && connected && <TagForce forcing={forcing} tag={current} paramKey={spec.key} />}
               {revertArrow}
             </>
           }
@@ -811,41 +793,13 @@ function boundSetpointTag(part: PartInstance, key: string): string {
   return ''
 }
 
-/** How long the scene and the program hold still before a tag field asks the program about its tag, as Problems waits. */
-const VERDICT_DELAY_MS = 250
-
-// one answer for every tag field of a render, kept until the scene or the program changes
-let verdictsFor: { parts: readonly PartInstance[]; check: ProgramCheck; verdicts: ReadonlyMap<string, TagVerdict> } | null = null
-
-/** The program's verdict on each wired tag (program/tagVerdicts.ts), once the scene and the program settle. */
-function useProgramVerdicts(parts: readonly PartInstance[], check: ProgramCheck | undefined): ReadonlyMap<string, TagVerdict> | null {
-  const fresh = check && verdictsFor?.parts === parts && verdictsFor.check === check ? verdictsFor.verdicts : null
-  // the last answer stays up while the next one waits: a drag streams scenes, and a badge must not flicker under it
-  const [held, setHeld] = useState<ReadonlyMap<string, TagVerdict> | null>(fresh)
-  useEffect(() => {
-    if (!check || fresh) return
-    let live = true
-    const timer = setTimeout(() => {
-      void import('../../program/tagVerdicts').then(async ({ programTagVerdicts }) => {
-        // the program is compiled in a worker (program/programWorkerClient.ts), so the answer comes a moment later
-        if (verdictsFor?.parts !== parts || verdictsFor.check !== check) verdictsFor = { parts, check, verdicts: await programTagVerdicts(parts, check) }
-        if (live) setHeld(verdictsFor.verdicts)
-      }).catch((e: unknown) => console.warn('[oip] checking the tag against the program failed', e))
-    }, VERDICT_DELAY_MS)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-  }, [parts, check, fresh])
-  return fresh ?? held
-}
 
 type TagWarning = { kind: 'clash' | 'address' | 'plc' | 'undeclared' | 'type' | 'undriven' | 'unread'; why: string }
 /** What a sound binding does: connected either way, or waiting on a program that does not exist yet. */
 type TagStatus = { kind: 'driven' | 'read' | 'no-program'; why: string }
 
 /** The field's tag-param shape the mark reads: which way the part uses the tag, and what it carries. */
-type TagMarkSpec = { dir?: 'in' | 'out'; stType?: string; onlyWhenDriven?: boolean }
+type TagMarkSpec = { dir?: 'in' | 'out'; stType?: string; length?: number; onlyWhenDriven?: boolean }
 
 /**
  * One mark beside a tag field's box saying what its binding does. A warning (`!`, which outlines the box) lists
@@ -856,9 +810,9 @@ type TagMarkSpec = { dir?: 'in' | 'out'; stType?: string; onlyWhenDriven?: boole
  * `connected` is whether the part's comms are on: a part with comms off is wired to nothing, so the program has
  * nothing to say about its tag.
  */
-function TagMark({ tag, spec, replaces, parts, reasons, byName, connected }: { tag: string; spec: TagMarkSpec; replaces?: string; parts: readonly PartInstance[]; reasons: readonly TagWarning[]; byName: boolean; connected: boolean }) {
+function TagMark({ tag, spec, replaces, reasons, byName, connected }: { tag: string; spec: TagMarkSpec; replaces?: string; reasons: readonly TagWarning[]; byName: boolean; connected: boolean }) {
   const plc = usePlcTagWarning(byName ? tag : '')
-  const program = useProgramTagWord(byName && connected ? tag : '', spec, replaces, parts)
+  const program = useProgramTagWord(byName && connected ? tag : '', spec, replaces)
   const programWarning = program && 'warn' in program ? program.warn : null
   const all = [...reasons, ...(plc ? [plc] : []), ...(programWarning ? [programWarning] : [])]
   if (all.length > 0) {
@@ -888,12 +842,12 @@ function TagMark({ tag, spec, replaces, parts, reasons, byName, connected }: { t
  * instead. The Problems panel says the same on its wiring rows. With no program, a status saying so. Nothing for a
  * program that does not compile (Problems says why), or for '' (no tag, or not one to ask about).
  */
-function useProgramTagWord(tag: string, spec: TagMarkSpec, replaces: string | undefined, parts: readonly PartInstance[]): { warn: TagWarning } | { status: TagStatus } | null {
+function useProgramTagWord(tag: string, spec: TagMarkSpec, replaces: string | undefined): { warn: TagWarning } | { status: TagStatus } | null {
   const sources = useContext(TagSourcesContext)
   const check = sources?.check
-  const verdict = useProgramVerdicts(parts, tag === '' ? undefined : check)?.get(tag)
   // a tag on another controller is that PLC's: the program here says nothing about it
   if (tag === '' || !check || controllerOf(tag) !== null) return null
+  const verdict = sources.verdicts?.get(tag, spec.length)
   // with an external PLC on, the part is wired to the PLC's tags, so an empty program says nothing about it
   if (!verdict) return check.source.trim() === '' && !sources.external ? { status: { kind: 'no-program', why: t(M.noProgram, { tag }) } } : null
   if (!verdict.declared) return { warn: { kind: 'undeclared', why: verdict.wide ? t(M.wideInProgram, { tag, type: verdict.wide }) : t(M.notInProgram, { tag }) } }

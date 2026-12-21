@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { onModelLoadProgress } from '../../render/gltf'
+import { onModelLoadProgress } from '../../render/assetActivity'
 import { defineMessages, t } from '../../core/i18n'
 
 const M = defineMessages('modelLoading', {

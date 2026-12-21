@@ -43,7 +43,6 @@ const M = defineMessages('events', {
   paused: 'Simulation paused at {time} s · Breakpoint triggered',
   began: 'Event started at {time} s', review: 'Replay from here', resume: 'Resume',
   stallRule: '{rule} for {seconds} s',
-  variable: 'PLC variable {name} changes',
   zone: 'A product enters {area}',
   zoneCargo: 'Cargo #{id} enters {area}',
   again: 'Pause when this happens again',
@@ -69,7 +68,7 @@ const M = defineMessages('events', {
 })
 
 function focus(controller: EditorController, fact: BreakpointHit): void {
-  if (fact.kind === 'variable' || fact.kind === 'condition') return
+  if (fact.kind === 'condition') return
   const { store, view } = controller
   if (fact.part && store.getState().scene.parts.some(p => p.id === fact.part)) store.select(fact.part)
   aimCameraAt(view, fact.at)
@@ -208,7 +207,7 @@ function Flyout({ id, anchor, label, children }: {
 function BreakpointSettings({ controller, close, initial }: { initial?: BreakpointTarget; controller: EditorController; close: () => void }) {
   const { sim, store } = controller
   const config = sim.flowFacts.breakpoints
-  const { kinds, stallSeconds, variable, zone } = config
+  const { kinds, stallSeconds } = config
   const names = partNames(store.getState().scene.parts)
   const repeats = config.repeats ?? []
   const rules = sim.flowFacts.ignored
@@ -216,13 +215,12 @@ function BreakpointSettings({ controller, close, initial }: { initial?: Breakpoi
   const [target, setTarget] = useState(initial)
   const conditions = config.conditions ?? []
   const zones = config.zones ?? []
-  const { tags } = useBreakpointTags(controller, !target && (!!variable || conditions.length > 0))
+  const { tags } = useBreakpointTags(controller, !target && conditions.length > 0)
   function issue(edit: BreakpointTarget) {
     if (edit.event?.productId && !getPackage(edit.event.productId)) return t(M.missingProduct)
     const test = edit.rule?.test
     if (tags && test?.type === 'expression') return checkedPredicate(test.predicate, tags).error
     if (tags && test && 'key' in test) return tags.error(test.key, test.type !== 'change')
-    if (tags && edit.variable && variable) return tags.error(variable)
     const id = edit.zone?.part ?? edit.event?.part
     if (id) {
       const part = store.getState().scene.parts.find(p => p.id === id)
@@ -231,9 +229,7 @@ function BreakpointSettings({ controller, close, initial }: { initial?: Breakpoi
     }
   }
   if (target) return <BreakpointBuilder controller={controller} target={target} done={() => setTarget(undefined)} />
-  const hasRules = !!(conditions.length || zones.length || variable || zone || repeats.length || kinds.length)
-  const area = zone && (names.get(zone.part) || zone.part) + ' / ' + zone.link
-  const zoneText = zone && area && (zone.cargo === undefined ? t(zone.exit ? M.exit : M.zone, { area }) : t(zone.exit ? M.exitCargo : M.zoneCargo, { area, id: zone.cargo }))
+  const hasRules = !!(conditions.length || zones.length || repeats.length || kinds.length)
   function hits(id: string) {
     return <small className="break-count">{t(M.hits, { count: sim.flowFacts.hitCount(id) })}</small>
   }
@@ -287,25 +283,19 @@ function BreakpointSettings({ controller, close, initial }: { initial?: Breakpoi
       {conditions.map(r => <div key={r.id}>
         {custom(r.id, { rule: r }, r.name || conditionLabel(r), [r.name && conditionLabel(r), r.once && t(M.once)].filter(Boolean).join(' \u00b7 ') || conditionLabel(r), r.disabled,
           () => sim.setFlowBreakpoints({ ...config, conditions: conditions.map(c => c === r ? { ...c, disabled: !c.disabled } : c) }),
-          () => sim.setFlowBreakpoints({ ...config, conditions: conditions.filter(c => c !== r) }))}
+          () => sim.setFlowBreakpoints({ ...config, conditions: conditions.filter(c => c !== r) }), config.setByAgent?.includes(r.id))}
       </div>)}
       {zones.map(z => {
         const area = (names.get(z.part) || z.part) + ' / ' + z.link
         const label = z.cargo === undefined ? t(z.exit ? M.exit : M.zone, { area }) : t(z.exit ? M.exitCargo : M.zoneCargo, { area, id: z.cargo })
         return <div key={zoneKey(z)}>
-          {custom(zoneKey(z), { zone: z }, label, label, z.disabled,
+          {custom(zoneKey(z), { zone: z }, z.name || label, label, z.disabled,
             () => sim.setFlowBreakpoints({ ...config, zones: zones.map(item => item === z ? { ...z, disabled: !z.disabled } : item) }),
-            () => sim.setFlowBreakpoints({ ...config, zones: zones.filter(item => item !== z) }))}
+            () => sim.setFlowBreakpoints({ ...config, zones: zones.filter(item => item !== z) }), config.setByAgent?.includes(zoneKey(z)))}
         </div>
       })}
       {kinds.map(kind => physical({ kind, anyLink: true }, true))}
       {repeats.map(rule => physical(rule))}
-      {variable && custom('variable', { variable: true, key: variable }, config.variableLabel || t(M.variable, { name: variable }), variable, config.variableDisabled,
-        () => sim.setFlowBreakpoints({ ...config, variableDisabled: !config.variableDisabled }),
-        () => sim.setFlowBreakpoints({ ...config, variable: undefined, variableDisabled: undefined, variableLabel: undefined, setByAgent: config.setByAgent?.filter(k => k !== 'variable') }), config.setByAgent?.includes('variable'))}
-      {zoneText && custom('zone', { zone }, config.zoneLabel || zoneText, zoneText, config.zoneDisabled,
-        () => sim.setFlowBreakpoints({ ...config, zoneDisabled: !config.zoneDisabled }),
-        () => sim.setFlowBreakpoints({ ...config, zone: undefined, zoneDisabled: undefined, zoneLabel: undefined, setByAgent: config.setByAgent?.filter(k => k !== 'zone') }), config.setByAgent?.includes('zone'))}
     </div>
     <footer>
       {hasRules && <button disabled={!config.suspended && !sim.flowFacts.activeCount}
@@ -343,14 +333,12 @@ function PauseBanner({ controller, pause }: {
     detail = 'key' in test
       ? t(M.changed, { key: test.key, before: String(hit.before), after: String(hit.after), time: hit.t.toFixed(3) })
       : hit.rule.name ? conditionLabel(hit.rule) : t(M.matched, { time: hit.t.toFixed(3) })
-  } else if (hit.kind === 'variable') {
-    rule = rules.variableLabel || t(M.variable, { name: hit.variable })
-    detail = t(M.changed, { key: hit.variable, before: String(hit.before), after: String(hit.after), time: hit.t.toFixed(3) })
   } else if (hit.kind === 'zone') {
     const part = names.get(hit.part) || hit.part
     const area = part + ' / ' + hit.link
-    const id = hit.zoneKey ? rules.zones?.find(z => zoneKey(z) === hit.zoneKey)?.cargo : rules.zone?.cargo
-    rule = (!hit.zoneKey && rules.zoneLabel) || (id === undefined ? t(hit.exit ? M.exit : M.zone, { area }) : t(hit.exit ? M.exitCargo : M.zoneCargo, { area, id }))
+    const zone = rules.zones?.find(z => zoneKey(z) === hit.zoneKey)
+    const id = zone?.cargo
+    rule = zone?.name || (id === undefined ? t(hit.exit ? M.exit : M.zone, { area }) : t(hit.exit ? M.exitCargo : M.zoneCargo, { area, id }))
     detail = t(hit.exit ? M.exited : M.entered, { id: hit.cargo, part, link: hit.link, time: hit.t.toFixed(3) })
   } else {
     const match = rules.repeats?.find(r => matchesEvent(r, hit))
@@ -361,8 +349,8 @@ function PauseBanner({ controller, pause }: {
 
   const ids = hitParts(hit, controller.store.getState().scene.parts, controller.plcAliases)
   const devices = ids.map(id => names.get(id) || id).join(', ')
-  const countKey = hit.kind === 'condition' ? hit.rule.id : hit.kind === 'zone' ? hit.zoneKey ?? 'zone'
-    : hit.kind === 'variable' || rules.kinds.includes(hit.kind) ? hit.kind
+  const countKey = hit.kind === 'condition' ? hit.rule.id : hit.kind === 'zone' ? hit.zoneKey
+    : rules.kinds.includes(hit.kind) ? hit.kind
       : repeatKey(rules.repeats?.find(r => matchesEvent(r, hit)) ?? hit)
   const count = controller.sim.flowFacts.hitCount(countKey)
   // The pause can arrive before its final recorded sample, after Review is already available.
@@ -435,7 +423,7 @@ export default function EventsPanel({ controller }: { controller: EditorControll
   const wired = new Map<string, string[]>()
   function targets(hit: BreakpointHit) {
     if (hit.kind === 'zone') return names.has(hit.part) ? [hit.part] : []
-    const keys = hit.kind === 'condition' ? conditionKeys(hit.rule.test) : hit.kind === 'variable' ? [hit.variable] : []
+    const keys = hit.kind === 'condition' ? conditionKeys(hit.rule.test) : []
     if (!keys.length) return []
     const key = JSON.stringify(keys)
     let ids = wired.get(key)
@@ -449,8 +437,7 @@ export default function EventsPanel({ controller }: { controller: EditorControll
     const part = hit.kind === 'zone' ? hit.part : undefined
     const cargo = hit.kind === 'zone' ? hit.cargo : undefined
     const message = hit.kind === 'condition' ? hit.rule.name || conditionLabel(hit.rule)
-      : hit.kind === 'variable' ? t(M.changed, { key: hit.variable, before: String(hit.before), after: String(hit.after), time: hit.t.toFixed(3) })
-        : t(hit.exit ? M.exit : M.zone, { area: hit.link })
+      : t(hit.exit ? M.exit : M.zone, { area: hit.link })
     return { kind: 'breakpoint' as const, id: `hit-${index}`, t: hit.t, part, cargo, message, hit }
   })
   const rows = [...log.shown(), ...hits].filter(f => {

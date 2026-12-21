@@ -3,6 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, ReactElement, ReactNode } fro
 import type { Controller } from '../../../core/controller'
 import { resolveKeyAction } from '../../../core/keymap'
 import type { StBlock, TagRename } from '../../../plc'
+import type { NewBlockKind, ProgramKind } from '../../../plc/document'
 import { taskTree } from '../../../plc/taskTree'
 import { commandDisabledReason, commandEnabled, getCommand, runCommand } from '../../commands'
 import { keyHint } from '../../keyHint'
@@ -18,15 +19,27 @@ const M = defineMessages('plcOrganizer', {
   newStProgramHint: 'A PROGRAM written in Structured Text: its body is statements, and it opens in the code editor. Run by an instance on the first task',
   newLadderProgram: 'Ladder program',
   newLadderProgramHint: 'A PROGRAM written as ladder: its body is rungs, and it opens on the ladder sheet. Run by an instance on the first task',
+  newSfcProgram: 'Sequential Function Chart program',
+  newSfcProgramHint: 'Run steps and actions on the first task. Transitions decide when to change steps.',
+  newFbdProgram: 'Function Block Diagram program',
+  newFbdProgramHint: 'Run a network of wired blocks on the first task.',
+  newSfcBlock: 'Function block in SFC',
+  newSfcBlockHint: 'Each instance runs its own sequence of steps.',
+  newFbdBlock: 'Function block in FBD',
+  newFbdBlockHint: 'Reuse a network of wired blocks in other programs.',
   newFunctionBlock: 'Function block',
   newFunctionBlockHint: 'A reusable POU with state of its own, instantiated in a program (FUNCTION_BLOCK), written in Structured Text',
   newFunction: 'Function',
   newFunctionHint: 'A stateless POU that returns a value (FUNCTION), written in Structured Text',
+  newGenericFunction: 'Generic function',
+  newGenericFunctionHint: 'Start with a function that doubles an ANY_NUM input. Each call returns the same numeric type as its argument.',
   newDataTypes: 'Data types',
   newDataTypesHint: 'A TYPE ... END_TYPE block: structs, enumerations and subranges',
   newGlobals: 'Global variables',
   newGlobalsHint: 'A VAR_GLOBAL ... END_VAR block, in scope for every POU',
   langLadder: 'ladder',
+  langSfc: 'Sequential Function Chart',
+  langFbd: 'Function Block Diagram',
   langSt: 'Structured Text',
   langStAndLadder: 'Structured Text and ladder',
   topLevel: 'top-level code',
@@ -47,7 +60,7 @@ const M = defineMessages('plcOrganizer', {
   titleGlobal: 'Global variables',
   open: 'Open',
   showAsText: 'Show as text',
-  showAsTextHint: 'The rungs as the text they are saved as. Open the program again for the rungs',
+  showAsTextHint: 'Show the source. Open the program again for the diagram.',
   rename: 'Rename',
   delete: 'Delete',
   deleteHintKey: 'Deletes it and the comment written above it ({key}). {undo} undoes it',
@@ -72,6 +85,8 @@ const M = defineMessages('plcOrganizer', {
   taskNewStHint: 'A new PROGRAM written in Structured Text, run by this task',
   taskNewLadder: 'New ladder program',
   taskNewLadderHint: 'A new PROGRAM written as ladder, run by this task: it opens on the ladder sheet',
+  taskNewSfc: 'New Sequential Function Chart program',
+  taskNewFbd: 'New Function Block Diagram program',
   pinned: 'It runs the statements outside every PROGRAM. Move them into a PROGRAM first',
   groupPrograms: 'Programs',
   addProgram: 'Add a program',
@@ -94,13 +109,12 @@ const M = defineMessages('plcOrganizer', {
 // sideways once a program had more POUs than fit, and the Controller dock's task tables, which were a tab in the same
 // dock strip as the code and so could never be on screen beside it.
 
-export type ProgramKind = 'programPou' | 'ladderProgram'
-export type DeclKind = 'functionBlock' | 'function' | 'type' | 'global'
+export type DeclKind = Exclude<NewBlockKind, ProgramKind>
 
 export interface OrganizerActions {
-  /** open block `index` in its own face: a ladder POU as rungs, anything else as text */
+  /** open block `index` in its own language */
   open: (index: number) => void
-  /** a ladder POU's rung text */
+  /** show the source of a diagram */
   showAsText: (index: number) => void
   /** add a block of `kind`; where it landed and its name when it has one to ask for, else null */
   addBlock: (kind: DeclKind) => { index: number; name: string } | null
@@ -120,6 +134,7 @@ export interface OrganizerActions {
 }
 
 export interface PlcOrganizerProps {
+  onControllerProperties?: () => void
   blocks: StBlock[]
   facts: OrganizerFacts
   /** the program text now, for what a rename in Program Properties moves */
@@ -132,8 +147,7 @@ export interface PlcOrganizerProps {
   problems: readonly string[]
   /** the block the reader is in */
   activeBlock: number
-  /** the panel shows rungs (so a ladder POU's "Show as text" means something) */
-  onLadder: boolean
+  onDiagram: boolean
   readOnly: boolean
   readOnlyNote: string
   /** bumped to bring the Tasks section into view, unfolded (Problems and the panel's "Open tasks" links) */
@@ -155,17 +169,34 @@ export interface PlcOrganizerProps {
 const NEW_KINDS: { kind: ProgramKind | DeclKind; label: MessageId; hint: MessageId }[] = [
   { kind: 'programPou', label: M.newStProgram, hint: M.newStProgramHint },
   { kind: 'ladderProgram', label: M.newLadderProgram, hint: M.newLadderProgramHint },
+  { kind: 'sfcProgram', label: M.newSfcProgram, hint: M.newSfcProgramHint },
+  { kind: 'fbdProgram', label: M.newFbdProgram, hint: M.newFbdProgramHint },
   { kind: 'functionBlock', label: M.newFunctionBlock, hint: M.newFunctionBlockHint },
+  { kind: 'sfcFunctionBlock', label: M.newSfcBlock, hint: M.newSfcBlockHint },
+  { kind: 'fbdFunctionBlock', label: M.newFbdBlock, hint: M.newFbdBlockHint },
   { kind: 'function', label: M.newFunction, hint: M.newFunctionHint },
+  { kind: 'genericFunction', label: M.newGenericFunction, hint: M.newGenericFunctionHint },
   { kind: 'type', label: M.newDataTypes, hint: M.newDataTypesHint },
   { kind: 'global', label: M.newGlobals, hint: M.newGlobalsHint },
 ]
 
-const isProgramKind = (k: string): k is ProgramKind => k === 'programPou' || k === 'ladderProgram'
+const isProgramKind = (k: string): k is ProgramKind => k === 'programPou' || k === 'ladderProgram' || k === 'sfcProgram' || k === 'fbdProgram'
+
+function newBlockGroup(kind: NewBlockKind) {
+  if (isProgramKind(kind)) return 'programPou'
+  if (kind === 'sfcFunctionBlock' || kind === 'fbdFunctionBlock') return 'functionBlock'
+  return kind === 'genericFunction' ? 'function' : kind
+}
 
 /** The language of a program being added, for the badge on its name field: the same words the rows' badges use. */
-const programLanguage = (k: string): { tag: string; name: string; ladder: boolean } =>
-  k === 'ladderProgram' ? { tag: 'LD', name: t(M.langLadder), ladder: true } : { tag: 'ST', name: t(M.langSt), ladder: false }
+const programLanguage = (k: string): { tag: string; name: string; diagram: boolean } => {
+  if (k === 'ladderProgram') return { tag: 'LD', name: t(M.langLadder), diagram: true }
+  if (k === 'sfcProgram') return { tag: 'SFC', name: t(M.langSfc), diagram: true }
+  if (k === 'fbdProgram') return { tag: 'FBD', name: t(M.langFbd), diagram: true }
+  return { tag: 'ST', name: t(M.langSt), diagram: false }
+}
+
+const languageNames = { LD: M.langLadder, ST: M.langSt, 'ST+LD': M.langStAndLadder, SFC: M.langSfc, FBD: M.langFbd }
 
 /** A block's kind in a sentence ("New name for function block Merge"), and as a tooltip's first word. Message ids. */
 const KIND_WORD: Record<StBlock['kind'], MessageId> = {
@@ -202,7 +233,7 @@ function deleteHint(): string {
 }
 
 export function PlcOrganizer(props: PlcOrganizerProps): ReactElement {
-  const { blocks, facts, controller, ownConfiguration, problems, activeBlock, onLadder, readOnly, readOnlyNote, revealTasks, onPicked, devices, actions, monitoring } = props
+  const { blocks, facts, controller, ownConfiguration, problems, activeBlock, onDiagram, readOnly, readOnlyNote, revealTasks, onPicked, devices, actions, monitoring } = props
   const groups = useMemo(() => organizerGroups(blocks, facts), [blocks, facts])
   const types = useMemo(() => groups.programs.map((r) => r.name), [groups])
   const plcs = props.plcs
@@ -244,6 +275,7 @@ export function PlcOrganizer(props: PlcOrganizerProps): ReactElement {
     const isActive = row.index === activeBlock
     const nameable = row.name !== ''
     const ladder = row.language === 'LD'
+    const diagram = ladder || row.language === 'SFC' || row.language === 'FBD'
     const deletable = row.kind !== 'program' && row.kind !== 'configuration'
     const open = (): void => {
       actions.open(row.index)
@@ -261,7 +293,7 @@ export function PlcOrganizer(props: PlcOrganizerProps): ReactElement {
     const items: MenuItem[] = [
       { label: t(M.open), onClick: open },
       ...(row.kind === 'program' ? ioItems() : []),
-      ...(ladder && onLadder ? [{ label: t(M.showAsText), testid: 'org-show-text', title: t(M.showAsTextHint), onClick: () => { actions.showAsText(row.index); ctx.picked() } }] : []),
+      ...(diagram && onDiagram ? [{ label: t(M.showAsText), testid: 'org-show-text', title: t(M.showAsTextHint), onClick: () => { actions.showAsText(row.index); ctx.picked() } }] : []),
       ...(!readOnly && (nameable || deletable) ? [{ label: '-', onClick: () => {} }] : []),
       ...(!readOnly && nameable ? [{ label: t(M.rename), testid: 'org-rename-item', title: keyHint('edit.rename') ?? undefined, onClick: beginRename }] : []),
       ...(!readOnly && deletable
@@ -314,8 +346,8 @@ export function PlcOrganizer(props: PlcOrganizerProps): ReactElement {
         {/* the code outside every POU is named Main in the program, but its instance on a task is also Main, and two
             rows reading Main read as one listed twice */}
         <span className="org-name">{row.kind === 'program' ? t(M.topLevelRow) : row.label}</span>
-        {row.language && row.kind !== 'program' && (
-          <span className={`org-lang${ladder ? ' ld' : ''}`} aria-label={t(ladder ? M.langLadder : row.language === 'ST' ? M.langSt : M.langStAndLadder)}>
+        {row.language && (row.kind !== 'program' || diagram) && (
+          <span className={`org-lang${diagram ? ' ld' : ''}`} aria-label={t(languageNames[row.language])}>
             {row.language}
           </span>
         )}
@@ -360,8 +392,9 @@ export function PlcOrganizer(props: PlcOrganizerProps): ReactElement {
               aria-label={newTitle}
               onClick={(e) => {
                 e.stopPropagation()
-                if (newKind === 'programPou') ctx.menuBelow(e, NEW_KINDS.filter((k) => isProgramKind(k.kind)).map((k) => ({ label: t(k.label), title: t(k.hint), testid: `org-new-${k.kind}`, onClick: () => add(k.kind, ctx) })))
-                else add(newKind, ctx)
+                const choices = NEW_KINDS.filter(({ kind }) => newBlockGroup(kind) === newKind)
+                if (choices.length < 2) return add(newKind, ctx)
+                ctx.menuBelow(e, choices.map((k) => ({ label: t(k.label), title: t(k.hint), testid: `org-new-${k.kind}`, onClick: () => add(k.kind, ctx) })))
               }}
             >
               +
@@ -381,7 +414,7 @@ export function PlcOrganizer(props: PlcOrganizerProps): ReactElement {
   const content: OrganizerContent = {
     newMenu: (ctx) => ({
       title: t(M.newMenuTitle),
-      // the two programs first, apart from the declarations: the language is the choice being made there
+      // programs first, apart from the declarations
       items: NEW_KINDS.flatMap((k, i) => [
         ...(i > 0 && isProgramKind(NEW_KINDS[i - 1]!.kind) && !isProgramKind(k.kind) ? [{ label: '-', onClick: () => {} }] : []),
         { label: t(k.label), title: t(k.hint), testid: `org-new-${k.kind}`, onClick: () => add(k.kind, ctx) },
@@ -403,6 +436,8 @@ export function PlcOrganizer(props: PlcOrganizerProps): ReactElement {
     taskMenu: (task, parts, ctx) => [
       { label: t(M.taskNewSt), testid: 'org-task-new-program', disabled: ctx.tableLocked, title: ctx.tableTitle(t(M.taskNewStHint)), onClick: () => ctx.addProgram('programPou', task.name) },
       { label: t(M.taskNewLadder), testid: 'org-task-new-ladder-program', disabled: ctx.tableLocked, title: ctx.tableTitle(t(M.taskNewLadderHint)), onClick: () => ctx.addProgram('ladderProgram', task.name) },
+      { label: t(M.taskNewSfc), testid: 'org-task-new-sfc-program', disabled: ctx.tableLocked, onClick: () => ctx.addProgram('sfcProgram', task.name) },
+      { label: t(M.taskNewFbd), testid: 'org-task-new-fbd-program', disabled: ctx.tableLocked, onClick: () => ctx.addProgram('fbdProgram', task.name) },
       { label: '-', onClick: () => {} },
       parts.properties,
       parts.delete,
@@ -466,7 +501,7 @@ export function PlcOrganizer(props: PlcOrganizerProps): ReactElement {
       onPicked={onPicked}
       devices={devices}
       {...(props.plcs ? { plcs: props.plcs } : {})}
-      onControllerProperties={() => runCommand('sim.externalPlc')}
+      onControllerProperties={props.onControllerProperties ?? (() => runCommand('sim.externalPlc'))}
       editController={actions.editController}
       {...(actions.exportController ? { onExportController: actions.exportController } : {})}
     />

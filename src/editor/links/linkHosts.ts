@@ -1,5 +1,5 @@
 // One controller's view of the desktop shell's PLC hosts. The shell keeps one link per controller in a window
-// (apps/desktop/linkKeys.cjs): link 0 for the default controller, and a number of its own for each named one
+// link 0 for the default controller, and a number of its own for each named one
 // (`Cell2::%IX0.0`, core/io/controllerTag.ts). A session is written for one link and never names it, so each gets a
 // host that adds its number to every call and passes on only the pushes for it. A push with no number is link 0's,
 // which is what a test's host sends.
@@ -21,10 +21,10 @@ export function controllerLink(inner: ExternalPlcLink, controller: string): Exte
     driven,
     start: (initial: Readonly<Record<string, TagValue>>) => inner.start(tagsForController(initial, controller)),
     exchange(simTags) {
-      const out = inner.exchange(tagsForController(simTags, controller))
+      const out = inner.exchange(simTags && tagsForController(simTags, controller))
       if (out === null) return null
       const named: Record<string, number | boolean | string> = {}
-      for (const key in out) named[controllerTag(controller, key)] = out[key]!
+      for (let i = 0; i < driven.length; i++) named[driven[i]!] = out[inner.driven[i]!]!
       return named
     },
     stop: () => inner.stop(),
@@ -36,7 +36,13 @@ const mine = (link: number) => (e: { link?: number }): boolean => (e.link ?? 0) 
 
 export function plcIoForLink(host: PlcIoHost, link: number): PlcIoHost {
   const ours = mine(link)
+  const poll = host.poll
   return {
+    ...(poll && { poll: {
+      start: (opts) => poll.start({ ...opts, link }),
+      latch: (id, tags) => poll.latch(id, tags),
+      onState: (cb) => poll.onState((e) => (!e || ours(e)) && cb(e)),
+    } }),
     listen: (opts) => host.listen({ ...opts, link }),
     connect: (opts) => host.connect({ ...opts, link }),
     close: () => host.close({ link }),
@@ -93,12 +99,12 @@ export function adsForLink(host: AdsHost, link: number): AdsHost {
   }
 }
 
-/** The shell's link number the PLC connections window lists a PLC's variables on (apps/desktop/linkKeys.cjs BROWSE_LINK):
+/** The shell's link number the PLC connections window lists a PLC's variables on:
  *  one past every controller's (0 to MAX_SCENE_PLCS - 1), so a list read during a run opens a connection of its own
  *  beside theirs. Only the shell's ADS, EtherNet/IP and OPC UA links take it. */
 export const BROWSE_LINK = MAX_SCENE_PLCS
 
-/** The shell's link number of the MQTT publisher's connection to its broker (apps/desktop/linkKeys.cjs MQTT_LINK): one
+/** The shell's link number of the MQTT publisher's connection to its broker: one
  *  of its own, since the publisher is connected whatever the controllers' links do. Only the shell's socket takes it. */
 export const MQTT_LINK = MAX_SCENE_PLCS + 1
 

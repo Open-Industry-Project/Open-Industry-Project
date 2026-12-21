@@ -2,7 +2,7 @@
 // joint per moving URDF joint, and one GLB holding every link's geometry in that link's frame.
 //
 // core/urdf.ts reads the file and core/urdfRig.ts builds the rig. This file loads the meshes the links name (STL,
-// COLLADA .dae and OBJ, with three's loaders, each loaded only when an import starts) and the URDF primitives (box,
+// COLLADA .dae and OBJ) and the URDF primitives (box,
 // cylinder, sphere), and writes them with core/urdfGlb.ts.
 //
 // Collision: each `<collision>` becomes a hidden box or cylinder link (core/urdfRig.ts). A collision mesh is loaded
@@ -13,15 +13,18 @@
 // mesh its texture coordinates, through the welding and simplifying below. An STL file has no colours, so it and the
 // primitives take the URDF material's colour, or a neutral grey when the visual names none. URDF colours are sRGB.
 
-import * as THREE from 'three'
-import { parseSrdf, parseUrdf, parseUrdfRoot, resolveMeshPath, rpyToQuat, srdfHome, type SrdfPose, type UrdfCollision, type UrdfGeometry, type UrdfRobot, type UrdfVisual } from '../core/urdf'
+import { corners, fromTRS, ident, mul } from '../core/geometry/affine'
+import { bakeMesh } from '../core/geometry/importMesh'
+import { weld, type RawMesh } from '../core/geometry/weld'
+import { primitiveGeometry, readMtl, readObj, readStl, srgbColor, type FileMesh, type RobotSurface } from '../core/geometry/robotMeshes'
+import { parseSrdf, parseUrdf, parseUrdfRoot, resolveMeshPath, rpyToQuat, srdfHome, type SrdfPose, type UrdfCollision, type UrdfRobot, type UrdfVisual } from '../core/urdf'
 import { expandXacro, isXacroEntry, isXacroText, XACRO_YAML_TAGS, xacroSwitches } from '../core/xacro'
 import { safeRigName, urdfToRig, URDF_ASSET, type UrdfRigNote } from '../core/urdfRig'
 import type { UrdfToolAxis } from '../core/urdfToolAxis'
 import { linkMeshesToGlb, type LinkImage, type LinkMeshes, type LinkPiece } from '../core/urdfGlb'
 import { robotBehavior } from '../core/robot/robotPart'
 import { bytesToBase64 } from '../core/parts/partAssets'
-import type { Box3Like } from '../core/glbBox'
+import { emptyBox, growBox, isEmpty, type Box3Like } from '../core/glbBox'
 import type { PartAsset, PartMaterial, RigGeometry } from '../core/parts/partPackage'
 import { ROBOT_TOOL_MATERIALS } from '../core/robot/robotTools'
 
@@ -150,7 +153,7 @@ export async function importUrdf(
   throwIfCancelled(signal)
   const paths = [...files.keys()]
   const meshes = new MeshCache(files)
-  const images = new ImageStore()
+  const images = new ImageStore(files)
   const missing = new Set<string>()
   const unreadable = new Set<string>()
 
@@ -174,10 +177,10 @@ export async function importUrdf(
         }
         const own = loaded.ownColors
         for (const m of loaded.meshes) {
-          const world = placed.clone().multiply(m.matrix)
+          const world = mul(placed, m.matrix)
           const color = own ? m.color : urdfColor(visual)
           const image = own && m.map ? await images.add(m.map) : null
-          pieces.push(...piecesOf(m.geometry, world, color, image === null ? undefined : { image, flipY: m.map!.flipY }))
+          pieces.push(...piecesOf(m.geometry, world, color, image ?? undefined))
         }
       } else {
         const g = primitiveGeometry(visual.geometry)
@@ -203,13 +206,13 @@ export async function importUrdf(
         unreadable.add(path)
         continue
       }
-      const scale = new THREE.Matrix4().makeScale(...c.geometry.scale)
-      const box = new THREE.Box3()
+      const scale = fromTRS(undefined, undefined, c.geometry.scale)
+      const box = emptyBox()
       for (const m of loaded.meshes) {
-        m.geometry.computeBoundingBox()
-        box.union(m.geometry.boundingBox!.clone().applyMatrix4(scale.clone().multiply(m.matrix)))
+        const local = boxOf([m.geometry])
+        if (!isEmpty(local)) for (const p of corners(mul(scale, m.matrix), local.min, local.max)) growBox(box, p)
       }
-      if (!box.isEmpty()) collisionBoxes.set(c, { min: box.min.toArray(), max: box.max.toArray() })
+      if (!isEmpty(box)) collisionBoxes.set(c, box)
     }
 
   const sourceTriangles = [...byLink.values()].flat().reduce((n, p) => n + p.idx.length / 3, 0)
@@ -252,41 +255,12 @@ export async function importUrdf(
 
 
 /** A visual's frame in its link's frame, with a mesh's `scale` applied first. */
-function visualMatrix(v: UrdfVisual): THREE.Matrix4 {
-  const q = rpyToQuat(v.origin.rpy)
-  const scale = v.geometry.kind === 'mesh' ? v.geometry.scale : [1, 1, 1]
-  return new THREE.Matrix4().compose(new THREE.Vector3(...v.origin.xyz), new THREE.Quaternion(q[0], q[1], q[2], q[3]), new THREE.Vector3(scale[0], scale[1], scale[2]))
+function visualMatrix(v: UrdfVisual): number[] {
+  return fromTRS(v.origin.xyz, rpyToQuat(v.origin.rpy), v.geometry.kind === 'mesh' ? v.geometry.scale : undefined)
 }
 
-const DEFAULT_GREY = 0.7
-
-/** The visual's URDF colour as linear RGBA. */
 function urdfColor(v: UrdfVisual): LinkPiece['color'] {
-  const [r, g, b, a] = v.rgba ?? [DEFAULT_GREY, DEFAULT_GREY, DEFAULT_GREY, 1]
-  const c = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace)
-  return [c.r, c.g, c.b, a]
-}
-
-/** URDF's primitives: a box centred on the origin, a cylinder along Z, a sphere. */
-function primitiveGeometry(g: Exclude<UrdfGeometry, { kind: 'mesh' }>): THREE.BufferGeometry | null {
-  switch (g.kind) {
-    case 'box':
-      return g.size.every((n) => n > 0) ? new THREE.BoxGeometry(g.size[0], g.size[1], g.size[2]) : null
-    case 'cylinder':
-      // three's cylinder runs along Y
-      return g.radius > 0 && g.length > 0 ? new THREE.CylinderGeometry(g.radius, g.radius, g.length, 32).rotateX(Math.PI / 2) : null
-    case 'sphere':
-      return g.radius > 0 ? new THREE.SphereGeometry(g.radius, 24, 16) : null
-  }
-}
-
-/** One mesh of a loaded file, in the file's frame, with the colour its material gives it (linear RGBA) and the image
- *  it is painted with, if any. */
-interface FileMesh {
-  geometry: THREE.BufferGeometry
-  matrix: THREE.Matrix4
-  color: LinkPiece['color']
-  map: THREE.Texture | null
+  return srgbColor(...(v.rgba ?? [0.7, 0.7, 0.7, 1]))
 }
 
 /** Loaded mesh files by path, each read once: a gripper's two fingers often share one file. */
@@ -308,45 +282,46 @@ class MeshCache {
     if (!blob) return null
     const ext = path.split('.').pop()!.toLowerCase()
     if (ext === 'stl') {
-      const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js')
-      const geometry = new STLLoader().parse(await blob.arrayBuffer())
-      return { meshes: [{ geometry, matrix: new THREE.Matrix4(), color: [1, 1, 1, 1], map: null }], ownColors: false }
+      const geometry = readStl(await blob.arrayBuffer())
+      return { meshes: [{ geometry, matrix: ident(), color: [1, 1, 1, 1] }], ownColors: false }
     }
+    let meshes: FileMesh[]
+    let folder = dirOf(path)
+    let ownColors = true
     if (ext === 'dae') {
-      const { ColladaLoader } = await import('three/examples/jsm/loaders/ColladaLoader.js')
-      const images = folderImages(this.files)
-      const collada = new ColladaLoader(images.manager).parse(await blob.text(), `${dirOf(path)}/`)
-      await images.loaded()
-      if (!collada) return null
-      // three's loader turns a Z_UP file to Y-up; a URDF link frame is Z-up, so turn the result back. A Z_UP file
-      // then stays as authored and a Y_UP one stands up in the link frame, as ROS tools show them.
-      const toZUp = new THREE.Matrix4().makeRotationX(Math.PI / 2)
-      return { meshes: meshesOf(collada.scene).map((m) => ({ ...m, matrix: toZUp.clone().multiply(m.matrix) })), ownColors: true }
-    }
-    if (ext === 'obj') {
-      const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js')
+      const { readCollada } = await import('../core/geometry/collada')
+      meshes = readCollada(await blob.text())
+    } else if (ext === 'obj') {
       const text = await blob.text()
-      const loader = new OBJLoader()
-      // the .mtl file the OBJ names gives its colours and images; without one it keeps OBJLoader's own grey unless the
-      // URDF gives a colour
-      const mtlName = /^\s*mtllib\s+(.+?)\s*$/m.exec(text)?.[1]
-      const mtlPath = mtlName ? findFile(this.files, `${dirOf(path)}/${mtlName}`) : null
-      const mtl = mtlPath ? this.files.get(mtlPath) : undefined
-      if (!mtl) return { meshes: meshesOf(loader.parse(text)), ownColors: false }
-      const { MTLLoader } = await import('three/examples/jsm/loaders/MTLLoader.js')
-      const images = folderImages(this.files)
-      const creator = new MTLLoader(images.manager).parse(await mtl.text(), `${dirOf(mtlPath!)}/`)
-      creator.preload()
-      const group = loader.setMaterials(creator).parse(text)
-      await images.loaded()
-      return { meshes: meshesOf(group), ownColors: true }
+      const names = text.matchAll(/^\s*mtllib\s+(.+?)\s*$/gmi)
+      const materials = new Map<string, RobotSurface>()
+      for (const [, name] of names) {
+        const library = findFile(this.files, folder + '/' + name!)
+        if (!library) continue
+        const mtl = readMtl(await this.files.get(library)!.text())
+        for (const [key, material] of mtl) {
+          if (material.map) material.map = imageRef(dirOf(library), material.map)
+          materials.set(key, material)
+        }
+      }
+      ownColors = materials.size > 0
+      folder = ''
+      meshes = readObj(text, materials)
+    } else return null
+    for (const mesh of meshes) {
+      if (mesh.map) {
+        const ref = imageRef(folder, mesh.map)
+        mesh.map = ref.startsWith('data:') ? ref : findFile(this.files, ref) ?? undefined
+      }
     }
-    return null
+    return meshes.length ? { meshes, ownColors } : null
   }
 }
 
-/** a one-pixel PNG: what an image the folder does not have loads as, instead of a request off the page */
-const BLANK_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+function imageRef(folder: string, ref: string): string {
+  return ref.startsWith('data:') || !folder ? ref : folder + '/' + ref
+}
+
 /** how long a mesh file's images may take to load before the mesh is taken without them (ms) */
 const IMAGE_LOAD_MS = 15_000
 
@@ -358,7 +333,8 @@ const dirOf = (p: string): string => p.split('/').slice(0, -1).join('/')
  * of that name anywhere in the folder. Null when there is none, or several and none at the written path.
  */
 function findFile(files: ReadonlyMap<string, Blob>, ref: string): string | null {
-  let p = decodeURIComponent(ref.replaceAll('\\', '/'))
+  let p = ref.replaceAll('\\', '/')
+  try { p = decodeURIComponent(p) } catch { /* A literal percent can belong to the file name. */ }
   const scheme = p.lastIndexOf('file://')
   if (scheme >= 0) p = p.slice(scheme + 'file://'.length)
   const parts: string[] = []
@@ -375,40 +351,8 @@ function findFile(files: ReadonlyMap<string, Blob>, ref: string): string | null 
 }
 
 /**
- * A loading manager that serves a mesh file's images from the picked folder (as object URLs, so nothing is requested
- * off the page; a missing one loads as a blank pixel), and `loaded()`, which waits for them and frees the URLs. A
- * mesh's loader asks for its images while it parses, so they are all asked for by the time `loaded()` is called.
- */
-function folderImages(files: ReadonlyMap<string, Blob>): { manager: THREE.LoadingManager; loaded(): Promise<void> } {
-  const manager = new THREE.LoadingManager()
-  const urls: string[] = []
-  manager.setURLModifier((url) => {
-    // an image inlined in the file comes through with the mesh's folder in front of it
-    const data = url.indexOf('data:')
-    if (data >= 0) return url.slice(data)
-    const path = findFile(files, url)
-    if (!path) return BLANK_PNG
-    const u = URL.createObjectURL(files.get(path)!)
-    urls.push(u)
-    return u
-  })
-  let started = false
-  let done: () => void = () => {}
-  const finished = new Promise<void>((resolve) => (done = resolve))
-  manager.onStart = () => (started = true)
-  manager.onLoad = () => done()
-  return {
-    manager,
-    async loaded() {
-      if (started) await Promise.race([finished, new Promise((r) => setTimeout(r, IMAGE_LOAD_MS))])
-      for (const u of urls) URL.revokeObjectURL(u)
-    },
-  }
-}
-
-/**
  * The images meshes are painted with, encoded for the GLB: each shrunk to TEXTURE_MAX_SIZE and encoded once, as WebP
- * where the browser can write it (else PNG), however many meshes use it. A blank or unreadable image is no image.
+ * where the browser can write it (else PNG), however many meshes use it. An unreadable image is no image.
  */
 class ImageStore {
   readonly images: LinkImage[] = []
@@ -417,21 +361,42 @@ class ImageStore {
    *  texture), and identical encodings are one image */
   private readonly byBytes = new Map<string, number>()
 
-  add(tex: THREE.Texture): Promise<number | null> {
-    let p = this.bySource.get(tex.source.uuid)
+  constructor(private readonly files: ReadonlyMap<string, Blob>) {}
+
+  add(key: string): Promise<number | null> {
+    let p = this.bySource.get(key)
     if (!p) {
-      p = this.encode(tex).catch(() => null)
-      this.bySource.set(tex.source.uuid, p)
+      p = this.encode(key).catch(() => null)
+      this.bySource.set(key, p)
     }
     return p
   }
 
-  private async encode(tex: THREE.Texture): Promise<number | null> {
-    const image = tex.image as CanvasImageSource & { width?: number; height?: number }
-    const w0 = image?.width ?? 0
-    const h0 = image?.height ?? 0
-    // the blank pixel a missing image loads as
-    if (w0 <= 1 && h0 <= 1) return null
+  private async encode(path: string): Promise<number | null> {
+    const file = this.files.get(path)
+    if (!file && !/^data:image\//i.test(path)) return null
+    const image = new Image()
+    const url = file ? URL.createObjectURL(file) : path
+    let timer: number | undefined
+    try {
+      image.src = url
+      await Promise.race([
+        image.decode(),
+        new Promise<never>((_, reject) => {
+          timer = window.setTimeout(() => reject(new Error('Robot texture decode timed out')), IMAGE_LOAD_MS)
+        }),
+      ])
+      return await this.store(image)
+    } finally {
+      window.clearTimeout(timer)
+      if (file) URL.revokeObjectURL(url)
+    }
+  }
+
+  private async store(image: HTMLImageElement): Promise<number | null> {
+    const w0 = image.naturalWidth
+    const h0 = image.naturalHeight
+    if (w0 === 0 || h0 === 0) return null
     const scale = Math.min(1, TEXTURE_MAX_SIZE / Math.max(w0, h0))
     const canvas = new OffscreenCanvas(Math.max(1, Math.round(w0 * scale)), Math.max(1, Math.round(h0 * scale)))
     canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height)
@@ -449,225 +414,15 @@ class ImageStore {
   }
 }
 
-/** Every mesh under `root`, with its transform relative to `root` (a COLLADA file's up axis and unit included). */
-function meshesOf(root: THREE.Object3D): FileMesh[] {
-  root.updateMatrixWorld(true)
-  const out: FileMesh[] = []
-  root.traverse((o) => {
-    const mesh = o as THREE.Mesh
-    if (!mesh.isMesh) return
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    const groups = mesh.geometry.groups.length ? mesh.geometry.groups : [{ start: 0, count: Infinity, materialIndex: 0 }]
-    for (const group of groups) {
-      const m = mats[group.materialIndex ?? 0] as THREE.MeshStandardMaterial | undefined
-      const c = m?.color ?? new THREE.Color(DEFAULT_GREY, DEFAULT_GREY, DEFAULT_GREY)
-      const alpha = m?.transparent ? (m.opacity ?? 1) : 1
-      const geometry = groups.length > 1 ? subGeometry(mesh.geometry, group.start, group.count) : mesh.geometry
-      out.push({ geometry, matrix: mesh.matrixWorld.clone(), color: [c.r, c.g, c.b, alpha], map: m?.map ?? null })
-    }
-  })
-  return out
+function piecesOf(source: RawMesh, world: number[], color: LinkPiece['color'], image?: number): LinkPiece[] {
+  const textured = image !== undefined && source.uv !== undefined
+  const g = weld(textured ? source : { ...source, uv: undefined })
+  if (g.idx.length < 3) return []
+  const triangles = bakeMesh(g, world, 0, g.idx.length, textured)
+  return [{ color, ...triangles, image: textured ? image : undefined }]
 }
 
-/** The triangles of one material group, as a geometry of its own. */
-function subGeometry(g: THREE.BufferGeometry, start: number, count: number): THREE.BufferGeometry {
-  const out = new THREE.BufferGeometry()
-  for (const name of ['position', 'normal', 'uv']) {
-    const a = g.getAttribute(name)
-    if (a) out.setAttribute(name, a)
-  }
-  const total = g.index ? g.index.count : g.getAttribute('position').count
-  const end = Math.min(start + count, total)
-  const idx = new Uint32Array(end - start)
-  for (let i = start; i < end; i++) idx[i - start] = g.index ? g.index.getX(i) : i
-  out.setIndex(new THREE.BufferAttribute(idx, 1))
-  return out
-}
-
-/** A geometry's triangles under `world` as one piece, welded, normals kept; painted with `texture.image` when the
- *  geometry has texture coordinates. */
-function piecesOf(source: THREE.BufferGeometry, world: THREE.Matrix4, color: LinkPiece['color'], texture?: { image: number; flipY: boolean }): LinkPiece[] {
-  // STL and COLLADA both load as one vertex per triangle corner, so every geometry is welded. A closed welded mesh has
-  // about half a vertex per triangle. Normals stored per corner (a Panda link: 61k corners, 60.9k distinct position
-  // and normal pairs) share nothing and cost three vertices a triangle, so those are recomputed with a crease angle.
-  // A textured mesh welds only corners whose texture coordinates match too, so an image's seams stay seams.
-  const textured = texture !== undefined && source.getAttribute('uv') !== undefined
-  if (!textured) source = withoutUv(source)
-  let g = weld(source)
-  const triangles = (g.index?.count ?? 0) / 3
-  if (!g.getAttribute('normal') || g.getAttribute('position').count > SHARED_VERTS_PER_TRIANGLE * triangles) g = creased(g)
-  const position = g.getAttribute('position')
-  const nrmAttr = g.getAttribute('normal')
-  const count = g.index ? g.index.count : position.count
-  const triCount = Math.floor(count / 3)
-  if (triCount === 0) return []
-  const idx = new Uint32Array(triCount * 3)
-  for (let i = 0; i < idx.length; i++) idx[i] = g.index ? g.index.getX(i) : i
-  // a mirrored scale (common for a left/right pair from one file) turns the triangles inside out unless the winding
-  // is reversed
-  if (world.determinant() < 0)
-    for (let i = 0; i < idx.length; i += 3) {
-      const t = idx[i + 1]!
-      idx[i + 1] = idx[i + 2]!
-      idx[i + 2] = t
-    }
-  const normalMatrix = new THREE.Matrix3().getNormalMatrix(world)
-  const pos = new Float32Array(position.count * 3)
-  const nrm = new Float32Array(position.count * 3)
-  const v = new THREE.Vector3()
-  for (let i = 0; i < position.count; i++) {
-    v.fromBufferAttribute(position, i).applyMatrix4(world).toArray(pos, i * 3)
-    v.fromBufferAttribute(nrmAttr, i).applyMatrix3(normalMatrix).normalize().toArray(nrm, i * 3)
-  }
-  const uvAttr = textured ? g.getAttribute('uv') : undefined
-  if (!uvAttr || !texture) return [{ color, pos, nrm, idx }]
-  // glTF's v runs down the image; a texture three flips on upload has it running up
-  const uv = new Float32Array(position.count * 2)
-  for (let i = 0; i < position.count; i++) {
-    uv[i * 2] = uvAttr.getX(i)
-    uv[i * 2 + 1] = texture.flipY ? 1 - uvAttr.getY(i) : uvAttr.getY(i)
-  }
-  return [{ color, pos, nrm, idx, uv, image: texture.image }]
-}
-
-/** `g` without texture coordinates, so an untextured mesh welds on position and normal alone. */
-function withoutUv(g: THREE.BufferGeometry): THREE.BufferGeometry {
-  if (!g.getAttribute('uv')) return g
-  const out = new THREE.BufferGeometry()
-  for (const name of ['position', 'normal']) {
-    const a = g.getAttribute(name)
-    if (a) out.setAttribute(name, a)
-  }
-  if (g.index) out.setIndex(g.index)
-  return out
-}
-
-/** One vertex per distinct position and normal, over the triangles `g` draws (its index, if it has one). A flat
- *  face's triangles share their normal, so this joins each flat face and leaves its edges sharp. Only the vertices
- *  the triangles use are kept, so a material group of a shared vertex buffer brings just its own. */
-function weld(g: THREE.BufferGeometry): THREE.BufferGeometry {
-  const position = g.getAttribute('position')
-  const normal = g.getAttribute('normal')
-  const uvAttr = g.getAttribute('uv')
-  const key = (i: number): string => {
-    const p = `${position.getX(i).toFixed(6)},${position.getY(i).toFixed(6)},${position.getZ(i).toFixed(6)}`
-    const n = normal ? `${p},${normal.getX(i).toFixed(3)},${normal.getY(i).toFixed(3)},${normal.getZ(i).toFixed(3)}` : p
-    return uvAttr ? `${n},${uvAttr.getX(i).toFixed(5)},${uvAttr.getY(i).toFixed(5)}` : n
-  }
-  const seen = new Map<string, number>()
-  const pos: number[] = []
-  const nrm: number[] = []
-  const uv: number[] = []
-  const corners = g.index ? g.index.count : position.count
-  const idx = new Uint32Array(corners)
-  for (let c = 0; c < corners; c++) {
-    const i = g.index ? g.index.getX(c) : c
-    const k = key(i)
-    let j = seen.get(k)
-    if (j === undefined) {
-      j = pos.length / 3
-      seen.set(k, j)
-      pos.push(position.getX(i), position.getY(i), position.getZ(i))
-      if (normal) nrm.push(normal.getX(i), normal.getY(i), normal.getZ(i))
-      if (uvAttr) uv.push(uvAttr.getX(i), uvAttr.getY(i))
-    }
-    idx[c] = j
-  }
-  const out = new THREE.BufferGeometry()
-  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  if (normal) out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3))
-  if (uvAttr) out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
-  out.setIndex(new THREE.BufferAttribute(idx, 1))
-  return out
-}
-
-/** past this many vertices a triangle, a welded mesh's normals are taken to be per corner */
-const SHARED_VERTS_PER_TRIANGLE = 1.5
-/** faces meeting at less than this stay smooth; a sharper edge keeps a normal per side */
-const CREASE_COS = Math.cos((30 * Math.PI) / 180)
-
-/** `g` (indexed) with its normals recomputed: positions welded, each corner's normal the area-weighted mean of the
- *  faces around its position that meet its own face within the crease angle, then equal corners joined. */
-function creased(g: THREE.BufferGeometry): THREE.BufferGeometry {
-  const position = g.getAttribute('position')
-  const uvAttr = g.getAttribute('uv')
-  const index = g.index!
-  const corners = index.count - (index.count % 3)
-  // positions welded
-  const pid = new Uint32Array(corners)
-  const ids = new Map<string, number>()
-  const pts: number[] = []
-  for (let c = 0; c < corners; c++) {
-    const i = index.getX(c)
-    const k = `${position.getX(i).toFixed(6)},${position.getY(i).toFixed(6)},${position.getZ(i).toFixed(6)}`
-    let p = ids.get(k)
-    if (p === undefined) {
-      p = pts.length / 3
-      ids.set(k, p)
-      pts.push(position.getX(i), position.getY(i), position.getZ(i))
-    }
-    pid[c] = p
-  }
-  // face normals, area-weighted (unnormalised cross products), and the faces around each position
-  const faces = corners / 3
-  const fn = new Float64Array(faces * 3)
-  const around: number[][] = Array.from({ length: pts.length / 3 }, () => [])
-  for (let f = 0; f < faces; f++) {
-    const [a, b, c] = [pid[f * 3]! * 3, pid[f * 3 + 1]! * 3, pid[f * 3 + 2]! * 3]
-    const u = [pts[b]! - pts[a]!, pts[b + 1]! - pts[a + 1]!, pts[b + 2]! - pts[a + 2]!]
-    const v = [pts[c]! - pts[a]!, pts[c + 1]! - pts[a + 1]!, pts[c + 2]! - pts[a + 2]!]
-    fn[f * 3] = u[1]! * v[2]! - u[2]! * v[1]!
-    fn[f * 3 + 1] = u[2]! * v[0]! - u[0]! * v[2]!
-    fn[f * 3 + 2] = u[0]! * v[1]! - u[1]! * v[0]!
-    for (let k = 0; k < 3; k++) around[pid[f * 3 + k]!]!.push(f)
-  }
-  const unit = (f: number): [number, number, number] => {
-    const l = Math.hypot(fn[f * 3]!, fn[f * 3 + 1]!, fn[f * 3 + 2]!) || 1
-    return [fn[f * 3]! / l, fn[f * 3 + 1]! / l, fn[f * 3 + 2]! / l]
-  }
-  const pos: number[] = []
-  const nrm: number[] = []
-  const uv: number[] = []
-  const idx = new Uint32Array(corners)
-  const seen = new Map<string, number>()
-  for (let c = 0; c < corners; c++) {
-    const own = unit(Math.floor(c / 3))
-    const n: [number, number, number] = [0, 0, 0]
-    for (const g2 of around[pid[c]!]!) {
-      const o = unit(g2)
-      if (own[0] * o[0] + own[1] * o[1] + own[2] * o[2] < CREASE_COS) continue
-      n[0] += fn[g2 * 3]!
-      n[1] += fn[g2 * 3 + 1]!
-      n[2] += fn[g2 * 3 + 2]!
-    }
-    const l = Math.hypot(n[0]!, n[1]!, n[2]!) || 1
-    const nx = n[0]! / l
-    const ny = n[1]! / l
-    const nz = n[2]! / l
-    // a corner keeps its own texture coordinates: two corners at one point on either side of an image seam differ
-    const u = uvAttr ? uvAttr.getX(index.getX(c)) : 0
-    const w = uvAttr ? uvAttr.getY(index.getX(c)) : 0
-    const k = uvAttr ? `${pid[c]},${nx.toFixed(3)},${ny.toFixed(3)},${nz.toFixed(3)},${u.toFixed(5)},${w.toFixed(5)}` : `${pid[c]},${nx.toFixed(3)},${ny.toFixed(3)},${nz.toFixed(3)}`
-    let j = seen.get(k)
-    if (j === undefined) {
-      j = pos.length / 3
-      seen.set(k, j)
-      const p = pid[c]! * 3
-      pos.push(pts[p]!, pts[p + 1]!, pts[p + 2]!)
-      nrm.push(nx, ny, nz)
-      if (uvAttr) uv.push(u, w)
-    }
-    idx[c] = j
-  }
-  const out = new THREE.BufferGeometry()
-  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3))
-  if (uvAttr) out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
-  out.setIndex(new THREE.BufferAttribute(idx, 1))
-  return out
-}
-
-function boxOf(pieces: readonly LinkPiece[]): Box3Like {
+function boxOf(pieces: readonly Pick<LinkPiece, 'pos'>[]): Box3Like {
   const min = [Infinity, Infinity, Infinity]
   const max = [-Infinity, -Infinity, -Infinity]
   for (const p of pieces)

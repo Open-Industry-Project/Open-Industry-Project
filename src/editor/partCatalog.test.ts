@@ -2,7 +2,7 @@
 // plus the scene conventions docs/technical-overview.md states, so the doc cannot drift from the code.
 
 import { beforeAll, describe, expect, it } from 'vitest'
-import { catalogEntry, formatEntry, formatValue, groupParams, originAlong, type CatalogEntry } from '../core/parts/partCatalog'
+import { catalogEntry, originAlong, type CatalogEntry } from '../core/parts/partCatalog'
 import { toWorldXZ } from '../core/parts/partGeometry'
 import type { PartPackage } from '../core/parts/partPackage'
 import { clearPackages, listPackages } from '../core/parts/partRegistry'
@@ -70,15 +70,6 @@ describe('catalogEntry on every first-party part', () => {
     expect(beam.dir).toEqual([0, 0, 1])
     expect(beam.range).toBeGreaterThan(0)
   })
-
-  it('formats a summary and a full entry', () => {
-    const brief = formatEntry(entry('oip.box-spawner'), false).join('\n')
-    expect(brief).toMatch(/^oip\.box-spawner {2}Spawner/)
-    expect(brief).toContain('runTag')
-    expect(brief).not.toMatch(/output of the attached program/) // descs only in full
-    const full = formatEntry(entry('oip.box-spawner'), true).join('\n')
-    expect(full).toMatch(/output of the attached program/)
-  })
 })
 
 describe('frame facts at given params (npm run catalog -- <id> --params k=v)', () => {
@@ -95,7 +86,6 @@ describe('frame facts at given params (npm run catalog -- <id> --params k=v)', (
     expect(end(longer, 'front').at[0]).toBeCloseTo(2, 3)
     expect(end(longer, 'front').at[0]).toBeGreaterThan(end(atDefault, 'front').at[0])
     expect(longer.frame.footprint!.x[1] - longer.frame.footprint!.x[0]).toBeGreaterThan(atDefault.frame.footprint!.x[1] - atDefault.frame.footprint!.x[0])
-    expect(formatEntry(longer, true).join('\n')).toContain('footprint (m, part-local, at length=4)')
   })
 
   it('takes a belt\'s length as an extent, through its resize path', () => {
@@ -108,9 +98,6 @@ describe('frame facts at given params (npm run catalog -- <id> --params k=v)', (
     const z = catalogEntry(pkg('oip.despawner'), { length: 0.6, height: 0.5 }).frame.zones!.find((x) => x.name === 'mouth')!
     expect(z.min).toEqual([-0.3, 0, -1])
     expect(z.max).toEqual([0.3, 0.5, 1])
-    const text = formatEntry(catalogEntry(pkg('oip.despawner')), true).join('\n')
-    expect(text).toContain('zone  mouth: x -1..1  y 0..1  z -1..1')
-    expect(text).toMatch(/box CENTRE is inside it \(any of the box, where it counts by overlap\), on a belt or not/)
   })
 
   it('reports a param the part does not have as a frame error, not silently', () => {
@@ -125,24 +112,6 @@ describe('catalog helpers', () => {
     expect(originAlong(-4, 0, 'Z')).toBe('+Z end')
     expect(originAlong(-1, 3, 'X')).toBe('25% along X')
     expect(originAlong(1, 3, 'X')).toMatch(/outside/)
-  })
-
-  it('formatValue keeps one line one line', () => {
-    expect(formatValue('a')).toBe('"a"')
-    expect(formatValue(3)).toBe('3')
-    expect(formatValue([[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]], 20)).toHaveLength(20)
-  })
-
-  it('groupParams keeps declaration order, ungrouped first', () => {
-    const g = groupParams([
-      { key: 'a', type: 'number', default: 1, group: 'G' },
-      { key: 'b', type: 'number', default: 1 },
-      { key: 'c', type: 'number', default: 1, group: 'G' },
-    ])
-    expect(g.map(([name, ps]) => [name, ps.map((p) => p.key)])).toEqual([
-      ['', ['b']],
-      ['G', ['a', 'c']],
-    ])
   })
 })
 

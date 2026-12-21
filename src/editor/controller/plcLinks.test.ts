@@ -8,7 +8,7 @@ import * as m from '../links/externalPlc'
 import type { PlcIoHost } from '../links/externalPlc'
 import { DEFAULT_EXTERNAL_PLC, sanitizeExternalPlc } from '../store/storePrefs'
 import type { ExternalPlcSettings } from '../store/storePrefs'
-import { attachExternalPlc, detachExternalPlc, exchangeLinks, namedStatus, plcImage, PlcLinkState } from './plcLinks'
+import { attachExternalPlc, detachExternalPlc, exchangeFrame, exchangeLinks, namedStatus, plcImage, PlcLinkState } from './plcLinks'
 import type { PlcLinkDeps } from './plcLinks'
 import { ProgramState, setDriven } from './program'
 
@@ -27,7 +27,7 @@ const SENSOR: PartPackage = {
 const MOTOR: PartPackage = { ...SENSOR, id: 't.motor', name: 't.motor', params: { runTag: { type: 'tag', dir: 'in', stType: 'BOOL', default: '' } } }
 const part = (id: string, packageId: string, params: Record<string, unknown>) => ({ id, type: 'part', packageId, position: [0, 0, 0], rotationY: 0, params }) as unknown as PartInstance
 
-/** The desktop socket with its links (apps/desktop/plcIo.cjs): a test plays each PLC's Modbus master by link number. */
+/** The desktop socket with its links (`window.oipPlcIo`): a test plays each PLC's Modbus master by link number. */
 function shell() {
   type Conn = { link?: number; id: number; remote: string; open: boolean }
   type Data = { link?: number; id: number; bytes: Uint8Array }
@@ -62,7 +62,7 @@ function shell() {
 }
 
 /** a Modbus TCP request frame */
-const frame = (tid: number, body: number[]) => [tid >> 8, tid & 0xff, 0, 0, 0, body.length + 1, 1, ...body]
+const modbusFrame = (tid: number, body: number[]) => [tid >> 8, tid & 0xff, 0, 0, 0, body.length + 1, 1, ...body]
 
 function run(settings: ExternalPlcSettings, parts: PartInstance[]) {
   const sh = shell()
@@ -136,16 +136,16 @@ describe('named controllers in a run', () => {
     expect(exchangeLinks(l, {})).toEqual({ 'Cell2::%QX0.0': false, 'Cell3::%QX0.0': false })
     sh.connect(3, 7)
     // Cell3's master writes coil 0 on: only Cell3's belt runs
-    sh.send(3, 7, frame(1, [0x05, 0x00, 0x00, 0xff, 0x00]))
+    sh.send(3, 7, modbusFrame(1, [0x05, 0x00, 0x00, 0xff, 0x00]))
     // what goes to the sim is every link's outputs, so Cell2's stay as they were
     expect(exchangeLinks(l, { '%IX0.0': false, 'Cell2::%IX0.0': false, 'Cell3::%IX0.0': true })).toEqual({ 'Cell2::%QX0.0': false, 'Cell3::%QX0.0': true })
     expect(exchangeLinks(l, {})).toBeNull()
     // and reads its own eye, not Cell2's or the default controller's
-    sh.send(3, 7, frame(2, [0x02, 0x00, 0x00, 0x00, 0x01]))
+    sh.send(3, 7, modbusFrame(2, [0x02, 0x00, 0x00, 0x00, 0x01]))
     expect(sh.written.at(-1)!.bytes.slice(-1)).toEqual([0x01])
     // a request on Cell2's link never reaches Cell3's session
     sh.connect(1, 8)
-    sh.send(1, 8, frame(3, [0x05, 0x00, 0x00, 0xff, 0x00]))
+    sh.send(1, 8, modbusFrame(3, [0x05, 0x00, 0x00, 0xff, 0x00]))
     expect(exchangeLinks(l, {})).toEqual({ 'Cell2::%QX0.0': true, 'Cell3::%QX0.0': true })
   })
 
@@ -185,6 +185,53 @@ function plain(table: Readonly<Record<string, unknown>>): Record<string, unknown
 
 describe('the values watched with a PLC outside the app (plcImage)', () => {
   const frame = (tags: Record<string, Record<string, number | boolean>>) => ({ tags }) as unknown as Parameters<typeof plcImage>[2]
+
+  it('keeps a settled 10,000-point bank latched while polling, tripping and recovering the watchdog', async () => {
+    const l = new PlcLinkState()
+    const sh = shell()
+    const points = Array.from({ length: 10_000 }, (_, i) => [
+      { tag: `Eye[${i}]`, area: 'discreteInput' as const, address: i },
+      { tag: `Drive[${i}]`, area: 'coil' as const, address: i },
+    ]).flat()
+    let ms = 0
+    const link = new m.ExternalPlcSession(sh.host, {
+      protocol: 'modbus-tcp-server', host: '127.0.0.1', port: 5000, points,
+    }, [], () => {}, () => ms)
+    l.externalSession = link
+    await link.start({})
+    sh.connect(0, 1)
+    const sent: Record<string, string | boolean | number>[] = []
+    const sim = { setTags(tags: Record<string, string | boolean | number>) { sent.push(tags) } }
+    let reads = 0
+    const row: Record<string, boolean> = Object.fromEntries(points.filter(p => p.area === 'discreteInput').map(p => [p.tag, false]))
+    Object.defineProperty(row, 'Eye[9999]', { enumerable: true, get() { reads++; return true } })
+    const tags = { sorter: row }
+    const publish = () => exchangeFrame(l, sim, tags)
+    publish()
+    expect(reads).toBe(1)
+    sh.send(0, 1, modbusFrame(1, [5, 0x27, 0x0f, 0xff, 0]))
+    publish()
+    const previous = plcImage(l, null, frame(tags))!
+    for (let i = 0; i < 100; i++) publish()
+    expect(reads).toBe(1)
+    expect(sent).toHaveLength(2)
+    expect(sent[0]!['Drive[9999]']).toBe(false)
+    expect(previous['Drive[9999]']).toBe(true)
+    ms += m.POLL_TIMEOUT_MS + 1
+    publish()
+    expect(plcImage(l, null, frame(tags))!['Drive[9999]']).toBe(false)
+    expect(previous['Drive[9999]']).toBe(true)
+    sh.send(0, 1, modbusFrame(2, [2, 0x27, 0x0f, 0, 1]))
+    expect(sh.written.at(-1)?.bytes.at(-1)).toBe(1)
+    publish()
+    expect(sent.map(x => x['Drive[9999]'])).toEqual([false, true, false, true])
+    exchangeFrame(l, sim, { sorter: { 'Eye[9999]': false } })
+    sh.send(0, 1, modbusFrame(3, [2, 0x27, 0x0f, 0, 1]))
+    expect(sh.written.at(-1)?.bytes.at(-1)).toBe(0)
+    detachExternalPlc(l)
+    expect(l.inputs).toBeNull()
+    expect(l.image).toBeNull()
+  })
 
   it("is the program's own image when no link runs", () => {
     const l = new PlcLinkState()

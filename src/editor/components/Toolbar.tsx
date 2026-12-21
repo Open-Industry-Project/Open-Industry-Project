@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { RecordingControls, RecordingTimeline } from './RecordingTimeline'
 import { PresenceStack } from './PresenceStack'
-import { DEMO_SCENE_NAME } from '../demo/demoScenes'
-import type { MouseEvent, ReactElement, ReactNode } from 'react'
+import { DEMO_SCENE_NAME } from '../demo/demoInfo'
+import type { ReactElement, ReactNode } from 'react'
 import { getCollabSnapshot, getPeers, subscribeCollab } from '../../collab/session'
 import { docNameForSecret, EDIT_PREFIX, markRoomForSeed, mintEditSecret, type SeedKind } from '../../collab/rooms'
 import { partSandboxActive } from '../../core/parts/partSandbox'
@@ -12,7 +12,6 @@ import { currentDocumentId } from '../project/documentStore'
 import { collabUrl, onOtherCollabServer, SERVER_PARAM, shareableLink } from '../../collab/collabServer'
 import { keymapRev, subscribeKeymap } from '../../core/keymap'
 import { commandChord, commandEnabled, getCommand, runCommand, SIM_SPEEDS } from '../commands'
-import { DESKTOP_MAC, DESKTOP_SHELL, getOipMenuApi } from '../desktop/desktopMenuBridge'
 import { keyHint, withKey } from '../keyHint'
 import type { EditorController } from '../controller'
 import { CAMERA_PARAM, formatLinkCamera } from '../controller/linkCamera'
@@ -23,7 +22,6 @@ import { LiveLinkStatus } from './LiveLinkStatus'
 import { ProjectMenu } from './ProjectMenu'
 import { focusFirstMenuItem, fromKeyboard, menuKeys, useDismiss } from './popover'
 import {
-  ChevronIcon,
   DistractionFreeIcon,
   ExternalLinkIcon,
   EyeIcon,
@@ -47,8 +45,6 @@ import { requestProjectTutorial } from '../tutorial/session'
 import { displayedValues } from '../program/displayValues'
 
 const M = defineMessages('toolbar', {
-  menuTitle: 'Menu (Alt)',
-  menu: 'Menu',
   withChord: '{label} ({chord})',
   runningHint: 'Running. Use Stop to end the run',
   runPart: 'Run this part on its own',
@@ -147,14 +143,6 @@ const M = defineMessages('toolbar', {
 
 /** a command's label, through the seam (commands.ts) */
 const commandLabel = (id: string): string => getCommand(id)?.label ?? id
-
-// Windows/Linux desktop only: the shell hides the OS menu bar to save a row of height (main.cjs TITLE_BAR), so
-// the toolbar's mark is the pointer path to the menu - it pops the real native Menu, not a copy of it.
-// macOS never gets one: its menu lives in the screen's menu bar, where the OS owns the whole interaction.
-function openAppMenu(e: MouseEvent<HTMLButtonElement>) {
-  const r = e.currentTarget.getBoundingClientRect()
-  getOipMenuApi()?.showAppMenu?.(Math.round(r.left), Math.round(r.bottom))
-}
 
 // The file and scene actions are not in this row: they are the project menu's (ProjectMenu.tsx), behind the
 // project's name - and the scene's, once there is one to choose - at the left.
@@ -373,26 +361,7 @@ export function Toolbar({ store, state, controller, clipPicker }: ToolbarProps) 
             icon top-left; macOS keeps its screen menu bar, so it shows nothing at all. The img is
             decorative. oip-icon.svg is the mark as true vector; the old oip-mark.svg was a TRACED 16px
             bitmap, so at the 24px this renders at it was an upscale of a blurry downscale. */}
-        {!DESKTOP_SHELL && <img className="toolbar-logo" src="/oip-icon.svg" alt="" aria-hidden="true" />}
-        {/* The caret is the project menu's own: a bare mark read as branding, and people did not find the
-            menu behind it. Menu names in the row were measured instead: the six take 300px
-            and only fit at 1520px and up, a width most laptops never reach at their usual display scaling. */}
-        {DESKTOP_SHELL && !DESKTOP_MAC && (
-          <button
-            type="button"
-            className="toolbar-menu-btn"
-            data-tutorial="app-menu"
-            title={t(M.menuTitle)}
-            aria-label={t(M.menu)}
-            aria-haspopup="menu"
-            // the press must not take the focus: the Edit items act on the text field that has it (menuTextEdit.ts)
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={openAppMenu}
-          >
-            <img className="toolbar-logo" src="/oip-icon.svg" alt="" aria-hidden="true" />
-            <ChevronIcon dir="down" size={12} />
-          </button>
-        )}
+        <img className="toolbar-logo" src="/oip-icon.svg" alt="" aria-hidden="true" />
         <ProjectMenu store={store} state={state} />
       </div>
       <div className="toolbar-run">
@@ -785,7 +754,7 @@ export function Toolbar({ store, state, controller, clipPicker }: ToolbarProps) 
                   </button>
                 ))}
               {/* the browser's way into the installed app (desktopLink.ts); in a room it opens that room */}
-              {!DESKTOP_SHELL && (
+              {!window.__oipNative && (
                 <button
                   className="help-item"
                   role="menuitem"

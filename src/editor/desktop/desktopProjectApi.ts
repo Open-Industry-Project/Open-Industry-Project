@@ -1,4 +1,4 @@
-// The Electron shell's `window.oipProject` surface, typed (apps/desktop/preload.cjs is the other half,
+// The desktop shell's `window.oipProject` surface (nativeFiles.ts -> apps/native/src/project_files/,
 // kept in sync by hand). A leaf module: the folder flows (desktopProjectBridge.ts) and the
 // two-way sync (projectFolderSync.ts) both need it, and each needs the other, so the surface cannot
 // live in either without a cycle.
@@ -19,7 +19,7 @@ export interface FolderRead {
   error?: string
 }
 
-/** What the shell remembers per document (apps/desktop/folderRegistry.cjs). */
+/** What the shell remembers per document (apps/native/src/project_files/). */
 export interface FolderRecord {
   docId: string
   /** absent on a detached row: the user unlinked the project from its folder on purpose */
@@ -55,16 +55,18 @@ export interface OipProjectApi {
   readAt(root: string): Promise<FolderRead | null>
   signature(root: string): Promise<{ signature: string } | { error: string }>
   write(root: string, ops: FolderWriteOp[]): Promise<FolderWriteResult>
-  writeSync(root: string, ops: FolderWriteOp[]): FolderWriteResult
+  writeSync?(root: string, ops: FolderWriteOp[]): FolderWriteResult
   /** a new, empty project folder: under the default projects folder, or beside `beside` (a folder the app already
    *  works in - the scenes split out of an older project go next to it, projectSplit.ts) */
   createFolder(name: string, beside?: string): Promise<{ root: string } | { error: string }>
   attach(root: string): void
+  /** A script save may have changed the folder. Stop listening when this window leaves it. */
+  watchScripts?(root: string, onChange: () => void): () => void
   reveal(root: string): Promise<string>
   recall(docId: string): Promise<FolderRecord | null>
   folders(): Promise<FolderRecord[]>
   remember(docId: string, patch: FolderRecordPatch): Promise<void>
-  rememberSync(docId: string, patch: FolderRecordPatch): boolean
+  rememberSync?(docId: string, patch: FolderRecordPatch): boolean
   detach(docId: string): Promise<void>
   forget(docId: string): Promise<void>
   takePendingOpen(): Promise<string | null>
@@ -78,7 +80,7 @@ export interface OipProjectApi {
   openWindow?(docId: string): Promise<'focused' | 'opened'>
   /** Bring forward the window working in folder `root`; false when no window is. Absent on older shells. */
   focusFolder?(root: string): Promise<boolean>
-  /** A project or part file the app was launched to open, once (apps/desktop/fileOpen.cjs). Absent on older shells. */
+  /** A project or part file the app was launched to open, once. Optional. */
   takePendingFile?(): Promise<OpenedDocumentFile | null>
   /** A project or part file opened while the app runs (a double-click). Absent on older shells. */
   onOpenFile?(cb: (file: OpenedDocumentFile) => void): () => void
@@ -93,7 +95,7 @@ declare global {
   }
 }
 
-/** The desktop project API, or null when not running inside the Electron shell (i.e. the browser). */
+/** The desktop project API, or null in a browser. */
 export function getOipProjectApi(): OipProjectApi | null {
   return typeof window !== 'undefined' && window.oipProject ? window.oipProject : null
 }

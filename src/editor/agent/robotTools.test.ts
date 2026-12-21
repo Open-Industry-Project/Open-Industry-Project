@@ -13,7 +13,7 @@ import { placedRobotOf, robotStartRow, solveRobotPoseFor } from '../../core/robo
 import { buildPackage } from '../../sim/buildPackage'
 
 const DIR = new URL('../../../examples/parts/six-axis-robot/', import.meta.url)
-const ROBOT = buildPackage(JSON.parse(readFileSync(new URL('rig.json', DIR), 'utf8')) as PackageManifest, readFileSync(new URL('behavior.ts', DIR), 'utf8'))
+const ROBOT = buildPackage(JSON.parse(readFileSync(new URL('rig.json', DIR), 'utf8')) as PackageManifest, readFileSync(new URL('behavior.oips', DIR), 'utf8'))
 const AT: [number, number, number] = [2, 0, 1]
 const TURN = 0.7
 
@@ -38,10 +38,10 @@ afterEach(() => unregisterPackage(ROBOT.id))
 describe('agent robot tools', () => {
   it('teaches a waypoint by position: the row it solves puts the grip point back where the waypoint had it', async () => {
     const c = ctx()
-    const pick = await ok(c, 'get_robot_pose', { id: 'r1', waypoint: 1 })
-    const solved = await ok(c, 'solve_robot_pose', { id: 'r1', target: pick.grip, down: false, from: 0 })
+    const pick = await ok(c, 'robot_pose', { id: 'r1', waypoint: 1 })
+    const solved = await ok(c, 'robot_pose', { id: 'r1', target: pick.grip, down: false, from: 0 })
     expect(solved.reached).toBe(true)
-    const back = await ok(c, 'get_robot_pose', { id: 'r1', row: solved.row })
+    const back = await ok(c, 'robot_pose', { id: 'r1', row: solved.row })
     expect(dist(back.grip as number[], pick.grip as number[])).toBeLessThan(0.002)
     expect(solved.columns).toEqual(['j1 °', 'j2 °', 'j3 °', 'j4 °', 'j5 °', 'j6 °'])
   })
@@ -50,10 +50,10 @@ describe('agent robot tools', () => {
     const c = ctx()
     // 1.6 m out along the robot's own +X at 0.9 m high, in world coordinates
     const target = [AT[0] + 1.6 * Math.cos(TURN), 0.9, AT[2] - 1.6 * Math.sin(TURN)]
-    const solved = await ok(c, 'solve_robot_pose', { id: 'r1', target })
+    const solved = await ok(c, 'robot_pose', { id: 'r1', target })
     expect(solved.reached).toBe(true)
     expect(solved.tiltDeg as number).toBeLessThan(1)
-    const back = await ok(c, 'get_robot_pose', { id: 'r1', row: solved.row })
+    const back = await ok(c, 'robot_pose', { id: 'r1', row: solved.row })
     expect(dist(back.grip as number[], target)).toBeLessThan(0.002)
     expect(back.tiltFromDownDeg as number).toBeLessThan(1)
   })
@@ -63,10 +63,10 @@ describe('agent robot tools', () => {
     const target = [AT[0] + 1.6 * Math.cos(TURN), 0.9, AT[2] - 1.6 * Math.sin(TURN)]
     const yaws: number[] = []
     for (const yawDeg of [20, 110]) {
-      const solved = await ok(c, 'solve_robot_pose', { id: 'r1', target, yawDeg })
+      const solved = await ok(c, 'robot_pose', { id: 'r1', target, yawDeg })
       expect(solved.reached).toBe(true)
       expect(Math.abs((solved.yawDeg as number) - yawDeg)).toBeLessThan(1)
-      const back = await ok(c, 'get_robot_pose', { id: 'r1', row: solved.row })
+      const back = await ok(c, 'robot_pose', { id: 'r1', row: solved.row })
       expect(dist(back.grip as number[], target)).toBeLessThan(0.002)
       expect(back.tiltFromDownDeg as number).toBeLessThan(1)
       yaws.push(back.yawDeg as number)
@@ -76,29 +76,29 @@ describe('agent robot tools', () => {
 
   it('keeps the arm in the configuration of its start: the elbow and the wrist stay on their side wherever it reaches', async () => {
     const c = ctx()
-    const start = (await ok(c, 'get_robot_pose', { id: 'r1' })).row as number[]
+    const start = (await ok(c, 'robot_pose', { id: 'r1' })).row as number[]
     const side = (row: number[]) => [Math.sign(row[2]!), Math.sign(row[4]!)]
     // points all round the robot, behind its idle pose as well as in front, so the base swings up to a half turn
     const at = (out: number, around: number, high: number) => [AT[0] + out * Math.cos(TURN + around), high, AT[2] - out * Math.sin(TURN + around)]
     for (const [out, around, high] of [[1.6, 0, 0.9], [1.4, 1.2, 0.6], [1.2, -2, 1.2], [1.8, 3, 0.8]]) {
-      const solved = await ok(c, 'solve_robot_pose', { id: 'r1', target: at(out!, around!, high!) })
+      const solved = await ok(c, 'robot_pose', { id: 'r1', target: at(out!, around!, high!) })
       expect(solved, JSON.stringify([out, around, high, solved.missMm, solved.note])).toMatchObject({ reached: true, configuration: 'kept' })
       expect(side(solved.row as number[])).toEqual(side(start))
     }
     // close in and low, this configuration's elbow would bend past its limit: the answer is another configuration,
     // and says it changed for reach
     const close = at(1.0, -0.6, 0.4)
-    const switched = await ok(c, 'solve_robot_pose', { id: 'r1', target: close })
+    const switched = await ok(c, 'robot_pose', { id: 'r1', target: close })
     expect(switched).toMatchObject({ reached: true, configuration: 'changed', changedFor: 'reach' })
     expect(side(switched.row as number[])).not.toEqual(side(start))
   })
 
   it('says when a point is out of reach, and refuses a part that is not a robot', async () => {
     const c = ctx()
-    const far = await ok(c, 'solve_robot_pose', { id: 'r1', target: [AT[0] + 20, 1, AT[2]] })
+    const far = await ok(c, 'robot_pose', { id: 'r1', target: [AT[0] + 20, 1, AT[2]] })
     expect(far.reached).toBe(false)
     expect(far.note).toMatch(/not reachable/)
-    const r = await callAgentTool(c, 'solve_robot_pose', { id: 'nope', target: [0, 0, 0] })
+    const r = await callAgentTool(c, 'robot_pose', { id: 'nope', target: [0, 0, 0] })
     expect(r.ok).toBe(false)
   })
 })
@@ -149,7 +149,7 @@ describe('core robot IK', () => {
   })
 })
 
-describe('import_robot', () => {
+describe('import_asset (URDF/xacro)', () => {
   const URDF = `<robot name="boxarm">
     <link name="base"><visual><geometry><box size="0.2 0.2 0.2"/></geometry></visual></link>
     <link name="arm"><visual><geometry><box size="0.5 0.05 0.05"/></geometry></visual></link>
@@ -163,17 +163,17 @@ describe('import_robot', () => {
 
   it('makes a robot part from a URDF read by the desktop shell, ready to place', async () => {
     const c = { ...ctx(), shell: shell(URDF) } as unknown as AgentToolContext
-    const r = await ok(c, 'import_robot', { path: '/robots/boxarm/urdf/r.urdf' })
+    const r = await ok(c, 'import_asset', { path: '/robots/boxarm/urdf/r.urdf' })
     expect(r).toMatchObject({ name: 'boxarm', links: 3, robot: { waypointColumns: ['yaw °'], gripPoint: 'gripper', tools: true } })
-    const placed = await ok(c, 'add_part', { package: r.id, position: [0, 0, 0] })
+    const placed = ((await ok(c, 'apply_edits', { edits: [{ op: 'add', package: r.id, position: [0, 0, 0] }] })).results as Record<string, unknown>[])[0]!
     expect(placed.id).toBeTruthy()
   })
 
   it('expands xacro, naming a missing include, and refuses a robot without the desktop app', async () => {
     const c = { ...ctx(), shell: shell('<robot xmlns:xacro="x"><xacro:include filename="a.xacro"/></robot>') } as unknown as AgentToolContext
-    const r = await callAgentTool(c, 'import_robot', { path: '/robots/r.urdf' })
+    const r = await callAgentTool(c, 'import_asset', { path: '/robots/r.urdf' })
     expect(r.ok ? '' : r.error).toMatch(/could not expand r\.urdf: the file urdf\/a\.xacro is not in the folder/)
-    const none = await callAgentTool(ctx(), 'import_robot', { path: '/robots/r.urdf' })
+    const none = await callAgentTool(ctx(), 'import_asset', { path: '/robots/r.urdf' })
     expect(none.ok ? '' : none.error).toMatch(/desktop app/)
   })
 
@@ -193,11 +193,11 @@ describe('import_robot', () => {
       { path: 'kit/config/k2/d.yaml', bytes: enc('reach: 0.5') },
     ]
     const c = { ...ctx(), shell: { readModel: async () => ({ name: 'kit.urdf.xacro', bytes: files[1]!.bytes, files, root: 'kit/urdf/kit.urdf.xacro' }) } } as unknown as AgentToolContext
-    const asked = await callAgentTool(c, 'import_robot', { path: '/ws/kit/urdf/kit.urdf.xacro' })
+    const asked = await callAgentTool(c, 'import_asset', { path: '/ws/kit/urdf/kit.urdf.xacro' })
     expect(asked.ok ? '' : asked.error).toMatch(/model is 'none'.*args \{ "model": one of k1, k2 \}/)
-    const r = await ok(c, 'import_robot', { path: '/ws/kit/urdf/kit.urdf.xacro', args: { model: 'k2' } })
+    const r = await ok(c, 'import_asset', { path: '/ws/kit/urdf/kit.urdf.xacro', args: { model: 'k2' } })
     expect(r).toMatchObject({ name: 'kit (k2)', args: { model: 'k2', tip: 'false' }, switches: { tip: false }, robot: { waypointColumns: ['yaw °'] } })
-    const tipped = await ok(c, 'import_robot', { path: '/ws/kit/urdf/kit.urdf.xacro', args: { model: 'k2', tip: 'true' } })
+    const tipped = await ok(c, 'import_asset', { path: '/ws/kit/urdf/kit.urdf.xacro', args: { model: 'k2', tip: 'true' } })
     expect(tipped).toMatchObject({ name: 'kit (k2, tip)', links: 4, switches: { tip: true } })
   })
 })

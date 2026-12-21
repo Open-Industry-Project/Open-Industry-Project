@@ -6,7 +6,7 @@
  * menu item or a palette hit that silently advances a setting tells you nothing about where you
  * landed, and getting from 1x to 8x meant clicking four times with no way to ask for 8x directly.
  *
- * 8x is the top rung. Fidelity is not the limit - the loop feeds Jolt the scene's fixed
+ * 8x is the top rung. Fidelity is not the limit - the loop feeds the solver the scene's fixed
  * step dt and just runs more steps (sim/worker.ts), so a boosted run is exact at any rung - CPU is:
  * holding Nx needs hz*N steps/s, and the demo scene's ~1.3 ms/step at 60 Hz puts 8x at roughly two
  * thirds of the worker (a 240 Hz scene gets there at 2x). Past that the worker saturates on any real scene and quietly sheds backlog, so a higher

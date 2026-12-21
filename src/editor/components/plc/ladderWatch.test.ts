@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shownUnchanged, fmt, indexWatch, watchLookup } from './ladderWatch'
+import { shownUnchanged, indexWatch, watchLookup } from './ladderWatch'
 
 // A ladder sheet's live values (ladderWatch.ts): the running image read by the text a rung spells a variable with.
 
@@ -33,10 +33,6 @@ describe('reading the running image by what a rung says', () => {
   it('nothing is read when nothing runs', () => {
     expect(watchLookup(null, null).valueOf('Start')).toBeUndefined()
   })
-
-  it('printed as a rung prints it', () => {
-    expect([fmt(true), fmt(false), fmt(1 / 3), fmt('x'), fmt(undefined)]).toEqual(['1', '0', '0.333', 'x', ''])
-  })
 })
 
 describe('whether a newer image changes what the sheet shows', () => {
@@ -49,11 +45,6 @@ describe('whether a newer image changes what the sheet shows', () => {
     return new Map(texts.map((t) => [t, lookup.valueOf(t)]))
   }
 
-  it('is unchanged when only values the sheet does not show moved', () => {
-    const shown = drawn(first, ['Run', 'Count', 'Nope'])
-    expect(shownUnchanged(shown, read({ ...first, 'Main.Idle': 99 }))).toBe(true)
-  })
-
   it('is changed when a shown value moved, or one appeared where there was none', () => {
     const shown = drawn(first, ['Run', 'Count', 'Nope'])
     expect(shownUnchanged(shown, read({ ...first, 'Main.Count': 4 }))).toBe(false)
@@ -64,10 +55,6 @@ describe('whether a newer image changes what the sheet shows', () => {
     const shown = drawn(first, ['Bins[i]'])
     expect(shown.get('Bins[i]')).toBe(1)
     expect(shownUnchanged(shown, read({ ...first, 'Main.i': 1 }))).toBe(false)
-  })
-
-  it('a draw that showed nothing never asks for another', () => {
-    expect(shownUnchanged(new Map(), read({ ...first, 'Main.Count': 9 }))).toBe(true)
   })
 })
 

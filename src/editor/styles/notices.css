@@ -242,18 +242,21 @@
   justify-content: space-between;
 }
 
-/* custom-part build-failure toasts (PartBuildToast); bottom-left so they never collide with the
-   bottom-right update toast. Newest stacks on top. */
-.part-build-toasts {
+/* Keep the compatibility notice visible above save messages and build errors. */
+.editor-toasts {
   position: fixed;
   bottom: 16px;
   left: 16px;
+  z-index: 50;
+  max-width: min(360px, calc(100vw - 32px));
+  pointer-events: none; /* container is just a stack; each toast re-enables its own pointer events */
+}
+
+.editor-toasts,
+.part-build-toasts {
   display: flex;
   flex-direction: column-reverse;
   gap: 8px;
-  z-index: 50;
-  max-width: 360px;
-  pointer-events: none; /* container is just a stack; each toast re-enables its own pointer events */
 }
 
 .part-build-toast {
@@ -329,6 +332,12 @@
 
 .part-build-toast-close:hover {
   color: var(--text);
+}
+
+.compatibility-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
 }
 
 /* sticky autosave-failure banner (AutosaveBanner). Top-centre and red, not bottom-corner amber like the

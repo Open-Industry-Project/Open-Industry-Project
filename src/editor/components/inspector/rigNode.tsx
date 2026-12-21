@@ -13,7 +13,7 @@ import { behaviorMentions } from '../../../core/parts/partPackage'
 import { linkCollisionBox } from '../../../core/rig/rigPose'
 import { partLinkOwnership } from '../../../core/rig/rigLinkOwnership'
 import type { LinkFieldOwner, LinkNote } from '../../../core/rig/rigLinkOwnership'
-import { AUTHORABLE_SHAPE_KINDS, canDeleteRigNode, convertShape, isAuthorableShapeKind, shapeLabel } from '../../rigTree'
+import { AUTHORABLE_SHAPE_KINDS, canDeleteRigNode, convertShape, hasScriptChild, isAuthorableShapeKind, shapeLabel } from '../../rigTree'
 import { keptNodes, movingPartCentre, reparentTargets, rigPivot, splitSourcesFor } from '../../rigSplit'
 import { drawnElsewhere, meshLinkBox, parseGlb } from '../../../core/glbBox'
 import { canSpin, canTwoPositions, DEFAULT_STROKE_TIME, hasGripTag, magazineTagOf, readJointPlcConfig, type JointPlcMode } from '../../jointPlcControl'
@@ -33,7 +33,6 @@ import {
   isUsdFile,
   missingUsdLayers,
   USD_TEXTURE_SIZES,
-  usdFolderOf,
   usdRootCandidates,
   type UsdDetail,
   type UsdImportOptions,
@@ -55,6 +54,8 @@ const M = defineMessages('inspector.rigNode', {
   noteArrayWorld: 'This node is repeated on a world-wide pitch along X, so butted conveyors line up; moving it along X pulls the copies off that pitch.',
   noteArray: 'This node is repeated; moving it moves every copy.',
   noteDrawn: "The part's script draws on this node: the drawing moves with it, but its shape is the script's.",
+  noteScripted: 'Edit this node in the geometry block of behavior.oips.',
+  scriptedDescendant: 'This node contains geometry from behavior.oips. Move or remove it there first.',
   importing: 'Importing {file}…',
   imported: 'Imported {file}.',
   importedWarn: 'Imported {file}. {warning}',
@@ -333,14 +334,18 @@ export function RigNodePanel({
   // lengths are stored in metres and shown in the scene's Length by the fields; a 1 mm arrow step suits part-sized nodes
   const lenStep = 0.001
   // a part needs one node (controller.deleteRigNode refuses to empty a rig, as the scene tree's Delete does)
-  const pkgGeometry = getPackage(part.packageId)?.geometry
+  const ownPkg = getPackage(part.packageId)
+  const pkgGeometry = ownPkg?.geometry
   // the joint's name is renamable here only while the behavior never mentions it (controller.renameRigJoint)
-  const jointMentioned = !!joint && behaviorMentions(getPackage(part.packageId)?.behavior ?? '', joint.name)
+  const jointMentioned = !!joint && behaviorMentions(ownPkg?.behavior ?? '', joint.name)
   // Who owns which field (core linkFieldOwnership, held to the resolver by linkOwnership.test.ts): a field the part
   // sets itself is read-only here and says what sets it - an edit to it would be overwritten - and what is true of
   // the node without owning a field (a joint, an array, the script drawing on it) is a line below.
-  const ownPkg = getPackage(part.packageId)
   const own = ownPkg ? partLinkOwnership(ownPkg, link.name, part.params) : null
+  const canWritePlc = editable && !ownPkg?.scriptLinks?.length
+  const editLink = editable && !own?.scripted
+  const scriptChild = ownPkg && hasScriptChild(ownPkg, link.name)
+  const editPivot = editLink && !(link.shape.kind === 'frame' && scriptChild)
   const ownerName = (o: LinkFieldOwner | null | undefined): string | undefined => {
     if (!o) return undefined
     if (o.by === 'aim') return t(M.aimsAt, { target: o.target })
@@ -380,6 +385,7 @@ export function RigNodePanel({
   const [jointNameMsg, setJointNameMsg] = useState<string | null>(null)
   // deleting takes the node's subtree, so a root holding every node can't go either (rigTree canDeleteRigNode)
   const onlyNode = pkgGeometry?.kind === 'rig' && !canDeleteRigNode(pkgGeometry, link.name)
+  const protectedNode = !!ownPkg?.scriptLinks?.length && pkgGeometry?.kind === 'rig' && !canDeleteRigNode(pkgGeometry, link.name, ownPkg.scriptLinks)
   const row = (key: string, value: string, tip?: string) => (
     <div className="rig-joint" title={tip}>
       <span className="rig-joint-name">{key}</span>
@@ -504,26 +510,31 @@ export function RigNodePanel({
       setConverting(false)
     }
   }
-  // A lone USD layer, before anything is converted. On the desktop its folder is read with it, so the model comes
-  // whole; in a browser, which reads only what it was handed, whatever it pulls in that is missing is counted, and
+  // A lone USD layer, before anything is converted: count any external layers it pulls in that are missing, so
   // the panel asks for the folder rather than converting an index into nothing.
   const completeLoneUsd = async (file: File): Promise<void> => {
     const still = (p: UsdPick | null): p is UsdPick => !!p && !p.folder && p.root === file.name
-    const desktop = await usdFolderOf(file).catch(() => null)
-    if (desktop) {
-      setUsdPick((p) => (still(p) ? { files: desktop.files, roots: [desktop.root], root: desktop.root, label: desktop.folder, bytes: 0, folder: true, missing: 0 } : p))
-      return
-    }
     const missing = await missingUsdLayers(new Map([[file.name, file]]), file.name)
     setUsdPick((p) => (still(p) ? { ...p, missing } : p))
   }
   const onPickFolder = (e: ReactChangeEvent<HTMLInputElement>): void => {
     const picked = [...(e.target.files ?? [])]
     e.target.value = ''
-    if (picked.length === 0 || !controller) return
-    // keyed as the reader resolves them: each file's path inside the picked folder
-    const files = new Map<string, Blob>(picked.map((f) => [f.webkitRelativePath || f.name, f]))
+    if (picked.length === 0) return
     const folder = (picked[0]!.webkitRelativePath || picked[0]!.name).split('/')[0]!
+    takeUsdFolder(new Map(picked.map((f) => [f.webkitRelativePath || f.name, f])), folder)
+  }
+  const pickUsdFolder = async (): Promise<void> => {
+    const host = window.__oipNative
+    if (!host?.pickFolder) return folderRef.current?.click()
+    const dir = await host.pickFolder()
+    if (!dir) return
+    const { droppedFolderFiles } = await import('../../parts/urdfPartImport')
+    takeUsdFolder(await droppedFolderFiles([dir]), dir.name)
+  }
+  // `files` are keyed as the reader resolves them: each by its path from the folder's name on
+  const takeUsdFolder = (files: Map<string, Blob>, folder: string): void => {
+    if (!controller) return
     const roots = usdRootCandidates([...files.keys()])
     if (roots.length === 0) {
       setMsg(t(M.usdNoModelInFolder, { name: folder }))
@@ -762,7 +773,8 @@ export function RigNodePanel({
           : t(M.rigNodeCopies, { count: placedCopies, part: partDisplayName(part, [part]) })}
       </p>
       <Fold title={t(M.link)} path="Link" collapsed={folds} toggle={toggle}>
-        {editable && parentOptions.length > 1 ? (
+        {own?.scripted && <p className="inspector-hint rig-owned">{t(M.noteScripted)}</p>}
+        {editLink && parentOptions.length > 1 ? (
           <label className="field">
             <span className="field-label" title={t(M.parentTip)}>
               {t(M.parent)}
@@ -798,7 +810,7 @@ export function RigNodePanel({
               decimals={3}
               step={lenStep}
               entryUnit="m"
-              disabled={!editable || !!own?.offset[axis]}
+              disabled={!editLink || !!own?.offset[axis]}
               onCommit={(v) => setOffset(axis, v)}
             />
           ))}
@@ -838,7 +850,7 @@ export function RigNodePanel({
               value={(rot[axis]! * 180) / Math.PI}
               decimals={1}
               step={1}
-              disabled={!editable || !!own?.rotation}
+              disabled={!editLink || !!own?.rotation}
               onCommit={(v) => setRotation(axis, v)}
             />
           ))}
@@ -867,7 +879,7 @@ export function RigNodePanel({
             <select
               className="rig-select"
               value={s.kind}
-              disabled={!editable}
+              disabled={!editLink}
               title={t(M.kindSelectTip)}
               onChange={(e) => {
                 if (isAuthorableShapeKind(e.target.value)) setShape(convertShape(s, e.target.value, linkCollisionBox(link)))
@@ -900,7 +912,7 @@ export function RigNodePanel({
                 step={lenStep}
                 min={0.001}
                 badge={ownerName(own?.boxSize?.[i])}
-                disabled={!editable || !!own?.boxSize?.[i]}
+                disabled={!editLink || !!own?.boxSize?.[i]}
                 onCommit={(v) => {
                   const size: [number, number, number] = [s.size[0], s.size[1], s.size[2]]
                   size[i] = Math.max(0.001, v)
@@ -912,8 +924,8 @@ export function RigNodePanel({
         )}
         {s.kind === 'cylinder' && (
           <Fold title={t(M.cylinder, { unit: lengthUnit })} path="Shape/Cylinder" depth={1} collapsed={folds} toggle={toggle}>
-            <NumberField label={t(M.radius)} unit="m" tooltip={t(M.cylinderRadiusTip)} value={s.radius} decimals={3} step={lenStep} min={0.001} badge={ownerName(own?.cylinder?.radius)} disabled={!editable || !!own?.cylinder?.radius} onCommit={(v) => setShape({ ...s, radius: Math.max(0.001, v) })} />
-            <NumberField label={t(M.height)} unit="m" tooltip={t(M.cylinderHeightTip)} value={s.height} decimals={3} step={lenStep} min={0.001} badge={ownerName(own?.cylinder?.height)} disabled={!editable || !!own?.cylinder?.height} onCommit={(v) => setShape({ ...s, height: Math.max(0.001, v) })} />
+            <NumberField label={t(M.radius)} unit="m" tooltip={t(M.cylinderRadiusTip)} value={s.radius} decimals={3} step={lenStep} min={0.001} badge={ownerName(own?.cylinder?.radius)} disabled={!editLink || !!own?.cylinder?.radius} onCommit={(v) => setShape({ ...s, radius: Math.max(0.001, v) })} />
+            <NumberField label={t(M.height)} unit="m" tooltip={t(M.cylinderHeightTip)} value={s.height} decimals={3} step={lenStep} min={0.001} badge={ownerName(own?.cylinder?.height)} disabled={!editLink || !!own?.cylinder?.height} onCommit={(v) => setShape({ ...s, height: Math.max(0.001, v) })} />
           </Fold>
         )}
         {s.kind === 'cone' && (
@@ -990,7 +1002,7 @@ export function RigNodePanel({
                 type="button"
                 className="array-add"
                 data-testid="merge-piece"
-                disabled={!editable}
+                disabled={!editable || scriptChild}
                 title={t(M.mergeBackTip, { node: link.shape.keepNode ?? '', source: mergeSource.name })}
                 onClick={() => controller?.rig.mergeRigPiece(part.packageId, link.name)}
               >
@@ -1121,7 +1133,7 @@ export function RigNodePanel({
                           decimals={3}
                           step={lenStep}
                           entryUnit="m"
-                          disabled={!editable}
+                          disabled={!editPivot}
                           onCommit={(v) => {
                             const p: [number, number, number] = [pivot[0], pivot[1], pivot[2]]
                             p[axis] = v
@@ -1131,7 +1143,7 @@ export function RigNodePanel({
                       ))}
                     </VectorRow>
                     <div className="rig-script-actions">
-                      <button type="button" className="array-add" data-testid="pivot-centre" disabled={!editable} title={t(M.pivotCentreTip)} onClick={centrePivot}>
+                      <button type="button" className="array-add" data-testid="pivot-centre" disabled={!editPivot} title={t(M.pivotCentreTip)} onClick={centrePivot}>
                         {t(M.pivotCentre)}
                       </button>
                     </div>
@@ -1156,7 +1168,7 @@ export function RigNodePanel({
                     className="rig-select"
                     data-testid="plc-control"
                     value={plcMode?.mode ?? 'none'}
-                    disabled={!editable}
+                    disabled={!canWritePlc}
                     onChange={(e) => setPlcControl(e.target.value === 'twoPositions' ? { mode: 'twoPositions', time: DEFAULT_STROKE_TIME } : e.target.value === 'spin' ? { mode: 'spin' } : e.target.value === 'position' ? (spinServo ? { mode: 'position' } : { mode: 'position', time: DEFAULT_STROKE_TIME }) : null)}
                   >
                     <option value="none">{t(M.plcNone)}</option>
@@ -1217,8 +1229,8 @@ export function RigNodePanel({
         )}
 
       </Fold>
-      <GripAreaSection part={part} link={link} controller={controller} gripPlc={hasGripTag(plcConfig, link.name)} folds={folds} toggle={toggle} />
-      <MagazineSection part={part} link={link} controller={controller} plc={magazineTagOf(plcConfig, link.name)} folds={folds} toggle={toggle} />
+      <GripAreaSection part={part} link={link} controller={controller} canWritePlc={canWritePlc} gripPlc={hasGripTag(plcConfig, link.name)} folds={folds} toggle={toggle} />
+      <MagazineSection part={part} link={link} controller={controller} canWritePlc={canWritePlc} canRemove={editable && !onlyNode && !protectedNode} plc={magazineTagOf(plcConfig, link.name)} folds={folds} toggle={toggle} />
       <Fold title={t(M.node)} path="Node" collapsed={folds} toggle={toggle}>
         <label className="field">
           <span className="field-label" title={t(M.newNodeTip)}>
@@ -1249,8 +1261,8 @@ export function RigNodePanel({
           <button
             type="button"
             className="array-add"
-            disabled={!editable || onlyNode}
-            title={t(onlyNode ? M.onlyNodeTip : M.deleteNodeTip)}
+            disabled={!editable || onlyNode || protectedNode}
+            title={t(own?.scripted ? M.noteScripted : protectedNode ? M.scriptedDescendant : onlyNode ? M.onlyNodeTip : M.deleteNodeTip)}
             onClick={() => controller?.deleteRigNode(part.packageId, link.name)}
           >
             {t(M.deleteNode)}
@@ -1260,7 +1272,7 @@ export function RigNodePanel({
           <button
             type="button"
             className="array-add"
-            disabled={!editable || converting}
+            disabled={!editLink || converting}
             title={t(M.importTip)}
             onClick={() => fileRef.current?.click()}
           >
@@ -1274,7 +1286,7 @@ export function RigNodePanel({
             onChange={onPickModel}
             data-testid="model-file-input"
           />
-          {/* webkitdirectory is not in React's input attributes; every browser and Electron read it */}
+          {/* webkitdirectory is not in React's input attributes; browsers and CEF read it */}
           <input ref={folderRef} type="file" style={{ display: 'none' }} onChange={onPickFolder} data-testid="usd-folder-input" {...{ webkitdirectory: '' }} />
         </div>
         {usdPick && (
@@ -1295,7 +1307,7 @@ export function RigNodePanel({
                   {t(M.usdNeedsFolder, { count: usdPick.missing })}
                 </p>
                 <div className="rig-script-actions">
-                  <button type="button" className="array-add" data-testid="usd-pick-folder" title={t(M.usdPickFolderTip)} onClick={() => folderRef.current?.click()}>
+                  <button type="button" className="array-add" data-testid="usd-pick-folder" title={t(M.usdPickFolderTip)} onClick={() => void pickUsdFolder()}>
                     {t(M.usdPickFolder)}
                   </button>
                   <button type="button" className="array-add" onClick={() => setUsdPick(null)}>

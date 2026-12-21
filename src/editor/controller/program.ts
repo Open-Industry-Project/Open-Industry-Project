@@ -4,21 +4,37 @@
 // and the link-side hooks come in as narrow dependencies (ProgramDeps).
 
 import { controllerOf, controllerTag, partsForController } from '../../core/io/controllerTag'
-import { isWideDigits, lazyTable, watchBit, watchGiven, watchHoldsBits, watchReadOnly } from '../../core/watchTable'
+import { defineMessages, t } from '../../core/i18n'
+import {
+  isWideDigits, lazyTable, markWatchKinds, memoryTable, overlayTable, WATCH_KIND,
+  watchBit, watchBitWidth, watchGiven, watchHoldsBits, watchKind, watchReadOnly, wideValue,
+} from '../../core/watchTable'
 import type { SceneJSON } from '../../core/types'
+import type { ControllerLink } from '../../core/controller'
+import type { ControllerRun } from '../../plc/controller'
+import type { WiredBindings } from '../../plc/link/plcLink'
+import { bindMachines, distributed } from '../../plc/machineControllers'
+import { machineParameterInputs } from '../../plc/machineParameters'
 import type { PlcFault, SimClient } from '../../sim/client'
 import { commsTags, ControllerError, controllerRuns, LocalPlcLink, runnableSource, StError, unhandledProgramTags } from '../../plc'
 import type { TagValue } from '../../plc'
 // deep import: the wiring check is a checker, not part of the runtime PLC surface the barrel exposes
 import { checkWiring, wiredBindings } from '../../plc/wiring'
-import { moduleDeclarations, type PlcModule } from '../../plc/moduleProgram'
+import { assertMachineAssembly } from '../../plc/machineInterfaces'
+import { moduleDeclarations, moduleHolds, type PlcModule } from '../../plc/moduleManifest'
+import { watchKindOf } from '../../core/watchTable'
 import { plcModuleOf } from '../program/plcModule'
 import { withWatchValue } from '../../core/watchKeys'
-import { moduleHolds } from '../../plc/moduleProgram'
 import { attachedProgram, programRefusal } from '../program/programReload'
 import type { AttachedProgram } from '../program/programReload'
 import type { PublishedProgram } from '../links/opcUaServer'
 import type { EditorController } from '../controller'
+
+const M = defineMessages('plcOperate', {
+  integer: '{name} needs an integer from {lo} to {hi}.',
+})
+
+type Watch = Readonly<Record<string, TagValue>>
 
 /** Snapshot of the attached ST program's bind/compile result, mirrored into the ST editor
  *  panel for display. `attached` is true while a program is driving the running sim. */
@@ -66,6 +82,7 @@ export class ProgramState {
   runningModule: PlcModule | null = null
   // the last attach failed to compile (or its controller table did), whatever still runs: see programAttachFailure
   attachFailed = false
+  applying = false
   /** the attached program's last runtime fault, with the source it ran, until a program attaches again: the
    *  status line clears on Stop, and this is what the Problems dock keeps (see EditorController.plcFault) */
   fault: (PlcFault & { source: string }) | null = null
@@ -73,13 +90,13 @@ export class ProgramState {
   // Each controller the simulator runs, kept so a scene edit mid-run can re-bind it (rebindProgram): its program as
   // declared, and the bindings last shipped. The default controller's has controller null; another one's binds to the
   // parts' tags that name it (core/io/controllerTag.ts partsForController).
-  runs: { controller: string | null; declared: LocalPlcLink; shipped: string }[] = []
+  runs: { controller: string | null; declared: LocalPlcLink; wired: WiredBindings; machinePlc?: string }[] = []
   // the validation compile's initial variable image, shown by the watch getters until the first
   // worker frame carries live state (or indefinitely for a program attached while not running)
   seedWatch: Readonly<Record<string, TagValue>> | null = null
   // Output ownership, mirrored for the editor's own UI (the pilot "In auto" prompt): the tag keys the
   // attached program drives (its outputs, declared or bound by wiring): the same set shipped to the worker as
-  // setDrivenTags. Static per attach; drivenRev bumps on attach/detach so per-frame consumers can memoize.
+  // setDrivenTags. drivenRev bumps on attach, rebind and detach so per-frame consumers can memoize.
   // Three parts make it, each set by its own owner so none overwrites another: what the default controller drives (the
   // program here, or the external PLC run instead of it), what the named controllers the simulator runs drive, and
   // what the named controllers' links drive (`Cell2::...`, controller/plcLinks.ts).
@@ -114,11 +131,11 @@ export interface OtherRun {
 }
 
 /** One controller's program bound to the parts as it sees them: its own tags, without its name (partsForController). */
-function bindRun(parts: SceneJSON['parts'], controller: string | null, source: string, module?: PlcModule) {
+function bindRun(parts: SceneJSON['parts'], controller: string | null, source: string, module?: PlcModule, links?: ControllerLink[], parameters?: Record<string, TagValue>) {
   // (a module is read here and not run: one that never returns would stop the page)
   const declared = new LocalPlcLink(module ? moduleDeclarations(module.manifest) : source)
   const seen = controller === null ? parts : partsForController(parts, controller)
-  const wired = wiredBindings(seen, declared)
+  const wired = wiredBindings(seen, declared, links, parameters)
   const link = declared.withBindings(wired)
   return { controller, source, module, declared, wired, link, seen }
 }
@@ -152,24 +169,66 @@ function shipAllDriven(p: ProgramState, sim: SimClient): void {
   sim.setDrivenTags(all)
 }
 
+/** Retain unlisted elements and their declared widths before the first live
+ * frame. Module declarations supply types without executing the module. */
+function initialWatch(links: readonly LocalPlcLink[]): Watch {
+  return lazyTable(() => {
+    let all: Watch | undefined
+    for (const link of links) {
+      const plan = link.watchPlan()
+      const table = plan ? memoryTable(plan.layout, plan.memory) : link.watch
+      if (!plan) markWatchKinds(table, key => {
+        const type = link.varInfo(key)?.type
+        return type && type !== 'ENUM' ? watchKindOf(type) : undefined
+      })
+      all = all ? overlayTable(all, table) : table
+    }
+    return all ?? {}
+  })
+}
+
+export function programWatch(p: ProgramState, live?: Watch): Watch | null {
+  if (!p.plcAttached) return null
+  if (live && p.seedWatch) markWatchKinds(live, p.seedWatch)
+  return live ?? p.seedWatch
+}
+
 export function runProgram(
   p: ProgramState,
   ec: ProgramDeps,
   source: string | null,
-  opts?: { periodSec?: number; module?: PlcModule },
+  opts?: { periodSec?: number; module?: PlcModule; main?: ControllerRun },
   others: readonly OtherRun[] = [],
 ): { unbound: string[]; unwired: string[]; warnings: string[] } {
   // The program's own tags a part is wired to by name connect too, not only its VAR_INPUT / VAR_OUTPUT,
   // with the parts saying which way (plc/wiring.ts wiredBindings). Worked out here, where the scene is,
   // and shipped with the source so the worker's link binds exactly what these warnings describe. Each controller
   // binds to its own tags, and what is said about them names it.
-  const parts = ec.store.getState().scene.parts
-  const built = [...(source !== null ? [bindRun(parts, null, source, opts?.module)] : []), ...others.map((o) => bindRun(parts, o.controller, o.source))]
+  const state = ec.store.getState()
+  const parts = state.scene.parts
+  const links = opts?.module ? undefined : state.controller?.links
+  const line = source !== null && opts?.main && state.controller && distributed(state.controller)
+    ? bindMachines(opts.main, state.controller, parts) : null
+  const parameters = opts?.module ? undefined : line ? line.wired.parameters : machineParameterInputs(state.controller)
+  const primary = source !== null && !line ? bindRun(parts, null, source, opts?.module, links, parameters) : null
+  if (!line && !opts?.module) assertMachineAssembly(parts, state.controller, primary?.declared ?? null)
+  const regular = [...(primary ? [primary] : []), ...others.map(o => bindRun(parts, o.controller, o.source))]
+  // Check all machine tags together. A machine on the other end of a link
+  // is a consumer, and its variables must be visible in the initial watch.
+  const built = line ? [...regular, {
+    controller: null,
+    seen: parts,
+    link: {
+      inputs: line.bound.flatMap(l => l.inputs), outputs: line.bound.flatMap(l => l.outputs),
+      links: line.links, declaredKind: line.surface.declaredKind, aliases: line.surface.aliases,
+      get watch() { return line.surface.watch },
+    },
+  }] : regular
   const unbound: string[] = []
   const unwired: string[] = []
   const warnings: string[] = []
   for (const b of built) {
-    const missing = unhandledProgramTags(b.seen, b.link)
+    const missing = unhandledProgramTags(b.seen, b.link, b.controller === null ? parameters : undefined)
     unbound.push(...missing.unbound.map((n) => onController(b.controller, n)))
     unwired.push(...missing.unwired.map((n) => onController(b.controller, n)))
     // The direction/type-aware half (plc/wiring.ts). unbound/unwired only ask whether a name is
@@ -177,20 +236,17 @@ export function runProgram(
     // behave wrong: two parts driving one tag (last writer wins, by part order), one tag declared as
     // two types, a BOOL wired to a numeric program var. Folded into `warnings` - the panel already
     // renders that list, and a wiring problem is the same kind of "this will not do what you meant".
-    for (const w of checkWiring(b.seen, b.link).problems) {
+    const deviceNames = b.controller === null ? state.controller?.devices?.map(d => d.name) : undefined
+    for (const w of checkWiring(b.seen, b.link, deviceNames).problems) {
       warnings.push(`${w.severity === 'error' ? 'Wiring error' : 'Wiring'} - ${onController(b.controller, w.tag)}: ${w.message}`)
     }
   }
   shipDriven(p, ec.sim, built)
-  // Every controller's variables are one table, the default controller's own names winning over another's copy.
-  // Built when it is read: it is every value the programs hold (a third of a second on an 800-part line), it stands
-  // only until the first frame, and nothing reads it then unless a view of the program is open or a force is held.
-  const watch = lazyTable(() => {
-    const all: Record<string, TagValue> = {}
-    for (const b of built) if (b.controller !== null) Object.assign(all, b.link.watch)
-    for (const b of built) if (b.controller === null) Object.assign(all, b.link.watch)
-    return all
-  })
+  // The default controller wins when controllers share a global name.
+  const watch = initialWatch([
+    ...regular.filter(b => b.controller !== null).map(b => b.link),
+    ...(line?.bound ?? (primary ? [primary.link] : [])),
+  ])
   // A force names a variable of the program it was set on, and outlives Stop. An attach keeps the ones this program
   // still has with the same kind of value, and drops the rest, so nothing reports a force that holds nothing (or holds
   // the wrong type). The ones still held show on the toolbar's count; a dropped one gets a notice, since it would
@@ -203,29 +259,33 @@ export function runProgram(
   }
   // hand the programs to the worker's scan hosts; the validation compile's initial variable image seeds
   // the watch table until the first frame carries live state
-  ec.sim.runProgram(
-    built.map((b) => ({
-      controller: b.controller,
-      source: b.source,
-      ...(b.module ? { module: b.module } : {}),
-      ...(opts?.periodSec !== undefined ? { periodSec: opts.periodSec } : {}),
-      wired: b.wired,
-      instances: others.find((o) => o.controller === b.controller)?.instances ?? [],
-    })),
-  )
-  p.runs = built.map((b) => ({ controller: b.controller, declared: b.declared, shipped: JSON.stringify(b.wired) }))
+  const runs = regular.map((b) => ({
+    controller: b.controller,
+    source: b.source,
+    ...(b.module ? { module: b.module } : {}),
+    ...(opts?.periodSec !== undefined ? { periodSec: opts.periodSec } : {}),
+    wired: b.wired,
+    instances: others.find((o) => o.controller === b.controller)?.instances ?? [],
+  }))
+  ec.sim.runProgram([...(line?.runs.map(r => ({ periodSec: opts?.periodSec, ...r })) ?? []), ...runs],
+    line ? [...line.bound, ...regular.map(b => b.link)] : regular.length === 1 ? regular[0]!.link : regular.map(b => b.link))
+  p.runs = [
+    ...(line?.runs.map((r, i) => ({
+      controller: r.controller, machinePlc: r.machinePlc, declared: line.declared[i]!, wired: r.wired,
+    })) ?? []),
+    ...regular.map(b => ({ controller: b.controller, declared: b.declared, wired: b.wired })),
+  ]
   p.seedWatch = watch
   p.plcAttached = true
   p.runningModule = opts?.module ?? null
   // the OPC UA server publishes the default controller's program
-  const main = built.find((b) => b.controller === null)
-  p.uaProgram = main?.link ?? null
-  ec.publishToUaServer(main?.link ?? null)
+  p.uaProgram = line?.bound[0] ?? primary?.link ?? null
+  ec.publishToUaServer(p.uaProgram)
   return { unbound, unwired, warnings }
 }
 
 /** What the programs of `built` drive: the default controller's outputs as they are, another's with its name on. */
-function outputsOf(built: readonly { controller: string | null; link: LocalPlcLink }[]): string[] {
+function outputsOf(built: readonly { controller: string | null; link: Pick<LocalPlcLink, 'outputs'> }[]): string[] {
   return built.flatMap((b) => b.link.outputs.map((o) => onController(b.controller, o)))
 }
 
@@ -235,7 +295,7 @@ function outputsOf(built: readonly { controller: string | null; link: LocalPlcLi
  * worker (ctx.tagDriven) and mirror it here for the pilot's "In auto" prompt. Once per attach, and again
  * when a scene edit re-binds the program ({@link rebindProgram}).
  */
-export function shipDriven(p: ProgramState, sim: SimClient, built: readonly { controller: string | null; link: LocalPlcLink }[]): void {
+export function shipDriven(p: ProgramState, sim: SimClient, built: readonly { controller: string | null; link: Pick<LocalPlcLink, 'outputs'> }[]): void {
   p.simDriven = outputsOf(built.filter((b) => b.controller !== null))
   // with no program here for the default controller, an external PLC runs it, and its link owns that part (plcLinks.ts)
   if (built.some((b) => b.controller === null)) setDriven(p, sim, outputsOf(built.filter((b) => b.controller === null)))
@@ -250,19 +310,23 @@ export function shipDriven(p: ProgramState, sim: SimClient, built: readonly { co
  */
 export function rebindProgram(p: ProgramState, sim: SimClient, parts: SceneJSON['parts']): void {
   if (!p.plcAttached || p.runs.length === 0) return
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((name, i) => name === b[i])
   let moved = false
-  const links = p.runs.map((r) => {
-    if (r.declared.bindable.length === 0) return { controller: r.controller, link: r.declared }
-    const wired = wiredBindings(r.controller === null ? parts : partsForController(parts, r.controller), r.declared)
-    const shipped = JSON.stringify(wired)
-    if (shipped !== r.shipped) {
-      r.shipped = shipped
-      moved = true
-      sim.rebindProgram(wired, r.controller ?? undefined)
-    }
-    return { controller: r.controller, link: r.declared.withBindings(wired) }
-  })
-  if (moved) shipDriven(p, sim, links)
+  for (const r of p.runs) {
+    if (!r.declared.bindable.length && !r.declared.arrayPorts?.length) continue
+    const controller = r.machinePlc ? null : r.controller
+    const { inputs, outputs } = wiredBindings(controller === null ? parts : partsForController(parts, controller), r.declared)
+    if (same(inputs, r.wired.inputs) && same(outputs, r.wired.outputs)) continue
+    // Only the part bindings change. The attached PLC keeps its links,
+    // network-only array cells and configured machine inputs until Play.
+    r.wired = { ...r.wired, inputs, outputs }
+    moved = true
+    sim.rebindProgram(r.wired, r.controller ?? undefined)
+  }
+  if (moved) shipDriven(p, sim, p.runs.map(r => ({
+    controller: r.machinePlc ? null : r.controller,
+    link: r.declared.withBindings(r.wired),
+  })))
 }
 
 /** Run `fn`, putting the controller's name before the message of a compile error it throws, so the error says whose. */
@@ -273,6 +337,42 @@ function compiledFor<T>(controller: string, fn: () => T): T {
     // defineProperty, not assignment: under lockdown Error.prototype is frozen, and assigning a property it has throws
     if (e instanceof StError) Object.defineProperty(e, 'message', { value: `${controller}: ${e.message}` })
     throw e
+  }
+}
+
+/** Existing declarations still describe the bindings and published variables.
+ * The worker alone compiles the edit and checks compatibility with live state. */
+export async function applyProgram(p: ProgramState, ec: Pick<ProgramDeps, 'store' | 'sim'>, warm = false): Promise<boolean | null> {
+  if (p.applying || !p.plcAttached || p.runningModule || p.runs.length !== 1 || p.runs[0]!.controller !== null) return null
+  const doc = ec.store.getState()
+  if (programRefusal(doc) || plcModuleOf(doc)) return false
+  const { stProgram, stScanMs, controller, externalPlc: setup } = doc
+  const previous = p.attached
+  let source: string
+  try {
+    const simulated = setup.controllers.filter(c => c.runsOn === 'app' && c.enabled).map(c => c.name)
+    const runs = controllerRuns(stProgram, controller, stScanMs, { defaultName: setup.mainName, simulated })
+    if (runs.length !== 1 || runs[0]!.controller !== null || distributed(controller)) return false
+    source = runnableSource(runs[0]!.source, runs[0]!.table)
+  } catch {
+    return false
+  }
+  const next = attachedProgram(doc)
+  p.applying = true
+  try {
+    const accepted = await ec.sim.applyProgram(source, warm)
+    // Stop or an explicit reload may have superseded this request.
+    if (previous !== p.attached || !p.plcAttached) return null
+    if (!accepted) return accepted
+    p.attached = next
+    p.runningSource = p.faultSource = stProgram
+    // Refresh the editor and native menu even when the wiring report is unchanged.
+    const status = p.attachFailed ? { ...NO_PROGRAM, attached: true } : { ...p.status, warnings: [...p.status.warnings] }
+    p.attachFailed = false
+    setProgramStatus(p, status)
+    return true
+  } finally {
+    p.applying = false
   }
 }
 
@@ -311,14 +411,16 @@ export function attachProgram(p: ProgramState, ec: ProgramDeps): void {
     const others = runs.flatMap((r) =>
       r.controller === null ? [] : [{ controller: r.controller, source: compiledFor(r.controller, () => runnableSource(r.source, r.table)), instances: r.table?.programs.map((q) => q.name) ?? [] }],
     )
-    const res = runProgram(p, ec, defaultHere && main ? runnableSource(main.source, main.table) : null, { periodSec: stScanMs / 1000 }, others)
+    const source = defaultHere && main ? (distributed(main.table) ? main.source : runnableSource(main.source, main.table)) : null
+    const res = runProgram(p, ec, source, { periodSec: stScanMs / 1000, main }, others)
     p.fault = null // a new attach is a new run: the old fault is history (setProgramStatus below notifies)
     p.attachFailed = false
     p.runningSource = stProgram
     p.attachedScanMs = stScanMs
     // No program means every wired tag is unwritten and unread, and the wiring check says so tag by tag: dozens of
     // lines on the demo, burying the one below that says why. They describe a program that is not there, so they go.
-    const warnings = stProgram.trim() === '' ? [] : [...res.warnings]
+    const empty = stProgram.trim() === '' && !controller?.devices?.length
+    const warnings = empty ? [] : [...res.warnings]
     // A program with no outputs, declared or bound by wiring, drives nothing: every comms device falls back to hand
     // control, so the line just sits there. That is indistinguishable from a healthy attach
     // unless we say so, and it is the shared symptom of every way a program can go missing
@@ -327,7 +429,7 @@ export function attachProgram(p: ProgramState, ec: ProgramDeps): void {
     if (!defaultHere) warnings.unshift(DEFAULT_ON_PLC)
     else if (p.ownDriven.length === 0 && commsTags(ec.store.getState().scene.parts).some((t) => controllerOf(t) === null)) {
       warnings.push(
-        stProgram.trim() === ''
+        empty
           ? 'No PLC program is attached, so every comms device is in hand control and the line will not start. Load or write a program, or operate devices by hand with C.'
           : 'This program drives no device, so every comms device stays in hand control. Wire a part to a tag the program assigns (a VAR_OUTPUT, or one of its own variables).',
       )
@@ -423,10 +525,30 @@ export function stopProgram(p: ProgramState, ec: ProgramDeps): void {
 /** What a write to a running program goes through: its value image, the worker, and the held forces' watchers. */
 export type PlcWriteDeps = { ec: Pick<EditorController, 'plcProgramWatch' | 'sim'>; p: ProgramState }
 
+// A held decimal string can be a STRING or a wide integer. Keep its source
+// kind across Stop without retaining the previous controller's whole watch.
+const heldKinds = new WeakMap<Watch, Map<string, number>>()
+
 /** Replace the held forces and tell what shows them. */
-function setForces(p: ProgramState, sim: Pick<EditorController['sim'], 'setForces'>, forces: Readonly<Record<string, TagValue>>): void {
+function setForces(p: ProgramState, sim: Pick<EditorController['sim'], 'setForces' | 'forces'>, forces: Watch, watch?: Watch | null): void {
+  const prior = heldKinds.get(sim.forces)
   sim.setForces(forces)
+  let kinds: Map<string, number> | undefined
+  for (const key of Object.keys(forces)) {
+    if (typeof forces[key] !== 'string') continue
+    const kind = (watch && watchKind(watch, key)) ?? prior?.get(key)
+    if (kind !== undefined) (kinds ??= new Map()).set(key, kind)
+  }
+  if (kinds) heldKinds.set(sim.forces, kinds)
   for (const cb of p.forceWatchers) cb()
+}
+
+function wide(kind: number | undefined): kind is typeof WATCH_KIND.I64 | typeof WATCH_KIND.U64 {
+  return kind === WATCH_KIND.I64 || kind === WATCH_KIND.U64
+}
+
+function atWidth(kind: number, value: bigint): bigint {
+  return kind === WATCH_KIND.I64 ? BigInt.asIntN(64, value) : BigInt.asUintN(64, value)
 }
 
 /**
@@ -437,26 +559,30 @@ function setForces(p: ProgramState, sim: Pick<EditorController['sim'], 'setForce
 function writeOrHold({ ec, p }: PlcWriteDeps, key: string, value: TagValue): void {
   const forces = ec.sim.forces
   if (key in forces) {
-    setForces(p, ec.sim, { ...forces, [key]: value })
+    setForces(p, ec.sim, { ...forces, [key]: value }, ec.plcProgramWatch)
     return
   }
   const bit = /^(.+)\.([0-9]+)$/.exec(key)
   const word = bit ? forces[bit[1]!] : undefined
-  if (bit && typeof word === 'number' && typeof value === 'boolean') {
-    const next = withBit(word, Number(bit[2]), value)
-    // (a held word a number cannot hold with this bit changed keeps its force: a force carries a number)
-    if (next !== null) setForces(p, ec.sim, { ...forces, [bit[1]!]: next })
+  if (bit && word !== undefined && typeof word !== 'boolean' && typeof value === 'boolean') {
+    const watch = ec.plcProgramWatch
+    const next = withBit(word, Number(bit[2]), value, watch ? watchKind(watch, bit[1]!) : undefined)
+    if (next !== null) setForces(p, ec.sim, { ...forces, [bit[1]!]: next }, watch)
     return
   }
   ec.sim.forceTag(key, value)
 }
 
-/**
- * `word` with bit `n` set or cleared. A value and a bit inside 32 bits are worked as a 32-bit word, whose top bit
- * makes it negative. Anything wider is a 64-bit word, worked in whole numbers. Null when the result is past what a
- * number holds exactly (2^53), which neither a write nor a force can carry.
- */
-function withBit(word: number, n: number, on: boolean): number | null {
+/** A declared 64-bit word keeps its signedness across a change to bit 63.
+ * Untyped numeric tables can only represent a safe number. */
+function withBit(word: number | string, n: number, on: boolean, kind?: number): number | string | null {
+  if (n >= 64) return null
+  if (wide(kind)) {
+    const mask = 1n << BigInt(n)
+    const bits = BigInt(word)
+    return wideValue(atWidth(kind, on ? bits | mask : bits & ~mask))
+  }
+  if (typeof word !== 'number') return null
   if (n < 31 && word >= -2147483648 && word <= 4294967295) {
     const mask = 2 ** n
     return on ? (word | mask) | 0 : (word & ~mask) | 0
@@ -484,12 +610,21 @@ export function announceDroppedForces(store: Pick<ProgramDeps['store'], 'showSav
  *  when none goes. */
 export function keptForces(forces: Readonly<Record<string, TagValue>>, watch: Readonly<Record<string, TagValue>>): Readonly<Record<string, TagValue>> {
   const keys = Object.keys(forces)
-  // (a 64-bit variable past 2^53 reads as digits, and is still the number its force holds it at)
+  const previous = heldKinds.get(forces)
   const kept = keys.filter((k) => {
     const cur = currentValue(watch, k)
-    // (a text is held as text, whatever its characters are)
-    if (typeof forces[k] === 'string') return typeof cur === 'string'
-    return (isWideDigits(cur) ? 'number' : typeof cur) === typeof forces[k]
+    if (cur === undefined) return false
+    const kind = watchKind(watch, k)
+    const held = forces[k]!
+    if (wide(kind)) {
+      if (previous?.get(k) === WATCH_KIND.STRING) return false
+      if (typeof held === 'number' ? !Number.isSafeInteger(held) : typeof held !== 'string' || !/^[+-]?\d{1,20}$/.test(held)) return false
+      const n = BigInt(held)
+      return atWidth(kind, n) === n
+    }
+    if (kind === WATCH_KIND.STRING) return typeof held === 'string' && !wide(previous?.get(k))
+    if (typeof held === 'string') return typeof cur === 'string'
+    return (isWideDigits(cur) ? 'number' : typeof cur) === typeof held
   })
   return kept.length === keys.length ? forces : Object.fromEntries(kept.map((k) => [k, forces[k]!]))
 }
@@ -497,6 +632,7 @@ export function keptForces(forces: Readonly<Record<string, TagValue>>, watch: Re
 /** The current value of `key` in the running image: a variable, or one bit of a word (`Status.3`). */
 function currentValue(watch: Readonly<Record<string, TagValue>> | null, key: string): TagValue | undefined {
   const bit = /^(.+)\.([0-9]+)$/.exec(key)
+  if (bit && watch && !(key in watch) && Number(bit[2]) >= watchBitWidth(watch, bit[1]!)) return
   const word = bit ? watch?.[bit[1]!] : undefined
   return watch?.[key] ?? (bit ? watchBit(word, Number(bit[2])) : undefined)
 }
@@ -515,16 +651,16 @@ export function togglePlcBit(deps: PlcWriteDeps, key: string): boolean {
   const watch = ec.plcProgramWatch
   if (!(key in ec.sim.forces) && writeRefusal(watch, key) !== null) return false
   const cur = watch?.[key]
-  // `Status.3`: one bit of a word. The watch holds the word, so the bit is read out of it here and
-  // the write goes by the bit's own name, which the program's setInput understands (walker.ts)
+  // The watch stores the whole word. A write to Status.3 addresses just that bit.
   const bit = /^(.+)\.([0-9]+)$/.exec(key)
-  const word = bit ? watch?.[bit[1]!] : undefined
+  if (bit && watch && cur === undefined && Number(bit[2]) >= watchBitWidth(watch, bit[1]!)) return false
+  const kind = bit && watch ? watchKind(watch, bit[1]!) : undefined
+  const word = bit ? (wide(kind) ? ec.sim.forces[bit[1]!] : undefined) ?? watch?.[bit[1]!] : undefined
   const on = cur === undefined && bit ? watchBit(word, Number(bit[2])) : undefined
   if (bit && on !== undefined) {
     if (watch && insideBlock(watch, key) && !watchHoldsBits(watch, bit[1]!)) return false
     writeOrHold(deps, key, !on)
-    // (shown now when a number holds the word before and after; otherwise the next frame shows it)
-    const next = typeof word === 'number' ? withBit(word, Number(bit[2]), !on) : null
+    const next = typeof word === 'number' || typeof word === 'string' ? withBit(word, Number(bit[2]), !on, kind) : null
     if (ec.sim.plcState && next !== null) ec.sim.plcState = { ...ec.sim.plcState, watch: withWatchValue(ec.sim.plcState.watch, bit[1]!, next) }
     return true
   }
@@ -538,11 +674,32 @@ export function togglePlcBit(deps: PlcWriteDeps, key: string): boolean {
   return true
 }
 
+/** Keep literal digits exact until the declared width is known. Check the
+ * significant length before constructing a bigint from pasted input. */
+function parseWide(key: string, text: string, kind: number): { value: TagValue } | { error: string } {
+  const match = /^([+-]?)(?:([0-9](?:_?[0-9])*)|2#([01](?:_?[01])*)|8#([0-7](?:_?[0-7])*)|16#([\da-f](?:_?[\da-f])*))$/i.exec(text.trim())
+  if (match) {
+    const [, sign, decimal, binary, octal, hex] = match
+    const digits = (decimal ?? binary ?? octal ?? hex!).replaceAll('_', '').replace(/^0+/, '') || '0'
+    if (digits.length <= 64) {
+      const prefix = binary ? '0b' : octal ? '0o' : hex ? '0x' : ''
+      const n = BigInt(prefix + digits) * (sign === '-' ? -1n : 1n)
+      if (atWidth(kind, n) === n) return { value: wideValue(n) }
+    }
+  }
+  const lo = kind === WATCH_KIND.I64 ? -(1n << 63n) : 0n
+  const hi = lo + (1n << 64n) - 1n
+  return { error: t(M.integer, { name: key, lo: String(lo), hi: String(hi) }) }
+}
+
 /** `text` as a value for `key` of the running program, or why it is not one. */
 function parsePlcValue(watch: Readonly<Record<string, TagValue>> | null, key: string, text: string): { value: TagValue } | { error: string } {
   if (!watch) return { error: 'The program is not running' }
   const cur = currentValue(watch, key)
   if (cur === undefined) return { error: `'${key}' is not a value of the running program` }
+  const kind = watchKind(watch, key)
+  if (kind === WATCH_KIND.STRING) return { value: text }
+  if (wide(kind)) return parseWide(key, text, kind)
   const t = text.trim()
   if (typeof cur === 'boolean') {
     if (/^(1|true|on)$/i.test(t)) return { value: true }
@@ -554,8 +711,7 @@ function parsePlcValue(watch: Readonly<Record<string, TagValue>> | null, key: st
     const based = /^(2|8|16)#([0-9A-F_]+)$/i.exec(t)
     const value = based ? parseInt(based[2]!.replace(/_/g, ''), Number(based[1])) : Number(t.replace(/_/g, ''))
     if (t === '' || !Number.isFinite(value)) return { error: `'${t}' is not a number` }
-    // A write carries a number, which holds a whole number exactly only up to 2^53. One written out in digits past
-    // that would arrive as a neighbour of itself (a 64-bit integer can hold it; a write cannot bring it).
+    // A plain numeric table has no declared width. Refuse a rounded integer.
     const digits = based ? null : /^[+-]?[0-9_]+$/.test(t) ? t.replace(/_/g, '') : null
     const exact = based ? BigInt(`${based[1] === '2' ? '0b' : based[1] === '8' ? '0o' : '0x'}${based[2]!.replace(/_/g, '')}`) : digits !== null ? BigInt(digits) : null
     if (exact !== null && BigInt(value) !== exact) return { error: `'${t}' is past 2^53, and a value written while running is exact only up to there` }
@@ -572,15 +728,15 @@ function showWritten(ec: PlcWriteDeps['ec'], key: string, value: TagValue): void
 }
 
 export function writePlcValue(deps: PlcWriteDeps, key: string, text: string): string | null {
-  const parsed = parsePlcValue(deps.ec.plcProgramWatch, key, text)
-  if ('error' in parsed) return parsed.error
+  const watch = deps.ec.plcProgramWatch
   if (!(key in deps.ec.sim.forces)) {
     const word = /^(.+)\.[0-9]+$/.exec(key)
-    const watch = deps.ec.plcProgramWatch
     if (word && watch && watch[key] === undefined && insideBlock(watch, key) && !watchHoldsBits(watch, word[1]!)) return `'${word[1]!}' has no bits that can be written`
     const refused = writeRefusal(watch, key)
     if (refused !== null) return refused
   }
+  const parsed = parsePlcValue(watch, key, text)
+  if ('error' in parsed) return parsed.error
   writeOrHold(deps, key, parsed.value)
   showWritten(deps.ec, key, parsed.value)
   return null
@@ -600,14 +756,14 @@ export function forcePlcValue(deps: PlcWriteDeps, key: string, text?: string): s
     if (!watch) return 'The program is not running'
     const cur = currentValue(watch, key)
     if (cur === undefined) return `'${key}' is not a value of the running program`
-    if (isWideDigits(cur)) return `'${key}' is past 2^53, and a force holds a value that is exact only up to there`
+    if (isWideDigits(cur) && watchKind(watch, key) === undefined) return `'${key}' is past 2^53, and a force holds a value that is exact only up to there`
     value = cur
   } else {
     const parsed = parsePlcValue(watch, key, text)
     if ('error' in parsed) return parsed.error
     value = parsed.value
   }
-  setForces(p, ec.sim, { ...ec.sim.forces, [key]: value })
+  setForces(p, ec.sim, { ...ec.sim.forces, [key]: value }, watch)
   showWritten(ec, key, value)
   return null
 }

@@ -1,14 +1,14 @@
 // The desktop's project-as-a-folder flows: File > Open Project Folder, Save Project to Folder, Open
 // Recent, a folder named on the command line, and the shelf's folder rows. On the desktop a project
 // lives in its folder (docs/projects.md). Once opened or saved, the app keeps the two in sync both ways
-// (projectFolderSync.ts). The shell only moves raw {path, contents} files (apps/desktop/preload.cjs,
+// (projectFolderSync.ts). The shell only moves raw {path, contents} files (nativeFiles.ts,
 // typed in desktopProjectApi.ts); the format lives in core/project/projectFolder.ts, shared with the browser and
 // the CLIs. On the web getOipProjectApi() returns null and none of this is reachable.
 
 import { defineMessages, t } from '../../core/i18n'
-import { folderFilesToProject, projectToFolderFiles } from '../../core/project/projectFolder'
-import type { ProjectJSON } from '../../core/project/project'
-import { bakePart } from '../parts/bakePart'
+import { folderFilesToProject, prepareFolderScripts, projectToFolderFiles } from '../../core/project/projectFolder'
+import type { ProjectJSON, ProjectValidationResult } from '../../core/project/project'
+import { bakePart, prepareFolderLegacyJs } from '../parts/bakePart'
 import { adoptImportedProject } from '../project/projectFile'
 import { storeLocalAssets } from '../project/localAssets'
 import {
@@ -84,7 +84,7 @@ async function openFolderRead(store: EditorStore, read: FolderRead): Promise<voi
 }
 
 /**
- * An agent's open_project (apps/desktop/agentProjects.cjs). Main has already decided the folder may open and
+ * An agent's open_project (apps/native/src/services/mcp.rs). The host has already decided the folder may open and
  * granted it, so nothing here asks the person, and a refusal comes back as text rather than an alert. Resolves to
  * 'already' (it is the project on screen) or 'reloading' (the page is about to reload into it).
  */
@@ -102,13 +102,23 @@ export async function openFolderForAgent(store: EditorStore, root: string): Prom
   return error === null ? 'reloading' : { error: `Couldn't open "${ready.result.project.name}": ${error}` }
 }
 
+async function buildFolderProject({ files }: FolderRead): Promise<ProjectValidationResult> {
+  try {
+    await prepareFolderScripts(files)
+    await prepareFolderLegacyJs(files)
+  } catch (e) {
+    return { ok: false, errors: [`Could not load the OIP Script compiler. ${e instanceof Error ? e.message : String(e)}`] }
+  }
+  return folderFilesToProject(files, { bakePart })
+}
+
 /** A folder read checked as a project: why it cannot open, that it is the open project already, or the project. */
 async function readyToOpen(
   store: EditorStore,
   read: FolderRead,
-): Promise<{ error: string } | { already: true } | { already: false; result: Extract<ReturnType<typeof folderFilesToProject>, { ok: true }> }> {
+): Promise<{ error: string } | { already: true } | { already: false; result: Extract<ProjectValidationResult, { ok: true }> }> {
   if (read.error !== undefined) return { error: `Couldn't read the project folder:\n${read.error}` }
-  const result = folderFilesToProject(read.files, { bakePart })
+  const result = await buildFolderProject(read)
   if (!result.ok) return { error: `Couldn't open the project folder:\n${result.errors.join('\n')}` }
   if (read.docId !== null && read.docId === currentDocumentId() && !store.getState().demoSession) {
     // already the project on screen: the sync is following that folder, so there is nothing to open
@@ -175,7 +185,7 @@ export async function openFolderDocument(store: EditorStore, docId: string, root
   if (!api) return 'Opening a project folder needs the desktop app.'
   const read = await api.readAt(root)
   if (!read || read.error !== undefined) return `Couldn't read ${root}:\n${read?.error ?? 'no answer from the app shell'}`
-  const result = folderFilesToProject(read.files, { bakePart })
+  const result = await buildFolderProject(read)
   if (!result.ok) return `Couldn't open ${root}:\n${result.errors.join('\n')}`
   return adoptFolderProject(store, root, docId, result)
 }
@@ -316,7 +326,7 @@ export async function openFolderInNewWindow(root: string): Promise<string | null
     await api.openWindow(read.docId)
     return null
   }
-  const result = folderFilesToProject(read.files, { bakePart })
+  const result = await buildFolderProject(read)
   if (!result.ok) return `Couldn't open ${root}:\n${result.errors.join('\n')}`
   const id = read.docId ?? mintDocumentId()
   // as adoptFolderProject: the new window's working copy is built from the folder, so the two start agreed

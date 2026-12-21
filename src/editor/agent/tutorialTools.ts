@@ -1,17 +1,28 @@
-// The agent tools for a project's tutorials (docs/project-tutorials.md). A tutorial is data, so an agent writes one as
-// JSON and the app checks it: the format first (core/project/projectTutorial.ts), then what the steps name against the
-// open project, since a step that waits on a tag the program does not have never moves on.
+// Agent tools for project tutorials and interactive walkthroughs (docs/project-tutorials.md).
 
-import { isReadableTutorial, TUTORIAL_CONDITION_CHOICES, TUTORIAL_CONDITIONS, TUTORIAL_CONTROLS, TUTORIAL_FORMAT, TUTORIAL_IMPORT_CHOICES, TUTORIAL_ON_OPEN, TUTORIAL_PLACE_OPTIONS, TUTORIAL_PLACES, tutorialPartRefs, validateAdvance, validateTutorial, type ProjectTutorial } from '../../core/project/projectTutorial'
+import {
+  isReadableTutorial,
+  TUTORIAL_CONDITION_CHOICES,
+  TUTORIAL_CONDITIONS,
+  TUTORIAL_CONTROLS,
+  TUTORIAL_FORMAT,
+  TUTORIAL_IMPORT_CHOICES,
+  TUTORIAL_ON_OPEN,
+  TUTORIAL_PLACE_OPTIONS,
+  TUTORIAL_PLACES,
+  tutorialPartRefs,
+  validateAdvance,
+  validateTutorial,
+  type ProjectTutorial,
+} from '../../core/project/projectTutorial'
 import type { EditorStore } from '../store/store'
-import { programUses } from '../tutorial/projectSteps'
 import { lessonView } from '../tutorial/lessonView'
+import { programUses } from '../tutorial/projectSteps'
 import { lastWalkthroughEnd, showWalkthrough, walkthrough, walkthroughRefusal, WALKTHROUGH_ID, WALKTHROUGH_RUNS, type WalkthroughRun } from '../tutorial/walkthrough'
 import { AgentToolError, assertEditable, str, type AgentTool } from './toolKit'
 
 const CANNOT_KEEP = 'this editor cannot keep tutorials (it is view-only, or in a shared project, which carries none)'
 
-/** The format in brief, for an agent that has not read the guide: what a tutorial file holds and the two fixed lists. */
 export function vocabulary(): Record<string, unknown> {
   return {
     format: TUTORIAL_FORMAT,
@@ -25,17 +36,12 @@ export function vocabulary(): Record<string, unknown> {
     replay: 'replayOpen waits for the timeline. replayAt takes time in simulation seconds OR event with optional occurrence (1-based, in visible log order) and signed offset in seconds. Default tolerance is 0.15 s. replayLive waits for a return from preview. Use any of these condition objects as run in show_walkthrough for navigation on a button press.',
     importChoices: [...TUTORIAL_IMPORT_CHOICES],
     question: "{ choices: ['...', '...'], answer: <index from 0>, explain?: '...' }",
-    rule: "A tutorial's step never acts for the person: it holds no selector and no script, and its `actions` are what the person does, each checked by a condition. Grade the work with `testsPassed` and tests kept by save_test. Only a walkthrough (show_walkthrough) may operate the run, with `run`; save_tutorial turns that into a wait.",
+    rule: "A tutorial's step never acts for the person: it holds no selector and no script, and its `actions` are what the person does, each checked by a condition. Grade the work with `testsPassed` and tests kept by manage_test. Only a walkthrough (show_walkthrough) may operate the run, with `run`; manage_tutorial turns that into a wait.",
   }
 }
 
-/**
- * What the tutorial names that the open project does not have. These are warnings, not refusals: a lesson can name a
- * variable the student is about to write.
- */
 export function unknownNames(store: EditorStore, tutorial: ProjectTutorial, reader: 'agent' | 'person' = 'agent'): string[] {
-  // an agent is told which tool keeps a test, and a person is not shown a tool's name
-  const keeps = reader === 'agent' ? ' (save_test keeps one)' : ''
+  const keeps = reader === 'agent' ? ' (manage_test keeps one)' : ''
   const s = store.getState()
   const parts = s.scene.parts
   const packages = new Set([...s.userPackages, ...s.bundledPackages].map((p) => p.id))
@@ -47,7 +53,6 @@ export function unknownNames(store: EditorStore, tutorial: ProjectTutorial, read
   const inProgram = (name: string): boolean => programs.some((source) => programUses(source, name))
   const placed = (name: string): boolean => parts.some((p) => p.id === name || p.name === name)
   const out: string[] = []
-  /** what is wrong with a node named on a placed part, or null */
   const nodeMissing = (name: string, node: string): string | null => {
     const part = parts.find((p) => p.id === name || p.name === name)
     const pkg = part?.type === 'part' ? [...s.userPackages, ...s.bundledPackages].find((k) => k.id === part.packageId) : undefined
@@ -58,7 +63,6 @@ export function unknownNames(store: EditorStore, tutorial: ProjectTutorial, read
     const at = `step ${i + 1} "${step.title}"`
     for (const name of step.view?.parts ?? []) if (!placed(name)) out.push(`${at}: view names '${name}', which is not a placed part's id or name`)
     const spot = typeof step.spotlight === 'object' ? step.spotlight : undefined
-    // the step's own place, and the place of each thing it asks for
     for (const one of [step.spotlight, ...(step.actions ?? []).map((x) => x.spotlight)]) {
       if (typeof one !== 'object') continue
       if (one.place === 'inspector-field' && one.param !== undefined && !params.has(one.param)) out.push(`${at}: no part has a parameter '${one.param}'`)
@@ -77,24 +81,20 @@ export function unknownNames(store: EditorStore, tutorial: ProjectTutorial, read
     if (spot?.place === 'program-text' && spot.text !== undefined && !programs.some((source) => source.toLowerCase().includes(spot.text!.toLowerCase())))
       out.push(`${at}: neither the program nor the tutorial's starting program contains '${spot.text}', so nothing is ringed until the person writes it`)
     for (const a of [...(step.advance ? [step.advance] : []), ...(step.actions ?? []).map((x) => x.advance)]) {
-    if ((a.when === 'partPlaced' || a.when === 'partSelected' || a.when === 'partOpened' || a.when === 'paramValue' || a.when === 'markValue' || a.when === 'gripValue' || a.when === 'magazineValue') && a.part !== undefined && !packages.has(a.part)) out.push(`${at}: '${a.part}' is not a part id in this project`)
-    if (a.when === 'paramValue' && !params.has(a.param)) out.push(`${at}: no part has a parameter '${a.param}'`)
-    if (a.when === 'tagValue' && !inProgram(a.tag)) out.push(`${at}: the program does not name '${a.tag}' yet`)
-    if (a.when === 'tagSequence') for (const tag of a.tags) if (!inProgram(tag)) out.push(`${at}: the program does not name '${tag}' yet`)
-    if (a.when === 'testsPassed' && a.test !== undefined && !tests.has(a.test)) out.push(`${at}: the project keeps no test named '${a.test}'${keeps}`)
-    if (a.when === 'testsPassed' && a.test === undefined && tests.size === 0) out.push(`${at}: the project keeps no tests${keeps}`)
+      if ((a.when === 'partPlaced' || a.when === 'partSelected' || a.when === 'partOpened' || a.when === 'paramValue' || a.when === 'markValue' || a.when === 'gripValue' || a.when === 'magazineValue') && a.part !== undefined && !packages.has(a.part))
+        out.push(`${at}: '${a.part}' is not a part id in this project`)
+      if (a.when === 'paramValue' && !params.has(a.param)) out.push(`${at}: no part has a parameter '${a.param}'`)
+      if (a.when === 'tagValue' && !inProgram(a.tag)) out.push(`${at}: the program does not name '${a.tag}' yet`)
+      if (a.when === 'tagSequence') for (const tag of a.tags) if (!inProgram(tag)) out.push(`${at}: the program does not name '${tag}' yet`)
+      if (a.when === 'testsPassed' && a.test !== undefined && !tests.has(a.test)) out.push(`${at}: the project keeps no test named '${a.test}'${keeps}`)
+      if (a.when === 'testsPassed' && a.test === undefined && tests.size === 0) out.push(`${at}: the project keeps no tests${keeps}`)
     }
   })
   return out
 }
 
-/** the condition a saved lesson waits on in place of a walkthrough's run: the person does it */
 const RUN_WAIT = { play: 'running', pause: 'paused', stop: 'stopped' } as const
 
-/**
- * A walkthrough's `run` fields, taken out of its steps: the steps without them, for the tutorial format, which has
- * no action, and the run of each step. The step before one has to end on its button, since that press does it.
- */
 export function takeRuns(steps: unknown): { steps: unknown; runs: (WalkthroughRun | undefined)[] } {
   if (!Array.isArray(steps)) return { steps, runs: [] }
   const runs: (WalkthroughRun | undefined)[] = []
@@ -123,7 +123,6 @@ export function takeRuns(steps: unknown): { steps: unknown; runs: (WalkthroughRu
   return { steps: bare, runs }
 }
 
-/** A walkthrough's steps as a lesson's: each `run` becomes a wait on the step before for the person to do it. */
 export function runsAsWaits(steps: unknown): unknown {
   const { steps: bare, runs } = takeRuns(steps)
   if (!runs.some((r) => r !== undefined)) return bare
@@ -137,91 +136,68 @@ const titles = (store: EditorStore): { id: string; title: string }[] => store.pr
 
 export const listTutorials: AgentTool = {
   name: 'list_tutorials',
-  description:
-    'List the tutorials the project carries, each in full, with the tutorial format in brief (`format`): the fields, ' +
-    'the places a step can point at and the conditions that move a step on. Read this before save_tutorial.',
+  description: 'List kept project tutorials and return the tutorial/walkthrough step format (`format`: places, controls, conditions, replay rules).',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   run: ({ store }) => ({ tutorials: store.projectTutorials(), format: vocabulary() }),
 }
 
-export const saveTutorial: AgentTool = {
-  name: 'save_tutorial',
-  description:
-    'Keep a tutorial in the project: a lesson the person works through in the Lesson panel, doing each step ' +
-    'themselves. One of the same `id` is replaced. It is data only: a step names a place and a condition from the ' +
-    "fixed lists (list_tutorials gives them), or asks a question. For a programming lesson give `start.program` (the " +
-    'skeleton the student begins from), point at lines with the `program-text` place, state what the student has to ' +
-    'write and show a new block on a different example and not the answer, and end on `testsPassed` with ' +
-    'a test kept by save_test, which states what a working program does. `warnings` lists what the steps name that ' +
-    'the open project does not have. Not an undo step.',
+export const manageTutorial: AgentTool = {
+  name: 'manage_tutorial',
+  description: 'Save or delete a project tutorial (not an undo step). Call list_tutorials first for the schema and fixed places/conditions.',
   inputSchema: {
     type: 'object',
-    properties: { tutorial: { type: 'object', description: '{ format: 1, id, title, summary?, onOpen?, start?: { program }, steps: [{ title, text, spotlight?, advance?, question?, view?, dim? }] }' } },
-    required: ['tutorial'],
+    properties: {
+      action: { type: 'string', enum: ['save', 'delete'] },
+      tutorial: { type: 'object', description: 'save: tutorial JSON { format: 1, id, title, start?, steps }' },
+      id: { type: 'string', description: 'delete: tutorial id' },
+    },
+    required: ['action'],
     additionalProperties: false,
   },
   run: ({ store }, args) => {
     assertEditable(store)
-    // a walkthrough's steps may come as they were shown: a lesson asks the person for each run instead
-    const given = args.tutorial
-    const checked = validateTutorial(given !== null && typeof given === 'object' && 'steps' in given ? { ...given, steps: runsAsWaits(given.steps) } : given)
-    if (!checked.ok) throw new AgentToolError(checked.errors.join('; '))
-    const tutorial = checked.tutorial
-    if (!isReadableTutorial(tutorial)) throw new AgentToolError(`'format' must be ${TUTORIAL_FORMAT}`)
-    if (tutorial.steps.some((s) => (s.image !== undefined && store.projectTutorialImage(s.image) === null) || (s.video !== undefined && store.projectTutorialImage(s.video) === null)))
-      throw new AgentToolError('a step shows a picture or a clip the project does not have: put the file in tutorials/images/ in the project folder first')
-    if (!store.saveProjectTutorial(tutorial)) throw new AgentToolError(CANNOT_KEEP)
-    const warnings = unknownNames(store, tutorial)
-    return { id: tutorial.id, tutorials: titles(store), ...(warnings.length > 0 ? { warnings } : {}) }
-  },
-}
-
-export const deleteTutorial: AgentTool = {
-  name: 'delete_tutorial',
-  description: 'Remove a tutorial from the project by its id (list_tutorials lists them).',
-  inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
-  run: ({ store }, args) => {
-    assertEditable(store)
-    const id = str(args, 'id')
-    if (!store.projectTutorials().some((t) => t.id === id)) throw new AgentToolError(`the project has no tutorial '${id}'`)
-    if (!store.deleteProjectTutorial(id)) throw new AgentToolError(CANNOT_KEEP)
-    return { tutorials: titles(store) }
+    const action = str(args, 'action')
+    if (action === 'delete') {
+      const id = str(args, 'id')
+      if (!store.projectTutorials().some((t) => t.id === id)) throw new AgentToolError(`the project has no tutorial '${id}'`)
+      if (!store.deleteProjectTutorial(id)) throw new AgentToolError(CANNOT_KEEP)
+      return { tutorials: titles(store) }
+    }
+    if (action === 'save') {
+      const given = args.tutorial
+      const checked = validateTutorial(given !== null && typeof given === 'object' && 'steps' in given ? { ...given, steps: runsAsWaits(given.steps) } : given)
+      if (!checked.ok) throw new AgentToolError(checked.errors.join('; '))
+      const tutorial = checked.tutorial
+      if (!isReadableTutorial(tutorial)) throw new AgentToolError(`'format' must be ${TUTORIAL_FORMAT}`)
+      if (tutorial.steps.some((s) => (s.image !== undefined && store.projectTutorialImage(s.image) === null) || (s.video !== undefined && store.projectTutorialImage(s.video) === null))) {
+        throw new AgentToolError('a step shows a picture or a clip the project does not have: put the file in tutorials/images/ in the project folder first')
+      }
+      if (!store.saveProjectTutorial(tutorial)) throw new AgentToolError(CANNOT_KEEP)
+      const warnings = unknownNames(store, tutorial)
+      return { id: tutorial.id, tutorials: titles(store), ...(warnings.length > 0 ? { warnings } : {}) }
+    }
+    throw new AgentToolError(`unknown tutorial action '${action}'`)
   },
 }
 
 export const showWalkthroughTool: AgentTool = {
   name: 'show_walkthrough',
   description:
-    'Show the person, in the app, how part of the open project works: answer "what does this rung do" or "how does ' +
-    'this line sort a box" with steps they read in the Lesson panel while the app points at each thing. A step is ' +
-    'the tutorial step format (list_tutorials gives it): ring a line of the program with `{ place: "program-text", ' +
-    'text: "..." }`, a placed part or one node of it with `{ place: "placed-part", name, node?, label? }`, an ' +
-    'Inspector field, a panel; frame parts with `view`, naming only the parts the step is about (one parked far ' +
-    'away pulls the camera back to fit it); make a phrase a button that marks a part with ' +
-    '`[the eye](part:Name#node)`; quote Structured Text as its own paragraph. Explain one thing a step, in the order ' +
-    'it happens. To show it happening, give a step `run: "play"` (or "pause", "stop"): the run is put that way when ' +
-    'the person presses the step before\'s button, which says so, so that step ends on Continue (no advance or ' +
-    'actions or question), and the first step has none. The line does not move at reading speed: to show a moment, a step can ' +
-    'wait for it with `advance` on `tagValue` or `tagSequence` and `dim: false` (the person can Skip a step that ' +
-    'waits), or ask a `question`. The camera frames from a corner that can see the marked part, above the card. ' +
-    'One thing to point at is one step. The project does not keep it: nothing is saved ' +
-    'or written, and a reload drops it. A walkthrough already showing is replaced. The person moves it on; ' +
-    'get_context `walkthrough` says which step they are on or how it ended. save_tutorial keeps the same steps as a ' +
-    'lesson with each `run` turned into a wait. For replay use run: {when:"replayOpen"}, {when:"replayAt",event:"dropped",offset:-2} or {when:"replayLive"}. Seeking pauses the run. ' +
-    '`warnings` lists what the steps name that the project does not have.',
+    'Show a temporary step-by-step walkthrough in the Lesson panel (nothing saved). Uses the step format from list_tutorials, plus optional `run` ("play"/"pause"/"stop" or replay condition) on later steps.',
   inputSchema: {
     type: 'object',
     properties: {
-      title: { type: 'string', description: 'what it explains, shown above the steps' },
-      steps: { type: 'array', description: '[{ title, text, spotlight?, view?, run?, advance? | question?, dim? }], 1 to 200', items: { type: 'object' } },
+      title: { type: 'string' },
+      steps: { type: 'array', items: { type: 'object' }, description: '1 to 200 walkthrough steps' },
     },
     required: ['title', 'steps'],
     additionalProperties: false,
   },
   run: ({ store }, args) => {
     const steps = args.steps
-    if (Array.isArray(steps) && steps.some((s) => s !== null && typeof s === 'object' && ('image' in s || 'video' in s)))
+    if (Array.isArray(steps) && steps.some((s) => s !== null && typeof s === 'object' && ('image' in s || 'video' in s))) {
       throw new AgentToolError('a walkthrough shows no picture or clip: point at the thing itself with `spotlight` or `view`')
+    }
     const taken = takeRuns(steps)
     const checked = validateTutorial({ format: TUTORIAL_FORMAT, id: 'walkthrough', title: args.title, steps: taken.steps })
     if (!checked.ok) throw new AgentToolError(checked.errors.join('; '))
@@ -235,7 +211,6 @@ export const showWalkthroughTool: AgentTool = {
   },
 }
 
-/** Where the person is in the walkthrough an agent showed, or how the last one ended; null when none was shown. */
 export function walkthroughContext(): Record<string, unknown> | null {
   const shown = walkthrough()
   if (shown !== null) {

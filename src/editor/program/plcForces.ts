@@ -4,10 +4,10 @@
 // this only reads it.
 
 import { useEffect, useState } from 'react'
-import { resolveWatchKey } from '../../core/watchKeys'
-import { isWatchWord, watchReadOnly } from '../../core/watchTable'
+import { resolveWatchBit, resolveWatchKey } from '../../core/watchKeys'
+import { watchReadOnly } from '../../core/watchTable'
 import type { TagValue } from '../../plc'
-import { watchAliasesOf } from '../../plc/link/plcLink'
+import { Aliases as InstanceAliases, watchAliasesOf } from '../../plc/link/plcAliases'
 import { deviceTags, devicesForTag, type DeviceTags, type DeviceTagUse, type TaggedPart } from '../../plc/bindings'
 
 export type Forces = Readonly<Record<string, number | boolean | string>>
@@ -51,9 +51,8 @@ export function forceKeyOf(tag: string, watch: Readonly<Record<string, TagValue>
   const names = watchAliasesOf(aliases)
   const key = resolveWatchKey(watch, t, names, AS_SPELLED)
   if (key !== null) return watchReadOnly(watch, key) ? null : key
-  const bit = /^(.+)\.([0-9]+)$/.exec(t)
-  const word = bit ? resolveWatchKey(watch, bit[1]!, names, AS_SPELLED) : null
-  return word !== null && !watchReadOnly(watch, word) && isWatchWord(watch[word]) && Number(bit![2]) < 64 ? `${word}.${bit![2]}` : null
+  const bit = resolveWatchBit(watch, t, names, AS_SPELLED)
+  return bit && !watchReadOnly(watch, bit.word) ? bit.key : null
 }
 
 /**
@@ -63,13 +62,22 @@ export function forceKeyOf(tag: string, watch: Readonly<Record<string, TagValue>
  */
 export function forcedDeviceIds(devices: readonly DeviceTags[], forces: Forces, keyOf: (tag: string) => string | null): Set<string> {
   const out = new Set<string>()
-  if (Object.keys(forces).length === 0) return out
+  const held = Object.keys(forces)
+  if (!held.length) return out
+  // Visit only the subscripts in the force list. A single field can bind thousands of elements.
+  const elements = held.flatMap(name => {
+    const match = /\[(\d+)\](?:\.\d+)?$/.exec(name)
+    return match ? [{ index: Number(match[1]), suffix: match[0] }] : []
+  })
+  const has = (tag: string) => {
+    const key = keyOf(tag)
+    return key !== null && key in forces
+  }
   for (const d of devices) {
     if (!d.enabled) continue
-    if (d.fields.some((f) => {
-      const key = keyOf(f.value)
-      return key !== null && key in forces
-    })) out.add(d.id)
+    if (d.fields.some(({ value, length }) => length
+      ? !!value && elements.some(e => e.index < length && has(value + e.suffix))
+      : has(value))) out.add(d.id)
   }
   return out
 }
@@ -95,10 +103,13 @@ export function devicesWiredTo(devices: readonly DeviceTags[], name: string, key
   }
   add(name)
   if (key !== null) add(key)
-  // the bare names the link binds to the same variable (or to the word a bit belongs to)
-  for (const [bare, target] of aliases ?? []) {
-    const t = target.toUpperCase()
-    if ([...names].includes(t)) names.add(bare.toUpperCase())
+  // A selected element can be a field of a compact record. Its port
+  // describes the whole range even when no element appears in the watch list.
+  if (aliases instanceof InstanceAliases) {
+    const bare = aliases.barePort((key ?? name).replace(/\.\d+$/, ''))
+    if (bare) add(bare)
+  } else for (const [bare, target] of aliases ?? []) {
+    if (names.has(target.toUpperCase())) add(bare)
   }
   const seen = new Set<string>()
   const out: DeviceTagUse[] = []

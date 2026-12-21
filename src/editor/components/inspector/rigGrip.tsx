@@ -75,6 +75,7 @@ export function GripAreaSection({
   part,
   link,
   controller,
+  canWritePlc,
   gripPlc,
   folds,
   toggle,
@@ -82,6 +83,7 @@ export function GripAreaSection({
   part: SdkPart
   link: RigLink
   controller: EditorController | null
+  canWritePlc: boolean
   /** the panel-written behavior drives this node's grip area (jointPlcControl.ts Grip tag) */
   gripPlc: boolean
   folds: Record<string, boolean>
@@ -279,7 +281,7 @@ export function GripAreaSection({
                 {t(M.plcControl)}
               </span>
               <span className="field-control">
-                <select className="rig-select" data-testid="grip-plc-control" value={gripPlc ? 'grip' : 'none'} disabled={!editable} onChange={(e) => setGripPlc(e.target.value === 'grip')}>
+                <select className="rig-select" data-testid="grip-plc-control" value={gripPlc ? 'grip' : 'none'} disabled={!canWritePlc} onChange={(e) => setGripPlc(e.target.value === 'grip')}>
                   <option value="none">{t(M.plcNone)}</option>
                   <option value="grip">{t(M.gripPlcTag)}</option>
                 </select>

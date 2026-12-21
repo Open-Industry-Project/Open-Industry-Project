@@ -10,6 +10,8 @@ const M = defineMessages('interventions', {
   moved: 'Moved {name}', grabbed: 'Picked up {name}', released: 'Put down {name}', used: 'Operated {name}',
   dispensed: 'Dispensed from {name}', forced: 'Forced {detail}', forces: 'Set forces on {detail}',
   unforced: 'Released all forces', wrote: 'Wrote {detail}', cargo: 'cargo {id}',
+  stop: 'Stopped PLC {detail}', start: 'Started PLC {detail}', restart: 'Restarted PLC {detail}',
+  disconnect: 'Disconnected PLC {detail}', connect: 'Connected PLC {detail}',
   repeated: '{label} ({count} times)', after: 'After: {label} at {time} s',
   until: 'Exact replay until {time} s',
   budget: 'The input log reached its storage limit, so later inputs were not captured.',
@@ -33,6 +35,7 @@ export function interventionLabel(n: Intervention, nameOf: (partId: string) => s
       case 'forceTag': return t(M.forced, { detail })
       case 'setForces': return detail ? t(M.forces, { detail }) : t(M.unforced)
       case 'writePlcVars': return t(M.wrote, { detail })
+      case 'controlMachinePlc': return n.machineAction ? t(M[n.machineAction], { detail }) : detail
     }
   })()
   return n.count && n.count > 1 ? t(M.repeated, { label, count: n.count }) : label

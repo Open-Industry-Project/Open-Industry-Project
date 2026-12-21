@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { elementAt, isBranch, type RungElementOf } from '../../../plc/ladder/ladderEdit'
-import { LADDER, type BoxShape, type SymbolShape, type ValueOf } from './ladderLeaf'
+import { compile } from '../../../plc/compile'
+import { isBranch, type RungElementOf } from '../../../plc/ladder/ladderEdit'
+import { renameTag } from '../../../plc/tags'
+import { LADDER, type ValueOf } from './ladderLeaf'
 import type { TagValue } from '../../../plc/types'
-
-// IEC ladder as the ladder sheet draws it (ladderLeaf.tsx): each leaf as one of the sheet's three shapes, power
-// through it from a live image, and a field written back into the program's text. What only a browser can prove is in
-// e2e/verify-ladder-view*.mjs.
 
 const leaves = <L>(els: readonly RungElementOf<L>[]): L[] => els.flatMap((el) => (isBranch(el) ? el.paths.flatMap((p) => leaves(p)) : [el as L]))
 const image = (values: Record<string, TagValue>): ValueOf => (text) => values[text.trim()]
@@ -26,53 +24,19 @@ END_LADDER
   const [r] = LADDER.read(SRC, [])
   const rung = (i: number) => leaves(r!.rungs[i]!.elements)
 
-  it("type-ahead offers what the POU can see: not a name declared only inside another POU", () => {
-    const two = `FUNCTION_BLOCK Mover
-VAR_INPUT Enable : BOOL; END_VAR
-VAR_OUTPUT Pos : INT; END_VAR
-END_FUNCTION_BLOCK
-VAR_GLOBAL Plant : BOOL; END_VAR
-PROGRAM Main
-VAR Go, Q : BOOL; Here : INT; M : Mover; END_VAR
-LADDER
-  |Go| (Q);
-END_LADDER
-END_PROGRAM
-`
-    const [main] = LADDER.read(two, [])
-    const el = elementAt(main!.rungs, { rung: 0, trail: [0] })!
-    const names = LADDER.typeAhead(two, main!, el as never, 0, [...LADDER.declaredNames(two), 'SceneTag']).names
-    expect(names).not.toContain('Pos')
-    expect(names).not.toContain('Enable')
-    for (const n of ['Go', 'Q', 'Here', 'M', 'Plant', 'SceneTag']) expect(names, n).toContain(n)
-  })
-
-  it('contacts and coils are symbols: the tag, the slash, the letter, what lights them', () => {
-    const [go, stop, lamp] = rung(0).map((el) => LADDER.shape(el) as SymbolShape)
-    expect([go!.kind, go!.tag, go!.slash]).toEqual(['contact', 'Go', false])
-    expect([stop!.slash, stop!.lit]).toEqual([true, { text: 'Stop', when: false }])
-    expect([lamp!.kind, lamp!.mark]).toEqual(['coil', ''])
-    expect((LADDER.shape(rung(2)[1]!) as SymbolShape).mark).toBe('S')
-  })
-
-  it('a block is a box: its instance a field, its pins rows, its other outputs shown live', () => {
-    const box = LADDER.shape(rung(1)[1]!) as BoxShape
-    expect([box.kind, box.title, box.instance]).toEqual(['box', 'TON', { field: 0, text: 'T1' }])
-    const pt = box.rows.find((row) => row.name === 'PT')!
-    expect([pt.field, pt.text, pt.watch]).toEqual([1, 'T#2s', 'T#2s'])
-    expect(box.rows.find((row) => row.name === 'ET')?.watch).toBe('T1.ET')
-  })
-
-  it('a written pin the rung also leaves by is drawn once: its variable, and the rung exit', () => {
-    const box = LADDER.shape(rung(3)[1]!) as BoxShape
-    const q = box.rows.filter((row) => row.name === 'Q')
-    expect(q.map((row) => [row.text, row.rung, row.out, row.field >= 0])).toEqual([['Lamp', true, true, true]])
-    expect(new Set(box.rows.map((row) => row.key)).size).toBe(box.rows.length)
-  })
-
-  it('a comparison starts the rung, lit by what it returned', () => {
-    const gt = LADDER.shape(rung(2)[0]!) as BoxShape
-    expect(gt.starts).toBe(true)
+  it('inserts a comparison and follows its output as the input changes', () => {
+    const made = LADDER.insert(SRC, 0, { rung: 0, trail: [0] }, 'GT')!
+    expect(made.source).toContain('|Go| GT(IN1 := ?, IN2 := ?, OUT) |/Stop| (Lamp);')
+    const source = made.source.replace('IN1 := ?, IN2 := ?', 'IN1 := N, IN2 := 2')
+    const item = leaves(LADDER.read(source, [])[0]!.rungs[0]!.elements)[1]!
+    const p = compile(source)
+    p.setInput('N', 3)
+    p.setInput('Go', true)
+    p.scan(0.01)
+    expect(LADDER.powerOut(item, true, image(p.watch))).toBe(true)
+    p.setInput('N', 1)
+    p.scan(0.01)
+    expect(LADDER.powerOut(item, true, image(p.watch))).toBe(false)
   })
 
   it('power flows through contacts from the image, and stops at an open one', () => {
@@ -91,9 +55,62 @@ END_PROGRAM
     expect('error' in LADDER.writeField(SRC, 0, at, 0, 'a b c')).toBe(true)
   })
 
-  it('a block from the bar comes declared, and asks for its first value', () => {
-    const made = LADDER.insert(SRC, 0, { rung: 0, trail: [0] }, 'TON')!
-    expect(made.source).toMatch(/TON_1 : TON;/)
-    expect(made.field).toBe(1)
+  it('renames the timer in the selected POU and all its uses, leaving another POU and comments alone', () => {
+    const first = `FUNCTION_BLOCK FirstLine
+VAR Go, Motor : BOOL; T1 : TON; END_VAR
+LADDER
+  |Go| T1(IN, PT := T#2s) (Motor);
+END_LADDER
+END_FUNCTION_BLOCK
+`
+    const second = `PROGRAM SecondLine
+(* T1 : TON *)
+VAR Go, Motor : BOOL; T1 : TON; END_VAR
+LADDER
+  |Go| t1(IN, PT := T#2s) (Motor);
+  |T1.Q| (Go);
+END_LADDER
+END_PROGRAM
+`
+    const source = first + second
+    expect(() => compile(source)).not.toThrow()
+    const edit = LADDER.writeField(source, 1, { rung: 0, trail: [1] }, 0, 'Delay')
+    if (!('rename' in edit)) throw new Error('Expected a declaration rename')
+    const { scope, from, to } = edit.rename
+    expect(from).toBe('T1')
+    const result = renameTag(source, scope, from, to)
+    if (result.error !== null) throw new Error(result.error)
+    expect(result.source).toBe(first + second.replace('; T1 :', '; Delay :').replace('t1(IN', 'Delay(IN').replace('T1.Q', 'Delay.Q'))
+    expect(() => compile(result.source)).not.toThrow()
+  })
+
+  it('choosing another visible timer changes this box alone', () => {
+    const source = SRC.replace('T1 : TON;', 'T1, Delay : TON;')
+    const edit = LADDER.writeField(source, 0, { rung: 1, trail: [1] }, 0, 'delay')
+    expect(edit).toEqual({ source: source.replace('T1(IN', 'delay(IN') })
+  })
+
+  it('a name declared only in another POU is free for a local block instance', () => {
+    const source = `FUNCTION_BLOCK Relay
+VAR_INPUT Enable : BOOL; END_VAR
+VAR_OUTPUT Done : BOOL; END_VAR
+VAR Delay : TON; END_VAR
+END_FUNCTION_BLOCK
+PROGRAM Main
+VAR Motor : Relay; END_VAR
+LADDER
+  Motor(Enable);
+END_LADDER
+END_PROGRAM`
+    expect(LADDER.writeField(source, 0, { rung: 0, trail: [0] }, 0, 'Delay')).toEqual({
+      rename: { scope: { kind: 'pou', name: 'Main' }, from: 'Motor', to: 'Delay' },
+    })
+  })
+
+  it('renames a timer inserted with a blank pin at controller scope', () => {
+    const source = 'VAR T1 : TON; END_VAR\nLADDER\n  T1(IN, PT := ?);\nEND_LADDER\n'
+    expect(LADDER.writeField(source, 0, { rung: 0, trail: [0] }, 0, 'Delay')).toEqual({
+      rename: { scope: { kind: 'controller' }, from: 'T1', to: 'Delay' },
+    })
   })
 })

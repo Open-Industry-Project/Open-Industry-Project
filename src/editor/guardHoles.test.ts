@@ -1,8 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { testFactory } from '../render/scene/fixture'
 import { registerPackage } from '../core/parts/partRegistry'
+import { hostSurfaceY } from '../core/guards/guardExtents'
 import { computeSceneGuardHoles, deriveGuardHoles, beamSegments } from '../core/guards/guardHoles'
+import { deriveGuardOpenings } from '../core/guards/guardOpenings'
 import { beltGuardWalls } from '../core/guards/beltGuards'
 import { guardHeightOf } from '../core/guards/guardHeight'
+import { junctionOpeningRows } from '../core/junctionOpeningRows'
+import { conveyorEndsOf } from '../core/parts/partGeometry'
+import { createSdkPart } from '../core/scene/scene'
 import { GUARD_HEIGHT, GUARD_HOLE_PANEL } from '../core/types'
 import type { PartInstance, SdkPart } from '../core/types'
 import { buildPackage } from '../sim/buildPackage'
@@ -28,6 +34,47 @@ const eye = (id: string, x: number, range = W + 0.04, dy = -0.02): PartInstance 
   part(id, 'oip.diffuse-sensor', [x, Y + dy, HW + 0.02 + 0.037], Math.PI, { maxRange: range })
 
 describe('sensor-beam guard holes', () => {
+  it('recuts the sheets without moving unrelated roller rows or resetting their spin', () => {
+    const f = testFactory()
+    const bed = roller()
+    f.sync(bed, eye('eye', 1.2))
+    const machine = f.machine('bed')
+    const drive = machine.slots.find(m => m.piece.grain)!
+    const panel = () => machine.slots.filter(m => {
+      const link = m.piece.link
+      if (!link || !machine.template.rig!.links[machine.template.indices.get(link)!]?.sideGuard) return false
+      // Folded stock also has many triangles. Only the insert spans the cut.
+      const { min, max, indices } = m.piece.mesh
+      const width = Math.abs(m.piece.local[0]!) * (max[0] - min[0])
+      return indices.length > 36 && Math.abs(width - GUARD_HOLE_PANEL) < 1e-6
+    })
+    const before = panel()
+    expect(before).toHaveLength(2)
+    for (const { piece, slot } of before) {
+      // The bottom of each insert rests on the flange. A face flush
+      // with its underside flickers when viewed from below.
+      expect(slot.model[13]! + piece.mesh.min[1]).toBeCloseTo(Y, 6)
+      expect(slot.model[13]! + piece.mesh.max[1]).toBeCloseTo(Y + GUARD_HEIGHT, 6)
+    }
+    expect(before[0]!.piece.local[12]).toBeCloseTo(1.2)
+    f.advance(0.1, { conveyorSpeeds: { bed: 0.5 } })
+    const bank = drive.slot.surface.roller!
+    const phase = f.table.rollers.get(bank)
+    expect(phase).not.toBe(0)
+    f.sync(bed, eye('eye', 0.7))
+    expect(f.machine('bed')).toBe(machine)
+    expect(machine.slots.find(m => m.piece.grain)).toBe(drive)
+    expect(panel()[0]!.piece.local[12]).toBeCloseTo(0.7)
+    expect(panel()[0]!.piece.mesh).toBe(before[0]!.piece.mesh)
+    f.sync(bed)
+    expect(panel()).toHaveLength(0)
+    expect(drive.slot.surface.roller).toBe(bank)
+    expect(f.table.rollers.get(bank)).toBe(phase)
+    f.advance(0.01, { conveyorSpeeds: { bed: 0.5 } })
+    expect(f.table.rollers.get(bank)).not.toBe(phase)
+    f.dispose()
+  })
+
   it('a seated eye cuts the guard it stands against and the far one, where its beam crosses, at beam height', () => {
     const holes = deriveGuardHoles(roller(), beamSegments(eye('e', 1.2)))!
     expect(holes).not.toBeNull()
@@ -174,5 +221,41 @@ describe('sensor-beam guard holes', () => {
     expect(top(belt({}))).toBeCloseTo(GUARD_HEIGHT, 6)
     expect(top(belt({ guardHeight: 0.3 }))).toBeCloseTo(0.3, 6)
     expect(top(belt({ guardHeight: 0.08 }))).toBeCloseTo(0.08, 6)
+  })
+})
+
+describe('junctionOpeningRows', () => {
+  const rollerPkg = real.find((p) => p.id === 'oip.roller-conveyor')!
+  function placeRoller(partId: string, position: [number, number, number], rotationY: number, params: Record<string, unknown> = {}): PartInstance {
+    const inst = createSdkPart(rollerPkg, partId, position, rotationY)
+    Object.assign(inst.params, params)
+    return inst as unknown as PartInstance
+  }
+  function buttedRight(host: PartInstance, x: number): PartInstance {
+    for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      const probe = placeRoller('m1', [0, 0, 0], yaw, { length: 2 })
+      const end = conveyorEndsOf(probe).find((e) => Math.abs(e.outX) < 1e-6 && Math.sign(e.outZ) === -1)
+      if (!end) continue
+      const z = ((host.params as Record<string, unknown>).width as number) / 2
+      return placeRoller('m1', [x - end.x, hostSurfaceY(host, x) - end.y, z - end.z], yaw, { length: 2 })
+    }
+    throw new Error('no end faces the host')
+  }
+
+  it('a roller T into a roller bed: the cut, shifted onto the tail, on that wall only', () => {
+    const host = placeRoller('host', [0, 0, 0], 0, { length: 6 })
+    const mover = buttedRight(host, 1)
+    const derived = deriveGuardOpenings(host, [host, mover]).right
+    expect(derived.length).toBe(1)
+    const rows = junctionOpeningRows(host, [host, mover])
+    expect(rows.left).toEqual([])
+    expect(rows.right[0]![0]).toBeCloseTo(derived[0]![0] + 3)
+    expect(rows.right[0]![1]).toBeCloseTo(derived[0]![1] + 3)
+    expect((rows.right[0]![0] + rows.right[0]![1]) / 2).toBeCloseTo(4, 1)
+  })
+
+  it("leaves out the host's own authored rows (those are the gizmo's to edit, not gaps to avoid)", () => {
+    const host = placeRoller('host', [0, 0, 0], 0, { length: 6, guardOpenings: [[0.5, 1.5, 0]] })
+    expect(junctionOpeningRows(host, [host])).toEqual({ left: [], right: [] })
   })
 })

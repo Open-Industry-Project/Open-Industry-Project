@@ -1,22 +1,16 @@
-// What a live drag tells the instance pool and collab peers (for ../controller.ts). The only
-// state of its own is whether a drag has been published to peers (DragPresence); the drag itself, and the
-// store and view it reports to, come in as narrow dependencies.
-
 import { subtreeIds } from '../../core/scene/hierarchy'
 import type { PartInstance } from '../../core/types'
 import { hasCollabProvider, setLocalDrag } from '../../collab/session'
 import type { EditorState } from '../store/store'
 import type { EditorController } from '../controller'
 
-/** the parts a live pointer drag is currently moving, or null when no such drag is active */
 /** collab live-drag streaming: `published` is true once we've published a drag, so we publish exactly one
  *  "drag ended" (null) when it stops */
 export class DragPresence {
   published = false
 }
 
-/** what the drag reporting reads: the live gesture (a pointer drag or a Shift+G reposition), the store, the view */
-export type DragPresenceDeps = Pick<EditorController, 'store' | 'view' | 'drag' | 'reposition'>
+export type DragPresenceDeps = Pick<EditorController, 'drag' | 'reposition'>
 
 export function activeDragIds(ec: DragPresenceDeps, s: EditorState): string[] | null {
   const d = ec.drag
@@ -35,16 +29,6 @@ export function activeDragIds(ec: DragPresenceDeps, s: EditorState): string[] | 
   // a collision reposition (drag-the-body move) carries the whole selection subtree
   if (ec.reposition) return subtreeIds(s.scene.parts, s.selectedIds)
   return null
-}
-
-export function pushPoolDrag(ec: DragPresenceDeps, s: EditorState): void {
-  const d = ec.drag
-  const dragIds = activeDragIds(ec, s)
-  // an Inspector scrub (store.beginLiveEdit) regenerates hardware per step like a resize drag → eject
-  const liveIds = dragIds === null ? ec.store.liveEditIds() : null
-  // reposition (drag === null) and every translate/rotate kind are pose-only → write-through
-  const structural = liveIds !== null || (d !== null && (d.kind === 'resize' || d.kind === 'guardOpening'))
-  ec.view.setPoolDragEject(dragIds ?? liveIds, structural)
 }
 
 /**

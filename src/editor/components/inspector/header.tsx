@@ -22,7 +22,7 @@ export function InfoToggle({ label, open, toggle }: { label: string; open: boole
  * The band at the top of the Inspector naming what it shows. Every view has one, so the panel reads the same
  * whatever is selected. `icon` reserves the picture's slot: a part always passes it (its src undefined while there
  * is no picture yet, which keeps the name where it will be once there is); a view with no picture leaves it out. A
- * type with no 3-D form to picture (PartDef.glyph: an annotation, a group) passes its glyph, as its catalog card does.
+ * type with no 3-D form to picture (an annotation or a group) passes its glyph.
  * `actions` sit at the band's right end: small icon buttons for what can be done with the selection itself.
  */
 export function InspectorHeader({

@@ -11,7 +11,7 @@ import { partIdSuffix } from '../../core/scene/scene'
 import { bytesToBase64 } from '../../core/parts/partAssets'
 import { fitRigToModel } from '../../core/parts/modelFit'
 import { meshLinkBox, parseGlb, type Box3Like } from '../../core/glbBox'
-import { canDeleteRigNode, defaultShape, rigSubtree } from '../rigTree'
+import { canDeleteRigNode, canRenameRigNode, defaultShape, hasScriptChild, rigSubtree } from '../rigTree'
 import { mergeRigPiece as mergedGeometry, releaseKeptNodes, reparentRigLink as reparentedGeometry, setRigPivot as pivotedGeometry, splitRigNode as splitGeometry } from '../rigSplit'
 import { DEFAULT_MAGAZINE_CAPACITY, gripConfigKey, hasGripTag, isHandEditedPanelScript, isReplaceableBehavior, jointPlcKeys, nextPanelScript, magazineConfigKey, magazineTagOf, readJointPlcConfig, type JointPlcConfig, type JointPlcMode } from '../jointPlcControl'
 import type { AuthorableShapeKind } from '../rigTree'
@@ -21,6 +21,7 @@ import type { PackageManifest } from '../../sim/buildPackage'
 import { parsePartBytes, parsePartText } from '../parts/partFile'
 import { largeModelAdvisory } from '../parts/modelStorage'
 import { rigPoseColumns, robotDeclOfScript, type RobotColumn } from '../../core/robot/robotIk'
+import { legacyJsCompatReady, prepareLegacyJsCompat } from '../../sim/legacyJsCompat'
 import { validatePart } from '../../sim/validatePart'
 import type { PartDiagnostic } from '../../sim/validatePart'
 import type { SdkPart } from '../../core/types'
@@ -28,7 +29,19 @@ import type { EditorController } from '../controller'
 import type { EditorState } from '../store/store'
 import { arrayInstanceDeltas, linkCollisionBox, resolvedGrabReach, resolvedGrabZone, resolvedGripTakes, shapeHalfExtents, type RigParams } from '../../core/rig/rigPose'
 import { resolvePartParams } from '../../core/parts/partScript'
+import { defineMessages, t } from '../../core/i18n'
+import { EMPTY_OIP_PART, isOipScript } from '../../core/parts/oipSource'
+import { prepareScriptCompiler, scriptCompilerReady } from '../../core/parts/oipBackend'
 import { madeStock, productSize } from '../../core/heldStock'
+
+const M = defineMessages('partAuthoring', {
+  notRenamed: 'Node not renamed',
+  notDeleted: 'Node not deleted',
+  jointStays: 'Joint not removed',
+  declined: 'The script of this part uses “{name}”. Rename it again and let the script be changed too.',
+  inUse: 'The script of this part does not work without “{name}”. {reason}',
+  noCompiler: 'The script compiler did not load. Check the connection and try again.',
+})
 
 /** what part authoring reads and drives: the store (packages, selection, undo), the view (the rig gizmo's held pose),
  *  the read-only gate, and opening a definition as its own scene */
@@ -41,7 +54,7 @@ export function editRigLink(
   patch: { offset?: [number, number, number]; rotation?: [number, number, number]; shape?: RigShape; grip?: RigGrip | null; magazine?: RigMagazine; step?: [number, number, number]; copies?: number },
 ): void {
   const pkg = getPackage(packageId)
-  if (!pkg || pkg.geometry.kind !== 'rig') return
+  if (!pkg || pkg.geometry.kind !== 'rig' || pkg.scriptLinks?.includes(linkName)) return
   const links = pkg.geometry.links.map((l): RigLink => {
     if (l.name !== linkName) return l
     const next: RigLink = { ...l }
@@ -69,7 +82,7 @@ export function editRigLink(
 
 export function setRigLinkHidden(ec: AuthoringDeps, packageId: string, linkName: string, hidden: boolean): void {
   const pkg = getPackage(packageId)
-  if (!pkg || pkg.geometry.kind !== 'rig') return
+  if (!pkg || pkg.geometry.kind !== 'rig' || pkg.scriptLinks?.includes(linkName)) return
   const links = pkg.geometry.links.map((l): RigLink => {
     if (l.name !== linkName) return l
     if (hidden) return { ...l, hidden: true }
@@ -80,6 +93,24 @@ export function setRigLinkHidden(ec: AuthoringDeps, packageId: string, linkName:
   ec.store.commitPackage(hidden ? 'Hide node' : 'Show node', { ...pkg, geometry: { ...pkg.geometry, links } })
 }
 
+/** Make an edit that checks the script of an OIP Script part once the compiler is loaded. False when it is loaded. */
+function afterCompiler(ec: AuthoringDeps, pkg: PartPackage, title: string, edit: () => void): boolean {
+  if (scriptCompilerReady() || !isOipScript(pkg.behavior)) return false
+  void prepareScriptCompiler().then(edit, () => ec.store.showSaveNotice(title, t(M.noCompiler)))
+  return true
+}
+
+/**
+ * What is wrong with an OIP Script part after an edit of its nodes. Such an edit is not made, because the app does not
+ * open a project with a part that fails its checks.
+ */
+function brokenBy(pkg: PartPackage, edited: PartPackage): string | undefined {
+  if (!isOipScript(edited.behavior)) return undefined
+  const { ok, diagnostics } = validatePart(manifestOfPackage(edited), edited.behavior)
+  if (ok || !validatePart(manifestOfPackage(pkg), pkg.behavior).ok) return undefined
+  return diagnostics[0]?.message ?? ''
+}
+
 export function renameRigNode(
   ec: AuthoringDeps,
   packageId: string,
@@ -88,9 +119,10 @@ export function renameRigNode(
   confirmBehaviorRewrite?: (count: number) => boolean,
 ): boolean {
   const pkg = getPackage(packageId)
-  if (!pkg || pkg.geometry.kind !== 'rig') return false
+  if (!pkg || pkg.geometry.kind !== 'rig' || !canRenameRigNode(pkg, linkName)) return false
   const next = renameRigLink(pkg.geometry, linkName, rawName)
   if (!next) return false // blank/unchanged/colliding name - nothing to commit (and no prompt)
+  if (afterCompiler(ec, pkg, t(M.notRenamed), () => renameRigNode(ec, packageId, linkName, rawName, confirmBehaviorRewrite))) return true
   const newName = rawName.trim()
   const geometry = { ...pkg.geometry, links: next.links, joints: next.joints }
   // a panel-written script that drives this node's grip area or magazine is written again under the new name, with
@@ -104,7 +136,14 @@ export function renameRigNode(
     // guarded behavior-source half: rewrite whole-literal link-name args only when the author opts in
     const rewrite = renameRigNameRefs(pkg.behavior, linkName, newName)
     const behavior = rewrite.count > 0 && confirmBehaviorRewrite?.(rewrite.count) ? rewrite.source : pkg.behavior
-    ec.store.commitPackage('Rename node', { ...pkg, behavior, geometry })
+    const edited = { ...pkg, behavior, geometry }
+    const reason = brokenBy(pkg, edited)
+    if (reason !== undefined) {
+      const declined = rewrite.count > 0 && behavior === pkg.behavior
+      ec.store.showSaveNotice(t(M.notRenamed), declined ? t(M.declined, { name: linkName }) : t(M.inUse, { name: linkName, reason }))
+      return false
+    }
+    ec.store.commitPackage('Rename node', edited)
   }
   // keep the renamed node selected under its new identity (so the Inspector + highlight don't drop it)
   const st = ec.store.getState()
@@ -140,7 +179,7 @@ export function setLinkMesh(
   label = 'Import model',
 ): { warning: string | null; fitted: boolean; unreadable?: true } {
   const pkg = getPackage(packageId)
-  if (!pkg || pkg.geometry.kind !== 'rig') return { warning: null, fitted: false }
+  if (!pkg || pkg.geometry.kind !== 'rig' || pkg.scriptLinks?.includes(linkName)) return { warning: null, fitted: false }
   let json: ReturnType<typeof parseGlb>['json']
   try {
     json = parseGlb(glb).json
@@ -293,7 +332,8 @@ export function splitRigMeshNode(ec: AuthoringDeps, packageId: string, sourceLin
  *  When a frame had to be inserted to carry the joint, it is selected, since the joint now lives there. */
 export function setRigJointPivot(ec: AuthoringDeps, packageId: string, linkName: string, pivot: [number, number, number]): boolean {
   const pkg = getPackage(packageId)
-  if (!pkg || pkg.geometry.kind !== 'rig') return false
+  if (!pkg || pkg.geometry.kind !== 'rig' || pkg.scriptLinks?.includes(linkName)) return false
+  if (hasScriptChild(pkg, linkName) && pkg.geometry.links.find(l => l.name === linkName)?.shape.kind === 'frame') return false
   const out = pivotedGeometry(pkg.geometry, linkName, pivot)
   if (!out) return false
   if (out.geometry === pkg.geometry) return true
@@ -306,9 +346,10 @@ export function setRigJointPivot(ec: AuthoringDeps, packageId: string, linkName:
 /** Put a split piece back into the model node it came from (rigSplit.mergeRigPiece), selecting that node. */
 export function mergeRigPiece(ec: AuthoringDeps, packageId: string, linkName: string): boolean {
   const pkg = getPackage(packageId)
-  if (!pkg || pkg.geometry.kind !== 'rig') return false
+  if (!pkg || pkg.geometry.kind !== 'rig' || hasScriptChild(pkg, linkName)) return false
   const out = mergedGeometry(pkg.geometry, linkName)
   if (!out) return false
+  if (pkg.scriptLinks?.some(name => !out.geometry.links.some(l => l.name === name))) return false
   ec.store.commitPackage('Merge node back', withJointPlcScript({ ...pkg, geometry: out.geometry }))
   const focused = ec.store.getState().focusedPartId
   if (focused) ec.store.selectRigNode(focused, out.select)
@@ -318,7 +359,7 @@ export function mergeRigPiece(ec: AuthoringDeps, packageId: string, linkName: st
 /** Move a node under another (undefined = the part root) without it moving at rest (rigSplit.reparentRigLink). */
 export function reparentRigLink(ec: AuthoringDeps, packageId: string, linkName: string, parent: string | undefined): boolean {
   const pkg = getPackage(packageId)
-  if (!pkg || pkg.geometry.kind !== 'rig') return false
+  if (!pkg || pkg.geometry.kind !== 'rig' || pkg.scriptLinks?.includes(linkName)) return false
   const geometry = reparentedGeometry(pkg.geometry, linkName, parent)
   if (!geometry) return false
   ec.store.commitPackage('Change parent', { ...pkg, geometry })
@@ -356,14 +397,21 @@ export function deleteRigNode(ec: AuthoringDeps, packageId: string, linkName: st
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return
   const { links, joints } = pkg.geometry
-  if (!canDeleteRigNode(pkg.geometry, linkName)) return // never empty a rig
+  if (!canDeleteRigNode(pkg.geometry, linkName, pkg.scriptLinks)) return
+  if (afterCompiler(ec, pkg, t(M.notDeleted), () => deleteRigNode(ec, packageId, linkName))) return
   const remove = rigSubtree(pkg.geometry, linkName)
   // a removed piece of an imported model is drawn by the model again (rigSplit.releaseKeptNodes)
   const remaining = releaseKeptNodes(
     links.filter((l) => !remove.has(l.name)),
     links.filter((l) => remove.has(l.name)),
   )
-  ec.store.commitPackage('Delete node', withJointPlcScript({ ...pkg, geometry: { ...pkg.geometry, links: remaining, joints: joints.filter((j) => !remove.has(j.link)) } }))
+  const edited = withJointPlcScript({ ...pkg, geometry: { ...pkg.geometry, links: remaining, joints: joints.filter((j) => !remove.has(j.link)) } })
+  const reason = brokenBy(pkg, edited)
+  if (reason !== undefined) {
+    ec.store.showSaveNotice(t(M.notDeleted), t(M.inUse, { name: linkName, reason }))
+    return
+  }
+  ec.store.commitPackage('Delete node', edited)
   const parent = links.find((l) => l.name === linkName)?.parent
   const next = parent && remaining.some((l) => l.name === parent) ? parent : remaining[0]!.name
   const focused = ec.store.getState().focusedPartId
@@ -378,6 +426,7 @@ export function setRigJoint(
 ): void {
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return
+  if (!joint && afterCompiler(ec, pkg, t(M.jointStays), () => setRigJoint(ec, packageId, linkName, null))) return
   const all = pkg.geometry.joints
   const existing = all.find((j) => j.link === linkName)
   let joints: RigJoint[] = all.filter((j) => j.link !== linkName)
@@ -400,7 +449,13 @@ export function setRigJoint(
     // in place: the idle pose rows and the servo list follow the joints' order
     joints = existing ? all.map((j) => (j === existing ? next : j)) : [...joints, next]
   }
-  ec.store.commitPackage(joint ? 'Edit joint' : 'Remove joint', withJointPlcScript({ ...pkg, geometry: { ...pkg.geometry, joints } }))
+  const edited = withJointPlcScript({ ...pkg, geometry: { ...pkg.geometry, joints } })
+  const reason = joint ? undefined : brokenBy(pkg, edited)
+  if (reason !== undefined) {
+    ec.store.showSaveNotice(t(M.jointStays), t(M.inUse, { name: existing?.name ?? linkName, reason }))
+    return
+  }
+  ec.store.commitPackage(joint ? 'Edit joint' : 'Remove joint', edited)
 }
 
 /** `pkg` with a panel-written PLC control script written again for its joints and grip areas (a joint's limits, or
@@ -419,13 +474,18 @@ function withJointPlcScript(pkg: PartPackage, config: JointPlcConfig | null = re
  * the new-part template is written instead.
  */
 function panelPackage(pkg: PartPackage, config: JointPlcConfig): PartPackage | null {
-  if (pkg.geometry.kind !== 'rig') return null
+  // Replacing the script would also remove the geometry it builds.
+  if (pkg.geometry.kind !== 'rig' || pkg.scriptLinks?.length) return null
   const { joints, links } = pkg.geometry
   for (const keep of [true, false]) {
     const result = validatePart(manifestOfPackage(pkg), nextPanelScript(pkg.behavior, pkg.name, config, joints, links, keep))
     if (result.ok && result.package) return result.package
   }
   return null
+}
+
+function canWritePlcBehavior(pkg: PartPackage, confirmReplace?: () => boolean): boolean {
+  return !pkg.scriptLinks?.length && (isReplaceableBehavior(pkg.behavior) || confirmReplace?.() === true)
 }
 
 /**
@@ -435,7 +495,7 @@ function panelPackage(pkg: PartPackage, config: JointPlcConfig): PartPackage | n
 export function setGripPlcControl(ec: AuthoringDeps, packageId: string, linkName: string, on: boolean, confirmReplace?: () => boolean): boolean {
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return false
-  if (!isReplaceableBehavior(pkg.behavior) && !confirmReplace?.()) return false
+  if (!canWritePlcBehavior(pkg, confirmReplace)) return false
   const config = { ...readJointPlcConfig(pkg.behavior) }
   const at = gripConfigKey(linkName)
   // a grip area already driven keeps its key stem, so its placed copies' tag names stay bound
@@ -512,7 +572,7 @@ export function addMagazine(ec: AuthoringDeps, packageId: string, parentLinkName
     magazine: { part, startsFull: true, out: 'down', travel: r3(pitch + 0.006) },
   }
   const added: PartPackage = { ...pkg, geometry: { ...pkg.geometry, links: [...links, node] } }
-  const driven = isReplaceableBehavior(pkg.behavior) ? withMagazinePlc(added, name, DEFAULT_MAGAZINE_CAPACITY) : null
+  const driven = canWritePlcBehavior(pkg) ? withMagazinePlc(added, name, DEFAULT_MAGAZINE_CAPACITY) : null
   ec.store.commitPackage('Add magazine', driven ?? added)
   const focused = ec.store.getState().focusedPartId
   if (focused) ec.store.selectRigNode(focused, name)
@@ -525,7 +585,7 @@ export function addMagazine(ec: AuthoringDeps, packageId: string, parentLinkName
 export function setMagazinePlcControl(ec: AuthoringDeps, packageId: string, linkName: string, capacity: number | null, confirmReplace?: () => boolean): boolean {
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return false
-  if (!isReplaceableBehavior(pkg.behavior) && !confirmReplace?.()) return false
+  if (!canWritePlcBehavior(pkg, confirmReplace)) return false
   const next = withMagazinePlc(pkg, linkName, capacity)
   if (!next) return false
   ec.store.commitPackage('PLC control', next, { coalesceKey: `plc:${packageId}:${magazineConfigKey(linkName)}` })
@@ -535,7 +595,7 @@ export function setMagazinePlcControl(ec: AuthoringDeps, packageId: string, link
 /** Remove a magazine node: the node itself, and the panel's control of it. */
 export function removeMagazine(ec: AuthoringDeps, packageId: string, linkName: string): void {
   const pkg = getPackage(packageId)
-  if (!pkg || pkg.geometry.kind !== 'rig') return
+  if (!pkg || pkg.geometry.kind !== 'rig' || !canDeleteRigNode(pkg.geometry, linkName, pkg.scriptLinks)) return
   const off = !isHandEditedPanelScript(pkg.behavior) && readJointPlcConfig(pkg.behavior)?.[magazineConfigKey(linkName)] ? withMagazinePlc(pkg, linkName, null) : pkg
   const base = off ?? pkg
   if (base.geometry.kind !== 'rig') return
@@ -562,7 +622,7 @@ export function setJointPlcControl(
 ): boolean {
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return false
-  if (!isReplaceableBehavior(pkg.behavior) && !confirmReplace?.()) return false
+  if (!canWritePlcBehavior(pkg, confirmReplace)) return false
   const config = { ...readJointPlcConfig(pkg.behavior) }
   const key = config[jointName]?.key
   if (mode === null) delete config[jointName]
@@ -602,19 +662,37 @@ export function partManifest(ec: AuthoringDeps, pkg: PartPackage): PackageManife
   return manifestOfPackage(pkg)
 }
 
-export function validateBehavior(ec: AuthoringDeps, packageId: string, source: string): PartDiagnostic[] {
+function checkDraft(ec: AuthoringDeps, packageId: string, source: string): ReturnType<typeof validatePart> {
   const pkg = getPackage(packageId)
-  if (!pkg) return [{ kind: 'load', message: "The part isn't loaded." }]
-  return validatePart(partManifest(ec, pkg), source).diagnostics
+  if (!pkg) return { ok: false, diagnostics: [{ kind: 'load', message: "The part isn't loaded." }] }
+  if (isOipScript(pkg.behavior) && !isOipScript(source))
+    return { ok: false, diagnostics: [{ kind: 'load', message: 'Expected an oip declaration.', line: 1, column: 1 }] }
+  return validatePart(partManifest(ec, pkg), source)
 }
 
-export function editBehavior(ec: AuthoringDeps, packageId: string, source: string): PartDiagnostic[] {
+/** A cold compiler load can outlive the package or the editor that requested it. */
+function withDraft(ec: AuthoringDeps, packageId: string, source: string, apply: boolean, current?: () => boolean): PartDiagnostic[] | Promise<PartDiagnostic[]> {
+  const check = (): PartDiagnostic[] => {
+    const result = checkDraft(ec, packageId, source)
+    if (apply && result.ok && result.package) ec.store.commitPackage('Edit behavior', result.package)
+    return result.diagnostics
+  }
+  if (isOipScript(source) ? scriptCompilerReady() : legacyJsCompatReady()) return check()
   const pkg = getPackage(packageId)
-  if (!pkg) return [{ kind: 'load', message: "The part isn't loaded." }]
-  const result = validatePart(partManifest(ec, pkg), source)
-  if (!result.ok || !result.package) return result.diagnostics
-  ec.store.commitPackage('Edit behavior', result.package)
-  return []
+  const loader = isOipScript(source) ? prepareScriptCompiler() : prepareLegacyJsCompat().then(() => {})
+  return loader.then(() => {
+    if (current && !current()) return []
+    if (pkg !== getPackage(packageId)) return [{ kind: 'load' as const, message: 'The part changed while the compiler loaded. Try again.' }]
+    return check()
+  }, (error: unknown) => [{ kind: 'load' as const, message: String(error) }])
+}
+
+export function validateBehavior(ec: AuthoringDeps, packageId: string, source: string) {
+  return withDraft(ec, packageId, source, false)
+}
+
+export function editBehavior(ec: AuthoringDeps, packageId: string, source: string, current?: () => boolean) {
+  return withDraft(ec, packageId, source, true, current)
 }
 
 export async function importPart(
@@ -632,7 +710,7 @@ export async function importPartFile(
   file: string | Uint8Array,
   confirmReplace?: (existingName: string) => boolean,
 ): Promise<{ error: string } | { id: string | null }> {
-  const res = typeof file === 'string' ? parsePartText(file) : await parsePartBytes(file)
+  const res = await (typeof file === 'string' ? parsePartText(file) : parsePartBytes(file))
   if ('error' in res) return { error: res.error }
   const existing = getPackage(res.pkg.id)
   if (existing && confirmReplace && !confirmReplace(existing.name)) return { id: null }
@@ -740,24 +818,8 @@ export function addNewPart(store: AuthoringDeps['store'], from?: ImportedPart): 
     ...(from?.conveyor ? { conveyor: from.conveyor } : {}),
     ...(from?.ports?.length ? { ports: from.ports } : {}),
   }
-  const pkg = buildPackage(manifest, from?.behavior ?? blankPartBehavior(manifest.name))
+  const pkg = buildPackage(manifest, from?.behavior ?? EMPTY_OIP_PART)
   registerPackage(pkg)
   store.addUserPackage(pkg)
   return packageId
-}
-
-/** New part's behavior: a script that does nothing yet. scripts/import-urdf.mjs gives it to a rig with no arm. */
-export function blankPartBehavior(name: string): string {
-  // the name goes into a // comment, so a line break in it (a URDF robot's name can carry one) would end the comment
-  return [
-    `// ${name.replace(/[\r\n\u2028\u2029]+/g, ' ')} - a custom part. Its geometry (links/joints) lives in manifest.json; edit it in the`,
-    `// app (select a node → Inspector) or here. This script is the behavior, run every simulation tick.`,
-    `definePart({`,
-    `  params: {},`,
-    `  step(ctx) {`,
-    `    // Command joints with ctx.setJoint('name', value); read your params via ctx.params.*`,
-    `  },`,
-    `})`,
-    ``,
-  ].join('\n')
 }

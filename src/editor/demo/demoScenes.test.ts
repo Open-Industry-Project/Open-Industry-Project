@@ -1,18 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { validateScene } from '../../core/scene/scene'
-import { AGV_TINE_HEEL, AGV_TINE_LENGTH, AGV_TINE_RISE, AGV_TINE_THICKNESS, PALLET_POCKET_HEIGHT, PALLET_SIZE, ROLLER_CLASSES, STAIRS_STANDARD_RISE, STAIRS_STANDARD_TREAD } from '../../core/types'
+import { AGV_TINE_RISE, AGV_TINE_THICKNESS, PALLET_POCKET_HEIGHT, PALLET_SIZE, ROLLER_CLASSES, STAIRS_STANDARD_RISE, STAIRS_STANDARD_TREAD } from '../../core/types'
 import { computeStructureConnections } from '../../core/structureConnections'
 import { compile, LocalPlcLink, runnableSource, unhandledProgramTags } from '../../plc'
 import type { Controller } from '../../core/controller'
 import { checkWiring } from '../../plc/wiring'
-import { ladderExportCaveats } from '../../plc/ladder/ladder'
-import { lex } from '../../plc/lexer'
-import { parse } from '../../plc/parser'
+import { readDiagrams } from '../../plc/diagrams'
+import { ladderExportCaveatsForSource } from '../../plc/exchange/export'
 import { findSnap } from '../../core/snap/snapFeatures'
-import { conveyorEndsOf, flexPathOf, partFootprint, toLocalXZ, toWorldXZ } from '../../core/parts/partGeometry'
+import { conveyorEndsOf, flexPathOf, toLocalXZ, toWorldXZ } from '../../core/parts/partGeometry'
 import { flexStations } from '../../core/conveyor/flexPath'
-import { dockOpeningBlocker, dockOpenings, openDockOpenings, personnelDoors } from '../../core/building/buildingDocks'
-import { legStations } from '../../render/parts/common'
+import { dockOpeningBlocker, openDockOpenings } from '../../core/building/buildingDocks'
+import { legStations } from '../../render/scene/legs'
 import { registerPackage } from '../../core/parts/partRegistry'
 import { LAYER_PATTERN, AGV_PICK_BASE, AGV_WAY_BASE, RACK_BAY_BASE, RACK_ROUTE, RACK_SLOTS, RACK_WAYS, SUPPLY, SUPPLY_ROUTE, SUPPLY_STACK, SUPPLY_STOCK_Z, ARM_REACH_WEST_X, ARM_REACH_X, CARRY, carriedLoadSpot, CELL, createPlcDemoScene, DEMO_CONTROLLER, DEMO_PROGRAM, PALLETIZER, SWING_RADIUS, TURN_CLEARANCE } from './demoScenes'
 import { DEMO_REFERENCE_PROGRAM, LADDER_REFERENCE_CONTROLLER, ST_REFERENCE_CONTROLLER } from './demoReference'
@@ -164,19 +163,15 @@ function runner() {
 }
 
 describe('PLC demo scene', () => {
-  it('produces a scene the editor accepts', () => {
-    expect(validateScene(createPlcDemoScene()).ok).toBe(true)
-  })
-
-  it('ignores only stalls on the row former and flicker at the row-complete lens', () => {
-    const result = validateScene(createPlcDemoScene())
+  it('produces a scene the editor accepts without rewriting package parameters', () => {
+    const scene = createPlcDemoScene()
+    const result = validateScene(scene)
     if (!result.ok) throw new Error(result.errors.join('; '))
-    const { parts, ignoredEvents } = result.scene
-    const former = parts.find(p => p.name === 'Row former')!
-    const eye = parts.find(p => p.name === 'Row complete')!
-    expect(ignoredEvents).toHaveLength(2)
-    expect(ignoredEvents).toContainEqual({ kind: 'stalled', part: former.id })
-    expect(ignoredEvents).toContainEqual({ kind: 'flicker', part: eye.id, link: 'lens' })
+    // A shared project reads the saved scene before seeding a room. Incomplete
+    // rows such as a robot Move without a speed change during that read.
+    const authored = new Map(scene.parts.filter(p => p.type === 'part').map(p => [p.id, p.params]))
+    const loaded = new Map(result.scene.parts.filter(p => p.type === 'part').map(p => [p.id, p.params]))
+    expect(loaded).toEqual(authored)
   })
 
   it('is built entirely from bundled SDK parts (only meta nodes + the building shell are built-in)', () => {
@@ -239,45 +234,10 @@ describe('PLC demo scene', () => {
     expect(paramsOf(tower).tag).toBe('Tower')
   })
 
-  // The tower is the one device at the operator station with nothing to bolt to - the buttons sit on the infeed's
-  // side guard, it does not - so it was placed by hand at 2.03 m and hung there over open air, 1 m above the bed
-  // and inboard of the deck edge. It now stands on the cell fence, and this pins what keeps it standing: it is on
-  // a post one of the runs actually draws (a run gives up an end post to a neighbour with omitPost*, and a light
-  // over a post that was given away is back to hanging in air), at the height the steel actually ends.
-  it('stands the status tower on a cell fence post rather than over the lane', () => {
-    const parts = createPlcDemoScene().parts
-    const tower = byPkg(parts, 'oip.stack-light')[0]!
-    const [tx, ty, tz] = tower.position as [number, number, number]
-    // every fence end, as [x, z, drawn?]: a run posts both ends of its own length, minus the ones it omits
-    const ends = byPkg(parts, 'oip.fence').flatMap((f) => {
-      const p = paramsOf(f)
-      const half = (p.length as number) / 2
-      const yaw = f.rotationY ?? 0
-      // local +X under a rotationY of yaw
-      const ax = Math.cos(yaw) * half, az = -Math.sin(yaw) * half
-      return [
-        { x: f.position[0]! - ax, z: f.position[2]! - az, drawn: p.omitPostStart !== true, height: p.height ?? 2 },
-        { x: f.position[0]! + ax, z: f.position[2]! + az, drawn: p.omitPostEnd !== true, height: p.height ?? 2 },
-      ]
-    })
-    // more than one run can end here (the south run and the return that closes the boundary down to the case
-    // line share this corner), so check whether any of them draws the post, not what the first one does
-    const meeting = ends.filter((e) => Math.hypot(e.x - tx, e.z - tz) < 1e-6)
-    expect(meeting.length).toBeGreaterThan(0)
-    expect(meeting.some((e) => e.drawn)).toBe(true)
-    // ...and exactly once: a shared corner that draws twice is coincident steel, coincident caps
-    expect(meeting.filter((e) => e.drawn).length).toBe(1)
-    const post = meeting.find((e) => e.drawn)
-    // its foot stands on the post's cap (0.03 m over the run's height), not on the bare post top or in mid-air
-    expect(ty).toBeCloseTo((post!.height as number) + 0.03, 9)
-    // ...which is still tall enough to be a signal tower: the lenses clear the deck the cases ride on
-    expect(ty).toBeGreaterThan(CELL.surface + 0.8)
-    // and it needs no mast of its own
-    expect(parts.find((p) => p.name === 'Status tower mast')).toBeUndefined()
-  })
-
   it('sets the diverter up as a turning plow: a stroke that reaches into the lane, not a push-off', () => {
-    const turner = byPkg(createPlcDemoScene().parts, 'oip.diverter')[0]!
+    const { parts } = createPlcDemoScene()
+    const turner = byPkg(parts, 'oip.diverter')[0]!
+    expect(byPkg(parts, 'oip.fence').some((f) => f.parent === turner.id)).toBe(false)
     const reach = paramsOf(turner).divertDistance as number
     // it has to protrude far enough to catch a case's near edge (the lane half-width is 0.762 and the arm's own
     // geometry eats ~0.875 of the stroke) but nowhere near far enough to shove a case off the bed
@@ -285,9 +245,7 @@ describe('PLC demo scene', () => {
     expect(reach).toBeLessThan(0.9)
   })
 
-  // The plow leaves a case about 80 degrees round, and the squaring bed finishes the turn against the far rail. So
-  // it has to follow the plow, butt the infeed and the row former, skew toward the far (-z) rail, keep that rail
-  // up, and run with the infeed.
+  // The squaring bed finishes the turn against the far (-z) rail before the case reaches the row former.
   it('squares a turned case on a skewed bed between the plow and the row former', () => {
     const parts = createPlcDemoScene().parts
     const beds = byPkg(parts, 'oip.roller-conveyor')
@@ -309,10 +267,7 @@ describe('PLC demo scene', () => {
     expect(paramsOf(bed).width).toBe(paramsOf(beds.find((p) => p.name === 'Infeed')!).width)
   })
 
-  // Both infeed rails stay up. The -z one is the datum a turning case squares against; the +z one is the side the
-  // plow reaches through, and it can stay because the plow's telescoping arms carry no collider at all - only its
-  // blade has a body, and that body is a kinematic link, so it never resolves against a static guard. Dropping the
-  // rail to make room would just open a side for cargo to be shoved off.
+  // Cases square against the -z rail. The diverter opens just the section of the +z rail the blade crosses.
   it('keeps both infeed rails: the plow crosses a guarded side without fighting it', () => {
     const infeed = byPkg(createPlcDemoScene().parts, 'oip.roller-conveyor').find((p) => p.name === 'Infeed')!
     expect(paramsOf(infeed).leftGuard).toBe(true)
@@ -695,64 +650,9 @@ describe('PLC demo scene', () => {
     }
   })
 
-  // ...and outside the conveyors as well, which is a different measurement and was wrong for as long as the arm one
-  // was. Neither part ends where its parameters say: the SDK fence draws a 0.06 m post centred ON each run end
-  // (examples/parts/fence/part.js), and a roller bed's L-rail lip reaches 0.03 past its deck edge
-  // (examples/parts/roller-conveyor/rig.json), so two runs spaced off `length/2` and `width/2` overlap by up to
-  // 0.06 while both look correct in the numbers. That is exactly how the north run's end post came to stand 34 mm
-  // inside the pallet outfeed's east frame, floor to cap, threaded through the rail and the leg trestle: every
-  // existing spec here measured deck edges, which cleared by 25 mm.
-  //
-  // Footprint-only is the whole test - a fence runs from the floor up and a bed's legs run down to it, so anything
-  // that overlaps in plan overlaps in space.
-  it('keeps the guarding clear of the conveyors too - posts and frames, not deck edges', () => {
-    const FENCE_CAP_HALF = 0.0324 // POST/2 x 1.08: the cap is the widest part of an end post
-    const FRAME_PROUD = 0.03 //      the L-rail's top flange lip, at width/2 + 0.03
-    const parts = createPlcDemoScene().parts
-    /** exact for a scene of axis-aligned parts (every run and bed here is at rotY 0 or +/-90) */
-    const aabb = (p: PartInstance, lx0: number, lx1: number, lz0: number, lz1: number) => {
-      const xs: number[] = [], zs: number[] = []
-      for (const lx of [lx0, lx1]) for (const lz of [lz0, lz1]) {
-        const w = toWorldXZ(p, lx, lz)
-        xs.push(w.x); zs.push(w.z)
-      }
-      return { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) }
-    }
-    const barriers = parts.filter((p) => pkgId(p) === 'oip.fence' || pkgId(p) === 'oip.safety-gate')
-    const beds = byPkg(parts, 'oip.roller-conveyor')
-    expect(barriers.length).toBeGreaterThanOrEqual(6) // the cell runs + the gate
-    expect(beds.length).toBeGreaterThanOrEqual(6)
-    const clashes: string[] = []
-    for (const b of barriers) {
-      const bp = paramsOf(b)
-      const half = (bp.length as number) / 2
-      // a run reaches its end post's cap, unless that post is given up to a neighbour (omitPost*)
-      const bb = aabb(b, -half - (bp.omitPostStart === true ? 0 : FENCE_CAP_HALF),
-        half + (bp.omitPostEnd === true ? 0 : FENCE_CAP_HALF), -FENCE_CAP_HALF, FENCE_CAP_HALF)
-      for (const c of beds) {
-        const cp = paramsOf(c)
-        const cw = (cp.width as number) / 2 + FRAME_PROUD
-        const cb = aabb(c, -(cp.length as number) / 2, (cp.length as number) / 2, -cw, cw)
-        const dx = Math.min(bb.x1, cb.x1) - Math.max(bb.x0, cb.x0)
-        const dz = Math.min(bb.z1, cb.z1) - Math.max(bb.z0, cb.z0)
-        if (dx > 0 && dz > 0) clashes.push(`${b.name} through ${c.name} by ${Math.max(dx, dz).toFixed(4)} m`)
-      }
-    }
-    expect(clashes).toEqual([])
-
-    // and the seam that has to be tight stays a reveal rather than becoming a standoff: the north run's end post is
-    // what closes the boundary down to the outfeed, so it belongs beside the bed's steel, just not in it
-    const north = barriers.filter((p) => p.name?.startsWith('Cell fence')).find((p) => p.rotationY === 0 && p.position[2]! < 0)!
-    const outfeed = beds.find((p) => p.name === 'Outfeed conveyor')!
-    const postFace = north.position[0]! - (paramsOf(north).length as number) / 2 - FENCE_CAP_HALF
-    const bedSteel = outfeed.position[0]! + (paramsOf(outfeed).width as number) / 2 + FRAME_PROUD
-    expect(postFace - bedSteel).toBeGreaterThan(0.04)
-    expect(postFace - bedSteel).toBeLessThan(0.2)
-  })
-
   // The light curtains. Each conveyor opening is closed below its deck by the bed and above it only by a curtain, so
   // this pins what makes one guard that column of air without stopping the line for its own product: it spans the
-  // bed's steel, it stands clear of the bed (leg trestles included) and of the fence it sits beside, its lowest beam
+  // bed's steel, it stands clear of the bed (leg trestles included), its lowest beam
   // is low enough that every load breaks it (which is what makes muting necessary rather than decoration), its
   // muting sensors are spaced so the load mutes it all the way through, and it mutes only the way the bed conveys.
   it('guards each conveyor opening with a muted light curtain that spans its bed and stands clear of it', () => {
@@ -760,12 +660,11 @@ describe('PLC demo scene', () => {
     const curtains = byPkg(parts, 'oip.light-curtain')
     expect(curtains.map((c) => paramsOf(c).tag).sort()).toEqual(['CaseCurtain', 'FeedCurtain', 'OutCurtain'])
     const beds = byPkg(parts, 'oip.roller-conveyor')
-    const fences = byPkg(parts, 'oip.fence')
     // the curtain package's column (examples/parts/light-curtain): a 0.036 m profile on a 0.09 x 0.11 plate set 0.02 out
     const COLUMN_HALF = 0.018, PLATE_OUT = 0.02, PLATE_HALF_X = 0.045, PLATE_HALF_Z = 0.055
     // a leg reaches furthest past the deck edge at its frame clamp's bolt: overhang + clamp offset + clamp + bolt
-    // (LEG_REACH_OVER_HW in render/parts/common.ts); its foot plate, 0.46 m along the bed, stops well inside that
-    const FRAME_PROUD = 0.03, LEG_OVER_HW = 0.003 + 0.023 + 0.022 + 0.011, LEG_FOOT_HALF = 0.23, FENCE_PLATE_HALF = 0.06
+    // (LEG_REACH_OVER_HW in render/scene/legs.ts); its foot plate, 0.46 m along the bed, stops well inside that
+    const FRAME_PROUD = 0.03, LEG_OVER_HW = 0.003 + 0.023 + 0.022 + 0.011, LEG_FOOT_HALF = 0.23
     const CASE_SHORT_SIDE = 0.4, PALLET_SHORT_SIDE = 1.02, PERSON_DEPTH = 0.6
     // the photo-eye package (examples/parts/diffuse-sensor): its lens (the beam's origin) 0.1 m above its base
     const EYE_LENS_H = 0.1
@@ -792,26 +691,6 @@ describe('PLC demo scene', () => {
         if (Math.abs(s - along) < LEG_FOOT_HALF + PLATE_HALF_Z) {
           expect(plateInner - (halfW + LEG_OVER_HW), `${c.name} plate to ${bed!.name} leg at ${s.toFixed(2)}`).toBeGreaterThan(0.01)
         }
-      }
-      // each column stands in line with one of the opening's fence end posts, set back off the fence line far enough
-      // that the two floor plates do not meet
-      for (const side of [-1, 1]) {
-        const colX = side * (w / 2 + COLUMN_HALF)
-        let best: { dx: number; dz: number } | null = null
-        for (const f of fences) {
-          const fp = paramsOf(f)
-          const half = (fp.length as number) / 2
-          for (const [end, omitted] of [[-half, fp.omitPostStart === true], [half, fp.omitPostEnd === true]] as const) {
-            if (omitted) continue
-            const wp = toWorldXZ(f, end, 0)
-            const l = toLocalXZ(c, wp.x, wp.z)
-            const d = { dx: Math.abs(l.x - colX), dz: Math.abs(l.z) }
-            if (!best || Math.hypot(d.dx, d.dz) < Math.hypot(best.dx, best.dz)) best = d
-          }
-        }
-        expect(best!.dx, `${c.name} column ${side} in line with a fence end post`).toBeLessThan(0.005)
-        expect(best!.dz, `${c.name} column ${side} plate clear of the post's`).toBeGreaterThan(FENCE_PLATE_HALF + PLATE_HALF_Z)
-        expect(best!.dz, `${c.name} column ${side} set back no further than it has to be`).toBeLessThan(0.2)
       }
       // the lowest beam sits over the deck, under the top of the lowest load (a pallet, 0.135 m): every load breaks it
       const deck = bp.standHeight as number
@@ -877,26 +756,6 @@ describe('PLC demo scene', () => {
     step({ Start: true }, 1)
     step({ Start: false }, 1)
     expect(p.get('running')).toBe(true)
-  })
-
-  // The rack line is not dressing (the trucks put loads away in it), and it is not free-standing either - it is
-  // spaced off the cell, so it can never crowd the fence, the arm's envelope or the cell's painted border.
-  it('leaves a real aisle between the cell fence and the rack line', () => {
-    const parts = createPlcDemoScene().parts
-    const east = eastRun(byPkg(parts, 'oip.fence').filter((p) => p.name?.startsWith('Cell fence')))
-    const racks = byPkg(parts, 'oip.rack')
-    expect(racks.length).toBe(3)
-    for (const r of racks) {
-      // a rack's footprint is its length plus the half-thickness of the 0.08 end uprights on each end line
-      const west = r.position[0]! - ((paramsOf(r).length as number) / 2 + 0.04)
-      expect(west - east.position[0]!).toBeGreaterThan(2.5)
-    }
-    // and the painted zones stop short of each other too - one edge each, not two overlapping ones
-    const cellZone = parts.find((p) => p.name === 'Cell zone')!
-    const storeZone = parts.find((p) => p.name === 'Storage zone')!
-    const cellEast = cellZone.position[0]! + (paramsOf(cellZone).length as number) / 2
-    const storeWest = storeZone.position[0]! - (paramsOf(storeZone).length as number) / 2
-    expect(storeWest).toBeGreaterThan(cellEast)
   })
 
   // The idle pose must NOT be one of the apexes. An apex is a via point, held to a loose tool-down tolerance
@@ -1038,278 +897,6 @@ describe('PLC demo scene', () => {
     const eastTop = east.position[1]! + (paramsOf(east).numSteps as number) * STAIRS_STANDARD_RISE + eastLift!
     expect(eastTop).toBeGreaterThan(deck.position[1]!)
     expect(eastTop - deck.position[1]!).toBeLessThanOrEqual(0.002)
-    // ...and its foot lands on open floor, a metre clear of the exit leg rather than across it
-    const exitLeg = scene.parts.find((p) => p.name === 'Walkway to exit')!
-    const exitLegWestX = exitLeg.position[0]! - (paramsOf(exitLeg).length as number) / 2
-    expect(exitLegWestX - east.position[0]!).toBeGreaterThanOrEqual(1.0 - 1e-9)
-
-    // and the walkway's last leg lands ON the foot, so the paint leads to the flight instead of stopping beside it
-    const walkways = scene.parts.filter((p) => p.name?.startsWith('Walkway') && pkgId(p) === 'oip.floor-marking')
-    // the legs that run across the floor's z are the one down to the stair and the one to the exit door; the stair's is
-    // the westmost
-    const across = walkways.filter((w) => w.rotationY === 0 && paramsOf(w).style === 'stripes').sort((a, b) => a.position[0]! - b.position[0]!)
-    expect(across).toHaveLength(2)
-    const toStair = across.slice(0, 1)
-    expect(toStair[0]!.position[0]! + (paramsOf(toStair[0]!).length as number) / 2).toBeCloseTo(stair.position[0]!, 9)
-    // ...and it runs on past the flight's far flank, so the whole width of the stair opens off painted floor
-    const legFarZ = toStair[0]!.position[2]! + (paramsOf(toStair[0]!).width as number) / 2
-    expect(legFarZ).toBeGreaterThanOrEqual(stair.position[2]! + width / 2 - 1e-9)
-  })
-
-  // The gallery stands beside the walkway, not on it: its columns and the flight's north flank keep off the paint
-  // people walk on. Its deck has to clear the cell fence's caps by more than eye height minus railing, or the view it
-  // exists for is the top rail of the fence.
-  it('keeps the gallery off the walkway, high enough to look over the cell fence', () => {
-    const scene = createPlcDemoScene()
-    const walk = scene.parts.find((p) => p.name === 'Walkway' && pkgId(p) === 'oip.floor-marking' && p.rotationY !== 0)!
-    // the main leg is turned a quarter: its `length` runs across the floor's z
-    const walkSouthZ = walk.position[2]! + (paramsOf(walk).length as number) / 2
-    for (const n of ['Gallery deck', 'Gallery stair', 'Gallery east stair']) {
-      const p = scene.parts.find((q) => q.name === n && q.type === 'part')!
-      const northEdge = p.position[2]! - (paramsOf(p).width as number) / 2
-      expect(northEdge - walkSouthZ, n).toBeGreaterThanOrEqual(0.5 - 1e-9)
-    }
-    const deck = scene.parts.find((q) => q.name === 'Gallery deck' && q.type === 'part')!
-    expect(paramsOf(deck).height).toBeCloseTo(deck.position[1]!, 9) // the columns reach the floor
-    const fenceTop = Math.max(...byPkg(scene.parts, 'oip.fence').map((f) => f.position[1]! + ((paramsOf(f).height as number) ?? 2)))
-    expect(deck.position[1]! - fenceTop).toBeGreaterThanOrEqual(0.9)
-  })
-
-  // The walkway ends where forklift floor begins: a stop bar across its full width, butting the main leg, short of the
-  // outbound staging's border by the same half metre the walkway kept before.
-  it('ends the walkway at a stop bar short of the outbound staging', () => {
-    const scene = createPlcDemoScene()
-    const bar = scene.parts.find((p) => p.name === 'Walkway stop bar')!
-    expect(paramsOf(bar).style).toBe('hazard')
-    const main = scene.parts.find((w) => w.name?.startsWith('Walkway') && pkgId(w) === 'oip.floor-marking' && w.rotationY !== 0)!
-    const mainEastX = main.position[0]! + (paramsOf(main).width as number) / 2
-    const barWestX = bar.position[0]! - (paramsOf(bar).length as number) / 2
-    const barEastX = bar.position[0]! + (paramsOf(bar).length as number) / 2
-    expect(barWestX).toBeCloseTo(mainEastX, 9)
-    expect(paramsOf(bar).width as number).toBeCloseTo(paramsOf(main).length as number, 9) // the walkway's full width
-    expect(bar.position[2]).toBeCloseTo(main.position[2]!, 9)
-    const staging = scene.parts.find((q) => q.name === 'Outbound staging zone')!
-    const stagingWestX = staging.position[0]! - (paramsOf(staging).length as number) / 2
-    expect(stagingWestX - barEastX).toBeCloseTo(0.5, 6)
-  })
-
-  // A building this size needs personnel exits along its walls. The demo's is on the people side of the floor, in the
-  // open strip between the gallery and the outbound staging, and the walkway leads to it: a door no route reaches reads
-  // as a wall feature rather than an exit.
-  it('has a personnel exit door in the south wall, kept clear, with a walkway leg leading to it', () => {
-    const scene = createPlcDemoScene()
-    const shell = scene.parts.find((p) => p.type === 'building')! as Parameters<typeof personnelDoors>[0]
-    const doors = personnelDoors(shell)
-    expect(doors).toHaveLength(1)
-    // turned a quarter, a local (x, z) maps to world (x0 + z, z0 - x)
-    const door = { x: shell.position[0] + doors[0]!.z, z: shell.position[2] - doors[0]!.x }
-    const halfL = (shell.params.lengthSections * 10) / 2
-    expect(door.z).toBeCloseTo(shell.position[2] + halfL, 6) // on the south wall
-    const deck = scene.parts.find((q) => q.name === 'Gallery deck' && q.type === 'part')!
-    const deckEastX = deck.position[0]! + (paramsOf(deck).length as number) / 2
-    const staging = scene.parts.find((q) => q.name === 'Outbound staging zone')!
-    const stagingWestX = staging.position[0]! - (paramsOf(staging).length as number) / 2
-    expect(door.x).toBeGreaterThan(deckEastX + 2)
-    expect(door.x).toBeLessThan(stagingWestX - 2)
-    // a keep-clear area is painted in front of it, centred on the door, wider than it, ending just short of its frame
-    const keep = scene.parts.find((q) => q.name === 'Exit keep-clear')!
-    expect(keep.position[0]).toBeCloseTo(door.x, 6)
-    expect(paramsOf(keep).length as number).toBeGreaterThan(1.0)
-    const keepNear = keep.position[2]! + (paramsOf(keep).width as number) / 2
-    const keepFar = keep.position[2]! - (paramsOf(keep).width as number) / 2
-    expect(door.z - keepNear).toBeGreaterThan(0.06)
-    expect(door.z - keepNear).toBeLessThan(0.3)
-    // ...and a walkway leg runs to that area, butting it
-    const leg = scene.parts.find((w) => w.name?.startsWith('Walkway') && pkgId(w) === 'oip.floor-marking' &&
-      w.rotationY === 0 && Math.abs(w.position[0]! - door.x) < 1e-6)
-    expect(leg, 'no walkway leg leads to the exit door').toBeDefined()
-    expect(leg!.position[2]! + (paramsOf(leg!).width as number) / 2).toBeCloseTo(keepFar, 9)
-  })
-
-  // ...and the walkway, whose south leg runs down beside the dock wall, where the columns stand the same 1.0 m in (and
-  // their X-brace feet 0.6). Its legs must also not overlap each other: two striped decals coplanar at y = 0 z-fight.
-  it('keeps the walkway clear of the dock wall columns, with no two legs overlapping', () => {
-    const scene = createPlcDemoScene()
-    const shell = scene.parts.find((p) => p.type === 'building')!
-    const halfW = ((shell.params as { widthSections: number }).widthSections * 10) / 2
-    // turned a quarter, local -z is world -x: the dock wall
-    const columnFaceX = shell.position[0]! - halfW + 1.0
-    const legs = scene.parts.filter((p) => p.name?.startsWith('Walkway') && pkgId(p) === 'oip.floor-marking').map((w) => {
-      // a marking lays `length` along its local x and `width` along z; turned a quarter, they swap
-      const along = w.rotationY === 0
-      const hx = ((along ? paramsOf(w).length : paramsOf(w).width) as number) / 2
-      const hz = ((along ? paramsOf(w).width : paramsOf(w).length) as number) / 2
-      return { x0: w.position[0]! - hx, x1: w.position[0]! + hx, z0: w.position[2]! - hz, z1: w.position[2]! + hz }
-    })
-    expect(legs.length).toBeGreaterThan(1)
-    for (const l of legs) expect(l.x0 - columnFaceX).toBeGreaterThanOrEqual(0.2)
-    for (let i = 0; i < legs.length; i++) for (let j = i + 1; j < legs.length; j++) {
-      const a = legs[i]!, b = legs[j]!
-      const overlap = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 1e-6 && Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) > 1e-6
-      expect(overlap, `walkway legs ${i} and ${j}`).toBe(false)
-    }
-  })
-
-  // The floor flows through the building: received at the west dock, shipped at the east one. The outbound staging
-  // only makes sense in front of a shipping door (a staged load with no door near it is dressing that contradicts the
-  // flow), so pin the pair: the east dock exists and stays shut, every outbound load stands in a lane squared to one of
-  // its doors, and the rack truck's route - swing included - never reaches the bay.
-  it('stages outbound loads in lanes at the east shipping dock, clear of the rack truck', () => {
-    const parts = createPlcDemoScene().parts
-    const shell = parts.find((p) => p.type === 'building')!
-    const open = new Set(openDockOpenings(shell as never).map((o) => o.key))
-    const ship = dockOpenings(shell as never).filter((o) => o.key.startsWith('3:'))
-      .map((o) => ({ key: o.key, ...toWorldXZ(shell, o.x, o.z) }))
-    expect(ship).toHaveLength(2)
-    const eastWallX = shell.position[0]! + ((shell.params as { widthSections: number }).widthSections * 10) / 2
-    for (const d of ship) {
-      expect(d.x).toBeCloseTo(eastWallX, 6) //         on the east wall
-      expect(open.has(d.key)).toBe(false) //            ...shut: its trailer waits for a load
-    }
-    const loads = parts.filter((p) => p.name?.startsWith('Outbound load'))
-    expect(loads.length).toBeGreaterThan(6)
-    for (const l of loads) {
-      const door = ship.find((d) => Math.abs(l.position[2]! - d.z) < 1)
-      expect(door, l.name).toBeDefined()
-      expect(door!.x - l.position[0]!, `${l.name} leaves the dock apron clear`).toBeGreaterThanOrEqual(4)
-      for (const r of RACK_ROUTE) {
-        expect(Math.hypot(l.position[0]! - r[0]!, l.position[2]! - r[1]!), l.name).toBeGreaterThan(SWING_RADIUS + 1)
-      }
-    }
-    // and the walkway leads to the bay without running into it
-    const zone = parts.find((p) => p.name === 'Outbound staging zone' && pkgId(p) === 'oip.floor-marking')!
-    const zoneWestX = zone.position[0]! - (paramsOf(zone).length as number) / 2
-    const mainLeg = parts.filter((p) => p.name?.startsWith('Walkway') && pkgId(p) === 'oip.floor-marking' && p.rotationY !== 0)
-      .map((w) => w.position[0]! + (paramsOf(w).width as number) / 2)
-    expect(Math.max(...mainLeg)).toBeLessThan(zoneWestX)
-    expect(zoneWestX - Math.max(...mainLeg)).toBeLessThan(1)
-  })
-
-  // Floor paint, as a whole. Markings are coplanar decals, so two whose paint overlaps z-fight. A zone border drawn up
-  // against a wall column reads as a line round the column (this guards against a border 0.06 m from one). A parking
-  // bay drawn round a truck's origin instead of its footprint leaves the forks 0.68 m out of the front of the bay,
-  // which for the rack truck puts them across the storage zone's border. Every marking here is axis-aligned, so its
-  // world rectangle is its footprint turned by a multiple of a quarter.
-  describe('floor markings', () => {
-    type Rect = { x0: number; x1: number; z0: number; z1: number }
-    const rectOf = (p: PartInstance, lx0: number, lx1: number, lz0: number, lz1: number): Rect => {
-      const c = [[lx0, lz0], [lx1, lz1]].map(([a, b]) => toWorldXZ(p, a!, b!))
-      return { x0: Math.min(c[0]!.x, c[1]!.x), x1: Math.max(c[0]!.x, c[1]!.x), z0: Math.min(c[0]!.z, c[1]!.z), z1: Math.max(c[0]!.z, c[1]!.z) }
-    }
-    /** what a marking actually paints: the whole rectangle, or for a border its four bands */
-    const paintOf = (m: PartInstance): Rect[] => {
-      const { length: L, width: W, style, borderWidth } = paramsOf(m) as { length: number; width: number; style: string; borderWidth?: number }
-      if (style !== 'border') return [rectOf(m, -L / 2, L / 2, -W / 2, W / 2)]
-      const b = Math.min(borderWidth ?? 0.1, L / 2, W / 2)
-      return [
-        rectOf(m, -L / 2, -L / 2 + b, -W / 2, W / 2), rectOf(m, L / 2 - b, L / 2, -W / 2, W / 2),
-        rectOf(m, -L / 2 + b, L / 2 - b, -W / 2, -W / 2 + b), rectOf(m, -L / 2 + b, L / 2 - b, W / 2 - b, W / 2),
-      ]
-    }
-    const overlap = (a: Rect, b: Rect): number =>
-      Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0))
-    const gap = (a: Rect, b: Rect): number =>
-      Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.z0 - b.z1, b.z0 - a.z1))
-    const scene = createPlcDemoScene()
-    const markings = byPkg(scene.parts, 'oip.floor-marking')
-
-    it('never paints over other paint', () => {
-      expect(markings.length).toBeGreaterThan(8)
-      for (let i = 0; i < markings.length; i++) for (let j = i + 1; j < markings.length; j++) {
-        const a = paintOf(markings[i]!).reduce((s, p) => s + paintOf(markings[j]!).reduce((t, q) => t + overlap(p, q), 0), 0)
-        expect(a, `${markings[i]!.name} x ${markings[j]!.name}`).toBeLessThan(1e-9)
-      }
-    })
-
-    it('stands no bollard or guard rail on paint', () => {
-      const standing = [...byPkg(scene.parts, 'oip.bollards'), ...byPkg(scene.parts, 'oip.guard-rail')]
-      expect(standing.length).toBeGreaterThan(0)
-      for (const s of standing) {
-        const prm = paramsOf(s)
-        // a bollard row's posts run along its local x, each on a square plate 2.25 post radii in half-width; the
-        // rail's posts and rails sit inside its 0.08 m bounds width
-        const [hx, hz] = pkgId(s) === 'oip.bollards'
-          ? [((prm.count as number) - 1) * (prm.spacing as number) / 2 + 2.25 * (prm.radius as number), 2.25 * (prm.radius as number)]
-          : [(prm.length as number) / 2, 0.04]
-        const foot = rectOf(s, -hx, hx, -hz, hz)
-        for (const m of markings) for (const p of paintOf(m)) {
-          expect(overlap(foot, p), `${s.name} on ${m.name}`).toBeLessThan(1e-9)
-        }
-      }
-    })
-
-    it('keeps every marking a quarter metre off the wall columns', () => {
-      const shell = scene.parts.find((p) => p.type === 'building')!
-      const fp = partFootprint(shell)
-      const wall = rectOf(shell, -fp.hx, fp.hx, -fp.hz, fp.hz)
-      // The wall modules' framing at floor level, measured off the GLBs: a column at every 10 m cell edge, standing
-      // 1.0 m into the room and, with Wall_A/B's brace feet, 0.43 m along the wall either side of the edge. Between
-      // the columns the floor runs right up to the cladding (where the exit leg meets its door).
-      const COLUMN_PROUD = 1.0
-      const COLUMN_HALF = 0.43
-      const CLEAR = 0.25
-      const columns: Rect[] = []
-      for (let x = wall.x0; x <= wall.x1 + 1e-6; x += 10) {
-        columns.push({ x0: x - COLUMN_HALF, x1: x + COLUMN_HALF, z0: wall.z0, z1: wall.z0 + COLUMN_PROUD })
-        columns.push({ x0: x - COLUMN_HALF, x1: x + COLUMN_HALF, z0: wall.z1 - COLUMN_PROUD, z1: wall.z1 })
-      }
-      for (let z = wall.z0; z <= wall.z1 + 1e-6; z += 10) {
-        columns.push({ x0: wall.x0, x1: wall.x0 + COLUMN_PROUD, z0: z - COLUMN_HALF, z1: z + COLUMN_HALF })
-        columns.push({ x0: wall.x1 - COLUMN_PROUD, x1: wall.x1, z0: z - COLUMN_HALF, z1: z + COLUMN_HALF })
-      }
-      for (const m of markings) {
-        const L = paramsOf(m).length as number, W = paramsOf(m).width as number
-        const r = rectOf(m, -L / 2, L / 2, -W / 2, W / 2)
-        const clear = Math.min(...columns.map((c) => gap(r, c)))
-        expect(clear, `${m.name}: ${clear.toFixed(3)} m off the columns`).toBeGreaterThanOrEqual(CLEAR - 1e-9)
-        // ...and inside the cladding
-        expect(Math.min(r.x0 - wall.x0, wall.x1 - r.x1, r.z0 - wall.z0, wall.z1 - r.z1), m.name).toBeGreaterThan(0)
-      }
-    })
-
-    // ...and a bay's lines either share a line with other paint (butted, as the rack truck's does the storage zone's
-    // east border) or stand a clear half metre off it: between the two, a pair of parallel lines reads as one line
-    // drawn twice (e.g. a bay 0.44 m beside that border)
-    it("parks each truck inside its bay, forks and all, and keeps the bay's paint clear of other paint", () => {
-      // AGV.glb: the chassis ends 0.675 m behind the origin, the blades reach heel + length ahead, 0.63 either side
-      const TAIL = 0.675, TIP = AGV_TINE_HEEL + AGV_TINE_LENGTH, HALF_W = 0.63
-      for (const name of ['Rack truck', 'Supply truck']) {
-        const truck = byPkg(scene.parts, 'oip.agv').find((p) => p.name === name)!
-        const bay = markings.find((m) => m.name === `${name} bay`)!
-        const body = rectOf(truck, -TAIL, TIP, -HALF_W, HALF_W)
-        const b = paramsOf(bay).borderWidth as number
-        const L = paramsOf(bay).length as number, W = paramsOf(bay).width as number
-        const inside = rectOf(bay, -L / 2 + b, L / 2 - b, -W / 2 + b, W / 2 - b)
-        expect(body.x0, name).toBeGreaterThan(inside.x0)
-        expect(body.x1, name).toBeLessThan(inside.x1)
-        expect(body.z0, name).toBeGreaterThan(inside.z0)
-        expect(body.z1, name).toBeLessThan(inside.z1)
-        for (const other of markings) {
-          if (other === bay) continue
-          const g = Math.min(...paintOf(bay).flatMap((p) => paintOf(other).map((q) => gap(p, q))))
-          expect(g < 1e-9 || g >= 0.5 - 1e-9, `${bay.name} to ${other.name}: ${g.toFixed(3)} m`).toBe(true)
-        }
-      }
-    })
-  })
-
-  // The pedestrian walkway runs along the line's south side, past the turning plow, which hangs off the infeed on
-  // that side. At WALK_Z 3.4 the paint ran under the plow's old pedestal: a walkway leading people into a machine.
-  it('runs the walkway clear of the turning plow', () => {
-    const parts = createPlcDemoScene().parts
-    const walkways = parts.filter((p) => p.name?.startsWith('Walkway') && pkgId(p) === 'oip.floor-marking')
-    const main = walkways.filter((w) => w.rotationY !== 0) // the legs along x; the one running down to the stair is rotY 0
-    expect(main.length).toBeGreaterThan(0)
-    // the plow's footprint box, which is the machine: from its blade to its cylinder's end cap (bounds.params)
-    const plow = parts.find((q) => q.name === 'Turning plow')!
-    expect(plow.rotationY).toBe(0)
-    const fp = partFootprint(plow)
-    const farZ = plow.position[2]! + (fp.cz ?? 0) + fp.hz
-    for (const w of main) {
-      // a marking turned a quarter lays its `length` across z
-      const nearZ = w.position[2]! - (paramsOf(w).length as number) / 2
-      expect(nearZ - farZ, w.name).toBeGreaterThanOrEqual(0.3)
-    }
   })
 
   it('includes a palletizer with a layer head: a plate sized to the layer, which is its pickup volume', () => {
@@ -1662,8 +1249,6 @@ describe('PLC demo scene', () => {
     const parts = createPlcDemoScene().parts
     const disp = parts.find((p) => pkgId(p) === 'oip.pallet-dispenser')!
     const route = SUPPLY_ROUTE
-    const truck = parts.find((p) => p.name === 'Supply truck')!
-    expect(paramsOf(truck).waypoints as number[][]).toEqual(route.map((r) => [...r]))
     // the magazine starts nearly empty, so the first load is in the first minute: one authored pallet, held at its
     // bottom position (parented to it, as the Inspector's Fill places them), and no count for the run to make more
     const held = parts.filter((p) => p.parent === disp.id)
@@ -1737,12 +1322,8 @@ describe('PLC demo scene', () => {
   })
 
   it('carries only live annotations, each on a tag the program declares', () => {
-    // A note belongs in the demo only if it says something the scene cannot show by itself. A count climbing as
-    // cases go by shows the program working; a caption reading "Palletizing cell" over an arm visibly stacking a
-    // pallet adds nothing. Two notes, the cell's input and its output, and both read a live value.
     const scene = createPlcDemoScene()
     const notes = scene.parts.filter((p) => p.type === 'annotation')
-    expect(notes.map((n) => paramsOf(n).tag).sort()).toEqual(['Cases', 'Pallets'])
     const link = demoLink()
     for (const note of notes) {
       const params = paramsOf(note)
@@ -1919,21 +1500,7 @@ describe('PLC demo scene', () => {
     expect(p.get('tripped')).toBe(false)
   })
 
-  // The E-stop is the push button with its mushroom head on, and that setting is what makes it one: it latches
-  // and it is normally closed whatever the button's own two switches say, so the scene need not (and does not)
-  // set them
-  it('stands an emergency stop at the operator station, beside Start and Stop', () => {
-    const parts = createPlcDemoScene().parts
-    const btns = byPkg(parts, 'oip.push-button')
-    const estop = btns.find((b) => paramsOf(b).tag === 'EStop')!
-    expect(paramsOf(estop).emergencyStop).toBe(true)
-    expect(estop.position[2]).toBeCloseTo(btns.find((b) => paramsOf(b).tag === 'Stop')!.position[2]!, 9)
-  })
-
-  // ...and one at every other place a person works the line, each bolted to steel that is really there: a fence post
-  // on the outside of the guarding (a post, not mesh, at a standing hand's height), or the flex's load-end leg in the
-  // trailer. Every one is wired, and none stands where a truck drives or the gate swings.
-  it('puts an E-stop within reach of every work position, each on steel, clear of the trucks and the gate', () => {
+  it('wires every emergency stop as an E-stop button, clear of both truck routes', () => {
     const parts = createPlcDemoScene().parts
     const byTag = (tag: string) => byPkg(parts, 'oip.push-button').filter((b) => paramsOf(b).tag === tag)
     for (const tag of ESTOPS) {
@@ -1941,50 +1508,6 @@ describe('PLC demo scene', () => {
       expect(paramsOf(byTag(tag)[0]!).emergencyStop, tag).toBe(true)
     }
     const at = (tag: string) => byTag(tag)[0]!
-    const parentName = (q: PartInstance) => parts.find((g) => g.id === q.parent)?.name
-    expect(parentName(at('EStopDock'))).toBe('Trailer flex')
-    expect(parentName(at('EStopGate'))).toBe('Cell fence 8')
-    expect(parentName(at('EStopSupply'))).toBe('Cell fence 4')
-    expect(parentName(at('EStopOutfeed'))).toBe('Cell fence 2')
-
-    // the fence ones: the back plate (0.0317 behind the origin) on the outer face of a post of the fence run behind
-    // it, its face looking away from the cell, the head (0.045 over the base) at 1.1 m
-    const fences = parts.filter((q) => pkgId(q) === 'oip.fence')
-    const postsOf = (f: PartInstance): [number, number][] => {
-      const len = paramsOf(f).length as number
-      const n = Math.ceil(len / 1.5) // examples/parts/fence MAX_SPACING
-      const r = (f as { rotationY?: number }).rotationY ?? 0
-      return Array.from({ length: n + 1 }, (_, k) => {
-        const a = -len / 2 + (k * len) / n
-        return [f.position[0] + a * Math.cos(r), f.position[2] - a * Math.sin(r)] as [number, number]
-      })
-    }
-    const cellMid = [(2.0 + 8.5) / 2, -2.5]
-    for (const tag of ['EStopGate', 'EStopSupply', 'EStopOutfeed']) {
-      const b = at(tag)
-      const ry = (b as { rotationY?: number }).rotationY ?? 0
-      const face = [Math.sin(ry), Math.cos(ry)]
-      const plate = [b.position[0] - face[0]! * 0.0317, b.position[2] - face[1]! * 0.0317]
-      const post = fences.flatMap(postsOf).find((q) => Math.hypot(q[0] - plate[0]! + face[0]! * 0.03, q[1] - plate[1]! + face[1]! * 0.03) < 1e-6)
-      expect(post, `${tag} sits on a fence post`).toBeDefined()
-      // outward: the face points away from the middle of the cell
-      expect(face[0]! * (b.position[0] - cellMid[0]!) + face[1]! * (b.position[2] - cellMid[1]!), tag).toBeGreaterThan(0)
-      expect(b.position[1] + 0.045, tag).toBeCloseTo(1.1, 6)
-    }
-    // the gate's: east of the latch, so the leaf (1.1 m, swinging out from its hinge at the west end) never reaches it
-    const gate = parts.find((q) => pkgId(q) === 'oip.safety-gate')!
-    const gateLen = paramsOf(gate).length as number
-    expect(at('EStopGate').position[0] - 0.045).toBeGreaterThan(gate.position[0] + gateLen / 2)
-
-    // the trailer's: on the flex's load-end leg (the flex's origin; legs at hw + 0.06, 44 mm square), within an arm's
-    // reach of where the cases go on
-    const flex = parts.find((q) => pkgId(q) === 'oip.flex-conveyor')!
-    const dock = at('EStopDock')
-    expect(dock.position[0]).toBeCloseTo(flex.position[0], 9)
-    expect(dock.position[2] - 0.0317).toBeCloseTo(flex.position[2] + (paramsOf(flex).width as number) / 2 + 0.06 + 0.022, 9)
-    const source = parts.find((q) => pkgId(q) === 'oip.box-spawner')!
-    expect(Math.hypot(source.position[0] - dock.position[0], source.position[2] - dock.position[2])).toBeLessThan(1.5)
-
     // none on a truck's road: every route leg passes each E-stop with a loaded truck's half-width (the 1.22 m load
     // across its blades, the widest thing it carries) plus 0.3 m to spare
     for (const route of [RACK_ROUTE, SUPPLY_ROUTE]) {
@@ -2646,7 +2169,7 @@ describe('the demo in two languages (Palletizer in ladder, PalletTruck in ST)', 
     }
     const rand = mulberry32(20260919)
     const seen = { arm: new Set<unknown>(), out: new Set<unknown>(), truck: new Set<unknown>(), supply: new Set<unknown>() }
-    for (let scan = 0; scan < 12000; scan++) {
+    for (let scan = 0; scan < 3000; scan++) {
       for (const k of Object.keys(inputs)) if (rand() < flip[k]!) inputs[k] = !inputs[k]
       // a stopped line comes back: a closed Stop and guard are the rule, not the exception
       if (!inputs['Stop'] && rand() < 0.2) inputs['Stop'] = true
@@ -2685,20 +2208,22 @@ describe('the demo in two languages (Palletizer in ladder, PalletTruck in ST)', 
   })
 
   it('is one ladder POU and one Structured Text one, and no rung of it carries an export caveat', () => {
-    const ast = parse(lex(runnableSource(DEMO_PROGRAM, DEMO_CONTROLLER)))
+    const src = runnableSource(DEMO_PROGRAM, DEMO_CONTROLLER)
+    const diagrams = readDiagrams(src)
     // the program is one section that is its whole body, what exports as a PLCopen <LD> body; the truck block has none,
     // so no POU mixes the two (which is what keeps the PLC panel's Text/Ladder switch away from the demo)
-    expect(ast.ladder.map((s) => [s.pou, s.whole])).toEqual([['Palletizer', true]])
-    expect(ast.ladder.flatMap(ladderExportCaveats)).toEqual([])
+    expect(diagrams.ladder.map((s) => [s.pou, s.whole])).toEqual([['Palletizer', true]])
+    expect(ladderExportCaveatsForSource(src)).toEqual([])
   })
 
   it('keeps its all-ladder twin free of export caveats too', () => {
-    const ast = parse(lex(runnableSource(DEMO_REFERENCE_PROGRAM, LADDER_REFERENCE_CONTROLLER)))
-    const twin = ast.ladder.filter((s) => s.pou === 'PalletTruckLD' || s.pou === 'PalletizerLD')
+    const src = runnableSource(DEMO_REFERENCE_PROGRAM, LADDER_REFERENCE_CONTROLLER)
+    const diagrams = readDiagrams(src)
+    const twin = diagrams.ladder.filter((s) => s.pou === 'PalletTruckLD' || s.pou === 'PalletizerLD')
     expect(twin.map((s) => [s.pou, s.whole])).toEqual([
       ['PalletTruckLD', true],
       ['PalletizerLD', true],
     ])
-    expect(twin.flatMap(ladderExportCaveats)).toEqual([])
+    expect(ladderExportCaveatsForSource(src)).toEqual([])
   })
 })

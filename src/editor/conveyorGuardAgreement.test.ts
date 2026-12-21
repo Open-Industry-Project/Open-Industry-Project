@@ -1,7 +1,5 @@
-// A drawn conveyor's rails and guards are built twice: by its own geometry() in part.js (where it draws them), and by
-// the host from its bed (where the snap ends sit, where a merge or a beam meets a guard). The two must agree, or the
-// guard a user sees and the one the host reasons about part company: a hole cut where no guard is drawn, a merge
-// that stops short of a rail. Nothing ties them together but this test, across the shipped parts and their params.
+// A conveyor's drawing must put the rails and guards where the host expects a snap end, a merge or a beam.
+// Check that agreement across the shipped parts and their params.
 
 import { beforeAll, describe, expect, it } from 'vitest'
 import { evalPartGeometry } from '../core/geometry/geometryEval'

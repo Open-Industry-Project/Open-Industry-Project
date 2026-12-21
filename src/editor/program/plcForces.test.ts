@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { memoryTable } from '../../core/watchTable'
 import { compile } from '../../plc/compile'
+import { Aliases, LocalPlcLink } from '../../plc/link/plcLink'
 import type { DeviceTags } from '../../plc/bindings'
 import { devicesWiredTo, forcedDeviceIds, forceKeyOf } from './plcForces'
 
@@ -30,6 +31,51 @@ describe('plcForces', () => {
     expect(forceKeyOf('%QX0.0', watch)).toBeNull()
     expect(forceKeyOf('', watch)).toBeNull()
     expect(forceKeyOf('Run', null)).toBeNull()
+  })
+
+  it('uses the sole program instance for compact array aliases, including a bit of an element', () => {
+    const link = new LocalPlcLink(`PROGRAM Readings
+VAR_INPUT Samples : ARRAY[0..9999] OF DINT; END_VAR
+END_PROGRAM
+CONFIGURATION Cell
+  RESOURCE R ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Line WITH Fast : Readings;
+  END_RESOURCE
+END_CONFIGURATION`)
+    const plan = link.watchPlan()!
+    const watch = memoryTable(plan.layout, plan.memory.slice(0))
+    expect(forceKeyOf('samples[9999]', watch, link.aliases)).toBe('Line.Samples[9999]')
+    expect(forceKeyOf('Samples[9999].3', watch, link.aliases)).toBe('Line.Samples[9999].3')
+    expect(forceKeyOf('Samples[9999]', watch)).toBeNull()
+    expect(forceKeyOf('Samples[10000]', watch, link.aliases)).toBeNull()
+    const bank = device('bank', 'Samples')
+    bank.fields[0]!.length = 10_000
+    const short = device('short', 'Samples')
+    short.fields[0]!.length = 9999
+    const devices = [bank, short, device('other', 'Other')]
+    const held = { 'Line.Samples[9999].3': true }
+    const keyOf = (tag: string) => forceKeyOf(tag, watch, link.aliases)
+    expect([...forcedDeviceIds(devices, held, keyOf)]).toEqual(['bank'])
+    const key = 'Line.Samples[9999].3'
+    expect(devicesWiredTo(devices, key, key, link.aliases).map(u => u.device.id)).toEqual(['bank'])
+  })
+
+  it('finds signed and nested record aliases without building every alias', () => {
+    const link = new LocalPlcLink(`TYPE Drive : STRUCT Count : DINT; END_STRUCT;
+      Cell : STRUCT Motor : Drive; END_STRUCT; END_TYPE
+      PROGRAM Panel VAR Cells : ARRAY[-3..9999] OF Cell; END_VAR END_PROGRAM
+      CONFIGURATION C RESOURCE R ON PLC TASK T(INTERVAL := T#5ms, PRIORITY := 1);
+      PROGRAM Station WITH T : Panel; END_RESOURCE END_CONFIGURATION`)
+    const aliases = link.aliases
+    expect(aliases).toBeInstanceOf(Aliases)
+    const devices = [device('first', 'cells[-3].motor.count'), device('last', 'Cells[9999].Motor.Count')]
+    for (const [index, id] of [[-3, 'first'], [9999, 'last']] as const) {
+      const tag = 'Station.Cells[' + index + '].Motor.Count.2'
+      expect(devicesWiredTo(devices, tag, tag, aliases).map(u => u.device.id)).toEqual([id])
+    }
+    expect(devicesWiredTo(devices, 'Other.Cells[-3].Motor.Count', null, aliases)).toEqual([])
+    expect((aliases as Aliases).built).toBe(false)
   })
 
   it('marks the devices a force reaches, but not one whose comms switch is off', () => {

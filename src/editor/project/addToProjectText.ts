@@ -183,7 +183,7 @@ export function testPrompt(store: EditorStore): string {
   return [
     'Write a test for the project described below. A test states what a working line does, as checks on its tags and on the world.',
     ...PROMPT_HEAD,
-    'Give the test a `name`. Where the text below speaks of `run_test` and `save_test`, those are tools you do not have here: the person runs and keeps the test in the app.',
+    'Give the test a `name`. Where the text below speaks of `run_test` and `manage_test`, those are tools you do not have here: the person runs and keeps the test in the app.',
     '',
     '## What the test should prove',
     '',

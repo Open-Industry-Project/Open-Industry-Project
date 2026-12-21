@@ -4,10 +4,10 @@
 // panel is closed.
 
 export interface PlcReading {
-  face: 'text' | 'ladder'
+  face: 'text' | 'ladder' | 'sfc' | 'fbd'
   /** the POU the reader is in: its name, or for a block without one its kind ('type', 'global', 'body') */
   pou: string | null
-  /** the text cursor's line, 1-based (null on the ladder face, which has no cursor) */
+  /** the text cursor's line, 1-based (null on a diagram) */
   line: number | null
   /** the identifier under the cursor */
   word: string | null

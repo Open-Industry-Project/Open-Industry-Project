@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { modbusClientFromTags } from '../../core/io/externalIo'
 import type { PartPackage } from '../../core/parts/partPackage'
@@ -12,37 +11,43 @@ import {
   deriveClientIo,
   deriveExternalIo,
   describePoint,
-  EXTERNAL_PLC_OFF,
   ExternalPlcClientSession,
   ExternalPlcEipSession,
   ExternalPlcOpcUaSession,
   ExternalPlcSession,
   flattenFrameTags,
+  modbusClientLink,
   plannedLink,
   watchedPoints,
   watchRefusal,
   deriveS7Io,
   plcTagListOf,
   POLL_TIMEOUT_MS,
+  readAdsTagList,
+  readEipTagList,
   readOpcUaTagList,
   statusHint,
   statusLine,
 } from './externalPlc'
-import type { EipHost, ExternalPlcStatus, OpcUaHost, PlcIoHost } from './externalPlc'
+import type { AdsHost, ConnectionFailure, EipHost, OpcUaHost, PlcIoHost } from './externalPlc'
+import type { PlcPollState } from './externalPlcStatus'
+import { BROWSE_LINK, plcIoForLink } from './linkHosts'
+import { readPlcVariables } from './plcVariables'
+import { MAX_SCENE_PLCS } from '../../core/scene/scenePlcs'
 import type { EipPoint } from '../../core/io/eip'
 import type { OpcUaPoint } from '../../core/io/opcUa'
 import { DEFAULT_EXTERNAL_PLC, sanitizeExternalPlc } from '../store/storePrefs'
 import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
 
 /** The desktop socket, in memory: a test plays the PLC's Modbus master by calling `connect` and `send`. */
-function fakeHost(listenError = '') {
+function fakeHost(listenError = '', failure?: ConnectionFailure) {
   const conn = new Set<(e: { id: number; remote: string; open: boolean }) => void>()
   const data = new Set<(e: { id: number; bytes: Uint8Array }) => void>()
   const log = { listened: [] as { host: string; port: number }[], written: [] as { id: number; bytes: number[] }[], dropped: [] as number[], closed: 0 }
   const host: PlcIoHost = {
     listen: async (opts) => {
       log.listened.push(opts)
-      return { error: listenError }
+      return { error: listenError, ...(failure && { failure }) }
     },
     connect: async () => ({ error: 'this host only listens', id: 0 }),
     close: async () => {
@@ -116,6 +121,23 @@ describe('an external PLC session', () => {
       expect(session.status().stale).toBe(false)
     })
 
+    it('acknowledges repeated writes and keeps the watchdog live without republishing the bank', async () => {
+      const { h, session, tick } = await running()
+      const revision = session.io.image.revision
+      for (let i = 2; i <= 6; i++) {
+        tick(POLL_TIMEOUT_MS - 1)
+        h.send(1, frame(i, [5, 3, 32, 255, 0]))
+        expect(session.exchange(null)).toBeNull()
+      }
+      expect(session.status()).toMatchObject({ stale: false, plcWrites: 6, sinceLastRequestMs: 0 })
+      expect(h.log.written).toHaveLength(6)
+      expect(session.io.image.revision).toBe(revision)
+      tick(POLL_TIMEOUT_MS + 1)
+      expect(session.exchange(null)).toEqual({ '%QX100.0': false })
+      h.send(1, frame(7, [5, 3, 32, 255, 0]))
+      expect(session.exchange(null)).toEqual({ '%QX100.0': true })
+    })
+
     it('drives the outputs off once the polls stop, and says so', async () => {
       const { session, tick } = await running()
       tick(POLL_TIMEOUT_MS + 1)
@@ -175,6 +197,12 @@ describe('an external PLC session', () => {
     h.send(1, frame(1, [0x05, 0x03, 0x20, 0xff, 0x00])) // FC5: coil 800 ON
     expect(session.exchange({ '%IX100.0': true })).toEqual({ '%QX100.0': true })
     expect(session.status().requests).toBe('FC5 x1')
+    const revision = session.io.image.revision
+    h.connect(2)
+    h.send(2, frame(7, [0x05, 0x03, 0x20, 0xff, 0x00]))
+    expect(session.io.image.revision).toBe(revision)
+    expect(session.exchange(null)).toBeNull()
+    expect(session.status()).toMatchObject({ requests: 'FC5 x2', plcWrites: 2 })
   })
 
   it('closes a connection that is not Modbus, and says so', async () => {
@@ -297,16 +325,17 @@ describe('polling a PLC that serves (a Modbus server device)', () => {
     const image = new ModbusImage()
     const conn = new Set<(e: { id: number; remote: string; open: boolean }) => void>()
     const data = new Set<(e: { id: number; bytes: Uint8Array }) => void>()
-    const ctl = { refuse: 0, silent: false, connects: 0, closed: 0, nextId: 1 }
+    const ctl = { refuse: 0, denied: false, silent: false, connects: 0, closed: 0, nextId: 1 }
     let stream: ModbusStream | null = null
     let current = 0
     const host: PlcIoHost = {
       listen: async () => ({ error: 'this host only connects' }),
       connect: async (opts) => {
         ctl.connects++
+        if (ctl.denied) return { error: 'Connection denied', denied: true, id: 0 }
         if (ctl.refuse > 0) {
           ctl.refuse--
-          return { error: `nothing is listening on ${opts.host}:${opts.port}`, id: 0 }
+          return { error: `nothing is listening on ${opts.host}:${opts.port}`, failure: { code: 'ECONNREFUSED', port: opts.port }, id: 0 }
         }
         current = ctl.nextId++
         stream = new ModbusStream(image)
@@ -340,6 +369,68 @@ describe('polling a PLC that serves (a Modbus server device)', () => {
 
   const TABLE = modbusClientFromTags({ host: '127.0.0.1', port: 502 }, ['%IX0.0', '%QX0.0', { name: '%QD1', type: 'REAL' }]).io
 
+  it('scopes native Modbus events to one approved session and only latches changed sensor tags', async () => {
+    const plc = plcServer()
+    const latch = vi.fn()
+    const unsubscribe = vi.fn()
+    let push!: (event: PlcPollState | null) => void
+    const event = { id: 7, link: 2, connected: true, sinceLastRequestMs: 0, stale: false, error: null,
+      outputs: { '%QX0.0': true, '%QD1': 3 }, requests: { 16: 2, 4: 2 }, exceptions: 0 }
+    plc.host.poll = {
+      start: async opts => {
+        expect(opts.link).toBe(2)
+        expect(opts.initial).toEqual({ '%IX0.0': true })
+        push(event)
+        return { error: '', id: 7 }
+      },
+      onState(fn) { push = fn; return unsubscribe },
+      latch,
+    }
+    const session = modbusClientLink(plcIoForLink(plc.host, 2), TABLE, [], () => {})
+    const begun = session.start({ '%IX0.0': true, private: 42 })
+    const off = { '%QX0.0': false, '%QD1': 0 }
+    expect(session.exchange({ '%IX0.0': false })).toEqual(off)
+    await begun
+    expect(session.status()).toMatchObject({ state: 'polling', requests: 'FC4 x2, FC16 x2' })
+    expect(session.exchange({ '%IX0.0': false })).toEqual(event.outputs)
+    expect(latch).toHaveBeenCalledTimes(1)
+    expect(latch).toHaveBeenCalledWith(7, { '%IX0.0': false })
+    push({ ...event, outputs: { ...event.outputs, '%QD1': 0 } })
+    expect(session.exchange(null)?.['%QD1']).toBe(0)
+    push({ ...event, outputs: { ...event.outputs, '%QD1': -0 } })
+    expect(session.exchange(null)?.['%QD1']).toBe(-0)
+    push(event)
+    expect(session.exchange(null)).toEqual(event.outputs)
+    expect(latch).toHaveBeenCalledTimes(1)
+    expect(plc.ctl.connects).toBe(0)
+    push({ ...event, id: 6, outputs: off })
+    push({ ...event, link: 1, outputs: off })
+    expect(session.exchange({})).toBeNull()
+    push({ ...event, stale: true, outputs: off })
+    expect(session.status().stale).toBe(true)
+    expect(session.exchange({})).toEqual(off)
+    push(event)
+    expect(session.exchange({})).toEqual(event.outputs)
+    push(null)
+    expect(session.exchange({})).toEqual(off)
+    expect(session.status().state).toBe('failed')
+    await session.stop()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    expect(plc.ctl.closed).toBe(1)
+  })
+
+  it('keeps a declined native Modbus connection closed', async () => {
+    const plc = plcServer()
+    const start = vi.fn(async () => ({ error: 'Connection denied', id: 0, denied: true }))
+    plc.host.poll = { start, latch: vi.fn(), onState: () => () => {} }
+    const session = modbusClientLink(plc.host, TABLE, [], () => {})
+    await session.start({})
+    expect(session.status()).toMatchObject({ state: 'failed', error: 'Connection denied' })
+    expect(start).toHaveBeenCalledOnce()
+    expect(plc.ctl.connects).toBe(0)
+    await session.stop()
+  })
+
   it("writes the scene's inputs and reads the PLC's outputs, every cycle", async () => {
     const plc = plcServer()
     const session = new ExternalPlcClientSession(plc.host, TABLE, [], () => {})
@@ -366,13 +457,33 @@ describe('polling a PLC that serves (a Modbus server device)', () => {
     plc.ctl.refuse = 2
     const session = new ExternalPlcClientSession(plc.host, TABLE, [], () => {})
     await session.start({})
-    expect(session.status()).toMatchObject({ state: 'starting', error: 'nothing is listening on 127.0.0.1:502', masters: [] })
+    expect(session.status()).toMatchObject({ state: 'starting', failure: { code: 'ECONNREFUSED', port: 502 }, masters: [] })
     // not armed: the PLC has never answered, so its outputs are off, not a fault
     expect(session.exchange({})).toEqual({ '%QX0.0': false, '%QD1': 0 })
     expect(session.status().stale).toBe(false)
     await vi.advanceTimersByTimeAsync(CLIENT_RETRY_MS * 2 + CLIENT_POLL_MS)
     expect(plc.ctl.connects).toBe(3)
     expect(session.status()).toMatchObject({ state: 'polling', error: null })
+    expect(session.status().failure).toBeUndefined()
+  })
+
+  it('gives up when the person does not allow the connection, or every retry would ask them again', async () => {
+    const plc = plcServer()
+    plc.ctl.denied = true
+    const session = new ExternalPlcClientSession(plc.host, TABLE, [], () => {})
+    await session.start({})
+    await vi.advanceTimersByTimeAsync(CLIENT_RETRY_MS * 3)
+    expect(plc.ctl.connects).toBe(1)
+    expect(session.status()).toMatchObject({ state: 'failed', error: 'Connection denied' })
+  })
+
+  it('uses the attempted port for a refused IPv6 connection', async () => {
+    const plc = plcServer()
+    plc.ctl.refuse = 1
+    const session = new ExternalPlcClientSession(plc.host, { ...TABLE, host: '::1', port: 1502 }, [], () => {})
+    await session.start({})
+    expect(statusHint(session.status(), true)).toContain('refused port 1502:')
+    await session.stop()
   })
 
   it('drives the outputs off when the PLC stops answering, and takes them back when it answers again', async () => {
@@ -422,7 +533,7 @@ describe('polling a PLC that serves (a Modbus server device)', () => {
 
 // OPC UA: the PLC's server holds its program's variables by name, and the simulator reads and writes them.
 // The fake server here is a tree of variables with a scan (`Run := NOT Eye`), behind the same calls the
-// desktop shell makes with node-opcua (apps/desktop/opcUaIo.cjs, which has its own smoke test).
+// desktop shell makes over OPC UA (`window.oipOpcUa`).
 describe('an OPC UA session', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -446,7 +557,15 @@ describe('an OPC UA session', () => {
       { path: ['DeviceSet', 'PLC', 'Programs', 'Main', 'Run'], nodeId: 'ns=4;s=Main.Run', dataType: 'ns=0;i=1', access: 3, value: true },
       { path: ['DeviceSet', 'PLC', 'Programs', 'Main', 'Speed'], nodeId: 'ns=4;s=Main.Speed', dataType: 'ns=0;i=10', access: 3, value: 0.5 },
     ]
-    const byId = (id: string) => nodes.find((n) => n.nodeId === id)
+    const ids = new Map<string, Node>()
+    let indexed = 0
+    const byId = (id: string) => {
+      while (indexed < nodes.length) {
+        const node = nodes[indexed++]!
+        ids.set(node.nodeId, node)
+      }
+      return ids.get(id)
+    }
     const closed = new Set<(e: { why: string }) => void>()
     const ctl = { refuse: 0, connects: 0, closes: 0, browses: 0, up: false }
     const log = { writes: [] as { nodeId: string; builtin: number; value: boolean | number | string; indexRange?: string }[] }
@@ -457,7 +576,7 @@ describe('an OPC UA session', () => {
         ctl.connects++
         if (ctl.refuse > 0) {
           ctl.refuse--
-          return { error: 'nothing answered at opc.tcp://127.0.0.1:4840' }
+          return { error: 'unavailable', failure: { code: 'ECONNREFUSED', port: 4840 } }
         }
         ctl.up = true
         return { error: '' }
@@ -539,6 +658,50 @@ describe('an OPC UA session', () => {
     await vi.advanceTimersByTimeAsync(CLIENT_POLL_MS)
     expect(session.exchange({ Eye: false })).toEqual({ 'Main.Run': true, Speed: 0.5 })
     expect(session.status().requests).toMatch(/^\d+ read\/write cycles$/)
+  })
+
+  it('adds a sensor to the next write after its first value and keeps it latched across unchanged frames', async () => {
+    const ua = uaServer()
+    const session = new ExternalPlcOpcUaSession(ua.host, 'opc.tcp://127.0.0.1:4840', POINTS, [], () => {})
+    await session.start({})
+    expect(ua.log.writes).toHaveLength(0)
+    session.exchange({ Eye: true })
+    await vi.advanceTimersByTimeAsync(CLIENT_POLL_MS)
+    session.exchange(null)
+    await vi.advanceTimersByTimeAsync(CLIENT_POLL_MS)
+    session.exchange({ Eye: false })
+    await vi.advanceTimersByTimeAsync(CLIENT_POLL_MS)
+    expect(ua.log.writes.map(w => w.value)).toEqual([true, true, false])
+    expect(session.exchange(null)).toMatchObject({ 'Main.Run': true })
+    await session.stop()
+  })
+
+  it('binds and exchanges ten thousand elements per direction as an array and as separate nodes', async () => {
+    const ua = uaServer()
+    const points: OpcUaPoint[] = []
+    const initial: Record<string, boolean> = {}
+    const seen = new Array<boolean>(10_000).fill(false)
+    ua.nodes.push({ path: ['Main', 'Seen'], nodeId: 'ns=4;s=Main.Seen', dataType: 'ns=0;i=1', access: 3, value: seen })
+    for (let i = 0; i < seen.length; i++) {
+      const tag = `Drive[${i}]`
+      ua.nodes.push({ path: ['Main', 'Drive', `[${i}]`], nodeId: `ns=4;s=Main.${tag}`, dataType: 'ns=0;i=6', access: 1, value: i - 20_000 })
+      initial[`Seen[${i}]`] = i % 2 === 1
+      points.push({ tag: `Seen[${i}]`, dir: 'toPlc', type: 'BOOL' }, { tag, dir: 'fromPlc', type: 'DINT' })
+    }
+    const session = new ExternalPlcOpcUaSession(ua.host, 'opc.tcp://127.0.0.1:4840', points, [], () => {})
+    await session.start(initial)
+    const output = session.exchange({})
+    const status = session.status()
+    expect(status.problems).toEqual([])
+    expect(status.points).toHaveLength(20_000)
+    expect(session.status().points).toBe(status.points)
+    expect(ua.log.writes).toHaveLength(10_000)
+    expect(ua.log.writes.at(-1)).toMatchObject({ indexRange: '9999', value: true })
+    expect(seen.every((value, i) => value === (i % 2 === 1) && output?.[`Drive[${i}]`] === i - 20_000)).toBe(true)
+    ua.goAway()
+    expect(session.status().points[0]).toBe('Seen[0]  written to the PLC  BOOL')
+    expect(session.exchange({})?.['Drive[9999]']).toBe(0)
+    await session.stop()
   })
 
   it('carries text to and from String nodes, and refuses a text tag on a number or a number tag on a String', async () => {
@@ -641,12 +804,14 @@ describe('an OPC UA session', () => {
     ua.ctl.refuse = 2
     const session = new ExternalPlcOpcUaSession(ua.host, 'opc.tcp://127.0.0.1:4840', POINTS, [], () => {})
     await session.start({})
-    expect(session.status()).toMatchObject({ state: 'starting', error: 'nothing answered at opc.tcp://127.0.0.1:4840', masters: [] })
+    expect(session.status()).toMatchObject({ state: 'starting', error: 'unavailable', failure: { code: 'ECONNREFUSED', port: 4840 }, masters: [] })
+    expect(statusHint(session.status(), true)).toContain('OPC UA server is enabled')
     expect(session.exchange({})).toEqual({ 'Main.Run': false, Speed: 0 })
     expect(session.status().stale).toBe(false)
     await vi.advanceTimersByTimeAsync(CLIENT_RETRY_MS * 2 + CLIENT_POLL_MS)
     expect(ua.ctl.connects).toBe(3)
     expect(session.status()).toMatchObject({ state: 'polling', error: null })
+    expect(session.status().failure).toBeUndefined()
   })
 
   it('drives the outputs off when the PLC goes away, and finds the tags again when it is back', async () => {
@@ -779,7 +944,7 @@ describe('an OPC UA session', () => {
 
 // EtherNet/IP: a Logix controller answers each tag by name with its value and CIP type. The fake controller here is a
 // tag table with a scan (`Run := NOT Eye`), behind the same calls the desktop shell makes with libplctag
-// (apps/desktop/eipIo.cjs, which has its own smoke test against libplctag's simulator).
+// (`window.oipEip`).
 describe('an EtherNet/IP session', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -965,17 +1130,15 @@ describe('an EtherNet/IP session', () => {
     expect(session.status()).toMatchObject({ state: 'off', masters: [] })
   })
 
-  it('says what Play would do, before Play', () => {
+  it('sanitizes EtherNet/IP path and family settings', () => {
     const settings = sanitizeExternalPlc({ mode: 'eip', eipGateway: '192.168.1.20', eipPath: '1,2' })
     expect(settings).toMatchObject({ mode: 'eip', eipGateway: '192.168.1.20', eipPath: '1,2' })
     expect(sanitizeExternalPlc({ mode: 'eip', eipPath: '1,0&debug=4' }).eipPath).toBe(DEFAULT_EXTERNAL_PLC.eipPath)
-    expect(statusLine(EXTERNAL_PLC_OFF, false, settings)).toBe('Press Play to connect to the controller at 192.168.1.20 (path 1,2) over EtherNet/IP; the program here is not run while the PLC is.')
     // the family: Logix unless a known one is given; a Micro800 keeps the path field but is shown (and opened) without it
     expect(settings.eipFamily).toBe('logix')
     expect(sanitizeExternalPlc({ mode: 'eip', eipFamily: 'Micro800&debug=4' }).eipFamily).toBe('logix')
     const micro = sanitizeExternalPlc({ mode: 'eip', eipGateway: '192.168.1.21', eipPath: '1,2', eipFamily: 'micro800' })
     expect(micro).toMatchObject({ eipFamily: 'micro800', eipPath: '1,2' })
-    expect(statusLine(EXTERNAL_PLC_OFF, false, micro)).toBe('Press Play to connect to the controller at 192.168.1.21 (Micro800) over EtherNet/IP; the program here is not run while the PLC is.')
   })
 })
 
@@ -1043,108 +1206,121 @@ describe('Watch only', () => {
   })
 })
 
-describe('what the link says to try next', () => {
-  const failing = (mode: ExternalPlcStatus['mode'], endpoint: string, error: string): ExternalPlcStatus => ({ ...EXTERNAL_PLC_OFF, mode, state: 'starting', endpoint, error })
+describe("reading a PLC's tags while stopped", () => {
+  const opcHost = (over: Partial<OpcUaHost> = {}): OpcUaHost & { closed: number } => {
+    const h = {
+      closed: 0,
+      connect: async () => ({ error: '' }),
+      browse: async () => ({ error: '', variables: [{ path: ['PLC1', 'MAIN', 'Eye'], nodeId: 'e' }], truncated: false }),
+      describe: async () => ({ error: '', nodes: [] }),
+      exchange: async () => ({ error: '' }),
+      close: async () => {
+        h.closed++
+      },
+      onClosed: () => () => {},
+      ...over,
+    }
+    return h
+  }
 
-  it('says nothing before Play, once the link works, or while the watchdog line already explains', async () => {
-    expect(statusHint(EXTERNAL_PLC_OFF, false)).toBeNull()
-    const h = fakeHost()
-    const session = new ExternalPlcSession(h.host, IO, [], () => {})
-    await session.start({})
-    h.connect(1)
-    h.send(1, frame(1, [0x05, 0x03, 0x20, 0xff, 0x00])) // FC5: coil 800 ON
-    expect(statusHint(session.status(), true)).toBeNull()
-    expect(statusHint({ ...session.status(), stale: true, masters: [] }, true)).toBeNull()
+  const adsHost = (over: Partial<AdsHost> = {}): AdsHost & { calls: string[] } => {
+    const calls: string[] = []
+    return {
+      calls,
+      open: async (o) => (calls.push(`open ${o.netId}:${o.port}`), { error: '', localNetId: '10.0.0.5.1.1' }),
+      bind: async () => ({ error: '' }),
+      exchange: async () => ({ error: '' }),
+      symbols: async () => (calls.push('symbols'), { error: '', code: 0, symbols: [{ name: 'MAIN.Extend', adsType: 33, size: 1, typeName: 'BOOL' }, { name: 'MAIN.tCycle', adsType: 65, size: 32, typeName: 'TON' }] }),
+      close: async () => void calls.push('close'),
+      ...over,
+    }
+  }
+
+  const eipHost = (over: Partial<EipHost> = {}): EipHost & { calls: string[] } => {
+    const calls: string[] = []
+    return {
+      calls,
+      open: async (o) => (calls.push(`open ${o.gateway} ${o.path}`), { error: '' }),
+      bind: async () => ({ error: '' }),
+      exchange: async () => ({ error: '' }),
+      tags: async () => (calls.push('tags'), { error: '', status: 'ok', tags: [{ name: 'Program:MainProgram.Eye', type: 0xc1 }, { name: 'Recipe', type: 0x8f21 }, { name: 'Speed', type: 0xca }] }),
+      close: async () => void calls.push('close'),
+      ...over,
+    }
+  }
+
+  it('OPC UA: closes only when still idle, and reports connection or discovery failures', async () => {
+    const h = opcHost()
+    const list = await readOpcUaTagList(h, 'opc.tcp://plc:4840', [], () => true)
+    expect(list).toMatchObject({ state: 'ready', names: ['Eye'], truncated: false })
+    expect(h.closed).toBe(1)
+
+    const taken = opcHost()
+    await readOpcUaTagList(taken, 'opc.tcp://plc:4840', [], () => false)
+    expect(taken.closed).toBe(0)
+
+    expect(await readOpcUaTagList(opcHost({ connect: async () => ({ error: 'refused' }) }), 'opc.tcp://plc:4840', [], () => true)).toMatchObject({ state: 'failed', error: 'refused' })
+    const lds = await readOpcUaTagList(opcHost({ connect: async () => ({ error: '', discovery: [] }) }), 'opc.tcp://pc:4840', [], () => true)
+    expect(lds.error).toMatch(/discovery server/)
   })
 
-  describe('serving: the PLC connects in, so the advice is about this computer', () => {
-    it('names the network switch when it listens on this computer only', async () => {
-      const session = new ExternalPlcSession(fakeHost().host, IO, [], () => {})
-      await session.start({})
-      expect(statusHint(session.status(), true)).toBe('Only a PLC running on this computer can connect. For a PLC elsewhere on the network, Stop and tick Reachable from the network.')
-    })
+  it('ADS: lists symbols, leaves an active run open, and names this PC on a missing route', async () => {
+    const h = adsHost()
+    const list = await readAdsTagList(h, '5.1.2.3.1.1', 851, () => true)
+    expect(list).toMatchObject({ protocol: 'ads', state: 'ready', names: ['MAIN.Extend'], endpoint: '5.1.2.3.1.1, AMS port 851' })
+    expect(h.calls).toEqual(['open 5.1.2.3.1.1:851', 'symbols', 'close'])
 
-    it("names this computer's address, the port and the firewall when it listens on the network", async () => {
-      const session = new ExternalPlcSession(fakeHost().host, { ...IO, host: '0.0.0.0', port: 502 }, [], () => {})
-      await session.start({})
-      expect(statusHint(session.status(), true)).toBe(
-        "In the PLC, point its Modbus TCP client at this computer's IP address, port 502, and allow port 502 inbound in this computer's firewall.",
-      )
-    })
+    const taken = adsHost()
+    await readAdsTagList(taken, '', 851, () => false)
+    expect(taken.calls).not.toContain('close')
 
-    it('says what holds a port that is taken, and nothing for another failure', async () => {
-      const taken = new ExternalPlcSession(fakeHost('port 5020 is already in use on 127.0.0.1').host, IO, [], () => {})
-      await taken.start({})
-      expect(statusHint(taken.status(), true)).toMatch(/^Another program on this computer holds that port/)
-      const other = new ExternalPlcSession(fakeHost('listening on 0.0.0.0:5020 was not allowed').host, IO, [], () => {})
-      await other.start({})
-      expect(statusHint(other.status(), true)).toBeNull()
-    })
-
-    it('says so when a PLC polls but has written none of what it drives, until it writes', async () => {
-      const h = fakeHost()
-      const session = new ExternalPlcSession(h.host, IO, [], () => {})
-      await session.start({})
-      h.connect(1)
-      expect(statusHint(session.status(), true)).toBeNull() // connected, not polled yet: too early to say
-      h.send(1, frame(1, [0x02, 0x03, 0x20, 0x00, 0x01])) // FC2: read discrete input 800
-      expect(session.status()).toMatchObject({ plcWrites: 0, exceptions: 0 })
-      expect(statusHint(session.status(), true)).toBe(
-        'The PLC is polling but has not written the output it drives yet. If something should be running, check that its program writes the points below.',
-      )
-      h.send(1, frame(2, [0x0f, 0x03, 0x20, 0x00, 0x01, 0x01, 0x00])) // FC15: coil 800 OFF still counts as writing it
-      expect(session.status().plcWrites).toBe(1)
-      expect(statusHint(session.status(), true)).toBeNull()
-    })
-
-    it('says the mapping disagrees when the PLC asks for something the table does not serve', async () => {
-      const h = fakeHost()
-      const session = new ExternalPlcSession(h.host, IO, [], () => {})
-      await session.start({})
-      h.connect(1)
-      h.send(1, frame(1, [0x2b, 0x0e, 0x01, 0x00])) // FC43: not a function this server answers
-      expect(session.status().exceptions).toBe(1)
-      expect(statusHint(session.status(), true)).toBe(
-        "The PLC asked for something this table does not serve once (an address outside it, or a function it does not answer): compare the PLC's Modbus mapping with the points below.",
-      )
-    })
+    expect(await readAdsTagList(adsHost({ open: async () => ({ error: 'no router' }) }), '', 851, () => true)).toMatchObject({ state: 'failed', error: 'no router' })
+    const route = await readAdsTagList(adsHost({ symbols: async () => ({ error: '', code: 0x7 }) }), '5.1.2.3.1.1', 851, () => true)
+    expect(route.error).toContain('10.0.0.5.1.1')
+    const old = adsHost()
+    delete old.symbols
+    expect(await readAdsTagList(old, '', 851, () => true)).toMatchObject({ state: 'failed' })
+    expect(old.calls).toEqual([])
   })
 
-  describe("polling: the simulator connects out, so the advice is about the PLC's address", () => {
-    it('reads a refused port as the right host and the wrong port or a server switched off', () => {
-      expect(statusHint(failing('poll', '10.0.0.5:502', 'nothing is listening on 10.0.0.5:502'), true)).toBe(
-        "The PLC's address answered, but refused port 502: check the port (Modbus TCP's standard is 502) and that the PLC's Modbus TCP server is switched on.",
-      )
-      // S7's endpoint leaves the standard port out: the error names it
-      expect(statusHint(failing('s7', '10.0.0.5 (rack 0, slot 1)', 'nothing is listening on 10.0.0.5:102'), true)).toBe(
-        "The PLC's address answered, but refused port 102: check the port (S7 uses 102) and that the address is the CPU's own.",
-      )
-    })
+  it('EtherNet/IP: lists controller and program tags, leaves an active run open, and reports failures', async () => {
+    const h = eipHost()
+    const list = await readEipTagList(h, { gateway: '10.0.0.5', path: '1,0', family: 'logix' }, () => true)
+    expect(list).toMatchObject({ protocol: 'eip', state: 'ready', names: ['Program:MainProgram.Eye', 'Speed'], endpoint: '10.0.0.5 (path 1,0)' })
+    expect(h.calls).toEqual(['open 10.0.0.5 1,0', 'tags', 'close'])
 
-    it('reads no answer at all as the address, the network or a firewall', () => {
-      expect(statusHint(failing('poll', '10.0.0.5:502', 'no answer from 10.0.0.5:502 within 3 s'), true)).toBe(
-        "Check the PLC's IP address and port (Modbus TCP's standard is 502), that it is on and on the same network as this computer and that no firewall between them blocks port 502.",
-      )
-      expect(statusHint(failing('opcua', 'opc.tcp://10.0.0.5:4840', 'nothing answered at opc.tcp://10.0.0.5:4840'), true)).toBe(
-        "Check the PLC's IP address and port (OPC UA's standard is 4840), that it is on and on the same network as this computer, that the PLC's OPC UA server is enabled, and that no firewall between them blocks port 4840.",
-      )
-    })
+    const taken = eipHost()
+    await readEipTagList(taken, { gateway: '10.0.0.5', path: '', family: 'logix' }, () => false)
+    expect(taken.calls).not.toContain('close')
 
-    it('reads an unknown name as a spelling, and leaves alone an error that already names its cure', () => {
-      expect(statusHint(failing('poll', 'plc-1:502', 'no host named plc-1'), true)).toBe("Check the spelling of the PLC's address, or enter its IP address instead.")
-      expect(statusHint(failing('eip', '10.0.0.5', 'nothing answered (-7): check the address, the path, the controller family, and that the controller is on'), true)).toBeNull()
-      expect(statusHint({ ...failing('ads', '', "TwinCAT's router has no address for this PC (0x6): is the TwinCAT system service running?"), state: 'failed' }, true)).toBeNull()
-    })
+    expect(await readEipTagList(eipHost({ open: async () => ({ error: 'no libplctag' }) }), { gateway: '10.0.0.5', path: '1,0', family: 'logix' }, () => true)).toMatchObject({ state: 'failed', error: 'no libplctag' })
+    const unsupported = await readEipTagList(eipHost({ tags: async () => ({ error: '', status: 'PLCTAG_ERR_UNSUPPORTED' }) }), { gateway: '10.0.0.5', path: '1,0', family: 'logix' }, () => true)
+    expect(unsupported.error).toMatch(/does not list its tags/)
+    const old = eipHost()
+    delete old.tags
+    expect(await readEipTagList(old, { gateway: '10.0.0.5', path: '1,0', family: 'logix' }, () => true)).toMatchObject({ state: 'failed' })
+    expect(old.calls).toEqual([])
+  })
 
-    it("still matches the desktop shell's wording, which is what it reads", () => {
-      // reworded there, a hint would silently stop showing: this is the tripwire
-      const plcIo = readFileSync(new URL('../../../apps/desktop/plcIo.cjs', import.meta.url), 'utf8')
-      expect(plcIo).toContain('`nothing is listening on ${host}:${port}`')
-      expect(plcIo).toContain('`no answer from ${host}:${port} within 3 s`')
-      expect(plcIo).toContain('`no host named ${host}`')
-      expect(plcIo).toContain('`port ${port} is already in use on ${host}`')
-      const opcUaIo = readFileSync(new URL('../../../apps/desktop/opcUaIo.cjs', import.meta.url), 'utf8')
-      expect(opcUaIo).toContain('`nothing answered at ${')
-    })
+  it('serializes concurrent variable browse reads on BROWSE_LINK past every controller link', async () => {
+    expect(BROWSE_LINK).toBe(MAX_SCENE_PLCS)
+    const calls: string[] = []
+    const host = {
+      adsHost: {
+        open: async (o: { netId: string; port: number; link?: number }) => (calls.push(`open ${o.netId}:${o.port} link ${o.link}`), { error: '' }),
+        bind: async () => ({ error: '' }),
+        exchange: async () => ({ error: '' }),
+        symbols: async (o?: { link?: number }) => (calls.push(`symbols link ${o?.link}`), { error: '', code: 0, symbols: [] }),
+        close: async (o?: { link?: number }) => void calls.push(`close link ${o?.link}`),
+      },
+      eipHost: null,
+      opcUaHost: null,
+    }
+    await Promise.all([
+      readPlcVariables(host, { kind: 'ads', netId: 'a', port: 851 }),
+      readPlcVariables(host, { kind: 'ads', netId: 'b', port: 852 }),
+    ])
+    expect(calls.map((c) => c.split(' ')[0])).toEqual(['open', 'symbols', 'close', 'open', 'symbols', 'close'])
+    expect(calls[0]).toBe(`open a:851 link ${BROWSE_LINK}`)
   })
 })

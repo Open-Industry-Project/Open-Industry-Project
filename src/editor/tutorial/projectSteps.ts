@@ -27,10 +27,11 @@ import { packageParamSpecs } from '../../core/packageParams'
 import { packageCategory } from '../../core/parts/partCategory'
 import { getPackage } from '../../core/parts/partRegistry'
 import type { PartPackage } from '../../core/parts/partPackage'
+import { skipText } from '../../core/sourceText'
 import type { PartInstance, SceneJSON } from '../../core/types'
 import { resolveWatchKey } from '../../core/watchKeys'
 import type { TagValue } from '../../plc'
-import { watchAliasesOf } from '../../plc/link/plcLink'
+import { watchAliasesOf } from '../../plc/link/plcAliases'
 import { hasGripTag, magazineTagOf, readJointPlcConfig } from '../jointPlcControl'
 import { surfaceFor } from '../program/programWorkerClient'
 import { editTarget } from '../store/store'
@@ -215,18 +216,20 @@ function selectorsOf(spot: TutorialSpotlight): string[] {
   return PLACE_SELECTORS[spot.place](spot.tab ?? spot.part ?? spot.param ?? spot.text ?? spot.name ?? spot.control ?? spot.choice ?? '')
 }
 
-/** the program's text without its comments, for a check of what the program names */
-function withoutComments(source: string): string {
-  return source
-    .replace(/\(\*[\s\S]*?\*\)/g, ' ')
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/\/\/[^\n]*/g, ' ')
-}
-
-/** Does the program name `name` as a whole word outside its comments? Case does not matter, as in the language. */
+/** Search stretches of code so a string can neither supply a name nor start a comment.
+ * A tutorial can name several tokens together, such as `Edge(CLK`. */
 export function programUses(source: string, name: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, (ch) => `\\${ch}`)
-  return new RegExp(`(^|[^A-Za-z0-9_])${escaped}($|[^A-Za-z0-9_])`, 'i').test(withoutComments(source))
+  const word = new RegExp(`(^|[^A-Za-z0-9_])${escaped}($|[^A-Za-z0-9_])`, 'i')
+  let from = 0
+  for (let i = 0; i < source.length; i++) {
+    const past = skipText(source, i)
+    if (past === i) continue
+    if (word.test(source.slice(from, i))) return true
+    from = past
+    i = past - 1
+  }
+  return word.test(source.slice(from))
 }
 
 // Whether a program compiles is worked out off the main thread (program/programWorkerClient.ts), so a gate asks

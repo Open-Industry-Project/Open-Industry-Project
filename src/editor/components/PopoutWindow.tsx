@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ReactElement, ReactNode } from 'react'
 import { followAppearance } from '../appearance'
-import { DESKTOP_MAC, DESKTOP_SHELL, getOipMenuApi } from '../desktop/desktopMenuBridge'
 import { registerPopoutWindow } from '../dialogHost'
-import { watchPopoutStrip } from './popoutStrip'
+import { NativeWindowControls } from './NativeWindowControls'
 
 /**
  * Host a panel in a real OS window, so it can be dragged to a second monitor.
@@ -12,11 +11,11 @@ import { watchPopoutStrip } from './popoutStrip'
  * The window is a portal target, not a second app: `children` still render inside this
  * document's React tree and this document's JS context, and only their DOM nodes live in the
  * popup. One store, one controller, one sim worker, one CodeMirror buffer: no IPC, no state
- * sync, nothing to diverge. A second `BrowserWindow` (Electron) or a
+ * sync, nothing to diverge. A second native window (CEF) or a
  * second tab joined to the same room would each be a second app instance, which is the thing
  * this repo's one-core architecture exists to avoid.
  *
- * In Electron the same call produces a genuine native window on the same session (and so the
+ * In the native desktop shell the same call produces a genuine OS window on the same session (and so the
  * same COOP/COEP), which is why one code path serves both surfaces.
  *
  * Not for the viewport: a WebGL/WebGPU context is bound to its canvas and its
@@ -89,7 +88,7 @@ export function PopoutWindow({
   onUnavailable,
   children,
 }: PopoutWindowProps): ReactElement | null {
-  const [host, setHost] = useState<HTMLElement | null>(null)
+  const [portal, setPortal] = useState<{ host: HTMLElement; popup: Window; name: string; nativeChrome: boolean } | null>(null)
   // callbacks behind refs: the window is opened by a mount-once effect, which must not tear the
   // window down and rebuild it just because a parent re-rendered with a new closure
   const onCloseRef = useRef(onClose)
@@ -106,11 +105,11 @@ export function PopoutWindow({
     // not touch its DOM at all, and the portal below would be impossible), and it avoids booting
     // a second copy of the app just to host a panel.
     const features = `popup=yes,width=${rect.w},height=${rect.h},left=${rect.x},top=${rect.y}`
-    // The window name is how Electron's main process recognises one of ours and gives it the app
-    // icon instead of the one compiled into electron.exe (see POPOUT_FRAME_PREFIX in
-    // apps/desktop/main.cjs). Browsers only use it as a reuse target, which is why it is unique
+    // Unique per panel so browsers and the native desktop shell can track and reuse each pop-out window.
     // per panel: two panels popped out under one name would fight over a single window.
     const name = `oip-popout-${geometryKey.split('/').pop() ?? 'panel'}`
+    const nativeWin = window.__oipNative?.window
+    if (nativeWin) nativeWin.setPanelChrome(name, true)
     let win: Window | null
     try {
       win = window.open('', name, features)
@@ -118,6 +117,7 @@ export function PopoutWindow({
       win = null
     }
     if (!win) {
+      nativeWin?.setPanelChrome(name, false)
       onUnavailableRef.current('the browser blocked the popup')
       return
     }
@@ -151,13 +151,7 @@ export function PopoutWindow({
     // carry the opener's root classes across (e.g. `standalone`, set by main.tsx) so anything
     // keyed off them styles the same in here
     doc.documentElement.className = document.documentElement.className
-    // The desktop shell (Windows/Linux) hides this window's OS title bar and paints its buttons over the panel's
-    // header row, as it does over the main window's toolbar (apps/desktop/main.cjs popoutTitleBar): the row
-    // becomes the drag region and leaves the buttons room (styles.css `.popout-titlebar`).
-    // Its colour is reported from here, since the popup runs none of the shell's code (popoutStrip.ts).
-    const shell = DESKTOP_SHELL && !DESKTOP_MAC ? getOipMenuApi() : null
-    if (shell) doc.documentElement.classList.add('popout-titlebar')
-    const stopStrip = shell?.setPopoutStrip ? watchPopoutStrip(popup, (color, symbol) => shell.setPopoutStrip?.(name, color, symbol)) : () => {}
+    if (nativeWin) doc.documentElement.classList.add('popout-titlebar', 'native-popout')
     doc.body.style.margin = '0'
     doc.body.style.overflow = 'hidden'
     // paint the panel's own background immediately: without it the window is white until the
@@ -257,13 +251,12 @@ export function PopoutWindow({
     window.addEventListener('pagehide', onOpenerExit)
 
     popup.focus()
-    setHost(mount)
+    setPortal({ host: mount, popup, name, nativeChrome: Boolean(nativeWin) })
 
     return () => {
       closing = true
       window.clearInterval(poll)
       styleObserver.disconnect()
-      stopStrip()
       unregister()
       unfollowAppearance()
       popup.removeEventListener('pagehide', onPopupHide)
@@ -272,7 +265,7 @@ export function PopoutWindow({
       window.removeEventListener('pagehide', onOpenerExit)
       capture()
       winRef.current = null
-      setHost(null)
+      setPortal(null)
       if (!popup.closed) popup.close()
     }
     // Mount-once: `title` is applied by its own effect below, and the callbacks live behind refs.
@@ -285,5 +278,12 @@ export function PopoutWindow({
     if (doc) doc.title = title
   }, [title])
 
-  return host ? createPortal(children, host) : null
+  if (!portal) return null
+  return createPortal(
+    <>
+      {portal.nativeChrome && <NativeWindowControls panel={portal.name} targetWin={portal.popup} />}
+      {children}
+    </>,
+    portal.host,
+  )
 }

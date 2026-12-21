@@ -12,10 +12,11 @@
 // instance owns the window, popped-out panels included (they run in this same module instance), so there is
 // nothing to disambiguate, and a menu item three components deep needs no ctx prop.
 
-import { activeBinding, type KeyActionId } from '../core/keymap'
+import { matchesChord, type KeyActionId, type KeyEventLike } from '../core/keymap'
 import { isKnownDialect } from '../core/dialect'
 import { defineMessage, t, type MessageId } from '../core/i18n'
 import { openDemoScene } from './project/sceneFile'
+import { isMachineGroup } from './program/machineName'
 import { clearParkedSplitOff, downloadProject, downloadProjectDocument, exportChoicesFor, readParkedSplitOff } from './project/projectFile'
 import { saveProject } from './project/saveProject'
 import { copyRoomToProjects } from './project/roomCopy'
@@ -37,6 +38,7 @@ import {
 import type { EditorController } from './controller'
 import type { AxisViewId } from './controller/camera'
 import { guardOpeningsTarget } from './store/store'
+import { addNoteToPart, canPlaceNote, startNotePlacement } from './sceneNotes'
 import { canPasteProperties, copyProperties, pasteProperties, propertiesSource } from './store/storeProperties'
 import { hasTags } from './program/assignController'
 import type { EditorState, EditorStore } from './store/store'
@@ -44,8 +46,7 @@ import type { EditorState, EditorStore } from './store/store'
 // build budgets what loads before the first frame (optimize-assets.mjs, eager JS)
 const stFileTransfer = (): Promise<typeof import('./program/stFileTransfer')> => import('./program/stFileTransfer')
 import { askName } from './nameDialog'
-import { acceleratorHint, primaryKey } from './keyHint'
-import { DESKTOP_SHELL } from './desktop/desktopMenuBridge'
+import { acceleratorChord, acceleratorHint, primaryKey } from './keyHint'
 import { replayCommands } from './replayCommands'
 import { requestAgentDoorReveal } from './agent/desktopAgent'
 import { DESKTOP_DOWNLOAD_URL, openInDesktopApp } from './desktop/desktopLink'
@@ -85,6 +86,7 @@ export interface CommandUi {
   showControllerProperties(): void
   /** Assign to Controller: which PLC the selected parts' tags go to (components/plc/AssignControllerDialog.tsx) */
   showAssignController(): void
+  showMachine(root: string | null): void
 }
 
 export interface CommandCtx {
@@ -113,7 +115,10 @@ export interface Command {
   findBy?: readonly string[] // names the palette also finds it by, the same in every language
   /** keymap action whose chord this command shows. The app binds it, so a menu only displays it. */
   keys?: KeyActionId
-  /** an accelerator the native menu owns, for commands the app doesn't bind itself (Ctrl+N, F5, …) */
+  /**
+   * an accelerator the native menu owns, for commands the app doesn't bind itself (Ctrl+N, F5, …). The native Windows
+   * app has no menu, so App.tsx binds it there ({@link acceleratorCommand}).
+   */
   accelerator?: string
   /**
    * With an {@link accelerator}: a keymap action the app binds that reaches this command too, for the browser,
@@ -159,8 +164,7 @@ const SPEED_NOTE: Partial<Record<SimSpeed, string>> = { 0.5: ' (Slow Motion)', 1
 
 // ── Messages shown by run() bodies ───────────────────────────────────────────────────────────────
 // The transform below covers every `label` automatically. These are the strings it cannot see, because
-// they live inside run() bodies. They name their messages by hand, and commandsI18n.test.ts fails the
-// build if a new confirm/alert/prompt goes in carrying a bare literal. Runtime values arrive as {named}
+// they live inside run() bodies. They name their messages by hand. Runtime values arrive as {named}
 // placeholders rather than concatenated fragments - a fragment join bakes in English word order.
 
 const MSG_NEW_PROJECT_PROMPT = defineMessage('command.file.newProject.prompt', 'New project')
@@ -207,6 +211,12 @@ const MSG_RECONNECT_FAILED = defineMessage('command.file.reconnectFolder.failed'
 const MSG_NO_PICKER = defineMessage(
   'command.file.folder.noPicker',
   'This browser cannot open a folder. Use Export Project (.oip) instead - it holds the same files.',
+)
+
+const MSG_APPLY_REFUSED = defineMessage('command.sim.applyProgram.refused', 'PLC changes could not be applied')
+const MSG_APPLY_REASON = defineMessage(
+  'command.sim.applyProgram.reason',
+  'The previous program is still running. Check the code and keep the declarations and tasks unchanged. For other changes, Reload restarts the PLC.',
 )
 
 // Why Reload PLC Program is greyed out, one sentence per reason (see `sim.reloadProgram`).
@@ -262,6 +272,27 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
 const warnFailed = (id: string) => (e: unknown): void => console.warn(`[oip] ${id} failed`, e)
 
 const hasSelection = (ctx: CommandCtx): boolean => ctx.state.selectedIds.length > 0
+
+// No selection starts free placement. An invalid target must not silently start a different gesture.
+function noteParent({ target, state, store }: CommandCtx): SdkPart | null | undefined {
+  if (!target && state.selectedIds.length === 0) return undefined
+  const id = target?.partId ?? (state.selectedIds.length === 1 ? state.selectedIds[0] : undefined)
+  if (!id) return null
+  // The live scene also contains cargo and its children that disappear on Stop.
+  const part = store.documentScene().parts.find((p) => p.id === id)
+  return part?.type === 'part' ? part : null
+}
+
+const machineEditable = (ctx: CommandCtx): boolean =>
+  editable(ctx) && !ctx.state.packageEdit && readsProgram(ctx) && !ctx.state.externalPlc.enabled
+const machineSelected = (ctx: CommandCtx): boolean => {
+  const { state } = ctx
+  const id = ctx.target?.partId ?? (state.selectedIds.length === 1 ? state.selectedIds[0] : undefined)
+  if (id && state.running && !state.packageEdit) return !!state.controller?.programs.some((p) => p.machineRoot === id)
+  if (!id || !machineEditable(ctx)) return false
+  const root = state.scene.parts.find((p) => p.id === id)
+  return root?.type === 'part' || root?.type === 'group'
+}
 
 /**
  * The custom part a part command (part.*) acts on: the one the surface names ({@link runCommandOn}: a Scene dock
@@ -415,6 +446,41 @@ const COMMAND_DEFS: readonly Command[] = [
     run: ({ ui }) => ui.openProjectFilePicker(),
   },
   {
+    id: 'file.importMachine',
+    label: 'Import Machine…',
+    group: 'File',
+    findBy: ['machine', 'PLC', 'oipmachine'],
+    enabled: machineEditable,
+    run: ({ ui }) => ui.showMachine(null),
+  },
+  {
+    id: 'file.exportMachine',
+    label: 'Export Machine',
+    group: 'File',
+    findBy: ['machine', 'PLC', 'oipmachine'],
+    enabled: (ctx) => machineEditable(ctx) && machineSelected(ctx) && (
+      !!ctx.state.controller?.programs.some((p) => p.machineRoot === ctx.state.selectedIds[0]) ||
+      isMachineGroup(ctx.state, ctx.state.selectedIds[0]!)
+    ),
+    run: ({ store, state }) => {
+      const root = state.selectedIds[0]!
+      void import('./program/machines').then((m) => m.downloadMachine(state, root))
+        .catch((e) => store.showSaveNotice(getCommand('file.exportMachine')!.label, errorText(e)))
+    },
+  },
+  {
+    id: 'edit.machine',
+    label: 'Machine PLC…',
+    group: 'Edit',
+    findBy: ['attach', 'machine', 'program', 'script', 'I/O'],
+    enabled: machineSelected,
+    run: ({ state, ui, store, target }) => {
+      const root = target?.partId ?? state.selectedIds[0]!
+      store.select(root)
+      ui.showMachine(root)
+    },
+  },
+  {
     // A room's document as a new project of your own (roomCopy.ts): what the export-leave-import round trip
     // did, without its two traps. Allowed on a view-only link too: wanting your own copy is exactly a viewer's case.
     id: 'file.copyRoom',
@@ -529,7 +595,7 @@ const COMMAND_DEFS: readonly Command[] = [
     // (the name would not persist) - store.renameProject enforces the same two, this only greys them.
     // A shared project of the user's own is still theirs to rename (project/sharedProject.ts).
     enabled: (ctx) => !ctx.state.readOnly && !ctx.state.demoSession && (!ctx.state.collab || (ownSharedProject() !== null && !ownSharedProject()!.demo)),
-    // askName rather than window.prompt, which throws in the Electron shell - where this is a native menu item
+    // askName rather than window.prompt, so the dialog matches the app's own styling
     run: ({ store, state }) =>
       void askName({ title: t(MSG_RENAME_PROMPT), initial: ownSharedProject()?.project ?? state.projectName, confirmLabel: t(MSG_RENAME_CONFIRM) })
         .then((name) => {
@@ -544,7 +610,7 @@ const COMMAND_DEFS: readonly Command[] = [
     id: 'file.openProject',
     label: 'Open Project Folder…',
     group: 'File',
-    shellOnly: true,
+    shellOnly: typeof window === 'undefined' || !window.__oipNative,
     enabled: leavesProject,
     run: ({ store, controller }) => void openProjectFromFolder(store, controller),
   },
@@ -573,9 +639,10 @@ const COMMAND_DEFS: readonly Command[] = [
     id: 'file.linkFolder',
     label: 'Link Project Folder…',
     group: 'File',
-    // The desktop has its own (Open Project Folder, through the shell). Electron's Chromium would offer the
-    // browser picker too, and a second host for the same document would run two conflicting syncs.
+    // The desktop has its own (Open Project Folder, through the shell); offering the browser picker too
+    // would run two conflicting syncs against the same document.
     webOnly: true,
+    shellOnly: typeof window !== 'undefined' && !!window.__oipNative,
     // it opens the folder's project, which stops the run (beginFolderLink), as Open Project does
     enabled: (ctx) => supportsFolderLink() && !supportsFolderSync() && leavesProject(ctx),
     disabledReason: (ctx) => (!supportsFolderLink() && leavesProject(ctx) ? t(MSG_NO_PICKER) : null),
@@ -616,7 +683,7 @@ const COMMAND_DEFS: readonly Command[] = [
     id: 'file.showProjectFolder',
     label: 'Show Project Folder',
     group: 'File',
-    shellOnly: true,
+    shellOnly: typeof window === 'undefined' || !window.__oipNative,
     enabled: (ctx) => ctx.state.folderPath !== null,
     run: ({ state }) => {
       if (state.folderPath !== null) void getOipProjectApi()?.reveal(state.folderPath)
@@ -704,6 +771,18 @@ const COMMAND_DEFS: readonly Command[] = [
     group: 'Edit',
     enabled: (ctx) => editable(ctx) && ctx.state.packageEdit === null && hasTags(ctx.state.scene, ctx.state.selectedIds),
     run: ({ ui }) => ui.showAssignController(),
+  },
+  {
+    id: 'edit.addNote',
+    label: 'Add Note',
+    group: 'Edit',
+    findBy: ['annotation', 'label', 'readout'],
+    enabled: (ctx) => canPlaceNote(ctx.state) && noteParent(ctx) !== null,
+    run(ctx) {
+      const parent = noteParent(ctx)
+      if (parent) addNoteToPart(ctx.store, parent, this.label)
+      else if (parent === undefined) startNotePlacement(ctx.store)
+    },
   },
   {
     id: 'edit.delete',
@@ -835,7 +914,7 @@ const COMMAND_DEFS: readonly Command[] = [
       const pkg = targetPackage(ctx)
       return pkg !== null && canOpenExternal(pkg)
     },
-    disabledReason: () => (DESKTOP_SHELL ? null : t(MSG_EXTERNAL_DESKTOP_ONLY)),
+    disabledReason: () => (isNativeDesktop() ? null : t(MSG_EXTERNAL_DESKTOP_ONLY)),
     run: (ctx) => {
       const pkg = targetPackage(ctx)
       if (!pkg) return
@@ -906,10 +985,25 @@ const COMMAND_DEFS: readonly Command[] = [
   },
   ...replayCommands,
   {
-    // Loads the program as it is now into the running sim without resetting the world. It restarts the program
-    // (its variables, timers and steps start over; there is no online change), so it runs only when asked, not on
-    // every keystroke. Enabled only when the running program is out of date (editor/program/programReload.ts), so the PLC
-    // dock's button lights up exactly when the text on screen is not what runs. No chord: Ctrl/Cmd-Enter in the code editor reaches it (StEditor).
+    id: 'sim.applyProgram',
+    label: 'Apply PLC Changes',
+    group: 'Simulation',
+    enabled: ({ controller }) => controller?.programChangeAvailable ?? false,
+    run: async ({ controller, store }) => {
+      if (await controller?.applyProgram() === false) store.showSaveNotice(t(MSG_APPLY_REFUSED), t(MSG_APPLY_REASON))
+    },
+  },
+  {
+    id: 'sim.warmDownload',
+    label: 'Apply PLC Changes and Warm Restart',
+    group: 'Simulation',
+    enabled: ({ controller }) => controller?.programChangeAvailable ?? false,
+    run: async ({ controller, store }) => {
+      if (await controller?.applyProgram(true) === false) store.showSaveNotice(t(MSG_APPLY_REFUSED), t(MSG_APPLY_REASON))
+    },
+  },
+  {
+    // Ctrl/Cmd-Enter in the editor requests this same full restart.
     id: 'sim.reloadProgram',
     label: 'Reload PLC Program',
     group: 'Simulation',
@@ -1233,6 +1327,7 @@ const COMMAND_DEFS: readonly Command[] = [
     label: 'Open in Desktop App',
     group: 'Help',
     webOnly: true,
+    shellOnly: typeof window !== 'undefined' && !!window.__oipNative,
     run: ({ store }) => openInDesktopApp(store),
   },
   {
@@ -1241,6 +1336,7 @@ const COMMAND_DEFS: readonly Command[] = [
     label: 'Get the Desktop App',
     group: 'Help',
     webOnly: true,
+    shellOnly: typeof window !== 'undefined' && !!window.__oipNative,
     run: () => void window.open(DESKTOP_DOWNLOAD_URL, '_blank', 'noopener'),
   },
 ]
@@ -1255,8 +1351,7 @@ const COMMAND_DEFS: readonly Command[] = [
 //
 // `label` becomes a getter, not a resolved string. Every surface still reads `cmd.label` unchanged, but
 // the read is live: installing a locale after boot re-labels the toolbar, the "⋯" overflow, the scene
-// tree's context menu and the palette with nothing to re-register. The desktop menubar is the one
-// exception - main.cjs holds a snapshot from desktopMenuModel() - so a locale change must re-post it.
+// tree's context menu and the palette with nothing to re-register.
 
 const labelMessageId = (commandId: string): MessageId => `command.${commandId}.label`
 
@@ -1272,9 +1367,7 @@ function localizeCommand(def: Command): Command {
 
 export const COMMANDS: readonly Command[] = COMMAND_DEFS.map(localizeCommand)
 
-// Section headings, shared by the palette's group chips and the desktop menubar's section titles: one
-// message each, because they name the same thing on two surfaces. 'Window' carries no commands of its
-// own (Electron owns that submenu) but still needs its title translated.
+// Section headings, used by the palette's group chips.
 const GROUP_MESSAGES: Readonly<Record<string, MessageId>> = Object.fromEntries(
   (['File', 'Edit', 'Simulation', 'PLC', 'View', 'Window', 'Help'] as const).map((g) => [
     g,
@@ -1352,14 +1445,14 @@ export function runCommandOn(id: string, target: CommandTarget): void {
   cmd.run({ ...live, target })
 }
 
-/** A command arriving from the native menu, by the accelerator or the item clicked. */
-export function runMenuCommand(id: string): void {
-  runCommand(id)
-}
-
 /** The commands a surface should offer, in registry order. `shell` includes the desktop-only ones. */
 export function visibleCommands({ shell }: { shell: boolean }): readonly Command[] {
   return COMMANDS.filter((c) => (shell ? !c.webOnly : !c.shellOnly))
+}
+
+/** The command whose {@link Command.accelerator} this key press is. */
+export function acceleratorCommand(e: KeyEventLike): string | undefined {
+  return COMMANDS.find((c) => c.accelerator && matchesChord(acceleratorChord(c.accelerator), e, { match: 'logical' }))?.id
 }
 
 // ── Chords, for the surfaces that display them ────────────────────────────────────────────────────
@@ -1369,321 +1462,10 @@ export function visibleCommands({ shell }: { shell: boolean }): readonly Command
  * native menu's accelerator, which the menu binds. In the browser, which has no menu, it is the keymap action the
  * app binds instead ({@link Command.webKeys}), because F5 there reloads the page.
  */
-export function commandChord(cmd: Command, desktop: boolean = DESKTOP_SHELL): string {
+export const isNativeDesktop = (): boolean =>
+  typeof window !== 'undefined' && Boolean((window as { __oipNative?: unknown }).__oipNative)
+
+export function commandChord(cmd: Command, desktop: boolean = isNativeDesktop()): string {
   if (cmd.accelerator && (desktop || !cmd.webKeys)) return acceleratorHint(cmd.accelerator)
   return primaryKey(cmd.webKeys ?? cmd.keys)
-}
-
-const KEY_LABELS: Record<string, string> = {
-  ArrowUp: 'Up',
-  ArrowDown: 'Down',
-  ArrowLeft: 'Left',
-  ArrowRight: 'Right',
-  Slash: '/',
-  Period: '.',
-  Comma: ',',
-  Minus: '-',
-  Equal: '=',
-  BracketLeft: '[',
-  BracketRight: ']',
-}
-
-/**
- * One chord of a keymap action as an Electron accelerator ('CmdOrCtrl+Shift+Z'), or null when the key
- * has no accelerator spelling. Conservative, because Electron logs and drops an accelerator it
- * can't parse, so an unmapped key is better shown as no hint at all than as a wrong one.
- */
-export function acceleratorFor(action: KeyActionId): string | null {
-  const chord = activeBinding(action)?.keys[0]
-  if (!chord) return null
-  const parts = chord.split('+')
-  const key = parts.pop() ?? ''
-  const mods = parts.map((m) => ({ ctrl: 'CmdOrCtrl', shift: 'Shift', alt: 'Alt', meta: 'Cmd' })[m]).filter(Boolean)
-  if (mods.length !== parts.length) return null
-  const named =
-    /^Key([A-Z])$/.exec(key)?.[1] ??
-    /^Digit(\d)$/.exec(key)?.[1] ??
-    KEY_LABELS[key] ??
-    (/^(F\d{1,2}|Delete|Backspace|Escape|Tab|Enter|Space|Home|End|PageUp|PageDown)$/.test(key) ? key : null)
-  return named ? [...mods, named].join('+') : null
-}
-
-// ── The desktop menu ──────────────────────────────────────────────────────────────────────────────
-// Structure lives here, beside the commands, so a menu can't name an action that doesn't exist. Main
-// only renders it: `command` items dispatch back by id, `role` items are Electron's own (reload, zoom,
-// window), and `shell` items are the handful main owns outright because they never touch the document.
-
-export type MenuNode =
-  | { command: string }
-  | { separator: true }
-  | { role: string; label?: string; accelerator?: string }
-  | { shell: 'recent' | 'quit' | 'docs' | 'github' | 'issues' | 'updates' | 'licenses' | 'about' }
-  /** one level of nesting, for a set of siblings (the speeds, the axis views) that would crowd its menu */
-  | { submenu: keyof typeof SUBMENU_LABELS; items: MenuNode[] }
-
-// A submenu's heading: the one menu text that is no command's label.
-const SUBMENU_LABELS = {
-  speed: defineMessage('menu.submenu.speed', 'Speed'),
-  cameraView: defineMessage('menu.submenu.cameraView', 'Camera View'),
-}
-
-/** The commands a menu's items name, a submenu's included; with no argument, the whole desktop menu's. */
-export function menuCommandIds(items: readonly MenuNode[] = DESKTOP_MENU.flatMap((s) => s.items ?? [])): string[] {
-  return items.flatMap((n) => ('command' in n ? [n.command] : 'submenu' in n ? menuCommandIds(n.items) : []))
-}
-
-export interface MenuSection {
-  label: string
-  /**
-   * Electron role for a whole submenu (help), instead of `items` - or, with `items`, the submenu's own role: `window`
-   * marks it as macOS's Window menu, which the platform fills with the list of open windows.
-   */
-  role?: string
-  items?: MenuNode[]
-}
-
-export const DESKTOP_MENU: readonly MenuSection[] = [
-  {
-    label: 'File',
-    items: [
-      // One block per question: which project, where it is kept, its file round trip, what it holds beside its
-      // line, what it can take in. The PLC program's commands are the PLC menu's.
-      { command: 'file.newProject' },
-      { command: 'file.projects' },
-      { command: 'file.openProject' },
-      // main renders this one: it owns the list (apps/desktop/folderRegistry.cjs)
-      { shell: 'recent' },
-      { separator: true },
-      { command: 'file.save' },
-      { command: 'file.saveProject' },
-      { command: 'file.renameProject' },
-      { command: 'file.showProjectFolder' },
-      { command: 'file.unlinkFolder' },
-      { separator: true },
-      { command: 'file.importProject' },
-      { command: 'file.exportProject' },
-      { command: 'file.copyRoom' },
-      { command: 'file.stopSharing' },
-      { separator: true },
-      { command: 'file.newTutorial' },
-      { command: 'sim.newTest' },
-      { separator: true },
-      { command: 'file.getParts' },
-      { command: 'file.openDemo' },
-      { separator: true },
-      { command: 'view.settings' },
-      { separator: true },
-      { shell: 'quit' },
-    ],
-  },
-  {
-    label: 'Edit',
-    items: [
-      { command: 'edit.undo' },
-      { command: 'edit.redo' },
-      { separator: true },
-      { command: 'edit.cut' },
-      { command: 'edit.copy' },
-      { command: 'edit.paste' },
-      { command: 'edit.duplicate' },
-      { command: 'edit.copyProperties' },
-      { command: 'edit.pasteProperties' },
-      { command: 'edit.delete' },
-      { separator: true },
-      { command: 'edit.selectAll' },
-      { command: 'edit.guardOpenings' },
-      { separator: true },
-      { command: 'edit.partEditor' },
-      { command: 'part.editBehavior' },
-    ],
-  },
-  {
-    label: 'Simulation',
-    items: [
-      { command: 'sim.run' },
-      { command: 'sim.pause' },
-      { command: 'sim.step' },
-      { command: 'sim.stop' },
-      { command: 'sim.reloadProgram' },
-      { separator: true },
-      { command: 'sim.pilot' },
-      { separator: true },
-      { command: 'sim.runTests' },
-      { command: 'sim.checkLayout' },
-      { separator: true },
-      // Listed, not cycled: a menu that changes a setting without showing which one is current is a
-      // menu you have to click and then go look at the toolbar to read. The rungs carry their own
-      // values, and the current one a radio mark (menuChecked).
-      {
-        submenu: 'speed',
-        items: [{ command: 'sim.faster' }, { command: 'sim.slower' }, { separator: true }, ...SIM_SPEEDS.map((v) => ({ command: speedCommandId(v) }))],
-      },
-    ],
-  },
-  {
-    // Where the program runs, the program's own files, then the I/O that ties it to the line
-    label: 'PLC',
-    items: [
-      { command: 'sim.externalPlc' },
-      { separator: true },
-      { command: 'file.importPlc' },
-      { command: 'file.exportPlcSt' },
-      { command: 'file.exportPlcXml' },
-      { separator: true },
-      { command: 'plc.loadModule' },
-      { command: 'plc.removeModule' },
-      { separator: true },
-      { command: 'sim.assignIo' },
-      { command: 'edit.assignController' },
-      { command: 'file.importIoList' },
-      { command: 'file.exportIoList' },
-    ],
-  },
-  {
-    // The camera, what the viewport draws, then the window. The panels are the Window menu's.
-    label: 'View',
-    items: [
-      { command: 'view.commandPalette' },
-      { separator: true },
-      { command: 'view.resetCamera' },
-      { command: 'view.projection' },
-      {
-        submenu: 'cameraView',
-        items: [
-          { command: 'view.front' },
-          { command: 'view.rear' },
-          { command: 'view.right' },
-          { command: 'view.left' },
-          { command: 'view.top' },
-        ],
-      },
-      { separator: true },
-      { command: 'view.grid' },
-      { command: 'view.flowArrows' },
-      { command: 'view.annotations' },
-      { command: 'view.stats' },
-      { separator: true },
-      { command: 'view.present' },
-      { command: 'view.distractionFree' },
-      { role: 'togglefullscreen' },
-      { separator: true },
-      { role: 'resetZoom' },
-      { role: 'zoomIn' },
-      { role: 'zoomOut' },
-      { separator: true },
-      // main leaves the two reloads out of an installed app (apps/desktop/main.cjs DEV_ROLES)
-      { role: 'reload' },
-      { role: 'forceReload' },
-      { role: 'toggleDevTools' },
-    ],
-  },
-  {
-    // Spelled out rather than Electron's `windowMenu` role, whose Close item claims Ctrl+W, the browser's and
-    // many editors' close-tab chord. Close keeps a chord, one step further away. What the role gave macOS stays:
-    // `window` keeps the list of open windows (a popped-out ladder is found and raised there), and Zoom and
-    // Bring All to Front are its items; main drops those two elsewhere (MAC_ONLY_ROLES).
-    label: 'Window',
-    role: 'window',
-    items: [
-      { role: 'minimize' },
-      { role: 'zoom' },
-      { separator: true },
-      { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' },
-      { separator: true },
-      // every dock panel
-      ...PANEL_COMMANDS.map(([id]) => ({ command: id })),
-      { command: 'view.resetLayout' },
-      { separator: true },
-      { role: 'front' },
-    ],
-  },
-  {
-    label: 'Help',
-    items: [
-      { command: 'help.shortcuts' },
-      { command: 'help.tutorial' },
-      { command: 'help.projectTutorials' },
-      { command: 'help.agentConnections' },
-      { separator: true },
-      { shell: 'docs' },
-      { shell: 'github' },
-      { shell: 'issues' },
-      { shell: 'updates' },
-      { shell: 'licenses' },
-      { shell: 'about' },
-    ],
-  },
-]
-
-/** One menu item as main needs it: what to draw, what to send back, and who owns the chord. */
-export interface MenuModelItem {
-  type: 'command' | 'separator' | 'role' | 'shell' | 'submenu'
-  /** a submenu's own items */
-  items?: MenuModelItem[]
-  id?: string
-  label?: string
-  role?: string
-  accelerator?: string
-  /** false → main displays the accelerator but must NOT register it (the app's keydown owns that key) */
-  register?: boolean
-  enabled?: boolean
-  /** a toggle: how main draws its mark, and whether it is on now. Later changes ride {@link menuChecked}. */
-  check?: 'checkbox' | 'radio'
-  checked?: boolean
-}
-
-export interface MenuModelSection {
-  label: string
-  role?: string
-  items?: MenuModelItem[]
-}
-
-/**
- * DESKTOP_MENU resolved against the registry - labels, accelerators and current enablement - as the
- * plain data main.cjs builds its Menu from. Sent once on mount; enablement afterwards rides the
- * cheaper {id: boolean} channel (see menuEnablement).
- */
-export function desktopMenuModel(): MenuModelSection[] {
-  return DESKTOP_MENU.map((section) => ({
-    label: groupLabel(section.label),
-    ...(section.role ? { role: section.role } : {}),
-    ...(section.items ? { items: section.items.map(menuModelItem) } : {}),
-  }))
-}
-
-function menuModelItem(node: MenuNode): MenuModelItem {
-  if ('separator' in node) return { type: 'separator' }
-  if ('role' in node) return { type: 'role', role: node.role, ...(node.label ? { label: node.label } : {}), ...(node.accelerator ? { accelerator: node.accelerator } : {}) }
-  if ('shell' in node) return { type: 'shell', id: node.shell }
-  if ('submenu' in node) return { type: 'submenu', label: t(SUBMENU_LABELS[node.submenu]), items: node.items.map(menuModelItem) }
-  const cmd = BY_ID.get(node.command)
-  if (!cmd) return { type: 'separator' } // commands.test.ts makes this unreachable
-  const accelerator = cmd.accelerator ?? (cmd.keys ? acceleratorFor(cmd.keys) : null)
-  return {
-    type: 'command',
-    id: cmd.id,
-    label: cmd.label,
-    ...(accelerator ? { accelerator, register: !!cmd.accelerator } : {}),
-    enabled: commandEnabled(cmd.id),
-    ...(cmd.checked ? { check: cmd.radio ? ('radio' as const) : ('checkbox' as const), checked: commandChecked(cmd) } : {}),
-  }
-}
-
-const commandChecked = (cmd: Command): boolean => (live && cmd.checked ? cmd.checked(live) : false)
-
-/** {id: checked} for every toggle the desktop menu shows: the ticks and the radio marks main keeps current. */
-export function menuChecked(): Record<string, boolean> {
-  const out: Record<string, boolean> = {}
-  for (const id of menuCommandIds()) {
-    const cmd = BY_ID.get(id)
-    if (cmd?.checked) out[cmd.id] = commandChecked(cmd)
-  }
-  return out
-}
-
-/** {id: enabled} for every command the desktop menu shows - the payload main flips its items with. */
-export function menuEnablement(): Record<string, boolean> {
-  const out: Record<string, boolean> = {}
-  for (const id of menuCommandIds()) out[id] = commandEnabled(id)
-  return out
 }

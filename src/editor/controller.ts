@@ -2,8 +2,10 @@ import { hitParts } from './program/breakpointParts'
 import type { BoxFrame } from '../core/frame'
 import { subscribePartDiagnostics } from '../core/parts/partDiagnostics'
 import { getPackage, onPackagesChanged } from '../core/parts/partRegistry'
+import { behaviorOnlyChange } from '../core/parts/partReload'
 import type { AuthorableShapeKind } from './rigTree'
-import { IdleUseSession } from '../sim/idlePose'
+import { prepareLegacyJsCompat } from '../sim/legacyJsCompat'
+import type { IdleUseSession } from '../sim/idlePose'
 import type { PartDiagnostic } from '../sim/validatePart'
 import { moveViewportState, persistViewportState } from './store/storePrefs'
 import { onCurrentDocumentChange, SCENE_SLOT, sceneSlotKey, slotDocumentId } from './project/documentStore'
@@ -11,7 +13,7 @@ import type { SnapCandidate, SnapPose } from '../core/snap/snapFeatures'
 import type { PartInstance, PartType, SceneJSON } from '../core/types'
 import type { DisplayUnits } from '../core/units'
 import { sceneDisplayUnits } from '../core/scene/sceneUnits'
-import type { BoxPick, IRenderView, ResizeHandle } from '../render/api'
+import type { BoxPick, IRenderView } from '../render/api'
 import type { PlcFault, SimClient, StepDone } from '../sim/client'
 import type { StepStats } from '../sim/protocol'
 import type { ScanTime } from '../sim/plcHost'
@@ -25,8 +27,10 @@ import type { OpcUaServerHost, OpcUaServerStatus, PublishedProgram } from './lin
 import type { MqttPublisherStatus } from './links/mqttPublisherStatus'
 import type { LiveChanges, LiveSource } from './links/liveLink'
 import { liveChanges } from './controller/liveChanges'
+import { LateScripts } from './controller/lateScripts'
 import { LiveSourceState } from './controller/liveSource'
 import { programOutOfDate, type ReloadBlocker } from './program/programReload'
+import { withProgramCompiler } from './program/compiledProgram'
 import { coverSceneSwapIfArriving } from './sceneSwapCover'
 import type { EditorState, EditorStore, LiveCargoPose, ToolMode, TransformSpace } from './store/store'
 // controller/ area modules: each owns its state in an object this class holds (see the class comment)
@@ -106,6 +110,12 @@ export class EditorController {
   }
   // author mode: re-apply placed visuals when a part package's geometry changes in the registry (live edit / hot-reload)
   private unsubscribePackages: () => void = () => {}
+  private readonly lateScripts = new LateScripts((ids) => {
+    for (const id of ids) this.view.refreshPackage(id)
+    this.uses.idlePoseKeys.clear()
+    const state = this.store.getState()
+    if (!state.running) this.refreshIdlePoses(this.editTargetViewScene(state))
+  })
   private readonly unsubscribeDiagnostics: () => void
   /** internal - for controller/ modules */
   drag: Drag | null = null
@@ -246,6 +256,7 @@ export class EditorController {
       this.store.revealPanel('events')
     }
     sim.onTagChanges = (changes) => this.recording.acceptTags(changes)
+    sim.onScanChanges = delta => this.recording.history.scans.accept(delta)
     sim.onReplayCut = () => this.recording.replayCut()
     sim.onFrame = (frame) => {
       this.lastFrame = frame
@@ -254,11 +265,16 @@ export class EditorController {
       linkOps.exchangeFrame(this.links, this.sim, frame.tags)
       // the simulated PLC's OPC UA servers read the program's variables as the watch table does
       this.updateUaServers(this.plcWatch, this.program.plcAttached)
-      if (!this.recording.preview) this.view.applyBoxFrame(frame)
+      // Refresh live cargo and the gizmo before applyBoxFrame so a native stream handoff
+      // draws the gizmo at the incoming frame's pose instead of the previous one.
+      this.boxCount = frame.count
+      if (this.recording.preview) this.refreshLiveCargo(frame, this.store.getState())
+      else {
+        this.trackSelectedBox(frame)
+        this.view.applyBoxFrame(frame)
+      }
       this.live.share(frame)
       this.recording.observe(frame, this.store.getState().paused)
-      this.boxCount = frame.count
-      this.trackSelectedBox(frame)
       pilotOps.pilotFrameTick(this.pilot, this, frame)
       // surface a fast-forward this machine can't actually hold (null = keeping up). Deduped in
       // the store, so this is a compare per frame - see sim/simClockRate.ts.
@@ -386,17 +402,22 @@ export class EditorController {
       },
       runScopedIds: () => this.runPromotedBoxes,
     })
-    // a geometry edit (author mode), dev part hot-reload, or desktop reload re-registers the package: rebuild its
-    // render instances, and - if the sim is running - live-swap it into the world too (else the worker keeps the
-    // old behaviour/geometry until the next Run).
-    this.unsubscribePackages = onPackagesChanged((id) => {
-      this.view.refreshPackage(id)
-      this.reloadSimPackage(id)
-      // refreshPackage rebuilt this package's rig instances back to rest - re-pose the idle actuation preview
-      // (a package edit can also change the behavior, so forget every cached key and re-settle from scratch).
-      this.uses.idlePoseKeys.clear()
-      this.dropUseSessions() // a device being operated runs the old behavior: back to the (new) design
-      this.refreshIdlePoses(this.editTargetViewScene(this.store.getState()))
+    this.unsubscribePackages = onPackagesChanged((id, pkg, previous) => {
+      if (pkg) this.lateScripts.note(pkg)
+      if (previous && pkg && behaviorOnlyChange(previous, pkg)) {
+        this.view.replaceBehavior(previous, pkg)
+      } else {
+        this.view.refreshPackage(id)
+        this.uses.idlePoseKeys.clear()
+        this.dropUseSessions()
+      }
+      const state = this.store.getState()
+      if (state.running) {
+        if (pkg) this.sim.reloadPackage(pkg)
+      } else {
+        // The idle key includes the source, so a script edit only resets sessions running that script.
+        this.refreshIdlePoses(this.editTargetViewScene(state))
+      }
     })
     // initial idle actuation preview for a stopped scene loaded at startup (devices show their authored state)
     this.refreshIdlePoses(this.editTargetViewScene(s))
@@ -584,6 +605,7 @@ export class EditorController {
     if (this.store.getState().running) this.stop()
     if (pe) this.store.exitPartFocus() // switch sessions: close the current one (drops its scene) first
     if (!this.store.enterPackageEdit(packageId)) return false
+    void prepareLegacyJsCompat().catch(() => {})
     const partId = this.store.getState().packageEdit?.partId
     // a product base or a fixture opens on the part itself, where its assembly is edited (inspector/assembly.tsx);
     // any other part opens on its root node, where its geometry is
@@ -621,8 +643,8 @@ export class EditorController {
    * The editor keeps only what its own UI needs: the authoring warnings (`unbound`/`unwired`, see
    * {@link unhandledProgramTags}) and the driven-keys mirror for the pilot's "In auto" prompt.
    */
-  runProgram(source: string, opts?: { periodSec?: number }): { unbound: string[]; unwired: string[]; warnings: string[] } {
-    return programOps.runProgram(this.program, this, source, opts)
+  runProgram(source: string, opts?: { periodSec?: number }) {
+    return withProgramCompiler(() => programOps.runProgram(this.program, this, source, opts))
   }
 
   private rebindProgram(parts: SceneJSON['parts']): void {
@@ -681,6 +703,16 @@ export class EditorController {
     this.attachProgram()
   }
 
+  get programChangeAvailable(): boolean {
+    const p = this.program
+    return this.programOutOfDate && p.plcAttached && !p.runningModule && p.runs.length === 1
+      && p.runs[0]!.controller === null && !this.store.getState().plcModule
+  }
+
+  applyProgram(warm = false): Promise<boolean | null> {
+    return this.programChangeAvailable ? programOps.applyProgram(this.program, this, warm) : Promise.resolve(null)
+  }
+
   /** Current ST program attach status (bindings + compile error). */
   get programStatus(): Readonly<ProgramStatus> {
     return this.program.status
@@ -732,23 +764,6 @@ export class EditorController {
    *  part-scene isolation. */
   commsScene(scene: SceneJSON): SceneJSON {
     return this.forSim(scene)
-  }
-
-  /**
-   * Live-swap a hot-reloaded package into the running sim. Re-embeds every scene package from the registry,
-   * not just the edited id, because the worker re-registers all of them on a syncPackages update: embedding
-   * the scene's stale snapshot of a package hot-reloaded earlier in this run would regress the worker's copy,
-   * silently reverting that edit on the part's next rebuild. The worker rebuilds exactly the parts whose
-   * package rev changed (partSignature folds it in). No-op when stopped - the next Run rebuilds from the
-   * registry anyway. Pairs with view.refreshPackage (the render half).
-   */
-  private reloadSimPackage(id: string): void {
-    if (!this.store.getState().running) return
-    const pkg = getPackage(id)
-    if (!pkg) return
-    const scene = this.commsScene(this.store.getState().scene)
-    const fresh = (scene.packages ?? []).filter((p) => p.id !== id).map((p) => getPackage(p.id) ?? p)
-    this.sim.update({ ...scene, packages: [...fresh, pkg] }, true)
   }
 
   /**
@@ -841,7 +856,7 @@ export class EditorController {
   }
 
   private get ownPlcWatch(): Readonly<Record<string, TagValue>> | null {
-    return this.program.plcAttached ? (this.sim.plcState?.watch ?? this.program.seedWatch) : null
+    return programOps.programWatch(this.program, this.sim.plcState?.watch)
   }
 
   /** Per-part effective param values the running behaviors reported this frame (`ctx.report`), keyed by
@@ -916,7 +931,6 @@ export class EditorController {
     if (this.program.plcAttached) this.sim.resetScanTimes()
   }
 
-  // (e2e verify-camera-persistence calls it at runtime)
   private viewportKey(): string {
     return cameraOps.viewportKey(this.store)
   }
@@ -964,6 +978,8 @@ export class EditorController {
     this.unsubscribe()
     this.unsubscribeDocument()
     this.unsubscribePackages()
+    this.lateScripts.dispose()
+    this.uses.pendingCompiler = undefined
     this.unsubscribeDiagnostics()
     window.removeEventListener('pagehide', this.flushCamera)
     this.view.onCameraSettled = null
@@ -971,6 +987,7 @@ export class EditorController {
     this.sim.onFrame = () => {}
     this.sim.onBreakpoint = () => {}
     this.sim.onTagChanges = () => {}
+    this.sim.onScanChanges = () => {}
     this.sim.onReplayCut = () => {}
     this.recording.reset()
     this.live.dispose()
@@ -1101,7 +1118,7 @@ export class EditorController {
    * path can never drift from disk import. Returns all diagnostics (located, typed) - [] when clean. Drives
    * the editor's live squiggles while typing; the actual commit happens in `editBehavior`.
    */
-  validateBehavior(packageId: string, source: string): PartDiagnostic[] {
+  validateBehavior(packageId: string, source: string): PartDiagnostic[] | Promise<PartDiagnostic[]> {
     return authoringOps.validateBehavior(this, packageId, source)
   }
 
@@ -1113,11 +1130,11 @@ export class EditorController {
 
   /**
    * Author mode (in-browser behavior editor): replace a custom part's behavior script. On success commits the
-   * rebuilt package live (registerPackage → instances pick up the new script on the next sim run) and returns
+   * rebuilt package live (registerPackage also updates a running simulation) and returns
    * []; on failure returns the diagnostics without mutating anything. The project library keeps it (on the desktop, in the project folder).
    */
-  editBehavior(packageId: string, source: string): PartDiagnostic[] {
-    return authoringOps.editBehavior(this, packageId, source)
+  editBehavior(packageId: string, source: string, current?: () => boolean): PartDiagnostic[] | Promise<PartDiagnostic[]> {
+    return authoringOps.editBehavior(this, packageId, source, current)
   }
 
   /**
@@ -1285,11 +1302,6 @@ export class EditorController {
     this.prevWalkFlex = s.walkFlex
     if (walkFlexChanged && s.running && !sceneChanged) this.pushWalkFlexToSim()
     const viewScene = this.editTargetViewScene(s)
-    // deferred pool drag seam: sync the parts under a live drag before syncScene routes the
-    // pool update (eject for structural drags, write-through for pure moves - see pushPoolDrag).
-    // The begin*Drag handlers push the same set at pointer-down; this keeps it correct across
-    // duplicate retargets and reposition, and clears it once the drag is gone.
-    this.pushPoolDrag(s)
     // A wholesale scene load (store.loadScene), as opposed to an edit of the same scene. Only the sync
     // can say whether the incoming scene draws in one frame or assembles itself over several, so the
     // cover is decided right after it, in the same task, before any frame paints (sceneSwapCover.ts).
@@ -1441,7 +1453,10 @@ export class EditorController {
       }
     }
     if (this.prevMode !== 'pilot' && s.mode === 'pilot') {
-      this.view.setPilotActive(true, { onExit: this.pilotExit, onInteract: this.pilotInteract })
+      this.view.setPilotActive(true, {
+        onExit: this.pilotExit, onInteract: this.pilotInteract,
+        onCarry: () => pilotOps.pilotCarryTick(this.pilot, this),
+      })
     } else if (this.prevMode === 'pilot' && s.mode !== 'pilot') {
       pilotOps.dropCarried(this.pilot, this)
       pilotOps.releaseFlex(this.pilot, this) // the store dropped the walk's flex shapes in the same change
@@ -1472,10 +1487,6 @@ export class EditorController {
 
   refreshHoverHighlight(s: EditorState, x: number, y: number): void {
     gizmoOps.refreshHoverHighlight(this, s, x, y)
-  }
-
-  pickShapeDot(s: EditorState, x: number, y: number): ResizeHandle | null {
-    return gizmoOps.pickShapeDot(this, s, x, y)
   }
 
   /** internal - for controller/ modules */
@@ -1565,24 +1576,6 @@ export class EditorController {
 
   // collab live-drag streaming: whether a drag has been published, so exactly one "drag ended" follows (controller/dragPresence.ts)
   private readonly presence = new presenceOps.DragPresence()
-
-  /**
-   * Push the parts the just-begun drag will move to the pool's drag seam now, at
-   * pointer-down / gesture start, while the hand is still stationary. Structural drags
-   * (resize/guard-opening: they regenerate hardware) eject their parts from the instance
-   * pool up front, so the one-time re-bake can't read as a hitch when motion starts; pure-move
-   * drags (gizmo/rotate/reposition) keep their parts pooled and stream poses through
-   * writeThrough instead. Called by the begin*Drag handlers right after they set
-   * `drag`/`reposition`; the mirror push in onStoreChange keeps the set current for the drag's
-   * lifetime and clears it on release.
-   */
-  syncPoolDragEject(): void {
-    this.pushPoolDrag(this.store.getState())
-  }
-
-  private pushPoolDrag(s: EditorState): void {
-    presenceOps.pushPoolDrag(this, s)
-  }
 
   private publishDragPresence(s: EditorState): void {
     presenceOps.publishDragPresence(this.presence, this, s)
@@ -1805,7 +1798,7 @@ export class EditorController {
     pilotOps.useSelection(this.pilot, this)
   }
 
-  /** @internal test hook (e2e verify-flex-pull-drawn writes it): the flex conveyor grip the walking character holds */
+  /** @internal test hook (no remaining e2e caller): the flex conveyor grip the walking character holds */
   get pilotFlex(): pilotOps.PilotState['flex'] {
     return this.pilot.flex
   }
@@ -1876,7 +1869,7 @@ export class EditorController {
 
   /** immersive-vr availability, for gating the toolbar's VR button */
   vrSupported(): Promise<boolean> {
-    return this.view.vrSupported()
+    return this.view.vrSupported?.() ?? Promise.resolve(false)
   }
 
   /**
@@ -1886,15 +1879,15 @@ export class EditorController {
    * and hand-cycled devices go back when it ends. `onChange` tracks presenting for button state.
    */
   enterVR(onChange?: (presenting: boolean) => void): Promise<boolean> {
-    return this.view.enterVR((presenting) => {
+    return this.view.enterVR?.((presenting) => {
       if (presenting) this.store.enterPilot()
       else this.store.exitPilot()
       onChange?.(presenting)
-    })
+    }) ?? Promise.resolve(false)
   }
 
   exitVR(): void {
-    this.view.exitVR()
+    this.view.exitVR?.()
   }
 
   // --- ruler (measure tool) ------------------------------------------------
@@ -1965,12 +1958,12 @@ export class EditorController {
     return this.placement.session
   }
 
-  /** @internal test hook (e2e verify-snap-flash-gate / -elevated-legs): the preview last computed under the cursor */
+  /** @internal test hook (the native picking probe reads it): the preview last computed under the cursor */
   get placingPreview(): placementOps.PlacingPreview | null {
     return this.placement.preview
   }
 
-  /** @internal test hook (e2e verify-face-snap writes it): the custom part a placement in flight builds */
+  /** @internal test hook (no remaining e2e caller): the custom part a placement in flight builds */
   get pendingPackageId(): string | null {
     return this.placement.pendingPackageId
   }
@@ -2015,23 +2008,9 @@ export class EditorController {
     catalogOps.warmCatalogPart(this, type, packageId, warmPipeline)
   }
 
-  /**
-   * Idle background sweep: warm every catalog part through the same `warmPart` seam hover uses, so the
-   * whole catalog is warm shortly after the scene paints, derived from the registry instead of a
-   * hand-maintained model list (which drifts). Three properties keep it off the interactive path:
-   *   - deferred behind the scene being painted and its own assets going quiet, so it never competes
-   *     with the building or the loaded scene's own parts for bandwidth. `whenAssetsQuiet()` (gltf.ts)
-   *     waits for a real lull across models and textures; `modelsSettled()` would not do, since it
-   *     snapshots the load cache at call time, which on a fresh load holds only the building's
-   *     entries, so the sweep would race the scene's parts (visible as pop-in after the cover lifts);
-   *   - Save-Data / metered links skip it entirely (pure speculation) - Electron has no `saveData`, so it
-   *     warms aggressively there, exactly the native-asset-pack posture we want;
-   *   - paced one part per idle slice, and `warmPart` dedupes, so a hover that races the sweep is a cache
-   *     hit (foreground priority via the fetch), never double work.
-   * `isCancelled` lets the caller abandon it on unmount / scene switch mid-drain.
-   */
-  warmCatalog(isCancelled: () => boolean = () => false): Promise<void> {
-    return catalogOps.warmCatalog(this, isCancelled)
+  /** Warm unused catalog entries during editing. A running simulation suspends the sweep. */
+  warmCatalog(signal?: AbortSignal): Promise<void> {
+    return catalogOps.warmCatalog(this, signal)
   }
 
   /** card pressed: enter placing mode so the staged preview can follow during the press */

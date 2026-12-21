@@ -12,6 +12,9 @@ import type { PartInstance, SceneJSON } from '../../core/types'
 import type { EditorStore } from './store'
 import { clonePart, readClipboard, remapPartRefsInPlace, samePosition, writeClipboard } from './storeClipboard'
 import type { LiveCargoHost } from './storeDocument'
+import { refuseMachineCopy, refuseMachinePaste } from './storeMachines'
+
+export { duplicateMachines } from './storeMachines'
 
 const PASTE_NUDGE = 0.5
 
@@ -20,7 +23,7 @@ export function duplicateSelectionDetached(store: EditorStore, host: LiveCargoHo
   // duplicate each selected part with its subtree; clones of selected roots stay
   // attached under the same parent (siblings of the originals), internal links remapped
   const ids = subtreeIds(scene.parts, selectedIds)
-  if (ids.length === 0) return null
+  if (ids.length === 0 || refuseMachineCopy(store, ids)) return null
   const source = copySourceParts(store, host, ids)
   const clones = cloneWithFreshIds(store, host, source, { keepExternalParent: true })
   // clones[i] mirrors source[i]; keep only those whose original was a selected root
@@ -29,14 +32,18 @@ export function duplicateSelectionDetached(store: EditorStore, host: LiveCargoHo
   return { scene: { ...scene, parts: [...scene.parts, ...clones] }, selectionIds }
 }
 
-export function copySelection(store: EditorStore, host: LiveCargoHost | null): void {
+export function copySelection(store: EditorStore, host: LiveCargoHost | null): boolean {
   // copy each selected part with its subtree (parent links travel along, to be
   // remapped on paste); a copied parent therefore pastes with its children
   const { scene, selectedIds } = store.getState()
   const ids = subtreeIds(scene.parts, selectedIds)
-  if (ids.length === 0) return
+  if (ids.length === 0 || refuseMachineCopy(store, ids)) return false
   const parts = copySourceParts(store, host, ids).map(clonePart)
-  writeClipboard({ parts, packages: definitionsOf(parts) })
+  const content = { parts, packages: definitionsOf(parts) }
+  // Cut must not remove parts whose wiring would prevent pasting them back.
+  if (refuseMachinePaste(store, content)) return false
+  writeClipboard(content)
+  return true
 }
 
 /**
@@ -68,7 +75,7 @@ export function copySourceParts(store: EditorStore, host: LiveCargoHost | null, 
 
 export function paste(store: EditorStore, host: LiveCargoHost | null): void {
   const content = readClipboard()
-  if (!content || content.parts.length === 0 || store.getState().readOnly) return
+  if (!content || content.parts.length === 0 || store.getState().readOnly || refuseMachinePaste(store, content)) return
   const source = content.parts
   // A definition this project lacks comes along with the part. One it has, by id, it keeps: a paste never replaces a
   // part the project already uses. In a room, the bridge hands what is registered here to the room (syncReferencedPackages).

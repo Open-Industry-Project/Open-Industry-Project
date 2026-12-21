@@ -15,8 +15,8 @@ import type { RenderStats } from '../render/api'
  *    arm. Both paths honour the tier's singlePass; `singlePassHonoured` is `false` in older pastes from a
  *    WebGPU path that ignored it.
  *
- * Field names match e2e/perf-webgpu-vs-webgl.mjs (`medianMs` / `p95Ms` / `worstMs` / `transientWorstMs`)
- * so phone results sit beside the desktop baselines. A URL-gated dev instrument, not a product surface.
+ * Field names (`medianMs` / `p95Ms` / `worstMs` / `transientWorstMs`) stay consistent across
+ * device and desktop runs. A URL-gated dev instrument, not a product surface.
  */
 
 export interface BenchPose {
@@ -35,7 +35,7 @@ export const BENCH_STORAGE_KEY = 'oip-web/bench-last'
 export const BENCH_DEFAULT_TOTAL_SEC = 300
 const BENCH_DEFAULT_BOUNDARIES = [30, 60, 180] as const
 
-/** the post-load settling window, matching perf-webgpu-vs-webgl.mjs's transient sample */
+/** the post-load settling window for the transient worst-frame sample */
 const TRANSIENT_MS = 1600
 /** one full revolution per minute - slow enough to read as a plausible inspection orbit */
 const ORBIT_PERIOD_SEC = 60
@@ -218,7 +218,7 @@ export interface BenchConfigInfo {
    * Set whenever `drawPath` is 'replay': under WebGPU render bundles both `drawCalls` and
    * `triangles` tally what was encoded, not what was drawn: a full-scene replay reports ~26
    * draws and roughly a third of the triangles. Same scene, same pixels (verified by scene-graph
-   * census + fixed-pose screenshots, e2e/probes/webgpu-triangle-census.mjs). Stated in the blob
+   * census + fixed-pose screenshots). Stated in the blob
    * because the blob is what gets pasted, and the numbers alone read as a scene gone missing.
    */
   countersNote: string | null
@@ -274,7 +274,7 @@ export interface BenchHost {
   startPose: BenchPose
 }
 
-/** quantile picker, identical to e2e/perf-webgpu-vs-webgl.mjs so the numbers mean the same thing */
+/** quantile picker over a sorted sample array */
 function at(sorted: readonly number[], p: number): number {
   if (sorted.length === 0) return 0
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]!

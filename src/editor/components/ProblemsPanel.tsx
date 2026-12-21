@@ -27,10 +27,10 @@ import { onRoomAssetsArriving, roomAssetsArriving } from '../../collab/roomAsset
 import { allPartDiagnostics, partDiagnosticsOverflowed, partDiagnosticsRev, subscribePartDiagnostics } from '../../core/parts/partDiagnostics'
 import type { EditorController } from '../controller'
 import type { EditorState, EditorStore } from '../store/store'
-import { collectProblems, factsAskOf, type Problem, type ProblemsInput, type ProblemsReport } from '../problems'
+import { collectProblems, factsAskOf, type Problem, type ProblemGroup, type ProblemsInput, type ProblemsReport } from '../problems'
 import { factsFor } from '../program/programWorkerClient'
 import { noteProblems } from '../tutorial/observed'
-import { defineMessages, t } from '../../core/i18n'
+import { defineMessages, t, type MessageId } from '../../core/i18n'
 
 const M = defineMessages('problems', {
   goToLine: 'Go to the line',
@@ -44,7 +44,18 @@ const M = defineMessages('problems', {
   warningsHidden: { one: 'No errors. {count} warning hidden.', other: 'No errors. {count} warnings hidden.' },
   repeated: { one: 'repeated {count} time', other: 'repeated {count} times' },
   checking: 'Checking the program...',
+  groupProgram: 'Program',
+  groupWiring: 'Wiring',
+  groupParts: 'Parts',
+  groupLayout: 'Layout',
 })
+
+const GROUP_LABEL: Record<ProblemGroup, MessageId> = {
+  Program: M.groupProgram,
+  Wiring: M.groupWiring,
+  Parts: M.groupParts,
+  Layout: M.groupLayout,
+}
 
 interface ProblemsPanelProps {
   store: EditorStore
@@ -256,7 +267,7 @@ function ProblemRow({ p, onGo }: { p: Problem; onGo: (p: Problem) => void }) {
       <span className="problems-icon" aria-hidden="true">
         {ICONS[p.severity]}
       </span>
-      <span className="problems-group">{p.group}</span>
+      <span className="problems-group">{t(GROUP_LABEL[p.group])}</span>
       <span className="problems-subject">{p.subject}</span>
       <span className="problems-message">{p.message}</span>
       {p.count !== undefined && (

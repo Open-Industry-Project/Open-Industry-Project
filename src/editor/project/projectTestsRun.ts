@@ -13,7 +13,7 @@ import { listPackages } from '../../core/parts/partRegistry'
 import type { ProjectJSON } from '../../core/project/project'
 import type { CargoSnapshot } from '../../core/project/projectProbe'
 import type { TagTrace, TestResult } from '../../core/project/projectTest'
-import { moduleOf } from '../../plc/moduleProgram'
+import { moduleOf } from '../../plc/moduleManifest'
 import type { ProjectTestsAsk, ProjectTestsReply } from './projectTests.worker'
 import type { TestFactsView } from './testFacts'
 

@@ -25,6 +25,8 @@
   flex: 1;
   min-width: 0;
   font-variant-numeric: tabular-nums;
+  max-height: 4.5em;
+  overflow-y: auto;
 }
 
 .plc-watch-scroll {

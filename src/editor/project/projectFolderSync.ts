@@ -12,32 +12,39 @@
 //   changed only in the folder -> loaded into the app
 //   changed in both, differently -> a conflict: nothing moves until the user picks a side (the banner)
 // Every write is guarded: the shell replaces a file only if it still holds what this module last read
-// (apps/desktop/projectFolderIo.cjs applyFolderWrites), so an agent writing the same file at the same
+// (apps/native/src/project_files/io.rs), so an agent writing the same file at the same
 // moment is never silently overwritten; the next round sees both changes and asks.
 //
 // The localStorage working copy is untouched and still written on every commit: it is the crash
 // buffer, and the boot path still opens from it. This module writes the folder on a short trailing
 // delay, and once more, synchronously, as the window goes away.
 //
-// Timing: the folder's fingerprint is checked once a second (cheap - sizes and dates, no contents);
-// the project is serialized only when the fingerprint moved or the app saved something since.
+// Script notifications request a fresh read. The once-a-second fingerprint check
+// catches other edits and covers hosts without file notifications.
 
-import { AGENT_GUIDE, PROGRAM_DIR, PROGRAM_FILE, PROJECT_MANIFEST, folderFilesToProject, partFolderPaths, projectToFolderFiles, unreferencedProjectFiles } from '../../core/project/projectFolder'
+import { AGENT_GUIDE, PROGRAM_DIR, PROGRAM_FILE, PROJECT_MANIFEST, folderFilesToProject, partFolderPaths, prepareFolderScripts, projectToFolderFiles, unreferencedProjectFiles } from '../../core/project/projectFolder'
 import type { ProjectFolderFile } from '../../core/project/projectFolder'
 import type { ProjectJSON } from '../../core/project/project'
 import {
   advanceBaseline,
   agreedBaseline,
+  alternateBehaviorPath,
+  changedPartScripts,
   diskAfter,
   hashFiles,
   layoutBaseline,
   planFolderSync,
+  replacedBehaviorFiles,
   resolveConflicts,
   sceneUntouched,
   writeOpsFor,
 } from '../../core/project/folderSync'
 import type { FolderBaseline, FolderSyncPlan, FolderWriteOp, FolderWriteResult } from '../../core/project/folderSync'
-import { bakePart } from '../parts/bakePart'
+import { manifestOfPackage, type PartPackage } from '../../core/parts/partPackage'
+import { isOipScript } from '../../core/parts/oipSource'
+import { scriptOnlyChange } from '../../core/parts/partReload'
+import { formatPartDiagnostics, validatePart } from '../../sim/validatePart'
+import { bakePart, prepareFolderLegacyJs } from '../parts/bakePart'
 import { currentDocumentId } from './documentStore'
 import { folderDisplayName, getOipProjectApi } from '../desktop/desktopProjectApi'
 import type { FolderRead, FolderRecordPatch } from '../desktop/desktopProjectApi'
@@ -56,6 +63,8 @@ import { FOLDER_OPTIONS } from './folderOptions'
 export interface FolderApi {
   readAt(root: string): Promise<FolderRead | null>
   signature(root: string): Promise<{ signature: string } | { error: string }>
+  /** Optional change hints. A normal sync still checks the files and resolves conflicts. */
+  watchScripts?(root: string, onChange: () => void): () => void
   /** guarded writes: see core/project/folderSync.ts FolderWriteOp */
   write(root: string, ops: FolderWriteOp[]): Promise<FolderWriteResult>
   writeSync?(root: string, ops: FolderWriteOp[]): FolderWriteResult
@@ -70,6 +79,8 @@ export interface FolderApi {
 
 /** How often the folder's fingerprint is checked for changes made outside the app. */
 export const POLL_MS = 1000
+/** One read for a save that writes a temporary file and renames it. */
+const SCRIPT_DELAY_MS = 35
 /** How long after an edit the folder is written: long enough that a burst of edits is one write. */
 export const WRITE_DELAY_MS = 800
 /** ...but never longer than this after the first unsaved edit, so a long drag still reaches the disk. */
@@ -91,6 +102,8 @@ interface Link {
   trustDisk: boolean
   /** the fingerprint `theirs` was read at ('' = never read) */
   signature: string
+  /** A save can preserve both size and modification time. */
+  scriptChanged: boolean
   /** the folder as last read (or as predicted after our own writes) */
   theirs: ProjectFolderFile[] | null
   /** project.json as the two sides last agreed on it - what a load compares the new manifest against */
@@ -112,6 +125,7 @@ let pollTimer: ReturnType<typeof setInterval> | null = null
 let writeTimer: ReturnType<typeof setTimeout> | null = null
 let firstDirtyAt: number | null = null
 let running: Promise<void> | null = null
+let firstFolder: Promise<boolean> | null = null
 let rerun: 'poll' | 'write' | null = null
 /** bumped whenever the link ends or changes, so a round still in flight writes nothing */
 let generation = 0
@@ -193,6 +207,37 @@ export function noteForUnreferenced(paths: readonly string[]): string | null {
 /** What the folder holds that the project never references, for the banner. */
 const noteFor = (files: readonly ProjectFolderFile[]): string | null => noteForUnreferenced(unreferencedProjectFiles(files))
 
+/** Only scripts of known parts moved. Reuse the project's manifests and assets, and check the whole batch
+ * before registering anything. A bad draft should not cause every other part to load again. */
+function scriptUpdates(
+  library: readonly PartPackage[],
+  taken: readonly string[],
+  files: readonly ProjectFolderFile[],
+): Map<string, PartPackage> | { error: string } | null {
+  const sources = changedPartScripts(taken, files)
+  if (!sources) return null
+  const byId = new Map(library.map(pkg => [pkg.id, pkg]))
+  const updates = new Map<string, PartPackage>()
+  const errors: string[] = []
+  for (const [id, { path, source }] of sources) {
+    const pkg = byId.get(id)
+    if (!pkg) return null
+    const result = validatePart(manifestOfPackage(pkg), source)
+    if (!result.ok || !result.package) {
+      errors.push(path + ': ' + formatPartDiagnostics(result.diagnostics))
+      continue
+    }
+    // The manifest came from the current package. A script can also change its
+    // generated shapes. Send the whole updated package but keep the scene running.
+    const next = result.package
+    const prior = pkg.scriptLinks || next.scriptLinks
+      ? { ...pkg, geometry: next.geometry, scriptLinks: next.scriptLinks } : pkg
+    if (!scriptOnlyChange(prior, next)) return null
+    updates.set(pkg.id, result.package)
+  }
+  return errors.length ? { error: errors.join('\n') } : updates
+}
+
 // ── one round ──────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -214,18 +259,34 @@ async function round(reason: 'poll' | 'write'): Promise<void> {
     return
   }
   ensurePolling()
-  const moved = sig.signature !== l.signature || l.theirs === null
+  const moved = l.scriptChanged || sig.signature !== l.signature || l.theirs === null
   if (!moved && !(reason === 'write' && l.dirty)) return
   if (waitsForRoom(s)) return
   if (moved) {
+    // Consume only the hints received before this read. A save during the read queues another round.
+    const hinted = l.scriptChanged
+    l.scriptChanged = false
     const read = await l.api.readAt(l.root)
     if (gen !== generation) return
     if (!read || read.error !== undefined) {
+      l.scriptChanged ||= hinted
       s.setFolderLink(l.name, `Couldn't read the project folder: ${read?.error ?? 'no answer from the app shell'}`, null, 'retry')
       return
     }
+    const preparation = prepareFolderScripts(read.files)
+    const legacyPreparation = prepareFolderLegacyJs(read.files)
+    if (preparation || legacyPreparation) {
+      try { await Promise.all([preparation, legacyPreparation]) }
+      catch (error) {
+        if (gen !== generation) return
+        l.scriptChanged = true
+        throw error
+      }
+      if (gen !== generation || !mayWrite(s)) return
+    }
     l.theirs = read.files
     l.signature = sig.signature
+    if (hinted) l.heldAt = null
   }
   const theirs = l.theirs!
   l.dirty = false
@@ -278,9 +339,20 @@ async function round(reason: 'poll' | 'write'): Promise<void> {
   // with its. The working copy holds every edit meanwhile, so waiting loses nothing.
   const after = diskAfter(theirs, plan)
   let loaded: ProjectJSON | null = null
-  if (plan.take.length > 0) {
-    // already tried, and the banner still says so (a conflict shown meanwhile clears it)
-    if (l.heldAt === l.signature && s.getState().folderError !== null) return
+  // Already tried, and the banner still says so (a conflict shown meanwhile clears it).
+  if (plan.take.length && l.heldAt === l.signature && s.getState().folderError !== null) return
+  const scripts = !l.trustDisk && !s.getState().demoSession
+    ? scriptUpdates(s.getState().userPackages, plan.take, after) : null
+  if (scripts && 'error' in scripts) {
+    l.heldAt = l.signature
+    s.setFolderLink(l.name, scripts.error, null, 'broken')
+    return
+  }
+  if (scripts) {
+    l.heldAt = null
+    s.reloadProjectScripts(scripts)
+    lastLoad = { loaded: [...plan.take], stoppedRun: false }
+  } else if (plan.take.length > 0) {
     const result = folderFilesToProject(after, { bakePart })
     if (!result.ok) {
       l.heldAt = l.signature
@@ -304,6 +376,8 @@ async function round(reason: 'poll' | 'write'): Promise<void> {
     loaded = result.project
   }
 
+  // An edit made while the guarded writes run belongs to the next round.
+  const rendered = scripts ? mineFiles(s, after) : mine
   const ops = writeOpsFor(plan, l.baseline)
   let outcome: FolderWriteResult = { moved: [], failed: [], error: null }
   if (ops.length > 0) {
@@ -322,11 +396,11 @@ async function round(reason: 'poll' | 'write'): Promise<void> {
   }
 
   // A parts/ folder that just appeared (the first authored part, from either side) has to become the
-  // shell's live parts workspace, or its behavior.js stops hot-reloading. Re-attaching is idempotent.
+  // shell's live parts workspace, or its script stops hot-reloading. Re-attaching is idempotent.
   if ([...plan.take, ...plan.write.map((f) => f.path)].some((p) => p.startsWith('parts/'))) l.api.attach?.(l.root)
 
   const diskNow = diskAfter(theirs, plan, notLanded)
-  const mineNow = loaded !== null ? mineFiles(s, diskNow) : mine
+  const mineNow = loaded !== null ? mineFiles(s, diskNow) : rendered
   l.baseline = advanceBaseline(l.baseline, mineNow, diskNow, notLanded)
   l.theirs = diskNow
   l.agreedManifest = fileText(diskNow, PROJECT_MANIFEST)
@@ -456,6 +530,28 @@ function ensurePolling(): void {
   if (pollTimer === null && link !== null) pollTimer = setInterval(() => void kick('poll'), POLL_MS)
 }
 
+function watchScripts(l: Link): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let off: (() => void) | undefined
+  try {
+    off = l.api.watchScripts?.(l.root, () => {
+      if (link !== l) return
+      l.scriptChanged = true
+      if (timer !== undefined) return
+      timer = setTimeout(() => {
+        timer = undefined
+        if (link === l && l.scriptChanged) void kick('poll')
+      }, SCRIPT_DELAY_MS)
+    })
+  } catch {
+    // A host can refuse a watch even when ordinary reads work.
+  }
+  return () => {
+    clearTimeout(timer)
+    off?.()
+  }
+}
+
 function stopTimers(): void {
   stopPolling()
   if (writeTimer !== null) clearTimeout(writeTimer)
@@ -484,6 +580,7 @@ async function begin(api: FolderApi, docId: string, root: string, baseline: Fold
     baseline: trustDisk ? null : baseline,
     trustDisk,
     signature: '',
+    scriptChanged: false,
     theirs: null,
     agreedManifest: undefined,
     heldAt: null,
@@ -497,6 +594,7 @@ async function begin(api: FolderApi, docId: string, root: string, baseline: Fold
   s.setFolderConflict(null)
   s.setFolderHeldWhileShared(null)
   const stopPersist = s.onProjectPersisted(onPersist)
+  const stopWatching = watchScripts(link)
   // a round that ran before a built-in's model bytes arrived wrote its url form; when they arrive, write the files
   const stopWarmed = onShippedAssetsWarmed(onPersist)
   // shared, the project is saved by its write-back from the room, not by the autosave (project/sharedProject.ts)
@@ -505,6 +603,7 @@ async function begin(api: FolderApi, docId: string, root: string, baseline: Fold
     stopPersist()
     stopWarmed()
     stopShared()
+    stopWatching()
   }
   ensurePolling()
   if (!unloadHooked && typeof addEventListener === 'function') {
@@ -607,10 +706,15 @@ export async function saveIntoFolder(
   stopArming?.()
   stopArming = null
   const mine = mineFiles(s, null)
-  const outcome = await api.write(
-    root,
-    mine.map((f) => ({ path: f.path, contents: f.contents, expect: opts.replace || f.path === AGENT_GUIDE ? '*' : null })),
-  )
+  const ops: FolderWriteOp[] = mine.map(f => ({ ...f, expect: opts.replace || f.path === AGENT_GUIDE ? '*' : null }))
+  if (opts.replace && mine.some(f => alternateBehaviorPath(f.path))) {
+    const read = await api.readAt(root)
+    if (!read || read.error !== undefined) return read?.error ?? 'Could not read the destination folder.'
+    const remove = replacedBehaviorFiles(mine, read.files)
+    if ('error' in remove) return remove.error
+    ops.push(...remove)
+  }
+  const outcome = await api.write(root, ops)
   if (outcome.error !== null) return outcome.error
   if (outcome.moved.length > 0) return `The folder already holds ${outcome.moved.join(', ')}.`
   const baseline = agreedBaseline(mine, mine)
@@ -631,7 +735,7 @@ function armFirstEdit(s: EditorStore): void {
     if (!s.canUndo || state.demoSession || !mayWrite(s) || link !== null) return
     stopArming?.()
     stopArming = null
-    void giveFolder(s)
+    firstFolder = giveFolder(s).finally(() => { firstFolder = null })
   }
   stopArming = s.subscribe(check)
 }
@@ -710,6 +814,16 @@ export async function syncFolderNow(): Promise<void> {
   await kick('write')
 }
 
+/** A native close request can wait for asynchronous I/O before destroying the page. */
+export async function flushFolderBeforeClose(): Promise<void> {
+  if (firstFolder && !(await firstFolder)) throw new Error('Could not create the project folder')
+  if (!store || !link || !mayWrite(store)) return
+  if (running) await running
+  if (link?.dirty || hasUnwrittenEdits()) await syncFolderNow()
+  while (running) await running
+  if (hasUnwrittenEdits()) throw new Error(store.getState().folderError ?? 'Project folder changes are pending')
+}
+
 /**
  * A library part's build source in the followed folder, `parts/<slug>/part.js`, as the sync last read it, or null.
  * The app never reads a part.js (core/project/projectFolder.ts isPartSourceFile); the agent tools name it, so an
@@ -719,7 +833,10 @@ export function partSourceInFolder(packageId: string): { root: string; path: str
   const l = link
   const s = store
   if (!l || !s || !l.theirs) return null
-  const dir = partFolderPaths(s.snapshotProject().packages ?? []).get(packageId)
+  const packages = s.snapshotProject().packages ?? []
+  const part = packages.find(pkg => pkg.id === packageId)
+  if (!part || isOipScript(part.behavior)) return null
+  const dir = partFolderPaths(packages).get(packageId)
   const text = dir === undefined ? undefined : fileText(l.theirs, `${dir}/part.js`)
   return text === undefined ? null : { root: l.root, path: `${dir}/part.js`, text }
 }
@@ -836,9 +953,9 @@ async function overwriteWithApp(
   const paths = pathsOf(plan).sort()
   const have = new Set(mine.map((f) => f.path))
   const onDisk = new Set(theirs.map((f) => f.path))
-  // a file the folder deleted loses nothing by coming back, and one only the folder added is left alone
+  // A file added only on disk is left alone unless it competes with the project's own script.
   const lost = paths
-    .filter((path) => onDisk.has(path) && (have.has(path) || plan.conflicts.includes(path)))
+    .filter(path => onDisk.has(path) && (have.has(path) || plan.conflicts.includes(path) || have.has(alternateBehaviorPath(path) ?? '')))
     .map((path) => ({ path, deleted: !have.has(path) }))
   if (lost.length > 0 && !confirmLoss(lost)) return
   l.theirs = theirs

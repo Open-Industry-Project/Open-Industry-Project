@@ -1,7 +1,5 @@
-import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import { parseMqttUrl } from '../../core/io/mqtt'
-import { MAX_SCENE_PLCS } from '../../core/scene/scenePlcs'
 import { FakeBroker } from '../../plc/link/mqttFakeBroker'
 import type { TagValue } from '../../plc/types'
 import type { PlcIoHost } from './externalPlcStatus'
@@ -10,13 +8,6 @@ import { mqttDialFor, MQTT_RETRY_MS, MqttPublisherSession, tcpDial, webSocketDia
 import type { MqttDial } from './mqttPublisher'
 import { MAX_MQTT_VARIABLES, publisherStatusHint, publisherStatusLine } from './mqttPublisherStatus'
 import type { ServerNode } from './opcUaServer'
-
-const shell = createRequire(import.meta.url)('../../../apps/desktop/linkKeys.cjs') as {
-  MQTT_LINK: number
-  linkNo(opts: { link?: number }): number | null
-  listingLinkNo(opts: { link?: number }): number | null
-  socketLinkNo(opts: { link?: number }): number | null
-}
 
 const URL = parseMqttUrl('mqtt://127.0.0.1:1883')!
 
@@ -28,13 +19,13 @@ const NODES: ServerNode[] = [
 ]
 
 /** A broker, a dial that reaches it, and a clock the test moves. */
-function bench(opts: { dialError?: string } = {}) {
+function bench(opts: { dialError?: string; denied?: boolean } = {}) {
   const broker = new FakeBroker()
   let closed: ((why: string) => void) | null = null
   const t = { now: 0, dials: 0, closes: 0 }
   const dial: MqttDial = async (_url, on) => {
     t.dials++
-    if (opts.dialError) return { error: opts.dialError }
+    if (opts.dialError) return { error: opts.dialError, denied: opts.denied }
     closed = on.closed
     broker.attach(on.data)
     return { error: '', socket: { send: (bytes) => broker.receive(bytes), close: () => void t.closes++ } }
@@ -48,17 +39,6 @@ function bench(opts: { dialError?: string } = {}) {
   }
   return { broker, t, make, written, settle, drop: (why = 'the broker closed the connection') => closed?.(why) }
 }
-
-describe('the publisher\'s link in the shell', () => {
-  it('is a number of its own, which only the socket takes', () => {
-    expect(MQTT_LINK).toBe(MAX_SCENE_PLCS + 1)
-    expect(shell.MQTT_LINK).toBe(MQTT_LINK)
-    expect(shell.linkNo({ link: MQTT_LINK })).toBeNull()
-    expect(shell.listingLinkNo({ link: MQTT_LINK })).toBeNull()
-    expect(shell.socketLinkNo({ link: MQTT_LINK })).toBe(MQTT_LINK)
-    expect(shell.socketLinkNo({ link: 3 })).toBe(3)
-  })
-})
 
 describe('MqttPublisherSession', () => {
   it('opens a session with a will, subscribes to the writes, and publishes every value retained, then the state', async () => {
@@ -178,6 +158,17 @@ describe('MqttPublisherSession', () => {
     b.t.now += MQTT_RETRY_MS * 3
     s.tick()
     await b.settle()
+    expect(b.t.dials).toBe(1)
+  })
+
+  it('does not try again when the person did not allow the connection', async () => {
+    const b = bench({ dialError: 'Connection denied', denied: true })
+    const s = b.make()
+    s.start()
+    await b.settle()
+    b.t.now += MQTT_RETRY_MS * 3
+    s.tick()
+    expect(s.status()).toMatchObject({ state: 'failed', retrying: false, error: 'Connection denied' })
     expect(b.t.dials).toBe(1)
   })
 

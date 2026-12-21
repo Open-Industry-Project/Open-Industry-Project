@@ -1,7 +1,7 @@
 // Read a GLB's node + material names straight from its JSON chunk, so the Inspector can list them instead of
 // an author scripting a walk of the model. A whole imported GLB is otherwise opaque: to split it into
 // articulated rig links you need its node names, and to recolour it you need its material names (and to know
-// which ones ship fully-metallic, which render dark with no scene envMap). This parses the GLB container (12-byte header + a JSON chunk) - pure, no three.js/DOM beyond atob - so it runs in
+// which ones ship fully-metallic, which render dark with no scene envMap). This parses the GLB container (12-byte header + a JSON chunk) - pure, no DOM beyond atob - so it runs in
 // the editor without loading the model into the renderer.
 
 export interface GlbMaterialInfo {

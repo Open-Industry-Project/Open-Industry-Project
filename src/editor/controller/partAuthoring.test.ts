@@ -1,17 +1,64 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { PartPackage, RigJoint } from '../../core/parts/partPackage'
+import type { PartPackage, RigGeometry, RigJoint } from '../../core/parts/partPackage'
+import { EMPTY_OIP_PART } from '../../core/parts/oipSource'
 import { registerPackage, unregisterPackage } from '../../core/parts/partRegistry'
 import { buildPackage, manifestOfPackage } from '../../sim/buildPackage'
 import { validatePart } from '../../sim/validatePart'
+import { compilePartScript } from '../../core/parts/partScript'
+import { shippedBehavior } from '../../sim/shippedParts.node'
 import { gripConfigKey, isHandEditedPanelScript, isReplaceableBehavior, jointPlcBehavior, magazineConfigKey, readJointPlcConfig } from '../jointPlcControl'
+import { canDeleteRigNode } from '../rigTree'
 import { renameRigLink } from '../../core/parts/partPackage'
 import { getPackage } from '../../core/parts/partRegistry'
 import { addGripArea, addMagazine, addNewPart, deleteRigNode, editRigLink, removeMagazine, renameRigNode, saveAsNewPart, selectedGripArea, setGripPlcControl, setMagazinePlcControl, setRigJoint, type AuthoringDeps } from './partAuthoring'
 import { setNextIdSuffix } from '../../core/scene/scene'
 import { clearPackages } from '../../core/parts/partRegistry'
+import { partLinkOwnership } from '../../core/rig/rigLinkOwnership'
+import { editBehavior, reparentRigLink, setJointPlcControl, setRigJointPivot, setRigLinkHidden } from './partAuthoring'
 
 const ID = 'test.joint-fields'
 const turn = 2 * Math.PI
+
+it('keeps scripted geometry intact through node edits and rebuilds it only from source', async () => {
+  const script = 'oip Support { param width: number = 0.4; geometry { box "bar" (width, 0.1, 0.1) at (0,0,0) parent "base"; } }'
+  const pkg = buildPackage({
+    id: ID, name: 'Support',
+    geometry: {
+      kind: 'rig', links: [
+        { name: 'base', shape: { kind: 'frame' }, offset: [0, 0, 0] },
+        { name: 'other', shape: { kind: 'frame' }, offset: [0, 0, 0] },
+      ], joints: [{ name: 'lift', link: 'base', type: 'prismatic', axis: [0, 1, 0], min: 0, max: 1 }],
+    },
+  }, script)
+  registerPackage(pkg)
+  const commits: PartPackage[] = []
+  const ec = { store: { commitPackage(_label: string, p: PartPackage) { commits.push(p); registerPackage(p) } } } as unknown as AuthoringDeps
+  try {
+    expect(partLinkOwnership(pkg, 'bar', {})).toMatchObject({ scripted: true, boxSize: [{ by: 'param', param: 'width' }, null, null] })
+    editRigLink(ec, ID, 'bar', { offset: [1, 2, 3] })
+    setRigLinkHidden(ec, ID, 'bar', true)
+    expect(reparentRigLink(ec, ID, 'bar', 'other')).toBe(false)
+    for (const name of ['bar', 'base']) {
+      expect(renameRigNode(ec, ID, name, 'renamed')).toBe(false)
+      deleteRigNode(ec, ID, name)
+    }
+    expect(setRigJointPivot(ec, ID, 'base', [1, 0, 0])).toBe(false)
+    const unexpectedPrompt = () => { throw Error('The panel cannot replace the script that builds this rig') }
+    expect(setJointPlcControl(ec, ID, 'lift', { mode: 'twoPositions', time: 1 }, unexpectedPrompt)).toBe(false)
+    expect(setGripPlcControl(ec, ID, 'other', true, unexpectedPrompt)).toBe(false)
+    expect(setMagazinePlcControl(ec, ID, 'other', 4, unexpectedPrompt)).toBe(false)
+    expect(commits).toHaveLength(0)
+    editRigLink(ec, ID, 'base', { offset: [1, 2, 3] })
+    expect(await editBehavior(ec, ID, script.replace('0.4', '0.5'))).toEqual([])
+    expect(commits).toHaveLength(2)
+    const geo = commits[1]!.geometry
+    if (geo.kind !== 'rig') throw Error('Expected a rig')
+    expect(geo.links.map(l => l.name)).toEqual(['base', 'other', 'bar'])
+    expect(geo.links[0]!.offset).toEqual([1, 2, 3])
+    expect(geo.links[2]!.shape).toMatchObject({ kind: 'box', size: [0.5, 0.1, 0.1] })
+  } finally { unregisterPackage(ID) }
+})
 
 // a part whose joints carry the fields the Joint section does not edit
 function register(...joints: RigJoint[]): void {
@@ -97,6 +144,65 @@ describe('setRigJoint', () => {
     register({ name: 'spindle', link: 'arm', type: 'revolute', axis: [0, 1, 0], min: 0, max: turn, servo })
     const off = edit({ type: 'revolute', axis: [0, 1, 0], min: -1, max: 1, servo: null })
     expect(off.geometry.kind === 'rig' && off.geometry.joints[0]!.servo).toBeUndefined()
+  })
+})
+
+describe('a node or joint that the script of a part names', () => {
+  const parts = ['stairs', 'flex-conveyor', 'push-button', 'turntable-conveyor', 'stretch-wrapper', 'safety-gate', 'blade-stop', 'chain-transfer', 'diverter', 'pallet-dispenser']
+    .map((folder) => buildPackage(JSON.parse(readFileSync(`examples/parts/${folder}/rig.json`, 'utf8')), shippedBehavior(folder)))
+  function editor(pkg: PartPackage) {
+    clearPackages()
+    registerPackage(pkg)
+    const commits: PartPackage[] = [], notices: [title: string, message: string][] = []
+    const store = {
+      commitPackage(_label: string, p: PartPackage) { commits.push(p) },
+      showSaveNotice(title: string, message: string) { notices.push([title, message]) },
+      getState: () => ({ selectedRigNode: null, focusedPartId: null, scene: { parts: [] } }),
+    }
+    return { ec: { store } as unknown as AuthoringDeps, commits, notices }
+  }
+  const works = (pkg: PartPackage) => validatePart(manifestOfPackage(pkg), pkg.behavior).ok
+  afterEach(() => clearPackages())
+
+  // The app does not open a project with a part that fails its checks, so an edit never leaves one.
+  it.each(parts.map((pkg) => ({ id: pkg.id, pkg })))('$id still works after every edit, or the edit is refused', ({ id, pkg }) => {
+    const { links, joints } = (pkg.geometry as RigGeometry)
+    const drawn = new Set(compilePartScript(pkg.behavior).meshes!.map((m) => m.link))
+    const edits: [title: string, name: string, edit: (ec: AuthoringDeps) => void][] = [
+      ...links.filter((l) => drawn.has(l.name)).flatMap(({ name }): typeof edits => [
+        ['Node not renamed', name, (ec) => void renameRigNode(ec, id, name, 'renamed', () => true)],
+        ['Node not renamed', name, (ec) => void renameRigNode(ec, id, name, 'renamed', () => false)],
+      ]),
+      ...links.filter((l) => drawn.has(l.name) && canDeleteRigNode(pkg.geometry as RigGeometry, l.name, pkg.scriptLinks))
+        .map(({ name }): typeof edits[number] => ['Node not deleted', name, (ec) => deleteRigNode(ec, id, name)]),
+      ...joints.map(({ name, link }): typeof edits[number] => ['Joint not removed', name, (ec) => setRigJoint(ec, id, link, null)]),
+    ]
+    for (const [title, name, edit] of edits) {
+      const { ec, commits, notices } = editor(pkg)
+      edit(ec)
+      expect(commits.length + notices.length, name).toBe(1)
+      for (const p of commits) expect(works(p), name).toBe(true)
+      for (const notice of notices) expect(notice).toEqual([title, expect.stringContaining(`“${name}”`)])
+    }
+  })
+
+  it('renames the node in the script as well when asked to, unless the script puts the name together', () => {
+    const of = (id: string) => editor(parts.find((p) => p.id === id)!)
+    const stairs = of('oip.stairs')
+    expect(renameRigNode(stairs.ec, 'oip.stairs', 'railFrame', 'rails', () => true)).toBe(true)
+    expect(stairs.commits[0]!.behavior).toContain('link: "rails"')
+    expect(renameRigNode(stairs.ec, 'oip.stairs', 'railFrame', 'rails', () => false)).toBe(false)
+    expect(stairs.notices[0]![1]).toContain('let the script be changed too')
+    const flex = of('oip.flex-conveyor')
+    expect(renameRigNode(flex.ec, 'oip.flex-conveyor', 's3', 'third', () => true)).toBe(false)
+    expect(flex.notices[0]![1]).toMatch(/does not work without “s3”.*s3/)
+  })
+
+  it('leaves the choice to the author when the part did not work before either', () => {
+    const pkg = parts.find((p) => p.id === 'oip.stairs')!
+    const { ec, commits, notices } = editor({ ...pkg, behavior: pkg.behavior.replace('link: "railFrame"', 'link: "gone"') })
+    expect(renameRigNode(ec, 'oip.stairs', 'railFrame', 'rails')).toBe(true)
+    expect([commits.length, notices.length]).toEqual([1, 0])
   })
 })
 
@@ -320,6 +426,17 @@ describe('the id of a new part in a room', () => {
       setNextIdSuffix('')
     }
   }
+
+  it('shares the passive OIP template with imported rigs and preserves explicit scripts', () => {
+    const { store } = deps()
+    const blank = getPackage(addNewPart(store))!
+    expect(blank.behavior).toBe(EMPTY_OIP_PART)
+    if (blank.geometry.kind !== 'rig') throw Error('Expected a rig')
+    const imported = { name: 'Arm\n// test', geometry: blank.geometry }
+    expect(getPackage(addNewPart(store, imported))!.behavior).toBe(EMPTY_OIP_PART)
+    const custom = 'definePart({ step() {} })'
+    expect(getPackage(addNewPart(store, { ...imported, behavior: custom }))!.behavior).toBe(custom)
+  })
 
   it('differs between two clients that make one from the same project', () => {
     const a = made('~a1', (ec) => addNewPart(ec.store))

@@ -54,6 +54,7 @@
   color: var(--text);
 }
 
+.behavior-legacy,
 .behavior-lock {
   display: flex;
   align-items: center;
@@ -64,6 +65,11 @@
   color: var(--text);
   background: rgba(49, 130, 189, 0.16);
   border-bottom: 1px solid var(--panel-edge);
+}
+
+.behavior-legacy .behavior-btn {
+  flex: none;
+  max-width: 40%;
 }
 
 .behavior-lock-warn {

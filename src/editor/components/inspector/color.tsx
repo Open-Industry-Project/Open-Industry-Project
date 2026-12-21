@@ -11,6 +11,7 @@ const M = defineMessages('inspector.color', {
   channelValue: '{label} value',
   picker: 'Color picker',
   eyedropper: 'Pick a color from the screen',
+  windowEyedropper: 'Pick a color from this window',
   hex: 'Hex color',
   presets: 'Presets',
   presetTip: '{color} (right-click to remove)',
@@ -211,6 +212,8 @@ export function ColorPickerPopup({
   // transparent→opaque of the current colour, over a checker so the alpha reads
   const alphaGrad = `linear-gradient(to right, ${hex}00, ${hex}ff), repeating-conic-gradient(#666 0 25%, #999 0 50%) 0 0 / 8px 8px`
 
+  // The native app has an eyedropper of its own, which sees only its window.
+  const eyedropper = t(window.__oipNative ? M.windowEyedropper : M.eyedropper)
   const pickScreen = (): void => {
     const ED = getEyeDropper()
     if (!ED) return
@@ -336,7 +339,7 @@ export function ColorPickerPopup({
             HSV
           </button>
           {getEyeDropper() && (
-            <button type="button" className="color-eyedrop" title={t(M.eyedropper)} aria-label={t(M.eyedropper)} onClick={pickScreen}>
+            <button type="button" className="color-eyedrop" title={eyedropper} aria-label={eyedropper} onClick={pickScreen}>
               <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                 <path
                   fill="currentColor"

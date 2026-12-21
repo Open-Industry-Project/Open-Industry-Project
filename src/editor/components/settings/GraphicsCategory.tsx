@@ -2,9 +2,11 @@ import { useState } from 'react'
 import type { ReactElement } from 'react'
 import {
   activeRendererKind,
+  ambientOcclusionPref,
   floorReflectionsPref,
   graphicsTierPref,
   rendererPref,
+  setAmbientOcclusionPref,
   setFloorReflectionsPref,
   setGraphicsTierPref,
   setRendererPref,
@@ -36,13 +38,16 @@ const M = defineMessages('settings', {
   shadowDetail: 'Shadow detail',
   shadowDetailHint: 'shadow-map resolution; lower costs less GPU memory',
   floorReflections: 'Floor reflections',
-  floorReflectionsHint: 'the hall floor mirrors what stands on it; turn off on a slow GPU. WebGPU only',
+  floorReflectionsHint: 'Show reflections of the warehouse and equipment on the floor. Turn off to reduce GPU work.',
+  ambientOcclusion: 'Ambient occlusion',
+  ambientOcclusionHint: 'Add soft shadows where surfaces meet. Requires WebGPU and full quality.',
   renderer: 'Renderer',
-  rendererAutoHint: 'WebGPU where it works, else WebGL',
-  rendererAutoHintRunning: 'WebGPU where it works, else WebGL; this window runs {renderer}',
-  rendererWebglHint: 'WebGL only, for a graphics driver that misbehaves under WebGPU',
-  rendererWebglHintRunning: 'WebGL only, for a graphics driver that misbehaves under WebGPU; this window runs {renderer}',
+  rendererAutoHint: 'Graphics are configured for this device.',
+  rendererAutoHintRunning: 'Graphics are configured automatically and this window runs {renderer}.',
+  rendererWebglHint: 'This device has a saved compatibility setting.',
+  rendererWebglHintRunning: 'This device has a saved compatibility setting and this window runs {renderer}.',
   rendererAuto: 'Automatic',
+  resetCompatibility: 'Use automatic graphics',
   reloadNote: 'Graphics settings take effect on the next load.',
 })
 
@@ -72,10 +77,12 @@ export function GraphicsCategory({ store, state }: { store: EditorStore; state: 
   const [bootRenderer] = useState<RendererPref>(() => rendererPref())
   const [reflections, setReflections] = useState<boolean>(() => floorReflectionsPref())
   const [bootReflections] = useState<boolean>(() => floorReflectionsPref())
-  const needsReload = tier !== bootTier || shadow !== bootShadow || renderer !== bootRenderer || reflections !== bootReflections
+  const [occlusion, setOcclusion] = useState(ambientOcclusionPref)
+  const [bootOcclusion] = useState(occlusion)
+  const needsReload = tier !== bootTier || shadow !== bootShadow || renderer !== bootRenderer ||
+    reflections !== bootReflections || occlusion !== bootOcclusion
   // what this window actually got, which 'Automatic' alone cannot say (a device with no WebGPU falls back)
-  const running = activeRendererKind()
-  const runningName = running ? (running === 'webgpu' ? 'WebGPU' : 'WebGL') : null // i18n-ok: renderer API names
+  const runningName = activeRendererKind()
   const rendererHint =
     renderer === 'auto'
       ? runningName
@@ -134,21 +141,31 @@ export function GraphicsCategory({ store, state }: { store: EditorStore; state: 
           }}
         />
       </Row>
-      <Row label={t(M.renderer)} hint={rendererHint}>
-        <select
-          className="setting-select"
-          data-testid="setting-renderer"
-          value={renderer}
-          onChange={(e) => {
-            const v = e.target.value as RendererPref
-            setRenderer(v)
-            setRendererPref(v)
+      <Row label={t(M.ambientOcclusion)} hint={t(M.ambientOcclusionHint)}>
+        <Switch
+          checked={occlusion}
+          onChange={(on) => {
+            setOcclusion(on)
+            setAmbientOcclusionPref(on)
           }}
-        >
-          <option value="auto">{t(M.rendererAuto)}</option>
-          {/* i18n-ok: renderer API name */}
-          <option value="webgl">WebGL</option>
-        </select>
+        />
+      </Row>
+      <Row label={t(M.renderer)} hint={rendererHint}>
+        {renderer === 'auto' ? (
+          <span>{t(M.rendererAuto)}</span>
+        ) : (
+          <button
+            type="button"
+            className="settings-note-action"
+            data-testid="reset-graphics-compatibility"
+            onClick={() => {
+              setRenderer('auto')
+              setRendererPref('auto')
+            }}
+          >
+            {t(M.resetCompatibility)}
+          </button>
+        )}
       </Row>
       {needsReload && (
         <div className="settings-note" role="status">

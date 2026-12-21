@@ -7,9 +7,8 @@ import { createSdkPart, createPart } from '../../core/scene/scene'
 import { getPackage } from '../../core/parts/partRegistry'
 import { PART_DEFS } from '../../core/types'
 import type { PartInstance, PartType } from '../../core/types'
-import { assetsBusy, runSpeculativeWarm, whenAssetsQuiet } from '../../render/gltf'
+import { assetsBusy, runSpeculativeWarm, whenAssetsQuiet } from '../../render/assetActivity'
 import { whenScenePainted } from '../../render/renderReady'
-import { prefetchConveyorTextures } from '../../render/parts/common'
 import * as placementOps from './placement'
 import type { PlacementDeps } from './placement'
 import type { EditorController } from '../controller'
@@ -52,40 +51,52 @@ export function warmCatalogPart(ec: Pick<EditorController, 'readOnly' | 'view'>,
   ec.view.warmPart(part, { pipeline: warmPipeline })
 }
 
+function playing(store: EditorController['store']) {
+  const { running, paused } = store.getState()
+  return running && !paused
+}
+
+function afterPlay(store: EditorController['store'], signal?: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    const stop = store.subscribe(() => {
+      if (!playing(store)) done()
+    })
+    function done() {
+      stop()
+      signal?.removeEventListener('abort', done)
+      resolve()
+    }
+    signal?.addEventListener('abort', done)
+  })
+}
+
 export async function warmCatalog(
-  ec: Pick<EditorController, 'readOnly' | 'store' | 'warmCatalogPart'>,
-  isCancelled: () => boolean = () => false,
+  ec: Pick<EditorController, 'readOnly' | 'store' | 'view' | 'warmCatalogPart'>,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (ec.readOnly) return
   const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
   if (conn?.saveData) return
-  // Wait for the user's own scene twice: don't speculate until it has actually painted (on
-  // WebGPU that also means its pipelines are warm - the same signal the loading cover lifts on),
-  // and then only once its models + textures have gone quiet. Both are capped internally, so a
-  // stalled asset delays the sweep rather than cancelling it.
   await whenScenePainted()
-  if (isCancelled()) return
+  if (signal?.aborted) return
   await whenAssetsQuiet()
-  if (isCancelled()) return
-  // belt fabric is tiny and the belt is a common first part; warming it here also guards the known
-  // prod black-belt case (see prefetchConveyorTextures) ahead of the paced per-part sweep.
-  // It runs under runSpeculativeWarm, like the per-part sweep below (which reaches it via view.warmPart):
-  // these are the sweep's own first bytes, so they count as speculation too. Otherwise they read as the
-  // user's own assets, and the quiet signal (and the first-load gate) would be waiting on the warm sweep
-  // instead of the scene. See the speculative ledger in render/gltf.ts.
-  runSpeculativeWarm(() => prefetchConveyorTextures())
   const s = ec.store.getState()
-  const ids = [...new Set([...s.bundledPackages, ...s.userPackages].map((p) => p.id))]
-  for (const id of ids) {
-    if (isCancelled()) return
-    // Re-yield mid-sweep: a scene switch, an undo, or the user dropping a part all start
-    // non-speculative fetches, and those must go first. Cheap when nothing is in flight.
-    if (assetsBusy()) {
-      await whenAssetsQuiet()
-      if (isCancelled()) return
+  const ids = new Set([...s.bundledPackages, ...s.userPackages].map(p => p.id))
+  // Picking or hovering a part still prepares it immediately. The background
+  // sweep can wait for Pause or Stop without waking up every display frame.
+  for (const id of [undefined, ...ids]) {
+    if (signal?.aborted) return
+    if (assetsBusy()) await whenAssetsQuiet()
+    while (!signal?.aborted && playing(ec.store)) {
+      await afterPlay(ec.store, signal)
+      if (signal?.aborted) return
+      await nextIdleSlice()
+      if (assetsBusy()) await whenAssetsQuiet()
     }
-    ec.warmCatalogPart('part', id) // → view.warmPart (quiet, deduped, detached)
-    await nextIdleSlice() // one detached build per idle slice: never janks the interactive frames
+    if (signal?.aborted) return
+    if (id === undefined) runSpeculativeWarm(() => ec.view.warmConveyorTextures?.())
+    else ec.warmCatalogPart('part', id)
+    await nextIdleSlice()
   }
 }
 

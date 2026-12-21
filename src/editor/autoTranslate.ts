@@ -1,27 +1,31 @@
 /**
- * Shows the editor in the browser's language by feeding its messages to the browser's own on-device translator
- * (the Translator API), so the app ships no translations.
+ * Shows the editor in the chosen or browser language.
+ *
+ * Shipped locales (`editor/locales/index.ts`) load lazily on demand so English and unused languages pay no eager-JS
+ * cost, and work offline in every browser and the desktop app. Languages without a shipped pack fall back to the
+ * browser's own on-device Translator API.
  *
  * Only the messages declared in core/i18n are translated, never the page: /app/ keeps `translate="no"`, so tags,
  * ST source, part ids and keywords stay as written. Anything that doesn't work out leaves English in place: no
- * Translator API (Firefox, Safari and Electron today), an unsupported language, a refused download, or a
+ * Translator API (Firefox, Safari and the native CEF build today), an unsupported language, a refused download, or a
  * translation that dropped a `{placeholder}`.
  *
- * - Translations are cached in localStorage per message, with the English they were made from, so a later visit
- *   installs them before React mounts and only new or reworded messages go back to the translator.
+ * - On-device translations are cached in localStorage per message, with the English they were made from, so a later
+ *   visit installs them before React mounts and only new or reworded messages go back to the translator.
  * - A lazily loaded dialog declares its messages when it loads (`onMessageDefined`); those are translated then and
  *   show from the next render or the next visit.
  * - A translator whose model still has to be downloaded can only be created from a click, so the first visit asks
  *   (TranslateToast.tsx). "Keep English" and the Settings choice store `en`, which turns all of this off.
  */
 import { messageCatalog, onMessageDefined, setLocale, type MessageId } from '../core/i18n'
+import { isRtlLocale, isShippedLocaleTag, loadShippedLocale, resolveShippedLocale, type LocaleDict, type ShippedLocaleTag } from './locales'
 
-/** 'en' once the person chose English; absent means follow the browser. A per-browser preference. */
+/** 'en' for English, a shipped locale tag for an explicit locale, or absent to follow the browser. */
 export const LANGUAGE_KEY = 'oip-web/language'
 /** { lang, entries: { [id]: [english, translation] } } */
 export const TRANSLATIONS_KEY = 'oip-web/translations'
 
-export type LanguagePref = 'auto' | 'en'
+export type LanguagePref = 'auto' | 'en' | ShippedLocaleTag
 
 type Availability = 'unavailable' | 'downloadable' | 'downloading' | 'available'
 
@@ -175,7 +179,10 @@ function storage(): Storage | null {
 
 export function languagePref(): LanguagePref {
   try {
-    return storage()?.getItem(LANGUAGE_KEY) === 'en' ? 'en' : 'auto'
+    const stored = storage()?.getItem(LANGUAGE_KEY)
+    if (stored === 'en') return 'en'
+    if (isShippedLocaleTag(stored)) return stored
+    return 'auto'
   } catch {
     return 'auto'
   }
@@ -184,8 +191,8 @@ export function languagePref(): LanguagePref {
 /** Takes effect on the next load: a mounted tree keeps the strings it rendered (core/i18n setLocale). */
 export function setLanguagePref(pref: LanguagePref): void {
   try {
-    if (pref === 'en') storage()?.setItem(LANGUAGE_KEY, 'en')
-    else storage()?.removeItem(LANGUAGE_KEY)
+    if (pref === 'auto') storage()?.removeItem(LANGUAGE_KEY)
+    else storage()?.setItem(LANGUAGE_KEY, pref)
   } catch {
     /* storage disabled: this load keeps what it has */
   }
@@ -333,20 +340,55 @@ export function dismissTranslateStatus(): void {
   setStatus({ kind: 'off' })
 }
 
+/** Persist just the dock tab titles so app/index.html's boot skeleton renders localized tabs on the next load. */
+function cacheDockPanelTabs(entries: LocaleDict): void {
+  const panelCache: Cache = {}
+  for (const [id, source] of messageCatalog()) {
+    if (!id.startsWith('dock.panel.')) continue
+    const translated = entries[id]
+    if (typeof translated === 'string') panelCache[id] = [source, translated]
+  }
+  if (Object.keys(panelCache).length === 0) return
+  try {
+    storage()?.setItem(TRANSLATIONS_KEY, JSON.stringify({ lang, entries: panelCache }))
+  } catch {
+    /* quota or storage disabled */
+  }
+}
+
 /**
- * Boot, before React mounts: install the cached translations so the first render is already translated, then
- * check with the browser's translator for what is missing. Called once from main.tsx.
+ * Boot, before React mounts: load a shipped locale pack on demand when one matches, otherwise install any cached
+ * browser translations and check the on-device translator for what is missing. Called once from main.tsx.
  */
-export function initLanguage(): void {
-  if (languagePref() === 'en') return
-  const target = browserLanguage()
+export async function initLanguage(): Promise<void> {
+  const pref = languagePref()
+  if (pref === 'en') return
+  const target = pref === 'auto' ? browserLanguage() : pref
   if (!target) return
   lang = target
+  const shipped = resolveShippedLocale(lang)
+  setLocale(lang, dict)
+  // screen readers and font fallback read lang; RTL locales flip prose layout while code/diagrams stay LTR (base.css)
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = lang
+    document.documentElement.dir = isRtlLocale(lang) ? 'rtl' : 'ltr'
+  }
+
+  if (shipped) {
+    try {
+      const entries = await loadShippedLocale(shipped)
+      for (const [id, translation] of Object.entries(entries)) {
+        if (typeof translation === 'string') dict.set(id, translation)
+      }
+      cacheDockPanelTabs(entries)
+    } catch {
+      /* failed chunk load leaves English in place */
+    }
+    return
+  }
+
   cache = parseCache(storage()?.getItem(TRANSLATIONS_KEY) ?? null, lang)
   for (const [id, [, translation]] of Object.entries(cache)) dict.set(id, translation)
-  setLocale(lang, dict)
-  // screen readers and font fallback read it; the page stays `translate="no"`
-  if (typeof document !== 'undefined') document.documentElement.lang = lang
 
   const catalog = messageCatalog()
   let wanted = 0

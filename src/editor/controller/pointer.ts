@@ -28,7 +28,7 @@ const DOUBLE_CLICK_SLOP_PX = 5
  * Alt+RMB list-select. Opened on
  * contextmenu, not pointerdown, so the contextmenu the gesture itself emits
  * can't reach the freshly-rendered backdrop and dismiss the popup.
- * Freelook yields Alt+RMB, so plain RMB still flies. Events on the open popup
+ * Freelook yields Alt+RMB. Events on the open popup
  * are left to its React handlers (its backdrop owns dismissal).
  */
 /** The pointer's own memory between events: a pending touch tap, and the last press for the double-click test. */
@@ -46,7 +46,7 @@ export function onContextMenu(ec: EditorController, e: MouseEvent): void {
   if (ec.view.isNavigating()) return // pilot/freelook owns the viewport
   if (!e.altKey) return
   const t = e.target
-  if (t instanceof Element && t.closest('.viewport-toolbar-wrap, .context-menu, .context-backdrop')) return
+  if (t instanceof Element && t.closest('.viewport-toolbar-wrap, .viewport-fallback, .stats-overlay-engine, .context-menu, .context-backdrop')) return
   e.preventDefault()
   e.stopPropagation()
   ec.listSelect(e.clientX, e.clientY, e.shiftKey)
@@ -62,7 +62,7 @@ export function onPointerDown(pp: PointerPress, ec: EditorController, e: Pointer
   // chip is the hit target. Without the opt-out this press would capture the pointer on the viewport and
   // swallow the click, so the note could never be selected by clicking the thing that represents it. The agent chip
   // (AgentActivity.tsx) is the same: its Review, Keep and Revert buttons sit in the viewport's corner.
-  if (e.target instanceof Element && e.target.closest('.viewport-toolbar-wrap, .context-menu, .context-backdrop, .note-chip, .agent-activity, .present-bar, .present-back, .present-values')) return
+  if (e.target instanceof Element && e.target.closest('.viewport-toolbar-wrap, .viewport-fallback, .stats-overlay-engine, .context-menu, .context-backdrop, .note-chip, .agent-activity, .present-bar, .present-back, .present-values')) return
   // a display link (locked Present): a visitor may move the camera, which the canvas handles, but not act on the design
   if (ec.store.getState().presentLocked) return
   // right-click aborts an in-flight transform ("Transform Aborted"),
@@ -147,7 +147,8 @@ export function onPointerDown(pp: PointerPress, ec: EditorController, e: Pointer
     }
   }
 
-  const shapeDot = ec.pickShapeDot(s, e.clientX, e.clientY)
+  // Resize dots are drawn over the axes. A belt's width dot can sit directly on the Z arrow.
+  const shapeDot = s.selectedIds.length === 1 ? ec.view.pickResizeHandle(e.clientX, e.clientY) : null
   if (shapeDot) {
     dragOps.beginResizeDrag(ec, e, shapeDot, s)
     return
@@ -156,13 +157,6 @@ export function onPointerDown(pp: PointerPress, ec: EditorController, e: Pointer
     const handle = ec.view.pickGizmoHandle(e.clientX, e.clientY)
     if (handle) {
       dragOps.beginGizmoDrag(ec, e, handle, s)
-      return
-    }
-  }
-  if (s.selectedIds.length === 1) {
-    const handle = ec.view.pickResizeHandle(e.clientX, e.clientY)
-    if (handle) {
-      dragOps.beginResizeDrag(ec, e, handle, s)
       return
     }
   }
@@ -489,7 +483,7 @@ export function resolveTap(ec: EditorController, clientX: number, clientY: numbe
 // card's captured pointer), and wheel events are never pointer-captured, so the
 // wheel reaches us here in either case.
 export function onWheel(ec: EditorController, e: WheelEvent): void {
-  if (ec.view.isNavigating()) return // freelook owns the wheel (fly speed)
+  if (ec.view.ownsFlightControls() || ec.view.isNavigating()) return
   const step = e.deltaY < 0 ? ROTATION_SNAP : -ROTATION_SNAP
   if (ec.reposition) {
     ec.turnReposition(step, e.altKey)

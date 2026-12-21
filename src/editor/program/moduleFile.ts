@@ -4,7 +4,7 @@
 
 import { defineMessages, t } from '../../core/i18n'
 import { MAX_MODULE_FILE_BYTES, projectModule, validateProjectModule } from '../../core/project/projectModule'
-import { moduleOf } from '../../plc/moduleProgram'
+import { moduleOf } from '../../plc/moduleManifest'
 import { moduleKey } from '../../core/project/projectModule'
 import type { EditorStore } from '../store/store'
 
@@ -37,7 +37,7 @@ export function modulePair<F extends { name: string }>(files: readonly F[]): { w
 
 type PickedFile = Pick<File, 'name' | 'size' | 'arrayBuffer'>
 
-/** preload.cjs `window.oipModuleWatch`: the desktop app looks at the files a program was loaded from (apps/desktop/moduleWatch.cjs) */
+/** Optional `window.oipModuleWatch`: a desktop host watches the files a compiled program was loaded from. */
 export interface ModuleWatchApi {
   watch(wasm: File, manifest: File): void
   unwatch(): void

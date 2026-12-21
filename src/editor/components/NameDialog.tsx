@@ -13,7 +13,7 @@ const M = defineMessages('nameDialog', {
 })
 
 /**
- * A one-field naming dialog - a real one, because window.prompt throws in the Electron shell (see
+ * A one-field naming dialog - a real modal rather than window.prompt (see
  * editor/nameDialog.ts). Owns every key while open (useModalKeys), so typing a name cannot also fire the
  * editor's single-key tools.
  */

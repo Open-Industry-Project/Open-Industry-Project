@@ -309,10 +309,13 @@ function SpinSliderCore({ value, decimals, unit = '', entryUnit, min, max, step,
         onFocus={(e) => {
           focused.current = true
           const shown = mixed ? '' : fmt(value)
-          session.current = { text: shown, value, mixed: !!mixed, wrote: false }
+          const opening = { text: shown, value, mixed: !!mixed, wrote: false }
+          session.current = opening
           show(shown)
           requestAnimationFrame(() => {
-            if (focused.current) e.target.select()
+            // Fast typing can beat the next frame. Selecting the first digit
+            // then would let the second digit overwrite it.
+            if (focused.current && session.current === opening && e.target.value === shown) e.target.select()
           })
         }}
         onBlur={() => {

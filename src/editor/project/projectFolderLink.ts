@@ -1,6 +1,6 @@
 // Linked project folder: the browser half of "a project lives in its folder".
 //
-// On the desktop every project lives in a folder the Electron shell reads and writes. The browser gets
+// On the desktop every project lives in a folder the native shell reads and writes. The browser gets
 // the same thing through the File System Access API. The user picks a folder once (Link, or Save to
 // Folder), and the page keeps a handle to it. From then on the same engine the desktop runs
 // (projectFolderSync.ts) keeps the project and the folder in sync both ways. Edits here are written there
@@ -15,20 +15,20 @@
 // reported, not overwritten. A read-only link that never wrote back would lose in-app edits on the next
 // external change.
 //
-// Polling, not observing: FileSystemObserver is still unstandardized, so the engine checks a cheap
-// fingerprint once a second (sizes and dates; contents only when it moved), bounded to project.json and
-// the format's known subdirectories (PROJECT_SUBDIRS).
+// A FileSystemObserver can bring a part script edit in sooner. The regular fingerprint poll also
+// covers browsers without observers, missed events and the rest of the project.
 //
 // Chromium only - Safari and Firefox have OPFS (a private sandbox the user never sees) but no picker for
 // a real folder, so `supportsFolderLink()` is false there and the commands are greyed out. The desktop
 // has its own host (desktopProjectApi.ts), so none of this runs there.
 
-import { folderFilesToProject, isBinaryProjectFile, PROJECT_MANIFEST, PROJECT_ROOT_FILES, PROJECT_SUBDIRS } from '../../core/project/projectFolder'
+import { folderFilesToProject, isBinaryProjectFile, prepareFolderScripts, PROJECT_MANIFEST, PROJECT_ROOT_FILES, PROJECT_SUBDIRS } from '../../core/project/projectFolder'
 import type { ProjectFolderFile } from '../../core/project/projectFolder'
 import type { ProjectJSON } from '../../core/project/project'
 import { hashContents } from '../../core/hash'
+import { alternateBehaviorPath } from '../../core/project/folderSync'
 import type { FolderBaseline, FolderWriteOp, FolderWriteResult } from '../../core/project/folderSync'
-import { bakePart } from '../parts/bakePart'
+import { bakePart, prepareFolderLegacyJs } from '../parts/bakePart'
 import { adoptDocumentInPlace, currentDocumentId, supportsDocumentLibrary } from './documentStore'
 import { forgetFolderHandle, recallFolderHandle, rememberFolderHandle } from './folderHandleStore'
 import type { RememberedFolder } from './folderHandleStore'
@@ -213,8 +213,8 @@ function safeSegments(path: string): string[] | null {
 }
 
 /**
- * Guarded writes over a directory handle - the browser twin of the Electron shell's applyFolderWrites
- * (apps/desktop/projectFolderIo.cjs): each op is applied only if the file still hashes to `expect`, a file
+ * Guarded writes over a directory handle - the browser twin of the desktop shell's applyFolderWrites
+ * (apps/native/src/project_files/io.rs): each op is applied only if the file still hashes to `expect`, a file
  * that moved is reported in `moved`, and one failure does not hold back the rest. The check and the
  * write are two steps here (the API has no compare-and-swap), so the guard narrows the window an agent's
  * write could fall into to milliseconds rather than closing it; the next round's read still sees both.
@@ -222,11 +222,16 @@ function safeSegments(path: string): string[] | null {
 async function applyWrites(dir: WritableDirLike, ops: readonly FolderWriteOp[]): Promise<FolderWriteResult> {
   const moved: string[] = []
   const failed: string[] = []
+  const written = new Set<string>()
   let error: string | null = null
   for (const op of ops) {
     const segments = safeSegments(op.path)
     try {
       if (!segments) throw new Error('invalid path')
+      if (op.afterWrite && !written.has(op.afterWrite)) {
+        moved.push(op.path)
+        continue
+      }
       if (op.expect !== '*') {
         const current = await readFileAt(dir, segments)
         if ((current === null ? null : hashContents(current)) !== op.expect) {
@@ -235,7 +240,10 @@ async function applyWrites(dir: WritableDirLike, ops: readonly FolderWriteOp[]):
         }
       }
       if (op.contents === undefined) await removeFileAt(dir, segments)
-      else await writeFileAt(dir, segments, op.contents)
+      else {
+        await writeFileAt(dir, segments, op.contents)
+        written.add(op.path)
+      }
     } catch (e) {
       failed.push(op.path)
       error ??= `couldn't write ${op.path}: ${e instanceof Error ? e.message : String(e)}`
@@ -283,6 +291,8 @@ async function readFolderProject(dir: DirLike): Promise<{ project: ProjectJSON }
   let files: ProjectFolderFile[]
   try {
     files = await readProjectFolderFiles(dir)
+    await prepareFolderScripts(files)
+    await prepareFolderLegacyJs(files)
   } catch (e) {
     return { error: `Couldn't read "${dir.name}": ${e instanceof Error ? e.message : String(e)}` }
   }
@@ -308,6 +318,55 @@ export type SceneSwapGuard = { leaveForSceneSwap(): void } | null
 
 // ── the handle as the engine's host ──────────────────────────────────────────────────────────────────
 
+interface FolderChange {
+  type: string
+  relativePathComponents: readonly string[]
+  relativePathMovedFrom?: readonly string[] | null
+}
+
+interface FolderObserver {
+  observe(dir: DirLike, options: { recursive: boolean }): Promise<void>
+  disconnect(): void
+}
+
+// A directory replacement can carry an entire part. An empty path names the observed root.
+function mightContainScript(path: readonly string[] | null | undefined): boolean {
+  return !path?.length || (path[0] === 'parts' && (path.length <= 2 || alternateBehaviorPath(path.join('/')) !== undefined))
+}
+
+/** Watch the linked handle so a newly created or replaced parts/ stays in scope.
+ * The sync engine reads and validates the files, including after an atomic save. */
+function watchScripts(dir: DirLike, onChange: () => void): () => void {
+  const Observer = (globalThis as {
+    FileSystemObserver?: new (notify: (records: readonly FolderChange[]) => void) => FolderObserver
+  }).FileSystemObserver
+  if (!Observer) return () => {}
+
+  let stopped = false
+  let observer: FolderObserver | undefined
+  const stop = () => {
+    stopped = true
+    observer?.disconnect()
+    observer = undefined
+  }
+  const start = async () => {
+    const pending = new Observer(records => {
+      if (stopped) return
+      if (records.some(r => r.type === 'errored')) {
+        stop()
+        onChange()
+      } else if (records.some(r => r.type === 'unknown' || mightContainScript(r.relativePathComponents)
+        || (r.type === 'moved' && mightContainScript(r.relativePathMovedFrom)))) onChange()
+    })
+    await pending.observe(dir, { recursive: true })
+    if (stopped) pending.disconnect() // The link ended while observe() was pending.
+    else observer = pending
+  }
+  // The handle may have lost permission or the browser may have reached its watch limit.
+  void start().catch(stop)
+  return stop
+}
+
 /**
  * Adapt a directory handle to the sync engine's {@link FolderApi}. `root` is ignored - the handle is the
  * folder (the browser exposes no path). What the engine asks to remember is merged into the row kept for
@@ -321,6 +380,7 @@ export function browserFolderApi(dir: DirLike, remembered: Partial<RememberedFol
   }
   const unreadable = (e: unknown): string => `Couldn't read "${dir.name}": ${e instanceof Error ? e.message : String(e)}`
   return {
+    watchScripts: (_root, onChange) => watchScripts(dir, onChange),
     readAt: async (root) => {
       try {
         return { root, files: await readProjectFolderFiles(dir), docId: null }
@@ -449,8 +509,7 @@ export async function saveAndLinkProjectFolder(store: EditorStore, controller: S
   } catch {
     return null // the user cancelled
   }
-  // The picker chooses an existing folder, so it can already hold someone else's project. We never
-  // delete, but we do overwrite the paths we own, so replacing a project must be confirmed.
+  // Replacing a project overwrites its files, including a part saved in another language.
   if (await hasProjectManifest(dir)) {
     const ok = confirm(`"${dir.name}" already holds a project. Overwrite it with "${store.getState().projectName}"?`)
     if (!ok) return null

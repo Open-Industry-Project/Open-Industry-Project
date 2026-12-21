@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { keptNodes, mergeRigPiece, movingPartCentre, releaseKeptNodes, reparentRigLink, reparentTargets, rigPivot, setRigPivot, splitRigNode, splitSourcesFor } from './rigSplit'
-import type { RigGeometry } from './rigTree'
-import type { RigJoint, RigLink } from '../core/parts/partPackage'
+import { canDeleteRigNode, convertShape, rigSubtree, type RigGeometry } from './rigTree'
+import type { RigJoint, RigLink, RigShape } from '../core/parts/partPackage'
 
 const model = (name: string, extra: Partial<RigLink> = {}): RigLink => ({ name, shape: { kind: 'mesh', asset: 'mesh-1' }, offset: [0, 0.4, 0], ...extra })
 const geom = (links: RigLink[], joints: RigJoint[] = []): RigGeometry => ({ kind: 'rig', links, joints }) as RigGeometry
@@ -183,5 +183,48 @@ describe('movingPartCentre', () => {
     ])
     const boxes: Record<string, { min: number[]; max: number[] }> = { a: { min: [0, 0, 0], max: [0.2, 0.2, 0.2] }, b: { min: [0.4, 0, 0], max: [0.6, 0.2, 0.2] } }
     expect(movingPartCentre(g, 'head', (l) => boxes[l.name] ?? null)).toEqual([0.3, 0.5, 0.1])
+  })
+})
+
+describe('canDeleteRigNode', () => {
+  const link = (name: string, parent?: string): RigLink => ({ name, parent, shape: { kind: 'box', size: [1, 1, 1] }, offset: [0, 0, 0] })
+
+  it('refuses a node whose subtree is the whole rig, not only the last node', () => {
+    const g = geom([link('base'), link('arm', 'base'), link('hand', 'arm')])
+    expect(canDeleteRigNode(g, 'base')).toBe(false)
+    expect(canDeleteRigNode(g, 'arm')).toBe(true)
+    expect(canDeleteRigNode(geom([link('only')]), 'only')).toBe(false)
+  })
+
+  it('allows a root while another root remains', () => {
+    const g = geom([link('base'), link('pivot'), link('arm', 'pivot')])
+    expect(canDeleteRigNode(g, 'base')).toBe(true)
+    expect(canDeleteRigNode(g, 'pivot')).toBe(true)
+    expect([...rigSubtree(g, 'pivot')].sort()).toEqual(['arm', 'pivot'])
+  })
+})
+
+describe('convertShape', () => {
+  it('carries the dimensions across, so a switch keeps the size the author dialled in', () => {
+    expect(convertShape({ kind: 'cylinder', radius: 0.4, height: 2 }, 'box')).toEqual({ kind: 'box', size: [0.8, 2, 0.8] })
+    expect(convertShape({ kind: 'box', size: [0.8, 2, 0.8] }, 'cylinder')).toEqual({ kind: 'cylinder', radius: 0.4, height: 2 })
+    expect(convertShape({ kind: 'cylinder', radius: 0.4, height: 2 }, 'cone')).toEqual({ kind: 'cone', radius: 0.4, height: 2 })
+  })
+
+  it('squares off a rectangular footprint on the way through a round shape', () => {
+    expect(convertShape({ kind: 'box', size: [1, 0.2, 0.4] }, 'cylinder')).toEqual({ kind: 'cylinder', radius: 0.5, height: 0.2 })
+    expect(convertShape(convertShape({ kind: 'box', size: [1, 0.2, 0.4] }, 'cylinder'), 'box')).toEqual({ kind: 'box', size: [1, 0.2, 1] })
+  })
+
+  it('drops sizeParams rather than re-indexing them onto the wrong axis', () => {
+    const stretched: RigShape = { kind: 'box', size: [1, 0.2, 0.4], sizeParams: [{ axis: 0, param: 'length' }] }
+    expect(convertShape(stretched, 'cylinder')).toEqual({ kind: 'cylinder', radius: 0.5, height: 0.2 })
+    expect(convertShape(stretched, 'box')).toEqual({ kind: 'box', size: [1, 0.2, 1] })
+  })
+
+  it("inherits a mesh link's collision box and drops geometry for a frame", () => {
+    expect(convertShape({ kind: 'mesh', asset: 'm1' }, 'box', [0.6, 1.4, 0.2])).toEqual({ kind: 'box', size: [0.6, 1.4, 0.6] })
+    expect(convertShape({ kind: 'mesh', asset: 'm1' }, 'box')).toEqual({ kind: 'box', size: [0.3, 0.3, 0.3] })
+    expect(convertShape({ kind: 'cylinder', radius: 9, height: 9 }, 'frame')).toEqual({ kind: 'frame' })
   })
 })

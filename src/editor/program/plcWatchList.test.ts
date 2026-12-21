@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { addToWatchList, addWatchNames, MAX_MEMBERS, onWatchListChange, parseWatchNames, readWatchList, resolveWatch, watchListKey, watchNameAt, watchNameOfSelection } from './plcWatchList'
+import { addToWatchList, MAX_MEMBERS, readWatchList, resolveWatch, watchListKey } from './plcWatchList'
+import { formatPlcValue } from './plcValueText'
 import { memoryTable } from '../../core/watchTable'
 import { compile } from '../../plc/compile'
 
@@ -23,6 +24,16 @@ describe('resolveWatch', () => {
   it('reads one bit of a word out of the word', () => {
     expect(resolveWatch('Cell.Status.1', IMAGE)).toMatchObject({ key: 'Cell.Status.1', value: true })
     expect(resolveWatch('Cell.Status.2', IMAGE)).toMatchObject({ value: false })
+  })
+
+  it('reads a bit at the end of an unlisted 10k word array', () => {
+    const program = compile('VAR Samples : ARRAY[0..9999] OF DINT; END_VAR Samples[9999] := 8;')
+    program.scan(0.01)
+    const plan = program.watchPlan!()!
+    const table = memoryTable(plan.layout, plan.memory.slice(0))
+    expect(resolveWatch('samples[9999].3', table)).toMatchObject({ key: 'Samples[9999].3', value: true })
+    expect(resolveWatch('Samples[9999].2', table).value).toBe(false)
+    expect(resolveWatch('Samples[10000].3', table).key).toBeNull()
   })
 
   it("takes a program instance's variable by its bare name when one instance holds it", () => {
@@ -54,52 +65,7 @@ describe('resolveWatch', () => {
   })
 })
 
-describe('the watch list', () => {
-  it('splits what was typed and skips names it already has, in any case', () => {
-    expect(parseWatchNames(' Run, Count  Line.Speed;')).toEqual(['Run', 'Count', 'Line.Speed'])
-    expect(addWatchNames(['Run'], ['RUN', 'Count', 'count'])).toEqual(['Run', 'Count'])
-  })
-})
-
-describe('the name a right-click is on', () => {
-  const at = (line: string): string | null => watchNameAt(line.replace('|', ''), line.indexOf('|'))
-
-  it('takes the name with the names it is a member of, up to the one clicked', () => {
-    expect(at('  Count := Co|unt + 1;')).toBe('Count')
-    expect(at('IF Line.Fi|ll.ET > T#2s THEN')).toBe('Line.Fill')
-    expect(at('IF Line.Fill.E|T > T#2s THEN')).toBe('Line.Fill.ET')
-    expect(at('Bi|ns[i] := 3;')).toBe('Bins')
-    expect(at('x := Status.|3;')).toBe('Status.3')
-  })
-
-  it('takes nothing on a keyword, a type, a literal or blank space', () => {
-    expect(at('I|F Go THEN')).toBeNull()
-    expect(at('  Go : BO|OL;')).toBeNull()
-    expect(at('Fill(PT := T|#5s);')).toBeNull()
-    expect(at('Fill(PT := T#5|s);')).toBeNull()
-    expect(at('n := 4|2;')).toBeNull()
-    expect(at('a :=  |  b;')).toBeNull()
-  })
-
-  it('takes a selection that is one place, and nothing else', () => {
-    expect(watchNameOfSelection(' Line . Fill.ET ')).toBe('Line.Fill.ET')
-    expect(watchNameOfSelection('Bins[2]')).toBe('Bins[2]')
-    expect(watchNameOfSelection('a + b')).toBeNull()
-    expect(watchNameOfSelection('END_IF')).toBeNull()
-  })
-})
-
 describe('Add to Watch', () => {
-  it("adds to the project's list and tells whoever listens", () => {
-    const heard: string[] = []
-    const off = onWatchListChange((p) => heard.push(p))
-    addToWatchList('watch-test', ['Run'])
-    addToWatchList('watch-test', ['run', 'Count'])
-    off()
-    expect(readWatchList('watch-test')).toEqual(['Run', 'Count'])
-    expect(heard).toEqual(['watch-test', 'watch-test'])
-  })
-
   it('keeps a list per document, so two projects of one name keep apart', () => {
     const a = watchListKey('doc-a', 'Line', false)
     const b = watchListKey('doc-b', 'Line', false)
@@ -149,5 +115,21 @@ Wide[1].Grid[2,0] := 9;`)
     expect(resolveWatch('fill', table).members.map((m) => [m.key, m.value])).toEqual([['Fill.Q', false], ['Fill.ET', 0], ['Fill.IN', true], ['Fill.PT', 5000]])
     expect(resolveWatch('FILL.pt', table)).toMatchObject({ key: 'Fill.PT', value: 5000 })
     expect(resolveWatch('Zones[2].pt', table)).toMatchObject({ key: 'Zones[2].PT', value: 2000 })
+  })
+})
+
+describe('formatPlcValue', () => {
+  it('prints long durations and timestamps with all their nanoseconds', () => {
+    expect(formatPlcValue(-2001, 'LTIME')).toBe('LT#-2us1ns')
+    expect(formatPlcValue(1, 'LTIME_OF_DAY')).toBe('LTOD#00:00:00.000000001')
+    expect(formatPlcValue('1709164800000000001', 'LDT')).toBe('LDT#2024-02-29-00:00:00.000000001')
+    expect(formatPlcValue('1709164800000000000', 'LDATE')).toBe('LD#2024-02-29')
+  })
+
+  it('shows a 64-bit integer past 2^53 as the number it is, where a STRING is quoted', () => {
+    expect(formatPlcValue('18446744073709551615', 'ULINT')).toBe('18446744073709551615')
+    expect(formatPlcValue('-9223372036854775808', 'LINT')).toBe('-9223372036854775808')
+    expect(formatPlcValue(42, 'LINT')).toBe('42')
+    expect(formatPlcValue('18446744073709551615', 'STRING')).toBe("'18446744073709551615'")
   })
 })

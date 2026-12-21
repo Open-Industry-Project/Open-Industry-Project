@@ -7,48 +7,20 @@
 // It compiles as Play does, on the engine Play runs, so a program the engine refuses is a problem here before it is
 // one at Play. This worker runs no SES lockdown, and needs none: a body is a WebAssembly module written from the
 // checked program, and a name or a literal reaches it as a constant, so no text from the program is evaluated.
-import { diagnostics, keepCheckedPrograms } from '../../plc/checker'
-import { compile } from '../../plc/compile'
-import type { Build } from './programFacts'
-import { checkOfAsk, factsOfAsk, surfaceOfAsk, type ProgramMessage, type ProgramReply, type ProgramRequest } from './programWorkerAsk'
+import { prepareCoreWasm } from '../../core/wasmStore'
+import { installCompiler } from '../../plc/rustCompiler'
+import { wasmCompiler } from '../../plc/rustCompilerWasm'
+import { createProgramSession } from './programSession'
+import type { ProgramMessage } from './programWorkerAsk'
 
-// Problems and the compile read a text once between them (plc/checker.ts keepCheckedPrograms).
-keepCheckedPrograms(true)
-
-// The last few texts compiled. The Problems panel asks again when a part's tag changes, with the same program: that
-// answer then costs a few lookups, not a compile.
-const built = new Map<string, ReturnType<Build>>()
-const build: Build = (text) => {
-  let b = built.get(text)
-  if (!b) {
-    try {
-      // Checked for its problems first, so the compile takes that reading whichever of the two was asked for first.
-      // The check's answer is remembered, and the Problems panel and the lint ask for it next.
-      diagnostics(text)
-      b = { program: compile(text), error: null }
-    } catch (error) {
-      b = { program: null, error }
-    }
-    if (built.size >= 4) built.delete(built.keys().next().value!)
-    built.set(text, b)
-  }
-  return b
-}
-
-// The program asked about. Its text comes with the first question about it and is held for the ones that follow.
-let source = ''
+installCompiler(wasmCompiler())
+const answer = createProgramSession()
+const coreWasmReady = prepareCoreWasm(['motion', 'axis', 'runtime'])
+let queue: Promise<void> = coreWasmReady.catch(() => {})
 
 self.onmessage = (e: MessageEvent<ProgramMessage>) => {
-  if (e.data.source !== undefined) source = e.data.source
-  const ask = { ...e.data, source } as ProgramRequest & { id: number }
-  let reply: ProgramReply
-  try {
-    if (ask.kind === 'surface') reply = { id: ask.id, kind: 'surface', answer: surfaceOfAsk(ask, (text) => build(text).program) }
-    else if (ask.kind === 'check') reply = { id: ask.id, kind: 'check', answer: checkOfAsk(ask) }
-    else reply = { id: ask.id, kind: 'facts', answer: factsOfAsk(ask, build) }
-  } catch {
-    // the page works the answer out itself, and reports what went wrong as it always did
-    reply = { id: ask.id, kind: 'failed' }
-  }
-  self.postMessage(reply)
+  queue = queue.then(async () => {
+    await coreWasmReady
+    self.postMessage(answer(e.data))
+  }).catch((error: unknown) => self.reportError(error))
 }

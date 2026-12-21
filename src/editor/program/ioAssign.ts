@@ -1,188 +1,42 @@
-// The scene half of "Assign I/O" and "Import I/O list" (plc/ioAssign.ts is the program half).
-//
-// A part's PLC tag holds a program name (`Eye`) or an I/O point (`%IX100.0`). These commands move a scene
-// from the first to the second: each tag a part is wired to by name is given an address, declared at it in
-// the program (`Eye AT %IX100.0 : BOOL`), and every part wired to the name is rewired to the address, as
-// one undo step (store.commitProgram). Nothing about it needs a PLC to be connected, or the desktop app:
-// it is a program and wiring edit, which the external PLC link then serves.
-//
-// Which parts: those with comms enabled, as the wiring check and the link count them, plus annotations that
-// show a renamed tag. A part already wired to an address the program locates counts as that name's, so
-// moving the name (an imported list can) moves it.
-
-import { ioDirection, registerImagePointWhere } from '../../core/io/externalIo'
-import { commsOn as partCommsOn } from '../../core/conveyor/conveyorDirection'
-import { controllerOf } from '../../core/io/controllerTag'
-import { canonicalAddress, looksLikeAddress } from '../../core/io/iecAddress'
-import { packageParamSpecs } from '../../core/packageParams'
+import { ioDirection, modbusClientFromTags, modbusServerFromTags, registerImagePointWhere, type TagSignal } from '../../core/io/externalIo'
 import { partDisplayNames } from '../../core/parts/partDisplayName'
-import { getPackage } from '../../core/parts/partRegistry'
-import type { PartInstance, SceneJSON } from '../../core/types'
-import { locatedVariables } from '../../plc'
-import { locateTags, parseIoList, planIoAssignment, planIoImport, SERVER_TARGET, type IoPlan, type IoTagUse, type IoTarget } from '../../plc/ioAssign'
-import { identKey } from '../../plc/program'
-import { deriveClientIo, deriveExternalIo, pointWhere } from '../links/externalPlc'
+import type { SceneJSON } from '../../core/types'
+import { locatedVariables } from '../../plc/locatedIndex'
+import { assignIo, commsOn, importIoList, ioTargetFor, reportSummary, tagParams, tagValue, type IoEdit, type IoReport } from '../../plc/sceneIo'
+import { addressProblem } from '../../plc/wiring'
+import { pointWhere } from '../links/externalPlc'
 import type { EditorStore } from '../store/store'
 import { DEFAULT_EXTERNAL_PLC, type ExternalPlcSettings } from '../store/storePrefs'
 
-export interface IoReport {
-  headline: string
-  assigned: { name: string; address: string; parts: number }[]
-  skipped: { name: string; reason: string }[]
-}
-
-export interface IoEdit {
-  source: string
-  /** null when no part changed */
-  scene: SceneJSON | null
-  report: IoReport
-}
-
-interface TagParam {
-  key: string
-  dir?: 'in' | 'out'
-  stType?: IoTagUse['stType']
-}
-
-function tagParams(part: PartInstance): TagParam[] {
-  if (part.type === 'annotation') return [{ key: 'tag' }]
-  if (part.type !== 'part') return []
-  const pkg = getPackage((part as { packageId?: string }).packageId ?? '')
-  if (!pkg) return []
-  return packageParamSpecs(pkg)
-    .filter((s) => s.kind === 'tagRef')
-    .map((s) => ({ key: s.key, ...(s.dir === 'in' || s.dir === 'out' ? { dir: s.dir } : {}), ...(s.stType ? { stType: s.stType } : {}) }))
-}
-
-const paramsOf = (part: PartInstance): Record<string, unknown> => (part as { params?: Record<string, unknown> }).params ?? {}
-const commsOn = (part: PartInstance): boolean => part.type === 'part' && partCommsOn(part)
-
-/** A tag value as the scene means it: an address in its one spelling, or a name. */
-function tagValue(raw: unknown): { address: string } | { name: string } | null {
-  if (typeof raw !== 'string') return null
-  const v = raw.trim()
-  // a tag on another controller (`Cell2::%IX0.0`, core/io/controllerTag.ts) is that PLC's, not this program's to place
-  if (v === '' || controllerOf(v) !== null) return null
-  return looksLikeAddress(v) ? { address: canonicalAddress(v) ?? v } : { name: v }
-}
-
-/** What the scene's parts need from the program's tags, and the addresses they already sit on. */
-function sceneIo(parts: readonly PartInstance[], located: Map<string, string>): { uses: IoTagUse[]; addresses: string[] } {
-  const uses: IoTagUse[] = []
-  const addresses: string[] = []
-  for (const part of parts) {
-    if (!commsOn(part)) continue
-    for (const p of tagParams(part)) {
-      if (!p.dir) continue
-      const v = tagValue(paramsOf(part)[p.key])
-      if (!v) continue
-      const use = { dir: p.dir, ...(p.stType ? { stType: p.stType } : {}) }
-      if ('address' in v) {
-        addresses.push(v.address)
-        const name = located.get(v.address)
-        if (name !== undefined) uses.push({ name, ...use })
-      } else uses.push({ name: v.name, ...use })
-    }
-  }
-  return { uses, addresses }
-}
-
-/**
- * The scene with each part wired to a located name, or to an address that moved, wired to its address.
- * Counts the parts per name, for the report.
- */
-function rewire(scene: SceneJSON, before: Map<string, string>, after: Map<string, string>): { scene: SceneJSON | null; counts: Map<string, number> } {
-  const addressOf = new Map<string, string>()
-  for (const [address, name] of after) addressOf.set(identKey(name), address)
-  const moved = new Map<string, string>()
-  for (const [address, name] of before) {
-    const now = addressOf.get(identKey(name))
-    if (now !== undefined && now !== address) moved.set(address, now)
-  }
-  let changed = false
-  const parts = scene.parts.map((part) => {
-    if (part.type === 'part' && !commsOn(part)) return part
-    let next: Record<string, unknown> | null = null
-    for (const p of tagParams(part)) {
-      const v = tagValue(paramsOf(part)[p.key])
-      const to = !v ? undefined : 'address' in v ? moved.get(v.address) : addressOf.get(identKey(v.name))
-      if (to === undefined || paramsOf(part)[p.key] === to) continue
-      next ??= { ...paramsOf(part) }
-      next[p.key] = to
-    }
-    if (!next) return part
-    changed = true
-    return { ...part, params: next } as PartInstance
-  })
-  // parts wired to each located name once the edit is done, one count per part however many of its tags it is
-  const counts = new Map<string, number>()
-  for (const part of parts) {
-    if (!commsOn(part)) continue
-    const names = new Set<string>()
-    for (const p of tagParams(part)) {
-      const v = tagValue(paramsOf(part)[p.key])
-      const name = v && 'address' in v ? after.get(v.address) : undefined
-      if (name !== undefined) names.add(name)
-    }
-    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
-  }
-  return { scene: changed ? { ...scene, parts } : null, counts }
-}
-
-function applyPlan(scene: SceneJSON, source: string, plan: IoPlan, headline: string): IoEdit {
-  const next = locateTags(source, plan.assignments)
-  const wired = rewire(scene, locatedVariables(source), locatedVariables(next))
-  return {
-    source: next,
-    scene: wired.scene,
-    report: {
-      headline,
-      assigned: plan.assignments.map((a) => ({ name: a.name, address: a.address, parts: wired.counts.get(a.name) ?? 0 })),
-      skipped: plan.skipped,
-    },
-  }
-}
-
-/**
- * The addressing the external-PLC link will use: a PLC that serves its process image (the dock's "the
- * simulator polls the PLC") packs points from its server device's first register, and bits share words
- * there; otherwise points start where OpenPLC's Editor maps a remote device (plc/ioAssign.ts, IoTarget).
- */
-export function ioTargetFor(settings: Pick<ExternalPlcSettings, 'mode' | 'inputBase' | 'outputBase'>): IoTarget {
-  return settings.mode === 'poll' ? { kind: 'register-image', base: { input: settings.inputBase, output: settings.outputBase } } : SERVER_TARGET
-}
-
-/** "Assign I/O": an address for every tag a part is wired to by name. */
-export function assignIo(scene: SceneJSON, source: string, target: IoTarget = SERVER_TARGET): IoEdit {
-  const io = sceneIo(scene.parts, locatedVariables(source))
-  const plan = planIoAssignment(source, io.uses, io.addresses, target)
-  return applyPlan(scene, source, plan, 'Assign I/O Addresses')
-}
-
-/** "Import I/O list": the addresses a CSV gives, for the tags the program or the scene uses. */
-export function importIoList(scene: SceneJSON, source: string, text: string, target: IoTarget = SERVER_TARGET): IoEdit {
-  const io = sceneIo(scene.parts, locatedVariables(source))
-  const list = parseIoList(text)
-  const plan = planIoImport(source, io.uses, list.rows, io.addresses, target)
-  const unread = list.problems.map((p) => ({ name: '', reason: p }))
-  return applyPlan(scene, source, { assignments: plan.assignments, skipped: [...unread, ...plan.skipped] }, 'Import I/O list')
-}
-
-/** One line for the report's head: what changed, in counts. */
-export function reportSummary(r: IoReport): string {
-  const moved = r.assigned.length
-  const parts = r.assigned.reduce((n, a) => n + a.parts, 0)
-  const head =
-    moved === 0
-      ? 'No tag was given an address.'
-      : `${moved} tag${moved === 1 ? '' : 's'} at an I/O address, ${parts} part${parts === 1 ? '' : 's'} wired to ${moved === 1 ? 'it' : 'them'}.`
-  const skipped = r.skipped.length > 0 ? ` ${r.skipped.length} left as ${r.skipped.length === 1 ? 'it was' : 'they were'}.` : ''
-  return `${head}${skipped}`
-}
+export { assignIo, importIoList, ioTargetFor, reportSummary, type IoEdit, type IoReport }
 
 /** A CSV cell: quoted only when it has to be, so the file stays readable in a text editor. */
 function cell(v: string): string {
-  return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
+  return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
+}
+
+/** Modbus carries addressed scalar fields. The full wiring report would expand every named array. */
+function addressedFields(scene: SceneJSON) {
+  const fields = new Map<string, TagSignal & { devices: string[] }>()
+  let names: ReturnType<typeof partDisplayNames> | undefined
+  for (const part of scene.parts) {
+    if (!commsOn(part)) continue
+    for (const p of tagParams(part)) {
+      if (p.length || !p.dir) continue
+      const v = tagValue(p.value)
+      if (!v || !('address' in v) || addressProblem(v.address, p.dir, p.stType)) continue
+      let field = fields.get(v.address)
+      if (!field) {
+        field = { name: v.address, devices: [] }
+        fields.set(v.address, field)
+      }
+      // Match the wiring report. Ignore unspecified types and use null for conflicting declarations.
+      if (p.stType) field.type = field.type === undefined || field.type === p.stType ? p.stType : null
+      names ??= partDisplayNames(scene.parts)
+      field.devices.push(`${names.get(part.id) ?? part.id}.${p.key}`)
+    }
+  }
+  return fields
 }
 
 /**
@@ -195,35 +49,29 @@ function cell(v: string): string {
  * the name is a courtesy to whoever reads the file.
  */
 export function ioListCsv(scene: SceneJSON, source: string, projectName = '', settings: ExternalPlcSettings = DEFAULT_EXTERNAL_PLC): string {
-  const located = locatedVariables(source)
-  // the Modbus point column is the link's: where the simulator serves it, or where it finds it on the PLC's server
+  const fields = addressedFields(scene)
+  // The link resolves overlapping points in wiring report order.
+  const tags = [...fields.values()].sort((a, b) => a.name.localeCompare(b.name))
   const points =
     settings.mode === 'poll'
-      ? deriveClientIo(scene.parts, settings).io.points.map((p) => ({ tag: p.tag, type: p.type, toPlc: p.area === 'holdingRegister', where: registerImagePointWhere(p) }))
-      : deriveExternalIo(scene.parts, settings).io.points.map((p) => ({ tag: p.tag, type: p.type, toPlc: ioDirection(p.area) === 'toPlc', where: pointWhere(p) }))
-  // which part, and which of its parameters, sits on each address
-  const devices = new Map<string, string[]>()
-  const names = partDisplayNames(scene.parts)
-  for (const part of scene.parts) {
-    if (!commsOn(part)) continue
-    for (const p of tagParams(part)) {
-      const v = tagValue(paramsOf(part)[p.key])
-      if (!v || !('address' in v)) continue
-      devices.set(v.address, [...(devices.get(v.address) ?? []), `${names.get(part.id) ?? part.id}.${p.key}`])
-    }
-  }
+      ? modbusClientFromTags({
+          host: settings.plcHost, port: settings.plcPort, base: { input: settings.inputBase, output: settings.outputBase },
+        }, tags).io.points.map((p) => ({ tag: p.tag, type: p.type, toPlc: p.area === 'holdingRegister', where: registerImagePointWhere(p) }))
+      : modbusServerFromTags({ host: settings.network ? '0.0.0.0' : '127.0.0.1', port: settings.port }, tags)
+          .io.points.map((p) => ({ tag: p.tag, type: p.type, toPlc: ioDirection(p.area) === 'toPlc', where: pointWhere(p) }))
+  const located = points.length ? locatedVariables(source) : undefined
   const rows = points.map((p) =>
     [
-      cell(located.get(p.tag) ?? ''),
+      cell(located?.get(p.tag) ?? ''),
       cell(p.tag),
       cell(p.type ?? 'BOOL'),
       // the PLC's side of it: what the scene publishes is the PLC's input
       cell(p.toPlc ? 'PLC input' : 'PLC output'),
       cell(p.where),
-      cell((devices.get(p.tag) ?? []).join(' + ')),
+      cell(fields.get(p.tag)!.devices.join(' + ')),
     ].join(','),
   )
-  const head = projectName ? [`# I/O list - ${projectName}`] : []
+  const head = projectName ? [`# I/O list - ${projectName.replace(/[\r\n]+/g, ' ')}`] : []
   const empty = rows.length === 0 ? ['# no part is wired to an I/O address yet: run Assign I/O to give the scene its points'] : []
   return [...head, 'Tag,Address,Type,Direction,Modbus point,Device', ...rows, ...empty].join('\n') + '\n'
 }

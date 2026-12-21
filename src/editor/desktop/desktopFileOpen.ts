@@ -1,5 +1,5 @@
 // A project or part file opened from outside the app (desktop only): a double-click on a `.oip` / `.oippart`, "Open
-// with", or a path on the command line. The shell reads the file and hands over its bytes (apps/desktop/fileOpen.cjs);
+// with", or a path on the command line. The shell reads the file and hands over its bytes;
 // this imports them through the same doors the app's own Import Project and Import part use, so a file opened this way
 // behaves exactly like one picked in the app. A `.oip` opens as a project of its own; a `.oippart` goes into the open
 // project's parts.

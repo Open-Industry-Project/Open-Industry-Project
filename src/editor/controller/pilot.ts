@@ -12,12 +12,14 @@ import type { ParamValue } from '../../core/parts/partApi'
 import { pilotUsable } from '../../core/scene/scene'
 import { flexPathOf, flexPull, toWorldXZ, withFlexPose } from '../../core/parts/partGeometry'
 import type { FlexGrip } from '../../core/parts/partGeometry'
+import { isOipScript } from '../../core/parts/oipSource'
 import { getPackage } from '../../core/parts/partRegistry'
 import { rigJointsJson } from '../../core/parts/partPackage'
 import { posableArraysJson } from '../../core/rig/rigPose'
 import type { PartInstance, SdkPart } from '../../core/types'
 import type { BoxPick } from '../../render/api'
 import { IdleUseSession, idleKey } from '../../sim/idlePose'
+import { legacyJsCompatReady, prepareLegacyJsCompat } from '../../sim/legacyJsCompat'
 import type { EditorController } from '../controller'
 import { toggleCargoPin } from './drag'
 
@@ -25,8 +27,8 @@ type EdState = ReturnType<EditorController['store']['getState']>
 
 /** What the walking character holds, and the memo behind its "In auto" prompt: session state, never the document. */
 export class PilotState {
-  // pilot mode: the cargo part currently carried (frozen + teleported to the hold point each frame); null otherwise
-  carry: { partId: string } | null = null
+  // The body keeps its frame id while a spawner box is promoted to a part.
+  carry: { partId: string; frameId: number; target?: Pick<BoxPick, 'position' | 'rotationY'> } | null = null
   // pilot mode: the flex conveyor end (or control point) the character is holding (pulled to the hold point each
   // rendered frame, a walk-session overlay: store.walkFlex); null otherwise
   flex: { partId: string; grip: FlexGrip; at: number; towing: boolean } | null = null
@@ -83,7 +85,7 @@ export function pilotInteract(p: PilotState, ec: PilotDeps): void {
         // sim's one-holder table, sim/bodyHolds.ts claim). So only the pin's bookkeeping is left to drop here.
         ec.frozenCargo.delete(partId)
         ec.sim.holdBody(partId, true)
-        p.carry = { partId }
+        p.carry = { partId, frameId: box.frameId }
         ec.store.setPilotPrompt('Drop')
       }
       return
@@ -161,9 +163,14 @@ export function useSelection(p: PilotState, ec: EditorController): void {
         continue
       }
       if (part.type === 'part') {
-        // only a part whose Use would otherwise take effect can be "dead because owned" (pilotUsable =
-        // the author's interactive flag; a plain PLC actuator's C is inert in hand mode too)
-        if (pilotUsable(part) && partUseInAuto(p, ec, id, s)) owned++
+        if (pilotUsable(part)) {
+          if (partUseInAuto(p, ec, id, s)) owned++
+        } else {
+          // A passive OIP device has no Use handler. Sending it a press would
+          // move the run to the sandbox. JS callbacks can still read ctx.used().
+          const pkg = getPackage(part.packageId)
+          if (pkg && isOipScript(pkg.behavior)) continue
+        }
         ec.sim.usePart(id, pointerUseLink(ec, id))
       }
     }
@@ -193,6 +200,10 @@ function idleUsePart(ec: PilotDeps, partId: string, link?: string): void {
   if (pkg.geometry.kind === 'rig' && pkg.geometry.posable === true) return
   // what its zones hold in the stopped scene, as the static preview sees it (refreshIdlePoses), so the session
   // starts from the pose on screen: a dispenser holding its authored stack, not parked under it
+  if (!isOipScript(pkg.behavior) && !legacyJsCompatReady()) {
+    void prepareLegacyJsCompat().then(() => idleUsePart(ec, partId, link)).catch(() => {})
+    return
+  }
   const zones = pkg.holds && pkg.geometry.kind === 'rig' ? authoredZoneCounts(part as SdkPart, pkg, buildAuthoredCargoFrame(ec.editTargetViewScene(s).parts)) : undefined
   const params = ((part as SdkPart).params ?? {}) as Record<string, ParamValue>
   ec.pressIdle(partId, idleKey(pkg.behavior, params, zones), () => IdleUseSession.open(pkg.behavior, params, zones, rigJointsJson(pkg.geometry), posableArraysJson(pkg.geometry)), link)
@@ -332,22 +343,38 @@ function ensureCargoPart(ec: PilotDeps, box: BoxPick): string | null {
   return box.partId ?? ec.promoteCargoBox(box)
 }
 
-/** each sim frame while piloting: drive the body's push capsule + steer any carried cargo */
-export function pilotFrameTick(p: PilotState, ec: PilotDeps, frame: BoxFrame): void {
+/** Each simulation frame, drive the push capsule and check the held body is still present. */
+export function pilotFrameTick(p: PilotState, ec: PilotDeps, frame: Pick<BoxFrame, 'ids' | 'partIds'>): void {
   if (ec.store.getState().mode !== 'pilot') return
   // the pilot shoves cargo it walks into: track the walking feet with a kinematic
   // capsule in the sim. Independent of carry, so it works whether hands-free or carrying.
   ec.sim.setPilotBody(ec.view.pilotBodyPosition())
   const carry = p.carry
   if (!carry) return
-  // the carried body left the sim (despawned): stop carrying it
-  if (frame.partIds.indexOf(carry.partId) < 0) {
+  const row = frame.ids.indexOf(carry.frameId)
+  if (row >= 0 && (frame.partIds[row] == null || frame.partIds[row] === carry.partId)) return
+  const replacement = frame.partIds.indexOf(carry.partId)
+  if (replacement >= 0) carry.frameId = frame.ids[replacement]!
+  else {
     p.carry = null
     ec.store.setPilotPrompt(null)
-    return
   }
+}
+
+/** The desktop can draw several camera poses between consecutive editor publications. */
+export function pilotCarryTick(p: PilotState, ec: Pick<EditorController, 'store' | 'view' | 'sim' | 'recording'>) {
+  const carry = p.carry
+  if (!carry) return null
+  const s = ec.store.getState()
+  if (!s.running || s.paused || ec.recording.preview) return null
   const hold = ec.view.pilotHoldPoint()
-  if (hold) ec.sim.setHoldTarget(carry.partId, hold.position, hold.rotationY)
+  if (!hold) return null
+  const last = carry.target
+  if (!last || last.rotationY !== hold.rotationY || hold.position.some((v, i) => v !== last.position[i])) {
+    ec.sim.setHoldTarget(carry.partId, hold.position, hold.rotationY)
+    carry.target = hold
+  }
+  return { frameId: carry.frameId, timeScale: s.timeScale }
 }
 
 /**

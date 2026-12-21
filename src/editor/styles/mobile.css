@@ -189,12 +189,9 @@
              holds the project label to its 100px floor.
 
    Scoped :not(.mobile) so the two ladders don't conflict: a short landscape window is .mobile at any
-   width, and its own rules cover this. Gated by e2e/verify-toolbar-fit.mjs. */
+   width, and its own rules cover this. */
 @media (max-width: 1200px) {
-  /* Not in the desktop shell: there the mark is the menu button (the shell hides the OS menu bar, so
-     this is the only pointer path to File/Edit/Simulation). Hidden, the button would be an empty 12x8
-     stub that still opens the menu. */
-  .app:not(.mobile):not(.desktop-shell) .toolbar-logo {
+  .app:not(.mobile) .toolbar-logo {
     display: none;
   }
 }

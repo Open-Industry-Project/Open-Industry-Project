@@ -7,7 +7,7 @@ import { builtInPackage, getPackage, registerPackage, registerScenePackages } fr
 import { definitionsUsedBy } from '../../core/parts/partPackage'
 import type { PartPackage } from '../../core/parts/partPackage'
 import type { PackageStatus } from '../parts/packageSource'
-import { DEMO_SCENE_NAME } from '../demo/demoScenes'
+import { DEMO_SCENE_NAME } from '../demo/demoInfo'
 import { createSdkPart, emptyScene, nextId } from '../../core/scene/scene'
 import { floorRestPose, withFlexPose } from '../../core/parts/partGeometry'
 import type { FlexPose } from '../../core/parts/partGeometry'
@@ -233,7 +233,7 @@ export class EditorStore {
     // a controller table belongs to the program it arrived with: a program loaded without one runs alone; and a file
     // report about the program that was here would describe the wrong program. So does its dialect: a program loaded
     // without one is IEC, never the dialect of the program it replaced
-    this.setState({ stProgram: source, stScanMs: scanMs, controller: opts?.controller ?? null, stDialect: storedDialect(opts?.dialect), plcModule: opts?.module ?? null, stFileReport: null })
+    this.setState({ stProgram: source, stScanMs: scanMs, controller: opts?.controller ?? null, editingPlc: null, stDialect: storedDialect(opts?.dialect), plcModule: opts?.module ?? null, stFileReport: null })
     if (opts?.persist !== false) this.persistStProgram()
     this.program.broadcastLoad(source)
   }
@@ -380,19 +380,29 @@ export class EditorStore {
    * the PLC panel's organizer and ladder view ask for them, because there the table edit is the thing just done,
    * and in a popped-out window no other Ctrl+Z exists to take it back.
    */
-  undoProgramEditAt(source: string, tableToo = false): boolean {
+  undoProgramEditAt(source: string, tableToo = false, plc?: string | null): boolean {
     if (this.collab) return false
     const top = this.history.undoTop()
-    if (top?.kind !== 'program' || (!tableToo && top.before.source === top.after.source) || top.after.source !== source) return false
+    if (top?.kind !== 'program') return false
+    if (plc) {
+      const old = top.before.controller?.devices?.find(d => d.name === plc)
+      const next = top.after.controller?.devices?.find(d => d.name === plc)
+      if (!old || next?.source !== source || (!tableToo && old.source === source) || old === next) return false
+    } else if ((!tableToo && top.before.source === top.after.source) || top.after.source !== source) return false
     this.undo()
     return true
   }
 
   /** Ctrl+Y (or Ctrl+Shift+Z) in the code editor: the redo side of {@link undoProgramEditAt}. */
-  redoProgramEditAt(source: string, tableToo = false): boolean {
+  redoProgramEditAt(source: string, tableToo = false, plc?: string | null): boolean {
     if (this.collab) return false
     const top = this.history.redoTop()
-    if (top?.kind !== 'program' || (!tableToo && top.before.source === top.after.source) || top.before.source !== source) return false
+    if (top?.kind !== 'program') return false
+    if (plc) {
+      const old = top.before.controller?.devices?.find(d => d.name === plc)
+      const next = top.after.controller?.devices?.find(d => d.name === plc)
+      if (!next || old?.source !== source || (!tableToo && next.source === source) || old === next) return false
+    } else if ((!tableToo && top.before.source === top.after.source) || top.before.source !== source) return false
     this.redo()
     return true
   }
@@ -543,7 +553,7 @@ export class EditorStore {
     return this.history.canRedo
   }
 
-  /** @internal test hook - the solo undo stack, oldest first (e2e/verify-flex-conveyor-drag reads its depth) */
+  /** @internal test hook - the solo undo stack, oldest first (e2e/verify-oip-inspector reads its depth) */
   get undoStack(): readonly HistoryEntry[] {
     return this.history.undoEntries
   }
@@ -722,13 +732,9 @@ export class EditorStore {
   }
 
   /**
-   * Open a live edit: a pointer gesture on an Inspector field (a scrub, a held spin arrow) that commits at input
-   * rate. Its commits are still real edits (the edit gate, one coalesced undo step) but they go through the
-   * transient stream, like a part drag's setTransient: no React render and no autosave per step, and the parts they change
-   * are ejected from the instance pool and the render bundles for the gesture (liveEditIds → the controller's
-   * pushPoolDrag), so a length scrub doesn't rebuild the pool or re-record every bundle per step. endLiveEdit is
-   * the release: one React render, one trailing autosave, one re-pool. In a room nothing changes but the
-   * ejection - the bridge reads the React channel, so peers keep seeing every step.
+   * Inspector scrubs and held arrows stream edits to the view at input rate.
+   * Release commits one undo step and schedules a single autosave. A room also
+   * needs each intermediate React notification for the collaboration bridge.
    */
   beginLiveEdit(): void {
     this.liveEdit.begin()
@@ -1118,14 +1124,14 @@ export class EditorStore {
     this.setProjection(this.state.projection === 'perspective' ? 'orthographic' : 'perspective')
   }
 
-  startPlacing(type: PartType, packageId: string | null = null): void {
+  startPlacing(type: PartType, packageId: string | null = null, noteTag: string | null = null): void {
     if (this.readOnly) return // a viewer can't add parts (no placement ghost)
-    this.setState({ mode: 'placing', placingType: type, placingPackageId: packageId, selectedIds: [] })
+    this.setState({ mode: 'placing', placingType: type, placingPackageId: packageId, placingNoteTag: noteTag, selectedIds: [] })
   }
 
   cancelPlacing(): void {
     if (this.state.mode !== 'placing') return
-    this.setState({ mode: 'idle', placingType: null, placingPackageId: null })
+    this.setState({ mode: 'idle', placingType: null, placingPackageId: null, placingNoteTag: null })
   }
 
   /**
@@ -1198,6 +1204,13 @@ export class EditorStore {
     library.adoptProjectLibrary(this, pkgs)
   }
 
+  /** Apply validated scripts from the project folder without replacing the scene. */
+  reloadProjectScripts(updates: ReadonlyMap<string, PartPackage>): void {
+    if (this.readOnly || this.collab || this.state.demoSession) return
+    library.replaceLibraryParts(this, this.history, updates)
+    this.persistProject()
+  }
+
   /** Wire the collab bridge's package writer and remover (room mode); null in solo mode. See RoomSinks. */
   setPackageSink(sink: ((pkg: PartPackage) => void) | null, remove?: (id: string, revertTo: PartPackage | null) => void): void {
     this.room.setPackageSink(sink, remove)
@@ -1238,7 +1251,7 @@ export class EditorStore {
     const part = this.state.scene.parts.find((p) => p.id === id)
     if (!part || part.type !== 'part') return
     if (this.state.focusedPartId === id) return
-    this.setState({ focusedPartId: id, selectedIds: [id], selectedRigNode: null, mode: 'idle', placingType: null, placingPackageId: null })
+    this.setState({ focusedPartId: id, selectedIds: [id], selectedRigNode: null, mode: 'idle', placingType: null, placingPackageId: null, placingNoteTag: null })
   }
 
   /**
@@ -1279,6 +1292,7 @@ export class EditorStore {
       mode: 'idle',
       placingType: null,
       placingPackageId: null,
+      placingNoteTag: null,
     })
     return true
   }
@@ -1311,7 +1325,7 @@ export class EditorStore {
 
   enterPilot(): void {
     if (this.state.mode === 'pilot') return
-    this.setState({ mode: 'pilot', placingType: null, selectedIds: [], selectedRigNode: null, pilotPrompt: null })
+    this.setState({ mode: 'pilot', placingType: null, placingPackageId: null, placingNoteTag: null, selectedIds: [], selectedRigNode: null, pilotPrompt: null })
   }
 
   exitPilot(): void {
@@ -1415,6 +1429,7 @@ export class EditorStore {
   }
 
   duplicateSelection(): void {
+    if (copy.duplicateMachines(this)) return
     const dup = this.duplicateSelectionDetached()
     if (!dup) return
     this.commit(this.state.selectedIds.length > 1 ? 'Duplicate parts' : 'Duplicate part', dup.scene)
@@ -1491,9 +1506,7 @@ export class EditorStore {
    * delete it. The clipboard write isn't undoable; the deletion is the one undo
    * step, so undo restores the parts while the clipboard stays primed for paste. */
   cutSelection(): void {
-    if (this.state.selectedIds.length === 0) return
-    this.copySelection()
-    this.deleteSelection()
+    if (copy.copySelection(this, this.run.host)) this.deleteSelection()
   }
 
   /**
@@ -1592,6 +1605,11 @@ export class EditorStore {
     // parts are already frozen (Object.isFrozen short-circuits), so a transient drag
     // frame only freezes the parts it replaced.
     if (import.meta.env.DEV && partial.scene) for (const p of partial.scene.parts) deepFreeze(p)
+    // Undo and remote edits can remove the PLC that the file menu targets.
+    if (partial.controller !== undefined && partial.editingPlc === undefined && this.state.editingPlc &&
+        !partial.controller?.devices?.some(d => d.name === this.state.editingPlc)) {
+      partial = { ...partial, editingPlc: null, stFileReport: null }
+    }
     // Selection is one axis with two shapes: scene parts (selectedIds) XOR a single rig link
     // (selectedRigNode). The exclusivity is enforced here, the single write path, so no call site
     // has to remember to clear the other side. A patch
@@ -2037,8 +2055,6 @@ export class EditorStore {
       return
     }
     this.project = project
-    // the library as the folder has it now: a behavior.js edited outside the app (VS Code, an agent) hot-reloads
-    // through here - the folder sync read it - with no second watcher on parts/ (adoptProjectLibrary replaces)
     this.adoptProjectLibrary(project.packages ?? [])
     this.captureLiveScene() // the live scene, edits made here and all, into the new copy
     this.setState({ projectName: project.name, testCount: project.tests?.length ?? 0, tutorialCount: project.tutorials?.length ?? 0 })
@@ -2199,7 +2215,7 @@ export class EditorStore {
     const sans = this.sceneSansDraft()
     const pkgs = this.broughtDefinitions(sans)
     project.scene = { version: SCENE_VERSION, parts: sans.parts, ...(pkgs.length > 0 ? { packages: pkgs } : {}), ...sceneSettings(sans) }
-    if (prog !== '') {
+    if (prog !== '' || this.state.controller?.devices?.length) {
       project.stProgram = prog
       project.stScanMs = this.state.stScanMs
     } else {
@@ -2209,7 +2225,7 @@ export class EditorStore {
     // A table the program no longer has goes explicitly, and so does a dialect the project no longer has. An empty
     // program keeps its dialect, though: the family is the controller's, chosen before any code exists
     // (core/dialect.ts), and dropping it would turn a project marked with another dialect back into IEC on the next reload
-    if (prog !== '' && this.state.controller) project.controller = this.state.controller
+    if (this.state.controller && (prog !== '' || this.state.controller.devices?.length)) project.controller = this.state.controller
     else delete project.controller
     if (this.state.stDialect !== undefined) project.stDialect = this.state.stDialect
     else delete project.stDialect

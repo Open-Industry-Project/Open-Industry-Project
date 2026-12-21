@@ -48,10 +48,12 @@ import { isEl, useLadderZoom, useRungsInView, useScrollToSelection, useWrapLinks
 import { useLadderWatch } from './useLadderWatch'
 import { useLadderFind } from './useLadderFind'
 import { useLadderDrags } from './useLadderDrags'
+import { pinToSceneItem } from './pinToScene'
 
 const M = defineMessages('ladder', {
   notOneRung: "'{text}' does not read as one rung",
   cannotWrite: 'this view cannot write to the running program',
+  cannotRename: 'This view cannot rename a block instance.',
   operand: 'Operand',
   pinOpenVariable: '{pin}: not connected. Double-click to connect it to a variable',
   pinOpenValue: '{pin}: not connected. Double-click to connect it to a value',
@@ -65,7 +67,7 @@ const M = defineMessages('ladder', {
   rungNumber: 'Click to select the rung, drag to move it, double-click to retype it as text',
   labelHint: 'Label: a jump to it lands on this rung',
   rungText: 'Rung text',
-  jumpHint: 'Jump: while this rung is on, the rungs down to {label} are skipped',
+  jumpHint: 'While this rung is on, execution continues at {label} in the same scan',
   returnHint: 'Return: while this rung is on, the rest of the POU is skipped this scan',
   showElement: 'Show the element this is about',
   noLadder: 'This program has no ladder.',
@@ -131,7 +133,7 @@ const M = defineMessages('ladder', {
   branchLevel: 'Branch Level',
   insertBoxHint: "Any function block or function, found by typing: this program's own, then the standard library",
   insertBox: 'Block…',
-  jumpAddHint: 'End the selected rung in a jump: while it is on, the rungs down to the label are skipped. Type the label it goes to',
+  jumpAddHint: 'Jump to a label in this section when the selected rung is on. An earlier label repeats the intervening rungs',
   jump: 'Jump',
   labelAddHint: 'Name the selected rung, so a jump can land on it',
   label: 'Label',
@@ -209,6 +211,7 @@ interface LadderViewProps {
   onForcesChange?: (cb: () => void) => () => void
   /** Add to Watch: put a variable on the Watch dock's list (absent = no such item) */
   onWatch?: (name: string) => void
+  onPinToScene?: (name: string) => void
   /** hold a variable of the running program at its current value, by watch key: null when held, else why not */
   onForce?: (key: string) => string | null
   /** release a forced variable, by watch key */
@@ -222,7 +225,7 @@ const PLACE = /^\s*[A-Za-z_][A-Za-z0-9_]*(\s*(\.\s*[A-Za-z_0-9]+|\[[^\]]*\]))*\s
 
 const NO_FAULTS: readonly Diagnostic[] = []
 
-export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, onEdit, onUndo, onRedo, getDiagnostics, getWatch, live: running, readOnly, getTags, getDevices, revealRoutine = null, revealRung, onRevealedRoutine, idle, onShowText, onRenameTag, toggleBit, writeLive, getForces, onForcesChange, onWatch, onForce, onRelease }: LadderViewProps): ReactElement {
+export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, onEdit, onUndo, onRedo, getDiagnostics, getWatch, live: running, readOnly, getTags, getDevices, revealRoutine = null, revealRung, onRevealedRoutine, idle, onShowText, onRenameTag, toggleBit, writeLive, getForces, onForcesChange, onWatch, onPinToScene, onForce, onRelease }: LadderViewProps): ReactElement {
   // the program's problems, for the text they were found in: an edit draws without them until its own are in
   const [checked, setChecked] = useState<{ source: string; found: readonly Diagnostic[] } | null>(null)
   const askDiagnostics = useRef(getDiagnostics)
@@ -566,7 +569,7 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
     setEditing({ at, field: made.field, draft: '', connected: true })
   }
 
-  const commitField = (): void => {
+  const commitField = async (): Promise<void> => {
     const ed = editingRef.current
     setEditing(null)
     if (!ed) return
@@ -578,14 +581,19 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
     const fields = LADDER.fields(el)
     const was = fieldText(el, ed.field) ?? ''
     if (text === was || (text === '' && was === '?')) return
-    const wrote = LADDER.writeField(source, ed.at.routine, ed.at, ed.field, text)
-    if ('error' in wrote) {
-      setOpError(wrote.error)
+    const refused = (why: string): void => {
+      setOpError(why)
       if (!ed.leaving) setEditing(ed) // still typing: stay in the field, with the reason
-      return
     }
+    const wrote = LADDER.writeField(source, ed.at.routine, ed.at, ed.field, text)
+    if ('error' in wrote) return refused(wrote.error)
+    if ('rename' in wrote) {
+      if (!onRenameTag) return refused(t(M.cannotRename))
+      const { scope, from, to } = wrote.rename
+      const why = await onRenameTag(scope, from, to).catch((e: unknown) => e instanceof Error ? e.message : String(e))
+      if (why !== null) return refused(why)
+    } else if (wrote.source !== source) onEdit(wrote.source)
     setOpError(null)
-    if (wrote.source !== source) onEdit(wrote.source)
     setSel(ed.at)
     // a box: on to its next blank field
     const blank = fields.findIndex((f, i) => i > ed.field && f === '?')
@@ -612,7 +620,7 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
   /**
    * Jump, Label and Return from the bar: how the selected rung ends, and what it is called. A
    * RETURN names nothing, so it is set outright. A jump or a label opens the rung as text with its name selected, to be
-   * typed over: a jump offers the next label below it (a jump only goes down), a label the first free `L<n>`.
+   * typed over. A jump offers a label below it, then one above. A label gets the first free `L<n>`.
    */
   const addEnd = (kind: 'jump' | 'label' | 'return'): void => {
     if (!active || !canEdit) return
@@ -629,7 +637,8 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
     let n = 1
     while (used.has(`L${n}`)) n++
     const below = r.rungs.slice(active.rung + 1).find((x) => x.label)?.label
-    const name = kind === 'jump' ? (rung.exit?.kind === 'jump' ? rung.exit.label : (below ?? `L${n}`)) : (rung.label ?? `L${n}`)
+    const above = r.rungs.slice(0, active.rung).reverse().find((x) => x.label)?.label
+    const name = kind === 'jump' ? (rung.exit?.kind === 'jump' ? rung.exit.label : (below ?? above ?? `L${n}`)) : (rung.label ?? `L${n}`)
     const draft = LADDER.printRung(kind === 'jump' ? { ...rung, exit: { kind: 'jump', label: name } } : { ...rung, label: name })
     const from = kind === 'jump' ? draft.lastIndexOf(`>>${name}`) + 2 : draft.indexOf(name)
     setSel(at)
@@ -917,7 +926,7 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
         // an ending that was only proposed is not kept: Enter takes a proposal, walking away does not
         if (editingRef.current) editingRef.current = { ...editingRef.current, draft: withoutProposal(editingRef.current.draft), leaving: true }
         proposal.current = null
-        commitField()
+        void commitField()
       }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
@@ -926,7 +935,7 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
         if (e.key === 'Enter' || e.key === 'Tab') {
           e.preventDefault()
           proposal.current = null // taken: the proposed ending is part of the field now
-          commitField()
+          void commitField()
         } else if (e.key === 'Escape') {
           proposal.current = null
           const ed = editingRef.current
@@ -1000,7 +1009,7 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
         <span className={`${cls} ld-boxed`} {...handlers} data-testid="ld-element" data-kind="box" data-mode={s.mode} data-starts={s.starts ? 'true' : undefined} data-trail={trail} title={s.tip}>
           {/* a box that starts the rung: nothing feeds it, so no wire leads in, and it is lit by what it returns */}
           {s.starts ? <span key="l" className="ld-wire none" /> : wire(pin, 'l')}
-          <span className={`ld-box${(s.starts ? powerOut(el, pin) : pin) ? ' on' : ''}`}>
+          <span className={`ld-box${(s.condition ? powerOut(el, pin) : pin) ? ' on' : ''}`}>
             {s.instance && (
               <span className={`ld-box-inst${selected && focusedField === s.instance.field ? ' focus' : ''}${isFound(at, s.instance.field) ? ' found' : ''}`} data-field={s.instance.field}>
                 {isEditing(at, s.instance.field) ? field(at, s.instance.field) : <span className={s.instance.text === '?' ? 'blank' : ''} onContextMenu={(e) => F.current.fieldMenu(e, at, s.instance!.field)}>{s.instance.text}</span>}
@@ -1536,6 +1545,7 @@ export function LadderView({ revealProblem = null, faults = NO_FAULTS, source, o
       sep,
       { label: t(M.toggleBit), testid: 'ladder-toggle-bit-item', keys: primaryKey('ladder.toggleBit'), disabled: !bit, title: t(!live ? M.toggleBitIdle : bit && forcedOf(bit.key) ? M.toggleBitForcedHint : M.toggleBitHint), onClick: later(toggle) },
       ...(onWatch ? [{ label: watched !== null ? t(M.addNameToWatch, { name: watched }) : t(M.addToWatch), testid: 'ladder-add-to-watch', disabled: watched === null, title: t(M.addToWatchHint), onClick: later(() => watched !== null && onWatch(watched)) }] : []),
+      pinToSceneItem('ladder-pin-to-scene', watched, onPinToScene),
       ...(forcing
         ? [{ label: t(forcing.forced ? M.releaseName : M.forceName, { name: forcing.key }), testid: 'ladder-force', title: t(forcing.forced ? M.releaseHint : M.forceHint), onClick: later(() => forceOrRelease(forcing)) }]
         : []),

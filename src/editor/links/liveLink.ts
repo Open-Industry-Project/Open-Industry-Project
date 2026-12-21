@@ -1,13 +1,14 @@
 // The editor's half of the live link (docs/live-link.md): what is running, and the values another program on this
-// computer asked for. The shell is the transport (apps/desktop/liveLink.cjs). A no-op in the browser, which has none.
+// computer asked for. The shell is the transport (apps/native/src/services/live.rs). A no-op in the browser, which has none.
 //
 // Nothing is worked out while the link is off, and no value is read while nobody watches.
 
 import { base64ToBytes } from '../../core/parts/partAssets'
 import { sha256Hex } from '../../core/sha256'
-import { keySetOf, watchNameOf } from '../../core/watchKeys'
+import { keySetOf, resolveWatchBit, watchNameOf } from '../../core/watchKeys'
 import { forEachWatchValue, watchKeyCount, type WatchValue } from '../../core/watchTable'
 import type { StepAsk } from '../controller/stepRun'
+import { watchInputText, WIDE_INPUT_HINT } from '../program/watchInput'
 import type { CameraFormat, LiveCameras } from './liveCameras'
 
 export { liveCameras } from './liveCameras'
@@ -56,7 +57,8 @@ export interface LiveLinkApi {
   detach(): void
   program(p: LiveProgram | null): void
   state(s: LiveState): void
-  values(m: { time: number; scan: number; values: [string, WatchValue][]; missing: string[] }): void
+  /** The first `listed` values go to all-variable streams too. The rest are requested by name only. */
+  values(m: { time: number; scan: number; values: [string, WatchValue][]; missing: string[]; listed?: number }): void | Promise<unknown>
   /** absent from a shell from before forces were told */
   forced?(names: string[]): void
   onWant(cb: (want: LiveWant | null) => void): () => void
@@ -114,7 +116,7 @@ export interface LiveLinkState {
   connected?: { name: string | null; origin: string | null }[]
   /** the pages the person refused to let connect, which are not asked about again */
   refused?: string[]
-  /** why the link, on by default, could not start this launch (another copy of the app has the port), or '' */
+  /** a startup error reported by the shell, such as another copy of the app using the port */
   failed?: string
 }
 
@@ -147,6 +149,8 @@ export function liveLinkApi(): LiveLinkApi | null {
 
 /** how often the running program is looked at: the watch table it is read from is sent 10 times a second */
 const EVERY_MS = 100
+// Match MAX_NAMES in the desktop service. A program can grow while an all-variable stream is open.
+const MAX_LISTED = 20_000
 
 /** What the program is to a client: what identifies it, and the hash of what it was made from. */
 export function liveProgramOf(p: NonNullable<LiveSource['program']>, watch: Table): LiveProgram {
@@ -168,6 +172,8 @@ export class LiveLinkSession {
   #sent = new Map<string, WatchValue>()
   /** every wanted value is sent on the next look, changed or not */
   #whole = false
+  #canList = false
+  #sending = false
   /** the force table, and the names the shell was last told of: null after a program, whose forces the shell is
    *  told of whatever they are */
   #forced: Readonly<Record<string, unknown>> | null = null
@@ -226,7 +232,7 @@ export class LiveLinkSession {
   private change(what: string, data: unknown): unknown {
     const c = this.changes
     if (!c) return null
-    const d = data as { program?: string; values?: Record<string, number | boolean>; names?: string[]; all?: boolean; action?: string; speed?: number; steps?: number; seconds?: number; until?: number; name?: string; wasm?: string; manifest?: unknown }
+    const d = data as { program?: string; values?: Record<string, WatchValue>; names?: string[]; all?: boolean; action?: string; speed?: number; steps?: number; seconds?: number; until?: number; name?: string; wasm?: string; manifest?: unknown }
     if (what === 'control' && d.action === 'step') {
       return c.step({ steps: d.steps, seconds: d.seconds, until: d.until }).then((done) => (typeof done === 'string' ? { error: done } : { done: true, ...done }))
     }
@@ -244,15 +250,16 @@ export class LiveLinkSession {
     if (!program || !watch || liveProgramOf(program, watch).id !== d.program) return { error: 'another program is running, or none' }
     if (what === 'release') {
       if (d.all) c.release()
-      else for (const n of d.names ?? []) c.release(watchNameOf(watch, n) ?? n)
+      else for (const n of d.names ?? []) c.release(watchNameOf(watch, n) ?? resolveWatchBit(watch, n)?.key ?? n)
       return { done: true }
     }
     if (what !== 'write' && what !== 'force') return null
     const refused: [string, string][] = []
     const around: string[] = []
     for (const [name, v] of Object.entries(d.values ?? {})) {
-      const key = watchNameOf(watch, name) ?? name
-      const why = c[what](key, String(v))
+      const key = watchNameOf(watch, name) ?? resolveWatchBit(watch, name)?.key ?? name
+      const text = watchInputText(watch, key, v, program.typeOf)
+      const why = text === null ? WIDE_INPUT_HINT : c[what](key, text)
       if (why !== null) refused.push([name, why])
       else if (what === 'force' && !c.holds(key)) around.push(name)
     }
@@ -274,7 +281,9 @@ export class LiveLinkSession {
       this.#whole = true
       this.#forced = null
       this.#forcedSaid = null
-      this.api.program(shown && watch ? liveProgramOf(shown, watch) : null)
+      const attached = shown && watch ? liveProgramOf(shown, watch) : null
+      this.#canList = !!attached && attached.variables <= MAX_LISTED
+      this.api.program(attached)
     }
     // the forced names of the program a client is told of, every one, whoever forced it
     if (forced !== this.#forced) {
@@ -292,7 +301,7 @@ export class LiveLinkSession {
       this.#state = said
       this.api.state(state)
     }
-    if (!shown || !watch || this.#want === null) return
+    if (!shown || !watch || this.#want === null || this.#sending) return
     // a table stands until the next one is sent, so one already looked at has nothing new
     if (watch === this.#watch && !this.#whole) return
     this.#watch = watch
@@ -303,17 +312,32 @@ export class LiveLinkSession {
     const take = (name: string, v: WatchValue): void => {
       if (this.#sent.has(name) && Object.is(this.#sent.get(name), v)) return
       this.#sent.set(name, v)
-      values.push([name, v])
+      // JSON would replace a non-finite REAL with null.
+      values.push([name, typeof v === 'number' && !Number.isFinite(v) ? String(v) : v])
     }
-    if (this.#want.all) forEachWatchValue(watch, take)
+    if (this.#want.all && this.#canList) forEachWatchValue(watch, take)
+    const listed = values.length
     // (beside all: an element of an array too long to list is answered by name only)
     for (const name of this.#want.names) {
       const key = watchNameOf(watch, name)
-      const v = key === null ? undefined : watch[key]
+      const v = key === null ? resolveWatchBit(watch, name)?.value : watch[key]
       if (v !== undefined) take(name, v)
       else if (whole) missing.push(name)
     }
-    if (values.length > 0 || missing.length > 0) this.api.values({ time: state.time, scan, values, missing })
+    if (values.length === 0 && missing.length === 0) return
+    const sent = this.api.values({ time: state.time, scan, values, missing, ...(listed ? { listed } : {}) })
+    // Keep one sample in flight. After delivery the next look compares the newest table with this one.
+    if (sent) {
+      this.#sending = true
+      void sent.then(
+        () => { this.#sending = false },
+        () => {
+          this.#sending = false
+          this.#whole = true
+          this.#sent.clear()
+        },
+      )
+    }
   }
 
   stop(): void {

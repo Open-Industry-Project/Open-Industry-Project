@@ -8,7 +8,6 @@ import { conveyorEndsOf, type PartEnd } from '../../core/parts/partGeometry'
 import { commsOn, commsParamOf } from '../../core/conveyor/conveyorDirection'
 import type { PartInstance, SceneJSON } from '../../core/types'
 import type { EditorController } from '../controller'
-import { DESKTOP_MAC, DESKTOP_SHELL } from '../desktop/desktopMenuBridge'
 import type { EditorState, EditorStore } from '../store/store'
 import { defineMessages, t } from '../../core/i18n'
 
@@ -27,8 +26,6 @@ const M = defineMessages('tutorialSteps', {
   shortcutsBody:
     'The editor is keyboard-driven: tools, snapping, and Pilot Mode all have keys. Press **{key:ui.shortcuts}**, or open this Help menu in the toolbar, for the full list at any time.',
   gotIt: 'Got it',
-  appMenuTitle: 'The app menu',
-  appMenuBody: 'File, Edit, View, Simulation and Help are behind the logo at the top left. Click it, or press Alt, to open them.',
   dropTitle: 'Place a conveyor',
   dropBody: 'In the Parts catalog at the bottom, open the Equipment tab and click Roller Conveyor, then click in the viewport to drop it near the marker.',
   dropHint: 'Drop it around here',
@@ -98,7 +95,7 @@ const SENSOR_TAG = 'BoxAtEnd'
  * The interlock's logic, on its own so the "Write the program" card can show the user the logic
  * they're about to run before the button writes them. Shown verbatim in the card body (the
  * overlay renders any paragraph containing ST syntax as a code block) and embedded in the full
- * program below, so the two can't drift - steps.test.ts pins that.
+ * program below so they stay in sync.
  * Blank-line free: the card splits its body into paragraphs on blank lines, so a
  * gap here would break the snippet into two disjoint code blocks.
  */
@@ -112,7 +109,7 @@ END_IF;`
  * The line "Change the program" has the user edit: the interlock's stop rung. Turning its FALSE into TRUE runs the
  * conveyor with the box parked at the sensor, so the box rides off, which is the proof that the program, not the
  * sensor, is what stopped it. It appears once in the program (the ELSE rung assigns TRUE), so the card's pointer
- * to it is unambiguous; steps.test.ts pins both.
+ * to it is unambiguous.
  */
 export const STOP_LINE = `${CONVEYOR_TAG} := FALSE;`
 
@@ -447,21 +444,6 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     target: ['[data-tutorial="shortcuts"]', '.help-button'],
     get cta() { return t(M.gotIt) },
   },
-  // Windows/Linux desktop only: the shell hides the OS menu bar (main.cjs), so the app's File/Edit/View menu
-  // lives behind the logo, which people don't find on their own. macOS keeps the screen's menu bar and the
-  // browser has none, so neither gets the step. Fixed at module load, like DESKTOP_SHELL itself, so a saved
-  // step index stays meaningful within one surface.
-  ...(DESKTOP_SHELL && !DESKTOP_MAC
-    ? [
-        {
-          id: 'app-menu',
-          get title() { return t(M.appMenuTitle) },
-          get body() { return t(M.appMenuBody) },
-          target: ['[data-tutorial="app-menu"]'],
-          get cta() { return t(M.gotIt) },
-        },
-      ]
-    : []),
   {
     id: 'drop-conveyor',
     get title() { return t(M.dropTitle) },

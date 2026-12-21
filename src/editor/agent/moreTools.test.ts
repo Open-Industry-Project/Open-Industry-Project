@@ -2,14 +2,21 @@
 // (partTools.ts, programTools.ts, viewTools.ts). tools.test.ts covers the original list and the shared rules.
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentImageResult, callAgentTool, type AgentController, type AgentToolContext } from './tools'
+import { callAgentTool, type AgentController, type AgentImageResult, type AgentToolContext } from './tools'
 import { EditorStore } from '../store/store'
 import { getPackage, onPackagesChanged, registerPackage, registryRevision, unregisterPackage } from '../../core/parts/partRegistry'
 import { PACKAGE_FORMAT, type PartPackage } from '../../core/parts/partPackage'
+import { EMPTY_OIP_PART } from '../../core/parts/oipSource'
 import { CARGO_KIND_BOX } from '../../core/frame'
 import type { BoxFrame } from '../../core/frame'
 import type { SdkPart } from '../../core/types'
 import { parseGlb } from '../../core/glbBox'
+import { oipBytesToProject, projectToOipBytes } from '../../core/project/projectArchive'
+import { buildPackage } from '../../sim/buildPackage'
+import { bakePart } from '../parts/bakePart'
+import type { PartSequenceAsk, PartSequenceReply } from '../project/partSequence'
+import { checkSequence } from './checkSequence'
+import { oipScriptExample } from './oipScriptGuide'
 
 const LIFT_BEHAVIOR = "definePart({\n  params: { height: { type: 'number', default: 0.5, min: 0, max: 2 } },\n  step(ctx) {},\n})\n"
 
@@ -41,6 +48,12 @@ async function refused(c: AgentToolContext, name: string, args: unknown = {}): P
   return r.error
 }
 
+async function edit(c: AgentToolContext, op: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return ((await ok(c, 'apply_edits', { edits: [op] })) as { results: Record<string, unknown>[] }).results[0]!
+}
+
+const refusedEdit = (c: AgentToolContext, op: Record<string, unknown>): Promise<string> => refused(c, 'apply_edits', { edits: [op] })
+
 const created: string[] = []
 beforeEach(() => registerPackage(LIFT))
 afterEach(() => {
@@ -49,6 +62,220 @@ afterEach(() => {
 })
 
 describe('agent tools: the Part SDK', () => {
+  it('validates callback drafts but directs their checkpoint tests to run_test', async () => {
+    const c = ctx()
+    expect(await ok(c, 'check_part', { id: LIFT.id })).toMatchObject({ ok: true })
+    expect(await ok(c, 'check_part', { id: LIFT.id, sequence: [{}] })).toMatchObject({
+      ok: false, test: { failures: [expect.stringMatching(/JavaScript callbacks.*run_test/)] },
+    })
+  })
+
+  it('tests the published 10,000 lane counter on a draft without replacing a registered package', async () => {
+    const c = ctx()
+    const guide = await ok(c, 'get_part_sdk', { capabilities: 'oip' }) as {
+      snippets: { laneCounter: string }; verification: { laneCounterSequence: unknown[] }
+    }
+    expect(guide.verification).toMatchObject({ portBudget: expect.stringContaining('UTF-8') })
+    const behavior = guide.snippets.laneCounter.replaceAll('; 16]', '; 10000]')
+    const draft = { id: LIFT.id, behavior, sequence: guide.verification.laneCounterSequence }
+    const revision = registryRevision()
+    const reply = await ok(c, 'check_part', draft)
+    expect(reply).toMatchObject({
+      ok: true, params: ['eyes', 'counts'],
+      test: { checks: 4, checkpoints: 3, steps: 4, failures: [], omitted: 0 },
+    })
+    expect(JSON.stringify(reply).length).toBeLessThan(1500)
+    expect(registryRevision()).toBe(revision)
+    expect(getPackage(LIFT.id)).toBe(LIFT)
+    expect(await ok(c, 'check_part', { ...draft, behavior: behavior.replace('eyes[i]', 'eyes[10000]') })).toMatchObject({
+      ok: false, diagnostics: [{ code: 'invalid_value' }],
+    })
+    // 3,348 bytes per name still fit until the binder reserves the index suffix.
+    const wide = behavior.replace('"Eye"', '"' + 'É'.repeat(1674) + '"')
+    expect(await ok(c, 'check_part', { ...draft, behavior: wide })).toMatchObject({
+      ok: false, diagnostics: [{ kind: 'load', message: expect.stringContaining('inputs exceed the port binding budget') }],
+    })
+  })
+
+  it('runs the SDK sequence, refuses invalid and feedback inputs and counts failures past the report budget', async () => {
+    const c = ctx()
+    const { manifest, behavior, sequence } = await ok(c, 'get_part_sdk', { example: 'array-io' }) as {
+      manifest: object; behavior: string; sequence: unknown[]
+    }
+    const check = (items: unknown[]) => ok(c, 'check_part', { manifest, behavior, sequence: items })
+    expect(await check(sequence)).toMatchObject({ ok: true, test: { checks: 9, failures: [] } })
+    for (const input of ['Eye[10000]', 'Lamp[9999]']) {
+      expect(await check([{ inputs: { [input]: true } }])).toMatchObject({
+        ok: false, test: { failures: ['Checkpoint 1: Unknown input ' + input] },
+      })
+    }
+    const expected = Object.fromEntries(Array.from({ length: 50 }, (_, i) => ['tags.Lamp[' + i + ']', true]))
+    const result = await check([{ expect: expected }]) as { test: { failures: string[] } }
+    expect(result).toMatchObject({ ok: false, test: { checks: 50, omitted: 30 } })
+    expect(result.test.failures).toHaveLength(20)
+    expect(result.test.failures[0]).toBe('Step 1 tags.Lamp[0] expected true, got false')
+    const longKey = 'tags.' + 'x'.repeat(500)
+    const missing = await check([{ expect: { [longKey]: false } }]) as { test: { failures: string[] } }
+    expect(missing).toMatchObject({ ok: false, test: { checks: 1, omitted: 0 } })
+    expect(missing.test.failures[0]).toHaveLength(400)
+  })
+
+  it('starts with passive OIP and checks the lane counter before replacing the live part', async () => {
+    const c = ctx()
+    const id = 'agent.lanes'
+    created.push(id)
+    await ok(c, 'save_part_definition', { create: true, id, name: 'Lane counters' })
+    expect(getPackage(id)?.behavior).toBe(EMPTY_OIP_PART)
+    const guide = await ok(c, 'get_part_sdk', { capabilities: 'oip' }) as { snippets: { laneCounter: string } }
+    const behavior = guide.snippets.laneCounter
+    const bad = { id, behavior: behavior.replace('eyes[i]', 'eyes[16]') }
+    expect(await ok(c, 'check_part', bad)).toMatchObject({
+      ok: false, diagnostics: [{ code: 'invalid_value', line: expect.any(Number), column: expect.any(Number) }],
+    })
+    expect(await refused(c, 'save_part_definition', bad)).toMatch(/\[invalid_value\] \(line \d+:\d+\)/)
+    expect(getPackage(id)?.behavior).toBe(EMPTY_OIP_PART)
+    await ok(c, 'save_part_definition', { id, behavior })
+    expect(getPackage(id)?.params).toMatchObject({
+      eyes: { dir: 'in', length: 16, stType: 'BOOL' }, counts: { dir: 'out', length: 16, stType: 'DINT' },
+    })
+  })
+
+  it('pages scalar declarations and bindings without truncating the project', async () => {
+    const c = ctx()
+    const id = 'agent.channels'
+    created.push(id)
+    const width = 240
+    const behavior = 'oip Wires {\n' + Array.from({ length: width }, (_, i) =>
+      `input eye${i}: bool = "Eye${i}"; output light${i}: bool = "Light${i}";`).join('\n') + '\n' +
+      Array.from({ length: width }, (_, i) => `write light${i} = eye${i};`).join('\n') + '\n}'
+    const made = await ok(c, 'save_part_definition', { create: true, id, name: 'Panel', behavior }) as { params: string[]; paramsOmitted: number }
+    expect(made.params).toHaveLength(200)
+    expect(made.paramsOmitted).toBe(280)
+    expect(await ok(c, 'get_catalog', { id, source: 'auto' })).toMatchObject({ paramsOmitted: 280, outline: expect.any(String) })
+    const [row] = await ok(c, 'get_catalog', { query: id }) as { tags: string[]; tagsOmitted: number }[]
+    expect(row!.tags).toHaveLength(32)
+    expect(row!.tagsOmitted).toBe(448)
+    const keys: string[] = []
+    for (let offset: number | undefined = 0; offset !== undefined;) {
+      const page = await ok(c, 'get_catalog', { id, offset }) as { params: object; nextOffset?: number }
+      expect(Object.keys(page.params).length).toBeLessThanOrEqual(200)
+      keys.push(...Object.keys(page.params))
+      offset = page.nextOffset
+    }
+    expect(keys).toEqual(Object.keys(getPackage(id)!.params))
+    const { id: placed } = await edit(c, { op: 'add', package: id, position: [0, 0, 0], params: { light239: 'Cell::High' } }) as { id: string }
+    const scene = await ok(c, 'get_scene', { package: id }) as { parts: { tags: object; tagsOmitted: number }[] }
+    expect(Object.keys(scene.parts[0]!.tags)).toHaveLength(32)
+    expect(scene.parts[0]!.tagsOmitted).toBe(448)
+    const first = await ok(c, 'get_scene', { id: placed }) as { part: SdkPart; nextOffset: number }
+    expect(Object.keys(first.part.params)).toHaveLength(200)
+    expect(first.nextOffset).toBe(200)
+    const chosen = await ok(c, 'get_scene', { id: placed, names: ['light239'] }) as { part: SdkPart; params: object }
+    expect(chosen.part.params).toEqual({ light239: 'Cell::High' })
+    expect(chosen.params).toMatchObject({ light239: { dir: 'out', stType: 'BOOL' } })
+    expect(await refused(c, 'get_catalog', { id, offset: -1 })).toMatch(/offset/)
+    expect(await refused(c, 'get_scene', { id: placed, names: ['eye0'], offset: 0 })).toMatch(/names/)
+    expect(await refused(c, 'get_catalog', { id, names: keys })).toMatch(/200/)
+    expect(Object.keys((c.store.getState().scene.parts.find(p => p.id === placed) as SdkPart).params)).toHaveLength(480)
+  })
+
+  it('keeps array ports compact through catalog, placement, behavior edits and a project archive', async () => {
+    const c = ctx()
+    const id = 'agent.wide'
+    const { manifest, behavior } = await ok(c, 'get_part_sdk', { example: 'array-io' }) as { manifest: object; behavior: string }
+    created.push(id)
+    await ok(c, 'save_part_definition', { create: true, id, name: 'Alarm lanes', manifest, behavior })
+    expect(await ok(c, 'get_catalog', { query: id })).toMatchObject([{
+      tags: ['eyes (in BOOL[10000])', 'reset (in BOOL)', 'lamps (out BOOL[10000])'],
+    }])
+    const selected = await ok(c, 'get_catalog', { id, names: ['lamps'] }) as { params: object }
+    expect(Object.keys(selected.params)).toEqual(['lamps'])
+    expect(selected.params).toMatchObject({ lamps: { type: 'tag', dir: 'out', length: 10000, stType: 'BOOL' } })
+    const params = { eyes: 'Cell::Sensor', lamps: 'Cell::Light', reset: 'Cell::Cancel' }
+    const placed = await edit(c, { op: 'add', package: id, position: [0, 0, 0], params }) as { id: string }
+    await ok(c, 'save_part_definition', { id, behaviorEdits: [{ old: 'latch[i] = !reset', new: 'latch[i] = reset' }] })
+    const bytes = await projectToOipBytes(c.store.snapshotProject())
+    const result = await oipBytesToProject(bytes, { bakePart })
+    if (!result.ok) throw Error(result.errors.join('\n'))
+    const pkg = result.project.packages!.find(p => p.id === id)!
+    expect(pkg.behavior).toBe(behavior.replace('latch[i] = !reset', 'latch[i] = reset'))
+    expect(pkg.params).toMatchObject({ eyes: { length: 10000 }, lamps: { length: 10000 } })
+    expect(result.project.scene.parts.find(p => p.id === placed.id)?.params).toEqual(params)
+  })
+
+  it('merges manifest edits without copying generated links into the source', async () => {
+    const c = ctx()
+    const id = 'agent.stop'
+    const { manifest, behavior } = await ok(c, 'get_part_sdk', { example: 'blade-stop' }) as { manifest: object; behavior: string }
+    created.push(id)
+    await ok(c, 'save_part_definition', { create: true, id, name: 'Stop', manifest, behavior })
+    const links = [{ name: 'collider', offset: [0, 1, 0] }]
+    for (const tool of ['check_part', 'save_part_definition']) {
+      expect(await refused(c, tool, { id, links })).toContain('behavior.oips')
+    }
+    const joints = [{ name: 'raise', max: 0.65 }]
+    expect(await ok(c, 'check_part', { id, joints })).toMatchObject({ ok: true })
+    await ok(c, 'save_part_definition', { id, joints })
+    expect(await ok(c, 'get_catalog', { id, source: 'manifest' })).toMatchObject({ geometry: { links: [], joints } })
+    const g = getPackage(id)!.geometry
+    expect(g.kind === 'rig' && g.links.filter(l => l.name === 'collider')).toHaveLength(1)
+  })
+
+  it('guides a new author from compiler capabilities through a checked example to a project part', async () => {
+    const c = ctx()
+    const toc = await ok(c, 'get_part_sdk') as { procedure: string[] }
+    expect(toc.procedure[1]).toContain('OIP Script')
+    expect(toc.procedure.join(' ')).toContain('draw.commands')
+    const guide = await ok(c, 'get_part_sdk', { capabilities: 'oip' }) as { examples: { key: string }[] }
+    expect(guide).toMatchObject({
+      language: 'OIP Script', version: 1, files: { behavior: 'behavior.oips' },
+      types: { ports: { bool: 'BOOL', dint: 'DINT' } },
+      physical: { functions: { beam: expect.any(String), move: expect.any(String), position: expect.any(String) } },
+      components: { kinds: { loadCell: { required: { link: 'rig name', tagParam: 'out REAL port' } } } },
+      rigDiagnostics: expect.arrayContaining(['unknown_loadCell']),
+      geometry: { limits: { links: 64, copiesPerLink: 256 }, shapes: { box: expect.any(String), cylinder: expect.any(String) } },
+      draw: {
+        commands: expect.arrayContaining([expect.stringMatching(/^lathe /), expect.stringMatching(/^instance /),
+          expect.stringMatching(/^loft /), expect.stringMatching(/^sweep /), expect.stringMatching(/^extrude /), expect.stringMatching(/^transform /)]),
+        functions: expect.arrayContaining(['gridPoint', 'gridCount']),
+        limits: { vertices: expect.any(Number), instances: expect.any(Number) },
+      },
+      limits: { sourceBytes: 4 * 1024 * 1024, minOutputs: 1, inputs: 1048576, outputs: 1048576, loopDepth: 8 },
+      diagnostics: { codes: expect.arrayContaining(['unknown_name', 'type_mismatch', 'limit']), columnBase: 1, lineBase: 1 },
+    })
+    expect(guide.examples.map(e => e.key)).toEqual(expect.arrayContaining([
+      'cycle-counter', 'array-io', 'actuator-cycle', 'batch-sequence', 'sensor-debounce', 'conveyor-interlock',
+      'diffuse-sensor', 'blade-stop', 'shelf-rack', 'accumulation-conveyor', 'profile-rail', 'roller-conveyor', 'belt-transfer', 'checkweigher', 'pallet-scale', 'speed-ramp',
+    ]))
+    for (const { key } of guide.examples) {
+      const { name, manifest, behavior, sequence } = await ok(c, 'get_part_sdk', { example: key }) as {
+        name: string; manifest: object; behavior: string; sequence: unknown[]
+      }
+      expect(sequence.length).toBeGreaterThan(0)
+      expect(await ok(c, 'check_part', { manifest, behavior, sequence }), key).toMatchObject({
+        ok: true, test: { checkpoints: sequence.length, failures: [], omitted: 0 },
+      })
+      if (key === 'roller-conveyor') {
+        const bad = behavior.replace(/instance\s+\w+\(/, 'instance missing(')
+        expect(await ok(c, 'check_part', { manifest, behavior: bad })).toMatchObject({
+          ok: false, diagnostics: [{ code: 'unknown_name', message: expect.stringContaining('missing'), line: expect.any(Number) }],
+        })
+      }
+      if (key !== 'cycle-counter') continue
+      const id = 'agent.cycle-counter'
+      created.push(id)
+      expect(await ok(c, 'save_part_definition', { create: true, id, name, manifest, behavior })).toMatchObject({ id })
+      expect(getPackage(id)?.behavior).toBe(behavior)
+      const bad = 'oip Draft {\n  output ok: bool = "OK";\n  write ok = missing;\n}'
+      expect(await ok(c, 'check_part', { id, behavior: bad })).toMatchObject({
+        ok: false, diagnostics: [{ kind: 'load', code: 'unknown_name', message: expect.stringContaining('missing'), line: 3, column: 14 }],
+      })
+      expect(getPackage(id)?.behavior).toBe(behavior)
+    }
+    expect(await refused(c, 'get_part_sdk', { example: '../unknown' })).toContain('cycle-counter')
+    expect(await refused(c, 'get_part_sdk', { capabilities: 'oip', section: 'Params' })).toContain('only one')
+  })
+
   it('lists the guide, reads a section and finds a declaration', async () => {
     const c = ctx()
     const toc = (await ok(c, 'get_part_sdk')) as { sections: string[] }
@@ -74,43 +301,41 @@ describe('agent tools: the Part SDK', () => {
     expect(await ok(c, 'get_part_sdk', { symbol: 'zoneAge' })).toMatch(/PartContext\.zoneAge\n[\s\S]*zoneAge\(zone: string/)
     expect(await refused(c, 'get_part_sdk', { symbol: 'PartContext.nope' })).toMatch(/PartContext has no member 'nope' \(it has: dt, simTime, /)
     expect(await refused(c, 'get_part_sdk', { symbol: 'NoSuchThing' })).toMatch(/no declaration or member/)
-    const toc = (await ok(c, 'get_part_sdk')) as { large: Record<string, number> }
-    expect(toc.large['Geometry, tier by tier']).toBeGreaterThan(15000)
   })
 })
 
 describe('agent tools: part definitions', () => {
-  it('get_part_source reads a definition as its folder holds it, with its footprint and where it is used', async () => {
+  it('get_catalog with source reads a definition as its folder holds it, with its footprint and where it is used', async () => {
     const c = ctx()
-    const src = (await ok(c, 'get_part_source', { id: 'agent.lift' })) as Record<string, unknown>
+    const src = (await ok(c, 'get_catalog', { id: 'agent.lift', source: 'auto' })) as Record<string, unknown>
     expect(src).toMatchObject({ id: 'agent.lift', behavior: LIFT_BEHAVIOR, placed: [] })
     expect(src.kind).toMatch(/^built-in/)
     expect(src.manifest).toMatchObject({ id: 'agent.lift', geometry: { kind: 'rig' } })
     expect(src.footprint).toMatchObject({ length: 1, width: 1, top: 0.4 })
   })
 
-  it('get_part_source reads one piece, and outlines a definition too large to send whole', async () => {
+  it('get_catalog with source reads one piece, and outlines a definition too large to send whole', async () => {
     const c = ctx()
-    expect(await ok(c, 'get_part_source', { id: 'agent.lift', part: 'behavior' })).toBe(LIFT_BEHAVIOR)
-    expect(await ok(c, 'get_part_source', { id: 'agent.lift', part: 'behavior', lines: [2, 3] })).toBe(LIFT_BEHAVIOR.split('\n').slice(1, 3).join('\n'))
-    expect(await ok(c, 'get_part_source', { id: 'agent.lift', part: 'manifest' })).toMatchObject({ id: 'agent.lift', geometry: { kind: 'rig' } })
-    expect(await ok(c, 'get_part_source', { id: 'agent.lift', part: 'outline' })).toMatchObject({
+    expect(await ok(c, 'get_catalog', { id: 'agent.lift', source: 'behavior' })).toBe(LIFT_BEHAVIOR)
+    expect(await ok(c, 'get_catalog', { id: 'agent.lift', source: 'behavior', lines: [2, 3] })).toBe(LIFT_BEHAVIOR.split('\n').slice(1, 3).join('\n'))
+    expect(await ok(c, 'get_catalog', { id: 'agent.lift', source: 'manifest' })).toMatchObject({ id: 'agent.lift', geometry: { kind: 'rig' } })
+    expect(await ok(c, 'get_catalog', { id: 'agent.lift', source: 'outline' })).toMatchObject({
       manifest: { name: 'Agent Lift', geometry: { kind: 'rig', links: ['body (box)'], joints: [] } },
       behavior: { lines: 5, characters: LIFT_BEHAVIOR.length },
     })
-    expect(await refused(c, 'get_part_source', { id: 'agent.lift', lines: [1, 2] })).toMatch(/goes with part: 'behavior'/)
-    // a script past the limit: the default answer is the outline, and 'all' still sends it whole
+    expect(await refused(c, 'get_catalog', { id: 'agent.lift', lines: [1, 2] })).toMatch(/goes with source: 'behavior'/)
+    // a script past the limit: auto outlines it, and 'all' still sends it whole
     const long = LIFT_BEHAVIOR + `// ${'x'.repeat(30000)}\n`
-    await ok(c, 'edit_part_definition', { id: 'agent.lift', behavior: long })
-    const big = (await ok(c, 'get_part_source', { id: 'agent.lift' })) as { outline?: string; behavior: unknown }
-    expect(big.outline).toMatch(/part: 'behavior' reads the script/)
+    await ok(c, 'save_part_definition', { id: 'agent.lift', behavior: long })
+    const big = (await ok(c, 'get_catalog', { id: 'agent.lift', source: 'auto' })) as { outline?: string; behavior: unknown }
+    expect(big.outline).toMatch(/source: 'behavior' reads the script/)
     expect(big.behavior).toEqual({ lines: 6, characters: long.length })
-    expect(((await ok(c, 'get_part_source', { id: 'agent.lift', part: 'all' })) as { behavior: string }).behavior).toBe(long)
+    expect(((await ok(c, 'get_catalog', { id: 'agent.lift', source: 'all' })) as { behavior: string }).behavior).toBe(long)
   })
 
-  it('edit_part_definition changes a script by the text that differs and a rig by the link that differs', async () => {
+  it('save_part_definition changes a script by the text that differs and a rig by the link that differs', async () => {
     const c = ctx()
-    const r = (await ok(c, 'edit_part_definition', {
+    const r = (await ok(c, 'save_part_definition', {
       id: 'agent.lift',
       behaviorEdits: [
         { old: 'max: 2 }', new: 'max: 3 }' },
@@ -127,10 +352,10 @@ describe('agent tools: part definitions', () => {
     expect(now.behavior).toBe(LIFT_BEHAVIOR.replace('max: 2 }', 'max: 3 }').replace('step(ctx) {}', 'step(ctx) { ctx.clamp(0, 0, 1) }'))
     expect(now.geometry).toMatchObject({ links: [{ name: 'body', shape: { kind: 'box', size: [1, 0.4, 1] }, offset: [0, 0.5, 0] }, { name: 'post' }] })
     expect(c.store.getEditHistory().events).toHaveLength(1)
-    expect(await refused(c, 'edit_part_definition', { id: 'agent.lift', behaviorEdits: [{ old: 'no such text', new: '' }] })).toMatch(/behaviorEdits\[0\].old is not in the script/)
-    expect(await refused(c, 'edit_part_definition', { id: 'agent.lift', behaviorEdits: [{ old: 'e', new: '' }] })).toMatch(/occurs \d+ times/)
-    expect(await refused(c, 'edit_part_definition', { id: 'agent.lift', links: [{ name: 'bdy', offset: [0, 0, 0] }] })).toMatch(/the rig has no link 'bdy' \(it has: body, post\)/)
-    expect(await refused(c, 'edit_part_definition', { id: 'agent.lift', behavior: 'x', behaviorEdits: [{ old: 'a', new: 'b' }] })).toMatch(/not both/)
+    expect(await refused(c, 'save_part_definition', { id: 'agent.lift', behaviorEdits: [{ old: 'no such text', new: '' }] })).toMatch(/behaviorEdits\[0\].old is not in the script/)
+    expect(await refused(c, 'save_part_definition', { id: 'agent.lift', behaviorEdits: [{ old: 'e', new: '' }] })).toMatch(/occurs \d+ times/)
+    expect(await refused(c, 'save_part_definition', { id: 'agent.lift', links: [{ name: 'bdy', offset: [0, 0, 0] }] })).toMatch(/the rig has no link 'bdy' \(it has: body, post\)/)
+    expect(await refused(c, 'save_part_definition', { id: 'agent.lift', behavior: 'x', behaviorEdits: [{ old: 'a', new: 'b' }] })).toMatch(/not both/)
     // check_part takes the same pieces and keeps nothing
     const draft = (await ok(c, 'check_part', { id: 'agent.lift', links: [{ name: 'post', shape: null }] })) as { ok: boolean }
     expect(draft.ok).toBe(false)
@@ -186,23 +411,25 @@ describe('agent tools: part definitions', () => {
     expect(c.store.getEditHistory().events).toHaveLength(0)
   })
 
-  it('create_part adds a checked definition to the library, then add_part places it', async () => {
+  it('save_part_definition creates a checked definition, refuses typo ids without create, then apply_edits places it', async () => {
     const c = ctx()
-    const r = (await ok(c, 'create_part', { name: 'Lift Table', behavior: LIFT_BEHAVIOR })) as { id: string; footprint: Record<string, number> }
+    const r = (await ok(c, 'save_part_definition', { name: 'Lift Table', behavior: LIFT_BEHAVIOR })) as { id: string; footprint: Record<string, number> }
     created.push(r.id)
     expect(r.id).toBe('user.lift-table')
+    expect(getPackage(r.id)?.behavior).toBe(LIFT_BEHAVIOR)
     expect(r.footprint).toMatchObject({ length: 0.6, top: 0.6 })
     expect(c.store.getState().userPackages.map((p) => p.id)).toContain('user.lift-table')
-    await ok(c, 'add_part', { package: 'user.lift-table', position: [0, 0, 0] })
-    expect(await refused(c, 'create_part', { name: 'Again', id: 'user.lift-table' })).toMatch(/already exists/)
-    expect(await refused(c, 'create_part', { name: 'Bad', behavior: 'definePart({ step() { Date.now() } })' })).toMatch(/was not kept:\n- determinism/)
-    expect(await refused(c, 'create_part', { name: 'Owned', manifest: { assets: [] } })).toMatch(/'assets' is the app's to write/)
+    await edit(c, { op: 'add', package: 'user.lift-table', position: [0, 0, 0] })
+    expect(await refused(c, 'save_part_definition', { create: true, name: 'Again', id: 'user.lift-table' })).toMatch(/already exists/)
+    expect(await refused(c, 'save_part_definition', { id: 'user.typo-id', behavior: LIFT_BEHAVIOR })).toMatch(/no part definition/)
+    expect(await refused(c, 'save_part_definition', { name: 'Bad', behavior: 'definePart({ step() { Date.now() } })' })).toMatch(/was not kept:\n- determinism/)
+    expect(await refused(c, 'save_part_definition', { name: 'Owned', manifest: { assets: [] } })).toMatch(/'assets' is the app's to write/)
   })
 
-  it("edit_part_definition is one undo step, and a built-in becomes this project's own version", async () => {
+  it("save_part_definition edit is one undo step, and a built-in becomes this project's own version", async () => {
     const c = ctx()
     const behavior = LIFT_BEHAVIOR.replace("height: { type: 'number', default: 0.5, min: 0, max: 2 }", "height: { type: 'number', default: 0.5, min: 0, max: 2 }, speed: { type: 'number', default: 1 }")
-    const r = (await ok(c, 'edit_part_definition', { id: 'agent.lift', behavior, manifest: { name: 'Lift 2' } })) as { params: Record<string, unknown>; note?: string }
+    const r = (await ok(c, 'save_part_definition', { id: 'agent.lift', behavior, manifest: { name: 'Lift 2' } })) as { params: Record<string, unknown>; note?: string }
     expect(r.params).toEqual(['height', 'speed'])
     expect(r.note).toMatch(/its own version/)
     expect(getPackage('agent.lift')?.name).toBe('Lift 2')
@@ -210,20 +437,20 @@ describe('agent tools: part definitions', () => {
     expect(c.store.getEditHistory().events.at(-1)?.label).toBe('Agent: edit part Lift 2')
     c.store.undo()
     expect(getPackage('agent.lift')?.behavior).toBe(LIFT_BEHAVIOR)
-    expect(await refused(c, 'edit_part_definition', { id: 'agent.lift', behavior: 'definePart(' })).toMatch(/was not kept/)
-    expect(await refused(c, 'edit_part_definition', { id: 'agent.lift' })).toMatch(/give a change/)
+    expect(await refused(c, 'save_part_definition', { id: 'agent.lift', behavior: 'definePart(' })).toMatch(/was not kept/)
+    expect(await refused(c, 'save_part_definition', { id: 'agent.lift' })).toMatch(/give a change/)
   })
 
-  it('import_model fits a part that is just the model, and measures any other against its footprint', async () => {
+  it('import_asset fits a part that is just the model, and measures any other against its footprint', async () => {
     // a tracked part asset: 0.5 x 0.136 x 0.5 m, its underside at y -0.105 in its own frame
     const bytes = new Uint8Array(readFileSync(new URL('../../../public/part-assets/929d5eae36c065f460ac5bb80c287977bcf7c7d5596680a56ab2946d483cdb32.glb', import.meta.url)))
     const shell = { readModel: async () => ({ name: 'm.glb', bytes }) }
     const c = { ...ctx(), shell }
     // the default new part: one 0.6 m box node at y 0.3. The model replaces it whole, so the part is fitted to it:
     // it stands on the floor, with bounds and a collider of its size
-    const single = (await ok(c, 'create_part', { name: 'Single' })) as { id: string }
+    const single = (await ok(c, 'save_part_definition', { name: 'Single' })) as { id: string }
     created.push(single.id)
-    const r0 = (await ok(c, 'import_model', { id: single.id, link: 'body', path: 'C:/m.glb' })) as { fitted?: boolean; model: { min: number[] }; boundsHint?: string }
+    const r0 = (await ok(c, 'import_asset', { id: single.id, link: 'body', path: 'C:/m.glb' })) as { fitted?: boolean; model: { min: number[] }; boundsHint?: string }
     expect(r0.fitted).toBe(true)
     expect(r0.model.min[1]).toBeCloseTo(0, 3)
     expect(r0.boundsHint).toBeUndefined()
@@ -231,7 +458,7 @@ describe('agent tools: part definitions', () => {
     expect(geometry.links.map((l) => l.name)).toEqual(['body', 'collider'])
     expect(geometry.bounds?.top).toBeCloseTo(0.136, 2)
     // a part with more than the model is the author's arrangement: left as it is, and measured against its footprint
-    const loose = (await ok(c, 'create_part', {
+    const loose = (await ok(c, 'save_part_definition', {
       name: 'Loose',
       manifest: {
         geometry: {
@@ -247,29 +474,29 @@ describe('agent tools: part definitions', () => {
       },
     })) as { id: string }
     created.push(loose.id)
-    const r1 = (await ok(c, 'import_model', { id: loose.id, link: 'body', path: 'C:/m.glb' })) as { fitted?: boolean; model: { min: number[]; max: number[] }; boundsHint?: string }
+    const r1 = (await ok(c, 'import_asset', { id: loose.id, link: 'body', path: 'C:/m.glb' })) as { fitted?: boolean; model: { min: number[]; max: number[] }; boundsHint?: string }
     expect(r1.fitted).toBeUndefined()
     expect(r1.model.min[1]).toBeCloseTo(0.195, 2)
     expect(r1.boundsHint).toMatch(/underside is at y 0\.195/)
     // a part whose link and bounds already fit the model gets no hint
-    const fitted = (await ok(c, 'create_part', {
+    const fitted = (await ok(c, 'save_part_definition', {
       name: 'Fitted',
       manifest: { geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [0.5, 0.14, 0.5] }, offset: [0, 0.105, 0] }], joints: [], bounds: { length: 0.5, width: 0.5, top: 0.14 } } },
     })) as { id: string }
     created.push(fitted.id)
-    const r2 = (await ok(c, 'import_model', { id: fitted.id, link: 'body', path: 'C:/m.glb' })) as { boundsHint?: string }
+    const r2 = (await ok(c, 'import_asset', { id: fitted.id, link: 'body', path: 'C:/m.glb' })) as { boundsHint?: string }
     expect(r2.boundsHint).toBeUndefined()
   })
 
-  it('import_model needs the desktop shell, and names the links a part has', async () => {
+  it('import_asset needs the desktop shell, and names the links a part has', async () => {
     const c = ctx()
-    expect(await refused(c, 'import_model', { id: 'agent.lift', link: 'body', path: 'C:/m.glb' })).toMatch(/needs the desktop app/)
+    expect(await refused(c, 'import_asset', { id: 'agent.lift', link: 'body', path: 'C:/m.glb' })).toMatch(/needs the desktop app/)
     const shell = { readModel: async () => ({ error: 'unused' }) }
-    expect(await refused({ ...c, shell }, 'import_model', { id: 'agent.lift', link: 'deck', path: 'C:/m.glb' })).toMatch(/no link 'deck' \(it has: body\)/)
-    expect(await refused({ ...c, shell }, 'import_model', { id: 'agent.lift', link: 'body', path: 'C:/m.glb' })).toBe('unused')
+    expect(await refused({ ...c, shell }, 'import_asset', { id: 'agent.lift', link: 'deck', path: 'C:/m.glb' })).toMatch(/no link 'deck' \(it has: body\)/)
+    expect(await refused({ ...c, shell }, 'import_asset', { id: 'agent.lift', link: 'body', path: 'C:/m.glb' })).toBe('unused')
   })
 
-  it('import_model makes a sim-ready .glb a new part when no part is named', async () => {
+  it('import_asset makes a sim-ready .glb a new part when no part is named', async () => {
     // the tracked asset, its JSON chunk rewritten: the scene says it is sim-ready, its first node is a beam
     const source = new Uint8Array(readFileSync(new URL('../../../public/part-assets/929d5eae36c065f460ac5bb80c287977bcf7c7d5596680a56ab2946d483cdb32.glb', import.meta.url)))
     const json = parseGlb(source).json
@@ -277,7 +504,7 @@ describe('agent tools: part definitions', () => {
     json.nodes[json.scenes[json.scene ?? 0].nodes[0]].extras = { oip: { link: 'eye', beam: { range: 0.5 } } }
     const bytes = withGlbJson(source, json)
     const c = { ...ctx(), shell: { readModel: async () => ({ name: 'crate.glb', bytes }) } }
-    const r = (await ok(c, 'import_model', { path: 'C:/crate.glb' })) as { id: string; name: string; handles: { beams: string[] } }
+    const r = (await ok(c, 'import_asset', { path: 'C:/crate.glb' })) as { id: string; name: string; handles: { beams: string[] } }
     created.push(r.id)
     expect(r.name).toBe('Ready crate')
     expect(r.handles.beams).toEqual(['eye'])
@@ -286,16 +513,16 @@ describe('agent tools: part definitions', () => {
     expect((pkg.geometry as { links: { name: string }[] }).links.map((l) => l.name)).toEqual(['body', 'eye'])
     // a plain model with no part named is refused, and one of the two names alone too
     const plain = { ...ctx(), shell: { readModel: async () => ({ name: 'm.glb', bytes: source }) } }
-    expect(await refused(plain, 'import_model', { path: 'C:/m.glb' })).toMatch(/not sim-ready/)
-    expect(await refused(plain, 'import_model', { id: 'agent.lift', path: 'C:/m.glb' })).toMatch(/give both id and link/)
+    expect(await refused(plain, 'import_asset', { path: 'C:/m.glb' })).toMatch(/not sim-ready/)
+    expect(await refused(plain, 'import_asset', { id: 'agent.lift', path: 'C:/m.glb' })).toMatch(/give both id and link/)
   })
 
-  it('import_model refuses a .glb that is not a model, and changes nothing', async () => {
+  it('import_asset refuses a .glb that is not a model, and changes nothing', async () => {
     const shell = { readModel: async () => ({ name: 'm.glb', bytes: new TextEncoder().encode('a text file renamed to .glb') }) }
     const c = { ...ctx(), shell }
     const before = getPackage('agent.lift')
     const steps = c.store.getEditHistory().events.length
-    expect(await refused(c, 'import_model', { id: 'agent.lift', link: 'body', path: 'C:/m.glb' })).toMatch(/m\.glb is not a model this importer can read/)
+    expect(await refused(c, 'import_asset', { id: 'agent.lift', link: 'body', path: 'C:/m.glb' })).toMatch(/m\.glb is not a model this importer can read/)
     expect(getPackage('agent.lift')).toBe(before)
     expect(c.store.getEditHistory().events.length).toBe(steps)
   })
@@ -307,39 +534,39 @@ describe('agent tools: the program by POU', () => {
   it('lists, reads, replaces, adds and deletes one POU, each as one undo step', async () => {
     const c = ctx()
     await ok(c, 'set_program', { source: PROGRAM })
-    expect(await ok(c, 'list_pous')).toEqual([
+    expect(await ok(c, 'get_program', { pou: 'list' })).toEqual([
       { name: 'Lane', language: 'st', lines: 5 },
       { name: 'Main', language: 'st', lines: 6 },
     ])
-    expect(await ok(c, 'get_pou', { name: 'main' })).toMatch(/^PROGRAM Main/)
-    const edited = (await ok(c, 'set_pou', { name: 'Main', source: 'PROGRAM Main\nVAR\n  Run : BOOL;\nEND_VAR\nRun := FALSE;\nEND_PROGRAM' })) as { pous: string[]; problems: unknown[] }
+    expect(await ok(c, 'get_program', { pou: 'main' })).toMatch(/^PROGRAM Main/)
+    const edited = (await ok(c, 'set_program', { pou: 'Main', source: 'PROGRAM Main\nVAR\n  Run : BOOL;\nEND_VAR\nRun := FALSE;\nEND_PROGRAM' })) as { pous: string[]; problems: unknown[] }
     expect(edited).toEqual({ pous: ['Lane', 'Main'], problems: [] })
     expect(c.store.getState().stProgram).toMatch(/END_FUNCTION_BLOCK\n\nPROGRAM Main[\s\S]*Run := FALSE;/)
     expect(c.store.getEditHistory().events.at(-1)?.label).toBe('Agent: edit Main')
-    await ok(c, 'set_pou', { name: 'Limits', source: 'TYPE\n  Level : INT;\nEND_TYPE', before: 'Lane' })
-    expect(((await ok(c, 'list_pous')) as { name: string }[]).map((p) => p.name)).toEqual(['type', 'Lane', 'Main'])
-    await ok(c, 'set_pou', { name: 'type', source: '' })
-    expect(((await ok(c, 'list_pous')) as { name: string }[]).map((p) => p.name)).toEqual(['Lane', 'Main'])
+    await ok(c, 'set_program', { pou: 'Limits', source: 'TYPE\n  Level : INT;\nEND_TYPE', before: 'Lane' })
+    expect(((await ok(c, 'get_program', { pou: 'list' })) as { name: string }[]).map((p) => p.name)).toEqual(['type', 'Lane', 'Main'])
+    await ok(c, 'set_program', { pou: 'type', source: '' })
+    expect(((await ok(c, 'get_program', { pou: 'list' })) as { name: string }[]).map((p) => p.name)).toEqual(['Lane', 'Main'])
     c.store.undo()
-    expect(((await ok(c, 'list_pous')) as { name: string }[]).map((p) => p.name)).toEqual(['type', 'Lane', 'Main'])
-    expect(await refused(c, 'get_pou', { name: 'Nope' })).toMatch(/the POUs are: type, Lane, Main/)
+    expect(((await ok(c, 'get_program', { pou: 'list' })) as { name: string }[]).map((p) => p.name)).toEqual(['type', 'Lane', 'Main'])
+    expect(await refused(c, 'get_program', { pou: 'Nope' })).toMatch(/the POUs are: type, Lane, Main/)
   })
 
   it('adds a new POU above the code outside every POU, where a declaration can go', async () => {
     const c = ctx()
     await ok(c, 'set_program', { source: 'VAR\n  Run : BOOL;\nEND_VAR\nRun := TRUE;\n' })
-    const r = (await ok(c, 'set_pou', { name: 'Debounce', source: 'FUNCTION_BLOCK Debounce\nVAR_INPUT\n  In : BOOL;\nEND_VAR\nEND_FUNCTION_BLOCK' })) as { pous: string[]; problems: unknown[] }
+    const r = (await ok(c, 'set_program', { pou: 'Debounce', source: 'FUNCTION_BLOCK Debounce\nVAR_INPUT\n  In : BOOL;\nEND_VAR\nEND_FUNCTION_BLOCK' })) as { pous: string[]; problems: unknown[] }
     expect(r).toEqual({ pous: ['Debounce', 'program'], problems: [] })
   })
 
-  it('places a compile error in its POU, and check_program keeps nothing', async () => {
+  it('places a compile error in its POU, and get_program checkSource keeps nothing', async () => {
     const c = ctx()
     await ok(c, 'set_program', { source: PROGRAM })
-    const bad = (await ok(c, 'set_pou', { name: 'Main', source: 'PROGRAM Main\nVAR\n  Run : BOOL;\nEND_VAR\nRun := ;\nEND_PROGRAM' })) as { problems: Record<string, unknown>[] }
+    const bad = (await ok(c, 'set_program', { pou: 'Main', source: 'PROGRAM Main\nVAR\n  Run : BOOL;\nEND_VAR\nRun := ;\nEND_PROGRAM' })) as { problems: Record<string, unknown>[] }
     expect(bad.problems.find((p) => p.severity === 'error')).toMatchObject({ pou: 'Main', pouLine: 5 })
     c.store.undo()
     const program = c.store.getState().stProgram
-    const checked = (await ok(c, 'check_program', { source: 'VAR\n  X : INT;\nEND_VAR\nX := ;\n' })) as { ok: boolean; problems: { line?: number }[] }
+    const checked = (await ok(c, 'get_program', { checkSource: 'VAR\n  X : INT;\nEND_VAR\nX := ;\n' })) as { ok: boolean; problems: { line?: number }[] }
     expect(checked.ok).toBe(false)
     expect(checked.problems.some((p) => p.line === 4)).toBe(true)
     expect(c.store.getState().stProgram).toBe(program)
@@ -347,19 +574,36 @@ describe('agent tools: the program by POU', () => {
 })
 
 describe('agent tools: scene groups, history and tests', () => {
-  it('duplicate_parts copies a group by an offset, as one undo step', async () => {
+  it('apply_edits duplicate copies a group by an offset, as one undo step', async () => {
     const c = ctx()
-    const { id } = (await ok(c, 'add_part', { package: 'agent.lift', position: [0, 0, 0] })) as { id: string }
-    const r = (await ok(c, 'duplicate_parts', { ids: [id], offset: [0, 0, 3] })) as { copies: Record<string, string> }
+    const { id } = (await edit(c, { op: 'add', package: 'agent.lift', position: [0, 0, 0] })) as { id: string }
+    const r = (await edit(c, { op: 'duplicate', ids: [id], offset: [0, 0, 3] })) as { copies: Record<string, string> }
     const copy = c.store.getState().scene.parts.find((p) => p.id === r.copies[id]) as SdkPart
     expect(copy.position).toEqual([0, 0, 3])
     expect(c.store.getEditHistory().events.at(-1)?.label).toBe('Agent: duplicate part')
-    expect(await refused(c, 'duplicate_parts', { ids: ['ghost'], offset: [1, 0, 0] })).toMatch(/no part "ghost"/)
+    expect(await refusedEdit(c, { op: 'duplicate', ids: ['ghost'], offset: [1, 0, 0] })).toMatch(/no part "ghost"/)
+  })
+
+  it('apply_edits duplicate copies the attached controller instance with its ports in one agent undo step', async () => {
+    const c = ctx()
+    const { id } = await edit(c, { op: 'add', package: 'agent.lift', position: [0, 0, 0] }) as { id: string }
+    const source = 'PROGRAM MoveLift\nVAR_OUTPUT Done : BOOL; END_VAR\nDone := TRUE;\nEND_PROGRAM'
+    const program = { name: 'Lift', type: 'MoveLift', machineRoot: id, ports: [{ name: 'Control', signals: [{ name: 'Ready', variable: 'Done' }] }] }
+    c.store.commitProgram('Attach lift', { source, controller: { tasks: [], programs: [program] } })
+    const args = { op: 'duplicate', ids: [id], offset: [2, 0, 0] }
+    expect(await refusedEdit(c, { ...args, tagSuffix: '_other' })).toMatch(/own PLC instance/)
+    expect(await refusedEdit(c, { ...args, rename: { Done: 'Finished' } })).toMatch(/own PLC instance/)
+    const { copies } = await edit(c, args) as { copies: Record<string, string> }
+    expect(c.store.getState().controller?.programs).toEqual([program, { ...program, machineRoot: copies[id], name: 'Lift_2' }])
+    expect(c.store.getState().stProgram).toBe(source)
+    await ok(c, 'undo')
+    expect(c.store.getState().scene.parts).toHaveLength(1)
+    expect(c.store.getState().controller?.programs).toEqual([program])
   })
 
   it("undo takes back the agent's own step and refuses the user's", async () => {
     const c = ctx()
-    await ok(c, 'add_part', { package: 'agent.lift', position: [0, 0, 0] })
+    await edit(c, { op: 'add', package: 'agent.lift', position: [0, 0, 0] })
     expect(await ok(c, 'undo')).toEqual({ undone: 'Agent: place Agent Lift' })
     expect(c.store.getState().scene.parts).toHaveLength(0)
     expect(await ok(c, 'undo', { redo: true })).toEqual({ redone: 'Agent: place Agent Lift' })
@@ -369,11 +613,11 @@ describe('agent tools: scene groups, history and tests', () => {
     expect(c.store.getState().scene.parts[0]?.position).toEqual([1, 0, 0])
   })
 
-  it('delete_test drops a kept test by name', async () => {
+  it('manage_test delete drops a kept test by name', async () => {
     const c = ctx()
-    await ok(c, 'save_test', { spec: { name: 'runs', duration: 1, checks: [{ tag: 'Run', at: 1, equals: true }] } })
-    expect(await ok(c, 'delete_test', { name: 'runs' })).toEqual({ tests: [] })
-    expect(await refused(c, 'delete_test', { name: 'runs' })).toMatch(/no test named 'runs'/)
+    await ok(c, 'manage_test', { action: 'save', spec: { name: 'runs', duration: 1, checks: [{ tag: 'Run', at: 1, equals: true }] } })
+    expect(await ok(c, 'manage_test', { action: 'delete', name: 'runs' })).toEqual({ tests: [] })
+    expect(await refused(c, 'manage_test', { action: 'delete', name: 'runs' })).toMatch(/no test named 'runs'/)
   })
 })
 
@@ -405,6 +649,21 @@ describe('agent tools: seeing the scene', () => {
     }
   })
 
+  it("capture_view with time routes through recording.capture", async () => {
+    vi.stubGlobal('window', { innerWidth: 1280, innerHeight: 720 })
+    try {
+      const capturedAt: number[] = []
+      const recording = { capture: async (time: number, fn: () => Promise<unknown>) => (capturedAt.push(time), fn()) }
+      const shell = { capture: async () => ({ data: 'AA==', mimeType: 'image/jpeg' }) }
+      const c = { ...ctx({ recording, plcFault: null } as unknown as AgentController), shell }
+      const r = (await ok(c, 'capture_view', { time: 2.5, from: 'window' })) as unknown as AgentImageResult
+      expect(capturedAt).toEqual([2.5])
+      expect(r.images).toHaveLength(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('get_cargo lists the last frame’s bodies with their tilt and heading, filtered to a box', async () => {
     const tipped = Math.SQRT1_2 // 90° about X
     const s = Math.sin(Math.PI / 8) // 45° about Y
@@ -429,11 +688,48 @@ describe('agent tools: seeing the scene', () => {
     const near = (await ok(c, 'get_cargo', { within: { min: [0, 0, -1], max: [2, 2, 1] } })) as { count: number }
     expect(near.count).toBe(1)
   })
+})
 
-  it('an image result keeps its info apart from its images', () => {
-    const r = new AgentImageResult({ from: 'iso' }, [{ data: 'AA==', mimeType: 'image/jpeg' }])
-    expect(r.info).toEqual({ from: 'iso' })
-    expect(r.images).toHaveLength(1)
+describe('agent tools: checkSequence worker sandbox', () => {
+  const { name, manifest, behavior, sequence } = oipScriptExample('cycle-counter')
+  const pkg = buildPackage({ ...manifest, id: 'agent.worker', name }, behavior)
+
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('routes a cloned draft through the project test worker and returns only a summary', async () => {
+    const terminate = vi.fn()
+    const scope = {
+      onmessage: undefined as undefined | ((event: { data: PartSequenceAsk }) => void),
+      postMessage: (_result: PartSequenceReply) => {},
+    }
+    vi.stubGlobal('self', scope)
+    await import('../project/projectTests.worker')
+    vi.stubGlobal('Worker', class {
+      onmessage!: (event: { data: PartSequenceReply }) => void
+      terminate = terminate
+      postMessage(ask: PartSequenceAsk) {
+        scope.postMessage = result => this.onmessage({ data: result })
+        scope.onmessage!({ data: structuredClone(ask) })
+      }
+    })
+    const reply = await checkSequence(pkg, sequence)
+    expect(reply).toMatchObject({ steps: 66, checkpoints: sequence.length, failures: [], omitted: 0 })
+    expect(reply).not.toHaveProperty('samples')
+    expect(terminate).toHaveBeenCalledOnce()
+  })
+
+  it('terminates a failed worker and never retries part execution on the page', async () => {
+    const terminate = vi.fn()
+    vi.stubGlobal('Worker', class {
+      onerror!: () => void
+      terminate = terminate
+      postMessage() { this.onerror() }
+    })
+    expect(await checkSequence(pkg, sequence)).toEqual({ failures: ['The worker running the part check stopped'] })
+    expect(terminate).toHaveBeenCalledOnce()
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('Worker', undefined)
+    expect(await checkSequence(pkg, sequence)).toEqual({ failures: ['Could not start the part check worker'] })
   })
 })
 

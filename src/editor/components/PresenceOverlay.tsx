@@ -146,7 +146,7 @@ export function PresenceOverlay({ view, store }: { view: IRenderView; store: Pic
       // name are left out: the followed camera eases toward their 10 Hz view, so it trails their pilot pose, and a
       // peer walking forward would otherwise have their own capsule in front of the follower's lens.
       const s = store.getState()
-      const lens = s.liveTarget && !s.liveViewDetached && s.mode !== 'pilot' && !view.isVRPresenting() ? s.liveTarget.who : null
+      const lens = s.liveTarget && !s.liveViewDetached && s.mode !== 'pilot' && !view.isVRPresenting?.() ? s.liveTarget.who : null
 
       const live = new Set<string>()
       // peer pilot poses to reconcile into in-world 3D capsule avatars (collected this frame)

@@ -2,8 +2,7 @@
   The editor's stylesheet, split by area under ./styles/. ORDER IS THE CASCADE: these files are the
   one original sheet cut at rule boundaries, so a later file still wins a tie against an earlier one.
   Add a rule to the file for its area, and don't reorder the list. The head of styles/base.css has
-  the appearance rules (every colour a token or a light-dark()); appearance.test.ts and
-  bootSkeleton.test.ts read this list and the files it names, in this order.
+  the appearance rules. bootSkeleton.test.ts reads these files in import order.
 */
 @import './styles/base.css';
 @import './styles/docks.css';

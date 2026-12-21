@@ -3,7 +3,7 @@
 // Loaded only when a run uses it (editor/links/externalPlc.ts DeferredLink), with the protocol it carries
 // (plc/link/slmpClient.ts), so nothing of SLMP reaches the first frame.
 //
-// The same lifecycle as the S7 session's, both on clientLink.ts SocketLink: connect to the CPU, then one cycle
+// Hosts without native polling use the S7 session's SocketLink lifecycle: connect to the CPU, then one cycle
 // every CLIENT_POLL_MS - write what the parts report, read what the PLC drives - for as long as the run lasts,
 // with its retries and watchdog. SLMP has no session to set up: the first request goes out on a fresh
 // connection. An answer is matched to its request by their order (the protocol carries no id), which
@@ -12,14 +12,23 @@
 // A refused request is not a lost connection: the CPU answers with an end code, the connection stays up, so
 // the link keeps it, says why in the dock, and asks again once a second rather than fifty times.
 
-import { describeSlmpPoint, slmpDrivenTags, slmpEndpoint } from '../../core/io/slmpIo'
+import { describeSlmpPoint, slmpDrivenTags, slmpEndpoint, SLMP_DEVICES } from '../../core/io/slmpIo'
 import type { SlmpClientIo } from '../../core/io/slmpIo'
 import { describeSlmpStats, SlmpError, SlmpPoller, SlmpStream } from '../../plc/link/slmpClient'
 import { CLIENT_ANSWER_MS, CLIENT_POLL_MS, CLIENT_RETRY_MS, SocketLink } from './clientLink'
 import type { ExternalPlcStatus, PlcIoHost } from './externalPlc'
+import { NativePollLink } from './nativePollLink'
+
+export function slmpSession(host: PlcIoHost, io: SlmpClientIo, problems: string[], onChange: () => void) {
+  if (!host.poll) return new ExternalPlcSlmpSession(host, io, problems, onChange)
+  const points = io.points.map(p => ({ ...p, code: SLMP_DEVICES[p.device].code }))
+  return new NativePollLink(host.poll, () => host.close(), { ...io, points }, io.points.map(describeSlmpPoint), problems, onChange,
+    s => describeSlmpStats({ reads: s.requests[0x0401] ?? 0, writes: s.requests[0x1401] ?? 0, refused: s.exceptions }))
+}
 
 export class ExternalPlcSlmpSession extends SocketLink<SlmpPoller> {
   readonly driven: string[]
+  private readonly descriptions: string[]
   private stream: SlmpStream | null = null
   /** requests this connection sent: SLMP answers in order, and the stream matches them by this key */
   private key = 0
@@ -35,6 +44,7 @@ export class ExternalPlcSlmpSession extends SocketLink<SlmpPoller> {
   ) {
     super(host, new SlmpPoller(io), { host: io.host, port: io.port }, onChange, now)
     this.driven = slmpDrivenTags(io)
+    this.descriptions = io.points.map(describeSlmpPoint)
   }
 
   protected get endpoint(): string {
@@ -94,7 +104,7 @@ export class ExternalPlcSlmpSession extends SocketLink<SlmpPoller> {
       masters: this.masters(),
       requests: describeSlmpStats(this.poller.stats),
       driven: this.driven,
-      points: this.io.points.map(describeSlmpPoint),
+      points: this.descriptions,
       problems: this.problems,
     }
   }

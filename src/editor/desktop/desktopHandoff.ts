@@ -1,5 +1,5 @@
 // The desktop app's half of a hand-over (collab/handoff.ts): a browser's Open in Desktop App sent its project, and
-// the shell booted this window at `?handoff=<secret>` (apps/desktop/deepLink.cjs). Take the project, ask, and
+// the shell booted this window at `?handoff=<secret>`. Take the project, ask, and
 // import it exactly as File > Import Project would: it opens as a new project, and the one open now is filed under
 // Projects first.
 //

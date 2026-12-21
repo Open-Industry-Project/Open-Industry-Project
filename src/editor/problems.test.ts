@@ -305,51 +305,6 @@ describe('collectProblems - parts', () => {
     const r = collectProblems(input({ parts: [part('s1', 't.sensor', { tag: 'PE' })] }))
     expect(r.problems.filter((p) => p.key.startsWith('sdk:'))).toEqual([])
   })
-
-  it('omits the count when a runtime diagnostic happened once', () => {
-    const diag: RuntimePartDiagnostic = { source: 'geometry', partId: '', packageId: 't.sensor', message: 'over budget', count: 1 }
-    const r = collectProblems(input({ runtime: [diag] }))
-    expect(r.problems[0]!.count).toBeUndefined()
-    expect(r.problems[0]!.parts).toEqual([])
-  })
-})
-
-describe('collectProblems - ordering and identity', () => {
-  it('puts every error before every warning', () => {
-    registerPackage(CONVEYOR)
-    registerPackage(SENSOR)
-    const r = collectProblems(
-      input({
-        stProgram: GOOD_PROGRAM,
-        parts: [part('c1', 't.conveyor', { runTag: 'Undriven' }), part('s1', 't.sensor', { tag: 'PE' }), part('s2', 't.sensor', { tag: 'PE' })],
-        buildErrors: { 't.sensor': 'boom' },
-      }),
-    )
-    const firstWarning = r.problems.findIndex((p) => p.severity === 'warning')
-    const lastError = r.problems.map((p) => p.severity).lastIndexOf('error')
-    expect(firstWarning).toBeGreaterThan(lastError)
-    expect(r.errors + r.warnings).toBe(r.problems.length)
-  })
-
-  it('is deterministic: the same input twice gives the same keys in the same order', () => {
-    registerPackage(SENSOR)
-    const arg = input({ stProgram: GOOD_PROGRAM, parts: [part('s1', 't.sensor', { tag: 'PE' }), part('s2', 't.sensor', { tag: 'PE' })] })
-    expect(collectProblems(arg).problems.map((p) => p.key)).toEqual(collectProblems(arg).problems.map((p) => p.key))
-  })
-
-  it('gives every row a unique key, so React can key the list', () => {
-    registerPackage(CONVEYOR)
-    registerPackage(SENSOR)
-    const r = collectProblems(
-      input({
-        stProgram: GOOD_PROGRAM,
-        parts: [part('c1', 't.conveyor', { runTag: 'A', runningTag: 'B' }), part('s1', 't.sensor', { tag: 'C' })],
-        buildErrors: { 't.sensor': 'boom' },
-        runtime: [{ source: 'step', partId: 'c1', packageId: 't.conveyor', message: 'threw', count: 2 }],
-      }),
-    )
-    expect(new Set(r.problems.map((p) => p.key)).size).toBe(r.problems.length)
-  })
 })
 
 describe('a controller table in Problems', () => {

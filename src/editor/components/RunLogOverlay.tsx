@@ -87,7 +87,7 @@ export function RunLogOverlay({ store, sim }: { store: EditorStore; sim: SimClie
       dpr: window.devicePixelRatio,
       cores: navigator.hardwareConcurrency ?? null,
       isolated: window.crossOriginIsolated,
-      jolt: sim.joltInfo,
+      physics: sim.physicsInfo,
       stepStats: sim.stepStats,
       running: s.running,
       paused: s.paused,

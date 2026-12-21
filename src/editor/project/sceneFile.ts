@@ -1,5 +1,5 @@
 // Shared scene file/lifecycle actions, so the toolbar buttons and the native desktop menu
-// (apps/desktop) drive the exact same code paths. Pure of any React/DOM-ref state: they take
+// (apps/native) drive the exact same code paths. Pure of any React/DOM-ref state: they take
 // the store/state and do their work, so both entry points behave the same.
 
 import { blankScene, serializeScene, validateScene } from '../../core/scene/scene'

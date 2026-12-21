@@ -14,6 +14,7 @@ import { surfaceAlignPose } from '../../core/snap/snapSurfacePose'
 import type { SnapCandidate, SnapPose } from '../../core/snap/snapFeatures'
 import { withSnapPose } from '../../core/snap/snapCommit'
 import type { EditorController } from '../controller'
+import { focusNoteText } from '../sceneNotes'
 
 // --- placement -----------------------------------------------------------
 
@@ -23,6 +24,16 @@ export interface PlacingPreview {
   /** pointer position the preview was computed for */
   clientX: number
   clientY: number
+}
+
+interface PlacingSession {
+  id: string
+  type: PartType
+  base: SceneJSON
+  staged: SceneJSON | null
+  exclude: ReadonlySet<string>
+  reading?: boolean
+  next?: () => void
 }
 
 /** A placement in progress: the staging session, the preview under the cursor, what is being placed, its yaw. */
@@ -35,7 +46,7 @@ export class PlacementState {
    * streamed (identity-tracked so an external edit - undo, a collab peer - is distinguishable from
    * our own stream), and `exclude` is the self-exclusion set every placement raycast/snap takes.
    */
-  session: { id: string; type: PartType; base: SceneJSON; staged: SceneJSON | null; exclude: ReadonlySet<string> } | null = null
+  session: PlacingSession | null = null
   /** the last preview computed under the cursor (a click commits it if the pointer has not moved) */
   preview: PlacingPreview | null = null
   /** package id for a custom-part placement in flight; read by computePlacing's custom-part branch */
@@ -112,6 +123,11 @@ export function computePlacing(pl: PlacementState, ec: PlacementDeps, type: Part
   // the scroll angle spinning on top - so a part can be placed straight onto a wall, a flank, or an
   // inclined bed from the catalog. Declared snap still evaluates after either path; N / Shift+N are the snap kill-switches, not Alt.
   const surface = ec.view.surfaceAt(clientX, clientY, session.exclude)
+  if (draft.type === 'annotation') {
+    const tag = ec.store.getState().placingNoteTag
+    if (tag) draft.params = { ...draft.params, tag, text: tag, icon: 'none', decimals: 2 }
+    if (surface?.partId) draft.parent = surface.partId
+  }
   if (alt && surface) {
     const plane = ec.trueSurfaceOf(surface)
     const aligned = surfaceAlignPose(draft, plane.point, plane.normal, ec.surfaceAlignAxis, pl.angle)
@@ -180,6 +196,9 @@ export function placePart(pl: PlacementState, ec: PlacementDeps, type: PartType,
     // soft-parented under its host, so moving the host carries it from the first drop
     ...(preview.candidate?.attach ? { parent: preview.candidate.targetId } : {}),
   } as PartInstance
+  // Check once on drop. Run-owned cargo and its children disappear on Stop.
+  if (placed.type === 'annotation' && placed.parent && ec.store.getState().running &&
+    !ec.store.documentScene().parts.some(p => p.id === placed.parent)) delete placed.parent
   let parts = [...base.parts, placed]
   const c = preview.candidate
   if (c?.targetParamOverrides) {
@@ -216,9 +235,10 @@ export function placePart(pl: PlacementState, ec: PlacementDeps, type: PartType,
   ec.store.commit(`Place ${label}`, scene, { before: base })
   // a newly placed part becomes the selection (matching paste/duplicate), so the Inspector opens
   // on it immediately; in click-to-place the gizmo stays hidden until placing mode ends
-  ec.store.select(placed.id)
+  if (placed.type === 'annotation' && !placed.params.tag) focusNoteText(ec.store, placed.id)
+  else ec.store.select(placed.id)
   const s = ec.store.getState()
-  if (type === 'building') ec.store.cancelPlacing()
+  if (type === 'building' || type === 'annotation') ec.store.cancelPlacing()
   // click-to-place stays in placing mode: re-arm on the committed scene with a fresh id
   else if (s.mode === 'placing') beginPlacingSession(pl, ec, type)
   ec.resetSnap()
@@ -237,7 +257,33 @@ export function previewPlacing(pl: PlacementState, ec: PlacementDeps, clientX: n
   if (s.mode !== 'placing' || !s.placingType) return
   const session = pl.session
   if (!session) return
-  const preview = computePlacing(pl, ec, s.placingType, clientX, clientY, alt)
+  // Keep only the latest pointer while the native host answers. A click
+  // before the answer must compute its own placement at the click position.
+  if (session.reading) {
+    session.next = () => previewPlacing(pl, ec, clientX, clientY, alt)
+    return
+  }
+  const pending = !s.running && ec.view.prepareSurface?.(clientX, clientY)
+  if (!pending) return stage(pl, ec, session, clientX, clientY, alt)
+  pl.preview = null
+  session.reading = true
+  void pending.then(ok => {
+    session.reading = false
+    if (pl.session !== session) return
+    const next = session.next
+    session.next = undefined
+    if (!ok) return
+    if (next) next()
+    else stage(pl, ec, session, clientX, clientY, alt)
+  }).catch((error: unknown) => {
+    session.reading = false
+    session.next = undefined
+    if (pl.session === session) console.error('[oip] placement preview failed', error)
+  })
+}
+
+function stage(pl: PlacementState, ec: PlacementDeps, session: PlacingSession, clientX: number, clientY: number, alt: boolean) {
+  const preview = computePlacing(pl, ec, session.type, clientX, clientY, alt)
   pl.preview = preview
   if (preview) {
     const staged: SceneJSON = { ...session.base, parts: [...session.base.parts, preview.part] }

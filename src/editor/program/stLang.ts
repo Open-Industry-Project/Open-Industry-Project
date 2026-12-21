@@ -14,12 +14,13 @@ import { EditorState, StateEffect, StateField, type Extension, type Text } from 
 import { Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, ViewPlugin, WidgetType } from '@codemirror/view'
 import type { DecorationSet, ViewUpdate } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
-import { BUILTIN_FUNCTIONS, KEYWORDS as ST_KEYWORDS, SCALAR_TYPES, USER_FB_TYPES, valueRefs, watchScopes } from '../../plc'
+import { ST_FUNCTIONS, KEYWORDS as ST_KEYWORDS, SCALAR_TYPES, USER_FB_TYPES, valueRefs, watchScopes } from '../../plc'
 import type { Controller } from '../../core/controller'
 import { foldedKeysOf, resolveWatchKey } from '../../core/watchKeys'
 import { watchIsEmpty } from '../../core/watchTable'
 import type { MonitoredProgram, TagValue, WatchInstance } from '../../plc'
-import { parseStructure } from '../../plc/structure'
+import { controllerCompiler } from '../../plc/controllerCompiler'
+import { GENERIC_FAMILIES, genericMembers } from '../../plc/genericTypes'
 // `t` is the highlighter's tags here; the i18n lookup is `msg`
 import { defineMessages, t as msg } from '../../core/i18n'
 import { declaredTypes, formatPlcValue, refType } from './plcValueText'
@@ -27,6 +28,7 @@ import { branchPlan, untakenSpans, type BranchPlan } from './stBranches'
 import { stFolding } from './stFolding'
 import { stSearchPanel } from './stSearchPanel'
 import { checkFor } from './programWorkerClient'
+import { LINT_DELAY, LintSchedule } from './lintSchedule'
 import { DEFAULT_SCAN_MS } from './stProgram'
 
 // Keyword classes, derived from the lexer's own reserved-word set rather than re-listed
@@ -34,12 +36,14 @@ import { DEFAULT_SCAN_MS } from './stProgram'
 // editor renders valid syntax as a plain identifier and won't complete it. TYPES highlight
 // as types; TRUE/FALSE as booleans; everything else (control flow, word operators, VAR
 // sections) as plain keywords.
-const TYPES = new Set<string>([...SCALAR_TYPES, ...USER_FB_TYPES, 'TIME_OF_DAY', 'DATE_AND_TIME'])
+const TYPES = new Set<string>([...SCALAR_TYPES, ...USER_FB_TYPES, ...GENERIC_FAMILIES, 'TIME_OF_DAY', 'DATE_AND_TIME', 'LTIME_OF_DAY', 'LDATE_AND_TIME'])
 const KEYWORDS = new Set<string>([...ST_KEYWORDS].filter((k) => !TYPES.has(k) && k !== 'TRUE' && k !== 'FALSE'))
+// These words can still be variable names outside accessor declarations.
+const ACCESSOR_WORDS = ['PROPERTY_GET', 'PROPERTY_SET', 'END_PROPERTY']
 // standard-library functions (ABS/MIN/SQRT/...); the `X_TO_Y` conversion family is
 // open-ended so it isn't listed - those highlight as plain identifiers.
-const BUILTINS = new Set<string>(BUILTIN_FUNCTIONS)
-const RESERVED = new Set<string>([...TYPES, ...KEYWORDS, ...BUILTINS, 'TRUE', 'FALSE'])
+const BUILTINS = new Set<string>(ST_FUNCTIONS)
+const RESERVED = new Set<string>([...TYPES, ...KEYWORDS, ...ACCESSOR_WORDS, ...BUILTINS, 'TRUE', 'FALSE'])
 
 interface StState {
   inComment: boolean
@@ -85,6 +89,7 @@ const stLanguage = StreamLanguage.define<StState>({
     // A STRING ('...') or WSTRING ("...") literal. A literal never spans a line (the lexer rejects that), so an
     // unterminated one colours to end of line instead of miscolouring the rest of the
     // file. `$'` is an escaped quote and must not close the literal.
+    stream.match(/^(?:[WU]?STRING|[WU]?CHAR)#(?=['"])/i)
     const quote = stream.peek()
     if (quote === "'" || quote === '"') {
       stream.next()
@@ -100,9 +105,9 @@ const stLanguage = StreamLanguage.define<StState>({
     }
 
     // duration literal (T#5s, T#1m30s) before bare numbers/identifiers
-    if (stream.match(/^[Tt]#[0-9a-zA-Z._]+/)) return 'num'
+    if (stream.match(/^L?(?:T|TIME)#[+-]?[0-9a-zA-Z._]+/i)) return 'num'
     // a date or time-of-day literal (D#2024-02-29, TOD#12:00:00, DT#2024-02-29-12:00:00), long names too
-    if (stream.match(/^(?:D|DATE|TOD|TIME_OF_DAY|DT|DATE_AND_TIME)#[0-9:.-]+/i)) return 'num'
+    if (stream.match(/^L?(?:D|DATE|TOD|TIME_OF_DAY|DT|DATE_AND_TIME)#[0-9:.-]+/i)) return 'num'
     if (stream.match(/^[0-9][0-9_]*(?:\.[0-9][0-9_]*)?/)) return 'num'
 
     const word = stream.match(/^[A-Za-z_][A-Za-z0-9_]*/) as RegExpMatchArray | null
@@ -111,6 +116,8 @@ const stLanguage = StreamLanguage.define<StState>({
       if (TYPES.has(up)) return 'type'
       if (up === 'TRUE' || up === 'FALSE') return 'bool'
       if (KEYWORDS.has(up)) return 'kw'
+      if ((up === 'PROPERTY_GET' || up === 'PROPERTY_SET') && stream.match(/^[ \t]+[A-Za-z_]/, false)) return 'kw'
+      if (up === 'END_PROPERTY' && stream.match(/^[ \t]*(?:;|$|\/\/|\(\*)/, false)) return 'kw'
       if (BUILTINS.has(up)) return 'func'
       return 'ident'
     }
@@ -225,31 +232,53 @@ export const stTheme = EditorView.theme(
   { dark: true },
 )
 
-const KEYWORD_COMPLETIONS: Completion[] = [...KEYWORDS].map((label) => ({ label, type: 'keyword' }))
-const TYPE_COMPLETIONS: Completion[] = [...TYPES].map((label) => ({ label, type: 'type' }))
-const FUNCTION_COMPLETIONS: Completion[] = [...BUILTINS].map((label) => ({ label, type: 'function', detail: 'standard function' }))
+const KEYWORD_COMPLETIONS: Completion[] = [...KEYWORDS, ...ACCESSOR_WORDS].map((label) => ({ label, type: 'keyword' }))
+const TYPE_COMPLETIONS: Completion[] = [...TYPES].map((label) => {
+  const members = genericMembers(label)
+  return { label, type: 'type', ...(members ? { info: members.join(', ') } : {}) }
+})
 const CONST_COMPLETIONS: Completion[] = [
   { label: 'TRUE', type: 'constant' },
   { label: 'FALSE', type: 'constant' },
 ]
 
-/** Autocomplete: scene tags first, then in-buffer identifiers, then ST keywords/types. */
-function stCompletions(getTags: () => string[]) {
+/** Autocomplete: scene tags and declared functions first, then in-buffer identifiers and ST keywords/types. */
+export function stCompletions(getTags: () => string[]) {
+  const detail = msg(M.standardFunction)
+  const functions: Completion[] = [...BUILTINS].map((label) => ({ label, type: 'function', detail }))
+  const standard = [...KEYWORD_COMPLETIONS, ...TYPE_COMPLETIONS, ...functions, ...CONST_COMPLETIONS]
+  const sceneTag = msg(M.sceneTag)
   return (ctx: CompletionContext): CompletionResult | null => {
     const word = ctx.matchBefore(/[A-Za-z_][A-Za-z0-9_]*/)
-    if (!word || (word.from === word.to && !ctx.explicit)) return null
+    if (!word && !ctx.explicit) return null
 
-    // dedupe by label so a scene tag and the same identifier in the buffer collapse to one
+    const source = ctx.state.doc.toString()
+    // CodeMirror replaces only the final identifier of a qualified call.
+    const path = ctx.matchBefore(/(?:[A-Za-z_][A-Za-z0-9_]*\.)+[A-Za-z0-9_]*/)?.text ?? ''
+    const prefix = path.slice(0, path.lastIndexOf('.') + 1)
+    const info = /\b(?:FUNCTION|TYPE)\b/i.test(source)
+      ? controllerCompiler()?.queryJson<{ functions: { label: string; detail: string }[]; namedTypes: string }>(16, source, { prefix })
+      : null
+    const examples = info?.namedTypes || ''
+    // IEC names are case-insensitive. Keep the declaration's spelling over a use in the body.
     const byLabel = new Map<string, Completion>()
-    for (const tag of getTags()) byLabel.set(tag, { label: tag, type: 'variable', detail: 'scene tag' })
-    for (const m of ctx.state.doc.toString().matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)) {
+    for (const tag of getTags()) byLabel.set(tag.toUpperCase(), { label: tag, type: 'variable', detail: sceneTag })
+    if (info) {
+      for (const fn of info.functions) byLabel.set(fn.label.toUpperCase(), { label: fn.label, type: 'function', detail: fn.detail })
+    }
+    for (const m of source.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)) {
       const id = m[0]
-      if (!RESERVED.has(id.toUpperCase()) && !byLabel.has(id)) byLabel.set(id, { label: id, type: 'variable' })
+      const key = id.toUpperCase()
+      if (!RESERVED.has(key) && !byLabel.has(key)) byLabel.set(key, { label: id, type: 'variable' })
     }
-    for (const c of [...KEYWORD_COMPLETIONS, ...TYPE_COMPLETIONS, ...FUNCTION_COMPLETIONS, ...CONST_COMPLETIONS]) {
-      if (!byLabel.has(c.label)) byLabel.set(c.label, c)
+    for (const c of standard) {
+      if (byLabel.has(c.label)) continue
+      if (c.label === 'ANY' || c.label === 'ANY_DERIVED') {
+        const info = msg(c.label === 'ANY' ? M.anyType : M.anyDerived)
+        byLabel.set(c.label, { ...c, info: examples ? `${info}\n${examples}` : info })
+      } else byLabel.set(c.label, c)
     }
-    return { from: word.from, options: [...byLabel.values()], validFor: /^[A-Za-z0-9_]*$/ }
+    return { from: word?.from ?? ctx.pos, options: [...byLabel.values()], validFor: /^[A-Za-z0-9_]*$/ }
   }
 }
 
@@ -261,23 +290,26 @@ function stCompletions(getTags: () => string[]) {
  * problems stay out of the gutter: they have no place in this text, and the Problems panel lists them.
  */
 function stLinter(getProgram: () => { controller: Controller | null; scanMs: number }, lints: () => boolean, getDefaultPlc: () => string | undefined): Extension {
+  const schedule = new LintSchedule()
   return linter(
     async (view) => {
       // a program in a dialect this build does not read is not IEC, so the IEC check has nothing true to say about it
       if (!lints()) return []
-      const src = view.state.doc.toString()
-      const len = src.length
-      const defaultName = getDefaultPlc()
-      // checked in a worker (programWorkerClient.ts): the check reads the whole program, and this runs at every pause
-      // in typing. The editor drops an answer for a text that has changed since.
-      const found = await checkFor({ source: src, ...getProgram(), ...(defaultName !== undefined ? { defaultName } : {}) })
+      const doc = view.state.doc
+      const len = doc.length
+      const current = () => doc === view.state.doc && view.dom.isConnected && lints()
+      const found = await schedule.check(len, current, () => {
+        const defaultName = getDefaultPlc()
+        return checkFor({ source: doc.toString(), ...getProgram(), ...(defaultName !== undefined ? { defaultName } : {}) })
+      })
+      if (!found || !current()) return []
       return found.source.map((d): CmDiagnostic => {
         const from = Math.min(d.pos.offset, len)
         const to = Math.min(from + Math.max(1, d.length), len)
         return { from, to, severity: d.severity === 'warning' ? 'warning' : 'error', message: d.message }
       })
     },
-    { delay: 250 },
+    { delay: LINT_DELAY },
   )
 }
 
@@ -338,9 +370,7 @@ function docWatchKeys(doc: Text, live: LiveImage): { keys: (string | null)[]; sh
   if (kept && kept.scope === live.scopeKey) return kept
   const source = doc.toString()
   const scopes = watchScopes(source, live.instances, live.picked)
-  // (the parse is the one the scopes were read from: plc/structure.ts keeps it)
-  const ast = parseStructure(source).ast
-  const out = { scope: live.scopeKey, keys: docValueRefs(doc).map((ref) => scopes.keyAt(ref.from, ref.name)), shared: scopes.shared, branches: ast ? branchPlan(ast, scopes.keyAt) : null }
+  const out = { scope: live.scopeKey, keys: docValueRefs(doc).map((ref) => scopes.keyAt(ref.from, ref.name)), shared: scopes.shared, branches: branchPlan(source, scopes.keyAt) }
   keysByDoc.set(doc, out)
   return out
 }
@@ -348,7 +378,7 @@ function docWatchKeys(doc: Text, live: LiveImage): { keys: (string | null)[]; sh
 /** A watch image's keys by their upper-cased spelling: IEC names ignore case, and the text may spell one differently
  *  from its declaration. One per key set (core/watchKeys.ts): a running program's image is a new object on every
  *  send, with the same keys.
- *  @internal exported for watchKeySetReaders.test.ts */
+ *  @internal exported for largeWatchBudget.test.ts */
 export function keysByUpper(values: Readonly<Record<string, TagValue>>): ReadonlyMap<string, string> {
   return foldedKeysOf(values)
 }
@@ -357,7 +387,7 @@ const AS_SPELLED = { elementAsSpelled: true }
 /** The image's key for a name, in any case. One that is not among the keys (an element of an array too long to list, a
  *  function block's input) is asked of the table, and taken only under the name as it is spelled: the text names a
  *  variable in its own scope, and the names it reads were made into keys by its scopes (docWatchKeys).
- *  @internal exported for watchKeySetReaders.test.ts */
+ *  @internal exported for largeWatchBudget.test.ts */
 export function imageKey(values: Readonly<Record<string, TagValue>>, name: string): string | null {
   return resolveWatchKey(values, name, undefined, AS_SPELLED)
 }
@@ -395,6 +425,10 @@ interface LiveImage {
 const NO_IMAGE: LiveImage = { values: {}, instances: [], picked: {}, scopeKey: '' }
 
 const M = defineMessages('stLang', {
+  sceneTag: 'scene tag',
+  standardFunction: 'standard function',
+  anyType: 'Accepts any elementary type or a named structure, enumeration, array or subrange.',
+  anyDerived: 'Accepts a named structure, enumeration, array or subrange.',
   monitoring: 'Showing {instance} ({at} of {count})',
   monitoringHint: "{type} runs as {list}. The values shown are {instance}'s. Click to show the next one, or pick an instance in the organizer.",
   // CodeMirror's own words, shown or announced inside the ST editor (see stPhrases). `$` is

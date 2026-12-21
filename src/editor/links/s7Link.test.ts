@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { s7ClientFromTags } from '../../core/io/s7Io'
 import { FakeS7Cpu } from '../../plc/link/s7FakeCpu'
-import { CLIENT_ANSWER_MS, CLIENT_POLL_MS, CLIENT_RETRY_MS, POLL_TIMEOUT_MS, s7Link, statusLine } from './externalPlc'
-import type { PlcIoHost } from './externalPlc'
+import { CLIENT_ANSWER_MS, CLIENT_POLL_MS, CLIENT_RETRY_MS, POLL_TIMEOUT_MS, s7Link, statusLine, watchedPoints } from './externalPlc'
+import type { PlcIoHost, PlcPollState } from './externalPlc'
 import { ExternalPlcS7Session } from './s7Link'
 import { DEFAULT_EXTERNAL_PLC } from '../store/storePrefs'
 
@@ -55,6 +55,82 @@ function cpuSocket(cpu: FakeS7Cpu) {
 }
 
 const TABLE = s7ClientFromTags({ host: '127.0.0.1' }, ['%IX80.4', '%QX80.0', { name: '%QD84', type: 'REAL' }]).io
+
+it('routes S7 through the native scheduler and ignores other sessions and unowned outputs', async () => {
+  const sock = cpuSocket(new FakeS7Cpu())
+  const latch = vi.fn()
+  const unsubscribe = vi.fn()
+  const image = { '%QX80.0': true, '%QD84': 0.5 }
+  const off = { '%QX80.0': false, '%QD84': 0 }
+  const event = { id: 4, connected: true, stale: false, sinceLastRequestMs: 0, error: null,
+    requests: { 4: 7, 5: 3 }, exceptions: 0, outputs: image }
+  let update!: (state: PlcPollState | null) => void
+  sock.host.poll = {
+    start: async options => {
+      expect(options).toEqual({ ...TABLE, initial: { '%IX80.4': true } })
+      update(event)
+      update({ ...event, outputs: undefined })
+      return { id: 4, error: '' }
+    },
+    latch, onState(cb) { update = cb; return unsubscribe },
+  }
+  const session = s7Link(sock.host, TABLE, [], () => {})
+  await session.start({ '%IX80.4': true, ...off })
+  expect(session.status()).toMatchObject({ mode: 's7', state: 'polling', endpoint: '127.0.0.1 (rack 0, slot 1)',
+    requests: '7 read and 3 write jobs', driven: ['%QX80.0', '%QD84'] })
+  expect(session.exchange({ '%IX80.4': false, ...image })).toEqual(image)
+  expect(latch).toHaveBeenCalledWith(4, { '%IX80.4': false })
+  update({ ...event, outputs: undefined })
+  expect(session.exchange(null)).toBeNull()
+  update({ ...event, id: 2, outputs: off })
+  expect(session.exchange({ '%IX80.4': false })).toBeNull()
+  expect(latch).toHaveBeenCalledTimes(1)
+  update({ ...event, refusing: true, exceptions: 1, error: 'refused' })
+  expect(session.status()).toMatchObject({ state: 'starting', requests: '7 read and 3 write jobs, 1 refused' })
+  expect(session.exchange(null)).toBeNull()
+  update({ ...event, stale: true, outputs: off })
+  expect(session.exchange(null)).toEqual(off)
+  update(event)
+  expect(session.exchange(null)).toEqual(image)
+  update(null)
+  expect(session.status().state).toBe('failed')
+  expect(session.exchange(null)).toEqual(off)
+  await session.stop()
+  expect(unsubscribe).toHaveBeenCalledOnce()
+  expect(sock.ctl).toMatchObject({ connects: 0, closed: 1 })
+})
+
+it('keeps every S7 point read-only in Watch mode, including physical inputs', async () => {
+  const sock = cpuSocket(new FakeS7Cpu())
+  const latch = vi.fn()
+  const io = { ...TABLE, points: watchedPoints(TABLE.points) }
+  sock.host.poll = {
+    start: async options => {
+      expect(options).toEqual({ ...io, initial: {} })
+      expect(options.points).toContainEqual(expect.objectContaining({ tag: '%IX80.4', dir: 'fromPlc' }))
+      return { id: 4, error: '' }
+    },
+    latch, onState: () => () => {},
+  }
+  const session = s7Link(sock.host, io, [], () => {})
+  await session.start({ '%IX80.4': true })
+  expect(session.driven).toContain('%IX80.4')
+  session.exchange({ '%IX80.4': false })
+  expect(latch).not.toHaveBeenCalled()
+  await session.stop()
+})
+
+it('respects denial of native S7 polling without attempting another connection', async () => {
+  const sock = cpuSocket(new FakeS7Cpu())
+  const unsubscribe = vi.fn()
+  sock.host.poll = { start: async () => ({ id: 0, error: 'not approved' }), latch: vi.fn(), onState: () => unsubscribe }
+  const session = s7Link(sock.host, TABLE, [], () => {})
+  await session.start({})
+  expect(session.status()).toMatchObject({ mode: 's7', state: 'failed', error: 'not approved' })
+  expect(sock.ctl.connects).toBe(0)
+  expect(unsubscribe).toHaveBeenCalledOnce()
+  await session.stop()
+})
 
 describe('a session with an S7 CPU', () => {
   beforeEach(() => {
@@ -185,12 +261,5 @@ describe('a session with an S7 CPU', () => {
     expect(link.exchange({})).toMatchObject({ '%QX80.0': true })
     await link.stop()
     expect(link.status().state).toBe('off')
-  })
-
-  it('reads as a sentence in the dock', () => {
-    const settings = { ...DEFAULT_EXTERNAL_PLC, mode: 's7' as const }
-    expect(statusLine({ ...s7Link(cpuSocket(new FakeS7Cpu()).host, TABLE, [], () => {}).status() }, false, settings)).toBe(
-      'Press Play to connect to the S7 CPU at 192.168.0.1 (rack 0, slot 1) over S7 PUT/GET; the program here is not run while the PLC is.',
-    )
   })
 })

@@ -1,9 +1,8 @@
 // What a part's submission to the listed library is made of (docs/part-libraries.md, "Publishing"): the folder the
 // pull request adds to the parts repository, the pull request's text, and this browser's record of what was sent.
 //
-//   parts/<id>/manifest.json, behavior.js, assets/...   the part, as a .oippart holds it (core/parts/partArchive.ts)
-//   parts/<id>/description.txt                          what Get parts shows
-//   parts/<id>/thumbnail.webp                           the card picture, as the app rendered it
+// The folder has the .oippart files, including exactly one behavior.js or behavior.oips,
+// plus description.txt and the optional thumbnail.webp shown in Get parts.
 
 import { partFolderFiles } from '../../core/parts/partArchive'
 import type { PartPackage } from '../../core/parts/partPackage'

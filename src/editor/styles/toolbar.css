@@ -80,7 +80,7 @@ button:disabled {
    the vertical padding is removed too: the base `button` rule's 5px leaves a text button a 16px content
    box for a 19px line, so its label sits low. Widths are untouched. Chips (.collab-status, the view-only
    pill) are states, not controls, and keep their own size. */
-.toolbar :is(.run-button, .icon-toggle, .share-button, .overflow-button, .project-button, .toolbar-menu-btn, .speed-short-button, .plc-link-button) {
+.toolbar :is(.run-button, .icon-toggle, .share-button, .overflow-button, .project-button, .speed-short-button, .plc-link-button) {
   height: var(--toolbar-control);
   padding-block: 0;
 }
@@ -114,49 +114,94 @@ button:disabled {
   -webkit-user-drag: none;
 }
 
-/* ── Desktop shell: the toolbar is the title bar ───────────────────────────────────────────────────
-   The Electron shell hides the OS title bar and paints the window buttons over this row instead
-   (apps/desktop/main.cjs TITLE_BAR) to give the viewport ~57px more height. The page then has two jobs
-   the OS frame would otherwise do: being draggable, and leaving the buttons room. */
-.app.desktop-shell .toolbar {
+/* ── Native Windows shell: unified one-row chrome (apps/native/src/chromium/frame.rs) ───────────── */
+.app.native-shell .toolbar {
   -webkit-app-region: drag;
 }
-
-/* Every control opts back out: a drag region eats the click before it reaches the button. Matched by
-   ELEMENT at any depth rather than by position in the tree, so a control inside a wrapper (the project
-   menu, Share, Help) opts out without each wrapper having to carry the exclusion on its behalf. */
-.app.desktop-shell .toolbar :is(button, a, input, select, textarea, [role='button']) {
+.app.native-shell .toolbar :is(button, a, input, select, textarea, [role='button']) {
   -webkit-app-region: no-drag;
 }
-
-/* Windows/Linux: minimize/maximize/close are drawn inside the row, at its right end. Chromium reports
-   the strip they took as env(titlebar-area-*) (the Window Controls Overlay API), so the right-hand
-   group stops where they begin; the fallbacks collapse the calc to 0 if a shell ever runs without it.
-   The inset goes on that GROUP, not on .toolbar: the row is a `1fr auto 1fr` grid, so padding it would
-   move the centre of the grid too and the Run/Pause/Stop cluster would sit visibly left of the window's
-   centre. Insetting one grid item leaves the columns - and therefore that cluster - where they were. */
-.app.desktop-shell:not(.desktop-mac) .toolbar-right {
-  margin-right: calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px));
+.app.native-shell .toolbar-right {
+  margin-right: 138px;
 }
-
-/* macOS: the traffic lights float over the row's left end instead (titleBarStyle hiddenInset), so the
-   same trick on the other side - inset the LEFT group, leave the grid alone. */
-.app.desktop-shell.desktop-mac .toolbar-left {
-  margin-left: 78px;
-}
-
-/* A fullscreen window has no caption buttons, but env(titlebar-area-*) still reports their strip, so the
-   shell says so (preload.cjs 'shell:fullscreen') and the groups take that room back. */
-:root[data-shell-fullscreen] .app.desktop-shell:not(.desktop-mac) .toolbar-right {
+:root[data-shell-fullscreen] .app.native-shell .toolbar-right {
   margin-right: 0;
 }
-:root[data-shell-fullscreen] .app.desktop-shell.desktop-mac .toolbar-left {
-  margin-left: 0;
+
+.window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 47px;
+  width: 138px;
+  display: flex;
+  align-items: stretch;
+  z-index: 42;
+  -webkit-app-region: no-drag;
+}
+:root[data-shell-fullscreen] .window-controls {
+  display: none;
+}
+.popout-titlebar .window-controls {
+  height: 32px;
+}
+.popout-titlebar.native-popout [data-titlebar] {
+  padding-right: 146px;
+}
+.window-controls .window-control {
+  flex: 0 0 46px;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  -webkit-app-region: no-drag;
+}
+.window-controls .window-control svg {
+  width: 10px;
+  height: 10px;
+  display: block;
+  pointer-events: none;
+}
+:root[data-window-inactive] .window-controls .window-control svg {
+  opacity: 0.45;
+}
+.window-controls .window-control:hover,
+:root[data-nc-hover='min'] .window-controls .wc-min,
+:root[data-nc-hover='max'] .window-controls .wc-max {
+  background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08));
+}
+.window-controls .window-control:active,
+:root[data-nc-active='min'] .window-controls .wc-min,
+:root[data-nc-active='max'] .window-controls .wc-max {
+  background: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.05));
+}
+.window-controls .window-control.wc-close:hover,
+:root[data-nc-hover='close'] .window-controls .wc-close {
+  background: #c42b1c;
+  color: #ffffff;
+}
+.window-controls .window-control.wc-close:active,
+:root[data-nc-active='close'] .window-controls .wc-close {
+  background: #b22a1c;
+  color: rgba(255, 255, 255, 0.9);
+}
+.window-controls .window-control.wc-close:hover svg,
+:root[data-nc-hover='close'] .window-controls .wc-close svg,
+.window-controls .window-control.wc-close:active svg,
+:root[data-nc-active='close'] .window-controls .wc-close svg {
+  opacity: 1;
 }
 
-/* A popped-out panel's window gets the same one row (Windows/Linux; main.cjs popoutTitleBar): its header row
+/* A popped-out panel's window gets the same one row (apps/native/src/chromium/frame.rs): its header row
    [data-titlebar] is the title bar. It moves to the top edge (the panel drops its top padding), bleeds out to
-   both window edges so the strip sits on ONE colour, takes the strip's height (POPOUT_TITLE_BAR_HEIGHT), and
+   both window edges so the strip sits on ONE colour, takes the strip's height (32px), and
    stops its content where the buttons begin. Controls opt out of the drag as on the toolbar; what is left -
    gaps, as in a browser's tab strip - moves the window. */
 .popout-titlebar {
@@ -168,34 +213,10 @@ button:disabled {
   height: 32px;
   margin: 0 -10px;
   padding-left: 10px;
-  padding-right: calc(100vw - env(titlebar-area-width, calc(100vw - 10px)) - env(titlebar-area-x, 0px));
+  padding-right: 10px;
 }
 .popout-titlebar [data-titlebar] :is(button, a, input, select, textarea, [role='button']) {
   -webkit-app-region: no-drag;
-}
-
-/* The mark as the menu button (Windows/Linux): sized off the logo it holds, so it stays a 24px mark
-   with a hit target around it rather than a chrome-heavy button. The row height sets its height. */
-.toolbar-menu-btn {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: inherit;
-  cursor: pointer;
-}
-
-.toolbar-menu-btn:hover {
-  background: var(--panel-edge);
-}
-
-/* the project menu's caret, in the same dim, so the two read as the same kind of control */
-.toolbar-menu-btn svg {
-  flex: none;
-  color: var(--text-dim);
 }
 
 .toolbar-group {
@@ -1038,12 +1059,8 @@ body:has(.present-overlay:not(.locked)) :is(.part-build-toasts, .update-toast) {
 
 /* the desktop window's caption buttons stay drawn over Present's top edge (no toolbar keeps room for them there), so
    the top corners start below their strip; a fullscreen window has none (data-shell-fullscreen, as for the toolbar) */
-:root:not([data-shell-fullscreen]) .app.desktop-shell:not(.desktop-mac) .present-values:is(.corner-tr, .corner-tl) {
-  top: calc(16px + env(titlebar-area-height, 0px));
-}
-
-:root:not([data-shell-fullscreen]) .app.desktop-shell.desktop-mac .present-values.corner-tl {
-  top: 40px;
+:root:not([data-shell-fullscreen]) .app.native-shell .present-values:is(.corner-tr, .corner-tl) {
+  top: 63px;
 }
 
 /* editing: room for the search and what it finds below the list */

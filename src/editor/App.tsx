@@ -1,16 +1,13 @@
 import { rememberBreakpoints } from './program/breakpointPrefs'
 import { tabWatchListKey } from './program/plcWatchList'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { CSSProperties, ReactElement } from 'react'
-import type { WebGLRenderer } from 'three'
-import type { WebGPURenderer } from 'three/webgpu'
+import type { CSSProperties, ReactElement, RefObject } from 'react'
 import type { IRenderView } from '../render/api'
-import { RenderView } from '../render/viewport/view'
-import { createWebGPURenderer, wantsWebGPU } from '../render/viewport/createRenderer'
-import { getPartThumbnails, renderPackageThumbnails } from '../render/viewport/thumbnails'
+import { cancelPreparation, nativeViewport, viewportDevice } from '../render/wgpu/load'
+import { getPartThumbnails, renderPackageThumbnails } from '../render/thumbnails'
 import { whenCoverHidden, whenScenePainted } from '../render/renderReady'
 import { gpuErrorReport } from '../render/gpuErrorWatch'
-import { noteActiveRenderer, renderQuality, shadowMapSize } from '../render/quality'
+import { noteActiveRenderer, renderQuality, sceneSamples, shadowMapSize } from '../render/quality'
 import type { PartType } from '../core/types'
 import type { PartPackage } from '../core/parts/partPackage'
 import { sameAsBuiltIn } from '../core/builtInVersion'
@@ -27,10 +24,9 @@ import { CompactDock } from './components/CompactDock'
 import { ProblemsPanel } from './components/ProblemsPanel'
 import { Inspector } from './components/Inspector'
 import { PopoutWindow } from './components/PopoutWindow'
-import { inDialogOrMenu, keyBelongsToTarget, useKeydownEverywhere, useKeyupEverywhere } from './dialogHost'
-import { useDesktopMenu } from './desktop/useDesktopMenu'
+import { NativeWindowControls } from './components/NativeWindowControls'
+import { inDialogOrMenu, keyBelongsToTarget, pickFile, useKeydownEverywhere, useKeyupEverywhere, windowOf } from './dialogHost'
 import { PresenceOverlay } from './components/PresenceOverlay'
-import { PresentOverlay } from './components/PresentOverlay'
 import { ModelLoadingIndicator } from './components/ModelLoadingIndicator'
 import { ViewportLoadingCover } from './components/ViewportLoadingCover'
 import { PilotHud } from './components/PilotHud'
@@ -49,19 +45,18 @@ import { splitFiling } from './project/projectSplit'
 import { connectDesktopOpenRequests } from './desktop/desktopProjectBridge'
 import { connectDesktopFileOpens } from './desktop/desktopFileOpen'
 import { importProjectFile } from './project/importProjectFile'
-import { TutorialOverlay } from './components/TutorialOverlay'
 import { useLessonCode } from './tutorial/lessonCode'
 import { subscribeWalkthrough, walkthroughShown } from './tutorial/walkthrough'
 import { PHONE_QUERY } from './demo/phoneDemo'
 import { UpdatePrompt } from './components/UpdatePrompt'
-import { DesktopUpdateToast } from './components/DesktopUpdateToast'
 import { BENCH_STORAGE_KEY, BenchRun, createScreenWakeLock, readBenchParams, readSavedBench } from './bench'
-import { StatsOverlay } from './components/StatsOverlay'
 import type { FrameStats } from './components/StatsOverlay'
 import { AnnotationOverlay } from './components/AnnotationOverlay'
 import { PartBuildToast } from './components/PartBuildToast'
 import { NoticeToast } from './components/NoticeToast'
 import { TranslateToast } from './components/TranslateToast'
+import { CompatibilityNotice } from './components/CompatibilityNotice'
+import { migrationPage, subscribeMigration } from './partMigration'
 import { installDemoForkHost } from './demo/demoFork'
 import { AutosaveBanner } from './components/AutosaveBanner'
 import { UnopenedProjectBanner } from './components/UnopenedProjectBanner'
@@ -70,9 +65,8 @@ import { NewerBuildBanner } from './components/NewerBuildBanner'
 import { RoomModulePrompt } from './components/RoomModulePrompt'
 import { NameDialogHost } from './components/NameDialog'
 import { PartChangeDialogHost } from './components/PartChangeDialog'
-import { ExportProjectDialog } from './components/ExportProjectDialog'
 import { Toolbar } from './components/Toolbar'
-import { ViewportSelectMenu } from './components/ViewportSelectMenu'
+import { ViewportPartMenu, ViewportSelectMenu } from './components/ViewportSelectMenu'
 import { ViewportToolbar } from './components/ViewportToolbar'
 import { GuardOpeningsBanner } from './components/GuardOpeningsBanner'
 import { EditorController } from './controller'
@@ -80,8 +74,8 @@ import { connectDesktopAgent } from './agent/desktopAgent'
 import { connectLiveLink, liveCameras } from './links/liveLink'
 import type { AgentSession } from './agent/agentSession'
 import { discardUnopenedProject, downloadProject, downloadUnopenedProject, savedWorkingCopyText } from './project/projectFile'
-import { DEMO_SCENE_NAME } from './demo/demoScenes'
-import { assetsBusy } from '../render/gltf'
+import { DEMO_SCENE_NAME } from './demo/demoInfo'
+import { assetsBusy } from '../render/assetActivity'
 import { connectDesktopPackages } from './parts/packageSource'
 import { loadBundledExamples } from './parts/bundledExamples'
 import {
@@ -124,14 +118,14 @@ import {
   type DockSide,
   type DockSlotId,
 } from './dockLayout'
-import { DESKTOP_MAC, DESKTOP_SHELL, getDesktopUpdate } from './desktop/desktopMenuBridge'
-import { commandEnabled, runCommand, setCommandCtx, type CommandUi } from './commands'
+import { acceleratorCommand, commandEnabled, runCommand, setCommandCtx, type CommandUi } from './commands'
 import type { EditorStore } from './store/store'
 import type { ProjectJSON } from '../core/project/project'
 import { RestoreIcon } from './components/toolbarIcons'
 import { importPartFiles, partFilesOf } from './parts/importPartFiles'
 import { handToPartsDock, readPartDrop } from './parts/partDrop'
 import { defineMessages, t } from '../core/i18n'
+import { prepareProgramCompiler } from './program/compiledProgram'
 
 // Lazy so the JavaScript language stays out of the main bundle and only downloads when the editor is opened.
 // One app-level mount (driven by store.behaviorEditTarget) is shared by every "edit behavior" entry point.
@@ -141,8 +135,16 @@ const BehaviorEditor = lazy(importBehaviorEditor)
 // organizer's Controller node, the toolbar's link status, PLC > Controller Properties…), never before the first frame
 const ControllerDialog = lazy(() => import('./components/plc/ControllerDialog').then((m) => ({ default: m.ControllerDialog })))
 const AssignControllerDialog = lazy(() => import('./components/plc/AssignControllerDialog').then((m) => ({ default: m.AssignControllerDialog })))
+// A blank project has no PLC to warm up. The first attach reads the starter's declarations.
+const MachineDialog = lazy(() => Promise.all([import('./components/plc/MachineDialog'), prepareProgramCompiler()]).then(([m]) => m))
+const MachinePortOverlay = lazy(() => import('./components/MachinePortOverlay'))
 // Settings and the test results are opened on demand too; lazy, they kept the eager-JS budget (scripts/lib/eager-js.mjs)
 // from a raise when the flow-facts and rig-gizmo work grew the first frame
+const PresentOverlay = lazy(() => import('./components/PresentOverlay').then((m) => ({ default: m.PresentOverlay })))
+const TutorialOverlay = lazy(() => import('./components/TutorialOverlay').then((m) => ({ default: m.TutorialOverlay })))
+const StatsOverlay = lazy(() => import('./components/StatsOverlay').then((m) => ({ default: m.StatsOverlay })))
+const PartMigrationDialog = lazy(() => import('./components/PartMigrationDialog'))
+const ExportProjectDialog = lazy(() => import('./components/ExportProjectDialog').then((m) => ({ default: m.ExportProjectDialog })))
 const SettingsOverlay = lazy(() => import('./components/SettingsOverlay').then((m) => ({ default: m.SettingsOverlay })))
 const BenchOverlay = lazy(() => import('./components/BenchOverlay').then((m) => ({ default: m.BenchOverlay })))
 const ProjectsOverlay = lazy(() => import('./components/ProjectsOverlay').then((m) => ({ default: m.ProjectsOverlay })))
@@ -152,7 +154,8 @@ const TestResultsOverlay = lazy(() => import('./components/TestResultsOverlay').
 // desktop only, and loaded at an agent's first call, so it stays off the first frame
 // LAZY: the watch dock is a background tab until a program is being debugged, and it brings the declaration reader
 const EventsPanel = lazy(() => import('./components/EventsPanel'))
-const WatchPanel = lazy(() => import('./components/plc/WatchPanel').then((m) => ({ default: m.WatchPanel })))
+// The first Watch lookup can precede the idle warmup of the Rust lexer.
+const WatchPanel = lazy(() => Promise.all([import('./components/plc/WatchPanel'), prepareProgramCompiler()]).then(([m]) => ({ default: m.WatchPanel })))
 const AgentActivity = lazy(() => import('./components/AgentActivity').then((m) => ({ default: m.AgentActivity })))
 
 const M = defineMessages('app', {
@@ -161,8 +164,11 @@ const M = defineMessages('app', {
   tabInspect: 'Inspect',
   tabPlc: 'PLC',
   rendererUnavailable: 'Renderer unavailable: {error}',
+  retryViewport: 'Retry viewport',
   restoreTitle: 'Restore {panel} (Esc)',
   restorePanel: 'Restore panel',
+  placeNote: 'Click to place the note or press Esc to cancel',
+  placeNoteTouch: 'Tap to place the note',
   popoutFailed: 'Could not open a separate window: {reason}.\n\nAllow pop-ups for this site and try again.',
   savedProject: 'the saved project',
   namedProject: '“{name}”',
@@ -347,10 +353,10 @@ function setWith(prev: ReadonlySet<string>, ids: readonly string[], present: boo
 function nullView(): IRenderView {
   return {
     syncScene() {},
+    replaceBehavior() {},
     setHoldDeparted() {},
     setSelection() {},
     setStaging() {},
-    setPoolDragEject() {},
     warmPart() {},
     heldParts: () => 0,
     whenPartsRevealed: () => Promise.resolve(),
@@ -422,6 +428,7 @@ function nullView(): IRenderView {
     stopFollow() {},
     isFollowing: () => false,
     isNavigating: () => false,
+    ownsFlightControls: () => false,
     cameraPose: () => ({ px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 }),
     lookPose: () => ({ px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 }),
     zoomWheel() {},
@@ -433,6 +440,7 @@ function nullView(): IRenderView {
     projectionAuto: () => false,
     loadProjection() {},
     onProjectionChanged: null,
+    onRightClick: null,
     onCameraSettled: null,
     vrSupported: () => Promise.resolve(false),
     enterVR: () => Promise.resolve(false),
@@ -455,7 +463,7 @@ function nullView(): IRenderView {
     setPilotAimLive() {},
     setPilotAvatars() {},
     showRotationFeedback() {},
-    getStats: () => ({ drawCalls: 0, drawPath: null, triangles: 0, cpuMs: 0, cpuTotalMs: 0, frames: 0, gpuMs: null, gpuTotalMs: null, gpuFrames: 0, refreshMs: null, missedFrames: 0, backend: 'WebGL', matrixLiveParts: 0, textures: 0, geometries: 0 }),
+    getStats: () => ({ drawCalls: 0, drawPath: null, triangles: 0, cpuMs: 0, cpuTotalMs: 0, frames: 0, submittedFrames: 0, gpuMs: null, gpuTotalMs: null, gpuFrames: 0, refreshMs: null, missedFrames: 0, backend: 'WebGL', matrixLiveParts: 0, textures: 0, geometries: 0 }),
     cameraFeeds: { list: () => [], capture: () => Promise.resolve(null) },
     dispose() {},
   }
@@ -464,9 +472,10 @@ function nullView(): IRenderView {
 interface AppProps {
   store: EditorStore
   sim: SimClient
+  ctrlRef: RefObject<EditorController | null>
 }
 
-export function App({ store, sim }: AppProps) {
+export function App({ store, sim, ctrlRef }: AppProps) {
   // Remove the boot skeleton (app/index.html) now that the real shell exists. It is a layout effect, so the
   // skeleton is gone in the same frame the app first paints. A passive effect or a rAF would leave one frame
   // with both on screen. It sits above the app (z-index) until then, so the reverse overlap can't
@@ -479,9 +488,6 @@ export function App({ store, sim }: AppProps) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const viewportRef = useRef<HTMLDivElement>(null)
   const frameStats = useRef<FrameStats>({ dtEma: 0 })
-  // a ref the rAF onFrame reads so it always sees the live controller (the
-  // closure is created before the controller exists)
-  const ctrlRef = useRef<EditorController | null>(null)
   // ?bench (bench.ts): the live run, read by the rAF onFrame the same way ctrlRef is. `benchRun`
   // mirrors it into state only so the overlay mounts; the object itself mutates in place.
   const benchRef = useRef<BenchRun | null>(null)
@@ -498,19 +504,21 @@ export function App({ store, sim }: AppProps) {
     }
   })
   const [controller, setController] = useState<EditorController | null>(null)
-  const breakpointProject = tabWatchListKey(state.projectName, state.collab)
+  const migration = useSyncExternalStore(subscribeMigration, migrationPage)
+  const projectKey = tabWatchListKey(state.projectName, state.collab)
   useLayoutEffect(() => {
     if (!controller) return
     const { sim } = controller
-    return rememberBreakpoints(breakpointProject, sim.flowFacts, rules => sim.setFlowBreakpoints(rules))
-  }, [controller, breakpointProject])
+    return rememberBreakpoints(projectKey, sim.flowFacts, rules => sim.setFlowBreakpoints(rules))
+  }, [controller, projectKey])
   // what a connected agent is doing and has changed (agent/agentSession.ts): handed over by the agent door once its
   // tools load, so null in the browser and until then
   const [agentSession, setAgentSession] = useState<AgentSession | null>(null)
   // the chip's chunk loads at the agent's first call, not at boot
   const agentCalled = useSyncExternalStore(agentSession?.subscribe ?? noSubscribe, () => (agentSession ? agentSession.getSnapshot().busy !== null || agentSession.getSnapshot().calls > 0 : false))
   const [view, setView] = useState<IRenderView | null>(null)
-  const [viewError, setViewError] = useState<string | null>(null)
+  const [viewError, setViewError] = useState<{ message: string; startup: boolean } | null>(null)
+  const [viewAttempt, setViewAttempt] = useState(0)
   const [thumbnails, setThumbnails] = useState<Map<PartType, string>>(() => new Map())
   // runtime-rendered thumbnails for custom-part packages, keyed by package id (built-ins have static webp
   // assets; packages are dynamic so there are none - without this a custom card shows only a placeholder glyph)
@@ -542,6 +550,7 @@ export function App({ store, sim }: AppProps) {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [controllerPropsOpen, setControllerPropsOpen] = useState(false)
   const [assignControllerOpen, setAssignControllerOpen] = useState(false)
+  const [machine, setMachine] = useState<{ root: string | null } | null>(null)
   // The project a test run is grading. Cloned at open (see commandUi) so the run is judged against the
   // document as it was when the user asked, not as it drifts while the specs step.
   const [testProject, setTestProject] = useState<ProjectJSON | null>(null)
@@ -578,11 +587,20 @@ export function App({ store, sim }: AppProps) {
   // there's no catalog at all, so the Parts panel is force-closed if a resize leaves it open.
   useEffect(() => {
     if (isPhone && mobilePanel === 'catalog') setMobilePanel(null)
-    if (isMobile && mobilePanel !== 'catalog' && state.mode === 'placing') store.cancelPlacing()
+    if (isMobile && mobilePanel !== 'catalog' && state.mode === 'placing' && state.placingType !== 'annotation') store.cancelPlacing()
     // narrowing to the mobile layout drops the desktop docks entirely, taking the ⛶ that
     // restores a maximized panel with them - clear it so a resize can't strand one
     if (isMobile) setDockLayout(clearMaximized)
-  }, [isMobile, isPhone, mobilePanel, state.mode, store])
+  }, [isMobile, isPhone, mobilePanel, state.mode, state.placingType, store])
+
+  // Pin to Scene can start in a maximized PLC editor that covers the viewport.
+  const placingNote = state.mode === 'placing' && state.placingType === 'annotation'
+  useEffect(() => {
+    if (!placingNote) return
+    setDockLayout(clearMaximized)
+    setExpanded(false)
+    setMobilePanel(null)
+  }, [placingNote])
 
   // Persist the dock sizes on a trailing delay, never inline with the change: the write is a
   // synchronous JSON.stringify + localStorage round-trip, and a gutter drag or a reset can
@@ -625,8 +643,8 @@ export function App({ store, sim }: AppProps) {
     () => ({
       showRecordingClip: () => clipPicker.current?.(),
       openProjectExport: () => setExportChoices(store.snapshotProject()),
-      openPlcImportPicker: () => plcImportRef.current?.click(),
-      openProjectFilePicker: () => projectImportRef.current?.click(),
+      openPlcImportPicker: () => pickFile(plcImportRef.current),
+      openProjectFilePicker: () => pickFile(projectImportRef.current),
       resetLayout: () => {
         setDockLayout(defaultDockLayout())
         setSizes({ ...DEFAULT_SIZES })
@@ -641,6 +659,7 @@ export function App({ store, sim }: AppProps) {
       showCommandPalette: () => setPaletteOpen(true),
       showControllerProperties: () => setControllerPropsOpen(true),
       showAssignController: () => setAssignControllerOpen(true),
+      showMachine: (root) => setMachine({ root }),
       showProjects: () => setProjectsOpen(true),
       // snapshotProject returns the store's own held document ("serialize it immediately, don't hold
       // or mutate it"), and a run outlives this call - so clone before handing it to the overlay
@@ -653,10 +672,8 @@ export function App({ store, sim }: AppProps) {
   const subscribeProgram = useCallback((cb: () => void) => controller?.onProgramStatus(cb) ?? (() => {}), [controller])
   useSyncExternalStore(subscribeProgram, () => controller?.programStatus ?? null)
   // Published on every render rather than through a ref read at call time: enablement is derived from
-  // this exact state, and the menu enablement pushed below has to describe the frame the user sees.
+  // this exact state.
   setCommandCtx({ store, controller, state, ui: commandUi })
-
-  useDesktopMenu()
 
   // Ctrl+Shift+P opens the palette - the web's only path to the commands that have no button. Capture
   // phase and its own listener, like the shortcuts overlay above it, so it works with focus anywhere
@@ -684,6 +701,17 @@ export function App({ store, sim }: AppProps) {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
+  // The native Windows app has no menu to bind the accelerators (Ctrl+N, F5). Like a menu's, they work in every
+  // window and wherever the focus is, and only for a press that nothing in the page took, such as one being recorded
+  // in Settings.
+  useKeydownEverywhere((e) => {
+    const id = window.__oipNative && acceleratorCommand(e)
+    if (!id || resolveKeyAction(e, 'editor')) return
+    windowOf(e.target as Node).setTimeout(() => {
+      if (!e.defaultPrevented && (!e.repeat || id === 'sim.step')) runCommand(id) // held down, F7 makes more steps
+    })
+  }, true)
+
   // The transport's keys (keymap sim.playPause / sim.stop / sim.step / sim.faster / sim.slower): Space plays or
   // pauses, Shift+Space stops, Shift+Period steps a paused run, ] and [ change the speed. The play keys are
   // for the browser, where F5 (the desktop menu's key) reloads the page. They are ignored where Space already means
@@ -699,8 +727,8 @@ export function App({ store, sim }: AppProps) {
     if (!action?.startsWith('replay.') && action !== 'sim.playPause' && action !== 'sim.stop' &&
         action !== 'sim.step' && action !== 'sim.faster' && action !== 'sim.slower') return null
     if (keyBelongsToTarget(e, { spaceOnButton: false }) || inDialogOrMenu(e.target)) return null
-    // free fly, not walk mode: in walk mode Space is free, so it pauses the run and the user can look at the line
-    if (controller?.view.isNavigating() && state.mode !== 'pilot') return null
+    // Space can boost a right-button flight before the first movement key.
+    if (controller?.view.ownsFlightControls()) return null
     if (reviewing) {
       if (action === 'sim.playPause') return 'replay.playPause'
       if (action === 'sim.slower') return 'replay.slower'
@@ -884,15 +912,16 @@ export function App({ store, sim }: AppProps) {
   // Save-Data–gated, paced, and deduped in the controller/view. Re-armed per controller mount; cancelled on
   // unmount / scene switch so a mid-drain teardown stops cleanly. See controller.warmCatalog.
   useEffect(() => {
-    if (!controller) return
-    let cancelled = false
+    // Local models load on hover. Avoid decoding the entire catalog in the page.
+    if (!controller || nativeViewport()) return
+    const task = new AbortController()
     void whenScenePainted().then(() => {
-      if (cancelled) return
-      const run = (): void => { if (!cancelled) void controller.warmCatalog(() => cancelled) }
+      if (task.signal.aborted) return
+      const run = (): void => { if (!task.signal.aborted) void controller.warmCatalog(task.signal) }
       if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 8000 })
       else setTimeout(run, 3000)
     }).catch((e: unknown) => console.warn('[oip] catalog warm start failed', e))
-    return () => { cancelled = true }
+    return () => task.abort()
   }, [controller])
 
   // Render a catalog card thumbnail for each custom-part package that needs one, offscreen, from the same visual
@@ -947,29 +976,22 @@ export function App({ store, sim }: AppProps) {
     let cancelled = false
     let teardown: (() => void) | null = null
 
-    // mount the view + controller with an optional pre-built renderer (WebGPU passes one
-    // in; WebGL leaves it undefined so RenderView builds its own). Synchronous so the
-    // default WebGL path behaves exactly as before.
-    const mount = (renderer?: WebGLRenderer | WebGPURenderer) => {
+    const abort = new AbortController()
+    const onError = (err: unknown) => {
+      if (cancelled) return
+      console.error('[oip] viewport failed', err)
+      setViewError({ message: err instanceof Error ? err.message : String(err), startup: !teardown })
+    }
+    const onFrame = (dt: number) => {
+      const s = frameStats.current
+      s.dtEma = s.dtEma === 0 ? dt : s.dtEma + 0.1 * (dt - s.dtEma)
+      ctrlRef.current?.tick(dt)
+      benchRef.current?.frame()
+    }
+    const mount = (v: IRenderView) => {
       if (cancelled) {
-        renderer?.dispose()
+        v.dispose()
         return
-      }
-      let v: IRenderView
-      try {
-        v = new RenderView(container, {
-          renderer,
-          onFrame: (dt) => {
-            const s = frameStats.current
-            s.dtEma = s.dtEma === 0 ? dt : s.dtEma + 0.1 * (dt - s.dtEma)
-            ctrlRef.current?.tick(dt)
-            benchRef.current?.frame()
-          },
-        })
-        setViewError(null)
-      } catch (err) {
-        setViewError(err instanceof Error ? err.message : String(err))
-        v = nullView()
       }
       const ctrl = new EditorController(store, v, sim, container)
       ctrlRef.current = ctrl
@@ -997,7 +1019,7 @@ export function App({ store, sim }: AppProps) {
       const stopOpenRequests = connectDesktopOpenRequests(store)
       // ...and a .oip / .oippart double-clicked or opened with the app, at launch or while it runs (desktopFileOpen.ts)
       const stopFileOpens = connectDesktopFileOpens(store, ctrl)
-      // Electron only: stream a desktop parts folder into the catalog (no-op in the browser). Surface
+      // Desktop only: stream a desktop parts folder into the catalog (no-op in the browser). Surface
       // each build result so a part that fails to compile on save raises a toast + catalog badge instead
       // of silently keeping its last-good version.
       const pkgSource = connectDesktopPackages(store)
@@ -1012,8 +1034,8 @@ export function App({ store, sim }: AppProps) {
           // Explicit settle signal for gates that count the scene. Part GLBs load async, so a
           // scene that looks finished can still be missing whole parts: the demo reads ~210
           // drawables while the chain transfers, AGV and diverters are still loading, and ~330
-          // once they arrive. Timed waits and "the count stopped changing" both sample the climb
-          // (e2e/probes/draw-settle-curve.mjs), so gates wait on this instead.
+          // once they arrive. Timed waits and "the count stopped changing" both sample the climb,
+          // so gates wait on this instead.
           assetsBusy,
           // ?bench: the live run's result blob, so a gate can read it without driving the UI
           bench: () => benchRef.current?.result() ?? null,
@@ -1026,7 +1048,7 @@ export function App({ store, sim }: AppProps) {
           savedProject: savedWorkingCopyText,
           // Save Project to Folder without its picker (a native dialog a test browser cannot drive)
           saveFolder: (dir: unknown) => saveProjectToFolderHandle(dir as Parameters<typeof saveProjectToFolderHandle>[0], store, ctrl),
-          // the desktop's two-way folder sync, for the Electron gates: run a round now, settle a conflict
+          // the desktop's two-way folder sync, for the e2e gates: run a round now, settle a conflict
           folderSync: {
             now: syncFolderNow,
             resolve: (side: 'disk' | 'mine') => resolveFolderConflict(side),
@@ -1083,10 +1105,9 @@ export function App({ store, sim }: AppProps) {
                 return {
                   tier: renderQuality.tier,
                   dprCap: renderQuality.pixelRatioCap,
-                  dprActual: Math.min(window.devicePixelRatio, renderQuality.pixelRatioCap),
-                  msaa: renderQuality.msaaSamples,
+                  dprActual: st.pixelRatio ?? Math.min(window.devicePixelRatio, renderQuality.pixelRatioCap),
+                  msaa: sceneSamples === 1 ? 0 : sceneSamples,
                   singlePass: renderQuality.singlePass,
-                  // Both paths honour it (WebGPU through consolidatedOutlineNode.renderSinglePass).
                   // Kept in the blob because older pastes carry `false` and must stay readable.
                   // e2e/verify-webgpu-mobile-singlepass.mjs guards it.
                   singlePassHonoured: true,
@@ -1110,8 +1131,6 @@ export function App({ store, sim }: AppProps) {
           // the WebGPU device exposes its own `lost` promise, not this event)
           const canvas = container.querySelector('canvas')
           canvas?.addEventListener('webglcontextlost', () => run.noteContextLost())
-          // a restore is not a recovery: three re-initialises, but textures whose sources were
-          // released come back black while the frame counters keep reporting a healthy scene
           canvas?.addEventListener('webglcontextrestored', () => run.noteContextRestored())
           benchRef.current = run
           setBenchRun(run)
@@ -1135,29 +1154,34 @@ export function App({ store, sim }: AppProps) {
       }
     }
 
-    // experimental ?webgpu: build the WebGPURenderer async (dynamic import + device
-    // init), then mount; on any failure fall back to the standard WebGL view
-    if (wantsWebGPU()) {
-      createWebGPURenderer()
-        .then((renderer) => {
-          noteActiveRenderer('webgpu')
-          mount(renderer)
-        })
-        .catch((err) => {
-          console.warn('[oip] WebGPU unavailable, falling back to WebGL', err)
-          noteActiveRenderer('webgl')
-          mount()
-        })
-    } else {
-      noteActiveRenderer('webgl')
-      mount()
+    // WebXR presents through WebGL 2 on the same Rust viewport.
+    const openView = async (): Promise<IRenderView | null> => {
+      const { xr, gpu } = await viewportDevice()
+      if (cancelled) return null
+      if (xr) console.info('[oip] immersive VR runtime present, using wgpu with WebGL 2')
+      const { createView } = await import('../render/wgpu/view')
+      if (cancelled) return null
+      return createView(container, { onFrame, onError, presenting: () => store.getState().presenting }, abort.signal, gpu, xr)
     }
-
+    void openView().then(v => {
+      if (!v) return
+      if (!cancelled) {
+        setViewError(null)
+        noteActiveRenderer(v.getStats().backend)
+      }
+      mount(v)
+    }, err => {
+      if (cancelled) return
+      cancelPreparation()
+      onError(err)
+      mount(nullView())
+    })
     return () => {
       cancelled = true
+      abort.abort()
       teardown?.()
     }
-  }, [store, sim])
+  }, [store, sim, viewAttempt, ctrlRef])
 
   // distraction-free mode: collapse to just toolbar + viewport, drop the docks
   const df = state.distractionFree
@@ -1201,6 +1225,9 @@ export function App({ store, sim }: AppProps) {
     [sizes, dockTrack],
   )
   const presenting = state.presenting // only the scene (components/PresentOverlay.tsx; its grid is in toolbar.css)
+  const selectedMachine = useMemo(() => state.selectedIds.length === 1
+    ? state.controller?.programs.find((p) => p.machineRoot === state.selectedIds[0] && p.ports?.some((port) => port.physical))
+    : undefined, [state.controller, state.selectedIds])
   const appStyle: CSSProperties = {
     ...(showCompact
       ? {
@@ -1329,16 +1356,17 @@ export function App({ store, sim }: AppProps) {
   // gate prevents), so the sheet is not offered.
   const showMobilePlc = !!controller && !isPoppedOut(dockLayout, 'st')
 
+  const nativeShell = typeof window !== 'undefined' && Boolean(window.__oipNative?.window)
   // `phone` is the CSS twin of isPhone: the tightest tier, where chrome a tablet still has
   // room for (sim speed, the Share label) has to come out of the toolbar.
-  // desktop-shell/-mac carry the window chrome the Electron shell hands to the page: with the OS title
-  // bar hidden, the toolbar is the title bar (drag region + room for the window buttons).
+  // native-shell carries the window chrome for the Windows CEF+winit shell (apps/native/src/chromium/frame.rs).
   return (
     <div
-      className={`app${narrow ? ' mobile' : ''}${isPhone ? ' phone' : ''}${DESKTOP_SHELL ? ' desktop-shell' : ''}${DESKTOP_MAC ? ' desktop-mac' : ''}${presenting ? ' presenting' : ''}`}
+      className={`app${narrow ? ' mobile' : ''}${isPhone ? ' phone' : ''}${nativeShell ? ' native-shell' : ''}${presenting ? ' presenting' : ''}`}
       style={appStyle}
     >
       {!presenting && <Toolbar store={store} state={state} controller={controller} clipPicker={clipPicker} />}
+      {nativeShell && <NativeWindowControls />}
       {renderDockColumn({
         side: 'left',
         topId: 'leftTop',
@@ -1382,20 +1410,39 @@ export function App({ store, sim }: AppProps) {
           else if (controller && files.length > 0) void importPartFiles(controller, files, drop.at)
         }}
       >
-        {viewError && <div className="viewport-fallback">{t(M.rendererUnavailable, { error: viewError })}</div>}
-        {state.mode !== 'pilot' && !isPhone && !presenting && <ViewportToolbar store={store} state={state} controller={controller} />}
-        {presenting && <PresentOverlay store={store} state={state} controller={controller} />}
-        {state.showStats && !presenting && (
-          <StatsOverlay frameStats={frameStats} controller={controller} view={view} running={state.running} simHz={state.simHz} timeScale={state.timeScale} />
+        {viewError && (
+          <div className="viewport-fallback">
+            {t(M.rendererUnavailable, { error: viewError.message })}
+            {viewError.startup && (
+              <button type="button" disabled={state.running} onClick={() => {
+                setViewError(null)
+                setViewAttempt(n => n + 1)
+              }}>{t(M.retryViewport)}</button>
+            )}
+          </div>
         )}
+        {state.mode !== 'pilot' && !isPhone && !presenting && <ViewportToolbar store={store} state={state} controller={controller} />}
+        <Suspense fallback={null}>
+          {presenting && <PresentOverlay store={store} state={state} controller={controller} />}
+          {state.showStats && !presenting && (
+            <StatsOverlay frameStats={frameStats} controller={controller} view={view} running={state.running} simHz={state.simHz} timeScale={state.timeScale} />
+          )}
+        </Suspense>
         {benchEnabled && <Suspense fallback={null}><BenchOverlay run={benchRun} recovered={benchRecovered} /></Suspense>}
         {/* the scene's own notes - visible in pilot mode too, since walking the plant and reading the
             labels is half of what they are for */}
         <AnnotationOverlay store={store} view={view} controller={controller} show={state.showNotes} />
+        {view && selectedMachine && !state.running && !presenting && state.mode !== 'pilot' && !state.packageEdit && !state.liveFollowing && (
+          <Suspense fallback={null}>
+            <MachinePortOverlay store={store} view={view} program={selectedMachine} parts={state.scene.parts} />
+          </Suspense>
+        )}
         <ViewportSelectMenu store={store} state={state} />
         {state.mode !== 'pilot' && !presenting && <FollowBadge following={state.following} controller={controller} />}
         {!presenting && <GuardOpeningsBanner store={store} state={state} />}
-        {state.viewportHint && !presenting && <ViewportHint hint={state.viewportHint} store={store} pilot={state.mode === 'pilot'} />}
+        {placingNote && !presenting
+          ? <div className="viewport-hint" role="status">{t(isTouch ? M.placeNoteTouch : M.placeNote)}</div>
+          : state.viewportHint && !presenting && <ViewportHint hint={state.viewportHint} store={store} pilot={state.mode === 'pilot'} />}
         {state.mode === 'pilot' && <PilotHud prompt={state.pilotPrompt} />}
         {state.mode === 'pilot' && isTouch && view && (
           <PilotTouchControls view={view} store={store} prompt={state.pilotPrompt} />
@@ -1414,6 +1461,7 @@ export function App({ store, sim }: AppProps) {
         {!viewError && <ViewportLoadingCover />}
         {view && getCollabContext() && !presenting && <PresenceOverlay view={view} store={store} />}
       </div>
+      {controller && <ViewportPartMenu controller={controller} />}
       {/* The maximized panel: same grid cell as the viewport, painted over it (see the CSS).
           Rendered here - after the viewport, before the right columns - so DOM order alone
           would already put it on top; the z-index in the stylesheet is what actually beats
@@ -1646,41 +1694,51 @@ export function App({ store, sim }: AppProps) {
       <Suspense fallback={null}>
         {controllerPropsOpen && controller && <ControllerDialog store={store} state={state} controller={controller} onClose={() => setControllerPropsOpen(false)} />}
         {assignControllerOpen && <AssignControllerDialog store={store} state={state} onClose={() => setAssignControllerOpen(false)} />}
+        {machine && <MachineDialog store={store} state={state} controller={controller} root={machine.root} onClose={() => setMachine(null)} />}
       </Suspense>
       {/* the tour and the tutorials. In the narrow layout only an agent's walkthrough runs (the tour drives the catalog
           and the PLC panel, absent there), and a change of layout mounts it afresh, so the tour starts and resumes as
           it does on a wide one */}
-      {controller && <TutorialOverlay key={isMobile ? 'narrow' : 'wide'} narrow={isMobile} store={store} state={state} controller={controller} view={view} />}
+      {controller && (
+        <Suspense fallback={null}>
+          <TutorialOverlay key={isMobile ? 'narrow' : 'wide'} narrow={isMobile} store={store} state={state} controller={controller} view={view} />
+        </Suspense>
+      )}
       {/* in-browser behavior-script editor - one shared mount, opened from anywhere via the store */}
       {state.behaviorEditTarget && (
         <Suspense fallback={null}>
           <BehaviorEditor packageId={state.behaviorEditTarget} controller={controller} onClose={() => store.closeBehaviorEditor()} />
         </Suspense>
       )}
-      {/* custom-part build-failure toasts (desktop authoring); inert in the browser */}
-      <PartBuildToast notices={state.partBuildNotices} onDismiss={(k) => store.dismissPartBuildNotice(k)} />
-      <NoticeToast notice={state.undoNotice} onDismiss={() => store.dismissUndoNotice()} testId="undo-notice" />
-      {/* said once, AFTER the edit that forked the demo into a project of the user's own (store.forkNotice) */}
-      <NoticeToast
-        notice={state.demoForkNotice}
-        onDismiss={() => store.dismissDemoForkNotice()}
-        testId="demo-fork-notice"
-        tone="info"
-      />
-      {/* what an explicit Save did and where the work is (saveProject.ts), or a project getting its folder */}
-      <NoticeToast
-        notice={state.saveNotice}
-        onDismiss={() => store.dismissSaveNotice()}
-        onAction={(command) => runCommand(command)}
-        testId="save-notice"
-        tone="info"
-      />
-      {/* the browser translating the editor into its language (autoTranslate.ts) */}
-      <TranslateToast />
-      {/* answers askName() (nameDialog.ts): the app's own prompt, since window.prompt throws in Electron */}
+      <div className="editor-toasts">
+        <PartBuildToast notices={state.partBuildNotices} onDismiss={(k) => store.dismissPartBuildNotice(k)} />
+        <NoticeToast notice={state.undoNotice} onDismiss={() => store.dismissUndoNotice()} testId="undo-notice" />
+        {/* said once, after the edit that forked the demo into a project of the user's own */}
+        <NoticeToast
+          notice={state.demoForkNotice}
+          onDismiss={() => store.dismissDemoForkNotice()}
+          testId="demo-fork-notice"
+          tone="info"
+        />
+        <NoticeToast
+          notice={state.saveNotice}
+          onDismiss={() => store.dismissSaveNotice()}
+          onAction={(command) => runCommand(command)}
+          testId="save-notice"
+          tone="info"
+        />
+        <TranslateToast />
+        {state.running && controller && !presenting && !state.packageEdit && (
+          <CompatibilityNotice store={store} sim={controller.sim} project={projectKey} />
+        )}
+      </div>
+      {/* answers askName() (nameDialog.ts): the app's own prompt, matching the editor UI */}
       <NameDialogHost />
       <PartChangeDialogHost />
-      {exportChoices && <ExportProjectDialog store={store} project={exportChoices} onClose={() => setExportChoices(null)} />}
+      <Suspense fallback={null}>
+        {migration && <PartMigrationDialog page={migration} store={store} />}
+        {exportChoices && <ExportProjectDialog store={store} project={exportChoices} onClose={() => setExportChoices(null)} />}
+      </Suspense>
       {/* in a room: asks before someone else's compiled program runs here */}
       <RoomModulePrompt held={state.plcModuleHeld} />
       {/* sticky "autosave is failing" warning (usually localStorage quota, e.g. a large imported model) - or,
@@ -1698,9 +1756,9 @@ export function App({ store, sim }: AppProps) {
       ) : state.roomNewerBuild ? (
         <NewerBuildBanner
           shown
-          desktop={DESKTOP_SHELL}
+          desktop={nativeViewport()}
           onReload={() => location.reload()}
-          onUpdate={getDesktopUpdate}
+          onUpdate={() => window.open('https://www.openindustryproject.org/', '_blank')}
         />
       ) : state.supersededByOtherTab ? (
         <OtherTabBanner shown onReload={() => location.reload()} onExport={() => void downloadProject(store)} />
@@ -1713,7 +1771,7 @@ export function App({ store, sim }: AppProps) {
       {/* "new version available - Reload" toast; also owns SW registration + update polling. Not in the
           desktop app: it carries its build and is updated as an app, and a service worker there would be
           a second cache able to serve the build an update just replaced */}
-      {DESKTOP_SHELL ? <DesktopUpdateToast /> : <UpdatePrompt />}
+      {!nativeViewport() && <UpdatePrompt />}
       {/* every surface's "Import PLC Program…" lands here: file.importPlc → CommandUi.openPlcImportPicker → this
           input. data-testid for the same reason as above: a gate selecting on `input[type=file]` picks whichever
           hidden input comes first in the DOM. */}
@@ -1721,7 +1779,7 @@ export function App({ store, sim }: AppProps) {
         ref={plcImportRef}
         data-testid="st-import-file"
         type="file"
-        accept=".st,.txt,.xml,text/plain,text/xml,application/xml"
+        accept=".st,.ld,.fbd,.sfc,.txt,.xml,text/plain,text/xml,application/xml"
         hidden
         onChange={(e) => {
           const file = e.target.files?.[0]

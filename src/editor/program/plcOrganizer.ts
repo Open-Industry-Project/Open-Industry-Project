@@ -7,13 +7,12 @@
 // is a view over the program text: the tree holds nothing of its own, so a program edited as text re-derives it.
 
 import type { StBlock } from '../../plc'
-import { lex } from '../../plc/lexer'
-import { parse } from '../../plc/parser'
+import { declaredTypeName } from '../../plc/document'
+import { compiler } from '../../plc/rustCompiler'
 import type { LadderMarks } from './ladderMarks'
 
-/** The language a POU is written in, as its row's tag says it: ladder when its whole body is one ladder, both when a
- *  ladder stands among statements, else Structured Text. */
-export type PouLanguage = 'ST' | 'LD' | 'ST+LD'
+/** The organizer shows ST+LD for a ladder section among ST statements. */
+export type PouLanguage = 'ST' | 'LD' | 'ST+LD' | 'SFC' | 'FBD'
 
 export interface OrganizerRow {
   /** its index among the panel's blocks, which is what every block edit takes */
@@ -63,6 +62,8 @@ export function blockLabel(b: StBlock, i: number, all: readonly StBlock[], typeN
 
 /** The language of block `i`, from the panel's ladder marks. */
 export function languageOf(marks: LadderMarks, i: number): PouLanguage {
+  const diagram = marks.diagrams?.get(i)
+  if (diagram) return diagram === 'sfc' ? 'SFC' : 'FBD'
   if (marks.whole.has(i)) return 'LD'
   return marks.has.has(i) ? 'ST+LD' : 'ST'
 }
@@ -74,18 +75,16 @@ export function languageOf(marks: LadderMarks, i: number): PouLanguage {
  */
 export function typeNamesOf(blocks: readonly StBlock[]): Map<number, string[]> {
   const out = new Map<number, string[]>()
+  const rust = compiler()
   blocks.forEach((b, i) => {
     if (b.kind !== 'type') return
-    try {
-      const ast = parse(lex(b.text), [])
-      const named = [...ast.typeDefs, ...ast.enumDefs, ...ast.subrangeDefs, ...ast.aliasDefs] as { name: string; pos?: { offset: number } }[]
-      out.set(
-        i,
-        named.sort((a, z) => (a.pos?.offset ?? 0) - (z.pos?.offset ?? 0)).map((d) => d.name),
-      )
-    } catch {
-      out.set(i, [])
+    const declaration = declaredTypeName(b.text)
+    if (declaration) {
+      out.set(i, [declaration])
+      return
     }
+    const entries = rust?.outline(b.text)
+    out.set(i, entries ? entries.filter((e) => e.kind === 'type').map((e) => e.name) : [])
   })
   return out
 }

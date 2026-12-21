@@ -1,0 +1,29 @@
+.oip-xr-emulator {
+  position: absolute;
+  z-index: 5;
+  pointer-events: auto;
+  bottom: 16px;
+  left: 16px;
+  width: 312px;
+  max-height: calc(100% - 32px);
+  overflow: auto;
+  padding: 12px 16px;
+  color: #ecf2fa;
+  background: rgba(24, 28, 34, .94);
+  border: 1px solid #555d68;
+  border-radius: 8px;
+  font: 13px/1.6 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.oip-xr-emulator summary { cursor: pointer; padding: 3px 0; font-weight: 600 }
+.oip-xr-emulator details { border-top: 1px solid #42464c; padding: 3px 0 }
+.oip-xr-emulator div, .oip-xr-emulator label {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0;
+}
+.oip-xr-emulator button { padding: 5px 9px; touch-action: none }
+.oip-xr-emulator button:active { background: #29608b }
+.oip-xr-emulator strong { flex: 1 }
+.oip-xr-emulator input { accent-color: #65b6df }
+.oip-xr-emulator input[type=range] { width: 50%; margin-left: auto }
+.oip-xr-emulator output { text-align: end; width: 42px }

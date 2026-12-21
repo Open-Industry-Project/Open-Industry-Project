@@ -9,9 +9,9 @@ import { isStandardCategory, packageCategory } from '../../core/parts/partCatego
 import { partDisplayNames } from '../../core/parts/partDisplayName'
 import { resolveKeyAction } from '../../core/keymap'
 import { keyBelongsToTarget } from '../dialogHost'
-import { runCommand, runCommandOn } from '../commands'
+import { commandEnabledOn, runCommand, runCommandOn } from '../commands'
 import { preloadBehaviorEditor } from './behaviorEditorChunk'
-import { flattenRigForest, jointRange, rigGeometryOf, shapeLabel } from '../rigTree'
+import { canRenameRigNode, flattenRigForest, jointRange, rigGeometryOf, shapeLabel } from '../rigTree'
 import { sceneDisplayUnits } from '../../core/scene/sceneUnits'
 import type { RigJoint, RigLink } from '../../core/parts/partPackage'
 import { partLinkOwnership } from '../../core/rig/rigLinkOwnership'
@@ -184,6 +184,8 @@ interface TreeRowProps {
   forced?: boolean
   /** the controller its PLC tags are on, when the row names one (program/controllerBadges.ts) */
   controllerBadge?: string
+  machine?: string
+  machineEnabled?: boolean
   onRowClick: (e: ReactMouseEvent, desc: RowDesc) => void
   onRowContextMenu: (e: ReactMouseEvent, desc: RowDesc) => void
   onBeginRename: (desc: RowDesc) => void
@@ -213,6 +215,8 @@ const M = defineMessages('sceneTree', {
   forcedTitle: 'A tag of this part is forced: the running program holds it until released',
   breakpoint: 'Breakpoint enabled',
   controllerTitle: 'Its PLC tags are on {name}',
+  machine: 'PLC · {name}',
+  machineTitle: 'Machine PLC for {name}',
   tagParam: 'param',
   whyParam: "Its position is partly set by the part's params: {params}",
   tagAim: 'aim',
@@ -222,6 +226,7 @@ const M = defineMessages('sceneTree', {
   whyCopies: 'Repeated into copies',
   tagScript: 'script',
   whyDrawn: "The part's script draws on this node",
+  whyScripted: 'Edit this node in the geometry block of behavior.oips.',
   expand: 'Expand',
   collapse: 'Collapse',
   groupTitle: 'Select as one: a viewport click on any part inside selects this',
@@ -261,12 +266,16 @@ const M = defineMessages('sceneTree', {
  * Inspector and the gizmo lock fields by): a frame like a roller conveyor's 'roller' draws nothing itself, so
  * without these it reads as an empty node. `tags` is the row's short text, `why` the tooltip lines.
  */
-function nodeBadges(part: PartInstance, link: RigLink): { tags: string; why: string[] } {
+function nodeBadges(part: PartInstance, link: RigLink): { tags: string; why: string[]; scripted?: boolean } {
   const pkg = part.type === 'part' ? getPackage((part as SdkPart).packageId) : undefined
   const own = pkg ? partLinkOwnership(pkg, link.name, (part as SdkPart).params) : null
   if (!own) return { tags: '', why: [] }
   const tags: string[] = []
   const why: string[] = []
+  if (own.scripted) {
+    tags.push(t(M.tagScript))
+    why.push(t(M.whyScripted))
+  }
   // 'param' only where the gizmo loses a handle (a position axis a param sets): a param-driven size, which on a
   // conveyor is nearly every node, is said where it is edited, in the Inspector, and would tag every row here
   const params = own.offset.flatMap((o) => (o?.by === 'param' ? [o.param] : []))
@@ -287,7 +296,7 @@ function nodeBadges(part: PartInstance, link: RigLink): { tags: string; why: str
       why.push(t(M.whyDrawn))
     }
   }
-  return { tags: tags.join(' · '), why }
+  return { tags: tags.join(' · '), why, scripted: own.scripted }
 }
 
 const TreeRow = memo(function TreeRow(props: TreeRowProps) {
@@ -362,6 +371,18 @@ const TreeRow = memo(function TreeRow(props: TreeRowProps) {
             <span className="tree-forced" data-testid="tree-forced" title={t(M.forcedTitle)}>
               {t(M.forced)}
             </span>
+          )}
+          {props.machine && (
+            <button
+              className="tree-controller"
+              data-testid="tree-machine"
+              title={t(M.machineTitle, { name: props.machine })}
+              disabled={!props.machineEnabled}
+              onClick={(e) => { e.stopPropagation(); runCommandOn('edit.machine', { partId: rowId }) }}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              {t(M.machine, { name: props.machine })}
+            </button>
           )}
           {props.controllerBadge ? (
             <span className="tree-controller" data-testid="tree-controller" title={t(M.controllerTitle, { name: props.controllerBadge })}>
@@ -491,6 +512,11 @@ export function SceneTree({ store, state, controller }: SceneTreeProps) {
   const displayNames = useMemo(() => partDisplayNames(parts), [parts, state.packageRev])
   // which rows name the PLC their tags are on: few, since a group on one controller is named once
   const badgeOf = useMemo(() => controllerBadges(parts, filtering), [parts, filtering, state.packageRev])
+  const machines = useMemo(() => {
+    const names = new Map<string, string>()
+    if (!state.packageEdit) for (const p of state.controller?.programs ?? []) if (p.machineRoot) names.set(p.machineRoot, p.name)
+    return names
+  }, [state.controller, state.packageEdit])
   // filtered view is a flat list (no nesting/DnD); otherwise a nested pre-order walk
   const allRows = useMemo(
     () =>
@@ -745,6 +771,9 @@ export function SceneTree({ store, state, controller }: SceneTreeProps) {
   // It edits the part definition the run is using, so it waits for Stop.
   const beginRenameRig = useCallback((partId: string, linkName: string) => {
     if (live.current.running) return
+    const part = live.current.partsById.get(partId)
+    const pkg = part?.type === 'part' ? getPackage((part as SdkPart).packageId) : undefined
+    if (pkg && !canRenameRigNode(pkg, linkName)) return
     setRigText(linkName)
     setRenamingRig({ partId, linkName })
   }, [])
@@ -1096,7 +1125,7 @@ export function SceneTree({ store, state, controller }: SceneTreeProps) {
                 hidden={link.hidden === true}
                 rowHidden={link.hidden === true}
                 locked={state.lockedRigNodes.has(row.key)}
-                canHide
+                canHide={!badges.scripted}
                 canLock
                 dropPos={null}
                 collapsed={false}
@@ -1169,6 +1198,8 @@ export function SceneTree({ store, state, controller }: SceneTreeProps) {
                 breakpoint={breakParts.has(part.id)}
                 forced={forcedParts.has(part.id)}
                 controllerBadge={badgeOf.get(part.id)}
+                machine={machines.get(part.id)}
+                machineEnabled={machines.has(part.id) && commandEnabledOn('edit.machine', { partId: part.id })}
                 onRowClick={onRowClickDesc}
                 onRowContextMenu={onRowContextMenuDesc}
                 onBeginRename={onBeginRenameDesc}

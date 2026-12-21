@@ -11,7 +11,7 @@
 // library change is dropping the outgoing project's custom parts, which the demo does not use.
 
 import { uniqueName } from '../../core/parts/partDisplayName'
-import { DEMO_SCENE_NAME } from './demoScenes'
+import { DEMO_SCENE_NAME } from './demoInfo'
 import { forkCurrentDocument, listDocuments } from '../project/documentStore'
 import { releaseFolder, restoreFolderSync, syncedFolderPath } from '../project/projectFolderSync'
 import type { SceneSwapGuard } from '../project/projectFolderLink'

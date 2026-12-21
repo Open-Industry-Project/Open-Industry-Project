@@ -1,10 +1,11 @@
-import { aimCameraAt } from '../controller/aimCamera'
-import { ReplayRefused } from '../controller/recording'
+// Agent tools for inspecting recorded runs, time-travel replay state, signal/cargo history and retesting fixes (docs/agent-tools.md).
+
+import { recordedBodies } from '../../core/cargoSnapshot'
 import { dialectRefusal, isKnownDialect } from '../../core/dialect'
+import { nativePipe } from '../../sim/nativePipe'
 import type { RetestProgram } from '../../sim/retest'
 import type { StateProbe } from '../../sim/stateAt'
-import { AgentToolError, assertTextRuns, needController, optNum, optStr, str, type AgentTool, type AgentToolContext } from './toolKit'
-import { captureView } from './viewTools'
+import { AgentToolError, assertTextRuns, needController, optBool, optNum, optStr, str, type AgentTool, type AgentToolContext } from './toolKit'
 
 function recorder(ctx: AgentToolContext) {
   const r = needController(ctx).recording
@@ -13,45 +14,33 @@ function recorder(ctx: AgentToolContext) {
 }
 
 type Args = Record<string, unknown>
-function required(args: Args, key: string) {
-  const value = optNum(args, key)
-  if (value === undefined) throw new AgentToolError('missing ' + key)
-  return value
-}
 
 function interval(ctx: AgentToolContext, args: Args) {
   const r = recorder(ctx)
   const h = r.history
   const from = optNum(args, 'from') ?? h.start
   const to = optNum(args, 'to') ?? h.end
-  if (!h.count || from > to || from < h.start || to > h.end) throw new AgentToolError('check the retained interval with get_recording')
+  if (!h.count || from > to || from < h.start || to > h.end) throw new AgentToolError('check the retained interval with inspect_recording')
   return { r, h, from, to }
 }
 
-function history(ctx: AgentToolContext, args: Args, signal: boolean) {
+function sampledSeries(ctx: AgentToolContext, args: Args, signalName?: string, cargoId?: number) {
   const { h, from, to } = interval(ctx, args)
   const part = optStr(args, 'part')
-  const name = signal ? str(args, 'name') : ''
-  const id = signal ? 0 : required(args, 'cargo')
   const points = []
   for (const { time, decoder, gap } of h.range(from, to)) {
     if (points.length >= 500) return { points, nextFrom: time }
     const watch = decoder.watch()
-    const value = !signal ? decoder.position(id) : part ? decoder.tag(part, name)
-      : Object.hasOwn(watch, name) ? watch[name] : null
+    const value = signalName === undefined ? decoder.position(cargoId!) : part ? decoder.tag(part, signalName) : Object.hasOwn(watch, signalName) ? watch[signalName] : null
     points.push({ time, value: value ?? null, gap })
   }
   return { points }
 }
 
-/** How many changes one call returns. */
 const CHANGES_SHOWN = 500
 
-// A tag at the parts' boundary has its every change recorded (core/live/tagChanges.ts): answer from that, exactly,
-// and leave the sampled frames to the program's own variables.
-function exactHistory(ctx: AgentToolContext, args: Args) {
+function exactHistory(ctx: AgentToolContext, args: Args, name: string) {
   const tags = recorder(ctx).tags
-  const name = str(args, 'name')
   if (!tags?.has(name)) return null
   const part = optStr(args, 'part')
   const from = optNum(args, 'from') ?? tags.exactFrom
@@ -70,6 +59,30 @@ function exactHistory(ctx: AgentToolContext, args: Args) {
   }
 }
 
+function signalHistory(ctx: AgentToolContext, args: Args, name: string) {
+  if (args.source !== 'plc') {
+    const result = exactHistory(ctx, args, name)
+    if (result) return result
+    if (optStr(args, 'part')) return sampledSeries(ctx, args, name)
+  }
+  const scans = recorder(ctx).history.scans
+  const sample = scans.read(name, optNum(args, 'from'), optNum(args, 'to'), optNum(args, 'afterScan'))
+  if (!sample) {
+    if (args.source === 'plc') throw new AgentToolError('No complete PLC scan history for this selection. Check inspect_recording().scans.ranges.')
+    return sampledSeries(ctx, args, name)
+  }
+  const { changes, ...range } = sample
+  const shown = changes.slice(0, CHANGES_SHOWN)
+  const last = shown.at(-1)
+  return {
+    exact: true,
+    source: 'plc',
+    ...range,
+    changes: shown.map((c) => ({ time: c.t, scan: c.scan, value: c.value })),
+    ...(changes.length > shown.length && last && { nextFrom: last.t, nextScan: last.scan }),
+  }
+}
+
 const STATE_PARTS = ['plc', 'cargo', 'parts', 'tags', 'interventions'] as const
 type StatePart = (typeof STATE_PARTS)[number]
 
@@ -80,8 +93,6 @@ function list<T>(args: Args, key: string, item: 'number' | 'string'): T[] | unde
   return v as T[]
 }
 
-// Every tag at the parts' boundary at time t, from the exact history: what the controllers commanded (no part) and
-// what each part wrote. No replay is needed for these.
 function boundaryTags(ctx: AgentToolContext, t: number, match: string | undefined) {
   const r = recorder(ctx)
   const tags = r.tags
@@ -99,9 +110,39 @@ function boundaryTags(ctx: AgentToolContext, t: number, match: string | undefine
   return { commands, written, ...(total > 200 ? { total } : {}) }
 }
 
+function sampledAtTime(ctx: AgentToolContext, time: number, cargoId?: number, partId?: string) {
+  const r = recorder(ctx)
+  const sample = r.history.sample(time)
+  if (!sample) throw new AgentToolError('time outside recording')
+  const { frame, watch, gap } = sample
+  const bodies = recordedBodies(frame, cargoId, 200)
+  const exact = partId !== undefined && r.tags !== undefined && time >= r.tags.exactFrom
+  return {
+    time,
+    gap,
+    watch,
+    scanValues: r.history.scans.at(time),
+    count: frame.count,
+    bodies,
+    ...(partId && {
+      tags: exact ? r.tags!.partTagsAt(partId, time) : frame.tags?.[partId],
+      ...(exact ? { tagsExact: true } : {}),
+      joints: frame.joints?.[partId],
+      speed: frame.conveyorSpeeds?.[partId],
+    }),
+  }
+}
+
 async function stateAtTimes(ctx: AgentToolContext, args: Args) {
   const times = list<number>(args, 'times', 'number')
   if (!times?.length || times.length > 20) throw new AgentToolError('times: 1 to 20 simulation times in seconds')
+  if (optBool(args, 'sampled') === true) {
+    const cargoIds = list<number>(args, 'cargo', 'number')
+    const partIds = list<string>(args, 'parts', 'string')
+    const singlePart = optStr(args, 'part') ?? partIds?.[0]
+    const singleCargo = cargoIds?.[0]
+    return times.length === 1 ? sampledAtTime(ctx, times[0]!, singleCargo, singlePart) : { states: times.map((t) => sampledAtTime(ctx, t, singleCargo, singlePart)) }
+  }
   const include = new Set(list<StatePart>(args, 'include', 'string') ?? STATE_PARTS)
   for (const k of include) if (!STATE_PARTS.includes(k)) throw new AgentToolError(`include: one of ${STATE_PARTS.join(', ')}`)
   const match = optStr(args, 'match')
@@ -121,13 +162,13 @@ async function stateAtTimes(ctx: AgentToolContext, args: Args) {
   return result
 }
 
-const numeric = { type: 'number' }
-const part = { type: 'string' }
-const range = { from: numeric, to: numeric }
-const schema = (properties: Args, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false })
-
 export function recordedStimuli(ctx: AgentToolContext, duration?: number) {
   return runQuery(ctx, undefined, undefined, { duration }) as Promise<ReturnType<typeof import('../../sim/runStimuli').runStimuli>>
+}
+
+/** Temporarily display a recorded frame for capture_view({ time }). */
+export function captureRecordedFrame<T>(ctx: AgentToolContext, time: number, capture: () => Promise<T>): Promise<T> {
+  return recorder(ctx).capture(time, capture)
 }
 
 function runQuery(ctx: AgentToolContext, offset?: number, program?: RetestProgram, stimuli?: { duration?: number }, probe?: StateProbe): Promise<unknown> {
@@ -136,7 +177,13 @@ function runQuery(ctx: AgentToolContext, offset?: number, program?: RetestProgra
   const epoch = sim.runEpoch
   return new Promise((resolve, reject) => {
     const { port1, port2 } = new MessageChannel()
-    const worker = offset === undefined && !stimuli ? new Worker(new URL('../../sim/replay.worker.ts', import.meta.url), { type: 'module' }) : null
+    const native = (globalThis as { __oipNative?: { token: string } }).__oipNative
+    const worker =
+      offset === undefined && !stimuli
+        ? native
+          ? nativePipe(native.token, 'replay')
+          : new Worker(new URL('../../sim/replay.worker.ts', import.meta.url), { type: 'module' })
+        : null
     const timer = setTimeout(() => finish(null, 'Replay timed out'), worker ? 270000 : 10000)
     const finish = (value: unknown, error?: string) => {
       clearTimeout(timer)
@@ -148,10 +195,10 @@ function runQuery(ctx: AgentToolContext, offset?: number, program?: RetestProgra
     }
     try {
       if (worker) {
-        worker.onmessage = e => finish(e.data.value, e.data.error)
-        worker.onerror = e => finish(null, e.message || 'Could not start the replay worker')
-        worker.postMessage({ port: port1, program, probe }, [port1])
-      } else port1.onmessage = e => finish(e.data)
+        worker.onmessage = (e) => finish(e.data.value, e.data.error)
+        worker.onerror = (e) => finish(null, e.message || 'Could not start the replay worker')
+        worker.postMessage({ analysis: true, port: port1, program, probe }, [port1])
+      } else port1.onmessage = (e) => finish(e.data)
       sim.sendRun(port2, offset, stimuli)
     } catch (err) {
       finish(null, String(err))
@@ -159,160 +206,72 @@ function runQuery(ctx: AgentToolContext, offset?: number, program?: RetestProgra
   })
 }
 
-export const recordingTools: AgentTool[] = [
-  {
-    name: 'get_run_inputs',
-    description: 'List inputs in application order for the current or last recorded run, including interventions, PLC writes and program changes. Steps count completed physics steps. Continue with nextOffset. A cutoff means only the prefix through endTime is available.',
-    inputSchema: schema({ offset: { type: 'integer', minimum: 0 } }),
-    run(ctx, args) {
+const numeric = { type: 'number' }
+
+export const inspectRecording: AgentTool = {
+  name: 'inspect_recording',
+  description:
+    'Inspect the current or last recorded run. With no query args: retained bounds, Watch coverage and scan ranges (pass includeInputs=true + offset for recorded inputs). ' +
+    'Pass times ([...], up to 20 s) for exact replayed state (or sampled=true for fast recorded frames), signal for a tag/variable history, or trajectory (cargo id) for positions over time.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      includeInputs: { type: 'boolean', description: 'return ordered recorded run inputs instead of summary info' },
+      offset: { type: 'integer', minimum: 0, description: 'with includeInputs: pagination offset' },
+      times: { type: 'array', items: numeric, minItems: 1, maxItems: 20, description: 'sim times (s) to read state at' },
+      sampled: { type: 'boolean', description: 'with times: read fast sampled frames instead of exact replay' },
+      include: { type: 'array', items: { type: 'string', enum: [...STATE_PARTS] }, description: 'with times: plc, cargo, parts, tags, interventions' },
+      variables: { type: 'array', items: { type: 'string' }, description: 'with times: explicit PLC variables / block members (e.g. T1.ET)' },
+      match: { type: 'string', description: 'with times: substring filter for variable/tag names' },
+      cargo: { type: 'array', items: numeric, description: 'with times: cargo ids to filter' },
+      parts: { type: 'array', items: { type: 'string' }, description: 'with times: part ids to include beams/joints/speed/lamps' },
+      window: { ...numeric, description: 'with times: seconds before t for interventions (default 5)' },
+      signal: { type: 'string', description: 'signal / Watch variable name to read history over [from, to]' },
+      part: { type: 'string', description: 'with signal or sampled times: filter to one part id' },
+      source: { type: 'string', enum: ['plc'], description: 'with signal: require PLC scan history' },
+      afterScan: { ...numeric, description: 'with signal: continue scan pagination' },
+      trajectory: { ...numeric, description: 'cargo id to read recorded [x,y,z] positions over [from, to]' },
+      from: numeric,
+      to: numeric,
+    },
+    additionalProperties: false,
+  },
+  run: (ctx, args) => {
+    const modes = [args.includeInputs === true, args.times !== undefined, args.signal !== undefined, args.trajectory !== undefined].filter(Boolean).length
+    if (modes > 1) throw new AgentToolError('Choose at most one of includeInputs, times, signal or trajectory')
+    if (args.includeInputs === true) {
       const offset = optNum(args, 'offset') ?? 0
       if (!Number.isSafeInteger(offset) || offset < 0) throw new AgentToolError('offset must be a nonnegative integer')
       return runQuery(ctx, offset)
-    },
+    }
+    if (args.times !== undefined) return stateAtTimes(ctx, args)
+    if (args.signal !== undefined) return signalHistory(ctx, args, str(args, 'signal'))
+    if (args.trajectory !== undefined) {
+      const id = optNum(args, 'trajectory')
+      if (id === undefined) throw new AgentToolError('trajectory must be a cargo id number')
+      return sampledSeries(ctx, args, undefined, id)
+    }
+    return recorder(ctx).info()
   },
-  {
-    name: 'reproduce_run',
-    description: 'Re-run the recorded scene, original program and inputs in isolation. Check verified, cutoff and the first mismatching step. Baseline includes up to 50 flow events. Verification compares observable checkpoints, not test assertions.',
-    inputSchema: schema({}),
-    run: ctx => runQuery(ctx),
+}
+
+export const retestRun: AgentTool = {
+  name: 'retest_run',
+  description:
+    'Verify the recorded baseline in isolation, then (unless baselineOnly=true) re-run the recorded machine and inputs with the current editor PLC program to compare outcomes.',
+  inputSchema: {
+    type: 'object',
+    properties: { baselineOnly: { type: 'boolean', description: 'only verify baseline reproduction without testing the current editor program' } },
+    additionalProperties: false,
   },
-  {
-    name: 'retest_run',
-    description: 'Verify the recorded baseline, then run the current editor PLC program on the recorded machine and wiring. Compare retest events and first differing checkpoint steps. Later program edits and unstable cargo targets are skipped and reported. Differences are expected. A verified baseline does not mean a fix passed.',
-    inputSchema: schema({}),
-    run(ctx) {
-      assertTextRuns(ctx.store)
-      const s = ctx.store.getState()
-      if (!isKnownDialect(s.stDialect)) throw new AgentToolError(dialectRefusal(s.stDialect))
-      if (!s.stProgram.trim()) throw new AgentToolError('The editor has no PLC program to retest')
-      return runQuery(ctx, undefined, { source: s.stProgram, controller: s.controller, scanMs: s.stScanMs, mainName: s.externalPlc.mainName })
-    },
+  run(ctx, args) {
+    if (optBool(args, 'baselineOnly') === true) return runQuery(ctx)
+    assertTextRuns(ctx.store)
+    const s = ctx.store.getState()
+    if (!isKnownDialect(s.stDialect)) throw new AgentToolError(dialectRefusal(s.stDialect))
+    if (!s.stProgram.trim()) throw new AgentToolError('The editor has no PLC program to retest')
+    return runQuery(ctx, undefined, { source: s.stProgram, controller: s.controller, scanMs: s.stScanMs, mainName: s.externalPlc.mainName })
   },
-  {
-    name: 'get_state_at_time',
-    description: 'The exact state of the recorded run at up to 20 times in simulation seconds, all from one replay of its recorded inputs ' +
-      '(e.g. times [14.8, 14.825] just before a box fell). `include` picks what to read, all by default: ' +
-      '`plc` the program variables (name `variables` to read block members such as T1.ET or Count.CV, which are not listed) and the ' +
-      'process inputs and outputs; `cargo` each body\'s position, rotation, velocity and what it touches (pass `cargo` ids to narrow, ' +
-      'up to 100 bodies); `parts` the tags each part wrote, or for the ids in `parts` also its beams, joints, speed and lamps; ' +
-      '`tags` every tag between the parts and the controllers (commands and what parts wrote), read from the exact tag history ' +
-      'without a replay; `interventions` what the person or another program did in the `window` seconds before (default 5). ' +
-      '`match` keeps names containing that text. A time is rounded to its step. `verified: false` on a state, or `divergedBy`, means ' +
-      'the replay stopped matching the recorded run, so that state may not be what happened. Asking only for tags or ' +
-      'interventions answers at once; anything else replays the run from its start, usually many times faster than real time.',
-    inputSchema: schema({
-      times: { type: 'array', items: numeric, minItems: 1, maxItems: 20 },
-      include: { type: 'array', items: { type: 'string', enum: [...STATE_PARTS] } },
-      variables: { type: 'array', items: { type: 'string' } },
-      match: { type: 'string' },
-      cargo: { type: 'array', items: numeric },
-      parts: { type: 'array', items: { type: 'string' } },
-      window: numeric,
-    }, ['times']),
-    run: (ctx, args) => stateAtTimes(ctx, args),
-  },
-  {
-    name: 'get_recording',
-    description: 'Read retained simulation seconds (start, end), frame count, memory use and Watch names sampled in the current or last run, ' +
-      'and `tagChanges`: how many exact tag changes are kept and the time they are exact from. ' +
-      'Check start before asking about an early time: history older than ten minutes, or past the memory budget, is dropped. ' +
-      'Only the editor records; test-project and check-flow have --trace and --cargo instead.',
-    inputSchema: schema({}),
-    run: ctx => recorder(ctx).info(),
-  },
-  {
-    name: 'inspect_at_time',
-    description: 'Read recorded positions, rotations and sampled Watch values at time in simulation seconds. Specify cargo for one body or ' +
-      'part for its tags, joints and speed. A part\'s tags are exact (`tagsExact: true`) where the tag history covers the time. Up to 200 bodies.',
-    inputSchema: schema({ time: numeric, cargo: numeric, part }, ['time']),
-    run(ctx, args) {
-      const time = required(args, 'time')
-      const r = recorder(ctx)
-      const sample = r.history.sample(time)
-      if (!sample) throw new AgentToolError('time outside recording')
-      const { frame, watch, gap } = sample
-      const id = optNum(args, 'cargo')
-      const p = optStr(args, 'part')
-      const bodies = []
-      for (let i = 0; i < frame.count && bodies.length < 200; i++) {
-        if (id !== undefined && frame.ids[i] !== id) continue
-        bodies.push({ id: frame.ids[i], part: frame.partIds?.[i], position: Array.from(frame.positions.subarray(3*i, 3*i+3)),
-          rotation: Array.from(frame.quats.subarray(4*i, 4*i+4)) })
-      }
-      const exact = p !== undefined && r.tags !== undefined && time >= r.tags.exactFrom
-      return { time, gap, watch, count: frame.count, bodies,
-        ...(p && { tags: exact ? r.tags!.partTagsAt(p, time) : frame.tags?.[p], ...(exact ? { tagsExact: true } : {}),
-          joints: frame.joints?.[p], speed: frame.conveyorSpeeds?.[p] }) }
-    },
-  },
-  {
-    name: 'get_trajectory',
-    description: 'Recorded cargo positions [x,y,z] in metres, null when absent. Simulation seconds, 500 samples per call. Continue from nextFrom.',
-    inputSchema: schema({ ...range, cargo: numeric }, ['cargo']),
-    run: (ctx, args) => history(ctx, args, false),
-  },
-  {
-    name: 'get_signal_history',
-    description: 'A signal over the recorded run, in simulation seconds. A tag between the parts and the controllers (a sensor, a motor ' +
-      'or gate command, any tag a part writes or reads) is exact: `exact: true`, its value at `from` and every change after it, to the step. ' +
-      'Pass part to keep the tags that part wrote. Any other name is a Watch value sampled about 20 times a second, so a short pulse can be ' +
-      'missed: `points`, null when unavailable; for every change of a program variable, scan by scan, use trace_tags. ' +
-      '500 changes or samples per call. Continue from nextFrom.',
-    inputSchema: schema({ ...range, name: part, part }, ['name']),
-    run: (ctx, args) => exactHistory(ctx, args) ?? history(ctx, args, true),
-  },
-  {
-    name: 'capture_at_time',
-    description: 'Temporarily display a recorded frame at time in simulation seconds and take a picture with the current camera. Restores the view and leaves physics alone.',
-    inputSchema: schema({ time: numeric }, ['time']),
-    run: (ctx, args) => recorder(ctx).capture(required(args, 'time'), async () => captureView.run(ctx, { from: 'current', keepCamera: true })),
-  },
-  {
-    name: 'show_replay_at',
-    description: 'Show the person a recorded moment: pauses a running simulation and opens the replay strip at time in simulation seconds, ' +
-      'as the Events dock\'s rewind button does. Pass cargo to turn the camera onto that body. The person leaves with Return to live or Resume. ' +
-      'To look at a moment yourself without moving their view, use capture_at_time.',
-    inputSchema: schema({ time: numeric, cargo: numeric }, ['time']),
-    run(ctx, args) {
-      const r = recorder(ctx)
-      const time = required(args, 'time')
-      if (ctx.store.getState().liveFollowing) throw new AgentToolError('the editor is following a shared run, which has no recording here')
-      const sample = r.history.sample(time)
-      if (!sample) throw new AgentToolError('time outside recording: check the retained interval with get_recording')
-      const id = optNum(args, 'cargo')
-      let at: [number, number, number] | undefined
-      if (id !== undefined) {
-        const { frame } = sample
-        const i = Array.prototype.indexOf.call(frame.ids, id)
-        if (i < 0 || i >= frame.count) throw new AgentToolError(`cargo ${id} is not in the recording at ${time} s`)
-        at = [frame.positions[3 * i]!, frame.positions[3 * i + 1]!, frame.positions[3 * i + 2]!]
-      }
-      r.seek(time)
-      const view = needController(ctx).view
-      if (at && view) aimCameraAt(view, at)
-      return { time, ...(at ? { cargo: id, position: at } : {}) }
-    },
-  },
-  {
-    name: 'export_recording',
-    description: 'Save run.oiprec for the person: the editor offers it as a download (a save dialog in the desktop app). ' +
-      'You cannot read the file; ask about the run with inspect_at_time, get_trajectory and get_signal_history. ' +
-      'Optional from and to limit the clip in simulation seconds. `replay: true` adds the run\'s input log, which holds the ' +
-      'project, its part code and its PLC program, so `npm run replay-recording -- run.oiprec` can replay the file exactly; ' +
-      'pass it only when the person wants a replayable file.',
-    inputSchema: schema({ ...range, replay: { type: 'boolean' } }),
-    async run(ctx, args) {
-      const { r, from, to } = interval(ctx, args)
-      const replay = args.replay === true
-      let bytes: number
-      try {
-        bytes = await r.save(from, to, replay)
-      } catch (err) {
-        if (err instanceof ReplayRefused) throw new AgentToolError(`cannot save replay data: ${err.message} (recording was off at Play)`)
-        throw err
-      }
-      if (!bytes) throw new AgentToolError('no samples in that interval')
-      return { file: 'run.oiprec', bytes, savedBy: 'the person', ...(replay ? { replayable: true } : {}) }
-    },
-  },
-]
+}
+
+export const recordingTools: AgentTool[] = [inspectRecording, retestRun]

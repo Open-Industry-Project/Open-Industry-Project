@@ -29,7 +29,7 @@ export interface StepSplit {
   parts: number
   /** the interleaved ST scans */
   plc: number
-  /** Jolt's step: contacts, constraints, integration */
+  /** Physics step: contacts, constraints, integration */
   physics: number
   /** per-box bookkeeping: the cull (its pose snapshot, shared with the sensors) and the frame build sent to the
    *  main thread, both O(cargo), plus the conveyor-surface sync (~nothing) */
@@ -99,7 +99,7 @@ export interface SplitRow {
  * share). ms and not a share of a share: a percentage under a percentage reads as the CPU's, and it moves whenever
  * another cost does, where "parts went from 0.6 to 1.2 ms" survives a rate or speed change. Each row points at a
  * different fix: parts = the parts (their logic and their rigs), plc = the program, physics = cargo and colliders.
- * The parent line is `sim`, not `physics`, because it is the whole worker and Jolt is only one row of it. `upkeep`
+ * The parent line is `sim`, not `physics`, because it is the whole worker and physics is only one row of it. `upkeep`
  * is the per-box bookkeeping and is not fixed overhead: the cull reads every box's pose each step and the frame build
  * packs every box's pose for the main thread (both O(cargo), world.ts `step` / `frame`), so it tracks the cargo
  * count. (The cull's pose snapshot is cached for the step and shared with every sensor, so upkeep also carries what
@@ -122,6 +122,9 @@ export const rowMs = (ms: number): string => (ms > 0 && ms < 0.005 ? '<0.01' : m
 export interface RenderSample {
   cpuTotalMs: number
   frames: number
+  submittedFrames: number
+  presentedFrames?: number
+  skippedFrames?: number
   /** null when the GPU isn't measured (WebGL, no timestamp queries, nothing resolved yet) */
   gpuTotalMs: number | null
   gpuFrames: number
@@ -129,8 +132,11 @@ export interface RenderSample {
 }
 
 export interface RenderWindow {
-  /** frames per real second: the true rate, hitches included */
+  /** Browser submissions or native presents per second. */
   fps: number
+  /** Editor callbacks per second, including retained frames. */
+  tickHz: number
+  idle: boolean
   /** average main-thread ms per frame; null when no frame ran */
   msPerFrame: number | null
   /** main-thread busy ms per real ms: 1 = the main thread did nothing but produce frames */
@@ -148,24 +154,36 @@ export interface RenderWindow {
  * on the main thread, so a sample can never fall inside a frame: a 1.5 s frame is wholly inside the window that
  * waited for it, and the main thread's load needs no cap.
  *
- * The GPU side divides by its own frame count, since its frames resolve a frame or two after they ran. Its time per
- * frame is capped at the window's frame interval, as three's Inspector caps it: pass timestamps can overlap work
- * the GPU did for the next frame, and a GPU can't be busier than the time that passed.
+ * GPU timings arrive in batches. Estimate load from the cost per sampled image and the
+ * number of images drawn in the window. Retained callbacks cost no GPU time.
  */
 export function renderWindow(a: RenderSample, b: RenderSample): RenderWindow | null {
   const elapsed = b.at - a.at
   const dFrames = b.frames - a.frames
   const dCpu = b.cpuTotalMs - a.cpuTotalMs
-  if (elapsed <= 0 || dFrames < 0 || dCpu < 0) return null
-  const fps = (dFrames * 1000) / elapsed
+  const submitted = b.submittedFrames - a.submittedFrames
+  const dSkipped = (b.skippedFrames ?? 0) - (a.skippedFrames ?? 0)
+  if (elapsed <= 0 || dFrames < 0 || submitted < 0 || dSkipped < 0 || dSkipped > dFrames || dCpu < 0) return null
+  if (b.presentedFrames === undefined && submitted > dFrames) return null
+  if ((a.presentedFrames === undefined) !== (b.presentedFrames === undefined)) return null
+  const images = (b.presentedFrames ?? b.submittedFrames) - (a.presentedFrames ?? a.submittedFrames)
+  if (images < 0) return null
+  const fps = images * 1000 / elapsed
+  const tickHz = dFrames * 1000 / elapsed
+  const idle = dFrames > 0 && !images && !submitted && !dSkipped
   let gpuMsPerFrame: number | null = null
   let gpuLoad: number | null = null
   const dGpuFrames = b.gpuFrames - a.gpuFrames
-  if (a.gpuTotalMs !== null && b.gpuTotalMs !== null && dGpuFrames > 0 && dFrames > 0) {
-    gpuMsPerFrame = Math.min((b.gpuTotalMs - a.gpuTotalMs) / dGpuFrames, elapsed / dFrames)
-    gpuLoad = Math.min(1, (gpuMsPerFrame * fps) / 1000)
+  if (a.gpuTotalMs !== null && b.gpuTotalMs !== null) {
+    if (idle) {
+      gpuMsPerFrame = gpuLoad = 0
+    } else if (images > 0 && dGpuFrames > 0) {
+      const cost = Math.min(elapsed, images * (b.gpuTotalMs - a.gpuTotalMs) / dGpuFrames)
+      gpuMsPerFrame = cost / images
+      gpuLoad = cost / elapsed
+    }
   }
-  return { fps, msPerFrame: dFrames > 0 ? dCpu / dFrames : null, load: dCpu / elapsed, gpuMsPerFrame, gpuLoad }
+  return { fps, tickHz, idle, msPerFrame: dFrames > 0 ? dCpu / dFrames : null, load: dCpu / elapsed, gpuMsPerFrame, gpuLoad }
 }
 
 /** what holds the run back, for the stats window's warning line */
@@ -219,6 +237,8 @@ export function limitOf(shares: Shares, fps: number | null, refreshMs: number | 
 /** the render side as the stats window reads it */
 export interface RenderReading {
   fps: number | null
+  tickHz: number | null
+  idle: boolean
   /** the main thread's busy share */
   load: number | null
   /** null when the GPU isn't measured */
@@ -233,17 +253,18 @@ export interface RenderMeter extends RenderReading {
 
 /** poll the view's frame counters; empty until the first window completes */
 export function useRenderMeter(view: IRenderView | null, intervalMs = 500): RenderMeter {
-  const [meter, setMeter] = useState<RenderMeter>({ fps: null, msPerFrame: null, load: null, gpuMsPerFrame: null, gpuLoad: null })
+  const [meter, setMeter] = useState<RenderMeter>({ fps: null, tickHz: null, idle: false, msPerFrame: null, load: null, gpuMsPerFrame: null, gpuLoad: null })
   useEffect(() => {
     if (!view) return
     const samples: RenderSample[] = []
     const id = setInterval(() => {
       const s = view.getStats()
-      const sample = { cpuTotalMs: s.cpuTotalMs, frames: s.frames, gpuTotalMs: s.gpuTotalMs, gpuFrames: s.gpuFrames, at: performance.now() }
-      const w = slide(samples, sample, renderWindow)
+      const w = slide(samples, { ...s, at: performance.now() }, renderWindow)
       if (!w) return
       setMeter((m) => ({
         fps: w.fps,
+        tickHz: w.tickHz,
+        idle: w.idle,
         msPerFrame: w.msPerFrame ?? m.msPerFrame,
         load: w.load,
         // a window in which no GPU frame resolved keeps the last reading; a GPU that stopped being measured clears it
