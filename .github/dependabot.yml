@@ -23,9 +23,10 @@ updates:
           - minor
           - patch
     ignore:
-      # Its version is part of every model's and texture's asset version (scripts/lib/asset-versions.mjs), so a
-      # bump re-versions them all for every visitor and needs a part-asset re-bake. Bump it in a commit of its own.
+      # Their versions are part of every model's and texture's asset version (scripts/lib/asset-versions.mjs), so a
+      # bump re-versions them all for every visitor and needs a part-asset re-bake. Bump them in a commit of their own.
       - dependency-name: meshoptimizer
+      - dependency-name: draco3dgltf
       # TypeScript 7: typescript-eslint, which enforces the layer bans, still requires typescript <6.1. Lift this
       # when a typescript-eslint release accepts 7.
       - dependency-name: typescript
