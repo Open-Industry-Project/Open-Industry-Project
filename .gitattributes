@@ -31,15 +31,6 @@
 
 # --- exceptions: the files that break with the wrong line ending ----------------------------
 
-# cmd.exe parses labels and parenthesised blocks byte-wise. launch.cmd has a `goto ready`
-# inside a `for /l %%i in (1,1,90) do ( )` block - the exact construct that dies with "The
-# system cannot find the batch label specified" if the file arrives with LF. launch.vbs is
-# pinned beside it; both are Windows-only by definition. src/editor/lineEndings.test.ts
-# asserts they stay CRLF, because a tool editing them would otherwise write LF silently and
-# break the desktop launcher without failing a single test.
-apps/desktop/launch.cmd text eol=crlf
-apps/desktop/launch.vbs text eol=crlf
-
 # Redundant under the blanket rule above, kept deliberately: this is the one file where LF is
 # required rather than stylistic. It is executed by a Linux shell straight out of a
 # WINDOWS working tree, and bash does not tolerate CR (`$'\r': command not found`). If the

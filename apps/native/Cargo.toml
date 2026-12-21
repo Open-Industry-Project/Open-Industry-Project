@@ -1,0 +1,71 @@
+[package]
+name = "oip-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+members = ["headless"]
+resolver = "3"
+
+# CEF's Windows starter loads the cdylib. macOS and Linux run the binary target.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "oip-native"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+serde_json = "1"
+oip-project = { path = "../../engine/project" }
+oip-modbus = { path = "../../engine/modbus" }
+oip-s7 = { path = "../../engine/s7" }
+oip-slmp = { path = "../../engine/slmp" }
+bytemuck = "1.25"
+oip-renderer = { path = "../../engine/renderer", default-features = false }
+oip-motion = { path = "../../engine/motion", features = ["embedded"] }
+png = "0.17"
+image-webp = "0.2.5"
+pollster = "0.4"
+httparse = "1.10"
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+# Link the pinned C API directly. The bindings' CMake build also downloads
+# and copies a second SDK and compiles a C++ wrapper that we don't use.
+cef = { version = "=158.1.1", default-features = false, features = ["dox"] }
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["dx12", "vulkan"] }
+cef = { version = "=158.1.1", default-features = false, features = ["sandbox"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Performance"] }
+# The version wgpu uses, whose device this crate shares.
+windows = { version = "0.62", default-features = false, features = [
+    "Win32_Foundation", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_DirectComposition", "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole", "Win32_System_SystemServices", "Win32_Storage_Xps", "Win32_UI_Controls", "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Pointer", "Win32_UI_Shell",
+    "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging",
+] }
+# The COM macro of the windows crate looks for this name.
+windows-core = "0.62"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["metal"] }
+objc2 = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["vulkan"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
